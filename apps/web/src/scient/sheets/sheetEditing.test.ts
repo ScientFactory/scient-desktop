@@ -1491,7 +1491,7 @@ describe("keeping edits when the file changed", () => {
     };
     /** Stops without closing the file, or having the time to say so. */
     const stops = (document: SheetDocument) => document["unlock"]?.();
-    /** Quits, or loads the page again, with the file open. */
+    /** Quits, or loads the page again, with the file open, or with edits of it that only this window has. */
     const quits = (document: SheetDocument, how = "pagehide") => {
       window.dispatchEvent(new Event(how));
       stops(document);
@@ -1561,6 +1561,7 @@ describe("keeping edits when the file changed", () => {
         await document.save();
         expect(document.snapshot().message?.kind).toBe("unconfirmed");
         await document.close();
+        quits(document);
         works();
         if (outside) disk = new Uint8Array(book({ H20: "a note" }));
         const later = await restarted(outside ? "keep" : "ask");
@@ -1674,6 +1675,7 @@ describe("keeping edits when the file changed", () => {
         const { document, works } = await behind(save);
         await document.save();
         await document.close();
+        quits(document);
         works();
         const next = await restarted();
         expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
@@ -1924,6 +1926,7 @@ describe("keeping edits when the file changed", () => {
           await document.close();
           if (!where.includes("failing")) works();
           if (where !== "after a restart") await (await open()).close();
+          quits(document);
           works();
           if (where !== "in this window") await (await restarted()).close();
           await arrives();
@@ -2088,7 +2091,7 @@ describe("keeping edits when the file changed", () => {
         await quiet("55");
       });
 
-      it.each(["closed", "beforeunload", "pagehide", "scient:quit"])(
+      it.each(["closed", "pagehide", "scient:quit"])(
         "goes on without a question when they were not saved: %s",
         async (how) => {
           const { document } = await confirmed();
@@ -2181,15 +2184,82 @@ describe("keeping edits when the file changed", () => {
         await asks("99");
       });
 
-      it("does not trust an ending that was called off", async () => {
+      it.each([
+        ["nothing against it", undefined],
+        ["another file against it", "veto"],
+        ["an edit after it", "edit"],
+      ])("does not take being asked about an update for the end, with %s", async (_, then) => {
         const { document, earlier } = await confirmed();
-        window.dispatchEvent(new Event("beforeunload"));
-        await run(document, enter("B14", "8"));
-        await document["keeping"];
+        if (then === "veto")
+          window.addEventListener("beforeunload", (event) => event.preventDefault());
+        const asking = new Event("beforeunload", { cancelable: true });
+        expect(window.dispatchEvent(asking)).toBe(then !== "veto");
+        if (then === "edit") {
+          await run(document, enter("B14", "8"));
+          await document["keeping"];
+        }
+        const works = outage();
+        await document.save();
+        expect(cell("C3")).toContain("<v>99</v>");
+        stops(document);
+        works();
+        disk = earlier;
+        await asks("99");
+      });
+
+      it("goes on without a question when it quit after being asked about an update", async () => {
+        const { document } = await confirmed();
+        window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+        quits(document);
+        await goesOn("99");
+      });
+
+      it("does not take a page that can come back for one that is gone", async () => {
+        const { document, earlier } = await confirmed();
+        window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
         const works = outage();
         await document.save();
         stops(document);
         works();
+        disk = earlier;
+        await asks("99");
+      });
+
+      it.each(["the same view", "another view"])(
+        "does not trust a close whose edits only this window had, once %s went on",
+        async (view) => {
+          const { document, earlier } = await confirmed();
+          const works = failing(...writes);
+          await document.close();
+          const all = outage();
+          if (view === "the same view") await show(document);
+          const next = view === "the same view" ? document : await open();
+          expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
+          await next.save();
+          expect(cell("C3")).toContain("<v>99</v>");
+          stops(next);
+          all();
+          works();
+          disk = earlier;
+          await asks("99");
+        },
+      );
+
+      it("does not trust a failed close of the same view, once it stores again", async () => {
+        const { document, earlier } = await confirmed();
+        const works = failing(...writes);
+        await run(document, enter("B14", "8"));
+        await document.close();
+        works();
+        await show(document);
+        await run(document, enter("B15", "9"));
+        await document["keeping"];
+        expect(document.snapshot()).toMatchObject({ dirty: true, unkept: false });
+        const all = outage();
+        await document.save();
+        expect(cell("C3")).toContain("<v>99</v>");
+        stops(document);
+        all();
         disk = earlier;
         await asks("99");
       });
@@ -2225,6 +2295,7 @@ describe("keeping edits when the file changed", () => {
     it("still has an edit made after the last save that was confirmed", async () => {
       const { document, works } = await twice();
       await document.close();
+      quits(document);
       works();
       const later = await restarted();
       expect(later.snapshot()).toMatchObject({ dirty: true, changed: false });

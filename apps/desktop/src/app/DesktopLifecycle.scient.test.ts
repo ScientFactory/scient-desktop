@@ -355,6 +355,66 @@ describe("Scient DesktopLifecycle background running", () => {
     }),
   );
 
+  it.effect.each([false, true])(
+    "tells the pages of a relaunch only when nothing can call it off, in development: %s",
+    (isDevelopment) =>
+      Effect.gen(function* () {
+        for (const fails of isDevelopment ? [false] : [false, true]) {
+          const events: string[] = [];
+          announced.by = () => events.push("announce");
+          const done = yield* Deferred.make<void>();
+          const finish = Deferred.succeed(done, undefined).pipe(Effect.asVoid);
+          const layer = DesktopLifecycle.layer.pipe(
+            Layer.provideMerge(
+              layerElectronApp(
+                new Map(),
+                Effect.void,
+                (code) =>
+                  Effect.sync(() => events.push(`exit ${code}`)).pipe(Effect.andThen(finish)),
+                () =>
+                  Effect.sync(() => events.push("relaunch")).pipe(
+                    Effect.andThen(
+                      fails ? finish.pipe(Effect.andThen(Effect.die("no"))) : Effect.void,
+                    ),
+                  ),
+              ),
+            ),
+            Layer.provideMerge(layerElectronTheme),
+            Layer.provideMerge(layerElectronWindow()),
+            Layer.provideMerge(layerDesktopWindow()),
+            Layer.provideMerge(
+              Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+                platform: "linux",
+                isDevelopment,
+              } as DesktopEnvironment.DesktopEnvironment["Service"]),
+            ),
+            Layer.provideMerge(DesktopShutdown.layer),
+            Layer.provideMerge(DesktopState.layer),
+            Layer.provideMerge(DesktopAppSettings.layerTest()),
+            Layer.provideMerge(layerBackgroundDefault("linux")),
+          );
+          yield* Effect.gen(function* () {
+            const shutdown = yield* DesktopShutdown.DesktopShutdown;
+            yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("a setting changed");
+            yield* shutdown.awaitRequest;
+            // Scient's own server is still stopping. What is open may be connected to another one, and save.
+            assert.deepEqual(events, []);
+            yield* shutdown.markComplete;
+            yield* Deferred.await(done);
+            yield* Effect.yieldNow;
+          }).pipe(Effect.provide(layer));
+          assert.deepEqual(
+            events,
+            isDevelopment
+              ? ["announce", "exit 75"]
+              : fails
+                ? ["relaunch"]
+                : ["relaunch", "announce", "exit 0"],
+          );
+        }
+      }).pipe(Effect.ensuring(Effect.sync(() => (announced.by = () => {})))),
+  );
+
   it.effect.each([
     { platform: "linux", atStart: null, changedTo: true, windowless: false },
     { platform: "win32", atStart: null, changedTo: false, windowless: true },

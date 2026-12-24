@@ -158,9 +158,13 @@ const latest = new Map<string, string>();
 const shown = new Map<string, string>();
 /** The documents that have edits which the draft store was not told to be at rest. */
 const active = new Map<string, SheetDocument>();
-/** The page is about to go. An update asks with the first; the app quits without either of them, but for the last. */
-const endings = ["beforeunload", "pagehide", "scient:quit"];
-const end = () => {
+/**
+ * The page is gone after these; the app quits without the first. Not so after `beforeunload`: an update asks with it
+ * while work goes on, and a page may refuse to go.
+ */
+const endings = ["pagehide", "scient:quit"];
+const end = (event: Event) => {
+  if ("persisted" in event && event.persisted) return;
   for (const document of active.values()) document.end();
 };
 /** What documents of each file still have to do after they were closed. */
@@ -318,7 +322,7 @@ export class SheetDocument {
         ...this.draft,
         outside: lasting ? { ...outside, edits: this.commands.length } : undefined,
       };
-      if (this.commands.length > 0) await this.keepLeft();
+      if (this.commands.length > 0) await this.keepAll();
       else await this.drop();
       this.update({
         ...can,
@@ -367,8 +371,8 @@ export class SheetDocument {
 
   /** Whether this session can go on after a close. What the store was told then must not hold any longer. */
   private resumed(): Promise<boolean> {
-    if (!this.kept) return sheetDrafts.owned(this.key, this.owner).catch(() => true);
     this.draft = { ...this.draft, rests: undefined };
+    if (!this.kept) return sheetDrafts.owned(this.key, this.owner).catch(() => true);
     return sheetDrafts.update(this.key, this.owner, this.draft).catch(() => false);
   }
 
@@ -496,7 +500,7 @@ export class SheetDocument {
       // A name of its own: what is added now is not what another session may have added.
       const was = [...(state.was ?? []), { by: state.by, count: commands.length }];
       this.draft = { ...state, by: this.draft.by, was };
-      await (live ? this.keepLeft() : this.setDraft(this.draft));
+      await (live ? this.keepAll() : this.setDraft(this.draft));
       return;
     }
     this.brings = resolve === "keep" || !changed;
@@ -693,19 +697,11 @@ export class SheetDocument {
 
   private keep(command: SheetCommand) {
     const index = this.commands.push(command) - 1;
-    this.goesOn();
     this.taken = false;
     if ((command.kind === "undo" || command.kind === "redo") && !this.unsaved)
       this.undone = this.commands.length;
     if (this.kept) this.add(() => sheetDrafts.append(this.key, this.owner, index, command));
     else void this.keepAll();
-  }
-
-  /** Stores what this window had. If that fails, the store has it from a session that may have ended. */
-  private async keepLeft(): Promise<void> {
-    await this.keepAll();
-    this.ended = !this.kept;
-    this.goesOn();
   }
 
   private keepAll(): Promise<void> {
@@ -784,23 +780,17 @@ export class SheetDocument {
   }
 
   /**
-   * Whether it was noted that nothing else was sent. The page may stay after all, if an update is called off, and
-   * edits that could not be stored are gone on with when the file is opened again.
+   * Notes in the same moment, for there may be no other, that this session sent no save besides those known. Only when
+   * nothing can go on with these edits: with both stores failing, there would be no way to take it back.
    */
-  private ended = false;
-  private goesOn() {
-    if (this.ended && this.noteEnd()) this.ended = false;
-  }
-  private noteEnd(rests?: string): boolean {
-    const { by, revision, saved, sends } = this.draft;
-    if (!this.kept || this.writing > 0) return this.note(rests);
-    return savedNotes.add(this.key, { [by]: { revision, saved, sends, rests } });
-  }
-  /** Notes in the same moment, for there may be no other, that this session sent no save besides those known. */
   end() {
     if (this.waits || this.commands.length === 0) return;
-    this.ended = true;
-    this.noteEnd(this.owner);
+    if (!this.kept || this.writing > 0) {
+      this.note(this.owner);
+      return;
+    }
+    const { by, revision, saved, sends } = this.draft;
+    savedNotes.add(this.key, { [by]: { revision, saved, sends, rests: this.owner } });
   }
 
   /** The store is right about these edits. An answer to an earlier session can still come. */
@@ -1085,7 +1075,7 @@ export class SheetDocument {
     if (this.draft.saved > 0 && this.unsaved) await this.tidy();
     else await this.keepAll();
     if (this.kept) return;
-    this.end();
+    this.note();
     this.hold();
   }
 }

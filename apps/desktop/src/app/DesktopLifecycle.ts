@@ -59,11 +59,11 @@ export type DesktopLifecycleRuntimeServices =
   | DesktopState.DesktopState
   | DesktopWindow.DesktopWindow
   | ElectronApp.ElectronApp
-  | ElectronTheme.ElectronTheme;
+  | ElectronTheme.ElectronTheme
+  | ElectronWindow.ElectronWindow; // SCIENT-FORK: a relaunch tells the app windows.
 
 type DesktopLifecycleRegistrationServices =
   | DesktopLifecycleRuntimeServices
-  | ElectronWindow.ElectronWindow
   // SCIENT-FORK: Scient keeps running in the background.
   | DesktopAppSettings.DesktopAppSettings
   | DesktopBackgroundDefault.DesktopBackgroundDefault;
@@ -117,13 +117,16 @@ function addScopedListener<Args extends ReadonlyArray<unknown>>(
 
 const requestDesktopShutdownAndWait = Effect.fn("desktop.lifecycle.requestShutdownAndWait")(
   function* (
-    afterBoundsFlush: Effect.Effect<void> = Effect.void,
-  ): Effect.fn.Return<void, never, DesktopShutdown.DesktopShutdown | DesktopWindow.DesktopWindow> {
+    // SCIENT-FORK: ElectronWindow, to tell the app windows first.
+    afterBoundsFlush: Effect.Effect<void, never, ElectronWindow.ElectronWindow> = Effect.void,
+  ): Effect.fn.Return<
+    void,
+    never,
+    DesktopShutdown.DesktopShutdown | DesktopWindow.DesktopWindow | ElectronWindow.ElectronWindow
+  > {
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     yield* desktopWindow.flushMainWindowBounds;
-    // SCIENT-FORK: pages hear of it while they still can.
-    yield* announceQuit;
     yield* afterBoundsFlush;
     yield* shutdown.request;
     yield* shutdown.awaitComplete;
@@ -287,7 +290,8 @@ function shutDownForQuit(
       if (!wasQuitting) yield* Ref.set(state.quitClosedWindows, true);
       yield* logLifecycleInfo("before-quit received");
       yield* requestDesktopShutdownAndWait(
-        electronWindow.destroyAll.pipe(
+        announceQuit.pipe(
+          Effect.andThen(electronWindow.destroyAll),
           Effect.catchCause((cause) =>
             logLifecycleError("failed to destroy windows before shutdown", { cause }),
           ),
@@ -345,6 +349,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       const shutdown = requestDesktopShutdownAndWait();
       yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;
       if (environment.isDevelopment && !channelSwitch) {
+        yield* announceQuit; // SCIENT-FORK: exiting tells the pages nothing either.
         yield* electronApp.exit(75);
         return;
       }
@@ -357,6 +362,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
           ? []
           : args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
       });
+      yield* announceQuit; // SCIENT-FORK
       yield* electronApp.exit(0);
     }).pipe(
       Effect.catchCause((cause) => {
