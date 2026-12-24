@@ -321,6 +321,95 @@ describe("a save whose answer was lost", () => {
     expect(cell("A2")).toContain("<v>6</v>");
   });
 
+  it("stays in conflict with a restored original also after the file was opened again", async () => {
+    disk = book(1);
+    const original = disk;
+    const save = vi.fn<typeof saveOfficeFile>();
+    save.mockImplementationOnce(async (input) => {
+      await store(input);
+      throw new TypeError("connection lost");
+    });
+    save.mockImplementationOnce(({ mutationId, expectedRevision }) =>
+      Promise.reject(
+        new OfficeSaveError({
+          message: "The file changed outside this editor.",
+          mutationId,
+          failure: "revision_conflict",
+          currentRevision: expectedRevision,
+        }),
+      ),
+    );
+    const document = await open("ask", save);
+    await run(document, enter("A1", "5"));
+    await document.save();
+    disk = original;
+    await document.save();
+    expect(document.snapshot()).toMatchObject({ dirty: true, changed: true });
+    await document.close();
+
+    for (const _ of [1, 2]) {
+      const again = await open();
+      expect(again.snapshot()).toMatchObject({ changed: true, editable: false });
+      expect(await again.run(enter("A2", "6"))).toBeUndefined();
+      await again.save();
+      expect(disk).toBe(original);
+      await again.close();
+    }
+    await keep();
+    expect(cell("A1")).toContain("<v>5</v>");
+  });
+
+  it("asks again after a change from outside that was seen and then taken back", async () => {
+    disk = book(1);
+    const original = disk;
+    const document = await open();
+    await run(document, enter("A1", "5"));
+    document.noticed(await officeRevision(book(2)));
+    await document.close();
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ changed: true, editable: false });
+    await again.save();
+    expect(disk).toBe(original);
+    await again.close();
+    await (await open("discard")).close();
+    const last = await open();
+    expect(last.snapshot()).toMatchObject({ changed: false, dirty: false, editable: true });
+    await last.close();
+  });
+
+  it("can simply be sent again after the file was opened again, when nothing else is known", async () => {
+    disk = book(1);
+    const document = await open("ask", () => Promise.reject(new TypeError("connection lost")));
+    await run(document, enter("A1", "5"));
+    await document.save();
+    await document.close();
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ changed: false, dirty: true, editable: true });
+    await run(again, enter("A2", "6"));
+    await again.save();
+    expect(cell("A1")).toContain("<v>5</v>");
+    expect(cell("A2")).toContain("<v>6</v>");
+    await again.close();
+  });
+
+  it("is not counted as an edit again when the file changes after it was recognised", async () => {
+    disk = book(1);
+    const document = await open("ask", async (input) => {
+      await store(input);
+      throw new TypeError("connection lost");
+    });
+    await run(document, enter("A1", "5"));
+    await document.save();
+    await run(document, enter("B2", "6"));
+    await document.close();
+    // Opened again, the file turns out to have the first edit. Then someone else changes that cell.
+    await (await open()).close();
+    disk = book(7);
+    await keep();
+    expect(cell("A1")).toContain("<v>7</v>");
+    expect(cell("B2")).toContain("<v>6</v>");
+  });
+
   it("is known when it arrives after the file was opened again", async () => {
     disk = book(1);
     let [left, arrive] = [() => {}, () => {}];

@@ -170,7 +170,15 @@ export class SheetDocument {
     for (const listener of this.listeners) listener();
   }
 
+  private shown = false;
   readonly attach = (grid: SheetGridHandle) => {
+    // Opened by Keep or Discard, whose button is gone. The keys, Save's among them, belong to the cells again.
+    if (!this.shown && this.resolve !== "ask") {
+      const now = grid.root.ownerDocument.activeElement;
+      if (!now?.matches("input, textarea, [contenteditable]"))
+        grid.root.focus({ preventScroll: true });
+    }
+    this.shown = true;
     this.update({ grid });
     return () => {
       if (this.state.grid === grid) this.update({ grid: undefined });
@@ -285,8 +293,10 @@ export class SheetDocument {
     const { sent } = found.state;
     // A save that arrived, though its answer did not.
     const state =
-      sent?.revision === revision ? { ...found.state, revision, saved: sent.count } : found.state;
-    const changed = state.revision !== revision;
+      sent?.revision === revision
+        ? { ...found.state, revision, saved: sent.count, sent: undefined, changed: undefined }
+        : found.state;
+    const changed = state.changed === true || state.revision !== revision;
     const left = changed
       ? unsavedAfter(found.commands, state.saved)
       : found.commands.length > state.saved;
@@ -296,9 +306,10 @@ export class SheetDocument {
     }
     if (!changed) {
       this.base = found.base;
-      this.draft = state === found.state ? state : { ...state, sent: undefined };
       this.commands = [...found.commands];
       this.kept = true;
+      if (state === found.state) this.draft = state;
+      else await this.setDraft(state);
       return;
     }
     this.undecided = {
@@ -306,6 +317,10 @@ export class SheetDocument {
       commands: found.commands,
       saved: state.saved,
     };
+    if (!state.changed) {
+      const known = { ...state, changed: true };
+      await sheetDrafts.update(this.key, this.owner, known).catch(() => false);
+    }
     this.update({ changed: true });
   }
 
@@ -574,7 +589,9 @@ export class SheetDocument {
         return false;
       }
       this.attempt = undefined;
-      await this.setDraft({ ...this.draft, sent: untouched ? earlier : { revision, count } });
+      const changed = failure === "revision_conflict" || this.draft.changed;
+      const sent = untouched ? earlier : { revision, count };
+      await this.setDraft({ ...this.draft, sent, changed });
       if (failure === "revision_conflict") this.update({ changed: true });
       else {
         const kind = failure === "recovery_required" ? "recovery" : "failed";
@@ -586,7 +603,13 @@ export class SheetDocument {
 
   /** The file in the project holds the first `count` edits, and has this revision. */
   private async landed(revision: string, count: number): Promise<void> {
-    await this.setDraft({ ...this.draft, revision, saved: count, sent: undefined });
+    await this.setDraft({
+      ...this.draft,
+      revision,
+      saved: count,
+      sent: undefined,
+      changed: undefined,
+    });
     this.update({ changed: false });
   }
 
@@ -602,6 +625,7 @@ export class SheetDocument {
       return false;
     }
     if (!this.unsaved && !state.changed) return true;
+    if (!state.changed) void this.setDraft({ ...draft, changed: true });
     this.update({ changed: true });
     return false;
   }

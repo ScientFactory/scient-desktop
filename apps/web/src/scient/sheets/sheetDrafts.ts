@@ -11,6 +11,8 @@ export interface DraftState {
   readonly year: number;
   /** A save that was sent. Until its answer is known, the file may be this version already. */
   readonly sent?: { readonly revision: string; readonly count: number } | undefined;
+  /** The file was found changed. That holds until someone decides, even if it is back as it was. */
+  readonly changed?: boolean | undefined;
 }
 
 /** Edits not yet in the file: the bytes first opened, and everything done to them since. */
