@@ -210,14 +210,14 @@ export function providerRuntimeState(
 }
 
 /** Whether the Codex that T3 Code downloaded for ChatGPT accounts is behind the one it offers. */
-const managedCodexUpdateAvailable = (installation: ProviderInstallState | null): boolean =>
+export const managedCodexUpdateAvailable = (installation: ProviderInstallState | null): boolean =>
   installation?.installedVersion != null &&
   installation.source !== "local" &&
   installation.version !== null &&
   installation.version !== installation.installedVersion;
 
 /** The Codex behind a ChatGPT account. */
-function managedCodexStatus(
+export function managedCodexStatus(
   installation: ProviderInstallState | null,
   format: Intl.NumberFormat,
   resolve: M = mSource,

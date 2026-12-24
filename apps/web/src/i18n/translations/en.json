@@ -8308,8 +8308,6 @@
   "2ce519c30604fc15": "Uses the custom binary path below.",
   "6e54baa159d94c6f": "Scient can't install it here.",
   "52bfb01e71832f1e": ["Managed by Scient · v", ["version"], "."],
-  "ce84e0c74d921247": "Using your installed Codex.",
-  "2928412aad52ca40": "Managed by Scient.",
   "683d07b3a87b79a2": "Scient downloads and manages Codex for you.",
   "66f98835467ce801": "Finishing sign-in...",
   "222f13f4adfb81ed": ["Continue as ", ["email"], " on OpenAI."],

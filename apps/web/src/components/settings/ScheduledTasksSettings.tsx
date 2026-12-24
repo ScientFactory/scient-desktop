@@ -25,20 +25,33 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScheduledTaskId,
-  ThreadId,
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  type ScheduledTaskId,
+  type ThreadId,
+  trimAsciiWhitespace,
 } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import type {
-  ScheduledTask,
-  ScheduledTaskThreadMode,
-  ScheduledTaskSendMode,
-  ScheduledTaskUpsertInput,
-  ScheduledTaskWebhookDeliverySummary,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  OrchestrationV2ThreadReference,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  type ScheduledTask,
+  type ScheduledTaskThreadMode,
+  type ScheduledTaskSendMode,
+  type ScheduledTaskUpsertInput,
+  type ScheduledTaskWebhookDeliverySummary,
+  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
+  MAX_WEBHOOK_FILTERS,
+  MIN_SCHEDULED_TASK_INTERVAL_MS,
+  reportedScheduledRunStatus,
+  scheduledTaskThreadMode,
 } from "@t3tools/contracts/scheduledTask";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
@@ -63,16 +76,6 @@ import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
 } from "@t3tools/client-runtime/scheduled-task-send-mode";
-import {
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-  MAX_WEBHOOK_FILTERS,
-  MIN_SCHEDULED_TASK_INTERVAL_MS,
-  reportedScheduledRunStatus,
-  scheduledTaskThreadMode,
-} from "@t3tools/contracts/scheduledTask";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
@@ -127,15 +130,13 @@ import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
-import type { OrchestrationV2ThreadReference } from "@t3tools/contracts/orchestrationV2";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
+// SCIENT-FORK: open a linked task in its environment.
 import { useScheduledTaskLink } from "./useScheduledTaskLink";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";

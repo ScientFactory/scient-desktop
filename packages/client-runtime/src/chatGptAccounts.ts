@@ -1,7 +1,7 @@
 import type { ProviderAuthMethod, ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import { type Msg, msg } from "gt-i18n";
 
-const CHATGPT_METHOD = "chatgpt";
+export const CHATGPT_METHOD = "chatgpt";
 export const OTHER_CHATGPT_ACCOUNT_METHOD = "chatgpt-change-account";
 
 /** The ChatGPT accounts an environment has signed in with before, the current one first. */

@@ -1168,11 +1168,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
           fileSystem,
           path,
           root.directory,
-          root.directory === personalSkillsDirectory
-            ? "personal"
-            : root.prefix && !root.synced
-              ? "plugin"
-              : "other",
+          root.directory === personalSkillsDirectory,
         );
     // SCIENT-FORK:END
 

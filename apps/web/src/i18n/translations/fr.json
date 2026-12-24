@@ -8913,8 +8913,6 @@
   "2ce519c30604fc15": "Utilise le chemin de binaire personnalisé ci-dessous.",
   "6e54baa159d94c6f": "Scient ne peut pas l’installer ici.",
   "52bfb01e71832f1e": ["Géré par Scient · v", ["version"], "."],
-  "ce84e0c74d921247": "Utilise votre Codex installé.",
-  "2928412aad52ca40": "Géré par Scient.",
   "683d07b3a87b79a2": "Scient télécharge et gère Codex pour vous.",
   "66f98835467ce801": "Finalisation de la connexion...",
   "222f13f4adfb81ed": ["Continuez en tant que ", ["email"], " sur OpenAI."],

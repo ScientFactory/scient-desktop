@@ -24,13 +24,13 @@ export const readClaudeSkillText = Effect.fn("readClaudeSkillText")(function* (
 
 /**
  * Skill folders under `root`, nested like Claude's own loader, as paths relative to `root`.
- * Recursive discovery stays inside `root`. Claude also loads direct links from plugin roots.
+ * Recursive discovery stays inside `root`. Direct entries follow T3’s skill lookup.
  */
 export const claudeSkillEntries = Effect.fn("claudeSkillEntries")(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   root: string,
-  kind: "personal" | "plugin" | "other",
+  personal: boolean,
 ) {
   // The root is listed first, exactly as Claude's loader does; a missing root lists nothing.
   let realRoot: string | undefined;
@@ -58,8 +58,8 @@ export const claudeSkillEntries = Effect.fn("claudeSkillEntries")(function* (
       const real = yield* fileSystem.realPath(current.directory).pipe(Effect.option);
       if (Option.isNone(real) || visited.has(real.value)) continue;
       if (!inside(real.value)) {
-        // Match Claude’s direct plugin links without walking the target directory.
-        if (kind === "plugin" && current.depth === 1) result.push(current.relative);
+        // T3 checks SKILL.md on direct links. Never recurse outside the root.
+        if (current.depth === 1) result.push(current.relative);
         continue;
       }
       visited.add(real.value);
@@ -74,7 +74,7 @@ export const claudeSkillEntries = Effect.fn("claudeSkillEntries")(function* (
     // Claude decides which plugins to load. Never expose their children a second time as
     // personal skills, even when the plugin is disabled or its manifest is invalid.
     if (
-      kind === "personal" &&
+      personal &&
       current.depth === 1 &&
       (yield* fileSystem
         .exists(path.join(current.directory, ".claude-plugin", "plugin.json"))
@@ -86,8 +86,7 @@ export const claudeSkillEntries = Effect.fn("claudeSkillEntries")(function* (
       .readDirectory(current.directory)
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     for (const name of [...names].sort()) {
-      if (name.startsWith(".") || (kind === "personal" && current.depth === 0 && name === "synced"))
-        continue;
+      if (name.startsWith(".") || (personal && current.depth === 0 && name === "synced")) continue;
       const child = path.join(current.directory, name);
       const info = yield* fileSystem.stat(child).pipe(Effect.option);
       if (Option.isNone(info) || info.value.type !== "Directory") continue;
