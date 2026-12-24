@@ -193,6 +193,14 @@ it.effect("tells a plugin's Claude Code hooks from its Agent Plugins package's",
           hookEvents: ["SessionStart"],
         },
       });
+      // The plugin's page compares this version with Scient's copy.
+      const contents = yield* Effect.promise(() => readLocalPluginContents(root));
+      expect(contents.agentPlugin).toEqual({
+        name: "lab-tools",
+        specVersion: "1.1.0",
+        author: "Acme",
+        version: "2.0.0",
+      });
       // Another app's plugin.json does not make the folder an Agent Plugins package.
       yield* fs.writeFileString(path.join(root, "plugin.json"), encode({ name: "lab-tools" }));
       expect(yield* pluginRowHooks(root)).toEqual({ hookEvents: ["PreToolUse"] });

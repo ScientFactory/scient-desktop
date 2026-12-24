@@ -1,10 +1,7 @@
 import type { AgentPluginNote } from "@t3tools/contracts/scient/extensions";
-import type { useGT } from "gt-react";
+import { part, plural, type useGT } from "gt-react";
 
 type Gt = ReturnType<typeof useGT>;
-
-const componentLabel = (gt: Gt, component: "mcp" | "hooks" | "skills") =>
-  component === "mcp" ? gt`MCP servers` : component === "hooks" ? gt`Hooks` : gt`Skills`;
 
 /** One sentence for a package note: what Scient leaves out, and why. */
 export function agentPluginNoteText(gt: Gt, note: AgentPluginNote): string {
@@ -12,21 +9,38 @@ export function agentPluginNoteText(gt: Gt, note: AgentPluginNote): string {
     case "field-ignored":
       return gt`plugin.json field “${{ field: note.field }}” is not part of the format; it is ignored.`;
     case "component-off": {
-      const part = componentLabel(gt, note.component);
-      const file = note.component === "skills" ? "skills" : `${note.component}.json`;
-      switch (note.reason) {
-        case "wrong-kind":
-          return note.component === "skills"
-            ? gt`${{ part }} are off: “skills” is a file, not a folder.`
-            : gt`${{ part }} are off: ${{ file }} is a folder, not a file.`;
-        case "not-json":
-          return gt`${{ part }} are off: ${{ file }} is not a JSON object.`;
-        case "no-schema":
-          return gt`${{ part }} are off: ${{ file }} names no Agent Plugins $schema.`;
-        case "other-version":
-          return gt`${{ part }} are off: ${{ file }} targets Agent Plugins ${{ version: note.version ?? "" }}, not the version plugin.json targets.`;
-        case "bad-shape":
-          return gt`${{ part }} are off: ${{ file }} holds fields the format does not define.`;
+      const version = note.version ?? "";
+      switch (note.component) {
+        case "skills":
+          return gt`Skills are off: “skills” is a file, not a folder.`;
+        case "mcp":
+          switch (note.reason) {
+            case "wrong-kind":
+              return gt`MCP servers are off: mcp.json is a folder, not a file.`;
+            case "not-json":
+              return gt`MCP servers are off: mcp.json is not a JSON object.`;
+            case "no-schema":
+              return gt`MCP servers are off: mcp.json names no Agent Plugins $schema.`;
+            case "other-version":
+              return gt`MCP servers are off: mcp.json targets Agent Plugins ${{ version }}, not the version plugin.json targets.`;
+            case "bad-shape":
+              return gt`MCP servers are off: mcp.json holds fields the format does not define.`;
+          }
+          break;
+        case "hooks":
+          switch (note.reason) {
+            case "wrong-kind":
+              return gt`Hooks are off: hooks.json is a folder, not a file.`;
+            case "not-json":
+              return gt`Hooks are off: hooks.json is not a JSON object.`;
+            case "no-schema":
+              return gt`Hooks are off: hooks.json names no Agent Plugins $schema.`;
+            case "other-version":
+              return gt`Hooks are off: hooks.json targets Agent Plugins ${{ version }}, not the version plugin.json targets.`;
+            case "bad-shape":
+              return gt`Hooks are off: hooks.json holds fields the format does not define.`;
+          }
+          break;
       }
       break;
     }
@@ -71,17 +85,22 @@ export function agentPluginNoteText(gt: Gt, note: AgentPluginNote): string {
       break;
     }
     case "link-left-out": {
-      const path = note.path;
-      const reason =
-        note.reason === "outside"
-          ? gt`Scient skipped “${{ path }}” because it points outside the plugin folder.`
-          : note.reason === "broken"
+      const { path, more: count } = note;
+      switch (note.reason) {
+        case "outside":
+          return count === 0
+            ? gt`Scient skipped “${{ path }}” because it points outside the plugin folder.`
+            : gt`${plural({ count }, { one: part`Scient skipped “${{ path }}” and ${{ count }} more link because they point outside the plugin folder.`, other: part`Scient skipped “${{ path }}” and ${{ count }} more links because they point outside the plugin folder.` })}`;
+        case "broken":
+          return count === 0
             ? gt`Scient skipped “${{ path }}” because the link is broken.`
-            : gt`Scient skipped “${{ path }}” because the link creates a loop.`;
-      if (note.more === 0) return reason;
-      return note.more === 1
-        ? gt`${{ reason }} Scient skipped one more link for the same reason.`
-        : gt`${{ reason }} Scient skipped ${{ count: note.more }} more links for the same reason.`;
+            : gt`${plural({ count }, { one: part`Scient skipped “${{ path }}” and ${{ count }} more link because the links are broken.`, other: part`Scient skipped “${{ path }}” and ${{ count }} more links because the links are broken.` })}`;
+        case "loop":
+          return count === 0
+            ? gt`Scient skipped “${{ path }}” because the link creates a loop.`
+            : gt`${plural({ count }, { one: part`Scient skipped “${{ path }}” and ${{ count }} more link because the links create loops.`, other: part`Scient skipped “${{ path }}” and ${{ count }} more links because the links create loops.` })}`;
+      }
+      break;
     }
     case "skill-name-taken": {
       const skill = note.skill;

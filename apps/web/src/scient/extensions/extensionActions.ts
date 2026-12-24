@@ -578,8 +578,8 @@ export function useProviderPluginActions(
   const install = useAtomCommand(installScientPlugin, { reportFailure: true });
   return {
     ...lock,
-    /** Copies this agent's Agent Plugins package into Scient. */
-    addToScient: async () => {
+    /** Copies this agent's Agent Plugins package into Scient, or updates the copy there. */
+    addToScient: async (updating: boolean) => {
       if (lock.locked) return;
       const name = plugin.displayName ?? plugin.name;
       const result = await lock.run("add", () =>
@@ -593,7 +593,12 @@ export function useProviderPluginActions(
         }),
       );
       if (result?._tag === "Success")
-        toastManager.add({ type: "success", title: m(msg`${{ name }} was added to Scient`) });
+        toastManager.add({
+          type: "success",
+          title: updating
+            ? m(msg`${{ name }} was updated in Scient`)
+            : m(msg`${{ name }} was added to Scient`),
+        });
     },
     setEnabled: (enabled: boolean) =>
       lock.run("enable", () =>

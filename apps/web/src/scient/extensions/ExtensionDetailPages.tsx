@@ -86,6 +86,7 @@ import {
   providerExtensionAudience,
   collectProviderExtensionGroups,
   connectorActions,
+  isNewerPackageVersion,
   connectorAuthLabel,
   connectorFacts,
   connectorSourceLabel,
@@ -1670,9 +1671,19 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
           agentPlugin?.hookEvents.length && plugin.enabled
             ? [
                 gt`Hook support`,
-                hookAgents.length
-                  ? hookAgents.map(providerLabel).join(", ")
-                  : gt`No enabled agent reports support for these hooks`,
+                hookAgents.length ? (
+                  <div key="hook-support" className="grid gap-1">
+                    {hookAgents.map(providerLabel).join(", ")}
+                    <MutedLine>
+                      <T>
+                        A server or background task can keep a session open. Its hooks can then
+                        still run after you turn this plugin off.
+                      </T>
+                    </MutedLine>
+                  </div>
+                ) : (
+                  gt`No enabled agent reports support for these hooks`
+                ),
               ]
             : null,
           [
@@ -1790,6 +1801,8 @@ function ProviderPluginDetail({
   const scientCopy = inventory?.plugins.find((item) =>
     isSameAgentPlugin(item.agentPlugin, agentPlugin),
   );
+  const updatesScient =
+    scientCopy !== undefined && isNewerPackageVersion(agentPlugin?.version, scientCopy.version);
   return (
     <DetailLayout
       back="installed"
@@ -1815,13 +1828,13 @@ function ProviderPluginDetail({
                   <T>Use plugin</T>
                 </label>
               ) : null}
-              {agentPlugin !== undefined && !scientCopy ? (
+              {agentPlugin !== undefined && (!scientCopy || updatesScient) ? (
                 <Button
                   variant="outline"
                   disabled={actions.locked}
-                  onClick={() => void actions.addToScient()}
+                  onClick={() => void actions.addToScient(updatesScient)}
                 >
-                  <T>Add to Scient</T>
+                  {updatesScient ? <T>Update in Scient</T> : <T>Add to Scient</T>}
                 </Button>
               ) : null}
               {plugin.canUninstall === true ? (

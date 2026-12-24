@@ -199,14 +199,21 @@ async function contentsWith(
     }
   }
   const hooks = await localPluginHookEvents(root);
-  const { hookEvents: _hookEvents, ...agentPlugin } = (await readAgentPluginRow(root)) ?? {};
+  const manifest = (await readAgentPackage(root))?.manifest;
   return {
     apps: [],
     ...(mcp.requiredKeys === undefined ? {} : { requiredKeys: mcp.requiredKeys }),
     mcpServers: mcp.mcpServers,
     skills,
     ...(hooks.length === 0 ? {} : { hooks }),
-    ...("name" in agentPlugin ? { agentPlugin } : {}),
+    ...(manifest === undefined
+      ? {}
+      : {
+          agentPlugin: {
+            ...packageIdentityOf(manifest),
+            ...(manifest.version === undefined ? {} : { version: manifest.version }),
+          },
+        }),
     commands: await entries(root, "commands"),
     agents: await entries(root, "agents"),
   };
@@ -228,13 +235,8 @@ async function localPluginHookEvents(root: string): Promise<ReadonlyArray<string
   return [...events].slice(0, MAX_ENTRIES);
 }
 
-/**
- * The folder as an Agent Plugins package Scient reads: what it says it is, and the portable hook
- * events of its `hooks.json`. `undefined` for any other plugin.
- */
-export async function readAgentPluginRow(
-  root: string,
-): Promise<ServerProviderPlugin["agentPlugin"]> {
+/** The folder's manifest and hooks as an Agent Plugins package; `undefined` for any other plugin. */
+async function readAgentPackage(root: string) {
   const read = (relativePath: string) =>
     readContainedPluginBytes(root, relativePath).then(
       (bytes) => [{ relativePath, bytes }],
@@ -244,9 +246,18 @@ export async function readAgentPluginRow(
     ...(await read(AGENT_PLUGIN_MANIFEST_FILE)),
     ...(await read("hooks.json")),
   ]);
-  return isExtensionsError(pkg)
-    ? undefined
-    : { ...packageIdentityOf(pkg.manifest), hookEvents: [...pkg.hookEvents] };
+  return isExtensionsError(pkg) ? undefined : pkg;
+}
+
+/**
+ * What a folder's Agent Plugins package says it is, and the portable hook events of its
+ * `hooks.json`. `undefined` for any other plugin.
+ */
+export async function readAgentPluginRow(
+  root: string,
+): Promise<ServerProviderPlugin["agentPlugin"]> {
+  const pkg = await readAgentPackage(root);
+  return pkg && { ...packageIdentityOf(pkg.manifest), hookEvents: [...pkg.hookEvents] };
 }
 
 export async function readLocalPluginSkill(root: string, skillId: string) {

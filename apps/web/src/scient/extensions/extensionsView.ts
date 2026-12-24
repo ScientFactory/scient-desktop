@@ -27,6 +27,7 @@ import { msg, type Msg } from "gt-react";
 import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUtils";
 import type { MessageResolver } from "../../i18n/messages";
 import { normalizeSearchText } from "../../lib/utils";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -177,6 +178,13 @@ export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver)
 }
 
 /** `example.com` from `https://www.example.com/path`; null for anything unparsable. */
+/** Whether a package's version is newer than the installed one; only versions that compare count. */
+export const isNewerPackageVersion = (offered: string | undefined, installed: string): boolean =>
+  offered !== undefined &&
+  parseSemver(offered) !== null &&
+  parseSemver(installed) !== null &&
+  compareSemverVersions(offered, installed) > 0;
+
 export function urlHost(url: string): string | null {
   return parseUrl(url)?.hostname.replace(/^www\./u, "") ?? null;
 }

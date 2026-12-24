@@ -41,8 +41,12 @@ export function useHookSwitchBannerItem(input: {
     id: "plugin-hooks-switch",
     variant: "info",
     icon: <WebhookIcon />,
-    title: gt`Plugin hooks may change in ${{ agent }}`,
-    description: gt`${{ plugins }} may no longer provide hooks after this switch. If a server or background task keeps a session open, its hooks can still run after you turn the plugin off.`,
+    // Several plugins or a long name wrap: the title says it all, so nothing may be cut from it.
+    title: (
+      <span className="whitespace-normal wrap-anywhere">
+        {gt`Hooks from ${{ plugins }} may not run in ${{ agent }}`}
+      </span>
+    ),
     dismissLabel: gt`Dismiss`,
     onDismiss: () => setDismissed(key),
   };
