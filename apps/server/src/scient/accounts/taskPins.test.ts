@@ -164,9 +164,13 @@ describe("connectorIsSomeoneElse", () => {
     expect(refused(row())).toBe(false);
     expect(refused(noa)).toBe(true);
     expect(refused(tenant)).toBe(true);
-    // Another service's account says nothing of this one; signed in again, it may be anyone's.
+    // Another service's account says nothing of this one.
     expect(refused(elsewhere)).toBe(false);
-    expect(refused(noa, 4)).toBe(false);
+    // Signed in again, or its own sign-in removed or renamed, it is still not said to be this one.
+    expect([refused(noa, 4), refused(row(), 4)]).toEqual([true, false]);
+    const gone = { accountId: "acc_gone00001" };
+    expect(refused(row(gone, { username: "noa@example.test" }))).toBe(true);
+    expect(refused(row(gone, { username: "noa@other.test", sites: ["other.test"] }))).toBe(false);
     // Its own sign-in gone, or someone else's by now, a run going on still is who it was.
     expect(refused(noa, 3, pin, [])).toBe(true);
     expect(refused(noa, 3, pin, [row({}, { username: "noa@example.test" })])).toBe(true);

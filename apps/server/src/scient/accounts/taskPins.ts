@@ -263,12 +263,12 @@ export const scheduledRunGateLayer = Layer.effect(
         ),
       );
     };
-    /** What one sign-in says of a run; `quiet`: only a look, which never signs in. */
+    /** What one sign-in says of a run; `insteadOf` the chosen one, a look that never signs in. */
     const decideOn = Effect.fn("ScheduledRunGate.decideOn")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
       pin: TaskPin,
       check: PinCheck,
-      quiet = false,
+      insteadOf?: AccountSummary,
     ) {
       const environmentId = yield* environment.getEnvironmentId;
       const currentVerdict = accounts.snapshot.pipe(
@@ -294,7 +294,7 @@ export const scheduledRunGateLayer = Layer.effect(
         reason: `${verdict.account.name} or its browser profile asks before agents use it, and nobody is there to answer a scheduled run. Allow it in Accounts & secrets.`,
       };
       if (!(yield* usable(task, verdict.account))) return unasked;
-      const look = yield* lookBeforeRun(verdict.account, environmentId, task.id, quiet).pipe(
+      const look = yield* lookBeforeRun(verdict.account, environmentId, task.id, insteadOf).pipe(
         Effect.provideService(AccountsService, accounts),
         Effect.provideService(PreviewAutomationBroker, broker),
       );
@@ -339,13 +339,14 @@ export const scheduledRunGateLayer = Layer.effect(
     ) {
       const chosen = yield* decideOn(task, pin, check);
       const account = check.account;
+      if (account === undefined) return chosen;
       if (!pin.anyWay || pin.environmentId !== (yield* environment.getEnvironmentId)) return chosen;
       if (chosen.class === "worked" || ("stops" in chosen && chosen.stops)) return chosen;
       for (const way of otherWays(pin, yield* accounts.snapshot)) {
         const state = way.signIn?.state;
         if (state !== undefined && state !== "signed-in" && state !== "unknown") continue;
         const using = pinnedAs(way);
-        const found = yield* decideOn(task, { ...pin, ...using }, check, true);
+        const found = yield* decideOn(task, { ...pin, ...using }, check, account);
         if (found.class !== "worked") continue;
         if (pinInUse({ ...pin, using }, yield* accounts.snapshot) === undefined) continue;
         return { ...found, using };

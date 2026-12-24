@@ -329,7 +329,7 @@ checks that the sign-in you chose still works in its profile on this computer, s
 itself when it can. When it doesn't work, the run uses another saved sign-in into the same account,
 if one is signed in and you allow agents to use it and its profile. That is the same username at the
 same site saved in another profile, or a sign-in you marked **Same account as…**, never a guess. If you also keep another account with
-that username at the same site, such as one for each organization, only the sign-in you chose is used.
+that username at the same site, such as one for each organization, only the sign-in you chose is used, until you say they are one account.
 **Only** one sign-in keeps the task to that one. A sign-in or profile set to **Ask me** isn't used,
 because nobody is there to answer: allow it for the task's project, or everywhere. No run ever uses
 someone else's session: when the profile you chose is signed in as another person, the task stops

@@ -7,7 +7,7 @@ import {
   type AccountsSnapshot,
   type ConnectorSummary,
 } from "@t3tools/contracts";
-import { accountServices, confirmedWays } from "@t3tools/shared/scientAccountIdentity";
+import { accountServices, confirmedWays, withSorting } from "@t3tools/shared/scientAccountIdentity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ownAccount, sameAccount } from "./accountSorting";
@@ -234,9 +234,21 @@ describe("sorting", () => {
     const beside = sameAccount({ ...rows, sets: change.sets }, wayOfDrive, refOf(copy))!.change
       .sets;
     const without = ownAccount({ ...rows, sets: beside }, wayOfDrive)!;
-    for (const sets of [beside, without.change.sets])
+    for (const sets of [beside, withSorting(beside, without.change)])
       expect(confirmedWays({ ...rows, sets })(refOf(main))).toEqual([refOf(main)]);
-    expect(without.undo).toMatchObject({ sets: beside, was: without.change.sets });
+    expect(withSorting(withSorting(beside, without.change), without.undo)).toEqual(beside);
+    // Nor does an Undo of the other one's own sorting bring the two together.
+    const at = (sets: AccountsSnapshot["accountSets"] = []) => ({ ...rows, sets });
+    const drive = sameAccount(
+      at(ownAccount(at(), refOf(main))!.change.sets),
+      wayOfDrive,
+      refOf(main),
+    )!;
+    const second = ownAccount(at(drive.change.sets), refOf(copy))!;
+    const both = withSorting(drive.change.sets, second.change);
+    const detached = withSorting(both, ownAccount(at(both), wayOfDrive)!.change);
+    const undone = withSorting(detached, second.undo);
+    expect(confirmedWays(at(undone))(refOf(main))).toEqual([refOf(main)]);
     // Not set apart, the copy comes along with what is said of either.
     for (const way of [main, copy]) {
       const { sets } = sameAccount(rows, wayOfDrive, refOf(way))!.change;

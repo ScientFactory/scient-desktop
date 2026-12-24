@@ -76,6 +76,16 @@ export function rowMark({ details }: Pick<IdentityRow, "details">): string {
     : details.kind;
 }
 
+/** The service a website row was at when it was marked so. A key's mark names none. */
+export function markService(mark: string): string | undefined {
+  try {
+    const [, address] = JSON.parse(mark) as ReadonlyArray<string>;
+    return address && URL.canParse(address) ? serviceOf(new URL(address).origin) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a task's choice of a row means: who it is, in which profile, and what it opens. */
 export const choiceMark = (row: Pick<IdentityRow, "details">): string =>
   row.details.kind === "website"
@@ -90,7 +100,7 @@ export const connectorMark = (connector: Pick<IdentityConnector, "authRevision">
  * The same sign-in kept twice, in two profiles or two rows: one username, exactly the same sites,
  * and the same address on them. No username, or a university's own rules: never the same as another.
  */
-export function signInKey({ details }: Pick<IdentityRow, "details">): string | undefined {
+function signInKey({ details }: Pick<IdentityRow, "details">): string | undefined {
   if (details.kind !== "website" || details.institution || details.proxyUrl) return undefined;
   const username = loginUserKey(details.username?.trim());
   const sites = details.sites.map(loginSiteKey);
@@ -185,8 +195,13 @@ export function withSorting(said: ReadonlyArray<AccountSet>, sorted: SortedWays)
   const keys = sortedKeys(sorted);
   const kept = said.flatMap((set) => {
     const left = set.ways.filter(({ way }) => !keys.has(wayKey(way)));
-    // One way left of several says nothing about it; one set apart alone does.
-    return left.length === set.ways.length ? [set] : left.length > 1 ? [{ ways: left }] : [];
+    // A row left alone stays apart from its copies: whether it was, only the person knows. A
+    // connector left alone was only ever something beside it.
+    return left.length === set.ways.length
+      ? [set]
+      : left.length > 1 || left[0]?.way.type === "account"
+        ? [{ ways: left }]
+        : [];
   });
   return [...kept, ...sorted.sets];
 }
@@ -233,19 +248,22 @@ function rowWay(row: IdentityRow, firstOf: ReadonlyMap<string, string>): Way {
   };
 }
 
+/** The service a connector reaches; a local one with no sign-in is its own. */
+export function connectorService({ auth, displayName, local, url }: IdentityConnector): string {
+  const site =
+    local?.signIn?.site ?? (auth.type === "source-control" ? auth.host : local ? undefined : url);
+  return site === undefined
+    ? displayName
+    : serviceOf(URL.canParse(site) ? new URL(site).hostname : site);
+}
+
 function connectorWay(connector: IdentityConnector): Way {
   const { auth } = connector;
-  const site =
-    connector.local?.signIn?.site ??
-    (auth.type === "source-control" ? auth.host : connector.local ? undefined : connector.url);
   const row = connectorRow(connector);
   return {
     key: `connector:${connector.connectorId}`,
     ref: { type: "connector", connectorId: connector.connectorId },
-    service:
-      site === undefined
-        ? connector.displayName
-        : serviceOf(URL.canParse(site) ? new URL(site).hostname : site),
+    service: connectorService(connector),
     username: auth.type === "source-control" ? auth.account : undefined,
     under: row === undefined ? undefined : `account:${row}`,
   };

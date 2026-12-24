@@ -37,6 +37,7 @@ type SignedIn = Record<string, string | null>;
 const browser = (signedIn: SignedIn, onOpen: (profileId: string) => void = () => {}) => {
   const opened: string[] = [];
   const operations: string[] = [];
+  const urls: string[] = [];
   const service = PreviewAutomationBroker.of({
     connect: () => Effect.succeed(Stream.empty),
     focusHost: () => Effect.void,
@@ -45,8 +46,9 @@ const browser = (signedIn: SignedIn, onOpen: (profileId: string) => void = () =>
       Effect.sync(() => {
         operations.push(request.operation);
         if (request.operation === "open") {
-          const { profileId } = request.input as { profileId: string };
+          const { profileId, url } = request.input as { profileId: string; url: string };
           opened.push(profileId);
+          urls.push(url);
           onOpen(profileId);
           return { tabId: `tab-${profileId}`, tabs: [] } as A;
         }
@@ -62,7 +64,7 @@ const browser = (signedIn: SignedIn, onOpen: (profileId: string) => void = () =>
         } as A;
       }),
   });
-  return { service, opened, operations };
+  return { service, opened, operations, urls };
 };
 
 const gateOf = (accounts: AccountsServiceShape, broker: PreviewAutomationBroker["Service"]) =>
@@ -141,6 +143,29 @@ describe("a task's other ways into its account", () => {
       // Never a mix, nor the one that didn't work.
       expect(yield* uses(first, "first")).toContain("pinned");
       expect(yield* uses(second, "first")).toContain("pinned browser profile");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("looks at the other one where the chosen one is, whichever site it names first", () =>
+    Effect.gen(function* () {
+      const [portal, tasks] = ["https://portal.example.com", "https://example.com"];
+      const loginUrl = "https://example.com/login";
+      const { service, first, row } = yield* twoWays({
+        second: { sites: [portal, tasks], loginUrl },
+      });
+      const { name, details } = yield* row(first);
+      yield* service.save({
+        accountId: first,
+        name,
+        secrets: {},
+        details: { ...details, sites: [tasks, portal], loginUrl } as typeof details,
+      });
+      const pin = pinFor(TASK, yield* row(first), "env-here", projectId)!;
+      yield* service.updateTaskPin(TASK, () => pin);
+      const { service: broker, urls } = browser({ first: null, second: ME });
+      const gate = yield* gateOf(service, broker);
+      expect(yield* gate.beforeRun(task)).toBeUndefined();
+      expect(urls.map((url) => new URL(url).origin)).toEqual([tasks, tasks]);
     }).pipe(Effect.scoped),
   );
 
@@ -411,11 +436,12 @@ describe("a task's other ways into its account", () => {
       // An Undo of the first sorting would lose the second: it changes nothing.
       const late = service.sort({ ways: [one, two], sets: [], was: [{ ways: as }] });
       expect((yield* late.pipe(Effect.flip)).reason).toBe("conflict");
-      expect((yield* service.snapshot).accountSets).toEqual([{ ways: [as[1]] }]);
+      const apart = [{ ways: [as[0]!] }, { ways: [as[1]!] }];
+      expect((yield* service.snapshot).accountSets).toEqual(apart);
       opened.length = 0;
       expect(yield* gate.beforeRun(task)).toContain("signed out");
       expect(opened).not.toContain("second");
-      yield* service.sort({ ways: [two], sets: [], was: [{ ways: [as[1]!] }] });
+      yield* service.sort({ ways: [one, two], sets: [], was: apart });
       expect((yield* service.snapshot).accountSets).toBeUndefined();
     }).pipe(Effect.scoped),
   );
@@ -477,6 +503,12 @@ describe("a task's other ways into its account", () => {
         }).length;
       expect(waysOf([north, copy])).toBe(1);
       expect(waysOf([north, copy, south])).toBe(0);
+      expect(waysOf([north, copy, { ...at[0]!, accountId: south.accountId }])).toBe(0);
+      // So does the other one's own name for it.
+      const alias = site(copy, { username: "dana" });
+      const other2 = site(south, { username: "dana" });
+      expect(waysOf([north, alias], said(north, alias))).toBe(1);
+      expect(waysOf([north, alias, other2], said(north, alias))).toBe(0);
       // Unless the person said that is the same account.
       expect(waysOf([north, copy, south], said(north, copy, south))).toBeGreaterThan(0);
       // It may open more sites than it did, not others.

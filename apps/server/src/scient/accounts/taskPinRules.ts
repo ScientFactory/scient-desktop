@@ -11,6 +11,9 @@ import {
 } from "@t3tools/contracts";
 import {
   confirmedWays,
+  connectorService,
+  markService,
+  rowMark,
   serviceOf,
   signInAddress,
   type IdentityConnector,
@@ -44,6 +47,7 @@ type PinnedSignIn = NonNullable<TaskPin["using"]>;
 
 const siteKeys = ({ sites }: { readonly sites: ReadonlyArray<string> }) =>
   sites.map((site) => loginSiteKey(site) ?? site);
+const sitesOf = ({ details }: AccountSummary) => ("sites" in details ? siteKeys(details) : []);
 
 /** Whether `row` still is the sign-in `pin` names. It may open more sites since, never others. */
 export const stillPinned = (
@@ -103,31 +107,10 @@ const opensAll = (chosen: AccountSummary, row: AccountSummary) => {
 };
 
 /**
- * Whether another account here has the chosen one's username at its site but signs in elsewhere,
- * such as another tenant's. A look at the site reads a username, so it could take one for the other.
- */
-const hasNamesake = (
-  chosen: AccountSummary,
-  accounts: ReadonlyArray<AccountSummary>,
-  confirmed: ReadonlySet<string>,
-) => {
-  if (chosen.details.kind !== "website" || chosen.details.loginUrl === undefined) return false;
-  const [sites, address] = [siteKeys(chosen.details), signInAddress(chosen.details)];
-  return accounts.some(
-    ({ accountId, details }) =>
-      !confirmed.has(accountId) &&
-      details.kind === "website" &&
-      details.loginUrl !== undefined &&
-      loginUserKey(details.username) === loginUserKey(usernameOf(chosen)) &&
-      siteKeys(details).some((site) => sites.includes(site)) &&
-      signInAddress(details) !== address,
-  );
-};
-
-/**
  * The other sign-ins a run of `pin` may use when its chosen one doesn't work: confirmed the same
- * account, opening the same sites, and allowed without asking. None once the chosen one changed,
- * or where a look couldn't tell it from another account.
+ * account, opening the same sites, and allowed without asking. None once the chosen one changed. A
+ * look reads a username off the site, so none either that another sign-in kept here for one of
+ * those sites has too, not said to be this account: another tenant's, as far as a look can tell.
  */
 export function otherWays(
   pin: TaskPin,
@@ -142,7 +125,15 @@ export function otherWays(
       accountId: pin.accountId,
     }).flatMap((way) => (way.type === "account" ? [way.accountId] : [])),
   );
-  if (hasNamesake(chosen, accounts, confirmed)) return [];
+  const hasNamesake = (row: AccountSummary) => {
+    const sites = [chosen, row].flatMap(sitesOf);
+    return accounts.some(
+      (other) =>
+        !confirmed.has(other.accountId) &&
+        loginUserKey(usernameOf(other)) === loginUserKey(usernameOf(row)) &&
+        sitesOf(other).some((site) => sites.includes(site)),
+    );
+  };
   return accounts.filter(
     (row) =>
       row !== chosen &&
@@ -155,44 +146,43 @@ export function otherWays(
         projectId: pin.projectId as ProjectId | undefined,
         unattended: true,
       }).decision === "allowed" &&
-      opensAll(chosen, row),
+      opensAll(chosen, row) &&
+      !hasNamesake(row),
   );
 }
 
 /**
- * Whether the person put this connector, as it is signed in now, with someone else at a service a
- * pinned task runs at. One nobody has said that of may be anyone's, and stays usable. When who the
- * task is can't be told, its pin unreadable or its row gone or changed, any the person said is
- * somebody may be someone else.
+ * Whether the person put this connector with something other than the pinned sign-in, at a service
+ * the task runs at. As they said it, whatever became of those rows or its grant since. One they
+ * never sorted stays usable; when the pin or its row can't be read, any they sorted is refused.
  */
 export function connectorIsSomeoneElse(
   pin: TaskPin | "unreadable",
   { accounts, accountSets }: PinnedAmong,
   connector: IdentityConnector,
 ): boolean {
-  const row =
-    pin === "unreadable" ? undefined : accounts.find((each) => each.accountId === pin.accountId);
-  if (pin === "unreadable" || !stillPinned(pin, row))
-    return !!accountSets?.some(({ ways }) =>
-      ways.some(({ way }) => way.type === "connector" && way.connectorId === connector.connectorId),
-    );
-  const servicesOf = ({ details }: AccountSummary) =>
-    details.kind === "website" ? details.sites.map(serviceOf) : [];
-  const services = new Set(servicesOf(row));
-  const theirs = confirmedWays({ accounts, connectors: [connector], sets: accountSets })({
-    type: "connector",
-    connectorId: connector.connectorId,
-  }).flatMap((way) =>
-    way.type === "account"
-      ? accounts.filter(
-          (each) =>
-            each.accountId === way.accountId &&
-            usernameOf(each) &&
-            servicesOf(each).some((service) => services.has(service)),
-        )
-      : [],
+  const said = accountSets?.find(({ ways }) =>
+    ways.some(({ way }) => way.type === "connector" && way.connectorId === connector.connectorId),
+  )?.ways;
+  if (said === undefined) return false;
+  const rowOf = (accountId: string) => accounts.find((row) => row.accountId === accountId);
+  const row = pin === "unreadable" ? undefined : rowOf(pin.accountId);
+  if (pin === "unreadable" || !stillPinned(pin, row)) return true;
+  const services = said.flatMap(({ way, as }) => {
+    if (way.type === "connector") return [];
+    const now = rowOf(way.accountId);
+    return [markService(as), ...(now ? sitesOf(now).map(serviceOf) : [])];
+  });
+  const here = new Set(sitesOf(row).map(serviceOf));
+  return (
+    !said.some(
+      ({ way, as }) =>
+        way.type === "account" && way.accountId === row.accountId && as === rowMark(row),
+    ) &&
+    [connectorService(connector), ...services].some(
+      (service) => service !== undefined && here.has(service),
+    )
   );
-  return theirs.length > 0 && !theirs.includes(row);
 }
 
 /**

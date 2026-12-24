@@ -331,7 +331,8 @@ The person's sorting is the only thing stored: `accountSets`, written by `accoun
 set is no longer guessed about; a set of one is an account of its own. A set is all there is to its
 account: a copy of one of its rows, kept out before or saved later, joins only when the person says so,
 or the first connector put beside a row they set apart would bring back what they set it apart from.
-A row nobody sorted brings its own copies along when it is first sorted (`sameAccount`). Each member keeps what it was
+A row nobody sorted brings its own copies along when it is first sorted (`sameAccount`), and one left
+alone when the rest of its set is taken away stays an account of its own (`withSorting`). Each member keeps what it was
 (`as`: username and tenant, or a connector's `authRevision`). Once that differs the way is confirmed no
 longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
 says no name, is still shown there. "Same account as…" lists confirmed accounts (`accountTargets`), never
@@ -2038,8 +2039,9 @@ this visit, not the row: a university that keeps its last signed-in through a fa
 **Another way in.** When the chosen row is signed out, out of reach or not usable by the task, and the
 pin has `anyWay`, the gate looks at its `otherWays`: confirmed the same account, opening every site the
 chosen row does at the same sign-in address, and usable by the task's project without asking, profile
-included, so one set to Ask counts only once approved for the project. None counts while another account here has the
-same username at that site under another address (`hasNamesake`): the look reads a username, so it could
+included, so one set to Ask counts only once approved for the project. It is looked at in its own profile but where the chosen row is checked (`lookBeforeRun`'s `insteadOf`),
+since it can list its sites in another order. One counts for nothing while another row here, not confirmed
+the same, has its username at one of those sites (`hasNamesake`): the look reads a username, so it could
 take one tenant for the other. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
 instead. Another way that shows someone else is only passed over: it is never used, and which way is
 looked at first must not decide whether the task runs. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
@@ -2120,8 +2122,9 @@ run's tabs, existing ones included, are in it. Papers the run asks for carry the
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
 signs in. A connector the person put with another account at the pin's service is refused
-(`connectorIsSomeoneElse`): with someone not confirmed the same as the pinned row, at any service that
-row opens. One nobody sorted
+(`connectorIsSomeoneElse`): put with anything but the pinned row, when it or what it was put with is at a
+service that row opens. It goes by what the person said, so signing the connector in again, or removing
+or renaming the row it was put with, frees nothing. One nobody sorted
 may be anyone's and stays usable. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 

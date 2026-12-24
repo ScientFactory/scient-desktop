@@ -10,7 +10,6 @@ import {
   connectorMark,
   rowMark,
   setsTouched,
-  signInKey,
   wayKey,
   withSorting,
 } from "@t3tools/shared/scientAccountIdentity";
@@ -41,38 +40,9 @@ function named({ accounts, connectors }: Sortable, way: AccountWayRef) {
 /** Who `way` is now, to tell whether it still is when the person has chosen. */
 export const wayMark = (input: Sortable, way: AccountWayRef) => named(input, way)?.as;
 
-const sortedIn = (sets: ReadonlyArray<AccountSet>) =>
-  new Set(sets.flatMap(({ ways }) => ways.map(({ way }) => wayKey(way))));
-
-/**
- * The sets that lose all but one row to `sorted`, where the row was kept from a copy of itself: it
- * still is. Otherwise one way left says nothing.
- */
-function leftApart({ accounts, sets }: Sortable, sorted: AccountsSortInput): AccountSet[] {
-  const moved = sortedIn(sorted.sets);
-  const still = sortedIn(withSorting(sets, sorted));
-  return setsTouched(sets, sorted).flatMap(({ ways }) => {
-    const [left, more] = ways.filter(({ way }) => !moved.has(wayKey(way)));
-    const row =
-      left?.way.type === "account" && more === undefined
-        ? accounts.find((each) => wayKey(left.way) === `account:${each.accountId}`)
-        : undefined;
-    const key = row && rowMark(row) === left!.as ? signInKey(row) : undefined;
-    return key !== undefined &&
-      accounts.some(
-        (each) =>
-          each !== row && signInKey(each) === key && !still.has(`account:${each.accountId}`),
-      )
-      ? [{ ways: [left!] }]
-      : [];
-  });
-}
-
-function sorting(input: Sortable, set: AccountSet): Sorting {
-  const { sets } = input;
+function sorting({ sets }: Sortable, set: AccountSet): Sorting {
   const ways = set.ways.map(({ way }) => way);
-  const one = { ways, sets: [set], was: [] };
-  const sorted = { ways, sets: [set, ...leftApart(input, one)] };
+  const sorted = { ways, sets: [set] };
   const before = setsTouched(sets, sorted);
   const touched = new Map(
     [...ways, ...before.flatMap((each) => each.ways.map(({ way }) => way))].map((way) => [
@@ -100,7 +70,7 @@ export function sameAccount(
 ): Sorting | undefined {
   const [one, other] = [named(input, way), named(input, target)];
   if (!one || !other) return undefined;
-  const sorted = sortedIn(input.sets);
+  const sorted = new Set(input.sets.flatMap(({ ways }) => ways.map((each) => wayKey(each.way))));
   const waysOf = confirmedWays(input);
   const copies = (of: AccountWayRef) =>
     of.type === "connector" || sorted.has(wayKey(of))

@@ -861,16 +861,17 @@ export interface RunLook {
 
 /**
  * Before a pinned task's run: the renewal look in the row's own profile, which signs in once by
- * itself if signed out and nothing stops it, never when `quiet`. What this visit found, and
+ * itself if signed out and nothing stops it. What this visit found, and
  * whether it reached the site; a browser that can't be reached reaches nothing.
  */
 export const lookBeforeRun = (
   account: AccountSummary,
   environmentId: EnvironmentId,
   taskId: string,
-  quiet = false,
+  /** The chosen sign-in this one would run in place of: only looked at, where that one is. */
+  insteadOf?: AccountSummary,
 ) => {
-  const url = checkAddress(account);
+  const url = checkAddress(insteadOf ?? account);
   // A Google row is what Google last said of it.
   if (isGoogleSessionRow(account))
     return Effect.succeed<RunLook>({
@@ -883,7 +884,7 @@ export const lookBeforeRun = (
   const visit: Visit = {
     unreachable: false,
   };
-  return checkOne(account, url, "task", false, quiet, visit, taskId).pipe(
+  return checkOne(account, url, "task", false, insteadOf !== undefined, visit, taskId).pipe(
     // The sign-in flow can land on an account chooser or a different session.
     Effect.filterOrElse(
       () => !visit.renewed,
