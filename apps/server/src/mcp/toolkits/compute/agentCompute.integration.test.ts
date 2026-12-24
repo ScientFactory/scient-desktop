@@ -220,7 +220,7 @@ describe.runIf(Boolean(TEST_PYTHON))("agent compute tools", () => {
             run: file.run.run,
           }),
         );
-        expect(retrieved.wrote).toEqual(file.wrote);
+        expect("wrote" in retrieved && retrieved.wrote).toEqual(file.wrote);
         expect("session" in file && file.session.session).toBe(first.session.session);
         const history = yield* gateway.listAllExecutions({
           cwd: projectRoot,
