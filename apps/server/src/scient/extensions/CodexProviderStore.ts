@@ -647,7 +647,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             name: plugin.interface?.displayName?.trim() || sharedPluginDisplayName(plugin.name),
             description: `${plugin.name} ${plugin.interface?.shortDescription ?? ""}`,
           }),
-          addableFirst,
+          // Many plugins are named for a common search; OpenAI's own order tells more.
+          { tie: addableFirst, names: "exact" },
         );
         for (const item of listings) {
           const { plugin } = item;

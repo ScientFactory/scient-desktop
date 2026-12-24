@@ -30,13 +30,16 @@ const TITLE_SCORE = { word: 8, start: 6, inside: 2 } as const;
 const TEXT_SCORE = { word: 4, start: 3, inside: 1 } as const;
 
 /** How well an extension answers a search, higher first; undefined when a term is nowhere in it. */
-export function scoreExtension(
+function scoreExtension(
   terms: ReadonlyArray<string>,
   text: ExtensionSearchText,
+  names: "first" | "exact",
 ): number | undefined {
-  const name = searchWords(text.name);
+  const phrase = terms.join(" ");
+  const fullName = searchWords(text.name);
+  const name = names === "first" || fullName === phrase ? fullName : "";
   const tagline = searchWords(text.tagline ?? "");
-  const description = searchWords(text.description ?? "");
+  const description = searchWords(`${text.name} ${text.description ?? ""}`);
   let score = 0;
   for (const term of terms) {
     const titled = [wordMatch(name, term), wordMatch(tagline, term)].map((match) =>
@@ -47,26 +50,31 @@ export function scoreExtension(
     if (best === 0) return undefined;
     score += best;
   }
-  const phrase = terms.join(" ");
-  if (phrase === "") return score;
   if (name === phrase) return score + 20;
   return name.startsWith(`${phrase} `) ? score + 3 : score;
 }
 
-/** The items a search finds, best first. `tie` orders equal ones; without it they keep their order. */
+/**
+ * The items a search finds, best first. `tie` orders equal ones; without it they keep their order.
+ * With `names: "exact"`, only the very name searched for leads: for a huge store whose own order
+ * says more than names picked to match common searches.
+ */
 export function rankExtensions<T>(
   items: Iterable<T>,
   terms: ReadonlyArray<string>,
   textOf: (item: T) => ExtensionSearchText,
-  tie?: (left: T, right: T) => number,
+  options: {
+    readonly tie?: (left: T, right: T) => number;
+    readonly names?: "first" | "exact";
+  } = {},
 ): T[] {
   if (terms.length === 0) return [...items];
   const found: Array<{ readonly item: T; readonly score: number }> = [];
   for (const item of items) {
-    const score = scoreExtension(terms, textOf(item));
+    const score = scoreExtension(terms, textOf(item), options.names ?? "first");
     if (score !== undefined) found.push({ item, score });
   }
   return found
-    .sort((left, right) => right.score - left.score || (tie?.(left.item, right.item) ?? 0))
+    .sort((left, right) => right.score - left.score || (options.tie?.(left.item, right.item) ?? 0))
     .map(({ item }) => item);
 }

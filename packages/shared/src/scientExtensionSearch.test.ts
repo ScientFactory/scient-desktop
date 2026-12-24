@@ -27,6 +27,22 @@ it("puts the named extension first, then name matches, then descriptions, then l
   ).toEqual(["PubMed", "Wallpapers.ai"]);
 });
 
+it("can leave a store's own order alone, but for the exact name", () => {
+  const store = [
+    ["Resend", "Email for developers"],
+    ["Email Domain Doctor", "Checks"],
+    ["Email", "Mailbox"],
+    ["Freemails", "Mail"],
+  ] as const;
+  const names = rankExtensions(
+    store,
+    extensionSearchTerms("email"),
+    ([name, description]) => ({ name, description }),
+    { names: "exact" },
+  ).map(([name]) => name);
+  expect(names).toEqual(["Email", "Resend", "Email Domain Doctor", "Freemails"]);
+});
+
 it("needs every word, in any order and punctuation, and keeps equal matches in order", () => {
   const items = [
     ["Drive", "Files"],

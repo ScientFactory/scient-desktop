@@ -418,44 +418,45 @@ function DiscoverSearchResults({ query }: { readonly query: string }) {
     entry.installedConnectorId !== undefined && shownConnectorIds.has(entry.installedConnectorId);
   const picks = (curated.data?.entries ?? []).filter((entry) => !installedHere(entry));
   const pickNames = new Set(curated.data?.entries.map((entry) => entry.name));
-  const matches = rankExtensions(
-    [
-      ...connectors.map((connector) => ({
-        text: connectorSearchText(connector),
-        row: (
-          <ConnectorItem
-            key={connector.connectorId}
-            connector={connector}
-            entry={catalogList.find(
-              (entry) => entry.installedConnectorId === connector.connectorId,
-            )}
-          />
-        ),
-      })),
-      ...accountServicesFor(undefined, query, messages).map((service) => ({
-        text: accountServiceSearchText(service, messages),
-        row: <AccountServiceItem key={`account:${service.id}`} service={service} />,
-      })),
-      ...(inventory?.plugins ?? []).map((plugin) => ({
-        text: {
-          name: plugin.displayName,
-          tagline: plugin.description,
-          description: plugin.publisher,
-        },
-        row: <PluginItem key={plugin.pluginId} plugin={plugin} />,
-      })),
-      ...picks.map((entry) => ({
-        text: pickSearchText(entry),
-        row: <EntryItem key={entry.name} entry={entry} />,
-      })),
-    ],
-    terms,
-    ({ text }) => text,
-  ).map(({ row }) => row);
-  // The picks can answer with a subject's category instead: use it when nothing matches directly.
-  const rows = matches.length
-    ? matches
-    : picks.map((entry) => <EntryItem key={entry.name} entry={entry} />);
+  const pickRows = picks.map((entry) => ({
+    text: pickSearchText(entry),
+    leads: entry.categories.includes("most-used"),
+    row: <EntryItem key={entry.name} entry={entry} />,
+  }));
+  const candidates = [
+    ...connectors.map((connector) => ({
+      text: connectorSearchText(connector),
+      leads: true,
+      row: (
+        <ConnectorItem
+          key={connector.connectorId}
+          connector={connector}
+          entry={catalogList.find((entry) => entry.installedConnectorId === connector.connectorId)}
+        />
+      ),
+    })),
+    ...accountServicesFor(undefined, query, messages).map((service) => ({
+      text: accountServiceSearchText(service, messages),
+      leads: service.categories.includes("most-used"),
+      row: <AccountServiceItem key={`account:${service.id}`} service={service} />,
+    })),
+    ...(inventory?.plugins ?? []).map((plugin) => ({
+      text: {
+        name: plugin.displayName,
+        tagline: plugin.description,
+        description: plugin.publisher,
+      },
+      leads: false,
+      row: <PluginItem key={plugin.pluginId} plugin={plugin} />,
+    })),
+    ...pickRows,
+  ];
+  // Of equal matches, what the user added and what nearly everyone uses come first.
+  const matches = rankExtensions(candidates, terms, ({ text }) => text, {
+    tie: (left, right) => Number(right.leads) - Number(left.leads),
+  });
+  // A subject no pick names ("chemistry") answers with its category's picks: they follow.
+  const rows = [...new Set([...matches, ...pickRows])].map(({ row }) => row);
   return (
     <div className="group/results grid min-w-0 gap-10">
       <div className="hidden gap-3 has-[li]:grid">

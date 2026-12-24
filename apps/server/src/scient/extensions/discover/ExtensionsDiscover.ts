@@ -11,15 +11,10 @@ import {
   type DiscoverPage,
   type DiscoverRemote,
   type ExtensionCategory,
-  type ListedExtensionCategory,
   LocalBundleDownload,
   LocalPackage,
 } from "@t3tools/contracts/scient/extensions";
-import {
-  extensionSearchTerms,
-  rankExtensions,
-  scoreExtension,
-} from "@t3tools/shared/scientExtensionSearch";
+import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -413,23 +408,15 @@ const mostUsed = (server: CuratedServer) => (server.categories.includes("most-us
  * ones in its category instead.
  */
 const searchCurated = (servers: ReadonlyArray<CuratedServer>, terms: ReadonlyArray<string>) => {
-  const found = rankExtensions(
-    servers,
-    terms,
-    curatedText,
-    (left, right) => mostUsed(left) - mostUsed(right),
-  );
-  if (found.length > 0) return found;
-  const subjectText = (category: ListedExtensionCategory) => ({
-    name: CATALOG_SECTIONS[category].title,
-    description: `${CATALOG_SECTIONS[category].description} ${CATEGORY_SEARCH_WORDS[category] ?? ""}`,
+  const found = rankExtensions(servers, terms, curatedText, {
+    tie: (left, right) => mostUsed(left) - mostUsed(right),
   });
-  const [subject] = rankExtensions(CATALOG_CATEGORY_ORDER, terms, subjectText);
-  // A word or the start of one, never letters inside another word.
-  return subject !== undefined &&
-    terms.every((term) => (scoreExtension([term], subjectText(subject)) ?? 0) > 2)
-    ? serversIn(servers, subject)
-    : [];
+  if (found.length > 0) return found;
+  const subject = CATALOG_CATEGORY_ORDER.find((category) => {
+    const words = CATEGORY_SEARCH_WORDS[category]?.split(" ") ?? [];
+    return terms.every((term) => words.includes(term));
+  });
+  return subject === undefined ? [] : serversIn(servers, subject);
 };
 
 /** The publisher part of a Registry name: "io.github.someone" in "io.github.someone/server". */
@@ -457,8 +444,10 @@ const rankRegistry = (entries: ReadonlyArray<DiscoverEntry>, terms: ReadonlyArra
       name: entry.title ?? entry.name.split("/").slice(1).join(" "),
       description: `${entry.name} ${entry.description ?? ""}`,
     }),
-    (left, right) =>
-      Number(right.installable) - Number(left.installable) || turn.get(left)! - turn.get(right)!,
+    {
+      tie: (left, right) =>
+        Number(right.installable) - Number(left.installable) || turn.get(left)! - turn.get(right)!,
+    },
   );
 };
 

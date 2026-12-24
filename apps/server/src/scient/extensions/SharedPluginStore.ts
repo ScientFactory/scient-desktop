@@ -568,10 +568,12 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
           name: entry.displayName,
           description: `${entry.name} ${entry.marketplace} ${entry.description}`,
         }),
-        (left, right) =>
-          Number(Boolean(left.entry.disabledReason)) -
-            Number(Boolean(right.entry.disabledReason)) ||
-          (popularity?.get(right.entry.id) ?? 0) - (popularity?.get(left.entry.id) ?? 0),
+        {
+          tie: (left, right) =>
+            Number(Boolean(left.entry.disabledReason)) -
+              Number(Boolean(right.entry.disabledReason)) ||
+            (popularity?.get(right.entry.id) ?? 0) - (popularity?.get(left.entry.id) ?? 0),
+        },
       );
       const [start, snapshot, extra] = (input.cursor || "0").split(":");
       const offset = Number(start);

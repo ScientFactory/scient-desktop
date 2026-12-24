@@ -578,8 +578,10 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
           ...plugin.keywords,
         ].join(" "),
       }),
-      (left, right) =>
-        Number(Boolean(left.entry.disabledReason)) - Number(Boolean(right.entry.disabledReason)),
+      {
+        tie: (left, right) =>
+          Number(Boolean(left.entry.disabledReason)) - Number(Boolean(right.entry.disabledReason)),
+      },
     );
     const suggested =
       input.preview === true &&

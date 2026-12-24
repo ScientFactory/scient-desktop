@@ -94,9 +94,15 @@ vi.mock("../../state/query", async (original) => ({
       entries:
         state.search && input?.scope
           ? (input.scope === "curated"
-              ? ["Citations", "Demo papers"]
+              ? ["Subject pick", "Citations", "Demo papers"]
               : ["Citations", ...Array.from({ length: 9 }, (_, index) => `Public ${index}`)]
-            ).map((name) => ({ name, title: name, description: "Demo", remotes: [] }))
+            ).map((name) => ({
+              name,
+              title: name,
+              description: name === "Subject pick" ? "" : "Demo",
+              categories: [],
+              remotes: [],
+            }))
           : [],
     },
   }),
@@ -288,6 +294,8 @@ it("lists ranked picks, then agents' stores, then a few public servers", async (
     // The pick named for the search leads the one that only mentions it.
     "Demo papers",
     "Citations",
+    // Found by its subject, not its words.
+    "Subject pick",
     // One per store.
     "Demo",
     "Demo",
