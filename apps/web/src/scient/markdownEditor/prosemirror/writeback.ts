@@ -753,7 +753,7 @@ export class ScientMarkdownWriteback {
       {
         pending: [],
         boundaryProven: true,
-        referencesConfirmed: false,
+        referencesConfirmed: this.definesAsProjected(ledger),
         loneSurrogate: null,
         anchor: { ledger, regions: [] },
       },
@@ -1300,7 +1300,9 @@ export class ScientMarkdownWriteback {
       {
         pending,
         boundaryProven: snapshot.boundaryProven,
-        referencesConfirmed: false,
+        // Without later regions the anchor is the ledger of this very text.
+        referencesConfirmed:
+          snapshot.anchor?.regions.length === 0 && this.definesAsProjected(snapshot.anchor.ledger),
         loneSurrogate: snapshot.loneSurrogate,
         anchor: snapshot.anchor,
       },
@@ -1309,6 +1311,12 @@ export class ScientMarkdownWriteback {
     );
     this.latest = adopted;
     return adopted;
+  }
+
+  /** Whether `ledger` holds the reference definitions the projection was read with. */
+  private definesAsProjected(ledger: MarkdownSourceLedger): boolean {
+    const environment = scientMarkdownParseEnvironment(ledger);
+    return changedReferenceLabels(this.projection.parseEnvironment, environment).size === 0;
   }
 
   /**
@@ -1326,12 +1334,8 @@ export class ScientMarkdownWriteback {
     const ledger = definitionFree ? this.ledger : this.contextLedger(snapshot);
     // A text without a ledger is refused by `prepare`.
     if (!ledger) return null;
-    const environment = scientMarkdownParseEnvironment(ledger);
-    if (changedReferenceLabels(projection.parseEnvironment, environment).size === 0) {
-      snapshot.referencesConfirmed = true;
-      return null;
-    }
-    return environment;
+    snapshot.referencesConfirmed = this.definesAsProjected(ledger);
+    return snapshot.referencesConfirmed ? null : scientMarkdownParseEnvironment(ledger);
   }
 
   /**
