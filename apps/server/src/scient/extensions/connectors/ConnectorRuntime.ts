@@ -922,7 +922,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     agent: ProviderInstanceId | undefined,
   ) =>
     Effect.acquireRelease(
-      Effect.map(savedStore.read, (state) => {
+      Effect.suspend(() => {
         const access = new AbortController();
         const check = (next: ConnectorStateData, view: ConnectorChoiceView) => {
           const current = next.connectors.find((entry) => entry.connectorId === record.connectorId);
@@ -939,10 +939,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           )
             access.abort();
         };
+        // Watch first, then read: a save landing in between is seen by one or the other. The route
+        // checked the grant earlier, and admission may have yielded since.
         activeGrants.add(check);
-        // Admission may have yielded since the route checked the grant.
-        check(state, choiceViewOf(state));
-        return { signal: access.signal, check };
+        return Effect.map(savedStore.read, (state) => {
+          check(state, choiceViewOf(state));
+          return { signal: access.signal, check };
+        });
       }),
       ({ check }) =>
         Effect.sync(() => {
