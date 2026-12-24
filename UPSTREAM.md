@@ -3320,6 +3320,11 @@ Threads any link starts already get Accounts, connectors and WhatsApp the way lo
 Accounts and connector tools act as the calling thread, so a link reaches them through a thread it
 starts there.
 
+On 2026-12-24 the owner decided when Scient may close an agent's Compute session: only an idle one,
+and only when another session needs its slot. There is no idle timer, and saving and restoring session
+variables is not being built for now. Another agent may take the slot of a session unused for 10
+minutes; see "Room on the host" in `docs/internals/scient-compute.md`.
+
 Known limits still to remove, each after its check:
 
 - **Browser tabs without a profile:** first protect tabs where a connector waits for the user to
