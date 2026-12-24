@@ -59,13 +59,16 @@ A rename takes the file's history along. A delete keeps a copy.
 `packages/scient-document/src/persistenceCoordinator.ts` owns this. Ordinary
 save failures retry instead of entering the former unknown/review workflow.
 Pending renames and older-record recovery still have attention and reviewed
-confirmation paths; they can prevent an immediate flush.
+confirmation paths; they can prevent an immediate flush. A rename whose outcome is unknown
+holds saves until it is replayed. Closing the document or typing on doesn't stop the replay.
 
 - A failed save goes again after 0.25, 1, 3, 10, then every 30 seconds, for as long
   as it takes. Typing on doesn't shorten the delay or hide a failure that lasts; a
   save that lands, a reconnect or `retry` starts over. Saving by hand doesn't wait out
   the delay. Before going again over newer typing or an undo it reads what landed, so
-  undone text is never sent.
+  undone text is never sent. That a save is due is one fact (`saveDue`), never worked out
+  from the shown error: with unsaved text, a connection, and nothing put off or waiting for
+  the person, a write, a read or a timer is always outstanding.
 - Brief holds stay out of sight. A failure that lasts, or isn't transient, shows one
   notice (`ScientMarkdownPersistenceNotice`, shared by Markdown and LaTeX) with the
   real reason and **Save a copy**.
