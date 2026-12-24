@@ -331,7 +331,9 @@ The person's sorting is the only thing stored: `accountSets`, written by `accoun
 set is no longer guessed about; a set of one is an account of its own. A set is all there is to its
 account: a copy of one of its rows, kept out before or saved later, joins only when the person says so,
 or the first connector put beside a row they set apart would bring back what they set it apart from.
-A row nobody sorted brings its own copies along when it is first sorted (`sameAccount`), and a way left
+A row nobody sorted brings its own copies along when it is first sorted (`sameAccount`). A connector and
+the one row it uses are always sorted together (`inseparable`), so one given another key later is known to
+have been put somewhere. A way left
 alone when the rest of its set is taken away stays an account of its own (`withSorting`). A set also keeps
 the `services` its rows were at, since a connector names none of them. Each member keeps what it was
 (`as`: username and tenant; for a key, which key it holds, by the hint Scient shows; for a connector, its
@@ -2125,12 +2127,14 @@ profile or username changed (reason `pinned`). `forSession` lists only the pinne
 run's tabs, existing ones included, are in it. Papers the run asks for carry the task
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
-signs in. A connector the person put with another account at the pin's service is refused
+signs in. That session is Main's for a row naming no profile, where the pin's check looked, not the
+new tabs' default. A connector the person put with another account at the pin's service is refused
 (`connectorIsSomeoneElse`): sorted, not confirmed as the pinned row's now, and it or the account it was
 put with or set apart from (`services`) at a service that row opens. Removing or renaming the row it was
 put with frees nothing, and signed in again or given another key it is nobody's until the person says whose it
 is. The runtime asks it of the record the request goes out with (`refuses`). One nobody sorted, itself or by its row,
-may be anyone's and stays usable. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. A run whose records
+may be anyone's and stays usable. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
+tools once a session (OMP) may keep the empty list of a refused run until its session starts again. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 
 Pinning checks the task where it lives: it must be this project's and not webhook-run, since a

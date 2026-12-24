@@ -16,6 +16,7 @@ import {
   type AccountsSortInput,
   type AccountTaskPin,
   type ConnectorSummary,
+  type ConnectorUpdateInput,
 } from "@t3tools/contracts";
 import {
   confirmedWays,
@@ -156,6 +157,14 @@ function accountsServer(accounts: ReadonlyArray<AccountSummary>, pins: AccountTa
     plugins: [],
     diagnostics: [],
   };
+  const connectorWrites: ConnectorUpdateInput[] = [];
+  const updateConnector = (input: ConnectorUpdateInput) =>
+    Effect.sync(() => {
+      connectorWrites.push(input);
+      const updatedAt = `2026-12-24T00:00:0${connectorWrites.length}.000Z`;
+      inventory.connectors = [{ ...drive, enabled: input.enabled ?? true, updatedAt }];
+      return { ...inventory, updatedAt };
+    });
   const server = new DisposableStack();
   server.use(installFakeEnvironment([]));
   const answers: ReadonlyArray<readonly [string, (input: never) => unknown]> = [
@@ -168,6 +177,7 @@ function accountsServer(accounts: ReadonlyArray<AccountSummary>, pins: AccountTa
     [WS_METHODS.accountsSetControls, setControls],
     [WS_METHODS.accountsPinTask, pinTask],
     [WS_METHODS.extensionsList, () => Effect.succeed(inventory)],
+    [WS_METHODS.extensionsConnectorUpdate, updateConnector],
     [
       WS_METHODS.scheduledTasksSubscribe,
       () =>
@@ -178,13 +188,14 @@ function accountsServer(accounts: ReadonlyArray<AccountSummary>, pins: AccountTa
     ],
   ];
   for (const [method, answer] of answers) server.use(answerRpc(method, answer));
-  return { now, editElsewhere, [Symbol.dispose]: () => server.dispose() };
+  return { now, editElsewhere, connectorWrites, [Symbol.dispose]: () => server.dispose() };
 }
 
 const group = (name: string) => page.getByRole("group", { name });
 const menuOf = (name: string, index = 0) =>
   group(name).getByRole("button", { name: "Account menu" }).nth(index);
-const undo = () => page.getByRole("button", { name: "Undo" }).first().click();
+/** The newest notice's Undo, or that of one `before` it. */
+const undo = (before = 0) => page.getByRole("button", { name: "Undo" }).nth(before).click();
 const services = () => page.getByRole("button", { name: /^example\.com/ });
 
 // One flow, one app: the app keeps what it read from its server for as long as the page lives.
@@ -206,8 +217,8 @@ it("sorts, turns off and runs a task as an account, each with a way back", async
 
   // Off covers every way into the account, and nobody else's; Undo gives each its own back.
   const access = () => server.now().accounts.map(({ controls }) => controls.access);
-  const turn = (to: "on" | "off") =>
-    group("ada").getByRole("button", { name: `Turn ${to} for agents` });
+  const turn = (to: "on" | "off", name = "ada") =>
+    group(name).getByRole("button", { name: `Turn ${to} for agents` });
   await turn("off").click();
   await expect.element(turn("on")).toBeVisible();
   expect(access()).toEqual(["off", "off", "off", "allowed"]);
@@ -248,7 +259,18 @@ it("sorts, turns off and runs a task as an account, each with a way back", async
   await page.getByRole("button", { name: /^noa/ }).click();
   await expect.element(group("noa").getByRole("switch")).toBeChecked();
   expect(waysOfNoa()).toHaveLength(2);
+
+  // Both go off with one press, and the connector only as it was shown, in the first change too.
+  await turn("off", "noa").click();
+  await expect.element(page.getByText("Agents can't use noa").first()).toBeVisible();
   await undo();
+  await expect.element(turn("off", "noa")).toBeVisible();
+  expect(server.connectorWrites).toEqual([
+    { connectorId: DRIVE, enabled: false, ifUpdatedAt: AT },
+    { connectorId: DRIVE, enabled: true, ifUpdatedAt: "2026-12-24T00:00:01.000Z" },
+  ]);
+  // The notice of the sorting is the one before that.
+  await undo(1);
   await expect.element(group("Drive")).toBeVisible();
   expect(waysOfNoa()).toHaveLength(1);
 });

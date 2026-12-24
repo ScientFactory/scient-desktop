@@ -19,6 +19,7 @@ import {
   type ConnectorId,
   EnvironmentId,
   ExtensionsError,
+  type LocalKeysInput,
   ProjectId,
   ProviderInstanceId,
   resolveConnectorReference,
@@ -2431,11 +2432,12 @@ const writeBundle = (file: string) =>
             mcp_config: {
               command: "node",
               args: ["${__dirname}/server/index.mjs", "${user_config.greeting}"],
-              env: { TOKEN: "${user_config.api_key}" },
+              env: { TOKEN: "${user_config.api_key}", SPARE: "${user_config.spare_key}" },
             },
           },
           user_config: {
             api_key: { type: "string", title: "API key", sensitive: true, required: true },
+            spare_key: { type: "string", title: "Spare key", sensitive: true },
             greeting: { type: "string", title: "Greeting", default: "hi" },
           },
         }),
@@ -2534,6 +2536,7 @@ describe("local connectors", () => {
           runtime: "node",
           fields: [
             { key: "api_key", sensitive: true, required: true, envName: "TOKEN" },
+            { key: "spare_key", sensitive: true, required: false, envName: "SPARE" },
             { key: "greeting", sensitive: false, default: "hi" },
           ],
         });
@@ -2553,7 +2556,11 @@ describe("local connectors", () => {
           version: "1.2.0",
           running: 0,
           missing: [],
-          setup: [{ field: { key: "api_key" }, account: "Local Echo API key" }, { value: "hello" }],
+          setup: [
+            { field: { key: "api_key" }, account: "Local Echo API key" },
+            { field: { key: "spare_key" } },
+            { value: "hello" },
+          ],
         });
         // The key is an Accounts key; nothing of it is on the connector.
         expect([...accounts.keys.values()]).toMatchObject([{ value: LOCAL_KEY }]);
@@ -2597,6 +2604,21 @@ describe("local connectors", () => {
           tools: [{ name: "whoami" }],
         });
 
+        // Two keys that trade places are told apart: each may be another account's.
+        const uses = (keys: LocalKeysInput) =>
+          harness.runtime.update({ connectorId, localSetup: { settings: {}, keys } }).pipe(
+            Effect.andThen(harness.runtime.list()),
+            Effect.map(({ connectors }) => connectors[0]?.usesAccounts),
+          );
+        const [key, spare] = (yield* uses({
+          spare_key: { type: "value", value: `${LOCAL_KEY}-spare` },
+        }))!;
+        const refOf = (id: AccountId) => ({ type: "account" as const, ref: accountTokenRef(id) });
+        expect(yield* uses({ api_key: refOf(spare!), spare_key: refOf(key!) })).toEqual([
+          spare,
+          key,
+        ]);
+
         const folder = added.connector.local!.directory;
         yield* harness.runtime.remove({ connectorId });
         expect(
@@ -2607,8 +2629,8 @@ describe("local connectors", () => {
             ),
           ),
         ).toBe(false);
-        // Its key stays in Accounts for the user.
-        expect(accounts.keys.size).toBe(1);
+        // Its keys stay in Accounts for the user.
+        expect(accounts.keys.size).toBe(2);
       }).pipe(Effect.provide(testLayer)),
   );
 

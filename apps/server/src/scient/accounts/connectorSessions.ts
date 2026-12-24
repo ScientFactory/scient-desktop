@@ -235,7 +235,15 @@ export const makeConnectorSessions = Effect.fn("ConnectorSessions.make")(functio
           `Finish signing in to ${hostOf(target.site)} in Scient before trying again.`,
         );
     }
-    return account;
+    // A pinned task's check looked in Main for a sign-in that names no profile, so its run does too.
+    const pinned =
+      target.scheduledTaskId !== undefined &&
+      (yield* accounts
+        .taskPinOf(target.scheduledTaskId)
+        .pipe(Effect.orElseSucceed(() => "unreadable" as const))) !== undefined;
+    return pinned && account.details.profileId === undefined
+      ? { ...account, details: { ...account.details, profileId: DEFAULT_BROWSER_PROFILE_ID } }
+      : account;
   });
 
   /** The browser's default profile, for a sign-in that names none. */

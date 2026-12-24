@@ -24,8 +24,11 @@ export function useAgentsAccess(environmentId: EnvironmentId) {
     on: boolean,
   ): Promise<PutBack | undefined> => {
     if (way.type === "connector") {
-      const { connectorId, enabled } = way.connector;
-      const done = await setConnector({ connectorId, enabled: on }, { quiet: true });
+      const { connectorId, enabled, updatedAt: seen } = way.connector;
+      const done = await setConnector(
+        { connectorId, enabled: on, ifUpdatedAt: seen },
+        { quiet: true },
+      );
       if (!done.ok) return undefined;
       const ifUpdatedAt = done.value.updatedAt;
       return async () =>

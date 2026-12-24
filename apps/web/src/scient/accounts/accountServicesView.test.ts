@@ -12,6 +12,7 @@ import {
   confirmedWays,
   connectorMark,
   sameSets,
+  wayKey,
   withSorting,
 } from "@t3tools/shared/scientAccountIdentity";
 import { describe, expect, it } from "vite-plus/test";
@@ -286,6 +287,19 @@ describe("sorting", () => {
     expect(shown!.ways.map((way) => canBeApart(way, shown!.ways))).toEqual([false, false]);
     const [three] = viewOf([main, copy], { connectors: [itsOwn] })[0]!.accounts;
     expect(three!.ways.map((way) => canBeApart(way, three!.ways))).toEqual([true, true, true]);
+    // It is sorted with that row, whichever of them is named, and set apart with it: given another
+    // key later, it is known to have been this account's.
+    const near = { ...lab, accounts: [main, mail], connectors: [itsOwn] };
+    for (const way of [refOf(main), wayOfMcp]) {
+      const both = [wayKey(refOf(main)), wayKey(wayOfMcp)];
+      const { sets } = sameAccount(near, way, refOf(mail))!.change;
+      expect(sets[0]!.ways.map((each) => wayKey(each.way)).toSorted()).toEqual(
+        [...both, wayKey(refOf(mail))].toSorted(),
+      );
+      const [parting] = ownAccount({ ...near, sets }, way)!.change.sets;
+      expect(parting!.ways.map((each) => wayKey(each.way))).toEqual(both);
+      expect(parting!.services).toEqual(sets[0]!.services);
+    }
     // Not set apart, the copy comes along with what is said of either.
     for (const way of [main, copy]) {
       const { sets } = sameAccount(rows, wayOfDrive, refOf(way))!.change;

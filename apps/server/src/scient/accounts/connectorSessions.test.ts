@@ -68,10 +68,17 @@ const fakes = (
   },
 ) => {
   const operations: string[] = [];
+  const opened: (string | undefined)[] = [];
   let opens = 0;
   const cookieUrls: string[] = [];
   const broker = {
-    invoke: ({ operation, input }: { operation: string; input?: { expression?: string } }) => {
+    invoke: ({
+      operation,
+      input,
+    }: {
+      operation: string;
+      input?: { expression?: string; profileId?: string };
+    }) => {
       operations.push(operation);
       // Scient's own sign-in finds the site already signed in.
       if (operation === "evaluate" && input?.expression === signInDetectionScript)
@@ -86,8 +93,9 @@ const fakes = (
         });
       switch (operation) {
         case "status":
-          return Effect.succeed({ tabs: [], defaultProfileId: "default" });
+          return Effect.succeed({ tabs: [], defaultProfileId: "new-tabs" });
         case "open":
+          opened.push(input?.profileId);
           fence.onOpen?.(++opens);
           return Effect.succeed({ tabId: "tab-1", tabs: [] });
         case "accountCookies": {
@@ -134,6 +142,8 @@ const fakes = (
       uses.allowed && scope.scheduledTaskId !== "task:pinned-elsewhere"
         ? Effect.void
         : Effect.fail(new AccountsError({ reason: "denied", message: "Access changed." })),
+    taskPinOf: (scheduledTaskId: string) =>
+      Effect.succeed(scheduledTaskId === "task:unpinned" ? undefined : {}),
     signOutSequence: Effect.sync(() => fence.sequence),
     unlessSignedOutSince: (
       _account: unknown,
@@ -151,7 +161,7 @@ const fakes = (
   const environment = {
     getEnvironmentId: Effect.succeed(EnvironmentId.make("env-test")),
   } as unknown as ServerEnvironment["Service"];
-  return { operations, cookieUrls, broker, accounts, environment };
+  return { operations, opened, cookieUrls, broker, accounts, environment };
 };
 
 const setup = Effect.fn("setup")(function* (
@@ -167,7 +177,11 @@ const setup = Effect.fn("setup")(function* (
     NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-connector-sessions-")),
   );
   roots.push(secretsDir);
-  const { operations, cookieUrls, broker, accounts, environment } = fakes(jar, uses, site?.fence);
+  const { operations, opened, cookieUrls, broker, accounts, environment } = fakes(
+    jar,
+    uses,
+    site?.fence,
+  );
   const sessions = yield* makeConnectorSessions({
     secretsDir,
     ...(site === undefined ? {} : { transport: site.transport }),
@@ -176,7 +190,7 @@ const setup = Effect.fn("setup")(function* (
     Effect.provideService(PreviewAutomationBroker, broker),
     Effect.provideService(ServerEnvironment, environment),
   );
-  return { sessions, operations, cookieUrls, secretsDir };
+  return { sessions, operations, opened, cookieUrls, secretsDir };
 });
 
 const target = { connectorId: "con_portal0001", accountId: account.accountId, site: SITE };
@@ -473,7 +487,7 @@ describe("connector sessions", () => {
     Effect.gen(function* () {
       // An empty jar: a use the pin allowed would sign in here.
       const jar: { current: ReadonlyArray<ReturnType<typeof cookie>> } = { current: [] };
-      const { sessions, operations } = yield* setup(jar);
+      const { sessions, operations, opened } = yield* setup(jar);
       // Accounts refuses this row to that task's run: it is pinned to another sign-in.
       for (const ask of [sessions.prepare, sessions.signInAgain]) {
         const refused = yield* ask({ ...target, scheduledTaskId: "task:pinned-elsewhere" }).pipe(
@@ -486,7 +500,10 @@ describe("connector sessions", () => {
       expect(operations).not.toContain("open");
       expect(operations).not.toContain("accountCookies");
       jar.current = [cookie("first-session-value")];
-      yield* sessions.prepare(target);
+      for (const scheduledTaskId of [undefined, "task:unpinned", "task:pinned"])
+        yield* sessions.prepare({ ...target, ...(scheduledTaskId ? { scheduledTaskId } : {}) });
+      // regression: the pin's check looked in Main and its run took the new tabs' profile's session.
+      expect(opened).toEqual(["new-tabs", "new-tabs", "default"]);
     }),
   );
 

@@ -226,10 +226,12 @@ export const accountAgentOperations = {
       (saved?.passwordHealth ?? []).map((entry) => [entry.accountId, entry.finding] as const),
     );
     const confirmed = confirmedWays({ accounts: session.accounts, sets: saved?.accountSets });
-    const sameAccount = (account: AccountSummary) =>
-      confirmed({ type: "account", accountId: account.accountId }).flatMap((way) =>
+    const sameAccount = (account: AccountSummary) => {
+      const others = confirmed({ type: "account", accountId: account.accountId }).flatMap((way) =>
         way.type === "account" && way.accountId !== account.accountId ? [way.accountId] : [],
       );
+      return others.length ? { sameAccount: others } : {};
+    };
     return {
       accounts: session.agentAccess
         ? session.accounts.map((account) => ({
@@ -255,7 +257,7 @@ export const accountAgentOperations = {
             ...(account.details.kind === "website" && account.details.profileId
               ? { profileId: account.details.profileId }
               : {}),
-            ...(sameAccount(account).length ? { sameAccount: sameAccount(account) } : {}),
+            ...sameAccount(account),
             ...(signInHeld(account, now) ? { held: true } : {}),
             ...(account.secrets.totp ? { twoFactor: true } : {}),
             ...(account.secrets["recovery"]?.left

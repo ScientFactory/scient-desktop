@@ -406,10 +406,13 @@ const isAccountId = Schema.is(AccountId);
 const usesAccounts = ({ auth, local }: ConnectorRecord) => {
   const keys = [
     ...(auth.type === "credential" ? [auth.accountRef ?? auth.credentialRef] : []),
-    ...Object.values(local?.keys ?? {}),
+    // By the setting each is for: two that trade places may be two other accounts.
+    ...Object.entries(local?.keys ?? {})
+      .toSorted(([a], [b]) => (a < b ? -1 : 1))
+      .map(([, ref]) => ref),
   ].flatMap((ref) => Option.toArray(boundAccountId(ref)));
   const signIn = local && signInAccountOf(local);
-  const rows = [...new Set([...keys, ...(isAccountId(signIn) ? [signIn] : [])])].toSorted();
+  const rows = [...new Set([...keys, ...(isAccountId(signIn) ? [signIn] : [])])];
   return rows.length ? { usesAccounts: rows } : {};
 };
 

@@ -8,6 +8,7 @@ import type {
 import {
   confirmedWays,
   connectorMark,
+  connectorRow,
   rowMark,
   servicesOf,
   setsTouched,
@@ -71,6 +72,24 @@ function sorting({ sets }: Sortable, set: AccountSet): Sorting {
 }
 
 /**
+ * `way` with what can only be the same account as it: a connector signs in with the one row it uses,
+ * so the two are sorted together, and one given another row later is known to have been put here.
+ */
+function inseparable({ accounts, connectors }: Sortable, way: AccountWayRef): AccountWayRef[] {
+  const row =
+    way.type === "account"
+      ? way.accountId
+      : connectorRow(connectors.find(({ connectorId }) => connectorId === way.connectorId) ?? {});
+  if (!accounts.some(({ accountId }) => accountId === row)) return [way];
+  return [
+    { type: "account", accountId: row! },
+    ...connectors
+      .filter((connector) => connectorRow(connector) === row)
+      .map(({ connectorId }) => ({ type: "connector" as const, connectorId })),
+  ];
+}
+
+/**
  * "Same account as…": `way` joins the account `target` is a way into. Each brings what it certainly
  * was already: `target` what the person had put with it, and a row nobody sorted its own copies. A
  * guess stays a guess. What they said when `target` was someone else goes: it was never said of who
@@ -85,15 +104,17 @@ export function sameAccount(
   if (!one || !other) return undefined;
   const sorted = new Set(input.sets.flatMap(({ ways }) => ways.map((each) => wayKey(each.way))));
   const waysOf = confirmedWays(input);
-  const copies = (of: AccountWayRef) =>
-    of.type === "connector" || sorted.has(wayKey(of))
-      ? []
-      : waysOf(of).flatMap((each) => (each.type === "account" ? (named(input, each) ?? []) : []));
+  const certain = (of: AccountWayRef) =>
+    inseparable(input, of)
+      .flatMap((each) =>
+        each.type === "connector" || sorted.has(wayKey(each)) ? [each] : waysOf(each),
+      )
+      .flatMap((each) => named(input, each) ?? []);
   const said = input.sets.find(({ ways }) =>
     ways.some((each) => wayKey(each.way) === wayKey(target) && each.as === other.as),
   );
   const together = new Map(
-    [...(said?.ways ?? []), ...copies(target), ...copies(way), other, one].map((each) => [
+    [...(said?.ways ?? []), ...certain(target), ...certain(way)].map((each) => [
       wayKey(each.way),
       each,
     ]),
@@ -102,13 +123,11 @@ export function sameAccount(
   return sorting(input, { ways, ...servicesAt(input, ways, said) });
 }
 
-/** "Not the same account": `way` is an account of its own. */
+/** "Not the same account": `way` is an account of its own, and not the one at these services. */
 export function ownAccount(input: Sortable, way: AccountWayRef): Sorting | undefined {
-  const one = named(input, way);
-  if (!one) return undefined;
-  if (way.type === "account") return sorting(input, { ways: [one] });
-  // A connector names no account's sites itself: what it is set apart from says where it is not.
+  if (!named(input, way)) return undefined;
   const from = input.sets.find(({ ways }) => ways.some((each) => wayKey(each.way) === wayKey(way)));
   const beside = confirmedWays(input)(way).map((each) => ({ way: each }));
-  return sorting(input, { ways: [one], ...servicesAt(input, beside, from) });
+  const ways = inseparable(input, way).flatMap((each) => named(input, each) ?? []);
+  return sorting(input, { ways, ...servicesAt(input, [...beside, ...ways], from) });
 }
