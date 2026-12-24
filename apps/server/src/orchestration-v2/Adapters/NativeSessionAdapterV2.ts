@@ -298,6 +298,15 @@ export const nativeSessionFailure = (cause: unknown): NativeSessionOperationErro
         cause,
       });
 
+/** A failed offer writes nothing to the native provider, so its session stays reusable. */
+export const offerNativePrompt = (input: ProviderAdapter.ProviderAdapterTurnInput) =>
+  (input.onPromptOffer ?? Effect.void).pipe(
+    Effect.mapError(
+      (cause) =>
+        new NativeSessionOperationError({ detail: cause.message, cause, breaksSession: false }),
+    ),
+  );
+
 export interface NativeSession {
   /** Join an observed process-loss receipt before owner release can cancel the active turn. */
   readonly beforeOwnerClose?: Effect.Effect<void>;

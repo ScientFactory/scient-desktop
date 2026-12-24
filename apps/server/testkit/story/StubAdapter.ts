@@ -20,6 +20,9 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
+// SCIENT-FORK:START — the Codex stub checks admission at the same point as its adapter.
+import { checkCodexPromptAdmission } from "../../src/orchestration-v2/scient-provider/CodexNativeSession.ts";
+// SCIENT-FORK:END
 import type { Calls } from "./Calls.ts";
 import { makeProviderSession, makeProviderThread } from "../PersistenceFixtures.ts";
 
@@ -263,6 +266,9 @@ export const make = (input: {
             raw: turn,
           });
           yield* turn.onPromptOffer ?? Effect.void;
+          // SCIENT-FORK:START — a declined start never reports a native turn.
+          if (driver === "codex") yield* checkCodexPromptAdmission(turn);
+          // SCIENT-FORK:END
           rememberTurn(turn, startedAt);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {

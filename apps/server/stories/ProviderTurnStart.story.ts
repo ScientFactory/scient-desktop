@@ -416,13 +416,26 @@ describe("Regressions: Provider turn startup", () => {
     const stoppedStart = (text: string) => [
       Story.when(Thread.send(thread, text)),
       Story.call(Provider.startTurn, { threadId: thread }),
+      // SCIENT-FORK:START — a waiting adapter has yet to offer any inline history.
+      Story.projection(thread, ({ contextHandoffs }) => {
+        assert.isFalse(contextHandoffs.some((handoff) => handoff.delivery?.status === "pending"));
+      }),
+      // SCIENT-FORK:END
       Story.when(Thread.stop(thread)),
+      // SCIENT-FORK:START — let Codex check Stop, then acknowledge Stop on the retained turn.
+      Story.succeed(Provider.startTurn),
+      Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+      Story.succeed(Provider.interruptTurn),
+      // SCIENT-FORK:END
     ];
     return Story.make({ name: "stopped-twice-during-start" })(
       Story.runningTurn(thread, "Baseline"),
       Story.emit(Provider.turnCompleted(thread)),
       ...stoppedStart("First stopped"),
       ...stoppedStart("Second stopped"),
+      // SCIENT-FORK:START — both declined starts must settle before another message.
+      Story.runs(thread, ["completed", "interrupted", "interrupted"]),
+      // SCIENT-FORK:END
       Story.when(Thread.send(thread, "Continue here")),
       Story.turnStarts(thread, /Continue here$/),
       Story.projection(thread, ({ providerThreads, turnItems }) => {

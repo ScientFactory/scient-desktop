@@ -35,12 +35,14 @@ import {
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
-// SCIENT-FORK: Codex launch identity, learned context windows and native start receipts.
+// SCIENT-FORK:START — Codex launch identity, learned context windows and native start receipts.
 import {
+  checkCodexPromptAdmission,
   codexLaunchConfiguration,
   makeCodexModelContextWindows,
   makeCodexStartReceipts,
 } from "../scient-provider/CodexNativeSession.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK: shared native start receipts and prompt acceptance.
 import { turnStartErrorKeepingReceipt } from "../scient-provider/NativeTurnReceipts.ts";
 // SCIENT-FORK: temporary Computer Use launch paths (openai/codex#35448).
@@ -10287,11 +10289,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     );
             }
             // SCIENT-FORK:START
-            if (
-              turnInput.shouldStartProviderTurn !== undefined &&
-              !(yield* turnInput.shouldStartProviderTurn())
-            )
-              return;
+            yield* checkCodexPromptAdmission(turnInput);
             // SCIENT-FORK:END
             pendingTurn.hasPrompt = startInput.length > 0;
             // SCIENT-FORK:START

@@ -17,6 +17,22 @@ import {
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { isPreAcceptanceRejectionCode } from "./NativeTurnReceipts.ts";
 
+/** Stop can win during Codex setup. A silent success would leave the run waiting for a receipt. */
+export const checkCodexPromptAdmission = Effect.fnUntraced(function* (
+  input: ProviderAdapterTurnInput,
+) {
+  if (input.shouldStartProviderTurn && !(yield* input.shouldStartProviderTurn())) {
+    return yield* new ProviderAdapterTurnStartError({
+      driver: input.providerThread.driver,
+      threadId: input.threadId,
+      providerThreadId: input.providerThread.id,
+      runId: input.runId,
+      cause: "The Codex turn was stopped before its prompt was sent.",
+      refusedBeforePrompt: true,
+    });
+  }
+});
+
 const encodeRuntime = Schema.encodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({

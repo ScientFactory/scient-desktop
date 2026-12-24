@@ -28,7 +28,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../../config.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS } from "../../provider/antigravity/WorkspaceInstructions.ts";
 import { makeLegacyAntigravityAdapterV2 } from "./LegacyAntigravityAdapterV2.ts";
 
@@ -350,6 +350,36 @@ it.layer(TestLayer, { excludeTestServices: true })("LegacyAntigravityAdapterV2",
         }),
       ),
   );
+  it.effect("a refused offer preserves the file-tool rule for the first sent prompt", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* setupNative("refused-offer");
+        const input = h.turnInput(1, "Never sent");
+        yield* h.runtime
+          .startTurn({
+            ...input,
+            onPromptOffer: Effect.fail(
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: input.providerThread.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                refusedBeforePrompt: true,
+              }),
+            ),
+          })
+          .pipe(Effect.flip);
+        assert.deepInclude(yield* h.terminal(), {
+          status: "failed",
+          threadDisposition: "reusable",
+        });
+        yield* h.start(2, "ECHO_PROMPT");
+        assert.deepInclude(yield* h.terminal(), { status: "completed", runOrdinal: 2 });
+        assert.include(h.textFor(2) ?? "", ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS.trim());
+      }),
+    ),
+  );
+
   it.effect("keeps the user's prompt exact and sends the file-tool rule once per process", () =>
     Effect.scoped(
       Effect.gen(function* () {

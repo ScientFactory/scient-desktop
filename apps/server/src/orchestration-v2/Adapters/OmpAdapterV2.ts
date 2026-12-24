@@ -157,6 +157,7 @@ import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   nativeSessionFailure,
+  offerNativePrompt,
   NativeSessionOperationError,
   type NativeSession,
   type NativeSessionUpdate,
@@ -1289,6 +1290,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                   )
                 : Effect.void;
             case "turn-outcome": {
+              // The sender reports a refused offer or command. A second terminal can end the next turn.
+              if (update.source === "command") return Effect.void;
               const broken = update.source === "process" || update.source === "unconfirmed";
               // SCIENT-FORK: every sign-in failure the agent names offers Reconnect for that account.
               const signedOutAccount = ompSignInFailed(
@@ -2366,6 +2369,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 return;
               // SCIENT-FORK:END
               if (prompt === undefined) return;
+              yield* offerNativePrompt(turnInput).pipe(
+                Effect.tapError(() =>
+                  restore.pipe(Effect.ensuring(runtime.commandFailed(nativeTurnId))),
+                ),
+              );
               yield* onUpdate({ type: "offered", nativeTurnId });
               yield* client.prompt({ ...prompt, streamingBehavior: "steer" }).pipe(
                 // send() only writes/schedules the command. The correlated native

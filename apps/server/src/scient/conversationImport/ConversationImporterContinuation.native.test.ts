@@ -37,6 +37,7 @@ import {
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
+  offerNativePrompt,
   NativeSessionOperationError,
   type NativeSession,
 } from "../../orchestration-v2/Adapters/NativeSessionAdapterV2.ts";
@@ -198,6 +199,7 @@ const withImporter = <A, E, R>(
                   interrupt: publish({ type: "terminal", status: "cancelled" }),
                   send: (turn) =>
                     Effect.gen(function* () {
+                      yield* offerNativePrompt(turn);
                       prompts.push(turn.message.text);
                       sends.push(turn);
                       yield* options.beforeSend?.() ?? Effect.void;

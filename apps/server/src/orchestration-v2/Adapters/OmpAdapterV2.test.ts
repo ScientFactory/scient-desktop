@@ -64,9 +64,10 @@ import {
   scientAgentTarget,
   scientAgentProcessEnvironment,
 } from "../../provider/scient/ScientAgentTarget.ts";
-import type {
-  ProviderAdapterEvent,
-  ProviderAdapterError,
+import {
+  ProviderAdapterTurnStartError,
+  type ProviderAdapterEvent,
+  type ProviderAdapterError,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 const decodeOmpSettings = Schema.decodeEffect(OmpSettings);
 
@@ -1983,6 +1984,40 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           assert.deepEqual(h.peer.state.model, { provider: "vendor", id: "a" });
         }),
       ),
+  );
+
+  it.effect("a failed prompt offer restores the model and leaves the next OMP turn usable", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* modelHarness();
+        const input = h.input;
+        yield* h.runtime
+          .startTurn({
+            ...input,
+            modelSelection: { ...input.modelSelection, model: "vendor/b" },
+            onPromptOffer: Effect.fail(
+              new ProviderAdapterTurnStartError({
+                driver: input.providerThread.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                refusedBeforePrompt: true,
+              }),
+            ),
+          })
+          .pipe(Effect.flip);
+        assert.deepInclude(yield* h.terminal(), {
+          status: "failed",
+          threadDisposition: "reusable",
+        });
+        assert.isEmpty(h.peer.state.prompts);
+        assert.deepEqual(h.peer.state.model, { provider: "vendor", id: "a" });
+        yield* h.start(2, "vendor/a");
+        yield* h.peer.finish();
+        assert.deepInclude(yield* h.terminal(), { status: "completed", runOrdinal: 2 });
+        assert.lengthOf(h.peer.state.prompts, 1);
+      }),
+    ),
   );
 
   it.effect(

@@ -20,6 +20,7 @@ import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   nativeSessionFailure,
+  offerNativePrompt,
   NativeSessionOperationError,
   type NativeSession,
   type NativeSessionAdapterV2Options,
@@ -163,6 +164,7 @@ export function makeLegacyAntigravityAdapterV2(options: LegacyAntigravityAdapter
               const text = workspaceRuleSent
                 ? userText
                 : `<scient_instructions>\n${ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS.trim()}\n</scient_instructions>\n\n${userText}`;
+              yield* offerNativePrompt(turnInput);
               workspaceRuleSent = true;
               yield* onUpdate({ type: "offered", nativeTurnId });
               yield* session
