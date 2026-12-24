@@ -5,7 +5,6 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { markdownViewIsActive, type MarkdownViewBinding } from "../host/MarkdownPairedViews";
 import { sourceEditHistoryOptions } from "../host/sourceLineEndings";
 import type { MarkdownPersistenceLease } from "./markdownPersistenceRegistry";
-import { leaseSharesHistory } from "../host/sharedHistoryLease";
 
 /**
  * Plain-Markdown save policy surface. The retained lease owns every keystroke;
@@ -40,12 +39,6 @@ export function useMarkdownSourcePersistence(
     if (active.current)
       appliedVersion.current = source === current.draftSource ? current.editVersion : null;
   };
-  const onContentsChange = (source: string) => {
-    if (!mayEdit()) return;
-    if (!persistence.change(source, appliedVersion.current!)) {
-      rejectStaleProjection((version) => version + 1);
-    } else appliedVersion.current = persistence.getSnapshot().editVersion;
-  };
   /**
    * Exact edits from the source editor, planned against the source it shows. Returns the new
    * accepted source, or null when refused; the editor then reloads the accepted source.
@@ -72,10 +65,7 @@ export function useMarkdownSourcePersistence(
   return {
     contents: snapshot.draftSource,
     revision: snapshot.baselineRevision,
-    onContentsChange,
-    // A lease from a registry kept across a hot reload may predate exact patches; its source
-    // edits keep going through `change`.
-    ...(leaseSharesHistory(persistence) ? { onSourcePatches } : {}),
+    onSourcePatches,
     onProjectionApplied,
     externalPersistence: persistence,
     onExternalVersionApplied,

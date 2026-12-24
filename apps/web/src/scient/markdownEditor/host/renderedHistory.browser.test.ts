@@ -174,7 +174,7 @@ function mount(fixture: Fixture, initial: string, options: MountOptions = {}) {
   });
   fixture.stack.defer(() => history.dispose());
   // As ScientMarkdownWorkspaceSurface records Rendered's own edits.
-  const onUserSourceChange = (source: string, _intent: unknown, change: ScientUserSourceChange) => {
+  const onUserSourceChange = (source: string, change: ScientUserSourceChange) => {
     if (lease.getSnapshot().draftSource === change.basedOnSource) {
       const patches = narrowRenderedPatches(change.basedOnSource, change.patches);
       const outcome = lease.applyEdit({

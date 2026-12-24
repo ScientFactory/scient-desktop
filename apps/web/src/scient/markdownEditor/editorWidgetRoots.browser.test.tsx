@@ -77,6 +77,10 @@ function documentController(source: string): ScientMarkdownEditorView & Disposab
   return Object.assign(controller, { [Symbol.dispose]: () => controller.destroy() });
 }
 
+/** The draft changed in another view. */
+const showSource = (controller: ScientMarkdownEditorView, draftSource: string) =>
+  controller.synchronizePersistence({ ...controller.session.session, draftSource });
+
 /** Set right before the final unmount: StrictMode's replayed cleanup must not destroy it. */
 const finalUnmount = { current: false };
 
@@ -166,7 +170,7 @@ describe("editor widget roots", () => {
 
     await screen.rerender(<App controller={controller} mode="read" />);
     await screen.rerender(<App controller={controller} mode="write" />);
-    await act(() => controller.replaceUserSource(source.replace("x_{0}", "y_{0}")));
+    await act(() => showSource(controller, source.replace("x_{0}", "y_{0}")));
     await expect.poll(() => host.textContent).toContain("y");
     expect(html.take()).toEqual([]);
 
@@ -201,7 +205,7 @@ describe("editor widget roots", () => {
 
     // The fence stops being rich: its widget unmounts and its cleanup hands the source editor
     // back at once, before the node view writes the plain code into the rendered element.
-    await act(() => controller.replaceUserSource(source.replace(mermaid, "```text\nplain\n```")));
+    await act(() => showSource(controller, source.replace(mermaid, "```text\nplain\n```")));
     await expect.poll(() => host.querySelector("[data-scient-markdown-rich-fence]")).toBeNull();
     const plain = host.querySelector<HTMLElement>(".scient-markdown-code-block")!;
     const editorHost = plain.querySelector<HTMLElement>(".scient-markdown-code-editor")!;

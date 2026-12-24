@@ -107,8 +107,7 @@ type Snapshot = { readonly contents: string; readonly revision: string };
 export type ScientMarkdownFileSurfaceProps = (
   | {
       readonly persistence: MarkdownPersistenceLease;
-      /** Set when Rendered is paired with Source for this document. */
-      readonly viewBinding?: MarkdownViewBinding;
+      readonly viewBinding: MarkdownViewBinding;
     }
   | { readonly persistence: null; readonly readOnlyFile: Snapshot }
 ) & {
@@ -591,7 +590,7 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
         // The open document, not its path: an in-place rename keeps this editor.
         key={documentIdentity(props.persistence)}
         persistence={props.persistence}
-        {...(props.viewBinding ? { viewBinding: props.viewBinding } : {})}
+        viewBinding={props.viewBinding}
         citationSource={{ ...props.threadRef, cwd: props.cwd, path: props.relativePath }}
         {...(props.onCite ? { onCite: props.onCite } : {})}
         citationReveal={props.citationReveal}

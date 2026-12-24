@@ -925,7 +925,9 @@ describe("keyboard popups with the formatting row hidden", () => {
       [300, paragraphs("פסקה של הערות פשוטות"), "start"],
     ] as const) {
       pane.style.width = `${width}px`;
-      await act(() => controller.replaceUserSource(text));
+      await act(() =>
+        controller.synchronizePersistence({ ...controller.session.session, draftSource: text }),
+      );
       // The caret in the middle of the document, where its lines start or end.
       const middle = view.state.doc.child(7);
       let at = 0;

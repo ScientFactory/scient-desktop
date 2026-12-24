@@ -225,7 +225,7 @@ describe("inline GFM table keyboard behavior", () => {
     expect(view.state.selection).toBeInstanceOf(TextSelection);
     expect(view.state.doc).toBe(doc);
     expect(view.dom.querySelector("table")).toBe(tableDOM);
-    expect(controller.createSaveIntent()).toBeNull();
+    expect(controller.session.session.draftSource).toBe(controller.session.session.baselineSource);
     expect(controller.getSnapshot().canUndo).toBe(false);
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
