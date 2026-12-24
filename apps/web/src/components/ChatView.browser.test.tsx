@@ -36,6 +36,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readTimelinePosition } from "~/components/chat/timelineScrollAnchoring";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
@@ -1561,6 +1562,12 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   command("warm-up", 2, "running");
   command("warm-up", 2, "completed");
   await vi.waitFor(() => expect(delivered()).toContainEqual(["warm-up", "completed"]));
+  // SCIENT-FORK:START — opening a running thread at its end joins the response follow once the
+  // timeline is laid out, and that renders the screen. The saved position shows it has joined.
+  await expect
+    .poll(() => readTimelinePosition(`${ENVIRONMENT_ID}:${thread.id}`)?.followingPromptId)
+    .toBe(run.userMessageId);
+  // SCIENT-FORK:END
   const renders = vi.mocked(deriveTimelineWorking);
   renders.mockClear();
 

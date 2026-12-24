@@ -515,6 +515,7 @@ import { makeVoiceTranscriptCorrection } from "./scient/voice/VoiceTranscriptCor
 import { coalesceProviderStatusUpdates } from "./scient/providerLifecycle/ProviderStatusCoalescing.ts";
 import { requestUrl } from "./requestUrl.ts";
 
+const encodeModelRefreshRequestKey = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 // SCIENT-FORK:START — a missing thread snapshot (deleted or never created), as http.ts tells it apart.
@@ -2791,85 +2792,136 @@ export const layerServerConfigWsRpc = (options: {
               );
               return { providers: [] };
             }
-            if (input.refreshModels) {
-              yield* providerRegistry.invalidateModelCaches({
-                instanceId: input.instanceId,
-                cwd: input.cwd,
-                fresh: input.fresh,
-              });
-            }
-            // SCIENT-FORK:START — explicit refresh remains owned-runtime aware.
-            if (input.refreshManagedRuntimeCatalog === true) {
-              yield* refreshManagedRuntimes(input, {
-                providerInstances,
-                providerRuntimeManager,
-                managedRuntimeCatalog,
-              });
-            }
-            // SCIENT-FORK:END
-            if (input.reloadSecrets === true && input.instanceId === undefined) {
-              yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
-            }
-            // Composers refresh the workspace on open and while typing. Never block skill
-            // discovery or accept a read-only session as intent to start a turn.
-            if (
-              input.workspaceSnapshotsOnDemand &&
-              input.cwd &&
-              input.instanceId &&
-              !input.fresh &&
-              currentSession.scopes.includes(AuthOrchestrationOperateScope)
-            ) {
-              yield* Effect.forkIn(
-                checkpointStore.prepareProjectCheckpoint(input.cwd),
-                connectionScope,
-              );
-            }
-            // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
-            if (input.instanceId === undefined) {
-              yield* usageLimitSources.refresh;
-            }
-            let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
-              ? providerRegistry.refreshWorkspaceSnapshot({
+            const refresh = Effect.gen(function* () {
+              const reservations = new Map<
+                import("@t3tools/provider-core/server/driver").ProviderInstance,
+                Effect.Effect<void, import("./provider/Errors.ts").ProviderDriverError>
+              >();
+              if (input.refreshModels) {
+                for (const instance of yield* providerInstances.listInstances) {
+                  if (
+                    instance.driverKind === "scient" &&
+                    (input.instanceId === undefined || input.instanceId === instance.instanceId)
+                  )
+                    reservations.set(
+                      instance,
+                      yield* providerRegistry.reserveInstanceModelRefresh(instance),
+                    );
+                }
+              }
+              if (input.refreshModels) {
+                yield* providerRegistry.invalidateModelCaches({
                   instanceId: input.instanceId,
                   cwd: input.cwd,
-                  scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
-                  fresh: input.fresh === true,
-                  // SCIENT-FORK:START — full inventory replies include completed native listings.
-                  awaitNativeInventory: input.workspaceSnapshotsOnDemand === false,
-                  // SCIENT-FORK:END
-                })
-              : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
-                : input.instanceId !== undefined
-                  ? providerRegistry.refreshInstance(input.instanceId)
-                  : providerRegistry.refresh();
-            if (input.refreshModels) {
-              const instances = yield* providerInstances.listInstances;
-              for (const instance of instances) {
-                if (
-                  !instance.refreshModels ||
-                  (input.instanceId !== undefined && input.instanceId !== instance.instanceId) ||
-                  !providers.some(
-                    (provider) =>
-                      provider.instanceId === instance.instanceId &&
-                      provider.enabled &&
-                      provider.installed,
+                  fresh: input.fresh,
+                });
+              }
+              // SCIENT-FORK:START — explicit refresh remains owned-runtime aware.
+              if (input.refreshManagedRuntimeCatalog === true) {
+                yield* refreshManagedRuntimes(input, {
+                  providerInstances,
+                  providerRuntimeManager,
+                  managedRuntimeCatalog,
+                });
+              }
+              // SCIENT-FORK:END
+              if (input.reloadSecrets === true && input.instanceId === undefined) {
+                yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
+              }
+              // Composers refresh the workspace on open and while typing. Never block skill
+              // discovery or accept a read-only session as intent to start a turn.
+              if (
+                input.workspaceSnapshotsOnDemand &&
+                input.cwd &&
+                input.instanceId &&
+                !input.fresh &&
+                currentSession.scopes.includes(AuthOrchestrationOperateScope)
+              ) {
+                yield* Effect.forkIn(
+                  checkpointStore.prepareProjectCheckpoint(input.cwd),
+                  connectionScope,
+                );
+              }
+              // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
+              if (input.instanceId === undefined) {
+                yield* usageLimitSources.refresh;
+              }
+              let providers = yield* (
+                input.cwd !== undefined && input.instanceId !== undefined
+                  ? providerRegistry.refreshWorkspaceSnapshot({
+                      instanceId: input.instanceId,
+                      cwd: input.cwd,
+                      scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
+                      fresh: input.fresh === true,
+                      // SCIENT-FORK:START — full inventory replies include completed native listings.
+                      awaitNativeInventory: input.workspaceSnapshotsOnDemand === false,
+                      // SCIENT-FORK:END
+                    })
+                  : input.reloadSecrets === true
+                    ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
+                    : input.instanceId !== undefined
+                      ? providerRegistry.refreshInstance(input.instanceId)
+                      : providerRegistry.refresh()
+              ).pipe(
+                Effect.provideService(
+                  ProviderRegistry.NativeModelRefreshOwnsProbe,
+                  input.refreshModels === true,
+                ),
+              );
+              if (input.refreshModels) {
+                const failures: ProviderSetupError[] = [];
+                const instances = yield* providerInstances.listInstances;
+                for (const instance of instances) {
+                  if (
+                    !instance.refreshModels ||
+                    (input.instanceId !== undefined && input.instanceId !== instance.instanceId) ||
+                    // A native instance needs no published row: its refresh is the first probe.
+                    (!ProviderRegistry.refreshesModelsWithProbe(instance) &&
+                      !providers.some(
+                        (provider) =>
+                          provider.instanceId === instance.instanceId &&
+                          provider.enabled &&
+                          provider.installed,
+                      ))
                   )
-                )
-                  continue;
-                yield* instance.refreshModels().pipe(
-                  Effect.mapError(
-                    (error) =>
+                    continue;
+                  const result = yield* (
+                    reservations.get(instance) ?? instance.refreshModels()
+                  ).pipe(Effect.result);
+                  providers = yield* instance.driverKind === "scient"
+                    ? providerRegistry.synchronizeInstanceSnapshot(instance)
+                    : providerRegistry.refreshInstance(instance.instanceId);
+                  if (result._tag === "Failure")
+                    failures.push(
                       new ProviderSetupError({
                         instanceId: instance.instanceId,
                         operation: "refresh-models",
-                        detail: error.detail,
+                        detail: `${instance.displayName ?? instance.driverKind}: ${result.failure.detail}`,
                       }),
-                  ),
-                );
-                providers = yield* providerRegistry.refreshInstance(instance.instanceId);
+                    );
+                }
+                if (failures.length)
+                  return yield* new ProviderSetupError({
+                    instanceId: failures[0]!.instanceId,
+                    operation: "refresh-models",
+                    detail: failures.map((failure) => failure.detail).join("\n"),
+                  });
               }
-            }
+              return providers;
+            }).pipe(
+              Effect.scoped,
+              Effect.provideService(ProviderRegistry.ProviderRegistry, providerRegistry),
+              Effect.provideService(
+                ProjectStore.ProjectStoreV2,
+                yield* ProjectStore.ProjectStoreV2,
+              ),
+            );
+            let providers = yield* input.refreshModels
+              ? providerRegistry.runModelRefreshRequest(
+                  encodeModelRefreshRequestKey(input),
+                  refresh,
+                )
+              : refresh;
             const { instanceId, cwd } = input;
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };

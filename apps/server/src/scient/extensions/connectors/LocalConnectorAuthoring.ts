@@ -692,7 +692,7 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
       catch: (cause) =>
         cause instanceof Error ? cause.message.replace(/^MCP error -?\d+: /u, "") : String(cause),
     }).pipe(Effect.result);
-    yield* host.stop(checkId, "The check is done.");
+    yield* host.close(checkId, "The check is done.");
     const log = shown(yield* logs.tail(checkId), MAX_LOG_CHARS).trim();
     yield* logs.remove(checkId);
     if (base === undefined && Option.isSome(deps.sessions))

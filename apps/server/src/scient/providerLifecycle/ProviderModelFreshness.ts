@@ -3,6 +3,7 @@
  * check never re-reads them. Opening the model picker asks for new models; reload a list older
  * than {@link MODEL_LIST_MAX_AGE_MS} then, in the background, while the picker shows the old one.
  */
+import { publishedProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -114,9 +115,10 @@ export const makeWorker = Effect.fn("ProviderModelFreshness.makeWorker")(functio
         !instance.enabled ||
         provider?.enabled !== true ||
         !provider.installed ||
-        provider.auth.status !== "authenticated" ||
-        now - (attempts[instance.instanceId] ?? 0) < MODEL_LIST_MAX_AGE_MS ||
-        running(provider.connection?.operation) ||
+        (provider.driver !== "scient" && provider.auth.status !== "authenticated") ||
+        now - (attempts[instance.instanceId] ?? 0) <
+          (provider.driver === "scient" ? 5 * 60 * 1000 : MODEL_LIST_MAX_AGE_MS) ||
+        running(publishedProviderConnectionOperation(provider.connection)) ||
         // A runtime change shows on the instance that started it; siblings share the runtime.
         providers.some(
           (entry) =>
@@ -140,8 +142,12 @@ export const makeWorker = Effect.fn("ProviderModelFreshness.makeWorker")(functio
       const next = yield* claimNext;
       if (Option.isNone(next)) return;
       const { instance, refresh } = next.value;
-      yield* refresh().pipe(
-        Effect.andThen(registry.refreshInstance(instance.instanceId)),
+      yield* refresh({ force: false }).pipe(
+        Effect.andThen(
+          instance.driverKind === "scient"
+            ? registry.synchronizeInstanceSnapshot(instance)
+            : registry.refreshInstance(instance.instanceId),
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("Background model refresh failed", {
             instanceId: instance.instanceId,

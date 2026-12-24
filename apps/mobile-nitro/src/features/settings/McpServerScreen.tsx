@@ -308,7 +308,8 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             }}
           />
         </GroupedSection>
-        {http ? null : (
+        {/* SCIENT-FORK: hidden, not greyed out, when there is no choice */}
+        {http || !canSetStartup ? null : (
           <GroupedSection key="startup" footer={m(STARTUP_HINT)}>
             <ToggleRow
               title={m(STARTUP_LABEL)}

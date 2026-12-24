@@ -16,6 +16,7 @@ import {
   type PreviewAutomationSelectInput,
   type PreviewAutomationSelectResult,
   type PreviewAutomationSnapshot,
+  type PreviewAutomationSnapshotInput,
   type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationSnapshotStage,
   type PreviewAutomationTypeInput,
@@ -24,13 +25,21 @@ import {
 } from "@t3tools/contracts/previewAutomation";
 
 import * as Schema from "effect/Schema";
-import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
+import type { CDPSession, ConsoleMessage, Frame, Locator, Page, Request } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
 import { rawAsset } from "../rawAsset.ts";
 import type { BrowserRecordingFrameRate } from "@t3tools/contracts/preview";
 import * as Function from "effect/Function";
+// SCIENT-FORK
+import {
+  collapsedSections,
+  focusSnapshot,
+  isCramped,
+  selectSnapshotTree,
+  treeBudget,
+} from "../scient/browser/SnapshotFocus.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
@@ -84,6 +93,14 @@ export const toOperationError = (
     });
     // SCIENT-FORK:END
   }
+  // SCIENT-FORK:START — Say how to recover. A drag may have pressed its source by then.
+  const ambiguous = /strict mode violation: (.*) resolved to (\d+) elements/.exec(message);
+  if (ambiguous)
+    return new ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message: `${ambiguous[1]} matches ${ambiguous[2]} elements. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.`,
+    });
+  // SCIENT-FORK:END
   if (/while parsing selector|Unknown engine|Unexpected token/i.test(message)) {
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationInvalidSelectorError",
@@ -179,6 +196,25 @@ const refsFor = (page: Page) => {
   }
   return state;
 };
+
+// SCIENT-FORK:START — Requests a page awaits the whole answer to, which may yet bring a target.
+const unanswered = new WeakMap<Page, Set<Request>>();
+/** Called as a tab is attached, so the page's first requests count. `cdp` has its Page domain on. */
+export const watchPage = (page: Page, cdp: CDPSession) => {
+  const requests = new Set<Request>();
+  unanswered.set(page, requests);
+  page.on("request", (request) => requests.add(request));
+  page.on("requestfinished", (request) => requests.delete(request));
+  page.on("requestfailed", (request) => requests.delete(request));
+  // A new document abandons what the last one awaited, and nothing reports those requests.
+  cdp.on("Page.frameNavigated", ({ frame }) => {
+    if (!frame.parentId) requests.clear();
+  });
+};
+/** An event stream stays open for as long as the page does, so it is not waited for. */
+const isFetching = (page: Page) =>
+  [...(unanswered.get(page) ?? [])].some((request) => request.resourceType() !== "eventsource");
+// SCIENT-FORK:END
 
 // SCIENT-FORK: Chrome uploads use the same strict locator and snapshot references.
 export const targetLocator = (
@@ -753,33 +789,43 @@ const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   );
 };
 
+// SCIENT-FORK:START
+export type SnapshotRequest = PreviewAutomationSnapshotInput & {
+  /** What the reply holds beside the page, when it comes with an action's own result. */
+  readonly otherBytes?: number | undefined;
+};
+// SCIENT-FORK:END
+
 type SnapshotInput = {
   readonly page: Page;
   readonly cdp: CDPSession;
   /** Headless pages render at the scale the server set; a desktop page at its display's. */
   readonly renderScale: number | "display";
+  // SCIENT-FORK
+  readonly query?: string | undefined;
+  readonly otherBytes?: number | undefined;
   readonly fullScreenshot?: boolean | undefined;
   readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
   readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: PreviewAutomationSnapshot["actionTimeline"];
 };
 
-// SCIENT-FORK:START — The CSS width too, so image pixels convert to the page's coordinates.
+// SCIENT-FORK:START — The CSS size too, so image pixels convert to the page's coordinates.
 type Rendering = Pick<SnapshotInput, "page" | "cdp" | "renderScale">;
 
 interface PageRendering {
   readonly renderScale: number;
   /** In device-independent pixels. */
   readonly viewport: { readonly width: number; readonly height: number };
-  /** The viewport width in CSS pixels, the space input coordinates use. */
-  readonly cssWidth: number;
+  /** The viewport in CSS pixels, the space input coordinates use. */
+  readonly css: { readonly width: number; readonly height: number };
 }
 
-/** The scale a page renders at, its viewport in device-independent pixels, and its CSS width. */
+/** The scale a page renders at, its viewport in device-independent pixels, and its CSS size. */
 const renderingOf = async (input: Rendering): Promise<PageRendering> => {
   if (input.renderScale !== "display") {
     const viewport = input.page.viewportSize() ?? { width: 1280, height: 800 };
-    return { renderScale: input.renderScale, viewport, cssWidth: viewport.width };
+    return { renderScale: input.renderScale, viewport, css: viewport };
   }
   // The display ratio a desktop page reports includes its page zoom, and its sizes are CSS pixels.
   const page = await readPageMetrics(input.cdp);
@@ -789,7 +835,7 @@ const renderingOf = async (input: Rendering): Promise<PageRendering> => {
       width: Math.round(page.width * page.zoom),
       height: Math.round(page.height * page.zoom),
     },
-    cssWidth: page.width,
+    css: { width: page.width, height: page.height },
   };
 };
 
@@ -820,7 +866,7 @@ export const fromScreenshotPixels = async <
   if (coordinateSpace !== "screenshot" || input.x === undefined || input.y === undefined)
     return rest as A;
   const page = await renderingOf(rendering);
-  const cssPerPixel = page.cssWidth / imageSizeOf(page).width;
+  const cssPerPixel = page.css.width / imageSizeOf(page).width;
   return { ...rest, x: input.x * cssPerPixel, y: input.y * cssPerPixel } as A;
 };
 
@@ -979,39 +1025,62 @@ const capture = async (
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
   // masking, which could hide the `data:` scheme behind a password value's dots.
   const redacted = withoutTreeDataPayloads(tree);
-  const accessibilityTree = (dotted ? maskTree(redacted, dotted) : redacted)
-    .slice(0, MAX_VISIBLE_TEXT_LENGTH)
-    .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
+  // SCIENT-FORK:START — Choose what to show from the whole masked page, not its first characters.
+  const wholeTree = (dotted ? maskTree(redacted, dotted) : redacted).replace(
+    /\[ref=((?:f\d+)?e\d+)\]/g,
+    (_match, nativeRef: string) => {
       const ref = `t3-${generation}-${nativeRef}`;
       state.refs.set(ref, nativeRef);
       return `[ref=${ref}]`;
-    });
-  return {
+    },
+  );
+  const visibleText = mask(page.visibleText);
+  // Without a picture, the size it would have; with one, its scale too.
+  const size = image === undefined ? imageSizeOf(rendering) : pngSize(image.data);
+  const about = {
     ...page,
     url: withoutDataPayload(page.url),
+    screenshot: {
+      ...size,
+      ...(image === undefined ? {} : { cssPerPixel: rendering.css.width / size.width }),
+    },
+    ...(taken !== undefined && image === undefined
+      ? { imageUnavailable: (taken as Unavailable).unavailable }
+      : {}),
+  };
+  // The reply always names the picture's type. An action's result has no page text.
+  const screenshot = { mimeType: "image/png" as const, ...about.screenshot };
+  const text = input.otherBytes === undefined ? visibleText : "";
+  const room = treeBudget({ ...about, screenshot, visibleText: text }, input.otherBytes);
+  const focused = input.query
+    ? focusSnapshot(wholeTree, visibleText, input.query, room)
+    : undefined;
+  let accessibilityTree =
+    focused?.accessibilityTree ??
+    (input.otherBytes === undefined && isCramped(wholeTree, room)
+      ? wholeTree.slice(0, MAX_VISIBLE_TEXT_LENGTH)
+      : selectSnapshotTree(wholeTree, rendering.css, room));
+  if (input.query && focused?.matches === 0) {
+    const sections = await answered(input.page.evaluate(collapsedSections, input.query));
+    if (state.generation !== generation) throw pageChanged();
+    if (sections?.length)
+      accessibilityTree += `\n... found in collapsed ${sections.map((name) => JSON.stringify(mask(name).slice(0, 60))).join(", ")}; click to expand ...`;
+  }
+  // SCIENT-FORK:END
+  return {
+    ...about, // SCIENT-FORK
     // Mask text before truncating so a value crossing the cut cannot leak its prefix.
-    visibleText: mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
+    // SCIENT-FORK: A query's text is its matching lines.
+    visibleText: focused?.visibleText ?? visibleText.slice(0, MAX_VISIBLE_TEXT_LENGTH),
     accessibilityTree,
     consoleEntries: [...input.consoleEntries],
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
-    // SCIENT-FORK:START — Without a picture, the size it would have; with one, its scale too.
-    ...(image === undefined
-      ? {
-          screenshot: imageSizeOf(rendering),
-          ...(taken === undefined ? {} : { imageUnavailable: (taken as Unavailable).unavailable }),
-        }
-      : {
-          screenshot: {
-            mimeType: "image/png" as const,
-            data: image.data,
-            ...pngSize(image.data),
-            cssPerPixel: rendering.cssWidth / pngSize(image.data).width,
-          },
-          ...(image.full !== undefined
-            ? { fullScreenshot: { data: image.full, ...pngSize(image.full) } }
-            : {}),
-        }),
+    // SCIENT-FORK:START
+    ...(image === undefined ? {} : { screenshot: { ...screenshot, data: image.data } }),
+    ...(image?.full === undefined
+      ? {}
+      : { fullScreenshot: { data: image.full, ...pngSize(image.full) } }),
     // SCIENT-FORK:END
   };
 };
@@ -1051,14 +1120,157 @@ export const snapshot = (input: SnapshotInput) =>
 export const snapshotMetadata = (input: SnapshotInput) =>
   runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
 
+// SCIENT-FORK:START — A mistaken target gets an answer, not the whole timeout.
+/** How long a click or typing waits for its target when the agent gives no timeout. */
+export const TARGET_WAIT_MS = 3_000;
+interface TargetWait {
+  /** How long to wait for a usable target before refusing. Unset, Playwright waits the timeout. */
+  readonly targetWaitMs?: number | undefined;
+}
+const NEARBY_CONTROLS = rawAsset("preview/nearbyControls.raw.js");
+/** Text a page shows while it works on what it was asked. */
+export const WORKING_TEXT = /\b(?:loading|searching|checking|saving)(?:…|\.{3})/i;
+
+/**
+ * Why an action can't be sent, naming the controls closest to what its target asked for. Nothing
+ * for a page still loading, fetching or too busy to answer: it may yet show the target, so the
+ * action waits as long as Playwright lets it.
+ */
+const targetRefusal = async (
+  page: Page,
+  input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
+  reason: string,
+) => {
+  const [nearby, working, dotted] = await Promise.all([
+    answered(
+      page.evaluate(NEARBY_CONTROLS) as Promise<{
+        readonly idle: boolean;
+        readonly dialog: boolean;
+        readonly controls: ReadonlyArray<{ readonly role: string; readonly name: string }>;
+      }>,
+    ),
+    answered(page.getByText(WORKING_TEXT).filter({ visible: true }).count()),
+    answered(page.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>),
+  ]);
+  if (!nearby?.idle || working !== 0 || !dotted || isFetching(page)) return undefined;
+  const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const asked = words(input.locator ?? input.selector ?? "");
+  const pattern = dottedPattern(dotted);
+  const closest = nearby.controls
+    // Masked before the cut, so a value crossing it cannot leak its prefix.
+    .map(({ role, name }) => ({ role, name: pattern ? name.replace(pattern, MASKED_VALUE) : name }))
+    .map((control) => ({
+      label: `${control.role} "${control.name.slice(0, 60)}"`,
+      shared: words(`${control.role} ${control.name}`).intersection(asked).size,
+    }))
+    .toSorted((a, b) => b.shared - a.shared)
+    .slice(0, 4)
+    .map((control) => control.label)
+    .join(", ");
+  const found = closest
+    ? ` ${nearby.dialog ? "The open dialog" : "The page"} has: ${closest}.`
+    : "";
+  return new ServerBrowserOperationError({
+    tag: "PreviewAutomationExecutionError",
+    message: `${reason}, so no input was sent.${found} Find the target with preview_snapshot and query, or pass timeoutMs to wait longer.`,
+  });
+};
+
+/** Whether an open modal dialog still keeps a person from the target after `waitMs`. Serialized. */
+const coveredByDialog = async (node: unknown, waitMs: number) => {
+  interface Element {
+    readonly isConnected: boolean;
+    readonly ownerDocument: { querySelector(selector: string): Element | null };
+    readonly assignedSlot: Element | null;
+    readonly parentElement: Element | null;
+    matches(selector: string): boolean;
+    getRootNode(): { readonly host?: Element };
+  }
+  const target = node as Element;
+  // Up through shadow roots, as the page is drawn: a component's dialog can hold its slotted child.
+  const inDialog = () => {
+    for (
+      let at: Element | null = target;
+      at;
+      at = at.assignedSlot ?? at.parentElement ?? at.getRootNode().host ?? null
+    )
+      if (at.matches("dialog:modal")) return true;
+    return false;
+  };
+  const covered = () =>
+    target.isConnected &&
+    target.ownerDocument.querySelector("dialog:modal") !== null &&
+    !inDialog();
+  const until = performance.now() + waitMs;
+  while (covered() && performance.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  return covered();
+};
+
+/** Why a person could not use the target within `waitMs`, if they could not. */
+const targetProblem = async (
+  locator: Locator,
+  // Editors take typing in a field too small to see, so typing needs it only attached.
+  state: "visible" | "attached",
+  waitMs: number,
+) => {
+  const until = Date.now() + waitMs;
+  try {
+    await locator.waitFor({ state, timeout: waitMs });
+    if (await answered(locator.evaluate(coveredByDialog, until - Date.now()), waitMs + 250))
+      return "An open dialog covers the target";
+    return undefined;
+  } catch (cause) {
+    if (!isTimeout(cause)) throw cause;
+    return (await answered(locator.count()))
+      ? "The target is hidden, perhaps in a closed menu or section"
+      : "No element matches the target";
+  }
+};
+
+/** Whether a person could use the target now. */
+const isUsable = async (locator: Locator, state: "visible" | "attached") =>
+  (state === "visible" ? await locator.isVisible() : (await locator.count()) > 0) &&
+  !(await locator.evaluate(coveredByDialog, 0));
+
+/** How long an idle page has to draw what its last answer brought. */
+const TARGET_DRAW_MS = 500;
+/** Waits for a target a person could use, and refuses the action if an idle page has none. */
+const requireTarget = async (
+  page: Page,
+  locator: Locator,
+  input: Parameters<typeof targetRefusal>[1],
+  state: "visible" | "attached",
+  waitMs: number,
+) => {
+  const drawMs = Math.min(TARGET_DRAW_MS, waitMs / 2);
+  let refusal: ServerBrowserOperationError | undefined;
+  for (const partMs of [waitMs - drawMs, drawMs]) {
+    const problem = await targetProblem(locator, state, partMs);
+    refusal = problem === undefined ? undefined : await targetRefusal(page, input, problem);
+    if (!refusal) return;
+  }
+  // The target may have come while the refusal was put together.
+  if ((await answered(isUsable(locator, state))) === false) throw refusal;
+};
+
+const isDownloadLink = (node: unknown) =>
+  (node as { closest(selector: string): unknown }).closest("a[download], area[download]") !== null;
+/** False when the page cannot say, so this check never fails a click. */
+const onDownloadLink = async (locator: Locator) =>
+  (await answered((async () => locator.evaluate(isDownloadLink))())) === true;
+// SCIENT-FORK:END
+
 /** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
 export const click = async (
   page: Page,
-  input: PreviewAutomationClickInput,
+  // SCIENT-FORK
+  input: PreviewAutomationClickInput & TargetWait,
   pointer: PointerReporter = noPointer,
   // SCIENT-FORK: Check ownership after locating the target and drawing the pointer.
   assertCurrent: () => void = Function.constVoid,
-): Promise<{ readonly x: number; readonly y: number }> => {
+  // SCIENT-FORK: Whether the click was on a link that saves a file.
+): Promise<{ readonly x: number; readonly y: number; readonly downloadLink?: boolean }> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -1105,14 +1317,20 @@ const namedTargetTimeout = async (action: "click" | "hover", locator: Locator, c
 const clickTarget = async (
   page: Page,
   locator: Locator | null,
-  input: PreviewAutomationClickInput,
+  // SCIENT-FORK
+  input: PreviewAutomationClickInput & TargetWait,
   timeout: () => number,
   pointer: PointerReporter,
   // SCIENT-FORK:START
   assertCurrent: () => void,
   // SCIENT-FORK:END
 ) => {
+  // SCIENT-FORK
+  if (locator !== null && input.targetWaitMs !== undefined)
+    await requireTarget(page, locator, input, "visible", Math.min(input.targetWaitMs, timeout()));
   const point = await targetPoint(page, locator, input, timeout);
+  // SCIENT-FORK
+  const downloadLink = locator !== null && (await onDownloadLink(locator));
   await pointer(point, "click");
   // SCIENT-FORK: Stop before dispatch when control changed during the pointer move.
   assertCurrent();
@@ -1132,7 +1350,8 @@ const clickTarget = async (
   } finally {
     page.off("dialog", onDialog);
   }
-  return point;
+  // SCIENT-FORK
+  return downloadLink ? { ...point, downloadLink } : point;
 };
 
 type FocusCandidate = EventTarget & {
@@ -1412,7 +1631,7 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
 // SCIENT-FORK:START — Recheck after every asynchronous step that precedes another edit.
 export const type = async (
   page: Page,
-  input: PreviewAutomationTypeInput,
+  input: PreviewAutomationTypeInput & TargetWait,
   assertCurrent: () => void = Function.constVoid,
 ) => {
   // SCIENT-FORK:END
@@ -1421,6 +1640,15 @@ export const type = async (
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
+  // SCIENT-FORK
+  if (locator !== null && input.targetWaitMs !== undefined)
+    await requireTarget(
+      page,
+      locator,
+      input,
+      "attached",
+      Math.min(input.targetWaitMs, remaining()),
+    );
   const timeout = remaining();
   await using field =
     locator === null
@@ -1505,8 +1733,13 @@ export const type = async (
   const stop = () => guard.evaluate((g) => g.stop());
   try {
     if (input.clear && locator !== null) {
-      // SCIENT-FORK
+      // SCIENT-FORK:START — fill("") deletes in whatever holds the focus, which behind a dialog is
+      // another field, so check first that the target can take it.
+      await element.waitForElementState("editable", { timeout: remaining() });
       assertCurrent();
+      await element.selectText({ timeout: remaining() });
+      await requireFocus();
+      // SCIENT-FORK:END
       await element.fill("", { timeout: remaining() });
     } else if (input.clear) {
       await requireFocus();
