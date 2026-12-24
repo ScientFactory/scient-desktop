@@ -352,7 +352,7 @@ export class DocumentPersistenceCoordinator<
    * save from here lands or nothing is left to save.
    */
   private waited = false;
-  /** The version on disk the person last chose to keep their draft over. */
+  /** The version on disk the person chose to keep this unsaved draft over. */
   private keptOver: string | null = null;
   /** The last try to keep the person's text didn't work, and another is due. */
   private keepLocalRetry: ReturnType<typeof setTimeout> | null = null;
@@ -753,6 +753,11 @@ export class DocumentPersistenceCoordinator<
     // An error left from that conflict would stop the read.
     this.update({ conflict: null, restoredDraft: false, error: null });
     this.drive();
+  }
+
+  private endWait(): void {
+    this.waited = false;
+    this.keptOver = null;
   }
 
   private releaseStop(): void {
@@ -1306,7 +1311,7 @@ export class DocumentPersistenceCoordinator<
       this.renameHold !== null ||
       this.reconciliationDeferred ||
       this.externalUpdateHolds.size > 0;
-    if (!pending) this.waited = false;
+    if (!pending) this.endWait();
     this.snapshot = {
       ...this.snapshot,
       pending,
@@ -1487,7 +1492,7 @@ export class DocumentPersistenceCoordinator<
       this.ambiguousIntent = null;
       this.publicationUncertain = false;
       this.mayHaveLanded = null;
-      this.waited = false;
+      this.endWait();
       this.reconciliationCount = 0;
       this.saveFailures = 0;
       this.confirmedBaselineVersion = this.issuedIntents.has(intent) ? intent.editVersion : null;

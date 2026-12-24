@@ -547,6 +547,14 @@ describe("Markdown persistence", () => {
     expect(h.disk().source).toBe(newer);
     void h.coordinator.resolveRestoredDraft("keep");
     await vi.waitFor(() => expect(h.disk().source).toBe(mine));
+
+    // Once saved, that choice is over, also when the same version is saved again.
+    h.coordinator.change(mergeBase.replace("First", "Mine again"));
+    h.coordinator.yieldToOtherEditor();
+    h.setDisk(newer, "external-2");
+    void h.coordinator.flushNow();
+    await vi.waitFor(() => expect(h.coordinator.getSnapshot().restoredDraft).toBe(true));
+    expect(h.disk().source).toBe(newer);
   });
 
   it("never saves a draft the person turned down, even if turning it down failed", async () => {
