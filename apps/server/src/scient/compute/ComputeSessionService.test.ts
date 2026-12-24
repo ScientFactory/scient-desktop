@@ -934,18 +934,26 @@ describe("interactive capture analytics", () => {
 
 describe("compute session startup", () => {
   it.effect(
-    "adds a package where the session's kernel reads, for that project's session only",
+    "adds a package for the session's Python with the folders its kernel reads, for that project's session only",
     () =>
       Effect.gen(function* () {
-        const installs: Array<Parameters<PythonLibraries["install"]>[0]> = [];
+        const adds: Array<Parameters<PythonLibraries["add"]>[0]> = [];
         const test = yield* harness({
           adapter: packagesAdapter,
           libraries: {
             folder: () => Effect.succeed("/compute/added"),
-            install: (target: Parameters<PythonLibraries["install"]>[0]) =>
+            add: (target: Parameters<PythonLibraries["add"]>[0]) =>
               Effect.sync(() => {
-                installs.push(target);
-                return { added: [] };
+                adds.push(target);
+                return {
+                  package: target.distribution,
+                  python: target.executable,
+                  pythonVersion: "3.13.1",
+                  into: "scient" as const,
+                  installed: [],
+                  recorded: null,
+                  note: "",
+                };
               }),
           } as unknown as PythonLibraries,
         });
@@ -960,16 +968,44 @@ describe("compute session startup", () => {
                 sessionId: SESSION_ID,
                 distribution: "pandas",
               });
-            expect((yield* Effect.flip(add(OTHER_PROJECT_ID))).reason).toBe("session-not-running");
+            expect((yield* Effect.flip(add(OTHER_PROJECT_ID))).reason).toBe("session-not-found");
             yield* add(PROJECT_ID);
-            expect(installs).toEqual([
-              {
-                executable: PROFILE.executable,
-                folder: "/compute/added",
-                privateFolder: "/compute/kernel",
-                distribution: "pandas",
-              },
+            yield* service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pyyaml",
+              into: "auto",
+            });
+            const launched = {
+              executable: PROFILE.executable,
+              projectRoot: process.cwd(),
+              launched: { folder: "/compute/added", privateFolder: "/compute/kernel" },
+            };
+            expect(adds).toEqual([
+              { ...launched, distribution: "pandas", into: "scient" },
+              { ...launched, distribution: "pyyaml", into: "auto" },
             ]);
+
+            // A fresh file run's session, or an idle one Scient stopped, still names its Python.
+            yield* service.stopSession({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
+            });
+            yield* waitForSession("stopped");
+            const added = yield* service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pymupdf",
+              into: "auto",
+            });
+            expect(added.python).toBe(PROFILE.executable);
+            expect(adds.at(-1)).toEqual({
+              executable: PROFILE.executable,
+              projectRoot: process.cwd(),
+              distribution: "pymupdf",
+              into: "auto",
+            });
           }),
         );
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -1285,10 +1321,18 @@ describe("compute session startup", () => {
         adapter: packagesAdapter,
         libraries: {
           folder: () => Effect.succeed("/compute/added"),
-          install: () =>
+          add: (target: Parameters<PythonLibraries["add"]>[0]) =>
             Deferred.succeed(installing, undefined).pipe(
               Effect.andThen(Deferred.await(finish)),
-              Effect.as({ added: [] }),
+              Effect.as({
+                package: target.distribution,
+                python: target.executable,
+                pythonVersion: "3.13.1",
+                into: "scient" as const,
+                installed: [],
+                recorded: null,
+                note: "",
+              }),
             ),
         } as unknown as PythonLibraries,
       });
@@ -1328,6 +1372,38 @@ describe("compute session startup", () => {
           yield* TestClock.adjust("5 minutes");
           expect((yield* service.startSession(next)).status).toBe("ready");
           expect(yield* status).toBe("stopped");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("never adds a package for a session whose start chose no Python", () =>
+    Effect.gen(function* () {
+      const adds: Array<string> = [];
+      const test = yield* harness({
+        adapter: packagesAdapter,
+        libraries: {
+          folder: () => Effect.succeed("/compute/added"),
+          add: (target: Parameters<PythonLibraries["add"]>[0]) =>
+            Effect.sync(() => adds.push(target.executable)),
+        } as unknown as PythonLibraries,
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* Effect.flip(
+            service.startSession(startInput({ requestedExecutable: "/removed/python" })),
+          );
+          const refused = yield* Effect.flip(
+            service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pandas",
+            }),
+          );
+          expect(refused.reason).toBe("session-not-running");
+          expect(refused.message).toContain("never chose a Python");
+          expect(adds).toEqual([]);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

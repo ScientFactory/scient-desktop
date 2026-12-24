@@ -16,6 +16,7 @@ import {
   ComputeToolkitId,
   type ComputeExecutionRecord,
   type ComputeManagedRuntimeStatus,
+  type ComputeOutput,
   type ComputeSessionRecord,
   type ComputeRunHistoryInput,
   type ComputeSubmitProjectExecutionInput,
@@ -29,6 +30,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { missingPythonModule } from "@t3tools/shared/pythonPackages";
 
 import {
   agentComputeLanguageId,
@@ -36,6 +38,7 @@ import {
   computeFailed,
   isLive,
   namedSession,
+  ownedSession,
   sessionClosed,
   toolError,
   useOwnedSession,
@@ -50,6 +53,7 @@ import {
   similarProjectFiles,
 } from "./agentProjectPath.ts";
 import { inventorySummary } from "./inventorySummary.ts";
+import { missingModuleInText, missingPackage } from "./missingPackage.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
 import {
   materializeScientDataView,
@@ -57,6 +61,7 @@ import {
   previewScientDataView,
   profileScientData,
 } from "./dataHandlers.ts";
+import { chosenRuntime } from "../../../scient/compute/ComputeSessionService.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
 import { endedSessionMessage, OWN_SESSION } from "./sessionNotice.ts";
@@ -79,6 +84,7 @@ import {
   ScientComputeToolkit,
   type AgentFileParameters,
   type ComputeToolImage,
+  type ComputeToolMissingPackage,
   type ComputeToolRun,
   type ComputeToolSession,
 } from "./tools.ts";
@@ -343,6 +349,28 @@ const waitedRun = Effect.fn("ScientComputeToolkit.waitedRun")(function* (
   return { session: yield* refreshed(scope, session), execution };
 });
 
+/** The module a Python run stopped on, with the Python that lacked it and the call that adds it. */
+function missingInSession(
+  session: ComputeSessionRecord,
+  outputs: ReadonlyArray<ComputeOutput>,
+): ComputeToolMissingPackage | null {
+  if (session.languageId !== "python") return null;
+  let module: string | null = null;
+  for (const output of outputs) {
+    if (output._tag === "diagnostic" && output.diagnostic.errorName === "ModuleNotFoundError")
+      module = missingPythonModule(output.diagnostic.message);
+  }
+  if (module === null) return null;
+  return missingPackage({
+    module,
+    python:
+      session.runtime === null
+        ? "unknown"
+        : `${session.runtime.executable} (Python ${session.runtime.languageVersion})`,
+    session: session.sessionId,
+  });
+}
+
 /** Reads a run back as text plus figure images the model can look at. */
 const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
   scope: AgentScope,
@@ -401,9 +429,11 @@ const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
       : { parameters: execution.request.parameters }),
     ...(execution.request.inputs === undefined ? {} : { inputs: execution.request.inputs }),
   };
+  const missing = missingInSession(session, outputs);
   return {
     session: sessionSummary(session, scope.threadId),
     run,
+    ...(missing === null ? {} : { missing }),
     ...(result?.writtenFiles === undefined ? {} : { wrote: result.writtenFiles }),
     ...(result?.changedFiles === undefined ? {} : { changed: result.changedFiles }),
     ...(images.length > 0 ? { images } : {}),
@@ -522,7 +552,23 @@ const isFinishedRun = (run: AnalysisRunSnapshot) => TERMINAL_RUN_STATUSES.has(ru
 
 const describeFileRun = (run: AnalysisRunSnapshot) => {
   const output = run.receipt.output.map((chunk) => chunk.text).join("");
+  const module =
+    run.runtime.kind === "python" && run.receipt.status === "failed"
+      ? missingModuleInText(output)
+      : null;
   return {
+    ...(module === null
+      ? {}
+      : {
+          // A file run has no session to name: the agent's own session uses the same Python.
+          missing: missingPackage({
+            module,
+            python: [run.runtime.executablePath ?? run.runtime.label, run.runtime.version]
+              .filter((part) => part !== null)
+              .join(" "),
+            session: null,
+          }),
+        }),
     runtime: `${run.runtime.label}${run.runtime.version ? ` ${run.runtime.version}` : ""}`,
     run: {
       run: run.receipt.runId,
@@ -1055,35 +1101,85 @@ const setupSummary = (status: ComputeManagedRuntimeStatus) => ({
   failure: status.failureMessage,
 });
 
-/** Adds a package beside the Python a session runs, which its next run finds. */
-const addPythonPackage = Effect.fn("ScientComputeToolkit.addPythonPackage")(function* (
+/**
+ * The session whose Python gets a package: the one named, even if it has ended (a fresh file run,
+ * an idle session Scient stopped), else the agent's own Python session. A session just started
+ * chooses its Python before it is ready, so this waits for that choice, never for the kernel.
+ */
+const packageSession = Effect.fn("ScientComputeToolkit.packageSession")(function* (
   scope: AgentScope,
-  distribution: string,
   sessionId: string | undefined,
+  waitSeconds: number,
 ) {
-  const named = sessionId === undefined ? undefined : yield* requireSession(scope, sessionId);
-  if (named !== undefined && named.languageId !== PYTHON)
-    return yield* toolError("compute-failed", `Session '${named.sessionId}' is not Python.`);
-  // This result has nowhere to show a notice, so the session's next run still carries it.
-  return yield* inAgentSession(scope, named, "python", ({ session }) =>
-    scope.gateway
-      .addPythonLibrary({ cwd: scope.cwd, sessionId: session.sessionId, distribution })
-      .pipe(Effect.as({ package: distribution, session: session.sessionId })),
-  );
+  let session =
+    sessionId === undefined
+      ? // This result has nowhere to show a notice, so the session's next run still carries it.
+        (yield* ownedSession(scope, "python", { _tag: "agent", threadId: scope.threadId })).session
+      : yield* requireSession(scope, sessionId, "existing");
+  if (session.languageId !== PYTHON)
+    return yield* toolError(
+      "compute-failed",
+      `Session '${session.sessionId}' runs ${session.languageId}, not Python.`,
+    );
+  for (
+    let poll = 0;
+    chosenRuntime(session) === null && session.status === "starting" && poll < waitSeconds;
+    poll += 1
+  ) {
+    yield* Effect.sleep(Duration.seconds(1));
+    session = yield* requireSession(scope, session.sessionId, "existing");
+  }
+  if (chosenRuntime(session) === null && session.status !== "starting")
+    return yield* toolError(
+      "compute-failed",
+      `Session '${session.sessionId}' could not start a Python${
+        session.lostReason === null ? "" : `: ${session.lostReason}`
+      }. Call scient_compute_inventory to see the Pythons Scient can use.`,
+    );
+  return session;
+});
+
+/** Adds a package for the Python a session runs, which its next run finds. */
+export const addPythonPackage = Effect.fn("ScientComputeToolkit.addPythonPackage")(function* (
+  scope: AgentScope,
+  input: {
+    readonly distribution: string;
+    readonly session: string | undefined;
+    readonly into: "environment" | "scient" | undefined;
+    readonly waitSeconds: number;
+  },
+) {
+  const session = yield* packageSession(scope, input.session, input.waitSeconds);
+  const added = yield* scope.gateway
+    .addPythonLibrary({
+      cwd: scope.cwd,
+      sessionId: session.sessionId,
+      distribution: input.distribution,
+      into: input.into ?? "auto",
+    })
+    .pipe(Effect.mapError(computeFailed));
+  return { ...added, session: session.sessionId };
 });
 
 const setupScientCompute = Effect.fn("ScientComputeToolkit.setup")(function* (input: {
   readonly package?: string | undefined;
   readonly session?: string | undefined;
+  readonly into?: "environment" | "scient" | undefined;
   readonly toolkits?: ReadonlyArray<string> | undefined;
   readonly waitSeconds?: number | undefined;
 }) {
   const scope = yield* agentScope();
-  if (input.package !== undefined) {
-    const added = yield* addPythonPackage(scope, input.package, input.session);
-    const status = yield* scope.gateway.managedRuntimeStatus({ languageId: PYTHON });
-    return { added, ...setupSummary(status) };
-  }
+  // Adding a package does not involve Scient-managed Python, so its status is left out: a managed
+  // install that failed long ago, or a computer without managed Python, says nothing about it.
+  if (input.package !== undefined)
+    return {
+      added: yield* addPythonPackage(scope, {
+        distribution: input.package,
+        session: input.session,
+        into: input.into,
+        waitSeconds: input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS,
+      }),
+    };
   const requested = (input.toolkits ?? []).map((id) => ComputeToolkitId.make(id));
   let status = yield* scope.gateway.managedRuntimeStatus({ languageId: PYTHON });
   if (status.operation === null && !status.installed) {

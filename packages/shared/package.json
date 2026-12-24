@@ -157,6 +157,7 @@
     "./composerCitations": "./src/composerCitations.ts",
     "./computeCitations": "./src/computeCitations.ts",
     "./computeResults": "./src/computeResults.ts",
+    "./pythonPackages": "./src/pythonPackages.ts",
     "./officeCitations": "./src/officeCitations.ts",
     "./pdfCitations": "./src/pdfCitations.ts",
     "./promptLinks": "./src/promptLinks.ts",

@@ -44,16 +44,46 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
 - **Scient-managed Python** is a private, uv-built CPython with reviewed Toolkits, installed as
   immutable generations (`ManagedPythonEnvironment`, `ManagedPythonProvisioner`, recipes in
   `managed-python/`). See [Managed compute recipes](../operations/managed-compute-recipes.md).
-- **Added packages** (`PythonLibraries`) live in `kernels/python-libraries/<hash of sys.prefix and
-  version>` under the compute directory, never in the person's environment. Each addition is one
-  folder in it, published with one rename; before each cell a kernel appends any new one, in order,
-  after its own packages. An add names a ready session; the server takes the interpreter and
-  folders from that session's launch and refuses if the interpreter now maps elsewhere. It
-  resolves with `uv pip compile`, constrained by what the kernel can already import (a local build
-  by its public version), refuses a resolution that needs another version of something installed,
-  and installs only the missing pins with `--no-deps`. Python's descriptor carries the `packages`
-  capability only when this is available. The app offers it for the reviewed names in
-  `computeDependencyRecovery`; agents use `scient_compute_setup` with `package`.
+- **Added packages** (`PythonLibraries`). An add names a session; the server takes the interpreter
+  from that session's record (a live kernel's launch folders, or an ended session's runtime, so a
+  fresh file run's or an idle-stopped session's Python can still get a package) and refuses if a
+  live kernel's interpreter now maps elsewhere. Where it goes (`planPackageDestination`):
+  - A **virtual environment directly in the project folder** is the project's own: uv installs into
+    it like a person would, honouring their uv settings and never downloading an interpreter. An
+    installed version is never replaced: that would change results unasked, and on Windows it can
+    leave a package half deleted under a live kernel. Agents choose this by default (`into: auto`);
+    the app's **Add** and `into: scient` keep Scient's folder.
+    - A uv project whose `.venv` this is gets `uv add`. uv would sync the whole environment to the
+      lock, so a `uv sync --dry-run` comes first and an environment that already differs is refused.
+      Scient runs `uv add --no-sync` on temporary copies and checks the proposed lock against the
+      real environment. A replacement or a concurrent manifest edit stops the update. On sync
+      failure Scient restores only files that still match its own changes and reports any it could
+      not restore.
+    - Any other venv gets a resolution constrained by what is installed and by what
+      `requirements.txt` (and the files it includes in the project) names, then only the missing
+      pins with `--no-deps`. Scient stops before installing if a file is missing, remote, outside
+      the project or beyond the 16-file limit, counting the root. A listed package installs as listed.
+      An unlisted one is appended as `name>=version`, unless the file is not UTF-8, has hashes
+      or says it is generated
+      (`pythonRequirements`); the result then says nothing was recorded.
+  - **Any other Python** (an installation, conda or pixi, managed Python or anything else under the
+    compute directory, a venv elsewhere or further down, since a project can be a whole home
+    folder) is never written to. The package lives in `kernels/python-libraries/<hash of sys.prefix
+    and version>` under the compute directory. Each addition is one folder in it, published with
+    one rename; before each cell a kernel appends any new one, in order, after its own packages. It
+    resolves with `uv pip compile`, constrained by everything the kernel can already import at its
+    public version (including path and URL installs, which is how conda builds most packages:
+    leaving those free made the resolver pick newer versions that the plan then refused), refuses a
+    resolution that needs another version of something installed, and installs only the missing
+    pins with `--no-deps`. Nothing in the project records these.
+    Python's descriptor carries the `packages` capability only when this is available. The app offers
+    it for the reviewed names in `@t3tools/shared/pythonPackages`; agents use `scient_compute_setup`
+    with `package`, and a run that stops on `ModuleNotFoundError` returns `missing` (module, package
+    name when known, the Python that ran, and that call).
+- **Shell and Compute.** A `pip install` in the agent's shell reaches whichever `pip` is first on
+  its PATH, which need not be the Python a session runs; Compute does not adopt it. A run's
+  `missing` names the exact interpreter so an agent can tell, and `scient_compute_setup` is the one
+  path that installs for that interpreter without writing to a Python the person keeps.
 - Compute is trusted local execution with the server account's authority. Launches drop
   Python/Jupyter overrides and the app's own sign-in tokens (`ComputeEnvironmentPolicy`); the user's
   own credentials stay available to their code.

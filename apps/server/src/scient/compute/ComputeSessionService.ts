@@ -83,7 +83,11 @@ import {
   COMPUTE_ADDED_LOCATION,
   COMPUTE_LANGUAGE_CATALOG,
 } from "@t3tools/contracts/scient/computeLanguages";
-import type { ComputeFoundTool } from "@t3tools/contracts/scient-compute";
+import type {
+  ComputeFoundTool,
+  ComputePythonPackageAddition,
+  ComputePythonPackageDestination,
+} from "@t3tools/contracts/scient-compute";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   RESULTS_FOLDER_VARIABLE,
@@ -171,6 +175,15 @@ function computeLossReason(failureReason: string | null | undefined): ComputeLos
   const bridge = COMPUTE_BRIDGE_LOSS_PREFIXES.find(([prefix]) => failureReason?.startsWith(prefix));
   return bridge?.[1] ?? "exited";
 }
+/** A reservation's runtime before launch chooses one: a requested selector, not a real runtime. */
+const UNRESOLVED_RUNTIME_LABEL = "Selecting runtime";
+/** The runtime a session launched with, or null when its start never chose one. */
+export const chosenRuntime = (
+  record: Pick<ComputeSessionRecord, "runtime">,
+): ComputeRuntimeProfile | null =>
+  record.runtime == null || record.runtime.displayName === UNRESOLVED_RUNTIME_LABEL
+    ? null
+    : record.runtime;
 const RESTART_DETAIL = "The session was restarted before this ran.";
 const STOP_DETAIL = "The session was stopped before this ran.";
 const INTERRUPT_TIMEOUT_DETAIL = "The runtime did not answer an interrupt.";
@@ -538,12 +551,13 @@ export class ComputeSessionService extends Context.Service<
     readonly cancelManagedRuntime: (
       languageId: ComputeLanguageId,
     ) => Effect.Effect<ComputeManagedRuntimeStatus, ComputeOperationError>;
-    /** Adds a package beside the Python a live session runs, for its next run. */
+    /** Adds a package for the Python a session runs (or ran), for its next run. */
     readonly addPythonLibrary: (input: {
       readonly projectId: ComputeProjectId;
       readonly sessionId: ComputeSessionId;
       readonly distribution: string;
-    }) => Effect.Effect<void, ComputeOperationError>;
+      readonly into?: ComputePythonPackageDestination;
+    }) => Effect.Effect<ComputePythonPackageAddition, ComputeOperationError>;
     readonly startSession: (
       input: ComputeStartSessionInput,
     ) => Effect.Effect<ComputeSessionRecord, ComputeOperationError>;
@@ -1052,58 +1066,92 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** The session's Python and the folders its kernel was launched with, never the caller's. */
+  /**
+   * Adds a package for the Python a session runs, taken from the server's own record, never the
+   * caller's. A live session's kernel names the folders it reads; a session that has ended (a
+   * fresh file run, an idle one Scient stopped) still names its Python, whose next session finds
+   * the package. Only a session that has not yet chosen its Python has nothing to add to.
+   */
   const addPythonLibrary = Effect.fn("ComputeSessionService.addPythonLibrary")(function* (input: {
     readonly projectId: ComputeProjectId;
     readonly sessionId: ComputeSessionId;
     readonly distribution: string;
+    readonly into?: ComputePythonPackageDestination;
   }) {
+    yield* ensureProjectRecovered("manage", input.projectId);
     const live = (yield* Ref.get(sessionsRef)).get(sessionKey(input.projectId, input.sessionId));
     // A session being stopped stays listed until its cleanup ends, so read its state under the
     // same lock Stop takes; an add admitted before Stop may finish on its own.
-    const ready =
-      live !== undefined &&
-      (yield* live.mutation.withPermits(1)(
-        Effect.gen(function* () {
-          if ((yield* Ref.get(live.recordRef)).status !== "ready") return false;
-          live.holds += 1;
-          return true;
-        }),
-      ));
-    if (!ready)
-      return yield* computeError("manage", "session-not-running", "This session is not running.");
-    return yield* installPythonLibrary(live, input.distribution).pipe(
-      // The add counts as use: the session stays open while it runs and is idle only from its end.
-      Effect.ensuring(
-        live.mutation.withPermits(1)(
-          Effect.gen(function* () {
-            live.holds -= 1;
-            const lastActivityAt = yield* nowIso;
-            yield* Ref.update(live.recordRef, (record) =>
-              record.status === "ready" ? { ...record, lastActivityAt } : record,
-            );
-          }),
-        ),
-      ),
-    );
+    const release =
+      live === undefined
+        ? Effect.void
+        : live.mutation.withPermits(1)(
+            Effect.gen(function* () {
+              live.holds -= 1;
+              const lastActivityAt = yield* nowIso;
+              yield* Ref.update(live.recordRef, (record) =>
+                record.status === "ready" ? { ...record, lastActivityAt } : record,
+              );
+            }),
+          );
+    const record =
+      live === undefined
+        ? yield* loadStoredSession("manage", input.projectId, input.sessionId)
+        : yield* live.mutation.withPermits(1)(
+            Effect.suspend(() => {
+              live.holds += 1;
+              return Ref.get(live.recordRef);
+            }),
+          );
+    // The add counts as use: the session stays open while it runs and is idle only from its end.
+    return yield* addLibraryFor(live, record, input).pipe(Effect.ensuring(release));
   });
 
-  const installPythonLibrary = Effect.fn("ComputeSessionService.installPythonLibrary")(function* (
-    live: LiveComputeSession,
-    distribution: string,
+  const addLibraryFor = Effect.fn("ComputeSessionService.addLibraryFor")(function* (
+    live: LiveComputeSession | undefined,
+    record: ComputeSessionRecord | null,
+    input: {
+      readonly projectId: ComputeProjectId;
+      readonly distribution: string;
+      readonly into?: ComputePythonPackageDestination | "auto";
+    },
   ) {
-    const target = live.pythonPackages;
+    if (record === null)
+      return yield* computeError("manage", "session-not-found", "There is no such session.");
+    if (record.languageId !== "python")
+      return yield* computeError("manage", "capability-missing", "This session is not Python.");
+    const launched =
+      live !== undefined && record.status === "ready" ? live.pythonPackages : undefined;
+    const executable = launched?.executable ?? chosenRuntime(record)?.executable;
+    if (executable === undefined)
+      return yield* computeError(
+        "manage",
+        "session-not-running",
+        record.status === "starting"
+          ? "This session has not chosen its Python yet. Try again once it is ready."
+          : "This session never chose a Python, so there is nothing to add the package to.",
+      );
     const libraries = bindings.find(
-      (candidate) => candidate.adapter.languageId === live.adapter.languageId,
+      (candidate) => candidate.adapter.languageId === record.languageId,
     )?.libraries;
-    if (libraries === undefined || target === undefined)
+    if (libraries === undefined)
       return yield* computeError(
         "manage",
         "capability-missing",
-        "Scient cannot add packages to this session.",
+        "Scient cannot add packages on this computer: its package installer is unavailable.",
       );
-    yield* libraries
-      .install({ ...target, distribution })
+    return yield* libraries
+      .add({
+        executable,
+        projectRoot: live?.workingDirectory ?? record.workingDirectory,
+        distribution: input.distribution,
+        into: input.into ?? "scient",
+        ...(launched === undefined
+          ? {}
+          : {
+              launched: { folder: launched.folder, privateFolder: launched.privateFolder },
+            }),
+      })
       .pipe(
         Effect.mapError((cause) =>
           computeError("manage", "operation-failed", shortText(cause.message), cause),
@@ -3164,7 +3212,7 @@ const make = Effect.gen(function* () {
         executable: requestedExecutable ?? input.languageId,
         languageVersion: "unknown",
         architecture: null,
-        displayName: "Selecting runtime",
+        displayName: UNRESOLVED_RUNTIME_LABEL,
       },
       identity: null,
       environmentFingerprint: null,

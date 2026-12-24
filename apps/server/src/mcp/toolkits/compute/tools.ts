@@ -19,7 +19,11 @@ import {
   NotebookFreshRunStatusInput,
   NotebookFreshRunStopInput,
 } from "@t3tools/contracts/scientNotebook";
-import { ComputeRunHistoryInput, ComputeRunHistoryResult } from "@t3tools/contracts/scient-compute";
+import {
+  ComputePythonPackageAddition,
+  ComputeRunHistoryInput,
+  ComputeRunHistoryResult,
+} from "@t3tools/contracts/scient-compute";
 import {
   DataProfile,
   DataTableColumn,
@@ -116,9 +120,21 @@ export const ComputeToolImage = Schema.Struct({
 });
 export type ComputeToolImage = typeof ComputeToolImage.Type;
 
+/** A run that stopped on a missing Python module: which Python lacked it and the call that adds it. */
+export const ComputeToolMissingPackage = Schema.Struct({
+  module: Schema.String,
+  /** The name pip installs, when Scient knows it for this import name. */
+  package: Schema.NullOr(Schema.String),
+  /** The Python that ran the code: its path and version. */
+  python: Schema.String,
+  fix: Schema.String,
+});
+export type ComputeToolMissingPackage = typeof ComputeToolMissingPackage.Type;
+
 const RunResult = Schema.Struct({
   session: ComputeToolSession,
   run: ComputeToolRun,
+  missing: Schema.optional(ComputeToolMissingPackage),
   images: Schema.optional(Schema.Array(ComputeToolImage)),
   wrote: Schema.optional(Schema.Array(Schema.String)),
   changed: Schema.optional(Schema.Array(Schema.String)),
@@ -182,6 +198,7 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
     session: Schema.optional(ComputeToolSession),
     images: Schema.optional(Schema.Array(ComputeToolImage)),
     run: ComputeToolRun,
+    missing: Schema.optional(ComputeToolMissingPackage),
     wrote: Schema.Array(Schema.String).annotate({
       description: "Project-relative files the run reported writing.",
     }),
@@ -317,18 +334,21 @@ const ScientComputeControlTool = Tool.make("scient_compute_control", {
 
 const ScientComputeSetupTool = Tool.make("scient_compute_setup", {
   description:
-    "Add a missing Python package, or install Scient-managed scientific Python (NumPy, pandas, SciPy, Matplotlib, scikit-learn and more) and its Toolkits. When code fails with ModuleNotFoundError, pass `package` (the name pip installs, e.g. scikit-learn for sklearn) and the `session` that failed: Scient adds just that package beside the session's Python, never into it, and the session's next run finds it without a restart. Never pip install into the user's own Python. The first managed install takes a few minutes; call again to check progress.",
+    "Add a missing Python package, or install Scient-managed scientific Python (NumPy, pandas, SciPy, Matplotlib and more) and its Toolkits. After ModuleNotFoundError, pass `package` and the `session` that failed. If it runs the project's virtual environment, Scient adds the package there with uv and to the project's manifest, if any (not with `into: scient`); otherwise beside that Python, never into it. The next run finds it without a restart. Never pip install into the user's own Python. A first managed install takes minutes; call again for progress.",
   parameters: Schema.Struct({
     package: Schema.optional(
       Schema.String.check(
         Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/u),
-      ).annotate({ description: "A package name as pip installs it, without a version." }),
+      ).annotate({ description: "As pip names it (scikit-learn for sklearn), no version." }),
     ),
     session: Schema.optional(
-      SessionId.annotate({
-        description: "The Python session the package is for; default your own Python session.",
-      }),
+      SessionId.annotate({ description: "May have ended; default your own Python session." }),
     ),
+    /**
+     * Default: the project's own virtual environment when the session runs one, else Scient's
+     * folder. `environment` refuses any other Python.
+     */
+    into: Schema.optional(Schema.Literals(["environment", "scient"])),
     toolkits: Schema.optional(
       Schema.Array(Schema.String.check(Schema.isMaxLength(64)))
         .check(Schema.isMaxLength(16))
@@ -340,13 +360,16 @@ const ScientComputeSetupTool = Tool.make("scient_compute_setup", {
     waitSeconds: Schema.optional(SetupWaitSeconds),
   }),
   success: Schema.Struct({
-    /** The package added for `session`, whose next run finds it. */
-    added: Schema.optional(Schema.Struct({ package: Schema.String, session: Schema.String })),
-    installed: Schema.Boolean,
-    busy: Schema.Boolean,
-    runtime: Schema.NullOr(Schema.String),
-    toolkits: Schema.Array(Schema.String),
-    failure: Schema.NullOr(Schema.String),
+    /** The package added for `session`: where it went, what changed, and what records it. */
+    added: Schema.optional(
+      Schema.Struct({ ...ComputePythonPackageAddition.fields, session: Schema.String }),
+    ),
+    /** Scient-managed Python, when setting it up or adding Toolkits. */
+    installed: Schema.optional(Schema.Boolean),
+    busy: Schema.optional(Schema.Boolean),
+    runtime: Schema.optional(Schema.NullOr(Schema.String)),
+    toolkits: Schema.optional(Schema.Array(Schema.String)),
+    failure: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   failure: ScientComputeToolError,
   dependencies,
@@ -391,7 +414,7 @@ export type ComputeToolInventory = typeof ComputeToolInventory.Type;
 
 const ScientComputeInventoryTool = Tool.make("scient_compute_inventory", {
   description:
-    "List what this computer has for each language: the default runtime, every program found, this project's environments, and how to use each, including tools Scient Compute cannot run yet. Use scient_compute_run_file for saved scripts. Starts nothing.",
+    "List what this computer has for each language: the default runtime, every program found, this project's environments, and how to use each, including tools Scient Compute cannot run yet. Starts nothing.",
   parameters: EmptyToolInput,
   success: ComputeToolInventory,
   failure: ScientComputeToolError,
