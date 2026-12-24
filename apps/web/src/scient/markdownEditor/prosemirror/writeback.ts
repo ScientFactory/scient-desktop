@@ -1324,14 +1324,11 @@ export class ScientMarkdownWriteback {
    * Looked up only when the snapshot may have changed them; the answer is kept on the snapshot.
    */
   changedReferences(snapshot: WritebackSnapshot): MarkdownParseEnvironment | null {
+    // A definition needs `]:`, in whichever node it is written.
+    snapshot.referencesConfirmed ||=
+      !this.projection.parseEnvironment.references && !snapshot.source.includes("]:");
     if (snapshot.referencesConfirmed) return null;
-    const projection = this.projection;
-    const definitionFree =
-      this.ledger.linkDefinitions.length === 0 &&
-      !projection.parseEnvironment.references &&
-      // A definition needs `]:`, in whichever node it is written.
-      !snapshot.source.includes("]:");
-    const ledger = definitionFree ? this.ledger : this.contextLedger(snapshot);
+    const ledger = this.contextLedger(snapshot);
     // A text without a ledger is refused by `prepare`.
     if (!ledger) return null;
     snapshot.referencesConfirmed = this.definesAsProjected(ledger);
