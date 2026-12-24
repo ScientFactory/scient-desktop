@@ -84,7 +84,6 @@ export const SCIENT_PLUGINS_DIRECTORY = "scient-plugins";
 export const SCIENT_PLUGIN_DATA_DIRECTORY = "scient-plugin-data";
 /** One budget for writing and reading `scient-plugins.json`. */
 export const MAX_STATE_BYTES = 1024 * 1024;
-const MAX_INSTALLED_PLUGINS = 100;
 const STAGING_PREFIX = ".staging-";
 /** The longest id `ConnectorId` admits; sizes connectors not yet created. */
 const LONGEST_CONNECTOR_ID = ConnectorId.make(`con_${"0".repeat(64)}`);
@@ -791,7 +790,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     if (Buffer.byteLength(contents, "utf8") > MAX_STATE_BYTES) {
       return yield* new ExtensionsError({
         reason: "limit-reached",
-        message: `Scient plugin state would exceed ${MAX_STATE_BYTES / 1024} KiB. Remove a plugin and try again.`,
+        message: `Scient's list of installed plugins is full (${MAX_STATE_BYTES / 1024} KiB), so nothing was changed. Remove a plugin and try again.`,
       });
     }
     return contents;
@@ -1205,12 +1204,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         Effect.gen(function* () {
           const current = yield* requireWritable;
           const previous = current.plugins.find((plugin) => plugin.record.pluginId === pluginId);
-          if (previous === undefined && current.plugins.length >= MAX_INSTALLED_PLUGINS) {
-            return yield* new ExtensionsError({
-              reason: "limit-reached",
-              message: `At most ${MAX_INSTALLED_PLUGINS} Scient plugins can be installed.`,
-            });
-          }
           // Names are not unique: an update may not replace, or take over the data and sign-ins of,
           // another plugin that happens to share the name.
           const replaced = previous?.record.identity ?? previous?.bundle?.agentPlugin?.identity;
