@@ -1,3 +1,4 @@
+import { isHistoryTransaction } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
@@ -15,7 +16,7 @@ export interface ScientMarkdownSearchState {
   readonly decorations: DecorationSet;
   readonly matches: ReadonlyArray<ScientMarkdownSearchMatch>;
   readonly query: string;
-  /** What a single replace takes: the active match, or one the replacement before it uncovered. */
+  /** What a single replace takes, shown active: the first match from where the search goes on. */
   readonly target: ScientMarkdownSearchMatch | null;
   readonly wholeWord: boolean;
 }
@@ -89,7 +90,7 @@ function decorationsFor(
   );
 }
 
-/** After a replacement ending at `replacedEnd`, the first match from there on is next. */
+/** The search goes on at position `from`, or without one at the match listed at `activeIndex`. */
 function configuredState(
   doc: ProseMirrorNode,
   input: {
@@ -99,19 +100,20 @@ function configuredState(
     readonly wholeWord: boolean;
   },
   accepts?: ScientSearchMatchFilter,
-  replacedEnd?: number,
+  from?: number,
 ): ScientMarkdownSearchState {
   const { query, caseSensitive, wholeWord } = input;
   const matches = documentMatches(doc, query, caseSensitive, wholeWord, accepts);
-  let activeIndex =
-    matches.length === 0 ? 0 : Math.min(Math.max(0, input.activeIndex), matches.length - 1);
+  let activeIndex = Math.max(0, Math.min(input.activeIndex, matches.length - 1));
   let target = matches[activeIndex];
-  if (replacedEnd !== undefined) {
-    const [next] = documentMatches(doc, query, caseSensitive, wholeWord, accepts, replacedEnd);
-    activeIndex = Math.max(0, next ? matches.findIndex((match) => match.to > next.from) : 0);
-    target = matches[activeIndex];
-    // A match running from the new text into the old can stand in the list for the next one.
-    if (next && target && target.from < next.to && target.to > next.from) target = next;
+  if (from !== undefined) {
+    const listedAfter = (position: number) => matches.findIndex((match) => match.to > position);
+    let next = matches[listedAfter(from)];
+    // One listed from before `from` on, into text a replacement put in, hides the next one.
+    if (next && next.from < from)
+      [next] = documentMatches(doc, query, caseSensitive, wholeWord, accepts, from);
+    target = next ?? matches[0];
+    activeIndex = Math.max(0, next ? listedAfter(next.from) : 0);
   }
   return {
     ...input,
@@ -173,10 +175,13 @@ export function scientMarkdownSearchPlugin(
             decorations: decorationsFor(transaction.doc, previous.matches, activeIndex),
           };
         }
-        if (meta?.action === "replaced")
-          return configuredState(transaction.doc, previous, accepts, meta.end);
         if (!transaction.docChanged) return previous;
-        return configuredState(transaction.doc, previous, accepts);
+        // Its number in the list tells where to go on when the match itself was replaced, as in a
+        // block built anew, and after undo, which can bring back the match before it.
+        const kept = previous.target && transaction.mapping.mapResult(previous.target.from);
+        const lost = kept?.deleted || isHistoryTransaction(transaction);
+        const from = meta?.end ?? (lost ? undefined : kept?.pos);
+        return configuredState(transaction.doc, previous, accepts, from);
       },
     },
     props: {

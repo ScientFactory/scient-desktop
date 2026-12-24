@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { history, undo } from "prosemirror-history";
 import { EditorState } from "prosemirror-state";
 import { scientMarkdownParser } from "./schema";
 import {
@@ -77,4 +78,43 @@ describe("Markdown search work", () => {
       expect(steps.map(replaceNext)).toEqual(steps);
     },
   );
+
+  // regression: a change elsewhere moved the next match back into the text just put in, away
+  // from the selection showing it.
+  it("replaces the match it shows after a change elsewhere, or one that changes nothing", () => {
+    let state = EditorState.create({
+      doc: scientMarkdownParser.parse("aaaa\n\ntail\n"),
+      plugins: [scientMarkdownSearchPlugin()],
+    });
+    const find = { query: "aa", caseSensitive: false, wholeWord: false };
+    state = state.apply(configureScientMarkdownSearch(state.tr, find));
+    const replace = (replacement: string) => {
+      const { target } = scientMarkdownSearchState(state);
+      state = state.apply(replaceScientMarkdownSearchMatches(state.tr, [target!], replacement));
+    };
+    replace("aaba");
+    const shown = scientMarkdownSearchState(state).target;
+    expect(shown).toEqual({ from: 5, to: 7 });
+    state = state.apply(state.tr.insertText("aa", state.doc.content.size - 1));
+    state = state.apply(state.tr.setNodeMarkup(0, undefined, state.doc.child(0).attrs));
+    expect(scientMarkdownSearchState(state).target).toEqual(shown);
+    // Text put right before the shown match moves it.
+    state = state.apply(state.tr.insertText("aa", 5));
+    expect(scientMarkdownSearchState(state).target).toEqual({ from: 7, to: 9 });
+    replace("X");
+    expect(state.doc.child(0).textContent).toBe("aabaaaX");
+  });
+
+  it("goes back to a match its undo brings back", () => {
+    let state = EditorState.create({
+      doc: scientMarkdownParser.parse("cat, cat\n"),
+      plugins: [scientMarkdownSearchPlugin(), history()],
+    });
+    const find = { query: "cat", caseSensitive: false, wholeWord: false };
+    state = state.apply(configureScientMarkdownSearch(state.tr, find));
+    const first = scientMarkdownSearchState(state).target!;
+    state = state.apply(replaceScientMarkdownSearchMatches(state.tr, [first], "dog"));
+    undo(state, (transaction) => (state = state.apply(transaction)));
+    expect(scientMarkdownSearchState(state).target).toEqual(first);
+  });
 });
