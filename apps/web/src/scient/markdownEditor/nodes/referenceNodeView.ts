@@ -240,6 +240,7 @@ class ScientReferenceNodeView implements NodeView {
   };
 
   private readonly handleKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing) return;
     if (this.node.type.name === "citation" && this.sourceEditor instanceof HTMLInputElement) {
       const surroundingDirection = computedTextDirection(this.dom, "ltr");
       if (

@@ -100,10 +100,10 @@ class ScientRawBlockNodeView implements NodeView {
 
   stopEvent(event: Event): boolean {
     return (
-      (isElementOfAnyWindow(event.target) && event.target.closest("button") !== null) ||
-      event.target === this.sourceEditor ||
-      (event.target instanceof globalThis.Node && this.codeEditorHost?.contains(event.target)) ===
-        true
+      isElementOfAnyWindow(event.target) &&
+      (event.target.closest("button") !== null ||
+        event.target === this.sourceEditor ||
+        this.codeEditorHost?.contains(event.target) === true)
     );
   }
 
@@ -127,7 +127,7 @@ class ScientRawBlockNodeView implements NodeView {
     if (
       event.button !== 0 ||
       !this.view.editable ||
-      !(event.target instanceof globalThis.Node) ||
+      !isElementOfAnyWindow(event.target) ||
       (event.target !== this.sourceEditor && !this.codeEditorHost?.contains(event.target))
     ) {
       return;
@@ -156,7 +156,7 @@ class ScientRawBlockNodeView implements NodeView {
   };
 
   private readonly handleKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
+    if (event.isComposing || event.key !== "Escape") return;
     event.preventDefault();
     leaveAtomEditor(this.view, this.getPos, this.node);
   };

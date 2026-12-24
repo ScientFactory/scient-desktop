@@ -1,5 +1,5 @@
 import { mSource } from "gt-react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { ScientMarkdownEditorView } from "../prosemirror/view";
 
@@ -34,6 +34,7 @@ function mountInPopout(source: string) {
 it.each([
   ["an equation", "Energy $x$ here", ".scient-markdown-math-source"],
   ["a citation", "Shown before [@key] here", ".scient-markdown-reference-source"],
+  ["a footnote", "Shown[^1] here\n\n[^1]: Text", "textarea.scient-markdown-reference-source"],
   ["a definition", "[note]: https://example.org", ".scient-markdown-source-island-editor"],
 ])("opens and leaves the field of %s in a thread pop-out", async (_name, source, selector) => {
   using popout = mountInPopout(source);
@@ -48,9 +49,20 @@ it.each([
   expect(field.hidden).toBe(false);
   expect(field.ownerDocument.activeElement).toBe(field);
 
-  field.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-  );
+  const pressEscape = (isComposing: boolean) => {
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+      isComposing,
+    });
+    field.dispatchEvent(event);
+    return event;
+  };
+  // The input method's own Escape cancels its text and stays in the field.
+  expect(pressEscape(true).defaultPrevented).toBe(false);
+  expect(field.ownerDocument.activeElement).toBe(field);
+  pressEscape(false);
   expect(field.ownerDocument.activeElement).toBe(view.dom);
 });
 
@@ -61,11 +73,14 @@ it("writes composed text once, when its composition ends, in a thread pop-out", 
   view.dom
     .querySelector(".scient-markdown-math-render")!
     .dispatchEvent(new MouseEvent("click", { bubbles: true, button: 0 }));
+  const dispatch = vi.spyOn(view, "dispatch");
+  const writes = () => dispatch.mock.calls.filter(([tr]) => tr.docChanged).length;
   field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
   field.value = "xs";
   field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
-  expect(controller.session.session.draftSource).toBe("Energy $x$ here");
+  expect(writes()).toBe(0);
   field.value = "xש";
   field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  expect(writes()).toBe(1);
   expect(controller.session.session.draftSource).toContain("xש");
 });
