@@ -59,15 +59,14 @@ describe("what the project already says", () => {
     expect(parseRequirements([text], "pandas").listed).toEqual([]);
   });
 
-  it("follows included files inside the project only", async () => {
+  it("follows compact requirement and constraint includes and stops at a cycle", async () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-requirements-"));
     try {
       const project = NodePath.join(root, "study");
       NodeFS.mkdirSync(NodePath.join(project, "requirements"), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(root, "outside.txt"), "outside==1\n");
       NodeFS.writeFileSync(
         NodePath.join(project, "requirements.txt"),
-        "-c constraints.txt\n-r requirements/base.txt\n-r ../outside.txt\n-r missing.txt\nsix\n",
+        "-cconstraints.txt\n-rrequirements/base.txt\nsix\n",
       );
       NodeFS.writeFileSync(
         NodePath.join(project, "requirements", "base.txt"),

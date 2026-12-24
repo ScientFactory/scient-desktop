@@ -429,6 +429,33 @@ describe("adding to a project venv", () => {
     }).pipe(Effect.ensuring(project.remove));
   });
 
+  it.effect("refuses to install if it cannot check all the included pins", () => {
+    const project = fakeProject({ resolved: "pandas==3.1.2\n" });
+    return Effect.gen(function* () {
+      const file = project.file("requirements.txt");
+      const includes = Array.from({ length: 16 }, (_, i) => {
+        const name = "pins-" + i + ".txt";
+        NodeFS.writeFileSync(
+          project.file(name),
+          i === 15 ? "pandas==2.2.0 --hash=sha256:abc\n" : "",
+        );
+        return "-r " + name;
+      });
+      for (const text of [
+        includes.join("\n"),
+        "-r missing.txt",
+        "-c ../outside.txt",
+        "-r https://example.org/pins.txt",
+      ]) {
+        NodeFS.writeFileSync(file, text);
+        const refused = yield* Effect.flip(project.add());
+        expect(refused.message).toContain("requirements.txt");
+        expect(project.ran).toEqual([]);
+        expect(NodeFS.readFileSync(file, "utf8")).toBe(text);
+      }
+    }).pipe(Effect.ensuring(project.remove));
+  });
+
   it.effect("records it only in a file it can append to safely", () => {
     const project = fakeProject({ resolved: "pandas==3.1.2+cu121\n" });
     return Effect.gen(function* () {
@@ -450,7 +477,7 @@ describe("adding to a project venv", () => {
       expect(NodeFS.readFileSync(file, "utf8")).toBe("-c pinned.txt\npandas>=3.1.2\n");
 
       NodeFS.writeFileSync(project.file("pinned.txt"), "six==1.17 --hash=sha256:abc\n");
-      for (const protectedFile of ["--require-hashes\n", "-r pinned.txt\n"]) {
+      for (const protectedFile of ["--require-hashes\n", "-r pinned.txt\n", "-rpinned.txt\n"]) {
         NodeFS.writeFileSync(file, protectedFile);
         expect((yield* project.add()).recorded).toBeNull();
         expect(NodeFS.readFileSync(file, "utf8")).toBe(protectedFile);
