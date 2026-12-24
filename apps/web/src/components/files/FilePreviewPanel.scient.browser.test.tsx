@@ -1,12 +1,14 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { queueRender } from "@pierre/diffs";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { pdfBytes, waitForText } from "~/scient/pdf/anchors/pdfReaderTestKit";
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
+import { isMacPlatform } from "~/lib/utils";
 import appCss from "~/index.css?inline";
 import richMarkdown from "../../../test/fixtures/markdown/rich.md?raw";
 
@@ -696,6 +698,103 @@ describe("workspace video preview", () => {
     expect(state.assetResources).not.toContainEqual(
       expect.objectContaining({ _tag: "workspace-file" }),
     );
+  });
+});
+
+describe("a file that changes on disk while its editor is still attaching", () => {
+  const undo = isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}";
+  const content = () =>
+    document
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+  const show = (relativePath: string, contents: string) => {
+    state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+    return sized(filePreview(relativePath));
+  };
+
+  const typeOnFirstLine = async (text: string) => {
+    await userEvent.click(content()!.querySelector<HTMLElement>('[data-line="1"]')!, {
+      force: true,
+    });
+    await userEvent.keyboard(text);
+  };
+
+  /** Opens `before` and shows `after` once the editor takes input, one frame before it attaches. */
+  async function openWhileAttaching(
+    stack: AsyncDisposableStack,
+    path: string,
+    before: string,
+    after: string,
+  ) {
+    // A frame requested before this one runs first, so later ones wait for `runFrames`.
+    await new Promise<void>((resolve) => queueRender(() => resolve()));
+    const frames: FrameRequestCallback[] = [];
+    const runFrames = () => {
+      for (const frame of frames.splice(0)) frame(Number(document.timeline.currentTime ?? 0));
+    };
+    // Pierre's render queue is shared: a frame left behind would stop it for every later test.
+    stack.defer(runFrames);
+    stack.use(
+      stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame)),
+    );
+    const screen = stack.use(await render(show(path, before)));
+    await vi.waitFor(() => {
+      if (!content()) runFrames();
+      expect(content()).toBeTruthy();
+    });
+    await screen.rerender(show(path, after));
+    return {
+      async attach() {
+        await vi.waitFor(() => {
+          runFrames();
+          expect(frames).toHaveLength(0);
+        });
+      },
+    };
+  }
+
+  it("does not undo the change", async () => {
+    using _settings = setup();
+    await using stack = new AsyncDisposableStack();
+    const file = await openWhileAttaching(stack, "attach-undo.ts", "one = 1;\n", "one = 2;\n");
+    await file.attach();
+    content()!.focus();
+    await userEvent.keyboard(undo);
+    await file.attach();
+    expect(content()?.textContent).toContain("one = 2;");
+    expect(state.optimistic).toBeNull();
+  });
+
+  it("saves what is typed before it attaches on top of the change", async () => {
+    using _settings = setup();
+    await using stack = new AsyncDisposableStack();
+    const file = await openWhileAttaching(stack, "attach-type.ts", "one = 1;\n", "one = 2;\n");
+    await typeOnFirstLine("x");
+    await file.attach();
+    expect(state.optimistic?.contents).toContain("x");
+    expect(state.optimistic?.contents.replace("x", "")).toBe("one = 2;\n");
+  });
+
+  it("does not undo the change with a step kept from when the file was open before", async () => {
+    using _settings = setup();
+    const path = "attach-retained.ts";
+    {
+      await using _screen = await render(show(path, "one = 1;\n"));
+      await vi.waitFor(() => expect(content()).toBeTruthy());
+      await typeOnFirstLine("x");
+      await vi.waitFor(() => expect(state.optimistic?.contents).toContain("x"));
+    }
+    const saved = state.optimistic!.contents;
+    state.optimistic = null;
+    await using stack = new AsyncDisposableStack();
+    const file = await openWhileAttaching(stack, path, saved, `${saved}two = 2;\n`);
+    await file.attach();
+    content()!.focus();
+    await userEvent.keyboard(undo);
+    await file.attach();
+    expect(content()?.textContent).toContain("one = 1;x");
+    expect(content()?.textContent).toContain("two = 2;");
+    expect(state.optimistic).toBeNull();
   });
 });
 

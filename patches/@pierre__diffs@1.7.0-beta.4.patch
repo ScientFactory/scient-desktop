@@ -257,7 +257,7 @@ index 30c476c7b7e559644fd8e190f570d25cc5c94eea..9dc65d47cff129c9ac94bb7c15318706
    get canUndo(): boolean;
    /** Whether there is an undone edit to redo. */
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f611cecca38 100644
+index b4c280390b52434f63fbe7916d81b150d9006fb4..6215aab5912f0b151204c5968e8d45256ac1f5cc 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
 @@ -12,7 +12,7 @@ import { createSpriteElement } from "./sprite.js";
@@ -535,7 +535,17 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		textDocument.adoptLineEnding(contents);
  		const text = normalizeLineBreaks(contents);
  		const lastLine = textDocument.lineCount - 1;
-@@ -946,6 +1056,10 @@ var Editor = class {
+@@ -884,6 +994,9 @@ var Editor = class {
+ 			this.#selections = nextSelections;
+ 		}
+ 		if (this.#lineAnnotations != null || lineAnnotations != null) textDocument.setLastUndoLineAnnotations(this.#lineAnnotations ?? [], lineAnnotations ?? []);
++		// Scient: until onAttach, the owner has no editor to apply an outside change with, so it arrives
++		// here. It is the file's own new text: undo must not take it back.
++		if (!this.#attachState.delivered) textDocument.clearHistory();
+ 		this.#tokenizer?.cleanUp();
+ 		this.#tokenizer = void 0;
+ 		this.#resetCache();
+@@ -946,6 +1059,10 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		this.#resetSelectionGesture();
  		this.#suppressNativeSelectionSync = false;
@@ -546,7 +556,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		this.#overlayElements?.forEach((el) => el.remove());
  		this.#overlayElements = void 0;
  		this.#caretElements?.forEach((element) => element.remove());
-@@ -1022,9 +1136,29 @@ var Editor = class {
+@@ -1022,9 +1139,29 @@ var Editor = class {
  		this.#tokenizer?.applyStyle();
  		this.#spriteElement = createSpriteElement();
  		this.#overlayElement = h("div", { dataset: "editorOverlay" });
@@ -577,7 +587,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		};
  		const cancelReplacementFocus = () => {
  			if (this.#focusRequest?.restore == null) return;
-@@ -1032,14 +1166,24 @@ var Editor = class {
+@@ -1032,14 +1169,24 @@ var Editor = class {
  			this.#contentHasFocus = false;
  		};
  		const finishMouseSelection = (event) => {
@@ -603,7 +613,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				if (!replacementFocusTargetIsContent(event)) {
  					if (this.#focusRequest != null) {
  						this.#cancelFocusRequest();
-@@ -1048,28 +1192,41 @@ var Editor = class {
+@@ -1048,28 +1195,41 @@ var Editor = class {
  					cancelReplacementFocus();
  				}
  			}, { passive: true }),
@@ -650,7 +660,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				else if (this.#selections !== void 0 && this.#selections.length === 1) {
  					const previous = this.#selections[0];
  					if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
-@@ -1081,20 +1238,23 @@ var Editor = class {
+@@ -1081,20 +1241,23 @@ var Editor = class {
  				if (this.#reservedSelections !== void 0) this.#updateSelections([...this.#reservedSelections.filter((reservedSelection) => !selectionIntersects(reservedSelection, selection)), selection]);
  				else this.#updateSelections([selection]);
  			}, { passive: true }),
@@ -678,7 +688,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  	#resetSelectionGesture() {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = void 0;
-@@ -1104,8 +1264,50 @@ var Editor = class {
+@@ -1104,8 +1267,50 @@ var Editor = class {
  		this.#altColumnDrag = void 0;
  		this.#shiftKeyPressed = false;
  		this.#selectionStart = void 0;
@@ -729,7 +739,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  	#replaceSelectEventListeners(disposes) {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = disposes;
-@@ -1130,6 +1332,7 @@ var Editor = class {
+@@ -1130,6 +1335,7 @@ var Editor = class {
  		this.#editorEventDisposes = [
  			addEventListener(contentEl, "focus", () => {
  				this.#contentHasFocus = true;
@@ -737,7 +747,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				onFocus?.();
  				if (!this.#isContentMouseDown && !this.#isComposing && this.#focusRequest == null && this.#selections !== void 0 && this.#selections.length > 0) this.#setWindowSelection(this.#selections.at(-1));
  			}, { passive: true }),
-@@ -1141,7 +1344,13 @@ var Editor = class {
+@@ -1141,7 +1347,13 @@ var Editor = class {
  			addEventListener(contentEl, "pointerdown", (e) => {
  				this.#canMountSelectionAction = true;
  				if (this.#focusRequest?.restore != null) this.#cancelFocusRequest();
@@ -751,7 +761,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				if (e.pointerType !== "mouse") return;
  				this.#altColumnDrag = void 0;
  				if (this.#isDeletedLineTarget(e)) {
-@@ -1163,6 +1372,7 @@ var Editor = class {
+@@ -1163,6 +1375,7 @@ var Editor = class {
  				this.#isContentMouseDown = true;
  				const isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
  				this.#selectionStart = void 0;
@@ -759,7 +769,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				if (isAltColumnDrag) {
  					this.#altColumnDrag = {
  						pointerId: e.pointerId,
-@@ -1172,7 +1382,7 @@ var Editor = class {
+@@ -1172,7 +1385,7 @@ var Editor = class {
  					};
  					this.#reservedSelections = void 0;
  					this.#updateSelections([]);
@@ -768,7 +778,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  						const drag = this.#altColumnDrag;
  						if (drag === void 0 || moveEvent.pointerType !== "mouse" || moveEvent.pointerId !== drag.pointerId) return;
  						drag.clientX = moveEvent.clientX;
-@@ -1182,6 +1392,10 @@ var Editor = class {
+@@ -1182,6 +1395,10 @@ var Editor = class {
  						passive: true
  					}));
  				} else if (e.button === 0 && isPrimaryModifier(e)) this.#reservedSelections = this.#selections?.map((selection) => ({ ...selection }));
@@ -779,7 +789,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				this.#replaceSelectEventListeners(selectEventDisposes);
  				if (e.shiftKey) {
  					const primarySelection = this.#selections?.at(-1);
-@@ -1199,8 +1413,18 @@ var Editor = class {
+@@ -1199,8 +1416,18 @@ var Editor = class {
  			addEventListener(contentEl, "keydown", (e) => {
  				if (!targetIsContentElement(e)) return;
  				this.#canMountSelectionAction = true;
@@ -799,7 +809,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing && !this.#isComposing && (!e.altKey || this.#options.editPrediction?.mode === "subtle") && this.#editPrediction?.rendered === true) {
  					this.#acceptEditPrediction();
  					e.preventDefault();
-@@ -1238,6 +1462,14 @@ var Editor = class {
+@@ -1238,6 +1465,14 @@ var Editor = class {
  					e.preventDefault();
  					return;
  				}
@@ -814,7 +824,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				if ((e.key.length === 1 ? e.key.toLowerCase() : e.key) === "v" && isPrimaryModifier(e)) {
  					if (e.repeat) {
  						e.preventDefault();
-@@ -1258,6 +1490,17 @@ var Editor = class {
+@@ -1258,6 +1493,17 @@ var Editor = class {
  					}
  				}
  			}),
@@ -832,7 +842,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  			addEventListener(contentEl, "copy", (e) => {
  				if (!targetIsContentElement(e)) return;
  				e.preventDefault();
-@@ -1267,6 +1510,7 @@ var Editor = class {
+@@ -1267,6 +1513,7 @@ var Editor = class {
  			addEventListener(contentEl, "cut", (e) => {
  				if (!targetIsContentElement(e)) return;
  				e.preventDefault();
@@ -840,7 +850,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				if (this.#isDeletedTextSelectionActive()) e.clipboardData?.setData("text", this.#deletedTextForClipboard());
  				else {
  					const selectionTexts = this.#getSelectionClipboardTexts();
-@@ -1276,6 +1520,7 @@ var Editor = class {
+@@ -1276,6 +1523,7 @@ var Editor = class {
  			addEventListener(contentEl, "paste", (e) => {
  				if (!targetIsContentElement(e)) return;
  				e.preventDefault();
@@ -848,7 +858,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				const clipboardData = e.clipboardData;
  				const textDocument = this.#editSession?.document;
  				if (clipboardData === null || textDocument === void 0) return;
-@@ -1296,6 +1541,16 @@ var Editor = class {
+@@ -1296,6 +1544,16 @@ var Editor = class {
  					this.#cancelEditPrediction(true);
  					return;
  				}
@@ -865,7 +875,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				e.preventDefault();
  				this.#handleInput(e.inputType, e.data);
  			}),
-@@ -1305,6 +1560,8 @@ var Editor = class {
+@@ -1305,6 +1563,8 @@ var Editor = class {
  			}),
  			addEventListener(contentEl, "compositionstart", (e) => {
  				if (!targetIsContentElement(e)) return;
@@ -874,7 +884,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  				this.#cancelEditPrediction(true);
  				this.#setComposing(true);
  			}, { passive: true }),
-@@ -1336,6 +1593,7 @@ var Editor = class {
+@@ -1336,6 +1596,7 @@ var Editor = class {
  		}, { passive: true }), addEventListener(deletionsCode, "click", this.#moveCaretFromReadOnlyClick, { passive: true }));
  		this.#editorEventDisposes.push(addEventListener(contentEl, "click", (e) => {
  			if (this.#isDeletedLineTarget(e)) this.#moveCaretFromReadOnlyClick(e);
@@ -882,7 +892,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		}, { passive: true }));
  		if (gutterEl !== void 0) {
  			const resolveGutterTarget = (eventTarget, includeContentLine = false) => {
-@@ -1379,7 +1637,7 @@ var Editor = class {
+@@ -1379,7 +1640,7 @@ var Editor = class {
  				this.#updateSelections([selection]);
  				this.#setWindowSelection(selection);
  				this.#focus();
@@ -891,7 +901,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  					if (!this.#isGutterMouseDown) return;
  					const textDocument = this.#editSession?.document;
  					const lineIndex = resolveEditableLine(resolveGutterTarget(e.composedPath()[0], true));
-@@ -1397,6 +1655,7 @@ var Editor = class {
+@@ -1397,6 +1658,7 @@ var Editor = class {
  		this.#resizeObserver = new ResizeObserver(this.#handleLayoutResize);
  		this.#resizeObserver.observe(contentEl);
  		this.#resizeObserver.observe(contentEl.parentElement);
@@ -899,7 +909,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		this.#computeContentOffset(contentEl);
  	}
  	#handleCustomPasteEvent = async () => {
-@@ -1628,7 +1887,7 @@ var Editor = class {
+@@ -1628,7 +1890,7 @@ var Editor = class {
  	}
  	#applyHistoryChange(command) {
  		const textDocument = this.#editSession?.document;
@@ -908,7 +918,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		if (command === "undo" && !textDocument.canUndo || command === "redo" && !textDocument.canRedo) return;
  		const selections = this.#selections;
  		const selectionOffsets = selections?.map((selection) => [textDocument.offsetAt(selection.start), textDocument.offsetAt(selection.end)]);
-@@ -1852,7 +2111,9 @@ var Editor = class {
+@@ -1852,7 +2114,9 @@ var Editor = class {
  		const change = textDocument.applyEdits(edits, true, selections, nextSelections, true);
  		if (change !== void 0) this.#applyChange(change, nextSelections);
  	}
@@ -919,7 +929,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		const lineAnnotations = this.#lineAnnotations?.length ?? 0;
  		const prevGutterWidth = this.#gutterWidthCache;
  		const prevContentWidth = this.#contentWidthCache;
-@@ -1860,13 +2121,14 @@ var Editor = class {
+@@ -1860,13 +2124,14 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		const gutterWidthChanged = this.#getGutterWidth() !== prevGutterWidth;
  		const contentWidthChanged = this.#getContentWidth() !== prevContentWidth;
@@ -937,7 +947,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		if (this.#selections !== void 0 || this.#matches !== void 0 || this.#markerRenderer !== void 0) {
  			this.#updateSelections(this.#selections ?? []);
  			if (this.#selections !== void 0 && this.#contentHasFocus) this.focus();
-@@ -1945,6 +2207,19 @@ var Editor = class {
+@@ -1945,6 +2210,19 @@ var Editor = class {
  		}
  	}
  	#focus(position, preventScroll = true, restore) {
@@ -957,7 +967,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		this.#contentHasFocus = true;
  		const contentElement = this.#contentElement;
  		const restoreIsAvailable = () => {
-@@ -1980,6 +2255,88 @@ var Editor = class {
+@@ -1980,6 +2258,88 @@ var Editor = class {
  		if (restoreIsAvailable()) this.#contentElement?.focus({ preventScroll });
  		else this.#contentHasFocus = false;
  	}
@@ -1046,7 +1056,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  	#releaseFocusRequest(request) {
  		if (this.#focusRequest === request) this.#focusRequest = void 0;
  	}
-@@ -2013,7 +2370,6 @@ var Editor = class {
+@@ -2013,7 +2373,6 @@ var Editor = class {
  			return;
  		}
  		const primaryPosition = primarySelection.direction === -1 ? primarySelection.end : primarySelection.start;
@@ -1054,7 +1064,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		this.#focus(primaryPosition, true, restore);
  	}
  	#replacementFocusIsAvailable(contentElement) {
-@@ -2072,7 +2428,7 @@ var Editor = class {
+@@ -2072,7 +2431,7 @@ var Editor = class {
  		else this.#scrollToPrimaryCaret();
  	}
  	#setWindowSelection(selection) {
@@ -1063,7 +1073,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		if (winSelection === null) return;
  		let { start, end, direction } = selection;
  		if (comparePosition(start, end) > 0) [start, end] = [end, start];
-@@ -2089,6 +2445,10 @@ var Editor = class {
+@@ -2089,6 +2448,10 @@ var Editor = class {
  		];
  		try {
  			winSelection.setBaseAndExtent(anchorNode, clampDomOffset(anchorNode, anchorOffset), focusNode, clampDomOffset(focusNode, focusOffset));
@@ -1074,7 +1084,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		} catch (err) {
  			console.error("[diffs/editor] failed to update window selection:", err);
  		}
-@@ -2123,6 +2483,16 @@ var Editor = class {
+@@ -2123,6 +2486,16 @@ var Editor = class {
  			this.#scrollCaretIntoView(line, character, "nearest");
  		}
  	};
@@ -1091,7 +1101,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  	#focusAt(position) {
  		if (this.#focusRequest?.restore != null) this.#restoreReplacementFocus(position);
  		else this.#focus(position);
-@@ -2145,6 +2515,19 @@ var Editor = class {
+@@ -2145,6 +2518,19 @@ var Editor = class {
  			this.#scrollingToLineNoFocus = false;
  			return;
  		}
@@ -1111,7 +1121,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		let yFix = 0;
  		if (this.#scrollingToLine === line && this.#contentElement !== void 0) for (let i = this.#contentElement.childElementCount - 1; i >= 0; i--) {
  			const child = this.#contentElement.children[i];
-@@ -2246,7 +2629,7 @@ var Editor = class {
+@@ -2246,7 +2632,7 @@ var Editor = class {
  		const anchorIndex = rows.indexOf(anchorContent);
  		const focusIndex = rows.indexOf(focusContent);
  		const [topContent, bottomContent] = focusIndex < anchorIndex ? [focusContent, anchorContent] : [anchorContent, focusContent];
@@ -1120,7 +1130,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		if (winSelection !== null) {
  			const range = document.createRange();
  			range.setStart(topContent, 0);
-@@ -2273,7 +2656,7 @@ var Editor = class {
+@@ -2273,7 +2659,7 @@ var Editor = class {
  		const anchorContent = this.#contentRowForGutterRow(gutterRow, contentColumn);
  		if (anchorContent === void 0) return false;
  		this.#selectDeletedLines(anchorContent, anchorContent, code);
@@ -1129,7 +1139,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  			const moveTarget = moveEvent.composedPath()[0];
  			const moveGutter = moveTarget instanceof HTMLElement ? moveTarget.closest("[data-column-number]") : null;
  			if (moveGutter instanceof HTMLElement && code.contains(moveGutter)) {
-@@ -2287,7 +2670,7 @@ var Editor = class {
+@@ -2287,7 +2673,7 @@ var Editor = class {
  		return this.#fileContainer?.shadowRoot?.querySelector("pre")?.hasAttribute("data-deleted-text-selection") ?? false;
  	}
  	#deletedTextForClipboard() {
@@ -1138,7 +1148,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  	}
  	#setDeletedTextSelectionActive(active) {
  		const pre = this.#fileContainer?.shadowRoot?.querySelector("pre");
-@@ -2802,6 +3185,8 @@ var Editor = class {
+@@ -2802,6 +3188,8 @@ var Editor = class {
  			}
  		}
  		if (selectionsChanged) this.#cancelEditPrediction(true);
@@ -1147,7 +1157,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		this.#syncEditPredictionSpacers();
  		this.#primaryCaretElement = void 0;
  		this.#setEditorActiveLineSafe(null);
-@@ -3370,6 +3755,7 @@ var Editor = class {
+@@ -3370,6 +3758,7 @@ var Editor = class {
  		this.#searchPanel = searchPanel;
  		this.#retainSearchPanelFocus = false;
  		searchPanel.mount();
@@ -1155,7 +1165,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  	}
  	#searchWithNavigationTarget(textDocument, searchParams) {
  		const viewport = this.#getSearchViewportBounds();
-@@ -3509,6 +3895,7 @@ var Editor = class {
+@@ -3509,6 +3898,7 @@ var Editor = class {
  		if (change !== void 0) this.#applyChange(change, nextSelections, this.#applyChangeToLineAnnotations(change));
  	}
  	#applyChange(change, newSelections, newLineAnnotations, options) {
@@ -1163,7 +1173,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f61
  		if (this.#editPrediction != null) this.#cancelEditPrediction(true);
  		const textDocument = this.#editSession?.document;
  		if (textDocument !== void 0 && this.#carets !== void 0) for (const trackedCaret of this.#carets) {
-@@ -3793,6 +4180,11 @@ var Editor = class {
+@@ -3793,6 +4183,11 @@ var Editor = class {
  		return this.#getLineElement(line) !== void 0;
  	}
  };
