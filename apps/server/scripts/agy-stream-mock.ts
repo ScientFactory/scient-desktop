@@ -74,6 +74,29 @@ lines.on("line", (line) => {
       },
     });
   }
+  // agy's own ending for a spent quota: usually a result, then a report on stderr, then exit code 3.
+  if (userPrompt === "QUOTA" || userPrompt === "QUOTA_WITHOUT_RESULT") {
+    const error =
+      "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 74h30m15s.";
+    if (userPrompt === "QUOTA") {
+      send({
+        event: "result",
+        result: { conversation_id: conversationId, status: "ERROR", error },
+      });
+    }
+    const report = {
+      short_error: `RESOURCE_EXHAUSTED (code 429): ${error}`,
+      status: "RESOURCE_EXHAUSTED",
+      error_code: 429,
+      code_kind: "http",
+      retryable: true,
+      error_id: "mock-error-1",
+    };
+    process.stderr.write(`error: ${error}\nAGY_ERROR: ${JSON.stringify(report)}\n`, () =>
+      process.exit(3),
+    );
+    return;
+  }
   if (userPrompt === "FAIL") {
     send({
       event: "result",

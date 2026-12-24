@@ -1568,6 +1568,62 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       ),
   );
 
+  it.effect.each([
+    {
+      caseTitle: "one that never resets",
+      detail:
+        "403 Workspace lifetime budget of $1.00 exceeded. Contact your org admin. $1.47 of $1.00 used; does not reset.",
+      expected: {
+        class: "provider_error",
+        code: "usage-limit",
+        message:
+          "This model runs through OpenRouter, where a $1.00 spending limit has been reached ($1.47 used). The limit does not reset. Ask whoever manages your OpenRouter account to raise it, or choose another model.",
+      },
+    },
+    {
+      caseTitle: "one that resets",
+      detail:
+        "403 Budget limit exceeded (weekly limit). Contact your org admin. $52.00 of $50.00 used; resets 2099-10-12T00:00:00.000Z.",
+      expected: {
+        class: "usage_limit",
+        code: "usage-limit",
+        resetAt: "2099-10-12T00:00:00.000Z",
+      },
+    },
+  ])("explains an OpenRouter spending limit, never as a sign-in failure: $caseTitle", (testCase) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = scriptedOmpRpc({
+          models: [],
+          initial: { provider: "test", id: "selected" },
+        });
+        const h = yield* harness(false, {
+          makeProcess: peer.makeProcess,
+          target: scientAgentTarget,
+        });
+        yield* h.runtime.startTurn(h.input);
+        yield* peer.promptDelivered();
+        peer.state.model = { provider: "openrouter", id: "openai/gpt-6.2-sol" };
+        yield* peer.emit([{ type: "model_changed" }]);
+        yield* h.takeUntil(
+          (event) =>
+            event.type === "provider_session.updated" &&
+            event.providerSession.model?.startsWith("openrouter/") === true,
+        );
+        const id = peer.state.frames.find((frame) => frame.type === "prompt")?.id;
+        yield* peer.emit(
+          failedRun(testCase.detail, { httpStatus: 403, kinds: ["auth-failed"] })(id),
+        );
+        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+        if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+        const failure: Record<string, unknown> = { ...terminal.failure };
+        for (const [key, value] of Object.entries(testCase.expected))
+          assert.equal(failure[key], value);
+        assert.isFalse(h.recorded.some((event) => event.type === "authentication.invalidated"));
+      }),
+    ),
+  );
+
   it.effect("explains a missing sign-in in the retry and fallback it causes", () =>
     Effect.scoped(
       Effect.gen(function* () {

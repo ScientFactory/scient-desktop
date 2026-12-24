@@ -152,6 +152,7 @@ import {
 } from "../../provider/omp/OmpComputerPresentation.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { OMP_EVIDENCE_FAILURE_CODES } from "../../provider/omp/OmpTurnOutcome.ts";
+import { openRouterSpendingLimit } from "../../provider/omp/OpenRouterSpendingLimit.ts";
 // SCIENT-FORK: Scient's wording for an account the agent signed out.
 import {
   scientAgentMissingSignIn,
@@ -1301,14 +1302,14 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               // The sender reports a refused offer or command. A second terminal can end the next turn.
               if (update.source === "command") return Effect.void;
               const broken = update.source === "process" || update.source === "unconfirmed";
+              // SCIENT-FORK: the agent files OpenRouter's own spending limits under sign-in failures.
+              const spendingLimit = openRouterSpendingLimit(activeModel?.provider, update.detail);
               // SCIENT-FORK: every sign-in failure the agent names offers Reconnect for that account.
-              const signedOutAccount = ompSignInFailed(
-                update.failureCode,
-                update.httpStatus,
-                update.detail,
-              )
-                ? activeModel?.provider
-                : undefined;
+              const signedOutAccount =
+                spendingLimit === undefined &&
+                ompSignInFailed(update.failureCode, update.httpStatus, update.detail)
+                  ? activeModel?.provider
+                  : undefined;
               // SCIENT-FORK: a missing sign-in reads as one, unless the failure has another cause.
               const missingSignIn =
                 target.driverKind === "scient" &&
@@ -1353,7 +1354,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                           }
                         : {}
                       : {
-                          detail: client.redaction.text(missingSignIn ?? update.detail),
+                          detail: client.redaction.text(
+                            spendingLimit?.message ?? missingSignIn ?? update.detail,
+                          ),
                         }),
                     ...(update.outcome === "unknown" ? { failureClass: "unknown" as const } : {}),
                     ...(update.failureClass === undefined
@@ -1364,6 +1367,13 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                       ? {}
                       : { failureCode: update.failureCode }),
                     ...(update.httpStatus === undefined ? {} : { httpStatus: update.httpStatus }),
+                    // SCIENT-FORK:START — a limit that resets gets the usage-limit notice, which
+                    // can resume then; one that never does keeps its message on screen.
+                    ...(spendingLimit === undefined ? {} : { failureCode: "usage-limit" }),
+                    ...(spendingLimit?.resetAt === undefined
+                      ? {}
+                      : { failureClass: "usage_limit" as const, resetAt: spendingLimit.resetAt }),
+                    // SCIENT-FORK:END
                     ...(update.stopReason === undefined ? {} : { stopReason: update.stopReason }),
                     broken,
                   }),
