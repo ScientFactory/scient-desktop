@@ -477,4 +477,26 @@ describe("typing on in a field after an outside change to its block", () => {
     expect(t.source()).toBe("See[^a].\n\n[^a]: Newer textXY\n");
     expect(field.value).toBe("Newer textXY");
   });
+
+  // regression: the line diff took Bob's "Draft" for the selected one, and typing replaced it.
+  it.each(["forward", "backward"] as const)(
+    "never moves a %s selection in a footnote to equal text elsewhere",
+    async (direction) => {
+      await using fixture = createFixture();
+      const note = (...lines: string[]) => `See[^a].\n\n[^a]: ${lines.join("\n    ")}\n`;
+      const before = note("Alice:", "Draft", "Bob:", "Draft", "Footer");
+      const t = mount(fixture, before);
+      const field = t.view.dom.querySelector<HTMLTextAreaElement>(
+        "textarea.scient-markdown-footnote-body",
+      )!;
+      await act(() => {
+        field.focus();
+        field.setSelectionRange(7, 12, direction);
+      });
+      await t.outside(before, note("Alice:", "Approved", "Bob Smith:", "Draft", "Footer revised"));
+      expect(document.activeElement).toBe(field);
+      await userEvent.keyboard("Q");
+      expect(t.source()).toBe(note("Alice:", "QApproved", "Bob Smith:", "Draft", "Footer revised"));
+    },
+  );
 });

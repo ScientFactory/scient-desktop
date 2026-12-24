@@ -187,7 +187,13 @@ it.each([
   ["x+|y|+z", "a+b+z", "a+bQ+z"],
   ["./|updated|.md", "./up/updated.md", "./up/Q.md"],
   ["|bcde| f", "bcXYde f", "QXYde f"],
-  ["a\r\nb |cd|\r\ne", "aa\r\nb cd\r\nee", "aa\r\nb Q\r\nee"],
+  // Two texts do not tell which equal line is the selected one, however sure a line diff looks.
+  ["a\r\nb |cd|\r\ne", "aa\r\nb cd\r\nee", "aQa\r\nb cd\r\nee"],
+  [
+    "Alice:\n|Draft|\nBob:\nPending",
+    "Alice:\nApproved\nBob:\nDraft",
+    "Alice:\nQApproved\nBob:\nDraft",
+  ],
   ["total = left.cost + right.|cost|", "total = left.cost", "total = left.costQ"],
   ["a+y+b+|y|", "a+y", "a+yQ"],
 ])("replaces only selected text when typing in %j after it became %j", (marked, after, typed) => {
@@ -200,4 +206,11 @@ it.each([
     anchor: forward.head,
     head: forward.anchor,
   });
+});
+
+it("keeps a caret in its line between two changes", () => {
+  const caret = "a\r\nb c".length;
+  expect(
+    mapFieldSelection("a\r\nb cd\r\ne", "aa\r\nb cd\r\nee", { anchor: caret, head: caret }),
+  ).toEqual({ anchor: caret + 1, head: caret + 1 });
 });

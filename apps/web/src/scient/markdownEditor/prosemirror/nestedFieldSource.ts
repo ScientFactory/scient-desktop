@@ -4,7 +4,11 @@
  * null, and callers keep the node-level position.
  */
 
-import { diffSourceLines, exactSourcePatches } from "@scientfactory/scient-document";
+import {
+  diffSourceLines,
+  diffSourceStrings,
+  exactSourcePatches,
+} from "@scientfactory/scient-document";
 
 /** Offsets into a text; `anchor` after `head` is a backward selection. */
 export interface SourceSelection {
@@ -67,13 +71,18 @@ export function mapSourceSelection(
   return anchor > head ? { anchor: to, head: from } : { anchor: from, head: to };
 }
 
-/** A field's selection after its text changed from `before` to `after`, line by line. */
+/**
+ * A field's selection after its text changed from `before` to `after`. Two texts do not tell which
+ * equal lines are the same: selected text stays selected only outside the one range that changed.
+ * A caret replaces nothing, so it follows its line.
+ */
 export function mapFieldSelection(
   before: string,
   after: string,
   selection: SourceSelection,
 ): SourceSelection {
-  return mapSourceSelection(before, selection, diffSourceLines(before, after));
+  const diff = selection.anchor === selection.head ? diffSourceLines : diffSourceStrings;
+  return mapSourceSelection(before, selection, diff(before, after));
 }
 
 /**
