@@ -27,7 +27,7 @@ export const BUILT_IN_SCIENT_PLUGINS: ReadonlyArray<ScientPluginSummary> = [
     pluginId: "scient.sources",
     displayName: "Library",
     description: "Project reference library that agents can read and, when asked, update.",
-    components: [{ type: "panel", name: "Library" }],
+    components: [],
   }),
   builtIn({
     pluginId: "scient.documents",
@@ -53,10 +53,7 @@ export const BUILT_IN_SCIENT_PLUGINS: ReadonlyArray<ScientPluginSummary> = [
     pluginId: "scient.browser-devices",
     displayName: "Browser and devices",
     description: "Shared browser automation and iOS Simulator or Android Emulator control.",
-    components: [
-      { type: "panel", name: "Browser" },
-      { type: "panel", name: "Device" },
-    ],
+    components: [],
     settingsPath: "/settings/integrations",
   }),
   builtIn({

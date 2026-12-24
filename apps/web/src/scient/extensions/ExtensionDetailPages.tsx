@@ -24,7 +24,7 @@ import {
   type LucideIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { toastManager } from "../../components/ui/toast";
@@ -1521,30 +1521,25 @@ export function ServerDetailPage({ name }: { readonly name: string }) {
   );
 }
 
-type ComponentGroupLabel = "Connected services" | "Tools" | "Panels";
-/** A plugin's parts other than its skills, which have their own section. */
-type PluginPart = ExtensionComponent & {
-  readonly type: Exclude<ExtensionComponent["type"], "skill" | "settings">;
-};
+type ComponentGroupLabel = "Connected services" | "Tools";
+/** A plugin's parts beyond its skills, which have their own section, and its settings link. */
+type PluginPart = ExtensionComponent & { readonly type: "connector" | "mcp-tools" };
+
+const isPluginPart = (component: ExtensionComponent): component is PluginPart =>
+  component.type === "connector" || component.type === "mcp-tools";
 
 const COMPONENT_GROUPS: Readonly<Record<PluginPart["type"], ComponentGroupLabel>> = {
   connector: "Connected services",
   // Only servers before tools moved to the plugin's contents send these.
   "mcp-tools": "Tools",
-  panel: "Panels",
 };
 
-const COMPONENT_GROUP_LABELS: Readonly<Record<ComponentGroupLabel, string | Msg>> = {
+const COMPONENT_GROUP_LABELS: Readonly<Record<ComponentGroupLabel, string>> = {
   "Connected services": msg("Connected services"),
   Tools: msg("Tools"),
-  Panels: msg({ context: "side panels in Scient" })`Panels`,
 };
 
-const COMPONENT_GROUP_ORDER: ReadonlyArray<ComponentGroupLabel> = [
-  "Connected services",
-  "Tools",
-  "Panels",
-];
+const COMPONENT_GROUP_ORDER: ReadonlyArray<ComponentGroupLabel> = ["Connected services", "Tools"];
 
 function componentGroups(
   components: ReadonlyArray<PluginPart>,
@@ -1569,10 +1564,6 @@ function componentGroups(
       ),
   }));
 }
-
-/** Its own page shows a plugin's skills, and its settings are a link. */
-const isPluginPart = (component: ExtensionComponent): component is PluginPart =>
-  component.type !== "skill" && component.type !== "settings";
 
 function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
   const gt = useGT();

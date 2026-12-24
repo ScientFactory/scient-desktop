@@ -15088,7 +15088,6 @@
   "446c7e046dceb9f3": ["Behöver ", ["items"]],
   "52884a906de38c1b": "Startar när en agent använder den",
   "a85256ee8887e283": [["count", "plural", { "one": [["count"], " kopia körs, en per chatt"], "other": [["count"], " kopior körs, en per chatt"] }]],
-  "f89e2e9034ef65ed": "Paneler",
   "693ea2b78c273b2a": "Installerade",
   "ef29c03ad10fe7ce": ["Av ", ["developer"]],
   "6b6a927301044a88": "Listar verktyg…",

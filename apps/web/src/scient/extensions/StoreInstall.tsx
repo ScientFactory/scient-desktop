@@ -104,7 +104,8 @@ export function useStoreInstall(
   const plugin = installedStorePlugin(target, entry.id);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
   const act = useAtomCommand(actOnProviderPlugin);
-  const lock = useActionLock(JSON.stringify(["store", provider.instanceId, entry.id]));
+  // Keyed by where it goes, so two agents sharing one copy show one install.
+  const lock = useActionLock(JSON.stringify(["store", target.instanceId, entry.id]));
   const notice = useThirdPartyNoticeText(entry.publisher);
   const gt = useGT();
   return {

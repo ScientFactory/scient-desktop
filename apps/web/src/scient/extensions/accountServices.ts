@@ -51,6 +51,8 @@ export interface AccountService {
    * Absent, Claude has no route to it and none is offered.
    */
   readonly claude?: { readonly name: string; readonly page: string } | undefined;
+  /** What stores call the same app when that is not `name`, so their shelves leave it out too. */
+  readonly storeName?: string | undefined;
   /**
    * Store plugins for agents without an account app for it, by store entry id: Claude Code's
    * `<plugin>@<marketplace>` (Claude, and Scient Agent through Claude's plugins), Codex's plugin
@@ -193,6 +195,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
   {
     id: "microsoft-teams",
     name: "Microsoft Teams",
+    storeName: "Teams",
     tagline: msg("Read chats and channels, and send messages"),
     description: msg(
       "Codex and Scient Agent reach Microsoft Teams through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
@@ -613,6 +616,7 @@ export function isAccountServiceStoreEntry(
       ) ||
       (coversStore(service, entry.kind) &&
         (names.includes(service.name.toLowerCase()) ||
+          (service.storeName !== undefined && names.includes(service.storeName.toLowerCase())) ||
           names.includes(service.id) ||
           (service.chatgptAppId !== undefined &&
             entry.apps.some((app) => app.id === service.chatgptAppId)))),

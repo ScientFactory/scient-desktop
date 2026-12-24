@@ -55,26 +55,21 @@ const served = (providers: ReadonlyArray<ServerProvider>, primary?: ServerProvid
   ].toSorted();
 
 describe("servedRouteIds", () => {
-  it("leaves one Add for Claude and the Scient Agent reading its home", () => {
-    expect(served([claude("claude", "/h/claude"), scientAgent("/h/claude")])).toEqual(["scient"]);
+  const shared = [claude("claude", "/h/claude"), scientAgent("/h/claude")];
+
+  it("gives each agent its own Connect when the page has none", () => {
+    expect(served(shared)).toEqual([]);
   });
 
-  it("keeps each Add when the Scient Agent reads another home", () => {
-    expect(served([claude("claude", "/h/claude"), scientAgent("/h/other")])).toEqual([]);
+  it("serves every row of the page's own copy", () => {
+    expect(served(shared, shared[0])).toEqual(["claude", "scient"]);
   });
 
-  it("keeps the Scient Agent's Add when its home is unknown", () => {
-    expect(served([claude("claude", "/h/claude"), scientAgent(undefined)])).toEqual([]);
-  });
-
-  it("keeps each Add for different packages", () => {
-    const providers = [claude("claude", "/h/claude"), scientAgent("/h/claude")];
-    const routes = accountServiceRoutes(telegram, providers).map((route) =>
-      route.driver === "scient" && !("page" in route)
-        ? { ...route, entry: { kind: "shared" as const, id: "telegram@other-marketplace" } }
-        : route,
-    );
-    expect([...servedRouteIds(routes, providers)]).toEqual([]);
+  it("keeps the Scient Agent's Connect when its home is another or unknown", () => {
+    for (const home of ["/h/other", undefined]) {
+      const providers = [claude("claude", "/h/claude"), scientAgent(home)];
+      expect(served(providers, providers[0])).toEqual(["claude"]);
+    }
   });
 
   it("keeps a row whose Add goes into another instance than the page's", () => {

@@ -25,54 +25,26 @@ export function storeInstallKey(
 }
 
 /**
- * The install a row's Add would run, for a store route still waiting for its Add. A Scient Agent
- * that installs through another instance shares that Add only when it reports the plugin home it
- * reads: one with an unknown home keeps its own button rather than being claimed served.
- */
-function routeInstallKey(
-  route: AccountServiceRoute,
-  providers: ReadonlyArray<ServerProvider>,
-): StoreInstallKey | undefined {
-  if (isAccountRoute(route) || route.state !== "add") return undefined;
-  const provider = providers.find((item) => item.instanceId === route.instanceId);
-  if (!provider) return undefined;
-  const key = storeInstallKey(provider, route.entry, providers);
-  if (key.instanceId === provider.instanceId) return key;
-  const home =
-    route.entry.kind === "shared"
-      ? provider.pluginHomes?.claude
-      : route.entry.kind === "codex"
-        ? provider.pluginHomes?.codex
-        : undefined;
-  return home === undefined ? undefined : key;
-}
-
-/**
- * The rows whose Add another control already offers: the page's own Add (`primary`), or another
- * row installing the same entry into the same instance, as Claude Code and a Scient Agent reading
- * its home do. The row of the instance that installs keeps the button; the rest show their status.
- * Rows still being read, or adding into different instances or entries, keep their own.
+ * The rows whose Connect the page's own button (`primary`) already offers: they show their status.
+ * A Scient Agent that installs through another instance shares that copy only when it reports the
+ * plugin home it reads; one with an unknown home keeps its own button.
  */
 export function servedRouteIds(
   routes: ReadonlyArray<AccountServiceRoute>,
   providers: ReadonlyArray<ServerProvider>,
   primary?: StoreInstallKey,
 ): ReadonlySet<string> {
-  const keyed = routes.flatMap((route) => {
-    const key = routeInstallKey(route, providers);
-    return key ? [{ route, key }] : [];
+  const served = routes.filter((route) => {
+    if (!primary || isAccountRoute(route) || route.state !== "add") return false;
+    const provider = providers.find((item) => item.instanceId === route.instanceId);
+    if (!provider) return false;
+    const key = storeInstallKey(provider, route.entry, providers);
+    if (!sameInstall(key, primary)) return false;
+    if (key.instanceId === provider.instanceId) return true;
+    const homes = provider.pluginHomes;
+    return (route.entry.kind === "codex" ? homes?.codex : homes?.claude) !== undefined;
   });
-  const served = new Set<string>();
-  for (const { route, key } of keyed) {
-    if (primary && sameInstall(key, primary)) {
-      served.add(route.instanceId);
-      continue;
-    }
-    const sharing = keyed.filter((other) => sameInstall(other.key, key));
-    const keeper = sharing.find((other) => other.route.instanceId === key.instanceId) ?? sharing[0];
-    if (keeper && keeper.route.instanceId !== route.instanceId) served.add(route.instanceId);
-  }
-  return served;
+  return new Set(served.map((route) => route.instanceId));
 }
 
 /** Whether the page's own Add installs this Antigravity row's entry, whose state the row reads. */

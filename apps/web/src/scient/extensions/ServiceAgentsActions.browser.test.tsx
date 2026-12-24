@@ -462,7 +462,8 @@ it("uses an existing ChatGPT account without switching the API key", async () =>
     ),
   );
   expect(rowOf(screen, "Work").textContent).toContain("Connect");
-  expect(screen.getByRole("button", { name: "Connect Scient Agent" }).query()).toBeNull();
+  // Scient Agent uses that Codex's copy, so its Connect installs the same one.
+  expect(rowOf(screen, "Scient Agent").textContent).toContain("Shares plugins with Codex");
   expect(screen.container.textContent).not.toContain("Sign in with ChatGPT");
   await screen.getByRole("button", { name: "Connect Work" }).click();
   expect(act.mock.calls[0]?.[0]).toEqual({

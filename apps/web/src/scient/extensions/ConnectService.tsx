@@ -2,7 +2,7 @@ import type { ProviderStoreEntry } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
@@ -49,9 +49,18 @@ function ConnectCard({
 }) {
   const gt = useGT();
   const popupRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // Agents can join the card after it opens, so it opens toward the larger half of the window.
+  const [side, setSide] = useState<"top" | "bottom">("bottom");
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open) => {
+        const row = triggerRef.current?.getBoundingClientRect();
+        if (open && row) setSide(row.bottom > window.innerHeight / 2 ? "top" : "bottom");
+      }}
+    >
       <PopoverTrigger
+        ref={triggerRef}
         render={<Button size="sm" variant="outline" aria-label={gt`Connect ${{ name }}`} />}
       >
         {gt({ context: "verb, connects a service" })`Connect`}
@@ -60,7 +69,7 @@ function ConnectCard({
         ref={popupRef}
         // The card itself, so opening it doesn't ring its first link.
         initialFocus={popupRef}
-        side="bottom"
+        side={side}
         align="end"
         sideOffset={6}
         padding="comfortable"
