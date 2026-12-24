@@ -73,7 +73,7 @@ import { makeScientToolListLayer } from "./ScientMcpProtocol.ts";
 // SCIENT-FORK:END
 import * as McpClientInput from "./McpClientInput.ts";
 // SCIENT-FORK
-import { selectSnapshotTree, treeBudget } from "../scient/browser/SnapshotFocus.ts";
+import { treeBudget } from "../scient/browser/SnapshotFocus.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -795,24 +795,23 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
 );
 
 // SCIENT-FORK:START
-it.effect("never cuts again a tree already chosen to fit the reply", () =>
+it.effect("never cuts a tree that fills the room its reply has", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const page = {
         url: `https://example.test/${"長".repeat(3_000)}`,
         title: "見出し".repeat(1_000),
-        visibleText: "本文\n".repeat(4_000),
+        // The reply cuts this text inside the emoji.
+        visibleText: `${"本文\n".repeat(666)}a🧪${"本文\n".repeat(4_000)}`,
       };
-      const accessibilityTree = selectSnapshotTree(
-        Array.from({ length: 2_000 }, (_, i) => `- button "削除 ${i}" [ref=t3-a-1-e${i}]`).join(
-          "\n",
-        ),
-        { width: 1_280, height: 800 },
-        treeBudget(page),
+      const { data, ...screenshot } = snapshotResult.screenshot;
+      const accessibilityTree = "x".repeat(
+        treeBudget({ ...snapshotResult, ...page, screenshot }) - 2,
       );
       yield* serveSnapshots("mcp-chosen-tree", {
         ...snapshotResult,
         ...page,
+        screenshot: { ...screenshot, data },
         accessibilityTree,
         consoleEntries: Array.from({ length: 100 }, () => ({
           level: "log",
@@ -820,8 +819,12 @@ it.effect("never cuts again a tree already chosen to fit the reply", () =>
           timestamp: "t",
         })),
       });
-      const result = yield* callSnapshot({ includeImage: false });
-      expect(result.structuredContent).toMatchObject({ accessibilityTree });
+      // The saved picture's path comes with the page, not instead of some of it.
+      const result = yield* callSnapshot({ includeImage: true, save: true });
+      expect(result.structuredContent).toMatchObject({
+        accessibilityTree,
+        screenshotPath: expect.stringContaining("browser-screenshot"),
+      });
     }),
   ).pipe(Effect.provide(layerTest)),
 );

@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { focusSnapshot, replyBytes, selectSnapshotTree, treeBudget } from "./SnapshotFocus.ts";
+import { focusSnapshot, selectSnapshotTree, treeBudget } from "./SnapshotFocus.ts";
 
 const screen = { width: 800, height: 800 };
 
@@ -163,9 +163,12 @@ it.each([
     "- table [box=0,0,800,9000]:",
     ...Array.from({ length: 390 }, (_, i) => `  - button "${word} ${i}" [ref=e${i}] ${box(i)}`),
     ...Array.from({ length: 90 }, (_, i) => `  - row ${box(i)}: ${word.repeat(20)}`),
+    // The dialog's controls get what room the rest leaves.
+    "- dialog [box=0,0,800,400]:",
+    ...Array.from({ length: 200 }, (_, i) => `  - button "OK ${i}" ${box(i)}`),
   ].join("\n");
   const cut = tree.slice(0, chars);
-  const budget = Buffer.byteLength(JSON.stringify(cut));
+  const budget = Buffer.byteLength(JSON.stringify(`${cut}…`));
   const result = selectSnapshotTree(tree, screen, budget);
   expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(budget);
   expect(result.split("\n")).toEqual(expect.arrayContaining(cut.split("\n").slice(2, -1)));
@@ -173,33 +176,28 @@ it.each([
 });
 
 // regression: a `display: contents` link has an empty box, and was taken to be off screen.
-it("shows a link without a box of its own where what holds it is on screen", () => {
-  const links = (top: number) => [
-    `- generic [box=0,${top},800,20]:`,
-    ...Array.from({ length: 20 }, (_, i) => `  - link "To ${top} ${i}" [box=0,0,0,0]`),
-  ];
+it("shows links whose empty box doesn't say where they are, unlike a closed list's options", () => {
   const seats = Array.from({ length: 200 }, (_, i) => `- button "Seat ${i}" [box=0,40,20,20]`);
-  const tree = [...links(-900), ...links(20), ...seats].join("\n");
+  const tree = [
+    '- combobox "Site" [box=0,0,80,20]:\n  - option "Closed" [box=0,0,0,0]',
+    // Its content may be fixed on screen though the menu is not.
+    '- navigation [box=0,-900,800,20]:\n  - link "Fixed" [box=0,-900,0,0]:\n    - text: Go',
+    "- generic [box=0,20,800,20]:",
+    ...Array.from({ length: 20 }, (_, i) => `  - link "To ${i}" [box=0,0,0,0]`),
+    ...seats,
+  ].join("\n");
   const result = selectSnapshotTree(tree, screen, 5_000);
-  expect(result.match(/"To 20 /g)).toHaveLength(20);
-  expect(result).not.toContain('"To -900 ');
+  expect(result.match(/"To /g)).toHaveLength(20);
+  expect(result).toContain('"Fixed" [box=0,-900,0,0]:\n    - text: Go');
+  expect(result).not.toContain("Closed");
 });
 
-it("gives a page's tree exactly the room its reply has left", () => {
-  const page = {
-    url: `https://example.org/${"a".repeat(3_000)}`,
-    title: "漢".repeat(3_000),
-    visibleText: "",
-    loading: false,
-    screenshot: { mimeType: "image/png" as const, data: "", width: 1280, height: 800 },
-  };
-  const short = { ...page, url: `${page.url.slice(0, 2_048)}…`, title: `${"漢".repeat(2_048)}…` };
-  const logs = { consoleEntries: [], networkEntries: [], actionTimeline: [] };
-  const tree = "x".repeat(treeBudget(page, 500) - 2);
-  expect(replyBytes({ ...short, accessibilityTree: tree, ...logs })).toBe(19_500);
-  // regression: with no room left, sizing a plain cut of the tree never ended.
-  expect(treeBudget(page, 15_000)).toBeLessThan(0);
-  expect(selectSnapshotTree(filler(50), screen, treeBudget(page, 15_000))).toContain("omitted");
+// regression: with no room left, sizing a plain cut of the tree never ended.
+it("says there is more to read when a reply has no room for any of it", () => {
+  const page = { url: "https://example.org/", title: "漢".repeat(3_000), visibleText: "" };
+  const room = treeBudget(page, 15_000);
+  expect(room).toBeLessThan(0);
+  expect(selectSnapshotTree(filler(50), screen, room)).toMatch(/^\.{3} 50 tree lines omitted/);
 });
 
 it("finds one record by its text, never by a ref or position", () => {

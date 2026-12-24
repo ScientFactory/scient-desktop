@@ -5,6 +5,7 @@
  */
 
 import type { PreviewAutomationSnapshot } from "@t3tools/contracts/previewAutomation";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 /** The bytes a snapshot's reply may take, and its page text at the least: McpHttpServer's limits. */
 const REPLY_BYTES = 20_000;
@@ -15,7 +16,7 @@ const OFF_SCREEN_BYTES = 10_000;
 const FOCUSED_TREE_BUDGET = 5_000;
 const FOCUSED_TEXT_BUDGET = 2_000;
 const MAX_TABLE_ROWS = 18;
-/** The most of a tree a reply takes. McpHttpServer halves a longer one until it fits. */
+/** The most of a tree a reply takes. */
 const REPLY_TREE_CHARS = 20_000;
 /** What a reply says of the text and logs it left out, which its own limit doesn't count. */
 const OMITTED_FIELDS_BYTES = 300;
@@ -41,8 +42,9 @@ const BEFORE_VALUE = /^\s*- '?\w+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*(?:'?: )
 /** The size of something in a reply's JSON. A line's quotes stand for its escaped line break. */
 export const replyBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
+/** Cuts a text as McpHttpServer does, to the byte. */
 const cutText = (text: string, most: number) =>
-  text.length <= most ? text : `${text.slice(0, most).toWellFormed()}…`;
+  text.length <= most ? text : `${graphemePrefix(text, most)}…`;
 
 /** A page's address or title as a reply shows it. */
 export const replyName = (name: string) => cutText(name, REPLY_NAME_CHARS);
@@ -52,8 +54,9 @@ export const replyName = (name: string) => cutText(name, REPLY_NAME_CHARS);
  * their logs emptied and the text it always keeps, and beside `otherBytes`.
  */
 export const treeBudget = (
-  page: Pick<PreviewAutomationSnapshot, "url" | "title" | "visibleText"> &
-    Partial<PreviewAutomationSnapshot>,
+  page: Pick<PreviewAutomationSnapshot, "url" | "title" | "visibleText"> & {
+    readonly [field: string]: unknown;
+  },
   otherBytes = 0,
 ) => {
   const fields = replyBytes({
@@ -70,11 +73,14 @@ export const treeBudget = (
   return REPLY_BYTES - otherBytes - (fields - replyBytes(""));
 };
 
-/** How many of a tree's lines a reply with this room would show if it were only cut short. */
+/** How many of a tree's lines McpHttpServer would show, halving the tree until it fits. */
 const linesInPlainCut = (tree: string, budget: number) => {
-  let cut = tree.slice(0, REPLY_TREE_CHARS);
-  while (cut !== "" && replyBytes(cut) > budget) cut = cut.slice(0, cut.length / 2);
-  return cut.split("\n").length;
+  let chars = Math.min(tree.length, REPLY_TREE_CHARS);
+  while (chars > 0 && replyBytes(cutText(tree, chars)) > budget) {
+    const half = Math.floor(chars / 2);
+    chars = chars > REPLY_TEXT_CHARS ? Math.max(REPLY_TEXT_CHARS, half) : half;
+  }
+  return tree.slice(0, chars).split("\n").length;
 };
 
 /** Cuts a line's value to `size` characters around a match. All that comes before it is kept. */
@@ -422,7 +428,6 @@ export const selectSnapshotTree = (
   tree: string,
   screen: { readonly width: number; readonly height: number },
   budget: number,
-  otherFieldsBytes = 0,
 ) => {
   if (replyBytes(tree) <= budget) return tree;
   const nodes = parse(tree);
@@ -431,10 +436,11 @@ export const selectSnapshotTree = (
   const selection = new Selection(
     nodes,
     budget,
-    replyBytes(notice(nodes.length)) + OMITTED_FIELDS_BYTES + otherFieldsBytes,
+    replyBytes(notice(nodes.length)) + OMITTED_FIELDS_BYTES,
   );
 
   const onScreen = new Map<Node, boolean>();
+  const unplaced = new Set<Node>();
   const content = new Set<Node>();
   const navigation = new Set<Node>();
   let below = 0;
@@ -444,20 +450,22 @@ export const selectSnapshotTree = (
   // A wrapper comes with its children. A line without a box may still say something useful.
   const isWrapper = (node: Node) => node.end > node.index + 1 && !isUseful(node) && !node.record;
   for (const node of nodes) {
-    // All zero for what has no box of its own, such as a `display: contents` link.
     const box = /\[box=(-?\d+),(-?\d+),(\d+),(\d+)\]/.exec(node.line)?.slice(1).map(Number);
-    // A line without a box shows where what holds it does, or what is above it.
+    // A line without a place of its own shows where what holds it does, or what is above it.
     let seen: boolean = node.parent ? onScreen.get(node.parent)! : aboveSeen;
-    if (box?.some((value) => value !== 0)) {
-      const [x, y, w, h] = box as [number, number, number, number];
+    const [x, y, w, h] = (box ?? [0, 0, 0, 0]) as [number, number, number, number];
+    if (w > 0 && h > 0) {
       // A frame's boxes are measured inside it, so what it holds shows if the frame does.
       const frame = closest(node.parent, /^iframe$/);
       seen = frame
         ? onScreen.get(frame)!
-        : x < screen.width && y < screen.height && x + w >= 0 && y + h >= 0;
+        : x < screen.width && y < screen.height && x + w > 0 && y + h > 0;
     } else if (box && closest(node.parent, /^combobox$/)) {
       // A closed list's options.
       seen = false;
+    } else if (box || (node.parent && unplaced.has(node.parent))) {
+      // An empty box, such as a `display: contents` link's, doesn't say where its content is.
+      unplaced.add(node);
     }
     if (!node.parent) aboveSeen = seen;
     onScreen.set(node, seen);
@@ -468,17 +476,16 @@ export const selectSnapshotTree = (
     if (isContent) below = node.index + 1;
   }
   // Whatever of the screen a plain cut would show is shown, so choosing lines only adds to it.
-  // Controls in a dialog come before that, and the others on screen after.
-  const shown = nodes.filter((node) => onScreen.get(node));
-  const controls = shown.filter((node) => CONTROL.test(node.role));
+  // Then controls on screen: a dialog's, the page's and its menus'.
+  const controls = nodes.filter((node) => onScreen.get(node) && CONTROL.test(node.role));
   const plainCut = linesInPlainCut(tree, budget);
   selection.hold(
-    controls.filter((node) => closest(node, DIALOG)),
-    1 / 2,
+    nodes.slice(0, plainCut).filter((node) => onScreen.get(node) || unplaced.has(node)),
+    1,
   );
   selection.hold(
-    shown.filter((node) => node.index < plainCut),
-    1,
+    controls.filter((node) => closest(node, DIALOG)),
+    3 / 4,
   );
   selection.hold(
     controls.filter((node) => !closest(node, SITE_CHROME)),

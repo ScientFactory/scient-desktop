@@ -43,8 +43,6 @@ import {
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
 const MAX_VISIBLE_TEXT_LENGTH = 20_000;
-// SCIENT-FORK: A reply may also say where its picture was saved, which isn't known here.
-const SAVED_PATH_BYTES = 300;
 const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
 const SCREENSHOT_TIMEOUT_MS = 3_000;
@@ -1065,7 +1063,6 @@ const capture = async (
         height: (viewport.height * rendering.cssWidth) / viewport.width,
       },
       room,
-      metadataOnly ? 0 : SAVED_PATH_BYTES,
     );
   if (input.query && focused?.matches === 0) {
     const sections = await answered(input.page.evaluate(collapsedSections, input.query));

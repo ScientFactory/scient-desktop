@@ -1066,20 +1066,22 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                     ? {}
                     : { cssPerPixel: screenshot.cssPerPixel }),
                 },
-                ...(screenshotPath === undefined ? {} : { screenshotPath }),
               };
               const bounded = boundSnapshotMetadata(metadata);
+              // SCIENT-FORK: Not bounded, as the few bytes over could cost the page half its tree.
+              const saved = screenshotPath === undefined ? {} : { screenshotPath };
               return new McpSchema.CallToolResult({
                 isError: false,
                 structuredContent:
                   bounded.omitted.length === 0
-                    ? bounded.value
-                    : { ...bounded.value, omitted: bounded.omitted },
+                    ? { ...bounded.value, ...saved }
+                    : { ...bounded.value, ...saved, omitted: bounded.omitted },
                 content: [
                   {
                     type: "text",
                     text: encodeJsonText({
                       url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
+                      ...saved, // SCIENT-FORK
                     }),
                   },
                   { type: "text", text: bounded.text },
