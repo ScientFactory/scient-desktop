@@ -453,6 +453,7 @@ export class MarkdownPersistenceRegistry {
     | "read"
     | "readForReview"
     | "classifyFailure"
+    | "describeOutcome"
     | "resolve"
     | "persistAuthorizedCurrentReview"
   > {
@@ -507,6 +508,7 @@ export class MarkdownPersistenceRegistry {
       read: transport.read,
       ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
       ...(transport.resolve ? { resolve: transport.resolve } : {}),
+      ...(transport.describeOutcome ? { describeOutcome: transport.describeOutcome } : {}),
     };
   }
 

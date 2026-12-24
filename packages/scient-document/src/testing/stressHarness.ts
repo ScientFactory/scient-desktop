@@ -95,8 +95,10 @@ const FAILURE_KINDS: readonly DocumentPersistenceFailureKind[] = [
   "disconnected",
 ];
 
-const classifyFailure = (error: unknown): DocumentPersistenceFailureKind =>
-  FAILURE_KINDS.find((kind) => kind === error) ?? "terminal";
+const classifyFailure = (error: unknown): DocumentPersistenceFailureKind => {
+  const kind = typeof error === "object" && error !== null && "kind" in error ? error.kind : error;
+  return FAILURE_KINDS.find((candidate) => candidate === kind) ?? "terminal";
+};
 
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -157,6 +159,13 @@ export async function runStressScenario<R extends DocumentReconciliation>(
       source,
       revision,
       classifyFailure,
+      describeOutcome: (error) =>
+        typeof error === "object" &&
+        error !== null &&
+        "publicationOutcome" in error &&
+        error.publicationOutcome === "unchanged"
+          ? "unchanged"
+          : null,
       debounceMs: DEBOUNCE_MS,
       maxWaitMs: MAX_WAIT_MS,
       retryDelaysMs: [10, 20, 40],
@@ -260,14 +269,15 @@ export async function runStressScenario<R extends DocumentReconciliation>(
       return;
     }
     if (intent.createOnly === true || intent.expectedRevision !== disk.revision) {
-      operation.reject("conflict");
+      operation.reject({ kind: "conflict", publicationOutcome: "unchanged" });
       return;
     }
     const before = failures ? next() : 1;
     // The request never reached the file.
     if (before < 0.05) return operation.reject("transient");
     if (before < 0.07) return operation.reject("disconnected");
-    if (before < 0.08) return operation.reject("operation");
+    if (before < 0.08)
+      return operation.reject({ kind: "operation", publicationOutcome: "unchanged" });
     const previous = format.values(disk.source);
     const written = format.values(intent.source);
     for (const [key, value] of agentExpectations) {

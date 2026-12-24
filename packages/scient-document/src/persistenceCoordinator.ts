@@ -174,6 +174,7 @@ export interface DocumentPersistenceOptions<
   readonly read: () => Promise<DocumentPersistenceReadResult>;
   readonly readForReview?: () => Promise<DocumentPersistenceCurrentReview>;
   readonly classifyFailure: (error: unknown) => DocumentPersistenceFailureKind;
+  readonly describeOutcome?: (error: unknown) => DocumentPublicationOutcome | null;
   readonly resolve?: (input: {
     readonly recoveryId: string;
     readonly currentRevision: string | null;
@@ -211,6 +212,7 @@ type DocumentPersistenceIo<R extends DocumentReconciliation> = Pick<
   | "read"
   | "readForReview"
   | "classifyFailure"
+  | "describeOutcome"
   | "resolve"
   | "persistAuthorizedCurrentReview"
 >;
