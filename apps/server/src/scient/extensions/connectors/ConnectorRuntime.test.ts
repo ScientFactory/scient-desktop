@@ -16,6 +16,7 @@ import {
   ExtensionsError,
   resolveConnectorReference,
 } from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
@@ -47,6 +48,8 @@ import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { changeReport, controlConnector, testConnector } from "../ConnectorAgentControl.ts";
 import { ConnectorRuntime } from "../ExtensionsServices.ts";
+import * as ConnectorSessionDelivery from "../ConnectorSessionDelivery.ts";
+import * as AgentPluginRouting from "../plugins/AgentPluginRouting.ts";
 import * as PluginConnectorEligibility from "../plugins/PluginConnectorEligibility.ts";
 import * as ConnectorCallbackRoute from "./ConnectorCallbackRoute.ts";
 import * as ConnectorCredentialStore from "./ConnectorCredentialStore.ts";
@@ -2721,6 +2724,88 @@ describe("local connectors", () => {
       });
     return { harness, connectorId, literal };
   });
+  it.live(
+    "delivers a plugin server once, however each agent names its own copy of the same package",
+    () =>
+      Effect.gen(function* () {
+        const { harness, connectorId } = yield* pluginProgram(false);
+        const extra = yield* harness.runtime.addFromPlugin({
+          pluginId: "guard",
+          // Its connector name differs from the server name, so only the package can match it.
+          displayName: "Extra Tools",
+          description: undefined,
+          program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
+        });
+        yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
+          new Set([connectorId, extra]),
+        );
+        const identity = { name: "guard", specVersion: "1.1.0", author: "Acme" };
+        const routing = yield* AgentPluginRouting.AgentPluginRouting;
+        yield* routing.publish([
+          {
+            pluginId: "guard",
+            identity,
+            root: "/packages/guard",
+            data: "/data/guard",
+            digest: "first",
+            hookEvents: [],
+          },
+        ]);
+        const delivery = yield* ConnectorSessionDelivery.make.pipe(
+          Effect.provideService(ConnectorRuntime, harness.runtime),
+        );
+        const own = {
+          id: "user:guard@market",
+          name: "guard@market",
+          source: "local",
+          enabled: true,
+          agentPlugin: { ...identity, hookEvents: [] },
+        };
+        const delivered = Effect.fnUntraced(function* (
+          driver: string,
+          name: string,
+          row: Record<string, unknown> = own,
+          disabledHere = false,
+        ) {
+          const snapshot = {
+            driver,
+            plugins: [row],
+            mcpServers: [{ name, status: "connected", pluginId: own.name }],
+            workspaceSnapshots: disabledHere
+              ? [{ cwd: "/project", plugins: [{ ...row, enabled: false }] }]
+              : [],
+          } as unknown as ServerProvider;
+          const result = yield* delivery.plan({
+            driver: snapshot.driver,
+            providerInstanceId: ProviderInstanceId.make("agent"),
+            provider: Effect.succeed(snapshot),
+            projectId: Effect.succeed(PROJECT),
+            mcpInjection: true,
+            cwd: "/project",
+          });
+          return result.delivered.map((entry) => entry.connectorId).sort();
+        });
+        const both = [connectorId, extra].sort();
+        for (const [driver, name] of [
+          ["claudeAgent", "plugin:guard:Extra Tools"],
+          ["scient", "guard:Extra Tools"],
+          ["scient", "guard@market:Extra Tools"],
+          ["codex", "Extra Tools"],
+        ] as const) {
+          expect(yield* delivered(driver, name), `${driver} ${name}`).toEqual([connectorId]);
+          // Another plugin that only shares the name keeps nothing from the agent.
+          const other = { ...own, agentPlugin: { ...own.agentPlugin, author: "Someone else" } };
+          expect(yield* delivered(driver, name, other), `${driver} other author`).toEqual(both);
+          // Nor does one that is not an Agent Plugins package, or one turned off in this project.
+          const { agentPlugin: _agentPlugin, ...unknown } = own;
+          expect(yield* delivered(driver, name, unknown), `${driver} unknown`).toEqual(both);
+          expect(yield* delivered(driver, name, own, true), `${driver} disabled`).toEqual(both);
+        }
+        yield* harness.runtime.update({ connectorId, enabled: false });
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+      }).pipe(Effect.provide(Layer.merge(AgentPluginRouting.layer, testLayer))),
+  );
+
   it.live("keeps a plugin server whose program is missing, says so, and moves it on update", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

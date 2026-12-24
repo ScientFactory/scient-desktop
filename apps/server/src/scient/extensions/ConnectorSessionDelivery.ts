@@ -3,14 +3,19 @@
  * name collisions and services another server already provides. Missing runtime means no
  * delivery; missing receipt store means no recording.
  */
-import type {
-  ExtensionDeliveryEntry,
-  ExtensionDeliverySkipReason,
+import {
+  isSameAgentPlugin,
+  type ExtensionDeliveryEntry,
+  type ExtensionDeliverySkipReason,
 } from "@t3tools/contracts/scient/extensions";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type {
+  ServerProvider,
+  ServerProviderMcpServer,
+  ServerProviderPlugin,
+} from "@t3tools/contracts/server";
 import type {
   McpConnectorRegistrationReporter,
   McpProviderSessionConnector,
@@ -32,6 +37,7 @@ import {
   type EligibleConnector,
   ExtensionDeliveryReceipts,
 } from "./ExtensionsServices.ts";
+import { AgentPluginRouting, type ActiveAgentPlugin } from "./plugins/AgentPluginRouting.ts";
 
 export interface SkippedConnector extends EligibleConnector {
   readonly reason: ExtensionDeliverySkipReason;
@@ -63,6 +69,8 @@ export const planConnectorDelivery = (input: {
   readonly resolution: ConnectorDeliveryResolution;
   readonly support: ConnectorTransportSupport;
   readonly nativeServerNames: ReadonlySet<string> | undefined;
+  /** `<plugin id>:<server name>` of Scient's plugin servers that the agent runs itself. */
+  readonly nativePluginServers?: ReadonlySet<string>;
   readonly occupiedIdentities?: ReadonlySet<string>;
 }): ConnectorDeliveryPlan => {
   if (input.support.status === "unsupported") {
@@ -82,7 +90,12 @@ export const planConnectorDelivery = (input: {
   const names = new Set(input.nativeServerNames);
   const identities = new Set(input.occupiedIdentities);
   for (const connector of input.resolution.eligible) {
-    if (names.has(connector.serverName)) {
+    if (
+      connector.pluginId &&
+      input.nativePluginServers?.has(`${connector.pluginId}:${connector.displayName}`)
+    ) {
+      collided.push({ ...connector, reason: "plugin-in-agent" });
+    } else if (names.has(connector.serverName)) {
       collided.push({ ...connector, reason: "name-collision" });
     } else if (
       connector.serviceIdentity !== undefined &&
@@ -97,6 +110,44 @@ export const planConnectorDelivery = (input: {
   }
   return { delivered, skipped: [...input.resolution.skipped, ...collided] };
 };
+
+/** The plugin a native server belongs to and its name there, as each agent names them. */
+const pluginServerOf = (driver: string, server: ServerProviderMcpServer) => {
+  const named =
+    driver === "claudeAgent"
+      ? /^plugin:([^:]+):(.+)$/u.exec(server.name)
+      : driver === "scient"
+        ? /^([^:]+):(.+)$/u.exec(server.name)
+        : undefined;
+  if (named) return { plugin: named[1]!, name: named[2]! };
+  // Codex keeps the server's own name and reports the plugin beside it.
+  return server.pluginId === undefined ? undefined : { plugin: server.pluginId, name: server.name };
+};
+
+/** `plugin` is a row's id, its `name@marketplace`, or only its name. */
+const isPluginRow = (row: ServerProviderPlugin, plugin: string) =>
+  row.id === plugin || row.name === plugin || row.name.split("@", 1)[0] === plugin;
+
+/**
+ * Scient's plugin servers that the agent already runs from its own copy of the same package. A
+ * plugin that only shares the name does not count, nor one whose package Scient cannot identify.
+ */
+const nativePluginServers = (
+  driver: string,
+  servers: ReadonlyArray<ServerProviderMcpServer>,
+  rows: ReadonlyArray<ServerProviderPlugin>,
+  active: ReadonlyArray<ActiveAgentPlugin>,
+): ReadonlySet<string> =>
+  new Set(
+    servers.flatMap((server) => {
+      const owned = pluginServerOf(driver, server);
+      if (owned === undefined) return [];
+      const own = rows.filter((row) => row.enabled && isPluginRow(row, owned.plugin));
+      return active
+        .filter((plugin) => own.some((row) => isSameAgentPlugin(row.agentPlugin, plugin.identity)))
+        .map((plugin) => `${plugin.pluginId}:${owned.name}`);
+    }),
+  );
 
 /**
  * How each driver receives settings MCP servers. `literal`: under their own names, beside the
@@ -162,6 +213,7 @@ interface TrackerState {
 export const make = Effect.gen(function* () {
   const runtime = yield* Effect.serviceOption(ConnectorRuntime);
   const receipts = yield* Effect.serviceOption(ExtensionDeliveryReceipts);
+  const routing = yield* Effect.serviceOption(AgentPluginRouting);
   /**
    * Keyed by the tracker effect a credential carries on its MCP config, so
    * the state lives exactly as long as that credential's config.
@@ -176,6 +228,7 @@ export const make = Effect.gen(function* () {
   const plan = Effect.fn("ConnectorSessionDelivery.plan")(function* (input: {
     readonly driver: ProviderDriverKind;
     readonly mcpInjection: boolean;
+    readonly cwd?: string | null | undefined;
     readonly projectId: Effect.Effect<ProjectId | null | undefined>;
     readonly provider: Effect.Effect<ServerProvider | undefined>;
     readonly settingsServers?: ReadonlyArray<ResolvedMcpServer>;
@@ -187,22 +240,38 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(runtime)) return NO_CONNECTORS;
     const projectId = yield* input.projectId;
     if (projectId === null) return NO_CONNECTORS;
-    const stored = yield* runtime.value.resolveDelivery({
+    const resolved = yield* runtime.value.resolveDelivery({
       projectId,
       providerInstanceId: input.providerInstanceId,
     });
-    const resolution: ConnectorDeliveryResolution =
-      input.pluginKeyHttp === undefined
-        ? stored
-        : { ...stored, eligible: [...stored.eligible, ...input.pluginKeyHttp.connectors] };
     const support: ConnectorTransportSupport = input.mcpInjection
       ? connectorTransportSupport(input.driver)
       : { status: "unsupported", reason: "This session has no Scient MCP channel." };
-    const nativeServers =
+    const resolution: ConnectorDeliveryResolution =
+      input.pluginKeyHttp === undefined
+        ? resolved
+        : { ...resolved, eligible: [...resolved.eligible, ...input.pluginKeyHttp.connectors] };
+    const provider =
       support.status === "unsupported" || resolution.eligible.length === 0
         ? undefined
-        : (yield* input.provider)?.mcpServers;
+        : yield* input.provider;
     const replaced = new Set(Object.values(input.pluginKeyHttp?.serverNames ?? {}));
+    const workspace = provider?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
+    const nativeServers = (provider?.mcpServers ?? []).filter((server) => {
+      if (replaced.has(server.name)) return false;
+      if (
+        server.pluginId &&
+        // Marketplace rows have a scope-prefixed id. The MCP listing reports the name.
+        workspace?.plugins?.some(
+          (plugin) =>
+            !plugin.enabled && (plugin.id === server.pluginId || plugin.name === server.pluginId),
+        )
+      )
+        return false;
+      return input.driver === "scient"
+        ? server.status === "connected"
+        : server.status !== "disabled" && server.status !== "failed";
+    });
     const settingsDelivery = SETTINGS_SERVER_DELIVERY[input.driver];
     const settingsServers =
       settingsDelivery === undefined
@@ -216,15 +285,15 @@ export const make = Effect.gen(function* () {
     const planned = planConnectorDelivery({
       resolution,
       support,
+      // Compare the individual server, never infer all components from an install.
+      nativePluginServers: nativePluginServers(
+        input.driver,
+        nativeServers,
+        workspace?.plugins ?? provider?.plugins ?? [],
+        Option.isSome(routing) ? yield* routing.value.active : [],
+      ),
       nativeServerNames: new Set([
-        ...(nativeServers ?? [])
-          .filter((server) =>
-            input.driver === "scient"
-              ? server.status === "connected"
-              : server.status !== "disabled" && server.status !== "failed",
-          )
-          .filter((server) => !replaced.has(server.name))
-          .map(({ name }) => name),
+        ...nativeServers.map((server) => server.name),
         ...(settingsDelivery === "literal" ? settingsServers.map(({ name }) => name) : []),
       ]),
       occupiedIdentities: settingsDelivery === "negotiated" ? new Set() : settingsIdentities,

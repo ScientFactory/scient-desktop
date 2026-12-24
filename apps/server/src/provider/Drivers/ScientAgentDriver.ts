@@ -51,7 +51,11 @@ import {
   haveProviderSnapshotSettingsChanged,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
-import { scientAgentProcessEnvironment, scientAgentTarget } from "../scient/ScientAgentTarget.ts";
+import {
+  scientAgentHelperEnvironment,
+  scientAgentProcessEnvironment,
+  scientAgentTarget,
+} from "../scient/ScientAgentTarget.ts";
 import { prepareScientAgentDevBroker } from "../scient/ScientAgentDevBroker.ts";
 import {
   SCIENT_AGENT_CONFIG_FILES_ENV,
@@ -198,6 +202,9 @@ export const ScientAgentDriver: ScientProviderDriver<
     processEnv[SCIENT_AGENT_CONFIG_FILES_ENV] = yield* writeHostConfig(false).pipe(
       Effect.mapError(failure("Could not write the Scient Agent settings Scient manages.")),
     );
+    // Sessions Scient starts on its own (titles, commit messages, probes, sign-in) run without the
+    // person's plugin hooks; conversations and voice calls keep them.
+    const helperEnv = scientAgentHelperEnvironment(processEnv);
     // A crashed server never removed its extension files, and a bootstrap
     // it left unread still holds credentials.
     yield* sweepStaleOmpExtensionFiles({
@@ -217,7 +224,7 @@ export const ScientAgentDriver: ScientProviderDriver<
     const managedRuntime = yield* makeScientAgentManagedRuntimeResolution({
       settings: effectiveConfig,
       baseDir: serverConfig.baseDir,
-      environment: processEnv,
+      environment: helperEnv,
       spawner,
       managedInstallationAllowed: serverConfig.mode === "desktop",
     });
@@ -254,6 +261,14 @@ export const ScientAgentDriver: ScientProviderDriver<
         usesClaudePlugins: supportsScientClaudePlugins(draft.version),
         usesCodexPlugins: capabilities.codexPlugins,
         usesCodexRemotePlugins: capabilities.codexRemotePlugins,
+        ...(capabilities.agentPlugins === undefined
+          ? {}
+          : {
+              agentPlugins: {
+                versions: [...capabilities.agentPlugins.versions],
+                components: [...capabilities.agentPlugins.components],
+              },
+            }),
         pluginHomes: {
           claude: claudeHome,
           ...(capabilities.codexPlugins ? { codex: codexHome } : {}),
@@ -298,7 +313,7 @@ export const ScientAgentDriver: ScientProviderDriver<
     const textGeneration = yield* makeOmpTextGeneration(
       scientAgentTarget,
       launchConfig,
-      processEnv,
+      helperEnv,
       makeRpcClient,
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
@@ -313,7 +328,7 @@ export const ScientAgentDriver: ScientProviderDriver<
     const runPluginCommand = (cwd: string | undefined, args: ReadonlyArray<string>) =>
       runScientAgentPluginCommand(
         launchConfig.binaryPath,
-        processEnv,
+        helperEnv,
         cwd ?? serverConfig.stateDir,
         args,
       ).pipe(
@@ -331,7 +346,7 @@ export const ScientAgentDriver: ScientProviderDriver<
       checkOmpProviderStatus(
         scientAgentTarget,
         launchConfig,
-        processEnv,
+        helperEnv,
         makeRpcClient,
         cwd,
         readScientAgentAccounts,
@@ -410,8 +425,8 @@ export const ScientAgentDriver: ScientProviderDriver<
             ? hostEnvironment.SCIENT_DEV_SIGN_IN_AGENT
             : launchConfig.binaryPath,
         env: desktopReturn
-          ? { ...processEnv, SCIENT_AGENT_DESKTOP_RETURN: desktopReturn }
-          : processEnv,
+          ? { ...helperEnv, SCIENT_AGENT_DESKTOP_RETURN: desktopReturn }
+          : helperEnv,
         extraArgs: OMP_ISOLATED_ARGS,
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

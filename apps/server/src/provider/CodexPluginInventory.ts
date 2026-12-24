@@ -31,6 +31,7 @@ import type * as CodexSchema from "effect-codex-app-server/schema";
 
 import { sharedPluginDisplayName } from "../scient/extensions/SharedPluginStore.ts";
 import { makeCodexProviderStore } from "../scient/extensions/CodexProviderStore.ts";
+import { readAgentPluginRow } from "../scient/extensions/LocalPluginContents.ts";
 import { nextInventoryReadSequence, nonEmptyText, uniqueBy } from "./ProviderNativeInventory.ts";
 import type {
   ProviderMcpSignInAttempt,
@@ -190,8 +191,38 @@ const requestCodexInstalled = Effect.fn("requestCodexInstalled")(function* (
   return response;
 });
 
-const requestCodexInstalledPlugins = (client: CodexAppServerClient, cwds?: ReadonlyArray<string>) =>
-  requestCodexInstalled(client, cwds).pipe(Effect.map(parseCodexInstalledPlugins));
+/** Installed plugins, saying which are Agent Plugins packages from the folders Codex keeps. */
+const withAgentPlugins = Effect.fn("withAgentPlugins")(function* (
+  plugins: ReadonlyArray<ServerProviderPlugin>,
+  roots: ReadonlyArray<ProviderPluginRoot>,
+) {
+  return yield* Effect.forEach(
+    plugins,
+    (plugin) => {
+      const root = roots.find((entry) => entry.id === plugin.id)?.root;
+      return root === undefined
+        ? Effect.succeed(plugin)
+        : Effect.promise(() => readAgentPluginRow(root)).pipe(
+            Effect.map((agentPlugin) =>
+              agentPlugin === undefined ? plugin : { ...plugin, agentPlugin },
+            ),
+          );
+    },
+    { concurrency: 8 },
+  );
+});
+
+const requestCodexInstalledPlugins = Effect.fn("requestCodexInstalledPlugins")(function* (
+  client: CodexAppServerClient,
+  pluginCacheRoot: string | undefined,
+  cwds?: ReadonlyArray<string>,
+) {
+  const response = yield* requestCodexInstalled(client, cwds);
+  return yield* withAgentPlugins(
+    parseCodexInstalledPlugins(response),
+    yield* codexInstalledPluginRoots(response, pluginCacheRoot),
+  );
+});
 
 /** A single path segment: never a separator, `.` or `..`, so a cache path cannot leave its slot. */
 const pathSegment = (value: string) =>
@@ -444,7 +475,10 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       const sequence = yield* nextInventoryReadSequence;
       yield* Effect.all(
         [
-          optionalCodexInventory("plugin listing", requestCodexInstalledPlugins(client)).pipe(
+          optionalCodexInventory(
+            "plugin listing",
+            requestCodexInstalledPlugins(client, pluginCacheRoot),
+          ).pipe(
             Effect.flatMap((plugins) =>
               plugins ? publishMachine("plugins", { plugins, sequence }) : Effect.void,
             ),
@@ -540,7 +574,7 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
                         const sequence = yield* nextInventoryReadSequence;
                         const plugins = yield* optionalCodexInventory(
                           "workspace plugin listing",
-                          requestCodexInstalledPlugins(client, [cwd]),
+                          requestCodexInstalledPlugins(client, pluginCacheRoot, [cwd]),
                         );
                         if (plugins) {
                           yield* publish({ cwd, plugins, sequence });
@@ -637,8 +671,8 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
             client,
             cwd === undefined ? undefined : [cwd],
           );
-          yield* rememberPluginRoots(cwd, generation, response);
-          const plugins = parseCodexInstalledPlugins(response);
+          const roots = yield* rememberPluginRoots(cwd, generation, response);
+          const plugins = yield* withAgentPlugins(parseCodexInstalledPlugins(response), roots);
           if (first !== undefined && plugins.length && !(yield* Ref.get(latestMachineRef)).plugins)
             yield* publishMachine("plugins", { plugins, sequence: first });
           // The machine listing's own answer stands in for the store's installed read.
