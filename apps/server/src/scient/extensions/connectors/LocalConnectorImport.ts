@@ -80,8 +80,9 @@ export interface ImportedProgram extends ImportedFrom {
 export type ImportedServer = ImportedProgram | ImportedRemote;
 export const isRemote = (server: ImportedServer): server is ImportedRemote => "url" in server;
 
-/** Names of what signs a request in, beside a key's own. */
-const SESSION_NAME = /(?:authorization|session(?:[_-]?id)?|signature|cookies?|jwt)$/i;
+/** Names of what signs a request in, beside a key's own: `X-Session`, `PHPSESSID`, `sid`. */
+const SESSION_NAME =
+  /(?:authorization|sess(?:ion)?(?:[_-]?id)?|(?:^|[_-])sid|signature|cookies?|jwt)$/i;
 
 export const looksLikeKey = (name: string) => KEY_NAME.test(name.replaceAll("-", "_"));
 
@@ -452,16 +453,21 @@ const isKeyHeader = (name: string) => looksLikeKey(name) || SESSION_NAME.test(na
 const withoutDefaults = (text: string) =>
   text.replace(REFERENCE, (_match, name: string) => `\${${name}}`);
 
+/** Query names that say which thing to work on, whatever it is called there. */
+const PLACE_NAME =
+  /(?:^|[_-])(?:id|ref|project|tenant|org|organization|workspace|team)$|[a-z](?:Id|Ref)$/;
+const SIGN_IN_KINDS = /^(?:o?auth2?|none|required|optional|true|false|\d+)$/i;
+
 /** Whether a query holds a key. Ids and settings such as `auth=oauth` belong in an address. */
 const hasKeyInQuery = (address: string) =>
   [...new URLSearchParams(address.split("#")[0]!.split("?").slice(1).join("?"))].some(
-    ([name, value]) =>
-      value !== "" &&
-      (/^o?auth$/i.test(name)
-        ? looksRandom(value, 20)
-        : /(?:^|[_-]|[a-z](?=I))id$/i.test(name) && !SESSION_NAME.test(name)
-          ? false
-          : isImportedKey(name, { value, names: [] })),
+    ([name, value]) => {
+      if (value === "") return false;
+      if (/^o?auth$/i.test(name)) return !SIGN_IN_KINDS.test(value);
+      if (/^(?:bearer|basic)\s/i.test(value)) return true;
+      if (looksLikeKey(name) || SESSION_NAME.test(name)) return true;
+      return !PLACE_NAME.test(name) && isImportedKey(name, { value, names: [] });
+    },
   );
 
 /** An address without its query, sign-in or defaults, for display. */

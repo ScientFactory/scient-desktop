@@ -83,6 +83,9 @@ describe("an imported server's keys", () => {
       "https://lab.example/${SESSION}/mcp",
       "${ENDPOINT}",
       "https://lab.example/mcp?api_key=k-1",
+      "https://lab.example/mcp?sid=ab12",
+      "https://lab.example/mcp?PHPSESSID=ab12",
+      "https://lab.example/mcp?auth=Bearer%20ab12",
       "https://lab.example/mcp?lab=3f2a9c1e-7b4d-4e8a-9c3f-1a2b3c4d5e6f",
       "https://lab.example/${LAB:-3f2a9c1e-7b4d-4e8a-9c3f-1a2b3c4d5e6f}/mcp",
     ])
@@ -90,6 +93,7 @@ describe("an imported server's keys", () => {
     for (const url of [
       "https://lab.example/mcp?auth=oauth&session_timeout=120",
       "https://lab.example/mcp?tenant_id=dfffcbcc-9ad7-4622-8130-6904283444ae",
+      "https://lab.example/mcp?project_ref=qzkxwvtrbpmnhgfdscjl&projectId=k3yk3yk3yk3yk3yk3yk3y",
     ])
       expect(importedRemoteInput(server(url), env)).toEqual({ url });
     expect(importedRemoteInput(server("https://${LAB_HOST}/mcp"), env)).toEqual({
