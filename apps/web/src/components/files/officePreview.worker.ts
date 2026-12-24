@@ -79,7 +79,15 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     const bytes = isCompoundOfficeFile(input.bytes)
       ? (await import("./officeEncryption")).decryptOffice(input.bytes, password)
       : input.bytes;
-    reply({ type: input.kind, ...(await prepareOffice(bytes, input.kind, password)) });
+    // SCIENT-FORK:START — the bounded preview ZIP has a different revision and may normalize XML.
+    const prepared = await prepareOffice(bytes, input.kind, password);
+    if (input.kind !== "docx" && password === undefined && bytes === input.bytes) {
+      self.postMessage(
+        { type: input.kind, ...prepared, originalOfficeBytes: bytes },
+        { transfer: prepared.bytes === bytes ? [bytes] : [prepared.bytes, bytes] },
+      );
+    } else reply({ type: input.kind, ...prepared });
+    // SCIENT-FORK:END
     return;
   }
   if (input.kind === "epub") {
