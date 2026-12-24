@@ -14,8 +14,9 @@ const searchWords = (text: string) =>
     .replace(/[^\p{L}\p{M}\p{N}+#]+|[+#]+(?=[\p{L}\p{N}])/gu, " ")
     .trim();
 
+/** Empty only for a blank query: one of punctuation alone keeps it, so it finds nothing. */
 export const extensionSearchTerms = (query: string): ReadonlyArray<string> =>
-  searchWords(query).split(" ").filter(Boolean);
+  (searchWords(query) || query.trim()).split(/\s+/).filter(Boolean);
 
 /**
  * Whole word, start of a word, or inside one: "papers" is inside "Wallpapers". A plural finds its

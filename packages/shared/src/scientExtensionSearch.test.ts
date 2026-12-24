@@ -67,4 +67,5 @@ it("needs every word, in any order and punctuation, and keeps equal matches in o
   expect(find("drive google", items)).toEqual(["google-drive", "Google Drive"]);
   expect(find("Google  Drive", items)).toEqual(["google-drive", "Google Drive"]);
   expect(find("  ", items)).toHaveLength(4);
+  expect(find("?!", items)).toEqual([]);
 });
