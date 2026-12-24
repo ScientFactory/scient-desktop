@@ -2288,6 +2288,177 @@ describe("keeping edits when the file changed", () => {
         await asks("99");
       });
 
+      it.each([
+        ["its workbook is written", "scient:quit"],
+        ["its workbook is written", "closed"],
+        ["it is sent", "scient:quit"],
+        ["it is sent", "closed"],
+      ])("does not trust an end that came while %s: %s", async (when, how) => {
+        const held = Promise.withResolvers<void>();
+        const reached = Promise.withResolvers<void>();
+        let holds = false;
+        const waits = async () => {
+          if (!holds) return;
+          reached.resolve();
+          await held.promise;
+        };
+        const { document, earlier } = await confirmed(async (input) => {
+          if (when === "it is sent") await waits();
+          return store(input);
+        });
+        const engine = document["engine"]!;
+        const call = engine.call.bind(engine);
+        vi.spyOn(engine, "call").mockImplementation(async (method, ...rest) => {
+          if (method === "save" && when !== "it is sent") await waits();
+          return call(method, ...rest);
+        });
+        holds = true;
+        const saving = document.save();
+        await reached.promise;
+        if (how === "closed") await document.close();
+        else window.dispatchEvent(new Event(how));
+        const works = outage();
+        held.resolve();
+        await saving;
+        expect(cell("C3")).toContain("<v>99</v>");
+        stops(document);
+        works();
+        disk = earlier;
+        await asks("99");
+      });
+
+      it("goes on without a question when it was closed during a save, once that has its answer", async () => {
+        const held = Promise.withResolvers<void>();
+        let saves = 0;
+        const { document } = await confirmed(async (input) => {
+          if (++saves > 1) await held.promise;
+          return store(input);
+        });
+        const saving = document.save();
+        await vi.waitFor(() => expect(saves).toBe(2));
+        await run(document, enter("C3", "77"));
+        await document.close();
+        held.resolve();
+        await saving;
+        await document["keeping"];
+        expect(cell("C3")).toContain("<v>99</v>");
+        await goesOn("77");
+      });
+
+      it.each([false, true])(
+        "goes on without a question when it is opened again during a save, and asks if it ends then: %s",
+        async (ends) => {
+          const held = Promise.withResolvers<void>();
+          let saves = 0;
+          const { document, earlier } = await confirmed(async (input) => {
+            if (++saves > 1) await held.promise;
+            return store(input);
+          });
+          const saving = document.save();
+          await vi.waitFor(() => expect(saves).toBe(2));
+          await document.close();
+          const next = await open();
+          expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
+          if (!ends) {
+            held.resolve();
+            await saving;
+            await next.save();
+            expect(next.snapshot()).toMatchObject({ dirty: false, changed: false });
+            await next.close();
+            await quiet("99");
+            return;
+          }
+          window.dispatchEvent(new Event("scient:quit"));
+          const works = outage();
+          held.resolve();
+          await saving;
+          expect(cell("C3")).toContain("<v>99</v>");
+          stops(next);
+          works();
+          disk = earlier;
+          await asks("99");
+        },
+      );
+
+      it("learns of a save that began before the file was opened again", async () => {
+        const held = Promise.withResolvers<void>();
+        let saves = 0;
+        const { document, earlier } = await confirmed(async (input) => {
+          if (++saves > 1) await held.promise;
+          return store(input);
+        });
+        const saving = document.save();
+        await vi.waitFor(() => expect(saves).toBe(2));
+        await document.close();
+        const next = await open();
+        const works = outage();
+        held.resolve();
+        await saving;
+        expect(cell("C3")).toContain("<v>99</v>");
+        await vi.waitFor(() => expect(next.snapshot().dirty).toBe(false));
+        disk = earlier;
+        works();
+        await next.close();
+        await quiet("55");
+      });
+
+      it("still asks in the same window when the question could not be stored", async () => {
+        const { document } = await confirmed();
+        stops(document);
+        const Next = await nextDocument();
+        const works = failing("update");
+        for (let times = 0; times < 2; times++) {
+          const asked = await open("ask", store, Next);
+          expect(asked.snapshot()).toMatchObject({ changed: true, unsure: true });
+          await asked.close();
+        }
+        works();
+        const kept = await open("keep", store, Next);
+        expect(kept.snapshot()).toMatchObject({ dirty: true, changed: false });
+        await kept.save();
+        await kept.close();
+        await quiet("99");
+      });
+
+      it("does not save after its end, unless that can be taken back", async () => {
+        const { document, earlier } = await confirmed();
+        window.dispatchEvent(new Event("scient:quit"));
+        const works = outage();
+        await document.save();
+        expect(disk).toBe(earlier);
+        expect(document.snapshot()).toMatchObject({
+          dirty: true,
+          saving: false,
+          message: { kind: "failed" },
+        });
+        works();
+        await document.save();
+        expect(document.snapshot()).toMatchObject({ dirty: false, message: undefined });
+        await document.close();
+        await quiet("99");
+      });
+
+      it("does not trust an end after which it saved", async () => {
+        const { document, earlier } = await confirmed();
+        window.dispatchEvent(new Event("scient:quit"));
+        const revision = document["draft"].revision;
+        const failed = failing(...writes);
+        const { setItem } = localStorage;
+        // Taking it back is all that can still be written.
+        let left = 1;
+        localStorage.setItem = (...input) => {
+          if (left-- <= 0) throw new DOMException("full", "QuotaExceededError");
+          setItem.apply(localStorage, input);
+        };
+        await document.save();
+        expect(document["draft"].revision).not.toBe(revision);
+        stops(document);
+        localStorage.setItem = setItem;
+        failed();
+        disk = earlier;
+        await asks("99");
+      });
+
       it("does not ask about a file closed before it was read", async () => {
         const { document } = await confirmed();
         await document.close();
@@ -2313,6 +2484,57 @@ describe("keeping edits when the file changed", () => {
         await closed;
         await opening;
         await goesOn("99");
+      });
+    });
+
+    describe("with edits kept after a session that was cut off", () => {
+      it.each([false, true])(
+        "goes on with a save that may still arrive, and has more than was stored: seen %s",
+        async (seen) => {
+          const { save, arrives } = sending();
+          const { document, works } = await behind(save);
+          await document.save();
+          stops(document);
+          works();
+          await asks("55");
+          const kept = await restarted("keep");
+          expect(kept.snapshot()).toMatchObject({ dirty: true, changed: false });
+          await run(kept, enter("B14", "8"));
+          await kept["keeping"];
+          await arrives();
+          if (seen) expect(kept.noticed(await officeRevision(disk))).toBe(true);
+          await kept.close();
+          const later = await restarted();
+          expect(later.waits).toBe(false);
+          expect(later.snapshot()).toMatchObject({ dirty: true, message: undefined });
+          await later.save();
+          await later.close();
+          expect(cell("B14")).toContain("<v>8</v>");
+          await quiet("99");
+        },
+      );
+
+      it("can still undo each of them, also against a save that arrives later", async () => {
+        fresh();
+        const { save, arrives } = sending();
+        const document = await open("ask", save);
+        await run(document, enter("C3", "55"));
+        await run(document, enter("C3", "99"));
+        await document.save();
+        await document["keeping"];
+        stops(document);
+        await asks("99");
+        const kept = await restarted("keep");
+        expect(kept.snapshot()).toMatchObject({ canUndo: true });
+        await run(kept, undo);
+        await kept.close();
+        await arrives();
+        expect(cell("C3")).toContain("<v>99</v>");
+        const later = await restarted();
+        expect(later.snapshot()).toMatchObject({ dirty: true, changed: false });
+        await later.save();
+        await later.close();
+        await quiet("55");
       });
     });
 

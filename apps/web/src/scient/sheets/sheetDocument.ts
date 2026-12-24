@@ -167,6 +167,13 @@ const end = (event: Event) => {
   if ("persisted" in event && event.persisted) return;
   for (const document of active.values()) document.end();
 };
+/**
+ * The sessions of this page that went on with the edits. What those saved is known here, also when it could not be
+ * written down.
+ */
+const here = new Set<string>();
+/** The documents that are saving, also those closed since. */
+const saving = new Set<SheetDocument>();
 /** What documents of each file still have to do after they were closed. */
 const closing = new Map<string, Promise<void>>();
 
@@ -315,6 +322,7 @@ export class SheetDocument {
       };
       const told = outside.cells.length > 0 || outside.titles.length > 0;
       this.undecided = undefined;
+      here.add(this.owner);
       this.outdated = true;
       this.commands = [...carried.commands];
       const lasting = told && this.commands.length > 0;
@@ -395,6 +403,7 @@ export class SheetDocument {
 
   private async load() {
     latest.set(this.key, this.owner);
+    here.add(this.owner);
     active.set(this.key, this);
     for (const ending of endings) window.addEventListener(ending, end);
     const revision = await officeRevision(new Uint8Array(this.original));
@@ -441,11 +450,15 @@ export class SheetDocument {
         continue;
       }
       const { rests } = found.state;
-      const ended = rests !== undefined && rests === stored?.from;
+      const from = stored?.from;
+      const ended = from !== undefined && (rests === from || here.has(from));
       const state = arrived(found.state, revision, !left && !ended);
-      // With all of it undone there is nothing to decide. The undo still counts, for a save that has yet to arrive.
-      const undone = state.changed === "unsure" && !unsavedAfter(found.commands, state.saved);
-      const changed = state.revision !== revision ? true : undone ? undefined : state.changed;
+      // With all of it undone there is nothing to decide. That, or Keep, goes on with the edits as they were made, for
+      // this is the version they were made for: a save may still arrive, and an undo has to count against it.
+      const settled =
+        state.changed === "unsure" &&
+        (resolve === "keep" || !unsavedAfter(found.commands, state.saved));
+      const changed = state.revision !== revision ? true : settled ? undefined : state.changed;
       const unsaved =
         changed !== undefined || state.behind
           ? unsavedAfter(found.commands, state.saved)
@@ -505,6 +518,7 @@ export class SheetDocument {
       await (live ? this.keepAll() : this.setDraft(this.draft));
       return;
     }
+    here.delete(this.owner);
     this.brings = resolve === "keep" || !changed;
     this.waiting = state.by;
     this.draft = { ...this.draft, outside: state.outside };
@@ -781,18 +795,26 @@ export class SheetDocument {
     return noted;
   }
 
-  /**
-   * Notes in the same moment, for there may be no other, that this session sent no save besides those known. Only when
-   * nothing can go on with these edits: with both stores failing, there would be no way to take it back.
-   */
+  /** Whether it is noted that this session sent no save besides those known. Before one is sent, that has to go. */
+  private ended = false;
+  private noteEnd(ended: boolean): boolean {
+    const { by, revision, saved, sends } = this.draft;
+    const rests = ended ? this.owner : undefined;
+    const noted =
+      !this.kept || this.writing > 0
+        ? this.note(rests)
+        : savedNotes.add(this.key, { [by]: { revision, saved, sends, rests } });
+    if (noted) this.ended = ended;
+    return noted;
+  }
+  /** Whether a save of the file is under way. It may still arrive when nothing can take note of it any more. */
+  private get underWay(): boolean {
+    return [...saving].some(({ key }) => key === this.key);
+  }
+  /** Notes the end in the same moment, for there may be no other. */
   end() {
     if (this.waits || this.commands.length === 0) return;
-    if (!this.kept || this.writing > 0) {
-      this.note(this.owner);
-      return;
-    }
-    const { by, revision, saved, sends } = this.draft;
-    savedNotes.add(this.key, { [by]: { revision, saved, sends, rests: this.owner } });
+    this.noteEnd(!this.underWay);
   }
 
   /** The store is right about these edits. An answer to an earlier session can still come. */
@@ -897,6 +919,12 @@ export class SheetDocument {
     // A refused entry is back in its cell, with the reason beside it: it must not look saved.
     if (!(await this.settled()) || this.state.saving) return;
     if (!this.unsaved && !this.attempt) return;
+    // Scient quits, or did not after all. The edits stay as unsaved ones if the note cannot be taken back.
+    if (this.ended && !this.noteEnd(false)) {
+      this.update({ message: { kind: "failed", text: "" } });
+      return;
+    }
+    saving.add(this);
     this.update({ saving: true, message: undefined });
     try {
       if (this.attempt && !(await this.send())) return;
@@ -916,7 +944,9 @@ export class SheetDocument {
       const kind = this.attempt ? "unconfirmed" : "failed";
       this.update({ message: { kind, text: textOf(cause) } });
     } finally {
+      saving.delete(this);
       this.update({ saving: false, dirty: this.unsaved });
+      if (this.closed) await this.rest();
     }
   }
 
@@ -999,6 +1029,9 @@ export class SheetDocument {
     });
     // Before anything that can take time, or fail.
     this.note();
+    // The file may have been opened again since, with these edits as not saved yet.
+    const now = active.get(this.key);
+    if (now !== this) now?.noticed(revision);
     await storing;
     await this.tidy();
     if (this.kept) this.right();
@@ -1064,6 +1097,11 @@ export class SheetDocument {
     release?.();
   }
 
+  /** Stores that this session was closed. During a save that has to wait until it is over. */
+  private rest(): Promise<void> {
+    return this.setDraft({ ...this.draft, rests: this.underWay ? undefined : this.owner });
+  }
+
   /** Tries once more to store what is left, and holds it in this window if that fails. */
   private async putAway(): Promise<void> {
     // With a save still unanswered, the file may have what was undone since.
@@ -1071,7 +1109,7 @@ export class SheetDocument {
       this.kept = false;
       return this.drop();
     }
-    await this.setDraft({ ...this.draft, rests: this.owner });
+    await this.rest();
     if (this.kept) return;
     // With everything undone, what is left is the undo of a save that may still arrive.
     if (this.draft.saved > 0 && this.unsaved) await this.tidy();
