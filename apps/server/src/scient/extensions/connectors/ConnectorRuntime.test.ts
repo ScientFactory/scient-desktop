@@ -113,6 +113,7 @@ interface UpstreamRequest {
   readonly method: string;
   readonly authorization: string;
   readonly session: string | undefined;
+  readonly org: string | undefined;
 }
 
 interface Gate {
@@ -246,6 +247,7 @@ const handleMcp = async (
       method: request.method ?? "",
       authorization,
       session,
+      org: request.headers["x-org"] as string | undefined,
     });
   }
   if (request.method === "DELETE") {
@@ -838,6 +840,16 @@ const makeHarness = Effect.fn("makeHarness")(function* (
         scope: scope("provider-session-a"),
         location: { projectId: threadProject, worktreePath: null },
       }),
+    /** An agent's bare stream request, without the headers a client library adds. */
+    forwardStream: (connectorId: ConnectorId) =>
+      runtime.forward({
+        connectorId,
+        method: "GET",
+        headers: {},
+        body: undefined,
+        scope: scope("provider-session-a"),
+        location: { projectId: threadProject, worktreePath: null },
+      }),
     send,
     request,
     proxy,
@@ -1131,22 +1143,164 @@ describe("connector extra headers", () => {
       expect(yield* echo(1)).toEqual(sent("acme"));
       expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("ok");
 
-      // The key was not typed again, so the saved one stays.
+      // The key was not typed again, so the saved one stays, and stays hidden.
       yield* harness.runtime.update({
         connectorId,
         headers: [
           { name: "X-Org", value: "globex", secret: false },
-          { name: "X-Tenant-Key", secret: true },
+          { name: "X-Tenant-Key", secret: false },
         ],
       });
       expect(yield* echo(2)).toEqual(sent("globex"));
       expect(removed).toHaveLength(1);
       const saved = yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"));
       expect(saved).not.toContain("tenant-secret-value");
+      // An older build would drop the headers and leave their values behind.
+      expect(JSON.parse(saved)).toMatchObject({ formatVersion: 5 });
 
       yield* harness.runtime.remove({ connectorId });
       yield* harness.runtime.undo({ connectorId });
       expect(yield* echo(3)).toEqual(sent("globex"));
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  const tenant = (harness: Effect.Success<ReturnType<typeof makeHarness>>) =>
+    harness.runtime
+      .add({
+        target: { type: "url", url: `${vendor.base}/tenant/mcp` },
+        headers: [
+          { name: "X-Org", value: "acme", secret: false },
+          { name: "X-Tenant-Key", value: "tenant-secret-value", secret: true },
+        ],
+      })
+      .pipe(
+        Effect.map(({ connector }) => connector.connectorId),
+        Effect.tap((connectorId) => Effect.sync(() => void harness.delivered.add(connectorId))),
+      );
+  const toOrg = (value: string) => [
+    { name: "X-Org", value, secret: false },
+    { name: "X-Tenant-Key", secret: true },
+  ];
+
+  it.live("cuts a call another tenant's headers were sent with", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* tenant(harness);
+      const arrived = Promise.withResolvers<void>();
+      vendor.heldArrived = arrived.resolve;
+      const call = yield* harness.proxy(connectorId, toolCall(1, "hang")).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => arrived.promise);
+      yield* harness.runtime.update({ connectorId, headers: toOrg("globex") });
+      expect(yield* readText(yield* Fiber.join(call))).toContain("unknown");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("brings back the headers it had when it was removed while a change was being saved", () =>
+    Effect.gen(function* () {
+      const stored = yield* Deferred.make<void>();
+      let changing = false;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          put: (...input) =>
+            store
+              .put(...input)
+              .pipe(
+                Effect.tap(() => (changing ? Deferred.succeed(stored, undefined) : Effect.void)),
+              ),
+        }),
+      });
+      const connectorId = yield* tenant(harness);
+      changing = true;
+      const change = yield* harness.runtime
+        .update({ connectorId, headers: toOrg("globex") })
+        .pipe(Effect.exit, Effect.forkScoped);
+      // The change is now being written to disk; the removal starts from the record before it.
+      yield* Deferred.await(stored);
+      yield* Effect.yieldNow;
+      yield* harness.runtime.remove({ connectorId });
+      const saved = Exit.isSuccess(yield* Fiber.join(change));
+      yield* harness.runtime.undo({ connectorId });
+      expect(
+        echoTenant(yield* readText(yield* harness.proxy(connectorId, toolCall(1, "echo-tenant")))),
+      ).toEqual(sent(saved ? "globex" : "acme"));
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("leaves no key behind when its headers can't be saved", () =>
+    Effect.gen(function* () {
+      const kept = new Set<string>();
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          put: (owner, kind, material, options) =>
+            options.label.endsWith("headers")
+              ? Effect.fail(new ExtensionsError({ reason: "state-unavailable", message: "Full." }))
+              : store
+                  .put(owner, kind, material, options)
+                  .pipe(Effect.tap((ref) => Effect.sync(() => void kept.add(ref)))),
+          remove: (ref) =>
+            store.remove(ref).pipe(Effect.tap(() => Effect.sync(() => void kept.delete(ref)))),
+        }),
+      });
+      vendor.validTokens.add("entered-secret-value");
+      const failed = yield* Effect.flip(
+        harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
+          headers: [{ name: "X-Org", value: "acme", secret: false }],
+        }),
+      );
+      expect(failed.message).toBe("Full.");
+      expect([...kept]).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "sends them again with a renewed sign-in, and keeps an Authorization one as its key",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const added = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          headers: [{ name: "X-Org", value: "acme", secret: false }],
+        });
+        const { connectorId } = added.connector;
+        harness.delivered.add(connectorId);
+        yield* harness.signIn(connectorId);
+        vendor.validTokens.clear();
+        yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+        expect(vendor.refreshCount).toBe(1);
+        expect(vendor.upstream.map(({ org }) => org)).toContain("acme");
+        expect(vendor.upstream.every(({ org }) => org === "acme")).toBe(true);
+
+        vendor.validTokens.add("entered-secret-value");
+        const keyed = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp/other` },
+          headers: [{ name: "Authorization", value: "Bearer entered-secret-value", secret: true }],
+        });
+        expect(keyed.connector).toMatchObject({ auth: { type: "credential", strategy: "bearer" } });
+        harness.delivered.add(keyed.connector.connectorId);
+        expect(
+          yield* readText(
+            yield* harness.proxy(keyed.connector.connectorId, toolCall(2, "echo-auth")),
+          ),
+        ).not.toContain("entered-secret-value");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("never carries them along a redirect, whatever their names", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/open/mcp` },
+        headers: [{ name: "User-Agent", value: "lab-secret-agent", secret: true }],
+      });
+      harness.delivered.add(connector.connectorId);
+      vendor.moves.set("/open/mcp", { status: 307, location: "/open/mcp/" });
+      yield* harness.forwardStream(connector.connectorId).pipe(Effect.scoped);
+      expect(vendor.requests).toContain("GET /open/mcp none");
+      expect(vendor.requests).not.toContain("GET /open/mcp/ none");
     }).pipe(Effect.provide(testLayer)),
   );
 

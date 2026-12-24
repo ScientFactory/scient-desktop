@@ -524,8 +524,12 @@ A connector's extra headers (`ConnectorRecord.headers`) go with every request to
 address, its probe and its test, never to a sign-in server. The record keeps their names;
 values are one connector-owned vault entry (`kind: "header"`), deleted with the connector.
 Those marked as keys join the redaction set. `credentialFor` merges them under the sign-in
-or key, so an extra header never replaces it. A changed set is a new entry and a new
-`authRevision`. An older build ignores the field and sends none.
+or key, so an extra header never replaces it, and a refreshed sign-in's retry sends them again.
+`Authorization` is always the key: Add moves it there. No redirect carries them. Changing them
+cuts running calls and sessions, since they can name another tenant; it is saved on its own,
+never with other changes. A connector that has them is never taken for a duplicate of another
+connection to its address. State with headers has format 5, which older builds refuse to load
+or write, so none drops them.
 
 ### Lifecycle fencing
 
@@ -775,7 +779,10 @@ removed with the connector), plain answers (`settings`) and linked keys (`keys`)
   imported one a coding agent runs without a folder of its own, get `project`.
 - `local-import` of a web address becomes a hosted connector instead (`importedRemoteInput`):
   `${NAME}` references are filled in, an `Authorization` header or its only key header
-  becomes the connector's key, and the rest its extra headers.
+  becomes the connector's key, and the rest its extra headers. A key inside the address is
+  refused, since addresses are not secret. References read the environment programs get, without
+  Scient's own variables. `isImportedKey` decides what is hidden: by a variable's or header's
+  name, by the name it refers to, or by a value that is a token or a URL with a password.
   `extensions.connectors.importable` lists importable servers by name and command;
   variable values stay on the server, and Add reads the source again.
 - `extensions.connectors.inspectLocal` returns a bundle's name, questions and any

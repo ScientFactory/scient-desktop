@@ -8,7 +8,9 @@ import * as Effect from "effect/Effect";
 
 import {
   folderServers,
+  importableSummary,
   importedRemoteInput,
+  isImportedKey,
   isRemote,
   readImportableServers,
 } from "./LocalConnectorImport.ts";
@@ -33,6 +35,42 @@ bearer_token_env_var = "HOSTED_TOKEN"
 http_headers = { "X-Region" = "eu" }
 env_http_headers = { "X-Workspace" = "HOSTED_WORKSPACE" }
 `;
+
+describe("an imported server's keys", () => {
+  it("knows a key by its value when its names say nothing", () => {
+    const isKey = (name: string, value: string, names: string[] = []) =>
+      isImportedKey(name, { value, names });
+    expect(isKey("DATABASE_URL", "postgres://lab:pa55@db.example/lab", ["DB_DSN"])).toBe(true);
+    expect(isKey("X-Session", "k3yk3yk3yk3yk3yk3yk3y")).toBe(true);
+    expect(isKey("REGION", "eu", ["API_TOKEN"])).toBe(true);
+    // Hidden, these would blank out ordinary results.
+    expect(isKey("REGION", "us-east-1", ["AWS_REGION"])).toBe(false);
+    expect(isKey("ROOT", "/Users/lab/projects/study-2026/data")).toBe(false);
+  });
+
+  it("neither lists nor takes along a key in an address", () => {
+    const server = (url: string) => ({
+      source: { type: "file", path: "/lab" } as const,
+      sourceLabel: "lab",
+      name: "lab",
+      url,
+      headers: {},
+    });
+    const env = { LAB_KEY: "k-1", LAB_HOST: "lab.example" };
+    for (const url of [
+      "https://lab.example/mcp?key=${LAB_KEY}",
+      "https://lab.example/${LAB_KEY}/mcp",
+      "https://lab:pa55@lab.example/mcp",
+    ])
+      expect(importedRemoteInput(server(url), env)).toEqual({ keyInAddress: true });
+    expect(importedRemoteInput(server("https://${LAB_HOST}/mcp"), env)).toEqual({
+      url: "https://lab.example/mcp",
+    });
+    expect(importableSummary(server("https://lab:pa55@lab.example/mcp?k=1")).commandLine).toBe(
+      "https://lab.example/mcp",
+    );
+  });
+});
 
 describe("readImportableServers", () => {
   it.live(

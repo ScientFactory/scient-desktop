@@ -38,6 +38,7 @@ import {
   type SessionMark,
 } from "../../accounts/connectorSessions.ts";
 import { latestHistory } from "../../storage/FolderHistory.ts";
+import { agentProcessEnvironment } from "../../../provider/agentProcessEnvironment.ts";
 import { downloadBundle } from "./LocalBundleDownload.ts";
 import type { ConnectorFetch } from "./ConnectorOutbound.ts";
 import type { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
@@ -71,6 +72,7 @@ import {
   fillReferences,
   importableSummary,
   importedRemoteInput,
+  isImportedKey,
   isRemote,
   keyArgument,
   looksLikeKey,
@@ -506,12 +508,22 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
    * values only that app hands it (Codex `env_vars` that are not in the user's environment and
    * are not keys Scient could ask for).
    */
+  /** What a program gets, so an imported file can't read Scient's own variables either. */
+  const userEnvironment = Effect.gen(function* () {
+    return agentProcessEnvironment({
+      baseEnv: yield* HostProcess.Environment,
+      platform: yield* HostProcess.Platform,
+    });
+  });
+
   const importProblem = Effect.fn("LocalConnectors.importProblem")(function* (
     server: ImportedServer,
   ) {
-    const env = yield* HostProcess.Environment;
+    const env = yield* userEnvironment;
     if (isRemote(server)) {
       const input = importedRemoteInput(server, env);
+      if ("keyInAddress" in input)
+        return `${server.name} has a key in its web address. Add it by its web address, with the key as a header if it takes one.`;
       return "missing" in input
         ? `${server.name} needs ${input.missing.join(", ")} from the environment, which isn't set where Scient runs. Add it by its web address instead.`
         : undefined;
@@ -597,7 +609,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   ) {
     const found = yield* importable;
     // Only what would start here is offered; a server another app runs from inside itself is not.
-    const env = yield* HostProcess.Environment;
+    const env = yield* userEnvironment;
     const installedAs = (server: ImportedServer) => {
       const address = isRemote(server) ? fillReferences(server.url, env).value : undefined;
       return records.find((record) =>
@@ -642,8 +654,8 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   ) {
     const server = yield* importedServer(target);
     if (!isRemote(server)) return undefined;
-    const input = importedRemoteInput(server, yield* HostProcess.Environment);
-    return "missing" in input ? undefined : { ...input, sourceLabel: server.sourceLabel };
+    const input = importedRemoteInput(server, yield* userEnvironment);
+    return "url" in input ? input : undefined;
   });
 
   /**
@@ -740,7 +752,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
                 `${server.name} passes a key on its command line (${flag}), where other programs can read it. In ${server.sourceLabel}, give it the key in an environment variable instead, then add it again.`,
               );
             }
-            const env = yield* HostProcess.Environment;
+            const env = yield* userEnvironment;
             const entries = [
               // An unset variable's value is asked for later.
               ...Object.entries(server.env).map(([name, text]) => {
@@ -749,7 +761,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
                 return {
                   name,
                   value: unset ? "" : filled.value,
-                  secret: unset || [name, ...filled.names].some(looksLikeKey),
+                  secret: unset || isImportedKey(name, filled),
                 };
               }),
               // A key the app takes from its environment and this one lacks is asked for later.

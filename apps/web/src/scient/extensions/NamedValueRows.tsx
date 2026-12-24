@@ -81,6 +81,8 @@ export function NamedValueRows({
             <label className="flex items-center gap-1.5 text-xs">
               <Checkbox
                 checked={item.secret}
+                // A saved key stays hidden until another value replaces it.
+                disabled={item.saved === true && item.secret && item.value === ""}
                 onCheckedChange={(checked) => patch(item.id, { secret: checked === true })}
               />
               {gt({ context: "marks a variable as a secret key" })`Key`}

@@ -479,10 +479,8 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
   readonly from: string;
   /** Runs `from` as a program with these arguments. */
   readonly args?: ReadonlyArray<string> | undefined;
-  /** A command's variables; null has the user enter a key. */
-  readonly env?: AskedValues | undefined;
-  /** An address's request headers; null has the user enter a key. */
-  readonly headers?: AskedValues | undefined;
+  /** A command's variables or an address's request headers; null has the user enter a key. */
+  readonly values?: AskedValues | undefined;
   /** Where a relative bundle path is read from: the chat's folder. */
   readonly workingFolder?: string | undefined;
   /** The chat's project: the add's own test uses only what that project may use. */
@@ -517,17 +515,15 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
           "Open a chat in the project to add a connector just for that project. Nothing was added.",
         );
       const hereProject = input.projectId ?? input.location?.projectId;
-      if (input.env !== undefined && variant !== "command")
-        return yield* invalid("env is for a command: pass its arguments as args.");
-      if (input.headers !== undefined && variant !== "url")
-        return yield* invalid("headers are for a web address.");
+      if (input.values !== undefined && variant !== "command" && variant !== "url")
+        return yield* invalid("values are for a web address, or for a program run with args.");
       let request: ConnectorAddInput;
       if (variant === "url")
         request = {
           target: { type: "url", url: from },
-          ...(input.headers === undefined
+          ...(input.values === undefined
             ? {}
-            : yield* askedHeaders(from, input.headers, input.asks)),
+            : yield* askedHeaders(from, input.values, input.asks)),
         };
       else if (variant === "command")
         request = {
@@ -536,7 +532,7 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
             command: from,
             args: input.args ?? [],
             // A key left empty here is asked for by scient_connector_setup.
-            environment: Object.entries(input.env ?? {}).map(([name, value]) => ({
+            environment: Object.entries(input.values ?? {}).map(([name, value]) => ({
               name,
               value: value ?? "",
               secret: value === null,

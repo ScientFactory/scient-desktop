@@ -526,6 +526,8 @@ export const LocalImportableServer = Schema.Struct({
   commandLine: TrimmedNonEmptyString,
   /** Variables and headers that look like keys; they are kept as keys when added. */
   keys: Schema.Array(TrimmedNonEmptyString),
+  /** Environment variables Scient fills in when it is added. */
+  variables: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   installedConnectorId: Schema.optional(ConnectorId),
 });
 export type LocalImportableServer = typeof LocalImportableServer.Type;
@@ -752,7 +754,11 @@ export type LocalImportablesResult = typeof LocalImportablesResult.Type;
 export const ConnectorRemoveInput = Schema.Struct({ connectorId: ConnectorId });
 export type ConnectorRemoveInput = typeof ConnectorRemoveInput.Type;
 
-export const ConnectorTestInput = Schema.Struct({ connectorId: ConnectorId });
+export const ConnectorTestInput = Schema.Struct({
+  connectorId: ConnectorId,
+  /** Test it as a chat in this project gets it. */
+  projectId: Schema.optional(ProjectId),
+});
 export type ConnectorTestInput = typeof ConnectorTestInput.Type;
 
 export const ConnectorToolSummary = Schema.Struct({

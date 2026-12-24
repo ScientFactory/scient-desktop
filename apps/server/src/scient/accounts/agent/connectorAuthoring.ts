@@ -240,8 +240,7 @@ export const addConnector = Effect.fn("AccountsAgent.connectorAdd")(function* (
   return yield* addFor({
     from: input.from,
     args: input.args,
-    env: input.env,
-    headers: input.headers,
+    values: input.values,
     workingFolder: Option.getOrUndefined(where)?.folder,
     location: yield* callerLocation,
     asks: yield* addAsks,

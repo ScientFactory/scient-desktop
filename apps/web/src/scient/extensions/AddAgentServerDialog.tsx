@@ -34,6 +34,8 @@ export function AddAgentServerDialog({
       secret: entry.sensitive || isReference(entry.value),
     }),
   );
+  // The agent's Authorization header is the connector's own key.
+  const authorized = values.some((entry) => /^authorization$/i.test(entry.name));
   return transport.type === "http" ? (
     <AddConnectorDialog
       open
@@ -43,7 +45,8 @@ export function AddAgentServerDialog({
       callbackOrigin={callbackOrigin}
       initialUrl={transport.url}
       initialName={server.name}
-      initialHeaders={values}
+      initialHeaders={values.filter((entry) => !/^authorization$/i.test(entry.name))}
+      startWithKey={authorized}
     />
   ) : (
     <AddLocalConnectorDialog

@@ -134,6 +134,14 @@ function ServerRows({
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{server.name}</p>
               <p className="truncate text-xs text-muted-foreground">{server.sourceLabel}</p>
+              <p className="truncate font-mono text-xs text-muted-foreground">
+                {server.commandLine}
+              </p>
+              {server.variables?.length ? (
+                <p className="text-xs text-muted-foreground">
+                  {gt`Uses ${{ variables: server.variables.join(", ") }} from this environment`}
+                </p>
+              ) : null}
             </div>
             {server.installedConnectorId ? (
               <span className="text-xs text-muted-foreground">
@@ -508,7 +516,10 @@ export function AddLocalConnectorDialog({
     const signIn = result.value.nextStep === "sign-in-required";
     setStep({ name: "check", connector, result: null, signIn });
     if (signIn) return;
-    const checked = await test({ environmentId, input: { connectorId: connector.connectorId } });
+    const checked = await test({
+      environmentId,
+      input: { connectorId: connector.connectorId, ...(projectId === null ? {} : { projectId }) },
+    });
     setStep({
       name: "check",
       connector,

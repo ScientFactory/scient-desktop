@@ -480,33 +480,26 @@ const connectorList = metadata(
   "List connectors",
   { readOnly: true, openWorld: true },
 );
-const AskedValues = Schema.Record(
-  TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
-  Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
-);
 const connectorAdd = metadata(
   Tool.make("scient_connector_add", {
     failure: AccountsError,
     dependencies: [...connectorDependencies, OrchestratorMcpService, SecretRequests],
     description:
-      "Add by catalog name, MCP URL, .mcpb/.zip path or command. This tool requests keys and sign-in app details privately. Never ask in chat. Use scient_connector_setup for missing settings and scient_connector_control for sign-in.",
+      "Add by catalog name, MCP URL, .mcpb/.zip path or command. It asks for keys and sign-in app details privately. Never ask in chat. Use scient_connector_setup for missing settings and scient_connector_control for sign-in.",
     parameters: Schema.Struct({
       from: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
-      args: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(64))).annotate({
-        description: "Run `from` as a program, such as npx, with these arguments.",
+      args: Schema.optional(Schema.Array(Schema.String)).annotate({
+        description: "Runs `from` as a program.",
       }),
-      env: Schema.optional(AskedValues).annotate({
-        description: "A command's variables. null asks the user for a key.",
-      }),
-      headers: Schema.optional(AskedValues).annotate({
-        description: "A URL's request headers. null asks the user for a key.",
+      values: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String))).annotate({
+        description: "A program's variables or URL's headers. null: asks for a key.",
       }),
       scope: Schema.optional(Schema.Literals(["project", "all"])).annotate({
         description: "This project or all (default).",
       }),
       accountLabel: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
         description:
-          "Give a second hosted connection a distinct label. With project scope this project switches to it. With all, both accounts may be available together.",
+          "Names a second hosted account. Project scope switches this project to it. All keeps both.",
       }),
     }),
     success: Schema.Struct({

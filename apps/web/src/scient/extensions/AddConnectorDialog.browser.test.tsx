@@ -790,6 +790,33 @@ describe("AddAgentServerDialog", () => {
     });
   });
 
+  it("asks for an agent's Authorization header as the connector's key", async () => {
+    await using _fixture = setup();
+    await using _screen = await open({
+      type: "http",
+      url: "https://api.example.com/mcp",
+      headers: [
+        { name: "Authorization", value: "Bearer ${EXAMPLE_KEY}", sensitive: false },
+        { name: "X-Org", value: "acme", sensitive: false },
+      ],
+    });
+    state.add.mockResolvedValue({
+      _tag: "Success",
+      value: { connector: { ...connector, status: "connected" }, nextStep: "ready" },
+    });
+    await userEvent.fill(field<HTMLInputElement>("connector-key"), "sk-1");
+    await submit();
+    expect(state.add).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        target: { type: "url", url: "https://api.example.com/mcp" },
+        displayName: "tracker",
+        headers: [{ name: "X-Org", value: "acme", secret: false }],
+        credential: { type: "entered", strategy: "bearer", value: "sk-1" },
+      },
+    });
+  });
+
   it("offers an added address its sign-in", async () => {
     await using _fixture = setup();
     state.add.mockResolvedValue({

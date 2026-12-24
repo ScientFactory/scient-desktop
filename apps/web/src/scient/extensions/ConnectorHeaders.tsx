@@ -17,36 +17,14 @@ import { ActionError, commandFailureMessage } from "./ExtensionsFeedback";
 import { updateConnector } from "./extensionsState";
 import { type NamedValue, NamedValueRows, newNamedValue } from "./NamedValueRows";
 
-/** A hosted connector's extra request headers, whose values can be replaced but not read. */
-export function ConnectorHeaders({
-  environmentId,
-  connector,
-  disabled,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly connector: ConnectorSummary;
-  readonly disabled: boolean;
-}) {
-  const [editing, setEditing] = useState(false);
-  const names = (connector.headers ?? []).map(({ name }) => name).join(", ");
-  return (
-    <>
-      <span className="min-w-0 truncate text-sm text-muted-foreground">{names}</span>
-      <Button size="sm" variant="outline" disabled={disabled} onClick={() => setEditing(true)}>
-        <T>Edit</T>
-      </Button>
-      {editing ? (
-        <EditHeadersDialog
-          environmentId={environmentId}
-          connector={connector}
-          onClose={() => setEditing(false)}
-        />
-      ) : null}
-    </>
-  );
-}
+/** Whether a connector can send extra request headers: hosted ones with a sign-in of their own. */
+export const takesHeaders = (connector: ConnectorSummary) =>
+  connector.local === undefined &&
+  connector.source.type !== "plugin" &&
+  connector.auth.type !== "source-control";
 
-function EditHeadersDialog({
+/** Changes a hosted connector's extra request headers; saved values can be replaced, not read. */
+export function EditHeadersDialog({
   environmentId,
   connector,
   onClose,
@@ -64,20 +42,20 @@ function EditHeadersDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
+    const input = headers
+      .filter((header) => header.name.trim() || header.value.trim())
+      .map(({ name, value, secret }) => ({
+        name: name.trim(),
+        secret,
+        ...(value.trim() ? { value: value.trim() } : {}),
+      }));
     setSaving(true);
     setError(null);
+    // Keys leave the form as soon as they are sent, whatever the outcome.
+    setHeaders(headers.map((header) => (header.secret ? { ...header, value: "" } : header)));
     const result = await update({
       environmentId,
-      input: {
-        connectorId: connector.connectorId,
-        headers: headers
-          .filter((header) => header.name.trim() || header.value.trim())
-          .map(({ name, value, secret }) => ({
-            name: name.trim(),
-            secret,
-            ...(value.trim() ? { value: value.trim() } : {}),
-          })),
-      },
+      input: { connectorId: connector.connectorId, headers: input },
     });
     setSaving(false);
     if (result._tag === "Success") onClose();

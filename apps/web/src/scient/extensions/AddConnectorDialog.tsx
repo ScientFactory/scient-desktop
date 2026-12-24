@@ -275,6 +275,8 @@ interface AddConnectorDialogProps {
   /** The name and headers another agent uses it with; key values are typed again. */
   readonly initialName?: string;
   readonly initialHeaders?: ReadonlyArray<NamedValue>;
+  /** It uses an API key there. */
+  readonly startWithKey?: boolean;
   /** Shows Back instead of Cancel, returning to Add your own. */
   readonly onBack?: () => void;
   /** The agents chosen when it was added from Discover; absent gives it to every agent. */
@@ -330,6 +332,7 @@ function RemoteConnectorDialog({
   initialUrl,
   initialName,
   initialHeaders,
+  startWithKey = false,
   onBack,
   agents,
   anotherAccountOf,
@@ -343,9 +346,10 @@ function RemoteConnectorDialog({
   const [githubToken, setGithubToken] = useState(false);
   const add = useAtomCommand(addConnector, { reportFailure: false });
   const startSignIn = useAtomCommand(startConnectorSignIn, { reportFailure: true });
-  const [draft, setDraft] = useState(() =>
-    emptyDraft(entry, initialUrl, anotherAccountOf, initialHeaders, initialName),
-  );
+  const [draft, setDraft] = useState(() => ({
+    ...emptyDraft(entry, initialUrl, anotherAccountOf, initialHeaders, initialName),
+    ...(startWithKey ? { authMode: "api-key" as const } : {}),
+  }));
   const [attempted, setAttempted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);

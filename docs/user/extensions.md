@@ -62,8 +62,8 @@ says it moved to another path on the same site, Scient shows the new address and
 sign-in, **Advanced** lets you use an OAuth client that you registered with the
 service yourself. If the service needs anything else with each request, such as an
 organization ID, choose **Add header**. Tick **Key** on a header that holds a key: Scient
-hides it wherever the service repeats it. To change headers later, use **Edit** beside
-**Request headers** on the service's page.
+hides it wherever the service repeats it. To change headers later, open the service's page and
+use **Edit** beside **Request headers**, or **⋯ → Request headers…** when it has none.
 
 With **API key**, choose **Use an existing account** in the key picker when a
 matching API-key account is saved in **Settings → Accounts & secrets**, or paste a key, which
@@ -118,7 +118,8 @@ own**. Then:
   `.mcp.json`. One click adds it for every agent, with the keys and headers it has there.
   An online service that signs in asks you to sign in once more, in Scient. Servers that
   only run inside their own app, such as an app's built-in helpers, are not listed, nor
-  are ones that need a variable Scient can't find.
+  are ones that need a variable Scient can't find or have a key in their web address. The
+  list shows where each one goes and which variables it takes from this computer.
 - **Run a command…** (for developers) takes a command such as `uvx my-mcp-server` and
   environment variables. Tick **Key** on a variable that holds a key. The command runs in
   the folder of the project the chat works in.

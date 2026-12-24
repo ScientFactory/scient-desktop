@@ -82,6 +82,17 @@ export const isRemote = (server: ImportedServer): server is ImportedRemote => "u
 
 export const looksLikeKey = (name: string) => KEY_NAME.test(name.replaceAll("-", "_"));
 
+/** A value that is a key whatever its name: a URL with a password, or a long random token. */
+const looksLikeKeyValue = (value: string) =>
+  /^[a-z][\w+.-]*:\/\/[^/\s]*:[^/\s]*@/i.test(value) ||
+  (/^[\w.+=~-]{20,}$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value));
+
+/** Whether a variable or header another app sets is a key, by its names or its value. */
+export const isImportedKey = (
+  name: string,
+  filled: { readonly value: string; readonly names: ReadonlyArray<string> },
+) => [name, ...filled.names].some(looksLikeKey) || looksLikeKeyValue(filled.value.trim());
+
 /** `text` with its `${NAME}` references filled in from `env`, and what they name. */
 export const fillReferences = (text: string, env: Readonly<Record<string, string | undefined>>) => {
   const names: string[] = [];
@@ -372,16 +383,29 @@ export const importableSummary = (server: ImportedServer): LocalImportableServer
   name: server.name,
   ...(isRemote(server)
     ? {
-        commandLine: server.url.split("?")[0]!,
+        commandLine: shownAddress(server.url),
         keys: Object.keys(server.headers).filter(isKeyHeader),
       }
     : {
         commandLine: commandLineOf({ command: server.command, args: maskedArgs(server.args) }),
         keys: Object.keys(server.env).filter(looksLikeKey),
       }),
+  variables: [
+    ...new Set(
+      (isRemote(server)
+        ? [server.url, ...Object.values(server.headers)]
+        : Object.values(server.env)
+      ).flatMap((text) => fillReferences(text, {}).names),
+    ),
+  ],
 });
 
-const isKeyHeader = (name: string) => looksLikeKey(name) || /^authorization$/i.test(name);
+const isKeyHeader = (name: string) =>
+  looksLikeKey(name) || /authorization|session|signature|jwt/i.test(name);
+
+/** An address without its query or sign-in, for display. */
+const shownAddress = (url: string) =>
+  url.split(/[?#]/u)[0]!.replace(/^([\w+.-]+:\/\/)[^/]*@/u, "$1");
 
 type HostedAccess = Pick<ConnectorAddInput, "credential" | "headers">;
 
@@ -397,10 +421,9 @@ export const hostedAccessOf = (
   }>,
 ): HostedAccess => {
   const isAuthorization = (name: string) => name.toLowerCase() === "authorization";
-  const secrets = headers.filter(({ name, secret }) => secret || isAuthorization(name));
+  const keys = headers.filter(({ name }) => isKeyHeader(name));
   const key =
-    secrets.find(({ name }) => isAuthorization(name)) ??
-    (secrets.length === 1 ? secrets[0] : undefined);
+    keys.find(({ name }) => isAuthorization(name)) ?? (keys.length === 1 ? keys[0] : undefined);
   const rest = headers.filter((header) => header !== key);
   const [, scheme, token] = /^(bearer|basic)\s+(\S.*)$/i.exec(key?.value.trim() ?? "") ?? [];
   const basic = scheme?.toLowerCase() === "basic" ? Buffer.from(token!, "base64").toString() : "";
@@ -423,11 +446,21 @@ export const hostedAccessOf = (
 export const importedRemoteInput = (
   server: ImportedRemote,
   env: Readonly<Record<string, string | undefined>>,
-): (HostedAccess & { readonly url: string }) | { readonly missing: ReadonlyArray<string> } => {
+):
+  | (HostedAccess & { readonly url: string })
+  | { readonly missing: ReadonlyArray<string> }
+  | { readonly keyInAddress: true } => {
   const address = fillReferences(server.url, env);
+  // Scient keeps an address in the open, so a key the app fills in there can't come along.
+  if (
+    fillReferences(server.url.split("?").slice(1).join("?"), env).names.length > 0 ||
+    address.names.some(looksLikeKey) ||
+    shownAddress(address.value) !== address.value.split(/[?#]/u)[0]
+  )
+    return { keyInAddress: true };
   const headers = Object.entries(server.headers).map(([name, text]) => {
     const filled = fillReferences(text, env);
-    return { name, ...filled, secret: isKeyHeader(name) || filled.names.some(looksLikeKey) };
+    return { name, ...filled, secret: isKeyHeader(name) || isImportedKey(name, filled) };
   });
   const missing = [address, ...headers].flatMap((part) => part.missing);
   return missing.length > 0

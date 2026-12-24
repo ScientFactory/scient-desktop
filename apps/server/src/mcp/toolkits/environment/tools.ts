@@ -1,17 +1,9 @@
 import { McpServerName } from "@t3tools/contracts/agentTools";
 import { ProjectId, SecretRef, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import {
-  OrchestratorMcpEnvironmentTarget,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts/orchestratorMcp";
+import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
-import {
-  BackgroundActivityProfile,
-  BackgroundActivityProfileSelection,
-  ServerSettings,
-  ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
+import { BackgroundActivityProfile, BackgroundActivityProfileSelection, ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -129,7 +121,8 @@ const mcpShared = {
 const McpServersReadTool = Tool.make("scient_mcp_servers_read", {
   ...mcpShared,
   description:
-    "List the environment's MCP servers, or with `projectId` that project's own. A secret shows as `{ stored }`.",
+    // SCIENT-FORK
+    "List the MCP servers in settings, or with `projectId` that project's own. A secret shows as `{ stored }`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -142,9 +135,10 @@ const McpServersReadTool = Tool.make("scient_mcp_servers_read", {
   .annotate(Tool.Destructive, false);
 const McpServerUpdateTool = Tool.make("scient_mcp_server_update", {
   ...mcpShared,
-  // SCIENT-FORK: leaves out `eager`. Without T3's gateway every command starts with every session.
   description:
-    "Add, replace or remove (`server: null`) an environment MCP server. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered, as Google's need). A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project's; `{ enabled }` alone switches the environment's there.",
+    // SCIENT-FORK: new servers are connectors. Leaves out `eager`: without T3's gateway every
+    // command starts with every session.
+    "Change or remove (`null`) an MCP server in settings. New: scient_connector_add. Values are saved as written, so a secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project only; there `{ enabled }` alone switches the environment's server.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),

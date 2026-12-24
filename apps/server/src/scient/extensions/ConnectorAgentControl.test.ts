@@ -175,7 +175,7 @@ describe("an agent adding a connector for this project or another account", () =
       yield* addConnector({
         from: "npx",
         args: ["-y", "tracker-mcp"],
-        env: { REGION: "eu", TRACKER_KEY: null },
+        values: { REGION: "eu", TRACKER_KEY: null },
         location,
       });
       expect(runtime.adds).toMatchObject([
@@ -207,7 +207,7 @@ describe("an agent adding a connector for this project or another account", () =
     return Effect.gen(function* () {
       yield* addConnector({
         from: GMAIL_URL,
-        headers: { "X-Org": "acme", "X-Api-Key": null },
+        values: { "X-Org": "acme", "X-Api-Key": null },
         location,
         asks,
       });
@@ -219,7 +219,7 @@ describe("an agent adding a connector for this project or another account", () =
         },
       ]);
       const two = yield* Effect.flip(
-        addConnector({ from: GMAIL_URL, headers: { A: null, B: null }, location, asks }),
+        addConnector({ from: GMAIL_URL, values: { A: null, B: null }, location, asks }),
       );
       expect(two.message).toContain("one key");
       expect(runtime.adds).toHaveLength(1);
