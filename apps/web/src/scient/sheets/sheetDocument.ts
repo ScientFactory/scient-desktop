@@ -172,8 +172,32 @@ const end = (event: Event) => {
  * written down.
  */
 const here = new Set<string>();
-/** The documents that are saving, also those closed since. */
-const saving = new Set<SheetDocument>();
+/** The last save of each file that is under way or has its turn to come, also by a document closed since. */
+const saving = new Map<string, Promise<void>>();
+
+/** Bytes sent, or about to be. */
+interface Attempt {
+  readonly bytes: Uint8Array;
+  readonly revision: string;
+  readonly mutationId: string;
+  readonly count: number;
+  /** Whether the server already answered this once without knowing. */
+  readonly again?: boolean;
+  /** The saves without an answer before this one. One of them can have the same bytes. */
+  readonly before?: DraftState["sends"];
+}
+/** Sent again, it is also one of those before: if that fails for sure, this one can still arrive. */
+function unanswered(attempt: Attempt): Attempt {
+  const { revision, count, before = [] } = attempt;
+  return {
+    ...attempt,
+    before: [...before.filter((one) => one.revision !== revision), { revision, count }],
+  };
+}
+/** How a save ended, other than by arriving. `unknown` has the attempt if the same one can be sent again. */
+type Failed =
+  | { readonly how: "unchanged" | "changed"; readonly before: DraftState["sends"] }
+  | { readonly how: "unknown"; readonly attempt: Attempt | undefined };
 /** What documents of each file still have to do after they were closed. */
 const closing = new Map<string, Promise<void>>();
 
@@ -197,18 +221,7 @@ export class SheetDocument {
   private closed = false;
   private unlock: (() => void) | undefined;
   /** Bytes sent without a known answer. The same ones go again before anything newer. */
-  private attempt:
-    | {
-        readonly bytes: Uint8Array;
-        readonly revision: string;
-        readonly mutationId: string;
-        readonly count: number;
-        /** Whether the server already answered this once without knowing. */
-        readonly again?: boolean;
-        /** The saves without an answer before this one. One of them can have the same bytes. */
-        readonly before?: DraftState["sends"];
-      }
-    | undefined;
+  private attempt: Attempt | undefined;
 
   private navigate: ((sheet: number, box: CellBox) => void) | undefined;
 
@@ -463,7 +476,8 @@ export class SheetDocument {
       const keeps = doubt === "unsure" && resolve === "keep";
       const settled = keeps || (doubt === "unsure" && !unsavedAfter(found.commands, state.saved));
       const changed = state.revision !== revision ? true : settled ? undefined : doubt;
-      const sends = keeps ? state.sends?.map((one) => ({ ...one, decided: true })) : state.sends;
+      const pending = state.sends ?? this.pending(found.state.sends, state.saved);
+      const sends = keeps ? pending?.map((one) => ({ ...one, decided: true })) : pending;
       const unsaved =
         changed !== undefined || state.behind
           ? unsavedAfter(found.commands, state.saved)
@@ -801,6 +815,11 @@ export class SheetDocument {
     return noted;
   }
 
+  /** Corrects what was noted before a save was known to have failed, if anything. */
+  private renote() {
+    if (savedNotes.some(this.key)) this.note();
+  }
+
   /** Whether it is noted that this session sent no save besides those known. Before one is sent, that has to go. */
   private ended = false;
   private noteEnd(ended: boolean): boolean {
@@ -815,7 +834,12 @@ export class SheetDocument {
   }
   /** Whether a save of the file is under way. It may still arrive when nothing can take note of it any more. */
   private get underWay(): boolean {
-    return [...saving].some(({ key }) => key === this.key);
+    return saving.has(this.key);
+  }
+  /** Of the saves without an answer, those with later edits than the file has, while one is still under way. */
+  private pending(sends: DraftState["sends"], saved: number): DraftState["sends"] {
+    const later = this.underWay ? sends?.filter((one) => one.count > saved) : undefined;
+    return later?.length ? later : undefined;
   }
   /** Notes the end in the same moment, for there may be no other. */
   end() {
@@ -903,6 +927,9 @@ export class SheetDocument {
 
   /** Whether another session went on with what this one had stored. */
   private taken = false;
+  private get held(): boolean {
+    return unstored.get(this.key)?.some(({ owner }) => owner === this.owner) ?? false;
+  }
   private hold() {
     if (this.taken || latest.get(this.key) !== this.owner) return;
     const { base, draft: state, owner, before } = this;
@@ -930,9 +957,17 @@ export class SheetDocument {
       this.update({ message: { kind: "failed", text: "" } });
       return;
     }
-    saving.add(this);
+    const before = saving.get(this.key);
+    const { promise: over, resolve: done } = Promise.withResolvers<void>();
+    saving.set(this.key, over);
     this.update({ saving: true, message: undefined });
     try {
+      if (before) {
+        // The view before this one is still saving. What comes of it decides what may be sent, if anything.
+        await before;
+        if (!this.engine || !this.state.editable || this.state.changed) return;
+        this.update({ message: undefined });
+      }
       if (this.attempt && !(await this.send())) return;
       if (!this.unsaved) return;
       while (this.running.size > 0) await Promise.all(this.running);
@@ -944,17 +979,78 @@ export class SheetDocument {
       }
       const { bytes } = outcome;
       const revision = await officeRevision(bytes);
-      const before = this.draft.sends;
-      this.attempt = { bytes, revision, mutationId: randomUUID(), count, before };
+      const sends = this.draft.sends;
+      this.attempt = { bytes, revision, mutationId: randomUUID(), count, before: sends };
       await this.send();
     } catch (cause) {
-      const kind = this.attempt ? "unconfirmed" : "failed";
+      const attempt = this.attempt && unanswered(this.attempt);
+      this.attempt = attempt;
+      const kind = attempt ? "unconfirmed" : "failed";
       this.update({ message: { kind, text: textOf(cause) } });
+      if (attempt) this.tell(attempt.revision, { how: "unknown", attempt });
     } finally {
-      saving.delete(this);
+      // Until the view that has the file now knows, this counts as under way.
+      await this.telling;
+      if (saving.get(this.key) === over) saving.delete(this.key);
+      done();
       this.update({ saving: false, dirty: this.unsaved });
-      if (this.closed) await this.rest();
+      await active.get(this.key)?.rested();
     }
+  }
+
+  /** What the document that has the file now is still being told of the saves of this one. */
+  private telling: Promise<void> = Promise.resolve();
+  /** Tells how a save ended to the document that has the file now, if this one was closed in the meantime. */
+  private tell(revision: string, failed?: Failed) {
+    const { message } = this.state;
+    const telling = this.telling.then(async () => {
+      const now = active.get(this.key);
+      if (now && now !== this) await now.hears(revision, failed, message);
+    });
+    // Whatever happens there, the next save of the file must get its turn.
+    this.telling = telling.catch(() => undefined);
+  }
+
+  /** How a save ended that was sent before the file was opened here. These edits may go on from what it holds. */
+  private async hears(revision: string, failed: Failed | undefined, message?: SheetMessage) {
+    await this.loading?.catch(() => undefined);
+    if (!failed) {
+      // One of its own that waits finds out from the server.
+      this.noticed(revision);
+      return;
+    }
+    const { draft } = this;
+    const sent = draft.sends?.find((one) => one.revision === revision);
+    // Seen in the file since, let go of, or gone on without: then it is of no more concern here.
+    if (!sent || (sent.decided && failed.how !== "unchanged")) return;
+    if (failed.how === "unknown") {
+      const { attempt } = failed;
+      if (attempt && !sent.more) this.attempt = { ...attempt, count: sent.count };
+      else if (!draft.changed && this.unsaved) {
+        await this.setDraft({ ...draft, changed: "unsure" });
+        this.update({ changed: true, unsure: true });
+      }
+      if (this.attempt && !this.state.message) this.update({ message });
+      return;
+    }
+    // One with the same bytes, sent before that, can still arrive.
+    const same = failed.before?.filter((one) => one.revision === revision) ?? [];
+    const sends = [...(draft.sends ?? []).filter((one) => one !== sent), ...same];
+    // With all of it undone there is nothing to decide.
+    const asks = failed.how === "changed" && this.unsaved;
+    await this.setDraft({ ...draft, sends, changed: asks || draft.changed });
+    this.renote();
+    if (asks) this.update({ changed: true, unsure: false });
+    else if (!this.state.message) this.update({ message });
+    if (this.held) this.hold();
+  }
+
+  /** After the last save of the file: one closed during it can be at rest now. */
+  private async rested(): Promise<void> {
+    await closing.get(this.key);
+    if (!this.closed || this.underWay) return;
+    await this.rest();
+    this.retire();
   }
 
   /** Sends the attempt. True once the file is known to hold it. */
@@ -995,6 +1091,7 @@ export class SheetDocument {
         this.attempt = undefined;
         await this.setDraft({ ...this.draft, sends: earlier });
         this.update({ changed: true });
+        this.tell(revision, { how: "changed", before: attempt.before });
         return false;
       }
       if (before) {
@@ -1006,18 +1103,25 @@ export class SheetDocument {
       const untouched = failure === "revision_conflict" || cause.publicationOutcome === "unchanged";
       // The server cannot say either. Asked twice, new bytes may go; `sent` still tells whether these arrived.
       if (!untouched && failure === "operation_failed" && !attempt.again) {
-        this.attempt = { ...attempt, again: true };
+        this.attempt = { ...unanswered(attempt), again: true };
         this.update({ message: { kind: "unconfirmed", text: cause.message } });
+        this.tell(revision, { how: "unknown", attempt: this.attempt });
         return false;
       }
       this.attempt = undefined;
       const changed = failure === "revision_conflict" ? true : this.draft.changed;
       const sends = untouched ? attempt.before : [...earlier, { revision, count }];
       await this.setDraft({ ...this.draft, sends, changed });
+      if (untouched) this.renote();
       if (failure === "revision_conflict") this.update({ changed: true });
       else {
         const kind = failure === "recovery_required" ? "recovery" : "failed";
         this.update({ message: { kind, text: cause.message } });
+      }
+      if (!untouched) this.tell(revision, { how: "unknown", attempt: undefined });
+      else {
+        const how = failure === "revision_conflict" ? "changed" : "unchanged";
+        this.tell(revision, { how, before: attempt.before });
       }
       return false;
     }
@@ -1030,15 +1134,14 @@ export class SheetDocument {
       ...this.draft,
       revision,
       saved: count,
-      sends: undefined,
+      sends: this.pending(this.draft.sends, count),
       changed: undefined,
       outside: undefined,
     });
     // Before anything that can take time, or fail.
     this.note();
     // The file may have been opened again since, with these edits as not saved yet.
-    const now = active.get(this.key);
-    if (now !== this) now?.noticed(revision);
+    this.tell(revision);
     await storing;
     await this.tidy();
     if (this.kept) this.right();
@@ -1101,10 +1204,13 @@ export class SheetDocument {
       while (this.running.size > 0) await Promise.all(this.running);
       await this.keeping;
       if (this.commands.length > 0) await this.putAway();
-      const held = unstored.get(this.key)?.some(({ owner }) => owner === this.owner);
-      if (!held && active.get(this.key) === this) active.delete(this.key);
+      // Until a save under way is over, there is something to be told, and to be noted if the page goes.
+      if (!this.underWay) this.retire();
     }
     release?.();
+  }
+  private retire() {
+    if (!this.held && active.get(this.key) === this) active.delete(this.key);
   }
 
   /** Stores that this session was closed. During a save that has to wait until it is over. */

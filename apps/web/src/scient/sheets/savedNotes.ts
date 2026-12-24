@@ -60,6 +60,7 @@ function write(key: string, notes: Notes): boolean {
 export const savedNotes = {
   /** False when it could not be written down. */
   add: (key: string, notes: Notes): boolean => write(key, joined(read(key), notes)),
+  some: (key: string): boolean => Object.keys(read(key)).length > 0,
   /** Only for lists that the draft store is right about, or that are gone from it. */
   clear(key: string, names?: readonly string[]) {
     const left = Object.entries(read(key)).filter(([by]) => names && !names.includes(by));
