@@ -2550,6 +2550,7 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
   const keys = new Map<string, { name: string; value: string; envName?: string }>();
   let next = 0;
   let revision = 0;
+  let launches = 0;
   const summaries = () =>
     [...keys].map(([accountId, key]) => ({
       accountId,
@@ -2590,8 +2591,9 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
         keys.delete(accountId);
         return { removalId: "synthetic-removal" };
       }),
-    resolveBound: (ref, consumer) =>
+    resolveBound: (ref, consumer, options) =>
       Effect.suspend(() => {
+        if (options?.auditAllowed !== false) launches++;
         const accountId = ref.replace(/^account:/, "").replace(/:token$/, "");
         const key = keys.get(accountId);
         return key === undefined || consumer.kind !== "local-connector"
@@ -2601,10 +2603,135 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
           : Effect.succeed(Redacted.make(key.value));
       }),
   });
-  return { keys, layer };
+  const changeKey = (value: string | undefined) => {
+    revision++;
+    for (const [id, entry] of keys) {
+      if (value === undefined) keys.delete(id);
+      else entry.value = value;
+    }
+  };
+  return { keys, layer, changeKey, launches: () => launches };
 };
 
 describe("local connectors", () => {
+  const rawLocal = Effect.fn("rawLocal")(function* () {
+    const accounts = fakeKeyAccounts();
+    const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
+    const archive = NodePath.join(harness.config.stateDir, "..", "local-echo.mcpb");
+    yield* writeBundle(archive);
+    const {
+      connector: { connectorId },
+    } = yield* harness.runtime.add({
+      target: {
+        type: "local-bundle",
+        path: archive,
+        settings: {},
+        keys: { api_key: { type: "value", value: LOCAL_KEY } },
+      },
+    });
+    harness.delivered.add(connectorId);
+    // OMP and Pi initialize once, send a notification, then keep posting with the same id.
+    const connect = Effect.gen(function* () {
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      const notify = yield* harness.proxy(
+        connectorId,
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { session },
+      );
+      expect(notify.status).toBe(202);
+      const send = (body: { id: number; method: string }) =>
+        harness.proxy(connectorId, body, { session }).pipe(
+          Effect.flatMap((response) => {
+            expect(response.status).toBe(200);
+            return response.headers.get("content-type")?.includes("application/json")
+              ? Effect.promise(async () => (await response.json()) as Record<string, unknown>)
+              : readEvents(response).pipe(
+                  Effect.map((events) => events.find((event) => event.id === body.id)),
+                );
+          }),
+        );
+      return {
+        session,
+        list: (id: number) => send({ ...toolCall(id), method: "tools/list" }),
+        call: (id: number) => send(toolCall(id, "whoami")),
+      };
+    });
+    const first = yield* connect;
+    expect(yield* first.list(2)).toMatchObject({ result: { tools: [{ name: "whoami" }] } });
+    return { harness, connectorId, accounts, connect, first };
+  });
+
+  it.live.each(["rotate", "remove"])(
+    "keeps the replacement alive after Accounts key %s",
+    (change) =>
+      Effect.gen(function* () {
+        const { accounts, first, connect } = yield* rawLocal();
+        const before = accounts.launches();
+        accounts.changeKey(change === "rotate" ? "sk-replacement-123456" : undefined);
+        // Exercise an old copy, then an independent new initialize. Even clients that
+        // reinitialize used to lose that second copy at notifications/initialized.
+        const old = yield* first.list(3);
+        const next = yield* connect;
+        const expected = {
+          result: { tools: [{ name: change === "rotate" ? "whoami" : "setup_needed" }] },
+        };
+        expect(yield* next.list(2)).toMatchObject(expected);
+        expect(old).toMatchObject(expected);
+        expect(yield* first.list(4)).toMatchObject(expected);
+        const answer = JSON.stringify(yield* first.call(5));
+        expect(answer).toContain(
+          change === "rotate" ? "[redacted by Scient]" : "scient_connector_setup",
+        );
+        expect(answer).not.toContain("sk-replacement");
+        // One fresh preparation per session, including the independent initialize.
+        expect(accounts.launches() - before).toBe(2);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["project", "agent"])(
+    "does not revive a session after losing its %s grant",
+    (scope) =>
+      Effect.gen(function* () {
+        const { harness, connectorId, first } = yield* rawLocal();
+        if (scope === "project") {
+          yield* harness.runtime.update({
+            connectorId,
+            availability: { type: "projects", projectIds: [] },
+          });
+          yield* harness.runtime.update({ connectorId, availability: { type: "all-projects" } });
+        } else {
+          yield* harness.runtime.update({
+            connectorId,
+            agents: [ProviderInstanceId.make("claude")],
+          });
+          yield* harness.runtime.update({ connectorId, agents: null });
+        }
+        expect(
+          (yield* harness.proxy(connectorId, toolCall(3), { session: first.session })).status,
+        ).toBe(404);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps the raw agent session across Restart and setup but ends it on Turn off", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, first } = yield* rawLocal();
+      yield* harness.runtime.update({ connectorId, restart: true });
+      expect(JSON.stringify(yield* first.call(3))).toContain("greeting");
+      yield* harness.runtime.update({
+        connectorId,
+        localSetup: { settings: { greeting: "changed" }, keys: {} },
+      });
+      expect(JSON.stringify(yield* first.call(4))).toContain("changed");
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      yield* harness.runtime.update({ connectorId, enabled: true });
+      expect(
+        (yield* harness.proxy(connectorId, toolCall(5), { session: first.session })).status,
+      ).toBe(404);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live(
     "runs a bundle per agent session through the proxy, with its key only in its environment",
     () =>
@@ -3615,6 +3742,26 @@ describe("connectors agents make and fix", () => {
         session: portal.session,
       });
       // regression: running copies kept using the revoked sign-in's cookies.
+      expect(after.status).toBe(404);
+      expect(portal.state.removed).toEqual([portal.connectorId]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("doesn't ask Accounts about the sign-in again until something there changes", () =>
+    Effect.gen(function* () {
+      const accounts = fakeKeyAccounts();
+      const portal = yield* signedInPortal(["portal-session-0123456789abcdef"]).pipe(
+        Effect.provide(accounts.layer),
+      );
+      yield* portal.call(2);
+      // A failed read of Accounts answers "not allowed", which deletes the saved sign-in.
+      portal.state.revoked = true;
+      yield* portal.call(3);
+      expect(portal.state.removed).toEqual([]);
+      accounts.changeKey(undefined);
+      const after = yield* portal.harness.proxy(portal.connectorId, toolCall(4), {
+        session: portal.session,
+      });
       expect(after.status).toBe(404);
       expect(portal.state.removed).toEqual([portal.connectorId]);
     }).pipe(Effect.provide(testLayer)),
