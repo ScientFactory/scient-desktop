@@ -30,6 +30,8 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
 - Clearing a profile's data moves it to a new session and keeps the old one for Undo. On, off and
   remove hold for all of them. Deleting a profile stops its extensions before its data goes.
 - Removing an extension deletes its settings and needs no connection.
+  Each settings folder goes whole or not at all: Windows refuses while a file in it is open, and
+  a database that lost some of its files would break the extension when it is added again.
 
 ## Packages
 

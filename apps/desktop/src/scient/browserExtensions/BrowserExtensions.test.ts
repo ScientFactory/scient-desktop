@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { makeBrowserExtensions } from "./BrowserExtensions.ts";
 import { DARK_READER, type CatalogExtension } from "./catalog.ts";
 import type { ChromeApi } from "./chromeApi.ts";
-import { checkedManifest, installPackage } from "./package.ts";
+import { checkedManifest, installPackage, removeFolder } from "./package.ts";
 
 /** A stored (uncompressed) zip, as small as one can be. */
 function zip(files: Record<string, string>) {
@@ -299,4 +299,23 @@ it("refuses a package that isn't the checked one, and leaves nothing behind", as
   expect(() => checkedManifest(extension, JSON.stringify({ ...manifest, version: "2.0" }))).toThrow(
     "checked",
   );
+});
+
+it("keeps a settings folder whole when it can't be removed", async () => {
+  const settings = NodePath.join(folder, "settings", id);
+  await NodeFSP.mkdir(settings, { recursive: true });
+  await NodeFSP.writeFile(NodePath.join(settings, "CURRENT"), "");
+  await NodeFSP.writeFile(NodePath.join(settings, "LOCK"), "");
+  // The folder around it refuses the move, as Windows does for an open file.
+  await NodeFSP.chmod(NodePath.dirname(settings), 0o500);
+  const refused = await removeFolder(settings).then(
+    () => false,
+    () => true,
+  );
+  await NodeFSP.chmod(NodePath.dirname(settings), 0o700);
+  // Windows ignores the folder's mode, and removes it.
+  if (refused) expect(await NodeFSP.readdir(settings)).toEqual(["CURRENT", "LOCK"]);
+  await removeFolder(settings);
+  await removeFolder(settings);
+  expect(await NodeFSP.readdir(NodePath.dirname(settings))).toEqual([]);
 });

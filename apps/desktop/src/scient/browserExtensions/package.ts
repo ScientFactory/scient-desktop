@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- A checked download unpacked into the state folder.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- A checked download unpacked into the state folder.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -9,6 +9,33 @@ import type { CatalogExtension } from "./catalog.ts";
 
 const MAX_FILES = 2_000;
 const MAX_UNPACKED_BYTES = 64 * 1024 * 1024;
+
+/** Windows refuses to move a folder while a file in it is open, as a scanner's may be for a moment. */
+async function moveFolder(from: string, to: string) {
+  for (let left = 20; ; left--)
+    try {
+      return await NodeFSP.rename(from, to);
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (left === 0 || (code !== "EBUSY" && code !== "EPERM")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+}
+const removal = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
+
+/** Whole or not at all: a database Chromium still has open would be broken by losing some files. */
+export async function removeFolder(folder: string) {
+  const aside = `${folder}.removed`;
+  await NodeFSP.rm(aside, removal);
+  const found = await moveFolder(folder, aside).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    },
+  );
+  if (found) await NodeFSP.rm(aside, removal);
+}
 
 const entry = (root: string, extension: CatalogExtension) =>
   NodePath.join(root, extension.id, extension.version);
@@ -24,7 +51,7 @@ export async function installedPackage(root: string, extension: CatalogExtension
 }
 
 export const deletePackage = (root: string, extension: CatalogExtension) =>
-  NodeFSP.rm(NodePath.join(root, extension.id), { recursive: true, force: true, maxRetries: 3 });
+  NodeFSP.rm(NodePath.join(root, extension.id), removal);
 
 /** Every file of a zip, refused whole if one would land outside its folder. */
 async function readZip(archive: Buffer) {
@@ -103,10 +130,10 @@ export async function installPackage(
       await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
       await NodeFSP.writeFile(target, content);
     }
-    await NodeFSP.rm(folder, { recursive: true, force: true });
-    await NodeFSP.rename(staging, folder);
+    await NodeFSP.rm(folder, removal);
+    await moveFolder(staging, folder);
   } catch (error) {
-    await NodeFSP.rm(staging, { recursive: true, force: true });
+    await NodeFSP.rm(staging, removal);
     throw error;
   }
   const versions = NodePath.dirname(folder);

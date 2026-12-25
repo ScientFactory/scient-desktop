@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Electron sessions and their extensions are plain promises.
-import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { DesktopBrowserExtension } from "@t3tools/contracts/scient/desktopBrowserExtensions";
 import type * as Electron from "electron";
@@ -7,7 +6,7 @@ import type * as Electron from "electron";
 import { previewTab, previewTabs } from "../multiWindow/previewTabs.ts";
 import { EXTENSION_CATALOG, type CatalogExtension } from "./catalog.ts";
 import type { ChromeApi, ChromeApiHost } from "./chromeApi.ts";
-import { deletePackage, installedPackage, installPackage } from "./package.ts";
+import { deletePackage, installedPackage, installPackage, removeFolder } from "./package.ts";
 import { makeExtensionState, type ExtensionProfile, type ExtensionStatus } from "./state.ts";
 
 /** How long a page may wait for its profile's extensions; past it, it opens without them. */
@@ -141,7 +140,7 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
         const extension = catalog.find((entry) => entry.id === id);
         const folder = extension && (await inPackages(() => installedPackage(root, extension)));
         if (folder) await api.load(id, folder);
-        await api.clearStorage(id);
+        if (folder || current.loaded.has(id)) await api.clearStorage(id);
       } catch (error) {
         options.warn("An extension's settings could not be cleared by itself", error);
       }
@@ -151,10 +150,7 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
     }
     if (session.storagePath)
       for (const kind of ["Local", "Sync"])
-        await NodeFSP.rm(NodePath.join(session.storagePath, `${kind} Extension Settings`, id), {
-          recursive: true,
-          force: true,
-        });
+        await removeFolder(NodePath.join(session.storagePath, `${kind} Extension Settings`, id));
     await session.clearStorageData({ origin: `chrome-extension://${id}` });
   };
 

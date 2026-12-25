@@ -430,7 +430,20 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       const again = closed.id === id && closed.tabId === tabId;
       if (again && performance.now() - closed.at < POPUP_CLOSE_MS) return;
       opening = { id, tabId };
-      api.browserAction.activateClick({ extensionId: id, tabId: tab.guest.id, anchorRect });
+      // The library measures from the window's outer corner, which a maximized window on Windows
+      // has off the screen; the button's place is the page's.
+      const outer = tab.window.getBounds();
+      const inner = tab.window.getContentBounds();
+      const anchor = {
+        ...anchorRect,
+        x: anchorRect.x + inner.x - outer.x,
+        y: anchorRect.y + inner.y - outer.y - (outer.height - inner.height),
+      };
+      api.browserAction.activateClick({
+        extensionId: id,
+        tabId: tab.guest.id,
+        anchorRect: anchor,
+      });
     },
   };
 }
