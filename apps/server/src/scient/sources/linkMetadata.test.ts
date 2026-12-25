@@ -26,28 +26,6 @@ it("preserves scholarly metadata across malformed structured data", () => {
   ).toMatchObject({ kind: "Article", doi: "10.1234/a", details: ["Page MJ et al.", "Journal"] });
   expect(htmlMetadata("<title>Just a moment…</title>", url)).toBeNull();
 });
-it("only accepts a registry response for the requested work", () => {
-  const json = JSON.stringify({
-    message: {
-      DOI: "10.1234/A",
-      title: ["Methods"],
-      author: [{ family: "Page" }],
-      published: { "date-parts": [[2021]] },
-    },
-  });
-  expect(providerMetadata("doi", json, "10.1234/a")).toMatchObject({
-    title: "Methods",
-    details: ["Page", "2021"],
-  });
-  expect(providerMetadata("doi", json, "10.1234/b")).toBeNull();
-  expect(
-    providerMetadata(
-      "youtube",
-      JSON.stringify({ title: "A film", author_name: "Creator" }),
-      "video",
-    ),
-  ).toMatchObject({ kind: "Video", details: ["Creator"] });
-});
 it("keeps private and action URLs local, strips fragments and routes identifiers", () => {
   for (const address of [
     "http://localhost",
@@ -377,6 +355,26 @@ it("reads known sites through their public interfaces, and handles without email
 });
 
 it("describes registry records, and rejects an answer about something else", () => {
+  const json = JSON.stringify({
+    message: {
+      DOI: "10.1234/A",
+      title: ["Methods"],
+      author: [{ family: "Page" }],
+      published: { "date-parts": [[2021]] },
+    },
+  });
+  expect(providerMetadata("doi", json, "10.1234/a")).toMatchObject({
+    title: "Methods",
+    details: ["Page", "2021"],
+  });
+  expect(providerMetadata("doi", json, "10.1234/b")).toBeNull();
+  expect(
+    providerMetadata(
+      "youtube",
+      JSON.stringify({ title: "A film", author_name: "Creator" }),
+      "video",
+    ),
+  ).toMatchObject({ kind: "Video", details: ["Creator"] });
   const pmc = JSON.stringify({
     result: {
       "10063605": {
