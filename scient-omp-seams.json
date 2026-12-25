@@ -142,6 +142,11 @@
       "purpose": "Share the copyable update command formatting with Oh My Pi's manual update advisory."
     },
     {
+      "path": "packages/client-runtime/src/customModelEditor.ts",
+      "anchor": "these take models from their own account",
+      "purpose": "Name the agents, Oh My Pi among them, that take no custom models from the shared editor."
+    },
+    {
       "path": "apps/server/src/server.ts",
       "anchor": "OmpExecutableGate.layer",
       "purpose": "Provide one Oh My Pi executable gate per server so processes cannot race managed activation."
