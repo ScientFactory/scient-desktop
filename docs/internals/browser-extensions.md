@@ -32,6 +32,8 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
 - Removing an extension deletes its settings and needs no connection.
   Each settings folder goes whole or not at all: Windows refuses while a file in it is open, and
   a database that lost some of its files would break the extension when it is added again.
+  What stayed is deleted when the extension is next added, before it starts; if it still can't be,
+  adding it fails and says so.
 
 ## Packages
 

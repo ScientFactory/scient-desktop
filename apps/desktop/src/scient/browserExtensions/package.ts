@@ -10,23 +10,28 @@ import type { CatalogExtension } from "./catalog.ts";
 const MAX_FILES = 2_000;
 const MAX_UNPACKED_BYTES = 64 * 1024 * 1024;
 
-/** Windows refuses to move a folder while a file in it is open, as a scanner's may be for a moment. */
-async function moveFolder(from: string, to: string) {
+/**
+ * Windows refuses to move or delete what is open, as a scanner's file may be for a moment. Two
+ * seconds in all: Node's own `maxRetries` starts again in every folder, and can take minutes.
+ */
+async function patiently<A>(work: () => Promise<A>): Promise<A> {
   for (let left = 20; ; left--)
     try {
-      return await NodeFSP.rename(from, to);
+      return await work();
     } catch (error) {
-      const { code } = error as NodeJS.ErrnoException;
-      if (left === 0 || (code !== "EBUSY" && code !== "EPERM")) throw error;
+      const { code = "" } = error as NodeJS.ErrnoException;
+      if (left === 0 || !["EBUSY", "EPERM", "ENOTEMPTY"].includes(code)) throw error;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
 }
-const removal = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
+const moveFolder = (from: string, to: string) => patiently(() => NodeFSP.rename(from, to));
+const deleteFolder = (folder: string) =>
+  patiently(() => NodeFSP.rm(folder, { recursive: true, force: true }));
 
 /** Whole or not at all: a database Chromium still has open would be broken by losing some files. */
 export async function removeFolder(folder: string) {
   const aside = `${folder}.removed`;
-  await NodeFSP.rm(aside, removal);
+  await deleteFolder(aside);
   const found = await moveFolder(folder, aside).then(
     () => true,
     (error: NodeJS.ErrnoException) => {
@@ -34,7 +39,7 @@ export async function removeFolder(folder: string) {
       throw error;
     },
   );
-  if (found) await NodeFSP.rm(aside, removal);
+  if (found) await deleteFolder(aside);
 }
 
 const entry = (root: string, extension: CatalogExtension) =>
@@ -51,7 +56,7 @@ export async function installedPackage(root: string, extension: CatalogExtension
 }
 
 export const deletePackage = (root: string, extension: CatalogExtension) =>
-  NodeFSP.rm(NodePath.join(root, extension.id), removal);
+  removeFolder(NodePath.join(root, extension.id));
 
 /** Every file of a zip, refused whole if one would land outside its folder. */
 async function readZip(archive: Buffer) {
@@ -130,10 +135,10 @@ export async function installPackage(
       await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
       await NodeFSP.writeFile(target, content);
     }
-    await NodeFSP.rm(folder, removal);
+    await deleteFolder(folder);
     await moveFolder(staging, folder);
   } catch (error) {
-    await NodeFSP.rm(staging, removal);
+    await deleteFolder(staging).catch(() => undefined);
     throw error;
   }
   const versions = NodePath.dirname(folder);

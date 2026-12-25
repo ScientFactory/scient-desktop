@@ -301,6 +301,34 @@ it("refuses a package that isn't the checked one, and leaves nothing behind", as
   );
 });
 
+it("finishes a removal that left settings before the extension starts again, or doesn't start", async () => {
+  const app = setUp();
+  const session = fakeSession();
+  const extensions = app.make();
+  await extensions.set(session, main, id, "on");
+  const settings = NodePath.join(session.storagePath!, "Local Extension Settings", id);
+  await NodeFSP.mkdir(settings, { recursive: true });
+  await NodeFSP.writeFile(NodePath.join(settings, "CURRENT"), "");
+  const parent = NodePath.dirname(settings);
+  // The folder around it refuses the move, as Windows does for an open file.
+  await NodeFSP.chmod(parent, 0o500);
+  await extensions.set(session, main, id, "absent");
+  const kept = await NodeFSP.access(settings).then(
+    () => true,
+    () => false,
+  );
+  // Windows ignores the folder's mode, and removes it.
+  if (kept) {
+    expect(await extensions.set(session, main, id, "on")).toBe(false);
+    expect(app.on(session)).toBe(false);
+    expect(await extensions.list(session, main, undefined)).toMatchObject([{ status: "absent" }]);
+  }
+  await NodeFSP.chmod(parent, 0o700);
+  expect(await extensions.set(session, main, id, "on")).toBe(true);
+  expect(app.on(session)).toBe(true);
+  expect(await NodeFSP.readdir(parent)).toEqual([]);
+});
+
 it("keeps a settings folder whole when it can't be removed", async () => {
   const settings = NodePath.join(folder, "settings", id);
   await NodeFSP.mkdir(settings, { recursive: true });

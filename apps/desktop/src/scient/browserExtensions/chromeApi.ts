@@ -91,6 +91,8 @@ export type ChromeApi = Awaited<ReturnType<typeof makeChromeApi>>;
 
 const NEW_TAB_MS = 10_000;
 const POPUP_CLOSE_MS = 250;
+/** A popup not shown by then won't be; the next press opens a new one. */
+const POPUP_LOAD_MS = 3_000;
 const isWebPage = (url: string) => /^https?:\/\//i.test(url);
 const byte = (value: number) => Math.round(value).toString(16).padStart(2, "0");
 const cssColor = (color: ActionDetails["color"]) =>
@@ -314,7 +316,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   };
   /** Pressing the button closes its open popup first, by taking the focus: that press is a close. */
   let closed = { id: "", tabId: "", at: 0 };
-  let opening = { id: "", tabId: "" };
+  let opening = { id: "", tabId: "", at: 0 };
   library.on("browser-action-popup-created", (popup: Popup) => {
     const from = opening;
     const window = popup.browserWindow;
@@ -429,7 +431,15 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       const { tabId } = tab;
       const again = closed.id === id && closed.tabId === tabId;
       if (again && performance.now() - closed.at < POPUP_CLOSE_MS) return;
-      opening = { id, tabId };
+      const popup = api.browserAction.popup;
+      if (popup?.browserWindow && !popup.browserWindow.isVisible()) {
+        // Still loading: a second press would close it before it was ever seen.
+        const same = opening.id === id && opening.tabId === tabId;
+        if (same && performance.now() - opening.at < POPUP_LOAD_MS) return;
+        popup.destroy();
+        api.browserAction.popup = undefined;
+      }
+      opening = { id, tabId, at: performance.now() };
       // The library measures from the window's outer corner, which a maximized window on Windows
       // has off the screen; the button's place is the page's.
       const outer = tab.window.getBounds();

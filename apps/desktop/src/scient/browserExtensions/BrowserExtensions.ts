@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Electron sessions and their extensions are plain promises.
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { DesktopBrowserExtension } from "@t3tools/contracts/scient/desktopBrowserExtensions";
 import type * as Electron from "electron";
@@ -8,6 +9,13 @@ import { EXTENSION_CATALOG, type CatalogExtension } from "./catalog.ts";
 import type { ChromeApi, ChromeApiHost } from "./chromeApi.ts";
 import { deletePackage, installedPackage, installPackage, removeFolder } from "./package.ts";
 import { makeExtensionState, type ExtensionProfile, type ExtensionStatus } from "./state.ts";
+
+const settingsFolders = (session: Electron.Session, id: string) =>
+  session.storagePath
+    ? ["Local", "Sync"].map((kind) =>
+        NodePath.join(session.storagePath!, `${kind} Extension Settings`, id),
+      )
+    : [];
 
 /** How long a page may wait for its profile's extensions; past it, it opens without them. */
 const PREPARE_MS = 1_500;
@@ -148,10 +156,36 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
       current.loaded.delete(id);
       current.failed.delete(id);
     }
-    if (session.storagePath)
-      for (const kind of ["Local", "Sync"])
-        await removeFolder(NodePath.join(session.storagePath, `${kind} Extension Settings`, id));
+    for (const folder of settingsFolders(session, id)) await removeFolder(folder);
     await session.clearStorageData({ origin: `chrome-extension://${id}` });
+  };
+
+  /**
+   * What a removal could not delete goes before the extension starts again: Chromium may have
+   * cleared part of it, and an extension on half a database never answers.
+   */
+  const finishRemoval = async (
+    session: Electron.Session,
+    current: Running | undefined,
+    extension: CatalogExtension,
+  ) => {
+    const left = await Promise.all(
+      settingsFolders(session, extension.id).map((folder) =>
+        NodeFSP.access(folder).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    );
+    if (!left.includes(true)) return;
+    // Only the extension itself can make Chromium give up a database it failed to clear.
+    if (current?.opened.has(extension.id))
+      await inPackages(
+        async () =>
+          (await installedPackage(root, extension)) ??
+          (await installPackage(root, extension, options.download)),
+      );
+    await erase(session, current, extension.id);
   };
 
   /** A package no profile has any more. */
@@ -225,10 +259,17 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
       if (!extension || (status === "on" && extension.withdrawn)) return false;
       return await inTurn(keyOf(profile), async () => {
         const before = state.status(profile, id);
+        const sessions = new Map<Electron.Session, Running | undefined>(sessionsOf(profile));
+        if (!sessions.has(session)) sessions.set(session, undefined);
+        if (before === "absent" && status === "on")
+          try {
+            for (const [each, current] of sessions) await finishRemoval(each, current, extension);
+          } catch (error) {
+            await dropUnused();
+            throw error;
+          }
         state.set(profile, id, status);
         if (status === "absent") {
-          const sessions = new Map<Electron.Session, Running | undefined>(sessionsOf(profile));
-          if (!sessions.has(session)) sessions.set(session, undefined);
           for (const [each, current] of sessions)
             await erase(each, current, id).catch((error: unknown) =>
               options.warn(`Some of ${extension.name}'s data stayed`, error),
