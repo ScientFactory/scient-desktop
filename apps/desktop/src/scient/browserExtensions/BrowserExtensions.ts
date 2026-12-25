@@ -274,12 +274,9 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
     async release(session: Electron.Session, profile: ExtensionProfile, removed: boolean) {
       await inTurn(keyOf(profile), async () => {
         const current = running.get(session);
-        if (current) {
-          running.delete(session);
-          const api = await current.api;
-          for (const id of current.loaded) api.unload(id);
-          api.dispose();
-        }
+        for (const { id } of catalog) await erase(session, current, id);
+        running.delete(session);
+        (await current?.api)?.dispose();
         if (!removed) return;
         state.forget(profile);
         await dropUnused();

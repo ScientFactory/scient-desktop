@@ -241,8 +241,11 @@ it("holds for the data a Clear keeps for Undo too, and forgets a removed profile
   await extensions.set(after, main, id, "on");
   await extensions.release(before, main, false);
   expect(await extensions.list(after, main, undefined)).toMatchObject([{ status: "on" }]);
+  const settings = NodePath.join(after.storagePath!, "Local Extension Settings", id);
+  await NodeFSP.mkdir(settings, { recursive: true });
   await extensions.release(after, main, true);
   expect(app.on(after)).toBe(false);
+  await expect(NodeFSP.access(settings)).rejects.toThrow();
   expect(await NodeFSP.readdir(NodePath.join(folder, "browser-extensions"))).toEqual([]);
 });
 
