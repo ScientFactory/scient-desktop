@@ -76,7 +76,7 @@ import { walkToPasswordPage, type WalkTab } from "./passwordPageWalk.ts";
 import { passwordPageScript } from "@t3tools/shared/scientSetupPage";
 import { pageSealKey, sealPageSecrets } from "@t3tools/shared/scientPageSeal";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
-import { watchBeforeRequest } from "../../preview/sessionBeforeRequest.ts";
+import { watchBeforeRequest } from "../../preview/sessionWebRequest.ts";
 import {
   armFill,
   submitAnswer,

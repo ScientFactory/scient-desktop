@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- Electron's request events arrive as plain callbacks, outside any Effect.
 import type { DesktopSubmitAnswer } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { getDomain } from "tldts";
+import { watchRequestOutcomes, type OutcomeSession } from "../../preview/sessionWebRequest.ts";
 
 /**
  * A filled new password's answer, per submit: the tab's request whose body holds it (compared in
@@ -22,12 +23,7 @@ interface RequestDetails {
 }
 type Listener = (details: RequestDetails) => void;
 /** A session's request events, as Electron's `webRequest` gives them. */
-export interface SubmitWatchSession {
-  readonly webRequest: {
-    onCompleted(filter: { urls: string[] }, listener: Listener): void;
-    onErrorOccurred(filter: { urls: string[] }, listener: Listener): void;
-  };
-}
+export type SubmitWatchSession = OutcomeSession;
 /** Looks at the session's requests to `urls` before they leave, until the returned stop. */
 export type WatchBodies = (urls: string[], look: Listener) => () => void;
 /** The page right after the response, as the desktop reads it in the tab. */
@@ -134,22 +130,16 @@ const noAnswer = (entry: Armed) => {
 function hearOutcomes(session: SubmitWatchSession) {
   if (watched.has(session)) return;
   watched.add(session);
-  const done = (status: (request: RequestDetails) => number) => (request: RequestDetails) => {
+  const look = (request: Pick<RequestDetails, "id" | "url" | "webContentsId" | "statusCode">) => {
     const entry =
       request.webContentsId === undefined ? undefined : armed.get(request.webContentsId);
     const attempt = entry?.attempt;
     if (!entry || !attempt || attempt.answer || attempt.carriers.size !== 1) return;
     if (!attempt.carriers.has(request.id)) return;
-    void settle(entry, attempt, status(request), request.url);
+    // A failed request has no status.
+    void settle(entry, attempt, request.statusCode ?? 0, request.url);
   };
-  session.webRequest.onCompleted(
-    { urls: ["https://*/*"] },
-    done((request) => request.statusCode ?? 0),
-  );
-  session.webRequest.onErrorOccurred(
-    { urls: ["https://*/*"] },
-    done(() => 0),
-  );
+  watchRequestOutcomes(session, { urls: ["https://*/*"], look });
 }
 
 /**

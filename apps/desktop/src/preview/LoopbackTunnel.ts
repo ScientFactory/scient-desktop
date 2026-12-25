@@ -30,7 +30,7 @@ import * as Socket from "effect/socket/Socket";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
 // SCIENT-FORK:START — the session's one before-request listener is shared with Accounts.
-import { setTunnelBeforeRequest } from "./sessionBeforeRequest.ts";
+import { setTunnelBeforeRequest } from "./sessionWebRequest.ts";
 // SCIENT-FORK:END
 
 const ACCESS_TIMEOUT = "15 seconds";
