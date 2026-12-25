@@ -218,8 +218,7 @@ const isFetching = (page: Page) =>
   [...(unanswered.get(page) ?? [])].some((request) => request.resourceType() !== "eventsource");
 // SCIENT-FORK:END
 
-// SCIENT-FORK: Chrome uploads use the same strict locator and snapshot references.
-export const targetLocator = (
+const targetLocator = (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
 ): Locator | null => {
