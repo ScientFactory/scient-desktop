@@ -27,6 +27,7 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { msg } from "gt-react";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -278,8 +279,17 @@ async function readScientConnectHost(
   registry: AtomRegistry.AtomRegistry,
   atom: ReturnType<typeof scientConnectHostStatus>,
 ): Promise<ScientConnectHostStatus | null | undefined> {
+  // A failed subscription stays failed until it is asked again.
+  if (AsyncResult.isFailure(registry.get(atom))) registry.refresh(atom);
   const status = await Effect.runPromise(
-    AtomRegistry.getResult(registry, atom).pipe(
+    AtomRegistry.toStream(registry, atom).pipe(
+      // An open subscription is always "waiting", so only a failure's flag means it is being retried.
+      Stream.filter((read) =>
+        AsyncResult.isFailure(read) ? !read.waiting : !AsyncResult.isInitial(read),
+      ),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+      Effect.flatMap(AsyncResult.toExit),
       Effect.map((read) => (read.managed ? read : null)),
       Effect.catchCause((cause) => Effect.succeed(lacksHostStatus(cause) ? null : undefined)),
       Effect.timeoutOption("3 seconds"),

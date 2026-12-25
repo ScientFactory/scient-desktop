@@ -354,6 +354,7 @@ import { getProjectFileQueryAtom, setProjectFileQueryData } from "./projectFiles
 import { restoreFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
   noteChangedFileComments,
+  restoreDroppedFileComments,
   withoutDroppedFileComments,
 } from "../../scient/fileSurfaces/dropChangedFileComments";
 
@@ -1316,7 +1317,10 @@ export function EditableFileEditor({
   );
   const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
-    restoreFileCommentAnnotations(reviewComments, relativePath, contents),
+    // SCIENT-FORK: a comment whose code is back is shown again.
+    restoreDroppedFileComments(
+      restoreFileCommentAnnotations(reviewComments, relativePath, contents),
+    ),
   );
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
@@ -1355,7 +1359,6 @@ export function EditableFileEditor({
   });
   // SCIENT-FORK:START — Shared document lease gates retained native source history.
   const applyingExternal = useRef(false);
-  const droppedComments = useRef(new Set<string>());
   // The exact source (all its line endings) an in-place projection moves the editor to.
   const projectedSource = useRef<string | null>(null);
   const projectionReady = useRef(false);
@@ -1627,15 +1630,9 @@ export function EditableFileEditor({
       // SCIENT-FORK:START — an outside version taken in place drops the comments whose code it
       // changed, as the reload above does. Undo would bring them back with their old lines.
       if (applyingExternal.current) {
-        noteChangedFileComments(
-          droppedComments.current,
-          moved,
-          lineAnnotations,
-          previousSource,
-          nextContents,
-        );
+        noteChangedFileComments(moved, lineAnnotations, previousSource, nextContents);
       }
-      const remapped = withoutDroppedFileComments(moved, droppedComments.current);
+      const remapped = withoutDroppedFileComments(moved);
       setLineAnnotations((current) =>
         current === nextLineAnnotations && remapped === moved ? current : remapped,
       );

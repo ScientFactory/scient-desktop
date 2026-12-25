@@ -1,22 +1,25 @@
 import type { FileCommentLineAnnotation } from "~/components/files/fileCommentAnnotations";
 import { fileLineRange } from "~/reviewCommentContext";
 
-/** Adds to `dropped` the sent comments whose code no longer reads the same at their new lines. */
+/** Comments an outside change dropped. Kept as long as Pierre keeps undo history: across mounts. */
+const dropped = new Set<string>();
+
+const entriesOf = (annotations: ReadonlyArray<FileCommentLineAnnotation>) =>
+  annotations.flatMap(({ metadata }) => metadata.entries);
+
+/** Drops the sent comments whose code the change from `before` to `after` replaced or removed. */
 export function noteChangedFileComments(
-  dropped: Set<string>,
   moved: ReadonlyArray<FileCommentLineAnnotation>,
   previous: ReadonlyArray<FileCommentLineAnnotation>,
   before: string,
   after: string,
 ): void {
-  const previousEntries = new Map(
-    previous.flatMap(({ metadata }) => metadata.entries.map((entry) => [entry.id, entry] as const)),
-  );
+  const movedEntries = new Map(entriesOf(moved).map((entry) => [entry.id, entry]));
   const code = (contents: string, { startLine, endLine }: { startLine: number; endLine: number }) =>
     fileLineRange(contents, startLine, endLine).join("\n");
-  for (const entry of moved.flatMap(({ metadata }) => metadata.entries)) {
-    const old = previousEntries.get(entry.id);
-    if (entry.kind !== "draft" && !(old && code(before, old) === code(after, entry))) {
+  for (const entry of entriesOf(previous)) {
+    const now = movedEntries.get(entry.id);
+    if (entry.kind !== "draft" && !(now && code(before, entry) === code(after, now))) {
       dropped.add(entry.id);
     }
   }
@@ -25,13 +28,18 @@ export function noteChangedFileComments(
 /** The annotations without the dropped comments, or the same array when it holds none. */
 export function withoutDroppedFileComments(
   annotations: FileCommentLineAnnotation[],
-  dropped: ReadonlySet<string>,
 ): FileCommentLineAnnotation[] {
-  if (!annotations.some(({ metadata }) => metadata.entries.some(({ id }) => dropped.has(id)))) {
-    return annotations;
-  }
+  if (!entriesOf(annotations).some(({ id }) => dropped.has(id))) return annotations;
   return annotations.flatMap((annotation) => {
     const entries = annotation.metadata.entries.filter(({ id }) => !dropped.has(id));
     return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
   });
+}
+
+/** The annotations of a file just opened, none of them dropped any longer. */
+export function restoreDroppedFileComments(
+  annotations: FileCommentLineAnnotation[],
+): FileCommentLineAnnotation[] {
+  for (const { id } of entriesOf(annotations)) dropped.delete(id);
+  return annotations;
 }

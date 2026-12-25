@@ -30,6 +30,7 @@ function Editor(props: {
   readonly relativePath: string;
   readonly contents: string;
   readonly onContentsChange: (source: string) => void;
+  readonly threadRef?: typeof threadRef;
 }) {
   const [contents, setContents] = useState(props.contents);
   const [outside, setOutside] = useState(props.contents);
@@ -43,8 +44,8 @@ function Editor(props: {
         <EditableFileEditor
           environmentId={threadRef.environmentId}
           cwd="/outside-change"
-          composerDraftTarget={threadRef}
-          threadRef={threadRef}
+          composerDraftTarget={props.threadRef ?? threadRef}
+          threadRef={props.threadRef ?? threadRef}
           revision="revision"
           resolvedTheme="light"
           wordWrap={false}
@@ -124,45 +125,73 @@ describe("an open file", () => {
     expect(onContentsChange).not.toHaveBeenCalled();
   });
 
-  // regression: Pierre keeps the same annotations when no line moves, and its undo restores old ones
-  it("drops a comment whose code an outside change replaced, also after undo and redo", async () => {
-    const relativePath = fileName("comment");
-    useComposerDraftStore.getState().addReviewComment(
-      threadRef,
-      buildFileReviewComment({
-        id: "replaced-code",
-        filePath: relativePath,
-        startLine: 2,
-        endLine: 2,
-        text: "Rename this",
-        contents: ORIGINAL,
-      }),
-    );
-    const quoted = () =>
-      useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments[0]?.diff;
-    const show = (contents: string) => (
-      <Editor relativePath={relativePath} contents={contents} onContentsChange={() => {}} />
-    );
-    const annotation = () => document.querySelector("[data-diff-comment-annotation]");
-    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  // regression: Pierre keeps the same annotations when no line moves, and its undo, which outlives
+  // the open tab, restores old ones
+  it.each([
+    { change: "replaced", after: ["TWO = 2", "three = 3"], reopens: false },
+    { change: "removed", after: ["three = 3"], reopens: false },
+    { change: "replaced", after: ["TWO = 2", "three = 3"], reopens: true },
+  ])(
+    "keeps a comment away once its code is $change, also after undo and redo (reopened: $reopens)",
+    async ({ change, after, reopens }) => {
+      const relativePath = fileName(`comment-${change}-${reopens}`);
+      const target = {
+        environmentId: threadRef.environmentId,
+        threadId: ThreadId.make(relativePath),
+      };
+      useComposerDraftStore.getState().addReviewComment(
+        target,
+        buildFileReviewComment({
+          id: relativePath,
+          filePath: relativePath,
+          startLine: 2,
+          endLine: 2,
+          text: "Rename this",
+          contents: ORIGINAL,
+        }),
+      );
+      const quoted = () =>
+        useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments[0]?.diff;
+      const show = (contents: string) => (
+        <Editor
+          relativePath={relativePath}
+          contents={contents}
+          onContentsChange={() => {}}
+          threadRef={target}
+        />
+      );
+      const annotation = () => document.querySelector("[data-diff-comment-annotation]");
+      const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+      const changed = ["#", "one = 1", ...after, ""];
 
-    await using screen = await render(show(ORIGINAL), { router: false });
-    await expect.poll(() => annotation()?.textContent).toContain("Rename this");
-    await userEvent.click(textbox());
-    await userEvent.keyboard(`{${mod}>}{ArrowUp}{/${mod}}{Home}#{Enter}`);
-    await expect.poll(rows).toEqual(["#", "one = 1", "two = 2", "three = 3", ""]);
-    expect(annotation()).not.toBeNull();
+      let screen = await render(show(ORIGINAL), { router: false });
+      try {
+        await expect.poll(() => annotation()?.textContent).toContain("Rename this");
+        await userEvent.click(textbox());
+        await userEvent.keyboard(`{${mod}>}{ArrowUp}{/${mod}}{Home}#{Enter}`);
+        await expect.poll(rows).toEqual(["#", "one = 1", "two = 2", "three = 3", ""]);
+        expect(annotation()).not.toBeNull();
 
-    await screen.rerender(show("#\none = 1\nTWO = 2\nthree = 3\n"));
-    await expect.poll(rows).toEqual(["#", "one = 1", "TWO = 2", "three = 3", ""]);
-    await expect.poll(annotation).toBeNull();
+        await screen.rerender(show(changed.join("\n")));
+        await expect.poll(rows).toEqual(changed);
+        await expect.poll(annotation).toBeNull();
+        if (reopens) {
+          await screen[Symbol.asyncDispose]();
+          screen = await render(show(changed.join("\n")), { router: false });
+          await expect.poll(rows).toEqual(changed);
+          await userEvent.click(textbox());
+        }
 
-    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
-    await expect.poll(() => rows().includes("#")).toBe(false);
-    expect(annotation()).toBeNull();
-    await userEvent.keyboard(`{${mod}>}{Shift>}z{/Shift}{/${mod}}`);
-    await expect.poll(() => rows().includes("#")).toBe(true);
-    expect(annotation()).toBeNull();
-    expect(quoted()).toBe("two = 2");
-  });
+        await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+        await expect.poll(() => rows().includes("#")).toBe(false);
+        expect(annotation()).toBeNull();
+        await userEvent.keyboard(`{${mod}>}{Shift>}z{/Shift}{/${mod}}`);
+        await expect.poll(() => rows().includes("#")).toBe(true);
+        expect(annotation()).toBeNull();
+        expect(quoted()).toBe("two = 2");
+      } finally {
+        await screen[Symbol.asyncDispose]();
+      }
+    },
+  );
 });
