@@ -2143,7 +2143,7 @@ is. The runtime asks it of the record the request goes out with (`refuses`). One
 may be anyone's and stays usable; one that sends several keys is asked of each, since any may be another account's. A plugin's own server that sends a saved key is asked the same by that key's row
 (`registerPluginKeyHttp`'s `usesAccounts`), though it is in no inventory to sort. Every setting its headers take is
 held to the binding it had when the server was prepared, one the plugin no longer declares a key included; a server
-with a setting that had none then is not offered. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
+with a setting that had none then is not offered, and one prepared after a setting was bound anew is a registration of its own. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
 tools once a session (OMP) may keep the empty list of a refused run until its session starts again. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 

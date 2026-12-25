@@ -77,9 +77,8 @@ export const preparePluginKeyHttpDelivery = Effect.fn("PluginKeyHttpDelivery.pre
     if (undeclared.length > 0)
       for (const key of (yield* bindings.list(target, undeclared)).keys)
         expectedRefs.set(key.envName, key.accountRef);
-    const bindingIdentity = fingerprint(
-      initialEligibility.keys.map((key) => [key.envName, key.accountRef]),
-    );
+    // Every binding a server is held to: another key in a setting's place is another registration.
+    const bindingIdentity = fingerprint([...expectedRefs]);
     for (const server of servers) {
       if (provider.driver === "codex" && isReservedConnectorServerName(server.name)) continue;
       // One bound only after it was read here would be sent as whatever it is bound to by then.

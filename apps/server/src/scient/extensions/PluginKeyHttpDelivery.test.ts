@@ -281,5 +281,8 @@ it.effect(
       ]);
       yield* bindings.bind({ ...extra, accountRef: accountTokenRef(accountId) });
       expect((yield* both.authorize(itsScope).pipe(Effect.result))._tag).toBe("Failure");
+      // Bound to another row, it registers apart, so a call checked against one can't be sent as the other.
+      yield* preparePluginKeyHttpDelivery(providers, runtime, bindings, input);
+      expect(registrations.at(-1)!.connectorId).not.toBe(both.connectorId);
     }),
 );
