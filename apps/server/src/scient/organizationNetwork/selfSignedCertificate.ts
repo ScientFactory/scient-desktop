@@ -6,12 +6,12 @@
  */
 import * as NodeCrypto from "node:crypto";
 
-import * as DateTime from "effect/DateTime";
-
 const CERTIFICATE_NAME = "Scient";
-// Nothing checks the dates, since trust rests on the fingerprint; they are kept plausible for
-// tools that display them. A day of slack covers a client whose clock runs behind.
-const VALID_YEARS = 20;
+// Trust rests on the fingerprint, so the certificate has no expiry to manage and its dates never
+// depend on this machine's clock: a fixed past start, and the end X.509 defines for "no
+// expiration" (RFC 5280 §4.1.2.5).
+const NOT_BEFORE_UTC_TIME = "200101000000Z";
+const NOT_AFTER_GENERALIZED_TIME = "99991231235959Z";
 
 const TAG_INTEGER = 0x02;
 const TAG_BIT_STRING = 0x03;
@@ -48,14 +48,6 @@ function derPositiveInteger(value: Buffer): Buffer {
   );
 }
 
-/** X.509 writes years before 2050 with two digits and later ones with four. */
-function derTime(time: DateTime.Utc): Buffer {
-  const digits = DateTime.formatIso(time).replace(/[-:T]/g, "").slice(0, 14);
-  return DateTime.toPartsUtc(time).year < 2050
-    ? der(TAG_UTC_TIME, Buffer.from(`${digits.slice(2)}Z`, "ascii"))
-    : der(TAG_GENERALIZED_TIME, Buffer.from(`${digits}Z`, "ascii"));
-}
-
 function toPem(label: string, body: Buffer): string {
   const lines = body.toString("base64").match(/.{1,64}/g) ?? [];
   return `-----BEGIN ${label}-----\n${lines.join("\n")}\n-----END ${label}-----\n`;
@@ -66,12 +58,8 @@ export interface TlsIdentity {
   readonly certificatePem: string;
 }
 
-/** Makes a new key and its certificate, dated from `nowMs`. Tests choose `serial`. */
-export function createTlsIdentity(options: {
-  readonly nowMs: number;
-  readonly serial?: Buffer;
-}): TlsIdentity {
-  const now = DateTime.makeUnsafe(options.nowMs);
+/** Makes a new key and its certificate. Tests choose `serial`. */
+export function createTlsIdentity(options?: { readonly serial?: Buffer }): TlsIdentity {
   const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", {
     namedCurve: "prime256v1",
   });
@@ -86,13 +74,13 @@ export function createTlsIdentity(options: {
   const toBeSigned = der(
     TAG_SEQUENCE,
     der(TAG_EXPLICIT_VERSION, der(TAG_INTEGER, Buffer.from([2]))),
-    derPositiveInteger(options.serial ?? NodeCrypto.randomBytes(16)),
+    derPositiveInteger(options?.serial ?? NodeCrypto.randomBytes(16)),
     signatureAlgorithm,
     name,
     der(
       TAG_SEQUENCE,
-      derTime(DateTime.subtract(now, { days: 1 })),
-      derTime(DateTime.add(now, { years: VALID_YEARS })),
+      der(TAG_UTC_TIME, Buffer.from(NOT_BEFORE_UTC_TIME, "ascii")),
+      der(TAG_GENERALIZED_TIME, Buffer.from(NOT_AFTER_GENERALIZED_TIME, "ascii")),
     ),
     name,
     publicKey.export({ type: "spki", format: "der" }),
@@ -113,8 +101,7 @@ export function createTlsIdentity(options: {
 
 /**
  * The fingerprint clients pin, or null when the pair cannot serve: unreadable, or a certificate
- * for another key. Its dates are not read: a machine whose clock is wrong for a while must keep
- * the identity its devices paired with.
+ * for another key. Its dates are not read: the fingerprint is the identity.
  */
 export function readTlsIdentityFingerprint(identity: TlsIdentity): string | null {
   try {

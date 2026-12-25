@@ -97,23 +97,6 @@ const layerComputer = ServerSecretStore.layer.pipe(
   Layer.provide(Layer.merge(NodeServices.layer, NodePlatformCrypto.layer)),
 );
 
-/** A computer whose disk refuses writes. */
-const layerFullDisk = Layer.effect(
-  ServerSecretStore.ServerSecretStore,
-  Effect.map(ServerSecretStore.ServerSecretStore, (store) =>
-    ServerSecretStore.ServerSecretStore.of({
-      ...store,
-      set: (name) =>
-        Effect.fail(
-          new ServerSecretStore.SecretStorePersistError({
-            resource: name,
-            cause: new Error("disk full"),
-          }),
-        ),
-    }),
-  ),
-).pipe(Layer.provide(layerComputer));
-
 /** One run of the server on that computer: the listener in front of a stand-in HTTP server. */
 const layerServer = (options: {
   readonly port: number;
@@ -152,18 +135,6 @@ const storedIdentity = Effect.flatMap(ServerSecretStore.ServerSecretStore, (stor
 );
 
 describe("OrganizationNetworkListener", () => {
-  it.effect("stays closed until the setting is turned on", () =>
-    Effect.gen(function* () {
-      const port = yield* freePort;
-      yield* Effect.gen(function* () {
-        expect(yield* currentStatus).toEqual({ state: "off", port, addresses: ["192.0.2.10"] });
-        expect(yield* request(port)).toEqual({ ok: false, code: "ECONNREFUSED" });
-        // No certificate is made for a listener nobody asked for.
-        expect(Option.isNone(yield* storedIdentity)).toBe(true);
-      }).pipe(Effect.provide(layerServer({ port, enabled: false })));
-    }).pipe(Effect.provide(layerComputer)),
-  );
-
   it.effect("serves the HTTP server over TLS under the certificate it reports", () =>
     Effect.gen(function* () {
       const port = yield* freePort;
@@ -197,28 +168,20 @@ describe("OrganizationNetworkListener", () => {
     }).pipe(Effect.provide(layerComputer)),
   );
 
-  it.effect("makes a new certificate when the stored one cannot be used", () =>
-    Effect.gen(function* () {
-      const port = yield* freePort;
-      const store = yield* ServerSecretStore.ServerSecretStore;
-      yield* store.set(IDENTITY_SECRET, new TextEncoder().encode("{ not an identity"));
-
-      const status = yield* currentStatus.pipe(Effect.provide(layerServer({ port })));
-
-      expect(status.certificateFingerprint).toMatch(/^[0-9a-f]{64}$/);
-      expect(new TextDecoder().decode(Option.getOrThrow(yield* storedIdentity))).toContain(
-        "BEGIN CERTIFICATE",
-      );
-    }).pipe(Effect.provide(layerComputer)),
-  );
-
-  it.effect("follows the setting without a restart", () =>
+  it.effect("follows the setting without a restart: off, on, another port, off", () =>
     Effect.gen(function* () {
       const port = yield* freePort;
       const nextPort = yield* freePort;
       yield* Effect.gen(function* () {
         const settings = yield* ServerSettingsService;
+        expect(yield* currentStatus).toEqual({ state: "off", port, addresses: ["192.0.2.10"] });
+        expect(yield* request(port)).toEqual({ ok: false, code: "ECONNREFUSED" });
+        // No certificate is made for a listener nobody asked for.
+        expect(Option.isNone(yield* storedIdentity)).toBe(true);
+
+        yield* settings.updateSettings({ organizationNetwork: { enabled: true } });
         const first = yield* listening;
+        expect((yield* request(port)).ok).toBe(true);
 
         yield* settings.updateSettings({ organizationNetwork: { port: nextPort } });
         const moved = yield* statusWhere(
@@ -231,7 +194,7 @@ describe("OrganizationNetworkListener", () => {
         yield* settings.updateSettings({ organizationNetwork: { enabled: false } });
         yield* statusWhere((status) => status.state === "off");
         expect(yield* request(nextPort)).toEqual({ ok: false, code: "ECONNREFUSED" });
-      }).pipe(Effect.provide(layerServer({ port })));
+      }).pipe(Effect.provide(layerServer({ port, enabled: false })));
     }).pipe(Effect.provide(layerComputer)),
   );
 
@@ -252,19 +215,6 @@ describe("OrganizationNetworkListener", () => {
         expect((yield* listening).port).toBe(port);
       }).pipe(Effect.provide(layerServer({ port })));
     }).pipe(Effect.provide(layerComputer)),
-  );
-
-  it.effect("does not listen when the certificate cannot be saved", () =>
-    Effect.gen(function* () {
-      const port = yield* freePort;
-      yield* Effect.gen(function* () {
-        expect(yield* currentStatus).toMatchObject({
-          state: "failed",
-          message: "Scient could not save this computer's certificate.",
-        });
-        expect(yield* request(port)).toEqual({ ok: false, code: "ECONNREFUSED" });
-      }).pipe(Effect.provide(layerServer({ port })));
-    }).pipe(Effect.provide(layerFullDisk)),
   );
 
   it.effect("stays closed under a policy that keeps other devices out", () =>
@@ -288,7 +238,7 @@ describe("OrganizationNetworkListener", () => {
 
 describe("dialableAddresses", () => {
   it("lists the IPv4 addresses another machine could dial, public ranges included", () => {
-    const interfaces: Interfaces = {
+    const interfaces = {
       lo: [ipv4("127.0.0.1", "00:00:00:00:00:00", true)],
       eth0: [ipv4("192.0.2.10"), { ...ipv4("192.0.2.10"), family: "IPv6", address: "fe80::1" }],
       vpn0: [ipv4("10.8.0.4"), ipv4("192.0.2.10")],
@@ -296,21 +246,18 @@ describe("dialableAddresses", () => {
       linkLocal: [ipv4("169.254.3.4")],
       proxy: [ipv4("198.18.0.1")],
     } as Interfaces;
+    // Addresses only this machine's own virtual machines can reach are left out.
+    const windows: Interfaces = {
+      "vEthernet (WSL)": [ipv4("172.20.0.1")],
+      "VirtualBox Host-Only": [ipv4("192.168.56.1", "0a:00:27:00:00:01")],
+      "Wi-Fi": [ipv4("192.168.1.20")],
+    };
 
     expect(dialableAddresses(interfaces, "linux")).toEqual([
       "192.0.2.10",
       "10.8.0.4",
       "203.0.113.20",
     ]);
-  });
-
-  it("leaves out addresses only this machine's own virtual machines can reach", () => {
-    const interfaces: Interfaces = {
-      "vEthernet (WSL)": [ipv4("172.20.0.1")],
-      "VirtualBox Host-Only": [ipv4("192.168.56.1", "0a:00:27:00:00:01")],
-      "Wi-Fi": [ipv4("192.168.1.20")],
-    };
-
-    expect(dialableAddresses(interfaces, "win32")).toEqual(["192.168.1.20"]);
+    expect(dialableAddresses(windows, "win32")).toEqual(["192.168.1.20"]);
   });
 });

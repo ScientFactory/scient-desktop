@@ -3554,7 +3554,9 @@ The code is Scient-owned: `apps/server/src/scient/organizationNetwork/`,
   `RpcAuthorization.ts` and `RpcInstrumentation.ts`, the setting in `settings.ts` and
   `serverSettings.ts`, the capability in `environment.ts` and `ServerEnvironment.ts`, and the
   exemption in `startupAccess.ts` that keeps a private-network server from closing the
-  listener's connections.
+  listener's connections, and the direct-route case in `auth/utils.ts`
+  (`isDirectRouteRequest`), without which a peer on a public-range organization address loses
+  large uploads.
 - Client runtime: `certificateFingerprint` on `BearerConnectionProfile` (`catalog.ts`), the
   trust call before the first request in `onboarding.ts` and `resolver.ts`, the route label and
   `withNetwork` in `routes.ts`, the link, QR and hint branches in `environmentAccess.ts`, the

@@ -157,8 +157,17 @@ const preparePairingRegistration = Effect.fn(
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
   const presentation = yield* ClientCapabilities.ClientPresentation;
-  // SCIENT-FORK: an organization network link's certificate, trusted before the first request.
-  const pinnedCertificate = yield* trustPairingCertificate(input, target.httpBaseUrl);
+  // SCIENT-FORK:START — an organization network link's certificate is trusted before the first
+  // request, and never in place of what a saved route trusts at that address.
+  const savedEntries = yield* SubscriptionRef.get(
+    (yield* EnvironmentRegistry.EnvironmentRegistry).entries,
+  );
+  const pinnedCertificate = yield* trustPairingCertificate(
+    input,
+    target.httpBaseUrl,
+    [...savedEntries.values()].flatMap(connectionRoutes),
+  );
+  // SCIENT-FORK:END
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));

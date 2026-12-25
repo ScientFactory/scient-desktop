@@ -13,7 +13,6 @@ import type {
 } from "@t3tools/contracts/scient/organizationNetwork";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isBenchmarkingAddressHost } from "@t3tools/shared/hostClassification";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -150,7 +149,7 @@ export const make = Effect.gen(function* () {
     });
     if (Option.isSome(kept)) return kept.value;
     // First use, or an identity that cannot serve: every paired device must pair again.
-    const identity = createTlsIdentity({ nowMs: yield* Clock.currentTimeMillis });
+    const identity = createTlsIdentity();
     yield* secrets.set(IDENTITY_SECRET, new TextEncoder().encode(encodeStoredIdentity(identity)));
     return { identity, fingerprint: readTlsIdentityFingerprint(identity)! };
   });

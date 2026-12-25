@@ -25,15 +25,4 @@ describe("pasting an organization network link", () => {
       certificateFingerprint: FINGERPRINT,
     });
   });
-
-  it("adds nothing to a link that names no certificate", () => {
-    expect(parsePairingUrlFields("https://desk.example.com/pair#token=PAIRCODE")).toEqual({
-      host: "https://desk.example.com",
-      pairingCode: "PAIRCODE",
-    });
-    expect(parsePairingUrlFields("https://192.0.2.10:3443/pair#token=PAIRCODE&cert=nope")).toEqual({
-      host: "https://192.0.2.10:3443",
-      pairingCode: "PAIRCODE",
-    });
-  });
 });

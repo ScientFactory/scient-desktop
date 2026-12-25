@@ -841,6 +841,8 @@
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Enlace remoto",
   "cae3558101435112": "Esta es una ruta de la red de la organización, que solo puede usar la app de escritorio de Scient. Ábrela allí o conéctate de otra forma.",
+  "cd45dec68412977b": "Una ruta de la red de la organización necesita una dirección https escrita con números, como https://192.0.2.10:3443.",
+  "ee2b3e853c06a0c7": "Esa dirección ya está guardada con un certificado distinto. Si se restablecieron los datos de Scient de la máquina, elimina primero el entorno guardado y luego usa el enlace nuevo.",
   "8e52844c1ee827e5": ["La conexión con ", ["host"], " falló de forma inesperada."],
   "29896686c8f8f380": [["host"], " no respondió durante la configuración de la conexión."],
   "9d272cd97e977ff6": [["host"], " no respondió a una comprobación de estado de la conexión."],

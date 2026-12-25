@@ -195,11 +195,18 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   link carries the certificate's SHA-256 fingerprint in its fragment beside the code. The desktop
   app accepts that one certificate at that one address, in its own windows only, and registers
   it before the first request. Whoever can read or alter a pairing link in transit already holds
-  its code, so the link is the trust anchor by design. It is a finding when the app accepts
-  another certificate at a pinned address, that certificate at another address, any refused
-  certificate in the built-in browser's sessions, or sends a pairing code or session token to a
-  pinned address before the certificate is registered; or when the private key leaves the
-  server's secret store.
+  its code, so the link is the trust anchor by design. Only a numeric address can be pinned,
+  never a named host, and a link cannot change what a saved route already trusts at its address:
+  that pairing is refused until the saved environment is removed. The pin adds one certificate
+  to what the operating system trusts; it does not replace that. A certificate the operating
+  system already trusts for the address, such as one from an organization's own inspection
+  authority installed on the device, is accepted as on any HTTPS connection. The certificate
+  does not expire, since the fingerprint is the identity. It is a finding when the app accepts a
+  certificate the operating system refuses, other than the pinned one, at a pinned address;
+  accepts the pinned certificate at another address or for a named host; accepts any refused
+  certificate in the built-in browser's sessions; lets a link replace a saved route's
+  certificate; sends a pairing code or session token to a pinned address before the certificate
+  is registered, or over plain HTTP; or when the private key leaves the server's secret store.
 
 Enforcement: [`OrganizationNetworkListener.ts`](apps/server/src/scient/organizationNetwork/OrganizationNetworkListener.ts),
 [`DesktopPinnedCertificates.ts`](apps/desktop/src/scient/pinnedCertificates/DesktopPinnedCertificates.ts),

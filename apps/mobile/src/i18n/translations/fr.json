@@ -4047,6 +4047,8 @@
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Lien distant",
   "cae3558101435112": "Il s’agit d’une route du réseau de l’organisation, que seule l’application de bureau Scient peut utiliser. Ouvrez-la dans cette application ou connectez-vous autrement.",
+  "cd45dec68412977b": "Une route du réseau de l’organisation nécessite une adresse https écrite en chiffres, par exemple https://192.0.2.10:3443.",
+  "ee2b3e853c06a0c7": "Cette adresse est déjà enregistrée avec un autre certificat. Si les données Scient de la machine ont été réinitialisées, supprimez d’abord l’environnement enregistré, puis utilisez le nouveau lien.",
   "8e52844c1ee827e5": ["La connexion à ", ["host"], " a échoué de manière inattendue."],
   "29896686c8f8f380": [["host"], " n’a pas répondu pendant la configuration de la connexion."],
   "9d272cd97e977ff6": [["host"], " n’a pas répondu à une vérification de l’état de la connexion."],

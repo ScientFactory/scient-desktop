@@ -1202,6 +1202,8 @@
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Zdalny link",
   "cae3558101435112": "To trasa w sieci organizacji, z której może korzystać tylko aplikacja desktopowa Scient. Otwórz ją tam lub połącz się w inny sposób.",
+  "cd45dec68412977b": "Trasa w sieci organizacji wymaga adresu https zapisanego liczbami, na przykład https://192.0.2.10:3443.",
+  "ee2b3e853c06a0c7": "Ten adres jest już zapisany z innym certyfikatem. Jeśli dane Scient na tym komputerze zostały zresetowane, najpierw usuń zapisane środowisko, a potem użyj nowego linku.",
   "8e52844c1ee827e5": ["Połączenie z ", ["host"], " nieoczekiwanie się nie powiodło."],
   "29896686c8f8f380": [["host"], " nie odpowiedział podczas konfigurowania połączenia."],
   "9d272cd97e977ff6": [["host"], " nie odpowiedział na kontrolę stanu połączenia."],

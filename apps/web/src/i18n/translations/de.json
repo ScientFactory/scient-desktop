@@ -851,6 +851,8 @@
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Remote-Verbindung",
   "cae3558101435112": "Dies ist eine Route über das Organisationsnetzwerk, die nur die Scient-Desktop-App nutzen kann. Öffne sie dort oder verbinde dich auf andere Weise.",
+  "cd45dec68412977b": "Eine Route über das Organisationsnetzwerk braucht eine https-Adresse aus Zahlen, zum Beispiel https://192.0.2.10:3443.",
+  "ee2b3e853c06a0c7": "Diese Adresse ist bereits mit einem anderen Zertifikat gespeichert. Wenn die Scient-Daten des Rechners zurückgesetzt wurden, entferne zuerst die gespeicherte Umgebung und verwende dann den neuen Link.",
   "8e52844c1ee827e5": ["Die Verbindung zu ", ["host"], " ist unerwartet fehlgeschlagen."],
   "29896686c8f8f380": [["host"], " hat während der Verbindungseinrichtung nicht geantwortet."],
   "9d272cd97e977ff6": [["host"], " hat auf eine Verbindungsprüfung nicht geantwortet."],

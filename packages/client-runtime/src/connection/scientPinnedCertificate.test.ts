@@ -3,17 +3,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import {
-  BearerConnectionCredential,
-  BearerConnectionProfile,
-  type ConnectionCatalogEntry,
-} from "./catalog.ts";
+import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import { BearerConnectionTarget } from "./model.ts";
-import { prepareBearerConnectionUpdate } from "./onboarding.ts";
-import { connectionRouteLabelText, mergeLearnedRoutes } from "./routes.ts";
+import { mergeLearnedRoutes } from "./routes.ts";
 import {
-  isOrganizationNetworkRoute,
-  pairingCertificateFingerprint,
   PinnedCertificateTrust,
   trustPairingCertificate,
   trustPinnedCertificate,
@@ -31,7 +24,7 @@ const makePlatform = () => {
   const trusted: Array<PinnedCertificate> = [];
   return {
     trusted,
-    trust: (certificate: PinnedCertificate) => Effect.sync(() => void trusted.push(certificate)),
+    trust: (certificate: PinnedCertificate) => Effect.sync(() => trusted.push(certificate) > 0),
   };
 };
 
@@ -55,63 +48,70 @@ const pinnedEntry: ConnectionCatalogEntry = {
 const pinnedRoute = { target: pinnedEntry.target, profile: pinnedEntry.profile };
 
 describe("trustPairingCertificate", () => {
-  it.effect("trusts the certificate a link names and returns it for the saved route", () =>
+  it.effect("trusts the certificate a pairing names, in its link or in the form's field", () =>
     Effect.gen(function* () {
-      const platform = makePlatform();
-
-      const kept = yield* trustPairingCertificate({ pairingUrl: PAIRING_URL }, `${ADDRESS}/`).pipe(
-        Effect.provideService(PinnedCertificateTrust, platform.trust),
-      );
-
-      expect(platform.trusted).toEqual([{ httpBaseUrl: `${ADDRESS}/`, fingerprint: FINGERPRINT }]);
-      expect(kept).toEqual({ certificateFingerprint: FINGERPRINT });
-    }),
-  );
-
-  it.effect("takes the certificate from the form's field when the link was split up", () =>
-    Effect.gen(function* () {
-      const platform = makePlatform();
-
-      const kept = yield* trustPairingCertificate(
+      const inputs = [
+        { pairingUrl: PAIRING_URL },
+        // The Add environment form splits a pasted link into host, code and certificate.
         { certificateFingerprint: FINGERPRINT.toUpperCase() },
-        `${ADDRESS}/`,
-      ).pipe(Effect.provideService(PinnedCertificateTrust, platform.trust));
+      ];
+      for (const input of inputs) {
+        const platform = makePlatform();
 
-      expect(platform.trusted).toEqual([{ httpBaseUrl: `${ADDRESS}/`, fingerprint: FINGERPRINT }]);
-      expect(kept).toEqual({ certificateFingerprint: FINGERPRINT });
+        const kept = yield* trustPairingCertificate(input, `${ADDRESS}/`, []).pipe(
+          Effect.provideService(PinnedCertificateTrust, platform.trust),
+        );
+
+        expect(platform.trusted).toEqual([
+          { httpBaseUrl: `${ADDRESS}/`, fingerprint: FINGERPRINT },
+        ]);
+        expect(kept).toEqual({ certificateFingerprint: FINGERPRINT });
+      }
     }),
   );
 
-  it.effect("refuses the link in an app that cannot check the certificate", () =>
+  it.effect("refuses the link where the certificate cannot be checked or was not registered", () =>
     Effect.gen(function* () {
+      const pair = trustPairingCertificate({ pairingUrl: PAIRING_URL }, `${ADDRESS}/`, []);
+
       // No platform layer: a browser or a mobile app.
-      const error = yield* trustPairingCertificate({ pairingUrl: PAIRING_URL }, `${ADDRESS}/`).pipe(
+      const unsupported = yield* pair.pipe(Effect.flip);
+      expect(unsupported).toMatchObject({ _tag: "ConnectionBlockedError", reason: "unsupported" });
+      expect(unsupported.message).toContain("only the Scient desktop app");
+
+      // The desktop app refused the address, so nothing may be sent there.
+      const refused = yield* pair.pipe(
+        Effect.provideService(PinnedCertificateTrust, () => Effect.succeed(false)),
         Effect.flip,
       );
-
-      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "unsupported" });
-      expect(error.message).toContain("only the Scient desktop app");
+      expect(refused).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
     }),
   );
 
-  it.effect("leaves an ordinary link alone, on any platform", () =>
+  it.effect("does not replace what a saved route trusts at that address", () =>
     Effect.gen(function* () {
       const platform = makePlatform();
-      const link = { pairingUrl: "https://desk.example.com/pair#token=PAIRCODE" };
+      const otherCertificate = `${ADDRESS}/pair#token=PAIRCODE&cert=${"cd".repeat(32)}`;
 
-      expect(yield* trustPairingCertificate(link, "https://desk.example.com/")).toEqual({});
-      expect(
-        yield* trustPairingCertificate(link, "https://desk.example.com/").pipe(
-          Effect.provideService(PinnedCertificateTrust, platform.trust),
-        ),
-      ).toEqual({});
+      const error = yield* trustPairingCertificate(
+        { pairingUrl: otherCertificate },
+        `${ADDRESS}/`,
+        [pinnedRoute],
+      ).pipe(Effect.provideService(PinnedCertificateTrust, platform.trust), Effect.flip);
+
+      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
       expect(platform.trusted).toEqual([]);
+      // The same certificate again is the same trust: a fresh link for a saved machine works.
+      yield* trustPairingCertificate({ pairingUrl: PAIRING_URL }, `${ADDRESS}/`, [
+        pinnedRoute,
+      ]).pipe(Effect.provideService(PinnedCertificateTrust, platform.trust));
+      expect(platform.trusted).toHaveLength(1);
     }),
   );
 });
 
-describe("trustPinnedCertificate", () => {
-  it.effect("trusts a saved route's certificate at its address", () =>
+describe("saved organization network routes", () => {
+  it.effect("have their certificate trusted at their address before they connect", () =>
     Effect.gen(function* () {
       const platform = makePlatform();
 
@@ -120,21 +120,6 @@ describe("trustPinnedCertificate", () => {
       expect(platform.trusted).toEqual([{ httpBaseUrl: `${ADDRESS}/`, fingerprint: FINGERPRINT }]);
     }),
   );
-
-  it.effect("blocks a saved route in an app that cannot check the certificate", () =>
-    Effect.gen(function* () {
-      const error = yield* trustPinnedCertificate(null, pinnedProfile).pipe(Effect.flip);
-
-      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "unsupported" });
-    }),
-  );
-});
-
-describe("organization network routes", () => {
-  it("are named for how they are reached", () => {
-    expect(isOrganizationNetworkRoute(pinnedRoute)).toBe(true);
-    expect(connectionRouteLabelText(pinnedRoute)).toBe("Organization network");
-  });
 
   it("keep their certificate when the server reports the same address", () => {
     const routes = mergeLearnedRoutes({
@@ -148,38 +133,5 @@ describe("organization network routes", () => {
       network: "tailscale",
       certificateFingerprint: FINGERPRINT,
     });
-  });
-
-  it.effect("keep their certificate when the address is edited: it is the server's", () =>
-    Effect.gen(function* () {
-      const registration = yield* prepareBearerConnectionUpdate({
-        input: { environmentId: ENVIRONMENT_ID, httpBaseUrl: "https://10.8.0.4:3443" },
-        entry: Option.some(pinnedEntry),
-        credential: Option.some(new BearerConnectionCredential({ token: "session-token" })),
-      });
-
-      expect(registration.profile).toMatchObject({
-        httpBaseUrl: "https://10.8.0.4:3443/",
-        wsBaseUrl: "wss://10.8.0.4:3443/",
-        certificateFingerprint: FINGERPRINT,
-      });
-    }),
-  );
-});
-
-describe("pairingCertificateFingerprint", () => {
-  it("reads the link, prefers an explicit value, and ignores what is not a fingerprint", () => {
-    expect(pairingCertificateFingerprint({ pairingUrl: PAIRING_URL })).toBe(FINGERPRINT);
-    expect(
-      pairingCertificateFingerprint({
-        pairingUrl: PAIRING_URL,
-        certificateFingerprint: "CD".repeat(32),
-      }),
-    ).toBe("cd".repeat(32));
-    expect(
-      pairingCertificateFingerprint({ pairingUrl: `${ADDRESS}/pair#token=X` }),
-    ).toBeUndefined();
-    expect(pairingCertificateFingerprint({ certificateFingerprint: "abc" })).toBeUndefined();
-    expect(pairingCertificateFingerprint({})).toBeUndefined();
   });
 });

@@ -389,7 +389,9 @@ Limits to know about:
 - A link works for the address it names. If the machine's address changes, create a new link
   from a device that still reaches the machine, or at the machine itself.
 - The machine keeps its certificate across restarts and updates. If its Scient data is reset, it
-  makes a new one, and each device must be paired again with a new link.
+  makes a new one. On each device, remove the saved environment, then pair again with a new
+  link. A new link is refused while the old environment is still saved at that address, so that
+  a link cannot quietly change which machine a saved address trusts.
 - While it is on, the machine accepts connections on that port from every network it is attached
   to. A pairing link is still needed to get in. Follow your organization's rules for services on
   its network, and turn the setting off when you no longer need it.

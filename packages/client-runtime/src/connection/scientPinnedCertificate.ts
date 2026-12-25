@@ -22,8 +22,11 @@ export interface PinnedCertificate {
   readonly fingerprint: string;
 }
 
-/** Tells the platform's network stack to accept this certificate at this address while the app runs. */
-export type TrustPinnedCertificate = (certificate: PinnedCertificate) => Effect.Effect<void>;
+/**
+ * Tells the platform's network stack to accept this certificate at this address while the app
+ * runs. False when it did not: the address is not one a certificate can be pinned for.
+ */
+export type TrustPinnedCertificate = (certificate: PinnedCertificate) => Effect.Effect<boolean>;
 
 /** Null where the platform cannot be told: a browser, or a mobile app. */
 export class PinnedCertificateTrust extends Context.Reference<TrustPinnedCertificate | null>(
@@ -34,7 +37,7 @@ export class PinnedCertificateTrust extends Context.Reference<TrustPinnedCertifi
 ) {}
 
 /** The fingerprint a pairing input names, by itself or inside its link. */
-export function pairingCertificateFingerprint(input: {
+function pairingCertificateFingerprint(input: {
   readonly pairingUrl?: string;
   readonly certificateFingerprint?: string;
 }): string | undefined {
@@ -65,20 +68,65 @@ export const trustPinnedCertificate = Effect.fn(
       ),
     });
   }
-  yield* trust({ httpBaseUrl: route.httpBaseUrl, fingerprint: route.certificateFingerprint });
+  const trusted = yield* trust({
+    httpBaseUrl: route.httpBaseUrl,
+    fingerprint: route.certificateFingerprint,
+  });
+  // Without the pin the route would run unencrypted, or under whatever certificate answers.
+  if (!trusted) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg(
+          "An organization network route needs an https address written in numbers, such as https://192.0.2.10:3443.",
+        ),
+      ),
+    });
+  }
 });
+
+const sameOrigin = (left: string, right: string): boolean => {
+  try {
+    return new URL(left).origin === new URL(right).origin;
+  } catch {
+    return false;
+  }
+};
 
 /**
  * Trusts the certificate a pairing input names for `httpBaseUrl`, and returns what the saved
  * route keeps of it. Called before the first request, so the pairing code only reaches that server.
+ * A link cannot change what a saved route trusts at that address: its live session would then
+ * accept the link's certificate too.
  */
 export const trustPairingCertificate = Effect.fn(
   "clientRuntime.connection.scientPinnedCertificate.trustPairing",
 )(function* (
   input: { readonly pairingUrl?: string; readonly certificateFingerprint?: string },
   httpBaseUrl: string,
+  savedRoutes: ReadonlyArray<ConnectionRoute>,
 ) {
   const certificateFingerprint = pairingCertificateFingerprint(input);
+  if (
+    certificateFingerprint !== undefined &&
+    savedRoutes.some((route) => {
+      const profile = Option.getOrNull(route.profile);
+      return (
+        profile?._tag === "BearerConnectionProfile" &&
+        sameOrigin(profile.httpBaseUrl, httpBaseUrl) &&
+        profile.certificateFingerprint !== certificateFingerprint
+      );
+    })
+  ) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg(
+          "That address is already saved with a different certificate. If the machine's Scient data was reset, remove the saved environment first, then use the new link.",
+        ),
+      ),
+    });
+  }
   yield* trustPinnedCertificate(yield* PinnedCertificateTrust, {
     httpBaseUrl,
     certificateFingerprint,

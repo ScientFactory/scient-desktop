@@ -4054,6 +4054,8 @@
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Link remoto",
   "cae3558101435112": "Esta é uma rota da rede da organização, que só o app para desktop do Scient pode usar. Abra-a nele ou conecte-se de outra forma.",
+  "cd45dec68412977b": "Uma rota da rede da organização precisa de um endereço https escrito em números, como https://192.0.2.10:3443.",
+  "ee2b3e853c06a0c7": "Esse endereço já está salvo com outro certificado. Se os dados do Scient da máquina foram redefinidos, remova primeiro o ambiente salvo e depois use o novo link.",
   "8e52844c1ee827e5": ["A conexão com ", ["host"], " falhou inesperadamente."],
   "29896686c8f8f380": [["host"], " não respondeu durante a configuração da conexão."],
   "9d272cd97e977ff6": [["host"], " não respondeu a uma verificação de integridade da conexão."],

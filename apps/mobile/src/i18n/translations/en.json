@@ -4045,6 +4045,8 @@
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Remote link",
   "cae3558101435112": "This is an organization network route, which only the Scient desktop app can use. Open it there, or connect another way.",
+  "cd45dec68412977b": "An organization network route needs an https address written in numbers, such as https://192.0.2.10:3443.",
+  "ee2b3e853c06a0c7": "That address is already saved with a different certificate. If the machine's Scient data was reset, remove the saved environment first, then use the new link.",
   "8e52844c1ee827e5": [["host"], " connection failed unexpectedly."],
   "29896686c8f8f380": [["host"], " did not respond during connection setup."],
   "9d272cd97e977ff6": [["host"], " did not respond to a connection health check."],

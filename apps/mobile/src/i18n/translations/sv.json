@@ -4048,6 +4048,8 @@
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Fjärrlänk",
   "cae3558101435112": "Det här är en väg via organisationsnätverket som bara Scients skrivbordsapp kan använda. Öppna den där eller anslut på ett annat sätt.",
+  "cd45dec68412977b": "En väg via organisationsnätverket behöver en https-adress skriven med siffror, till exempel https://192.0.2.10:3443.",
+  "ee2b3e853c06a0c7": "Den adressen är redan sparad med ett annat certifikat. Om datorns Scient-data har återställts tar du först bort den sparade miljön och använder sedan den nya länken.",
   "8e52844c1ee827e5": ["Anslutningen till ", ["host"], " misslyckades oväntat."],
   "29896686c8f8f380": [["host"], " svarade inte när anslutningen konfigurerades."],
   "9d272cd97e977ff6": [["host"], " svarade inte på en hälsokontroll av anslutningen."],
