@@ -164,6 +164,55 @@ describe("a click whose target changes while it waits", () => {
     expect(await sent()).toEqual([]);
   });
 
+  it.each([
+    ["its label", `<button id="mark" data-item="A">Resend code in <b>900</b>s</button>`],
+    [
+      "what names its row",
+      `<ul><li><b>900</b> seconds ago <i>Ada</i><button id="mark" data-item="A">Open</button></li></ul>`,
+    ],
+  ])("interrupts at most once for a control when %s ticks by itself", async (_case, body) => {
+    await show(body);
+    await page.evaluate(`setInterval(() => { document.querySelector("b").textContent--; }, 150)`);
+    /** Presses by a new snapshot's ref, once the page has ticked on from it as in a model's turn. */
+    const pressLater = async () => {
+      const { accessibilityTree } = await ServerBrowserPage.snapshotMetadata({
+        page,
+        cdp,
+        renderScale: 1,
+        ...timeline,
+      });
+      const ref = /button .*?\[ref=(\S+?)\]/.exec(String(accessibilityTree))![1]!;
+      await page.evaluate(`globalThis.seen = document.querySelector("b").textContent`);
+      await page.waitForFunction(`document.querySelector("b").textContent < seen - 2`);
+      return clickWhile(`aria-ref=${ref}`, "");
+    };
+    const first = await pressLater();
+    if (first !== "sent") expect(first).toMatch(/was (not sent|stopped as it arrived)/);
+    // Every later press goes through, not only the next.
+    for (let press = 0; press < 3; press++) expect(await pressLater()).toBe("sent");
+    expect(await sent()).toHaveLength(first === "sent" ? 4 : 3);
+  });
+
+  it("is refused every time a number that names an item changes", async () => {
+    await show(`<button id="mark">Open ticket 101</button>`);
+    for (const next of [102, 103, 104]) {
+      const [ref] = await refsOf(`Open ticket ${next - 1}`);
+      await page.evaluate(`mark().textContent = "Open ticket ${next}"`);
+      expect(await clickWhile(ref!, "")).toMatch(/was not sent/);
+    }
+    expect(await sent()).toEqual([]);
+  });
+
+  it("is refused once when the agent's own earlier action renamed the control", async () => {
+    await show(`<input id="tick" type="checkbox" aria-label="Second" onchange="mark().textContent = 'Delete (2)'">
+      <button id="mark">Delete (1)</button>`);
+    const [tick, remove] = await refsOf("Second", "Delete (1)");
+    expect(await clickWhile(tick!, "")).toBe("sent");
+    expect(await clickWhile(remove!, "")).toMatch(/now reads "Delete \(2\)", so .* was not sent/);
+    expect(await clickWhile((await refsOf("Delete (2)"))[0]!, "")).toBe("sent");
+    expect(await sent()).toEqual(["Delete (2)"]);
+  });
+
   it("never repeats what the page hid when the target was chosen", async () => {
     await show(`<input type="password" value="hidden-value-1">
       <button id="mark" disabled>Use hidden-value-1</button>`);

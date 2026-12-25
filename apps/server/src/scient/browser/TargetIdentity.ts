@@ -17,6 +17,8 @@ export interface TargetIdentity {
   readonly item: Readonly<Record<string, string>>;
   /** What names the row, card or dialog holding the control. */
   readonly within: string;
+  /** All that row shows, up to a limit. */
+  readonly row: string;
   /** The rows and choices selected where the control is, with their place among the others. */
   readonly selected: ReadonlyArray<{
     readonly name: string;
@@ -82,10 +84,17 @@ interface PageRoot {
   querySelector(selector: string): PageElement | null;
   querySelectorAll(selector: string): ArrayLike<PageElement>;
 }
-type Recorded = WeakMap<object, TargetIdentity>;
-interface PageTask {
+type Ticking = "label" | "within" | "selected";
+interface Recorded {
   /** What the last snapshot's controls stood for. */
+  readonly controls: WeakMap<object, TargetIdentity>;
+  /** What an action was refused for when only its numbers had changed, kept between snapshots. */
+  readonly ticking: WeakMap<object, Set<Ticking>>;
+}
+interface PageTask {
   readonly recorded?: Recorded | undefined;
+  /** The target was named by its ref, so it stands for what the snapshot showed. */
+  readonly byRef?: boolean | undefined;
   readonly expected?: TargetIdentity | undefined;
   /** The agent acted since the snapshot, so what is selected may be its own doing. */
   readonly acted?: boolean | undefined;
@@ -96,10 +105,13 @@ interface PageTask {
 }
 
 /**
- * Without a target, reads every control into a map; with one, guards it. Serialized into the
- * page's main world, so it must not reference module scope.
+ * Given an element, guards it; otherwise reads every control into a map, after an earlier one.
+ * Serialized into the page's main world, so it must not reference module scope.
  */
-const pageTargets = (target: unknown, task: PageTask = {}): Recorded | Guard => {
+const pageTargets = (
+  target: { readonly previous?: Recorded | undefined } | PageElement,
+  task: PageTask = {},
+): Recorded | Guard => {
   const CONTROL =
     "a,button,input,select,textarea,summary,[onclick],[contenteditable],[role=button],[role=link]," +
     "[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=tab]," +
@@ -117,6 +129,9 @@ const pageTargets = (target: unknown, task: PageTask = {}): Recorded | Guard => 
   const BUSY =
     /^(?:(?:please wait|loading|saving|searching|checking|processing)\s*(?:…|\.{3})?|\p{L}+ing\s*(?:…|\.{3})|…|\.{3})?$/iu;
   const MAX = 200;
+  /** A number with its unit of time, and any word or sign that makes it name an item. */
+  const NUMBER =
+    /((?:#|\b(?:ids?|no|nr|number|item|order|ticket|invoice|case|issue|record|row|user|account|customer|product|sku|page|room|seat|step|version|part|chapter)\b)[\s.:#]*)?\d[\d.,:]*\s*(?:(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)\b)?/gi;
 
   const clean = (text: string | null | undefined) =>
     (text ?? "").replace(/\s+/g, " ").trim().slice(0, MAX);
@@ -271,6 +286,7 @@ const pageTargets = (target: unknown, task: PageTask = {}): Recorded | Guard => 
       link: href && !/^\s*(?:#|javascript:)/i.test(href) ? href : "",
       item: { ...(row ? rowItem(row, control) : {}), ...itemOf(control, "") },
       within: row ? rowName(row, control) : "",
+      row: row ? textOf(row) : "",
       selected,
       path,
       heading,
@@ -286,12 +302,29 @@ const pageTargets = (target: unknown, task: PageTask = {}): Recorded | Guard => 
     return null;
   };
   const known = (a: string, b: string) => !BUSY.test(a) && !BUSY.test(b) && a !== b;
+  const namesOf = (rows: TargetIdentity["selected"]) => rows.map(({ name }) => name).join(", ");
+  const namedBy = (of: TargetIdentity, what: Ticking) =>
+    what === "selected" ? namesOf(of.selected) : of[what];
+  const counted = (a: string, b: string) => {
+    const words = (text: string) =>
+      text.replace(NUMBER, (all: string, names?: string) => (names ? all : "0"));
+    return words(a) === words(b);
+  };
+  /** Whether only its numbers differ, as in a countdown, a clock or a count. */
+  const TICKED: Record<Ticking, (before: TargetIdentity, now: TargetIdentity) => boolean> = {
+    label: (before, now) => counted(before.label, now.label),
+    // A row named by a number alone is told apart by the rest of it.
+    within: (before, now) => counted(before.within, now.within) && counted(before.row, now.row),
+    selected: ({ selected: before }, { selected: now }) =>
+      counted(namesOf(before), namesOf(now)) &&
+      before.length === now.length &&
+      before.every(({ at }, index) => at === now[index]!.at),
+  };
   const selectionDiffers = (
     before: TargetIdentity["selected"],
     now: TargetIdentity["selected"],
   ): TargetChange | null => {
-    const names = (rows: TargetIdentity["selected"]) => rows.map(({ name }) => name).join(", ");
-    if (known(names(before), names(now))) return { what: "selected", now: names(now) };
+    if (known(namesOf(before), namesOf(now))) return { what: "selected", now: namesOf(now) };
     // Rows can begin alike. A row's text may tick, but another row is in another place.
     const moved = now.find(
       ({ at, text }, index) =>
@@ -299,14 +332,19 @@ const pageTargets = (target: unknown, task: PageTask = {}): Recorded | Guard => 
     );
     return moved ? { what: "selected", now: moved.text } : null;
   };
-  const differs = (before: TargetIdentity, now: TargetIdentity): TargetChange | null => {
+  const differs = (
+    before: TargetIdentity,
+    now: TargetIdentity,
+    ticking?: ReadonlySet<Ticking>,
+  ): TargetChange | null => {
+    const ticks = (what: Ticking) => ticking?.has(what) === true && TICKED[what](before, now);
     const item = itemDiffers(before, now.item);
     if (item) return item;
     // A link that still leads there is the same link, whatever its label counts.
     if (before.link && before.link === now.link) return null;
     for (const what of ["label", "within"] as const)
-      if (known(before[what], now[what])) return { what, now: now[what] };
-    const selected = selectionDiffers(before.selected, now.selected);
+      if (known(before[what], now[what]) && !ticks(what)) return { what, now: now[what] };
+    const selected = ticks("selected") ? null : selectionDiffers(before.selected, now.selected);
     if (selected) return selected;
     // An address alone also changes when a draft is saved, and a heading when it is edited.
     return before.path !== now.path && known(before.heading, now.heading)
@@ -314,8 +352,8 @@ const pageTargets = (target: unknown, task: PageTask = {}): Recorded | Guard => 
       : null;
   };
 
-  if (target === null) {
-    const recorded: Recorded = new WeakMap();
+  if (!("tagName" in target)) {
+    const controls: Recorded["controls"] = new WeakMap();
     const { document } = globalThis as unknown as { document: PageRoot };
     const about = page(document);
     const selection = selectionIn(document);
@@ -323,19 +361,19 @@ const pageTargets = (target: unknown, task: PageTask = {}): Recorded | Guard => 
       for (const element of Array.from(root.querySelectorAll("*"))) {
         if (element.shadowRoot) visit(element.shadowRoot);
         if (element.matches(CONTROL))
-          recorded.set(element, identify(element, about, selectedFor(element, selection)));
+          controls.set(element, identify(element, about, selectedFor(element, selection)));
       }
     };
     visit(document);
-    return recorded;
+    return { controls, ticking: target.previous?.ticking ?? new WeakMap() };
   }
 
-  const element = target as PageElement;
+  const element = target;
   const control = controlOf(element);
   const document = element.ownerDocument;
   const read = () => identify(control, page(document), selectedFor(control, selectionIn(document)));
   const now = read();
-  const recorded = task.recorded?.get(control);
+  const recorded = task.byRef ? task.recorded?.controls.get(control) : undefined;
   // Agents choose a row, then act on it, so after one of their actions what is selected counts
   // from when this action began.
   const identity =
@@ -357,15 +395,26 @@ const pageTargets = (target: unknown, task: PageTask = {}): Recorded | Guard => 
       (element.isContentEditable === true && path[0]?.contains(element) === true)
     );
   };
+  const changed = () => differs(identity, read(), task.recorded?.ticking.get(control));
+  /** One refusal shows the agent that a number changes by itself: another would never end. */
+  const refuse = () => {
+    const now = read();
+    const ticking = task.recorded?.ticking.get(control) ?? new Set<Ticking>();
+    for (const what of ["label", "within", "selected"] as const)
+      if (namedBy(identity, what) !== namedBy(now, what) && TICKED[what](identity, now))
+        ticking.add(what);
+    task.recorded?.ticking.set(control, ticking);
+  };
   const check = (event: Event) => {
     if (!event.isTrusted || !reaches(event)) return;
     if (state === "waiting") {
-      change = differs(identity, read());
+      change = changed();
+      if (change) refuse();
       // What is dropped was already picked up.
       const kept = task.at === "drop" ? "part" : "stopped";
       state = change ? kept : "sent";
       // What an action does to its own control, such as a toggle, is not a change under it.
-      if (state === "sent") task.recorded?.delete(control);
+      if (state === "sent") task.recorded?.controls.delete(control);
     } else if (
       state === "sent" &&
       ["pointerdown", "keydown", "beforeinput", "drop"].includes(event.type)
@@ -390,12 +439,16 @@ const pageTargets = (target: unknown, task: PageTask = {}): Recorded | Guard => 
   }[task.at ?? "press"];
   for (const type of inputs.split(" "))
     document.defaultView?.addEventListener(type, check, { capture: true, signal });
-  const changed = () => (state === "waiting" ? differs(identity, read()) : change);
   return {
     identity,
-    changed,
+    changed: () => {
+      if (state !== "waiting") return change;
+      const now = changed();
+      if (now) refuse();
+      return now;
+    },
     stop: () => {
-      const result = { state, change: changed() };
+      const result = { state, change: state === "waiting" ? changed() : change };
       events.abort();
       return result;
     },
@@ -422,20 +475,25 @@ const records = new WeakMap<Page, PageRecords>();
 /** Reads what the page's controls stand for, just before the snapshot that shows them. */
 export const recordTargets = async (page: Page) => {
   const taken: PageRecords = { frames: new Map(), acted: false };
-  for (const handle of records.get(page)?.frames.values() ?? []) dispose(handle);
+  const last = records.get(page)?.frames;
   records.set(page, taken);
   await Promise.all(
     page.frames().map((frame) =>
       answered(
         (async () => {
-          const handle = (await frame.evaluateHandle(pageTargets, null)) as JSHandle;
+          const previous = last?.get(frame);
+          const read = (after: object) =>
+            frame.evaluateHandle(pageTargets as (after: object) => Recorded, after);
+          // One from before the page navigated can't be passed to it.
+          const handle = await (previous ? read({ previous }).catch(() => read({})) : read({}));
           // A later snapshot reads the page again.
-          if (records.get(page) === taken) taken.frames.set(frame, handle as JSHandle<Recorded>);
+          if (records.get(page) === taken) taken.frames.set(frame, handle);
           else dispose(handle);
         })(),
       ),
     ),
   );
+  for (const handle of last?.values() ?? []) dispose(handle);
 };
 
 /** An agent's own action may select another row or open another record. */
@@ -486,33 +544,30 @@ const STARTED = /\bperforming [\w ]+ action\b/;
 /** The target of one action, with what it stood for when the action began. */
 export class HeldTarget {
   private readonly locator: Locator;
-  /** The snapshot's records, for a target named by its ref. */
+  private readonly byRef: boolean;
   private readonly records: PageRecords | undefined;
   private expected: TargetIdentity | undefined;
   private readonly at: PageTask["at"];
   private constructor(
     locator: Locator,
     at: PageTask["at"],
+    byRef: boolean,
     known: PageRecords | undefined,
     expected: TargetIdentity | undefined,
   ) {
     this.locator = locator;
     this.at = at;
+    this.byRef = byRef;
     this.records = known;
     this.expected = expected;
   }
 
   /**
    * Reads what `locator` stands for now, without waiting for it: a target the page has yet to
-   * show is read once it does. `fromSnapshot` reads what its snapshot showed instead.
+   * show is read once it does. `byRef` reads what its snapshot showed instead.
    */
-  static async hold(
-    page: Page,
-    locator: Locator,
-    fromSnapshot: boolean,
-    at: PageTask["at"] = "press",
-  ) {
-    const known = fromSnapshot ? records.get(page) : undefined;
+  static async hold(page: Page, locator: Locator, byRef: boolean, at: PageTask["at"] = "press") {
+    const known = records.get(page);
     const expected = await answered(
       (async () => {
         const elements = await locator.elementHandles();
@@ -521,7 +576,12 @@ export class HeldTarget {
           if (!element || elements.length !== 1) return undefined;
           const frame = known ? await element.ownerFrame() : null;
           const recorded = frame ? known?.frames.get(frame) : undefined;
-          const guard = await HeldTarget.guardOn(element, { recorded, acted: known?.acted, at });
+          const guard = await HeldTarget.guardOn(element, {
+            recorded,
+            byRef,
+            acted: known?.acted,
+            at,
+          });
           const identity = await guard.identity();
           await guard.stop();
           return identity;
@@ -530,7 +590,7 @@ export class HeldTarget {
         }
       })(),
     );
-    return new HeldTarget(locator, at, known, expected);
+    return new HeldTarget(locator, at, byRef, known, expected);
   }
 
   private static async guardOn(
@@ -552,6 +612,7 @@ export class HeldTarget {
       HeldTarget.guardOn(element, {
         expected: this.expected,
         recorded: frame ? this.records?.frames.get(frame) : undefined,
+        byRef: this.byRef,
         acted: this.records?.acted,
         at: this.at,
         forMs: Math.ceil(timeoutMs),
