@@ -46,6 +46,9 @@ import {
   type ConnectionAttemptError,
 } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
+// SCIENT-FORK:START — organization network routes.
+import { PinnedCertificateTrust, trustPairingCertificate } from "./scientPinnedCertificate.ts";
+// SCIENT-FORK:END
 import * as EnvironmentRegistry from "./registry.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import { executeConnectedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
@@ -63,6 +66,10 @@ export interface PairingConnectionInput {
   readonly pairingUrl?: string;
   readonly host?: string;
   readonly pairingCode?: string;
+  // SCIENT-FORK:START — an organization network link names the server's certificate.
+  /** For `host` and `pairingCode` taken from such a link; a `pairingUrl` carries its own. */
+  readonly certificateFingerprint?: string;
+  // SCIENT-FORK:END
   readonly expectedEnvironmentId?: EnvironmentId;
 }
 
@@ -150,6 +157,17 @@ const preparePairingRegistration = Effect.fn(
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
   const presentation = yield* ClientCapabilities.ClientPresentation;
+  // SCIENT-FORK:START — an organization network link's certificate is trusted before the first
+  // request, and never in place of what a saved route trusts at that address.
+  const savedEntries = yield* SubscriptionRef.get(
+    (yield* EnvironmentRegistry.EnvironmentRegistry).entries,
+  );
+  const pinnedCertificate = yield* trustPairingCertificate(
+    input,
+    target.httpBaseUrl,
+    [...savedEntries.values()].flatMap(connectionRoutes),
+  );
+  // SCIENT-FORK:END
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
@@ -173,6 +191,7 @@ const preparePairingRegistration = Effect.fn(
       label: descriptor.label,
       httpBaseUrl: target.httpBaseUrl,
       wsBaseUrl: target.wsBaseUrl,
+      ...pinnedCertificate, // SCIENT-FORK
     }),
   };
   // The registry checks again under its lease; this early check keeps a refused code unspent.
@@ -473,6 +492,11 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       ...(entry.profile.value.pairedOver === undefined
         ? {}
         : { pairedOver: entry.profile.value.pairedOver }),
+      // SCIENT-FORK:START — the certificate is the server's, whatever address reaches it.
+      ...(entry.profile.value.certificateFingerprint === undefined
+        ? {}
+        : { certificateFingerprint: entry.profile.value.certificateFingerprint }),
+      // SCIENT-FORK:END
     }),
     credential: credential.value,
   });
@@ -552,6 +576,7 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const pinnedCertificateTrust = yield* PinnedCertificateTrust; // SCIENT-FORK
 
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
@@ -562,6 +587,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(PinnedCertificateTrust, pinnedCertificateTrust), // SCIENT-FORK
     ),
     pairDirectly: Effect.fnUntraced(
       function* (input) {
@@ -570,6 +596,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(PinnedCertificateTrust, pinnedCertificateTrust), // SCIENT-FORK
     ),
     registerSsh: Effect.fnUntraced(
       function* (input) {

@@ -313,6 +313,8 @@
     "./pull-request-selection": "./src/pullRequestSelection.ts",
     "./provider-clients": "./src/providerClients.ts",
     "./scient-provider-clients": "./src/scientProviderClients.ts",
+    "./scient-organization-network": "./src/scientOrganizationNetwork.ts",
+    "./scient-pinned-certificate": "./src/connection/scientPinnedCertificate.ts",
     "./provider-instance-ids": "./src/providerInstanceIds.ts",
     "./pull-request-references": "./src/pullRequestReferences.ts",
     "./composer-editor/rich-text": "./src/composerEditor/richText.ts",

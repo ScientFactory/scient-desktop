@@ -236,6 +236,8 @@ export const make = Effect.gen(function* () {
       attachmentUploads: true,
       accessTokenRenewal: true,
       sessionKeyPairing: true,
+      // SCIENT-FORK: the organization network listener.
+      organizationNetwork: true,
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
       // SCIENT-FORK: larger files in chunks on any route.

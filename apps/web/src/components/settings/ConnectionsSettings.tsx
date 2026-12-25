@@ -157,6 +157,11 @@ import {
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+// SCIENT-FORK:START — the organization network listener: its row and its pairing links.
+import { withOrganizationNetworkEndpoints } from "@t3tools/client-runtime/scient-organization-network";
+import { useOrganizationNetworkStatus } from "~/scient/organizationNetwork/organizationNetwork";
+import { OrganizationNetworkRow } from "~/scient/organizationNetwork/OrganizationNetworkRow";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Accounts: removing a computer deletes the sign-ins copied there.
 import { copiesStayToast, withdrawCopies } from "~/scient/accounts/remoteSessions";
 // SCIENT-FORK:END
@@ -721,6 +726,21 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const visibleDesktopAdvertisedEndpoints = tailscaleHttpsEndpoint
     ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
     : visibleDesktopNetworkAdvertisedEndpoints;
+  // SCIENT-FORK:START — the organization network listener is one more address to pair through.
+  const organizationNetworkStatus = useOrganizationNetworkStatus(
+    showsAccess &&
+      canReadAccess &&
+      accessEnvironment?.serverConfig?.environment.capabilities.organizationNetwork === true
+      ? accessEnvironmentId
+      : null,
+  );
+  const pairingEndpoints = withOrganizationNetworkEndpoints(
+    visibleDesktopAdvertisedEndpoints,
+    organizationNetworkStatus,
+    m,
+    isPrimaryAccess && !desktopBridge ? window.location.origin : null,
+  );
+  // SCIENT-FORK:END
   const defaultDesktopNetworkAdvertisedEndpoint = selectPairingEndpoint(
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
@@ -1135,6 +1155,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     (accessPolicy !== undefined && isManagedSettingPath(accessPolicy, "enablePreviewTunnel")
       ? gt`Managed by ${{ organization: accessPolicy.organization }}.`
       : undefined);
+  // SCIENT-FORK:START — the organization network listener is a way in for other devices.
+  const organizationNetworkDenial =
+    managedCapabilityDenial(accessPolicy, "remoteClients", m) ??
+    (accessPolicy !== undefined && isManagedSettingPath(accessPolicy, "organizationNetwork")
+      ? gt`Managed by ${{ organization: accessPolicy.organization }}.`
+      : undefined);
+  // SCIENT-FORK:END
   const primarySettings = (
     <>
       {renameDialog}
@@ -1154,7 +1181,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               credentials: createdPairingCredentials,
               servedByEnvironment: isPrimaryAccess,
               endpointUrl: desktopServerExposureState?.endpointUrl,
-              endpoints: visibleDesktopAdvertisedEndpoints,
+              endpoints: pairingEndpoints, // SCIENT-FORK
               defaultEndpointKey: defaultDesktopAdvertisedEndpointKey,
             },
           })}
@@ -1319,6 +1346,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 }
               />
             ) : null}
+            {/* SCIENT-FORK:START — the organization network listener. */}
+            {accessServerConfig?.environment.capabilities.organizationNetwork ? (
+              <OrganizationNetworkRow
+                title={searchableSetting("organization-network").title}
+                settings={accessServerConfig.settings.organizationNetwork}
+                status={organizationNetworkStatus}
+                canWrite={canWriteAccess}
+                managed={organizationNetworkDenial}
+                onChange={(organizationNetwork) =>
+                  void updateAccessSettings({ organizationNetwork })
+                }
+              />
+            ) : null}
+            {/* SCIENT-FORK:END */}
             {accessEnvironment ? (
               <details className="group px-3 sm:px-4">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">

@@ -2085,6 +2085,17 @@ export const SETTINGS_SEARCH_ITEMS = [
       msg("localhost loopback port forwarding open on this device browser tabs stream security"),
     ],
   },
+  // SCIENT-FORK:START — the organization network listener.
+  {
+    id: "organization-network",
+    title: msg("Organization network"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [
+      msg("vpn university company campus institution direct encrypted https certificate port"),
+    ],
+  },
+  // SCIENT-FORK:END
   {
     id: "connections-environment",
     title: msg("This machine"),

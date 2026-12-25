@@ -23,6 +23,9 @@ import {
   SshConnectionTarget,
 } from "./model.ts";
 import { mSource, msg } from "gt-i18n";
+// SCIENT-FORK:START — organization network routes.
+import { isOrganizationNetworkRoute } from "./scientPinnedCertificate.ts";
+// SCIENT-FORK:END
 import type { M } from "gt-i18n";
 
 export type ConnectionRouteKind =
@@ -303,6 +306,9 @@ export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mS
         : "SSH";
     }
     default:
+      // SCIENT-FORK:START — named for how it is reached; its address can be in any range.
+      if (isOrganizationNetworkRoute(route)) return resolve(msg("Organization network"));
+      // SCIENT-FORK:END
       return addressLabelText(kind, routeHttpBaseUrl(route), resolve);
   }
 }
@@ -502,6 +508,11 @@ function withNetwork(route: ConnectionRoute, tailscale: boolean): ConnectionRout
         ...(profile.authorization === undefined ? {} : { authorization: profile.authorization }),
         ...(tailscale ? { network: "tailscale" as const } : {}),
         ...(profile.pairedOver === undefined ? {} : { pairedOver: profile.pairedOver }),
+        // SCIENT-FORK:START
+        ...(profile.certificateFingerprint === undefined
+          ? {}
+          : { certificateFingerprint: profile.certificateFingerprint }),
+        // SCIENT-FORK:END
       }),
     ),
   };

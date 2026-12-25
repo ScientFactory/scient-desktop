@@ -198,6 +198,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   localServerStop: Schema.optionalKey(Schema.Boolean),
   /** Honors `enablePreviewTunnel`; hide the switch where absent, since the tunnel stays on there. */
   previewTunnelSetting: Schema.optionalKey(Schema.Boolean),
+  // SCIENT-FORK: serves the organization network listener and its `organizationNetwork` setting.
+  organizationNetwork: Schema.optionalKey(Schema.Boolean),
   /** Server understands thread.pull-request.link / .unlink, exposes `pullRequests` on
   threads, and routes PullRequestRef.host across projects on the same host. Same
   version-skew contract as threadSettlement. */

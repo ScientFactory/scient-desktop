@@ -122,6 +122,12 @@ export function AddEnvironmentDialog({
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
+  // SCIENT-FORK:START — a pasted organization network link names the certificate of its host.
+  const pastedCertificateRef = useRef<{
+    readonly host: string;
+    readonly certificateFingerprint: string;
+  } | null>(null);
+  // SCIENT-FORK:END
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
   const [savedBackendSshUsername, setSavedBackendSshUsername] = useState("");
   const [savedBackendSshPort, setSavedBackendSshPort] = useState("");
@@ -254,8 +260,14 @@ export function AddEnvironmentDialog({
     }
 
     const expected = routeTarget ?? prefill;
+    const pastedCertificate = pastedCertificateRef.current; // SCIENT-FORK
     const result = await connectPairing({
       ...remotePairingInput,
+      // SCIENT-FORK:START — only for the host the link named, should the field be edited after.
+      ...(pastedCertificate !== null && pastedCertificate.host === remotePairingInput.host
+        ? { certificateFingerprint: pastedCertificate.certificateFingerprint }
+        : {}),
+      // SCIENT-FORK:END
       ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
     });
     if (result._tag === "Failure") {
@@ -378,6 +390,15 @@ export function AddEnvironmentDialog({
     if (parsedPairingUrl) {
       setSavedBackendHost(parsedPairingUrl.host);
       setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
+      // SCIENT-FORK:START
+      pastedCertificateRef.current =
+        parsedPairingUrl.certificateFingerprint === undefined
+          ? null
+          : {
+              host: parsedPairingUrl.host,
+              certificateFingerprint: parsedPairingUrl.certificateFingerprint,
+            };
+      // SCIENT-FORK:END
       return;
     }
     setSavedBackendHost(value);

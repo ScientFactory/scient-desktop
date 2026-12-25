@@ -20,6 +20,9 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+// SCIENT-FORK:START — organization network addresses have no QR code.
+import { isOrganizationNetworkEndpoint } from "@t3tools/client-runtime/scient-organization-network";
+// SCIENT-FORK:END
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { CheckIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
@@ -480,10 +483,19 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
           ) : (
             <div className="flex size-[192px] shrink-0 items-center justify-center self-center rounded-xl border border-border/50 p-4 sm:self-start">
               <p className="text-center text-2xs text-muted-foreground/70">
-                <T>
-                  No QR for this endpoint. Another device scanning a loopback link would dial
-                  itself; copy the URL for use on this machine instead.
-                </T>
+                {/* SCIENT-FORK:START — phones scan QR codes; this address needs the desktop app. */}
+                {selectedQrOption !== null && isOrganizationNetworkEndpoint(selectedQrOption) ? (
+                  <T>
+                    No QR for this address. Copy the link and open it in the Scient desktop app on
+                    the other computer.
+                  </T>
+                ) : (
+                  <T>
+                    No QR for this endpoint. Another device scanning a loopback link would dial
+                    itself; copy the URL for use on this machine instead.
+                  </T>
+                )}
+                {/* SCIENT-FORK:END */}
               </p>
             </div>
           )}

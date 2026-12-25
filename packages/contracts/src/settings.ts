@@ -113,6 +113,12 @@ import { PullRequestMergeMethod } from "./pullRequest.ts";
 // SCIENT-FORK: conversation-fork preferences.
 import { ScientForkSettings, ScientForkSettingsPatch } from "./scientForkSettings.ts";
 import { ScientSourcesSettings, ScientSourcesSettingsPatch } from "./scient/sourcesSettings.ts";
+// SCIENT-FORK:START — the organization network listener.
+import {
+  OrganizationNetworkSettings,
+  OrganizationNetworkSettingsPatch,
+} from "./scient/organizationNetwork.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Agent's own idle compaction default.
 import { scientAgentIdleCompactionDefault } from "./scient/idleCompaction.ts";
 // SCIENT-FORK:END
@@ -2106,6 +2112,8 @@ export const ServerSettings = Schema.Struct({
   scientFork: ScientForkSettings,
   // SCIENT-FORK: Library registry contact.
   scientSources: ScientSourcesSettings,
+  // SCIENT-FORK: the organization network listener.
+  organizationNetwork: OrganizationNetworkSettings,
   reviewGuidesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   reviewGuideModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2927,6 +2935,8 @@ export const ServerSettingsPatch = Schema.Struct({
   scientFork: Schema.optionalKey(ScientForkSettingsPatch),
   // SCIENT-FORK: Library registry contact.
   scientSources: Schema.optionalKey(ScientSourcesSettingsPatch),
+  // SCIENT-FORK: the organization network listener.
+  organizationNetwork: Schema.optionalKey(OrganizationNetworkSettingsPatch),
   scientificComputing: Schema.optionalKey(ScientificComputingSettingsPatch),
   reviewGuidesEnabled: Schema.optionalKey(Schema.Boolean),
   reviewGuideModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
@@ -3052,7 +3062,11 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "organizationNetwork" // SCIENT-FORK
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||

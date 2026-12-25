@@ -359,6 +359,9 @@ import {
 // SCIENT-FORK:START — Scient Connect on the desktop's own computer.
 import * as ScientConnectHost from "./scient/connect/ScientConnectHost.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — the organization network listener.
+import * as OrganizationNetworkListener from "./scient/organizationNetwork/OrganizationNetworkListener.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Cloud state shared with turn admission.
 import * as CloudSyncState from "./scient/cloud/CloudSyncState.ts";
 // SCIENT-FORK:END
@@ -562,6 +565,9 @@ const layerHttpServer = Layer.unwrap(
         )
       : layerListen;
     return PrivateNetworkListener.layer(() => httpServer!).pipe(
+      // SCIENT-FORK:START — the organization network listener hands its connections to this server.
+      Layer.merge(OrganizationNetworkListener.layerHttpConnections(() => httpServer!)),
+      // SCIENT-FORK:END
       Layer.provideMerge(layerServe),
       Layer.merge(SpawnWorker.layerServer),
       Layer.merge(layerFileSystem),
@@ -1747,6 +1753,9 @@ export const layerApplication = Layer.unwrap(
           Layer.provideMerge(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
         ),
       ),
+      // SCIENT-FORK:END
+      // SCIENT-FORK:START — the organization network listener follows its setting.
+      Layer.provide(OrganizationNetworkListener.layer),
       // SCIENT-FORK:END
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.

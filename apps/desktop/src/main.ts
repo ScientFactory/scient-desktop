@@ -27,6 +27,9 @@ import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 // SCIENT-FORK:START — keep the computer awake while threads work.
 import * as DesktopKeepAwake from "./scient/keepAwake/DesktopKeepAwake.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — organization network routes trust the server's own certificate.
+import * as DesktopPinnedCertificates from "./scient/pinnedCertificates/DesktopPinnedCertificates.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient keeps running in the background.
 import * as DesktopBackgroundRunning from "./scient/backgroundRunning/DesktopBackgroundRunning.ts";
 import * as DesktopBackgroundFacts from "./scient/backgroundRunning/DesktopBackgroundFacts.ts";
@@ -300,6 +303,9 @@ const layerDesktopLocalEnvironmentAuth = DesktopLocalEnvironmentAuth.layer.pipe(
 const layerDesktopApplication = Layer.mergeAll(
   // SCIENT-FORK:START — keep the computer awake while threads work.
   DesktopKeepAwake.layer,
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — organization network routes trust the server's own certificate.
+  DesktopPinnedCertificates.layer,
   // SCIENT-FORK:END
   // SCIENT-FORK: Scient keeps running in the background.
   DesktopBackgroundRunning.layer,

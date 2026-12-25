@@ -3533,3 +3533,43 @@ out, and Scient's sessions still apply such a choice after the reply; it waits f
 session-owned model in #1516. Not ported: #58094, because a view switch keeps the shared
 session in Scient rather than flushing it, and an explicit flush there includes edits typed while
 it runs.
+
+## Organization network
+
+T3 reaches a machine on a private network over plain HTTP or through Tailscale Serve. Scient adds
+a TLS listener for networks where neither fits, such as a university VPN: the
+`organizationNetwork` server setting opens a second port that serves the same HTTP server under
+a certificate the server signs itself, and pairing links for it carry the certificate's
+fingerprint (see [remote access](docs/user/remote-access.md#organization-network) and
+[SECURITY.md](SECURITY.md#scient-organization-network)).
+
+The code is Scient-owned: `apps/server/src/scient/organizationNetwork/`,
+`apps/desktop/src/scient/pinnedCertificates/`, `apps/web/src/scient/organizationNetwork/`,
+`packages/contracts/src/scient/organizationNetwork.ts`,
+`packages/client-runtime/src/scientOrganizationNetwork.ts`,
+`packages/client-runtime/src/connection/scientPinnedCertificate.ts` and
+`packages/shared/src/scientPinnedCertificate.ts`. The seams in T3 files are marked regions:
+
+- Server: the listener's layers in `server.ts`, its RPC in `ws.ts`, `rpc.ts`,
+  `RpcAuthorization.ts` and `RpcInstrumentation.ts`, the setting in `settings.ts` and
+  `serverSettings.ts`, the capability in `environment.ts` and `ServerEnvironment.ts`, and the
+  exemption in `startupAccess.ts` that keeps a private-network server from closing the
+  listener's connections, and the direct-route case in `auth/utils.ts`
+  (`isDirectRouteRequest`), without which a peer on a public-range organization address loses
+  large uploads.
+- Client runtime: `certificateFingerprint` on `BearerConnectionProfile` (`catalog.ts`), the
+  trust call before the first request in `onboarding.ts` and `resolver.ts`, the route label and
+  `withNetwork` in `routes.ts`, the link, QR and hint branches in `environmentAccess.ts`, the
+  VPN step in `diagnosis.ts`, and the subscription tag in `rpc/client.ts`.
+- Desktop: the IPC method and layer in `main.ts`, `preload.ts`, `DesktopIpcHandlers.ts` and
+  `ipc/channels.ts`.
+- Web: the trust layer in `connection/runtime.ts`, the row and addresses in
+  `ConnectionsSettings.tsx`, the no-QR text in `AuthorizedClientsSettings.tsx`, the pasted
+  link's certificate in `ConnectionsSettings.logic.ts` and `AddEnvironmentDialog.tsx`, and the
+  search entry in `settingsSearch.ts`.
+
+Mobile clients cannot be told to trust a certificate by fingerprint, so they refuse these routes
+with a message and the addresses have no QR code. When T3 changes how a bearer profile is
+rebuilt (`withNetwork`, `prepareBearerConnectionUpdate`), keep `certificateFingerprint` on the
+rebuilt profile: a route that loses it connects to nothing. When T3 adds its own TLS listener or
+certificate pinning, compare and prefer its mechanism.

@@ -26,6 +26,13 @@ import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
+// SCIENT-FORK:START — organization network addresses.
+import { withPairingCertificateFingerprint } from "@t3tools/shared/scientPinnedCertificate";
+import {
+  isOrganizationNetworkEndpoint,
+  organizationNetworkShareHint,
+} from "./scientOrganizationNetwork.ts";
+// SCIENT-FORK:END
 import { parseUrl } from "@t3tools/shared/url";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import * as DateTime from "effect/DateTime";
@@ -403,6 +410,9 @@ export function pairingScopeWarning(scope: AuthGrantScope, resolve: M = mSource)
 
 /** Never offer loopback URLs as QR targets; scanning devices would connect to themselves. */
 function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
+  // SCIENT-FORK:START — phones scan QR codes, and only the desktop app can use this address.
+  if (isOrganizationNetworkEndpoint(endpoint)) return false;
+  // SCIENT-FORK:END
   return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
 }
 
@@ -481,6 +491,14 @@ export function resolveAdvertisedEndpointPairingUrl(
   credential: string,
   hostedAppUrl: string,
 ): string {
+  // SCIENT-FORK:START — the link names the server's own certificate beside the code.
+  if (endpoint.certificateFingerprint !== undefined) {
+    return withPairingCertificateFingerprint(
+      resolveDirectPairingUrl(endpoint.httpBaseUrl, credential),
+      endpoint.certificateFingerprint,
+    );
+  }
+  // SCIENT-FORK:END
   if (endpoint.compatibility.hostedHttpsApp === "compatible") {
     return (
       resolveHostedPairingUrl(endpoint.httpBaseUrl, credential, hostedAppUrl) ??
@@ -524,6 +542,10 @@ export function isHostedAppPairingUrl(value: string): boolean {
 }
 
 function endpointShareHint(endpoint: AdvertisedEndpoint, url: string, resolve: M): string {
+  // SCIENT-FORK:START
+  if (isOrganizationNetworkEndpoint(endpoint))
+    return organizationNetworkShareHint(endpoint, resolve);
+  // SCIENT-FORK:END
   if (isHostedAppPairingUrl(url)) {
     return resolve(msg("Opens the hosted app, no install needed"));
   }

@@ -31,6 +31,7 @@ import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
 // SCIENT-FORK:START — the keep-awake IPC handler needs its service.
 import * as DesktopKeepAwake from "../scient/keepAwake/DesktopKeepAwake.ts";
+import * as DesktopPinnedCertificates from "../scient/pinnedCertificates/DesktopPinnedCertificates.ts";
 import * as DesktopBackgroundRunning from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
 import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
@@ -219,6 +220,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.mock(DesktopRendererHistory.DesktopRendererHistory, { shutdown: Effect.void }),
       // SCIENT-FORK:START — the keep-awake IPC handler needs its service.
       Layer.mock(DesktopKeepAwake.DesktopKeepAwake, {}),
+      Layer.succeed(DesktopPinnedCertificates.DesktopPinnedCertificates, { trust: () => false }),
       Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
       Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
       Layer.mock(DesktopBackgroundRunning.DesktopBackgroundRunning, { start: Effect.void }),

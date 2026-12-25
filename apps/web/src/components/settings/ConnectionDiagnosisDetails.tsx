@@ -1,4 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+// SCIENT-FORK:START — organization network routes answer only on that network.
+import { isOrganizationNetworkRoute } from "@t3tools/client-runtime/scient-pinned-certificate";
+// SCIENT-FORK:END
 import { useAtomValue } from "@effect/atom-react";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -51,6 +54,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
             relayStatus: relayOnly ? Option.getOrNull(relayStatus ?? Option.none()) : null,
             clientVersion: APP_VERSION,
             serverVersion: environment.serverConfig?.environment.serverVersion,
+            organizationNetwork: routes.some(isOrganizationNetworkRoute), // SCIENT-FORK
           },
           m,
         )

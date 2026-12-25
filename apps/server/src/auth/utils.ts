@@ -17,6 +17,8 @@ import * as Mac from "effect/crypto/Mac";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
+import { isOrganizationNetworkConnection } from "../scient/organizationNetwork/secureSocket.ts"; // SCIENT-FORK
+
 const SESSION_COOKIE_NAME = "t3_session";
 
 /** Cookies span ports; use separate names for servers sharing a hostname. */
@@ -195,6 +197,15 @@ function isForwarded(request: HttpServerRequest.HttpServerRequest): boolean {
 export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
   // Cloudflare tunnels can look like loopback even with no forwarded address.
   if (request.headers["cf-ray"] !== undefined) return false;
+  // SCIENT-FORK:START — the organization network listener is dialed directly on any address,
+  // public ranges included; only a proxy in front of it could carry relayed traffic.
+  if (
+    isOrganizationNetworkConnection((request.source as { readonly socket?: unknown }).socket) &&
+    !isForwarded(request)
+  ) {
+    return true;
+  }
+  // SCIENT-FORK:END
   const address = resolveClientIpAddress(request);
   if (address === undefined || NodeNet.isIP(address) === 0) return false;
   // A proxy can carry public traffic even on loopback. Tailscale Serve forwards a tailnet IP.

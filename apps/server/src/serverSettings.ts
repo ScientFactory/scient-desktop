@@ -1119,6 +1119,8 @@ const unreadableSettings = (
   deleteOldToolCalls: false,
   requireConnectDeviceApproval: true,
   enablePreviewTunnel: false,
+  // SCIENT-FORK: a listener on every interface stays closed.
+  organizationNetwork: { ...managed.defaults.organizationNetwork, enabled: false },
   enableAgentBrowserAccess: false,
   defaultRuntimeMode: "approval-required",
   sidebarAutoSettleAfterDays: null,
