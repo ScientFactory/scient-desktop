@@ -75,6 +75,33 @@ describe("Oh My Pi command policy", () => {
     expect(ompCommandDecision("/scient-status", skill)).toBe("mutator");
   });
 
+  it("runs the text tool call switch and names the builtins Scient does not run", () => {
+    // Oh My Pi 19.8.14 offers these to RPC hosts.
+    const current = compileOmpCommandCatalog([
+      { name: "help", source: "builtin" },
+      { name: "text-tools", description: "Allow tool calls written as text", source: "builtin" },
+      { name: "loop", source: "builtin" },
+      { name: "guided-goal", source: "builtin" },
+      { name: "dose", source: "builtin" },
+      { name: "effort", source: "builtin" },
+    ]);
+    expect(current.advertised.map((command) => command.name)).toEqual(["help", "text-tools"]);
+    expect(ompCommandDecision("/text-tools on", current)).toBe("allowed");
+    expect(ompCommandDecision("/text-tools", current)).toBe("allowed");
+    expect(ompCommandDecision("/loop 3 run the tests", current)).toBe("unavailable");
+    expect(ompCommandDecision("/loop:off", current)).toBe("unavailable");
+    expect(ompCommandDecision("/guided-goal ship it", current)).toBe("unavailable");
+    expect(ompCommandDecision("/dose off", current)).toBe("unavailable");
+    // Other unqualified builtins still read as configuration.
+    expect(ompCommandDecision("/effort high", current)).toBe("mutator");
+    // An older agent offers none of them and takes the text as a message.
+    expect(ompCommandDecision("/loop 3 run the tests", catalog)).toBe("not-a-command");
+    expect(ompCommandDecision("/text-tools on", catalog)).toBe("not-a-command");
+    // A skill or extension of the same name is not the builtin.
+    const skill = compileOmpCommandCatalog([{ name: "text-tools", source: "skill" }]);
+    expect(ompCommandDecision("/text-tools on", skill)).toBe("mutator");
+  });
+
   it("parses command names the way Oh My Pi does", () => {
     // Builtins split on the first whitespace or ":" (parseSlashCommand), so a
     // colon suffix or a path after the name still runs the builtin.

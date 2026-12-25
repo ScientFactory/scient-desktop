@@ -47,7 +47,17 @@ const OMP_QUALIFIED_COMMANDS = [
   // These start the local dashboard and report its address.
   "stats",
   "trace",
+  // Whether tool calls a model writes as text run, saved per model (Oh My Pi 19.8.14). The
+  // agent asks once per session; this command is the only way to change the answer later.
+  "text-tools",
 ] as const;
+
+/**
+ * Builtins the agent offers a host that Scient does not run yet: loop mode re-sends a prompt
+ * on its own, a guided goal starts goal mode from a chat, and doses steer a model's neurons.
+ * They answer as unavailable, since none of them is a provider setting.
+ */
+const OMP_UNSUPPORTED_COMMANDS = ["loop", "guided-goal", "dose"] as const;
 
 /**
  * Commands of Scient's own extensions: a status report and an idempotent model reload. The
@@ -58,6 +68,7 @@ const SCIENT_EXTENSION_COMMANDS = new Set(["scient-status", "scient-models-refre
 
 const mutators = new Set<string>(OMP_SESSION_MUTATOR_COMMANDS);
 const qualified = new Set<string>(OMP_QUALIFIED_COMMANDS);
+const unsupported = new Set<string>(OMP_UNSUPPORTED_COMMANDS);
 
 export interface OmpCatalogCommand {
   readonly name: string;
@@ -168,6 +179,8 @@ export const ompCommandDecision = (
     if (!catalog.known.has("session")) return "unavailable";
     return args === "info" || /^info\s/u.test(args) ? "allowed" : "mutator";
   }
+  // An agent that does not offer one of these treats the text as a message, as before.
+  if (unsupported.has(builtin) && catalog.known.has(builtin)) return "unavailable";
   for (const name of [builtin, extension]) {
     if (catalog.known.has(name) && !catalog.allowed.has(name)) return "mutator";
   }
