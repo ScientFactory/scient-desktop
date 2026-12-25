@@ -23,7 +23,7 @@ export function ProviderUsageAccess(props: {
     <GroupedSection footer={reads}>
       <ToggleRow
         title={m(msg("Usage access"))}
-        value={instance.usageAccess === "allowed"}
+        value={instance.usageAccess !== "denied"} // SCIENT-FORK: unanswered counts as allowed
         disabled={props.disabled}
         onChange={(allowed) =>
           props.onApply(

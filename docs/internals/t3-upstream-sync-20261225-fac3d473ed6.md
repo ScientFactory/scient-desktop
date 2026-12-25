@@ -45,8 +45,17 @@ The upstream push URL is `DISABLED`. The upstream pointer stays fixed at the tar
 - **Chat.** Take T3's thread lifecycle handling and drop `useActiveRunStop`.
 - **Storage cleanup.** Scient frees only installed packages in a kept worktree. Tagged
   build caches stay, inside Scient's guarded removal.
-- **Pull request tools.** Take T3's branch target. Keep the `url` input and the
-  guard for projects with several repositories.
+- **Pull request tools.** Take T3's branch target, including its default to the latest
+  created pull request. Scient refused that default when a branch name existed in two
+  repositories, with no owner decision. Keep the `url` input.
+- **Host tools.** A lazily loaded adapter now takes Scient's tools unless its driver says
+  it cannot. Copilot had not opted in, so its first live conversation had none. Ten
+  drivers no longer need their own flag.
+- **Scient Connect.** A computer that sets up Scient Connect itself reports its choice with
+  the link state, and unlinking it from any client turns it off for good. The new switches
+  for several environments would otherwise miss one that was still connecting.
+- **Custom models.** ACP agents list saved custom models again. They were missing on the
+  web before this merge.
 - **Keyboard.** Ctrl+Tab still moves between right panel tabs. T3's late defaults that
   gave it to threads are not added.
 - **Agent access.** Decision A stands. The gateway, its OAuth client and the command relay

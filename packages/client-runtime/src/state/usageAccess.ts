@@ -124,7 +124,7 @@ export function usageAccessReadsSentence(driver: string, resolve: M = mSource): 
     case "opencode":
       return resolve(msg("Reads its usage database and Go key."));
     case "cursor":
-      return resolve(msg("Reads your account's usage from Cursor."));
+      return resolve(msg("Reads your account's usage from Grok Build."));
     case "codex":
     case "pi":
     case "muse":

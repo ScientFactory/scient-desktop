@@ -1690,7 +1690,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         }),
     );
 
-    it.effect("keeps a created PR on its original host and disambiguates identical branches", () =>
+    it.effect("keeps a created PR on its host and defaults to the latest of one branch", () =>
       Effect.gen(function* () {
         const edits: Array<unknown> = [];
         const api = makeLink(88, {
@@ -1709,8 +1709,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const single = yield* followUp([api]);
         yield* single.call("pull_request_update", { body: "One" });
         const several = yield* followUp([api, site]);
-        yield* Effect.flip(several.call("pull_request_update", { body: "Ambiguous" }));
-        yield* several.call("pull_request_update", { url: site.url, body: "Two" });
+        yield* several.call("pull_request_update", { body: "Two" });
         expect(edits).toEqual([
           {
             projectId: PROJECT_ID,

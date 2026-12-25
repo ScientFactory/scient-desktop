@@ -6,9 +6,9 @@ agent, using your own Copilot plan, agents, skills and settings. It is off until
 ## Set Up GitHub Copilot
 
 1. Install the CLI on the machine running the Scient server: `npm install -g @github/copilot`.
-2. Open **Settings → Providers**, choose that environment, and enable **GitHub Copilot**. If
-   `copilot` is not on the server's `PATH`, set its **Binary path**.
-3. Choose **Sign in**. If the GitHub CLI (`gh`) is already signed in on that machine, Copilot can use
+2. Open **Settings → Providers**, choose that environment, choose **Add provider** and pick
+   **GitHub Copilot**. If `copilot` is not on the server's `PATH`, set its **Binary path**.
+3. In its **Configuration** tab, choose **Sign in**. If the GitHub CLI (`gh`) is already signed in on that machine, Copilot can use
    its login and you can skip this step.
 
 ## Sign In and Out

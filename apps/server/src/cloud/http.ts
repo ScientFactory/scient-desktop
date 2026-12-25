@@ -230,12 +230,14 @@ export const layer = HttpApiBuilder.group(
             const onHere =
               connectHost._tag === "None" ||
               Option.isSome(yield* connectHost.value.whileOn(Effect.void));
+            const switchedOn =
+              connectHost._tag === "None" ? null : yield* connectHost.value.switchedOn;
             // SCIENT-FORK:END
             const linkableHere =
               onHere &&
               principal.scopes.has(AuthRelayConfigureScope) &&
               principal.scopes.has(AuthRelayWriteScope);
-            return { ...state, linkableHere };
+            return { ...state, linkableHere, ...(switchedOn === null ? {} : { switchedOn }) };
           }),
         )
         .handle("checkReachability", () =>
@@ -243,8 +245,23 @@ export const layer = HttpApiBuilder.group(
         )
         .handle("unlink", () =>
           requireEnvironmentScope(AuthRelayWriteScope).pipe(
-            Effect.andThen(toHttpError(cloudLink.unlink())),
-            // SCIENT-FORK:START
+            // SCIENT-FORK:START — where the server sets up Scient Connect it would link again, so any
+            // client's unlink turns it off for good.
+            Effect.andThen(
+              Effect.gen(function* () {
+                if (connectHost._tag === "Some" && (yield* connectHost.value.switchedOn) !== null) {
+                  yield* connectHost.value
+                    .turnOff({})
+                    .pipe(
+                      Effect.mapError(
+                        ({ message }) => new EnvironmentHttpInternalServerError({ message }),
+                      ),
+                    );
+                }
+                // Reports the link gone, and fails if the step above could not remove it.
+                return yield* toHttpError(cloudLink.unlink());
+              }),
+            ),
             Effect.tap(() => stopCloudCopy),
             // SCIENT-FORK:END
           ),

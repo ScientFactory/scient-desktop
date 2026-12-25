@@ -300,7 +300,7 @@ function reportedTarget(
     case "tunnel":
       return {
         environment,
-        on: tunnel,
+        on: link.switchedOn ?? tunnel, // SCIENT-FORK: its server may still be connecting it.
         blocked: {
           on: denied ?? relay ?? (relinks({ managedTunnel: true, publish }) ? HOST_ONLY : null),
           // Keeping activity on means a new link, which can't be finished through the old tunnel.
@@ -338,6 +338,8 @@ export function accessSettingPresence(
   id: AccessSettingId,
   settings: ReadonlyArray<AccessSettingsEnvironment>,
 ): "hidden" | "checking" | "shown" {
+  // SCIENT-FORK: see `activityHidden`.
+  if (id === "activity" && settings.every(({ activityHidden }) => activityHidden)) return "hidden";
   if (settings.some((entry) => accessSettingTarget(id, entry) !== null)) return "shown";
   return (id === "tunnel" || id === "activity") && settings.some(({ linkPending }) => linkPending)
     ? "checking"

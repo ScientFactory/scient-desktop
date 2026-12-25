@@ -48,7 +48,7 @@ export interface LazyProviderAdapterOptions<Module, E, R> {
   readonly requiresInstallationWhileRunning?: boolean;
   readonly viewedIdlePolicy?: NonNullable<ProviderAdapter["Service"]["viewedIdlePolicy"]>;
   readonly retired?: Effect.Effect<void>;
-  // SCIENT-FORK:START — the loaded adapter's host MCP channel, reported before it loads.
+  // SCIENT-FORK:START — false only when the agent cannot take the host's MCP session.
   readonly mcpSessionInjection?: boolean;
   // SCIENT-FORK:END
   /**
@@ -131,10 +131,9 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
     ...(options.viewedIdlePolicy && { viewedIdlePolicy: options.viewedIdlePolicy }),
     ...(options.requiresInstallationWhileRunning && { requiresInstallationWhileRunning: true }),
     ...(options.retired === undefined ? {} : { retired: options.retired }),
-    // SCIENT-FORK:START — ProviderSessionManager configures host MCP only when this is true.
-    ...(options.mcpSessionInjection === undefined
-      ? {}
-      : { mcpSessionInjection: options.mcpSessionInjection }),
+    // SCIENT-FORK:START — ProviderSessionManager configures host MCP only when this is true. An agent
+    // T3 adds takes it like the others, so a driver has to say when it cannot.
+    mcpSessionInjection: options.mcpSessionInjection ?? true,
     // SCIENT-FORK:END
     // Once loaded, the adapter is authoritative: it can learn capabilities from the live runtime.
     getCapabilities: Effect.fn("ProviderAdapter.lazyGetCapabilities")(function* () {

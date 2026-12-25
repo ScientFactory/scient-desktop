@@ -185,9 +185,6 @@ export const makeFxDriver = (
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: FX_DRIVER_KIND,
-      // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-      mcpSessionInjection: true,
-      // SCIENT-FORK:END
       getCapabilities: () => Effect.succeed(FxProviderCapabilities),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
       loadModule: () => import("./adapter.ts"),

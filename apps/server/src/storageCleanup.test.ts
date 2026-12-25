@@ -4092,8 +4092,7 @@ describe("worktrees kept for local changes", () => {
         const entry = report.entries.find(({ path }) => path === worktree);
         expect(entry).toMatchObject({
           outcome: "kept",
-          reason:
-            "Has uncommitted changes (3 files). Deleted node_modules to free disk space",
+          reason: "Has uncommitted changes (3 files). Deleted node_modules to free disk space",
           bytes: null,
         });
         expect(entry?.bytesFreed).toBeGreaterThanOrEqual(64 * 1024 * 1024);

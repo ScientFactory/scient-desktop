@@ -59,6 +59,8 @@ export class ScientConnectHost extends Context.Service<
   ScientConnectHost,
   {
     readonly status: Stream.Stream<ScientConnectHostStatus>;
+    /** The saved choice, or null when this server leaves linking to its clients. */
+    readonly switchedOn: Effect.Effect<boolean | null>;
     /** A window lends a token. Only the desktop app's own session may (`desktop-bootstrap`). */
     readonly authorize: (
       input: ScientConnectHostAuthorizeInput,
@@ -177,6 +179,7 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
   if (!managed) {
     return ScientConnectHost.of({
       status: SubscriptionRef.changes(statusRef),
+      switchedOn: Effect.succeed(null),
       authorize: Effect.fn("ScientConnectHost.authorizeUnmanaged")(function* () {
         return yield* SubscriptionRef.get(statusRef);
       }),
@@ -584,6 +587,9 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
 
   return ScientConnectHost.of({
     status: SubscriptionRef.changes(statusRef),
+    switchedOn: SubscriptionRef.get(statusRef).pipe(
+      Effect.map(({ off, block }) => !off && block?.reason !== "revoked"),
+    ),
     authorize,
     turnOff,
     whileOn,

@@ -317,7 +317,6 @@ export const customModelPlaceholder = (driver: ProviderDriverKind | null): strin
 
 // SCIENT-FORK:START — these take models from their own account, configuration or connected keys.
 const DRIVERS_WITHOUT_CUSTOM_MODELS: ReadonlySet<string> = new Set([
-  "acpRegistry",
   "droid",
   "omp",
   "pi",

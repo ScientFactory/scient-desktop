@@ -55,6 +55,7 @@ afterEach(() => {
 // SCIENT-FORK:END
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ScientConnectHost } from "../scient/connect/ScientConnectHost.ts"; // SCIENT-FORK
 
 const DESKTOP_BOOTSTRAP_TOKEN = "test-desktop-bootstrap-token";
 const NON_LOOPBACK_ORIGIN = "http://172.24.162.233:3773";
@@ -153,9 +154,16 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
 const responseJson = (response: Response) => Effect.promise(() => response.json());
 
 // Scoped: the web handler and its layer are disposed when the test's scope closes.
-const linkProofClient = Effect.gen(function* () {
+const makeLinkProofClient = Effect.fnUntraced(function* (
+  // SCIENT-FORK: a computer that sets up Scient Connect itself.
+  connectHost: Layer.Layer<never> | Layer.Layer<ScientConnectHost> = Layer.empty,
+) {
   const { handler } = yield* Effect.acquireRelease(
-    Effect.sync(() => HttpRouter.toWebHandler(layerLinkProofRoutes, { disableLogger: true })),
+    Effect.sync(() =>
+      HttpRouter.toWebHandler(layerLinkProofRoutes.pipe(Layer.provide(connectHost)), {
+        disableLogger: true,
+      }),
+    ),
     (web) => Effect.promise(() => web.dispose()),
   );
   const post = (path: string, payload: unknown, headers?: Record<string, string>) =>
@@ -200,6 +208,7 @@ const linkProofClient = Effect.gen(function* () {
     );
   return { post, exchange, linkableHere };
 });
+const linkProofClient = Effect.suspend(() => makeLinkProofClient());
 
 describe("link proof over a non-loopback transport", () => {
   // SCIENT-FORK:START — the routes run only with the dormant cloud guard's test opt-in.
@@ -268,6 +277,29 @@ describe("link proof over a non-loopback transport", () => {
       expect(yield* linkableHere(yield* pair(["relay:read", "relay:configure"]))).toBe(false);
     }),
   );
+
+  // SCIENT-FORK:START — unlinking alone would let the computer link itself again.
+  it.effect.each([{ managed: true }, { managed: false }])(
+    "keeps Scient Connect off after an unlink where the server sets it up: $managed",
+    ({ managed }) =>
+      Effect.gen(function* () {
+        let turnedOff = 0;
+        const { post, exchange } = yield* makeLinkProofClient(
+          Layer.succeed(ScientConnectHost, {
+            status: Stream.empty,
+            authorize: () => Effect.die("Only the desktop turns it on"),
+            switchedOn: Effect.succeed(managed ? true : null),
+            turnOff: () => Effect.sync(() => ((turnedOff += 1), {} as never)),
+            whileOn: Effect.asSome,
+          }),
+        );
+        const token = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
+        const headers = { authorization: `Bearer ${token}` };
+        expect((yield* post("/api/connect/unlink", {}, headers)).status).toBe(200);
+        expect(turnedOff).toBe(managed ? 1 : 0);
+      }),
+  );
+  // SCIENT-FORK:END
 
   it.effect("requires relay configuration permission even for desktop bootstrap", () =>
     Effect.gen(function* () {

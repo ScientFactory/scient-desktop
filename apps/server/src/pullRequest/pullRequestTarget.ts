@@ -231,22 +231,14 @@ export const resolveBranchTarget = Effect.fn("PullRequestsToolkit.resolveBranchT
 ) {
   // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
   // unless it is another branch's.
-  // SCIENT-FORK:START — identical branch names across repositories cannot select a PR.
-  const candidates =
+  const opened =
     thread.branchPullRequest == null
-      ? threadPullRequestsOf(thread).filter(
+      ? threadPullRequestsOf(thread).findLast(
           (link) =>
             link.source === "created" &&
             (link.snapshot === null || link.snapshot.headBranch === thread.branch),
         )
-      : [];
-  const opened = candidates.at(-1);
-  if (
-    candidates.some((link) => link.host !== opened?.host || link.repository !== opened.repository)
-  ) {
-    return yield* new PullRequestTargetIncompleteError({});
-  }
-  // SCIENT-FORK:END
+      : undefined;
   const known = thread.branchPullRequest ?? opened;
   if (known === undefined) return yield* new PullRequestBranchHasNoneError();
   // Its own URL names its host, which a project without a recognised remote cannot.

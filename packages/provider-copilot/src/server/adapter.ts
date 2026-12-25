@@ -508,10 +508,14 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const runPromise = Effect.runPromiseWith(yield* Effect.context());
       const createdAt = yield* DateTime.now;
       const cwd = input.runtimePolicy.cwd ?? process.cwd();
+      // SCIENT-FORK:START — a session opened without host MCP ignores another owner's credential.
+      const readMcpSession = (threadId: ThreadId) =>
+        input.configureMcp === false ? Effect.undefined : mcpSessions.read(threadId);
+      // SCIENT-FORK:END
       const environment: NodeJS.ProcessEnv = {
         ...McpProviderSession.withAgentDeviceEnvironment(
           options.environment,
-          yield* mcpSessions.read(input.threadId),
+          yield* readMcpSession(input.threadId),
         ),
         ...workspaceEnvironment(input.runtimePolicy, options.environment),
         // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
@@ -1816,7 +1820,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         state.policy = policy;
         const threadCwd = policy.cwd ?? cwd;
         const mcp = yield* McpProviderSession.withCommandsOnFirstUse(
-          yield* mcpSessions.read(state.appThreadId),
+          yield* readMcpSession(state.appThreadId),
           { agent: "copilot", cwd: threadCwd, environment },
         );
         const agentFeedback = yield* host.settings.get.pipe(
@@ -2803,6 +2807,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: options.instanceId,
     driver: COPILOT_PROVIDER,
+    mcpSessionInjection: true, // SCIENT-FORK
     getCapabilities: Effect.fn("CopilotAdapter.getCapabilities")(function () {
       return Effect.succeed(CopilotProviderCapabilities);
     }),

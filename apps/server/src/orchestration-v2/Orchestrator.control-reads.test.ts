@@ -5108,7 +5108,7 @@ it.effect("keeps a used side chat without reading its history", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a wake reads a delegated child's history only to join an open follow-up", () =>
+it.effect("a wake to a delegated child joins only its latest open follow-up", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -5219,9 +5219,9 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     });
     const child = yield* projections.getThreadRecords(childThreadId, ["runs", "providerThreads"]);
     yield* complete(child.runs[0]!);
-    // SCIENT-FORK: a wake first records the task its child finished, which reads the child's
-    // latest runs. T3 leaves the task open here, so its unreadable-run tripwire is not used.
     yield* closeTask(original);
+    // SCIENT-FORK: a wake first records what its child finished, which reads the child's runs. T3
+    // reads none here and proves it with an unreadable run, so only the joining is checked.
     const first = yield* send("after-original", "wake");
     assert.isDefined(first.delegatedTaskId);
     assert.notEqual(first.delegatedTaskId, original.id);
