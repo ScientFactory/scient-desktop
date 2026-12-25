@@ -1,0 +1,48 @@
+{"at":"2026-12-25T13:55:21.625Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_open","ms":5570}
+{"at":"2026-12-25T13:55:21.629Z","commit":"time2-main-08","step":"timing","kind":"open","url":"http://127.0.0.1:47811/tick.html","tabId":"tab_1_9778e6c3-3df7-4ead-90e9-597dbd5a5625"}
+{"at":"2026-12-25T13:55:23.423Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":1272}
+{"at":"2026-12-25T13:55:31.484Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":412}
+{"at":"2026-12-25T13:55:31.485Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Resend, press 1","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-2-e4"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":412}
+{"at":"2026-12-25T13:55:31.706Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":44}
+{"at":"2026-12-25T13:55:37.329Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":402}
+{"at":"2026-12-25T13:55:37.330Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Resend, press 2","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-3-e11"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":402}
+{"at":"2026-12-25T13:55:37.540Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":46}
+{"at":"2026-12-25T13:55:45.884Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":365}
+{"at":"2026-12-25T13:55:45.884Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Resend, press 3","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-4-e14"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":365}
+{"at":"2026-12-25T13:55:46.116Z","commit":"time2-main-08","step":"timing","kind":"shot","file":"time2-main-08-01-timing-tick-resend.jpg"}
+{"at":"2026-12-25T13:55:46.116Z","commit":"time2-main-08","step":"timing","kind":"result","task":"4 Resend","completed":true,"refusals":[],"refusalsPerPress":[0,0,0],"clicksThePageSaw":3}
+{"at":"2026-12-25T13:55:46.166Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":49}
+{"at":"2026-12-25T13:55:53.483Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":358}
+{"at":"2026-12-25T13:55:53.484Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Like, press 1","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-5-e18"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":358}
+{"at":"2026-12-25T13:55:53.683Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":41}
+{"at":"2026-12-25T13:56:01.749Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":350}
+{"at":"2026-12-25T13:56:01.750Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Like, press 2","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-6-e21"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":350}
+{"at":"2026-12-25T13:56:01.947Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":31}
+{"at":"2026-12-25T13:56:09.038Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":399}
+{"at":"2026-12-25T13:56:09.039Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Like, press 3","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-7-e24"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":399}
+{"at":"2026-12-25T13:56:09.286Z","commit":"time2-main-08","step":"timing","kind":"shot","file":"time2-main-08-02-timing-tick-like.jpg"}
+{"at":"2026-12-25T13:56:09.286Z","commit":"time2-main-08","step":"timing","kind":"result","task":"4 Like","completed":true,"refusals":[],"refusalsPerPress":[0,0,0],"clicksThePageSaw":3}
+{"at":"2026-12-25T13:56:09.321Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":35}
+{"at":"2026-12-25T13:56:16.530Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":398}
+{"at":"2026-12-25T13:56:16.531Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Skip, press 1","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-8-e28"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":398}
+{"at":"2026-12-25T13:56:16.738Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":55}
+{"at":"2026-12-25T13:56:22.467Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":365}
+{"at":"2026-12-25T13:56:22.468Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Skip, press 2","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-9-e31"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":365}
+{"at":"2026-12-25T13:56:22.690Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":67}
+{"at":"2026-12-25T13:56:29.309Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":368}
+{"at":"2026-12-25T13:56:29.310Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Skip, press 3","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-a-e34"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":368}
+{"at":"2026-12-25T13:56:29.569Z","commit":"time2-main-08","step":"timing","kind":"shot","file":"time2-main-08-03-timing-tick-skip.jpg"}
+{"at":"2026-12-25T13:56:29.570Z","commit":"time2-main-08","step":"timing","kind":"result","task":"4 Skip","completed":true,"refusals":[],"refusalsPerPress":[0,0,0],"clicksThePageSaw":3}
+{"at":"2026-12-25T13:56:29.605Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":35}
+{"at":"2026-12-25T13:56:37.197Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":433}
+{"at":"2026-12-25T13:56:37.198Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Open in the ticking row, press 1","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-b-e9"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":433}
+{"at":"2026-12-25T13:56:37.406Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":55}
+{"at":"2026-12-25T13:56:44.838Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":367}
+{"at":"2026-12-25T13:56:44.839Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Open in the ticking row, press 2","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-c-e9"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":367}
+{"at":"2026-12-25T13:56:45.058Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_snapshot","ms":64}
+{"at":"2026-12-25T13:56:50.991Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_act","ms":365}
+{"at":"2026-12-25T13:56:50.992Z","commit":"time2-main-08","step":"timing","kind":"act","what":"Open in the ticking row, press 3","args":{"action":"click","locator":"aria-ref=t3-e23e5dc5-d-e9"},"outcome":"ok","reply":{"toolIcon":{"_tag":"website","pageUrl":"http://127.0.0.1:47811/tick.html"}},"ms":365}
+{"at":"2026-12-25T13:56:51.242Z","commit":"time2-main-08","step":"timing","kind":"shot","file":"time2-main-08-04-timing-tick-open.jpg"}
+{"at":"2026-12-25T13:56:51.243Z","commit":"time2-main-08","step":"timing","kind":"result","task":"4 Open in the ticking row","completed":true,"refusals":[],"refusalsPerPress":[0,0,0],"clicksThePageSaw":3}
+{"at":"2026-12-25T13:56:51.257Z","commit":"time2-main-08","step":"timing","kind":"call","name":"preview_status","ms":12}
+{"at":"2026-12-25T13:56:51.259Z","commit":"time2-main-08","step":"timing","kind":"result","task":"timing","pageReloaded":false,"appReloaded":false,"tabVisible":true,"origin":1798206921050.4,"gaps":[],"hidden":[[1798206922150,false]],"size":"1280x800","clicks":[[1798206931463,"resend pressed"],[1798206937314,"resend pressed"],[1798206945873,"resend pressed"],[1798206953462,"like pressed"],[1798206961736,"like pressed"],[1798206969026,"like pressed"],[1798206976517,"skip pressed"],[1798206982454,"skip pressed"],[1798206989295,"skip pressed"],[1798206997186,"open pressed"],[1798207004825,"open pressed"],[1798207010979,"open pressed"]]}

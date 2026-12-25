@@ -27,7 +27,10 @@ export function makeRun({ label, agentPort, debugPort, out }) {
     });
     const raw = await response.json();
     const value = raw.structuredContent ?? raw.content?.find((c) => c.type === "text")?.text ?? raw;
-    return { raw, value, isError: raw.isError === true || !!raw.transportError, ms: Date.now() - started };
+    const ms = Date.now() - started;
+    // Every tool call, so a slow snapshot or status shows as well as a slow press.
+    write({ kind: "call", name, ms, error: raw.isError === true || !!raw.transportError || undefined });
+    return { raw, value, isError: raw.isError === true || !!raw.transportError, ms };
   };
   const textOf = (tree) => (typeof tree === "string" ? tree : JSON.stringify(tree, null, 1));
 

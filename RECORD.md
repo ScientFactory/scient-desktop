@@ -1299,3 +1299,129 @@ Made from the call log in the same way as the tables above. All on `82d8dff7cf`.
 | | navigate | http://127.0.0.1:47811/late.html | ok | |
 | 3 | choose Oslo while the list is loading and disabled | select `aria-ref=t3-a3056a3c-3e-f40e5` values=["Oslo"] | ok | 2831 ms |
 | | **Result: 5 late select, try 3** | {"completed":true,"refusals":[],"value":"osl","page":["options arrived, still disabled","enabled","chose osl"]} | | |
+
+## Fresh starts: main against the PR, two series
+
+Why some presses in the first minutes after an app start take over a second, and whether the PR causes it. 25 December 2026, one Windows 11 PC.
+
+| | First series | Second series |
+|---|---|---|
+| Main | `70717f682bee79bc4ea0ce7c055cef51522152ee` | the same |
+| PR | `82d8dff7cff68346a8cb856bfe383cbf779a04f0` | `ddf5b791898e28693da2f5d274c2ae30cf47db56` |
+| Builds | temporary timing code in both | unmodified, checked clean before every start |
+| Times come from | the driver, and timing lines in the server and desktop process | the driver only; causes from the app's own trace |
+| Page opened | once the window showed the thread, about 40 to 105 s after the server process started | once the window showed the thread, and never before 60 s after the server first answered |
+| Data | [`timing/`](timing/README.md) | [`second-comparison/`](second-comparison/) |
+
+Both: app fully stopped, new state folder, app started, local ticking page first, all 12 presses, PR and main alternately, one app at a time.
+Local pages and a local test agent only. No model, sign-in, real site or account.
+
+### Result
+
+- **No press was lost or doubled.** In all 32 counted starts, 384 presses went through and the page received 384 clicks. In the second series each press was also matched to its own click, and no refused call reached the page.
+- **Slow calls happen on both builds, and nothing in either series points to the PR.** Every slow call in the counted starts met one of two waits that main has too: the server standing still while Scient installs its agent runtime (about 60 to 106 s after the server answers, in a new profile), or a wait of up to 1 s for the project's Git host lookup before the press begins.
+- **The PR's normal press is about 50 ms slower** (median 430 against 376 ms, then 415 against 367 ms).
+- The PR refused the first press of each row once, in every start, because the label had ticked; the next try went through. Main refused none.
+
+### Side by side
+
+Times in ms. Bold is over 1 s. Brackets are refused calls. A row holds the starts made at about the same point of each series.
+
+| | First series, main `70717f682b` | First series, PR `82d8dff7cf` | Second series, main `70717f682b` | Second series, PR `ddf5b79189` |
+|---|---|---|---|---|
+| 1 | main-03: 494 **2768** 370 373 387 479 364 385 369 350 365 364 | pr-02: (469) 452 439 455 (391) 384 518 399 (412) 415 404 383 (353) 410 449 451 | main-01: 475 368 384 366 364 348 367 346 346 432 348 328 | pr-01: (441) 443 400 439 (372) 425 397 514 (433) 395 431 382 (369) 384 399 397 |
+| 2 | main-04: 447 384 367 367 366 348 348 378 452 335 347 345 | pr-03: (480) **1649** 451 442 (391) 421 432 388 (428) 506 401 384 (521) 374 407 435 | main-02: 392 433 352 366 382 349 366 364 349 361 430 367 | pr-03: (**2875**) 412 419 402 (381) **1409** 383 384 (393) 434 416 396 (384) 411 546 364 |
+| 3 | main-05: 407 **1405** 374 385 369 365 384 363 351 348 379 447 | pr-04: (467) 430 433 457 (394) 384 430 463 (408) 434 400 384 (390) 399 402 434 | main-03: **4084** 368 383 **1385** 379 362 365 362 370 353 365 462 | pr-04: (231) **1496** 420 419 (463) 389 392 401 (353) 419 409 490 (376) 399 431 384 |
+| 4 | main-06: 393 **1375** 395 383 382 362 412 349 362 368 345 482 | pr-05: (**7115**) 502 420 441 (416) 435 485 418 (412) 437 404 432 (386) 419 438 496 | main-04: **2426** 408 368 368 419 351 348 371 363 448 348 364 | pr-05: (442) 471 **10368** 455 (407) 406 446 415 (385) 423 398 400 (385) 403 399 417 |
+| 5 | main-07: 397 352 404 **1920** 752 349 348 **1188** 354 375 429 348 | pr-06: (522) 430 422 448 (387) 441 386 416 (379) 410 439 417 (412) 451 418 398 | main-05: **2194** 379 794 432 **1364** 364 350 346 404 348 349 366 | pr-06: (**2860**) **1306** 418 **1420** (471) 402 400 414 (388) 417 397 445 (459) 419 381 392 |
+| 6 | main-08: 422 356 417 453 363 380 334 **2867** 347 349 347 **1362** | pr-07: (432) 464 509 436 (679) 539 418 423 (372) 435 400 440 (387) 385 532 396 | main-06: 410 366 383 356 364 368 348 444 350 349 367 371 | pr-07: (437) **2801** 437 406 (397) 403 418 383 (377) 418 402 499 (387) 418 415 398 |
+| 7 | main-09: **1452** 367 396 364 367 364 381 364 380 382 382 429 | pr-08: (466) 462 439 425 (**1690**) 510 401 460 (396) 419 402 418 (359) 401 500 399 | main-07: **2464** 369 348 **1385** 347 346 352 346 350 349 386 367 | pr-08: (**3212**) 429 419 **1438** (394) 391 432 399 (344) 439 404 524 (453) 401 381 433 |
+| 8 | main-10: 416 399 381 430 415 367 **1350** 376 367 366 364 332 | pr-09: (463) 455 406 447 (412) 437 486 422 (402) 402 416 452 (389) 390 401 501 | main-08: 412 402 365 358 350 399 398 365 368 433 367 365 | pr-09: (448) 429 415 420 (393) 434 402 414 (383) 450 391 401 (379) 419 399 397 |
+
+| | First, main | First, PR | Second, main | Second, PR |
+|---|---|---|---|---|
+| Valid starts | 8 | 8 | 8 | 8 |
+| Presses that went through | 96 | 96 | 96 | 96 |
+| Clicks the page received | 96 | 96 | 96 | 96 |
+| Refused calls | 0 | 32 | 0 | 32 |
+| Other errors, or a control not found | 0 | 0 | 0 | 0 |
+| Median press that went through, ms | 376 | 430 | 367 | 415 |
+| Median refused call, ms | - | 412 | - | 393 |
+| Presses over 1 s that went through | 9 | 1 | 7 | 7 |
+| Refused calls over 1 s | 0 | 2 | 0 | 3 |
+| Starts with any call over 1 s | 7 | 3 | 4 | 6 |
+| Highest, ms | 2867 | 7115 | 4084 | 10368 |
+
+The number of slow starts is not a measure of either build. It depends on whether a press lands in the install, and the two series swap order: 7 against 3 in the first, 4 against 6 in the second.
+The PR also makes one more call in the first seconds, because of the refusal. In the second series 14 PR calls and 11 main calls began before the install had ended, and 7 and 4 of them were slow.
+
+### First series: every slow call
+
+| Press | Total ms | What took the time |
+|---|---|---|
+| main-03, Resend 2 | 2,768 | 2,320 before the handler (server stalled 2,266), then a normal press |
+| main-05, Resend 2 | 1,405 | 1,042 before the handler: Git host lookup, limit reached (1,014). No stall |
+| main-06, Resend 2 | 1,375 | 1,029 before the handler: same lookup, limit reached (1,014). No stall |
+| main-07, Like 1 | 1,920 | 1,565 before the handler (server stalled 1,548) |
+| main-07, Skip 2 | 1,188 | 824 before the handler: same lookup, answered after 808. No stall |
+| main-08, Skip 2 | 2,867 | Two stalls inside the press: 1,341 in `onDownloadLink` (limit hit, answer 26 ms later), 1,202 in the pointer step |
+| main-08, Open 3 | 1,362 | 1,008 before the handler: same lookup, limit reached (999). No stall |
+| main-09, Resend 1 | 1,452 | Same lookup, limit reached (1,013). No stall |
+| main-10, Skip 1 | 1,350 | Same lookup, limit reached (1,000). No stall |
+| pr-03, Resend 1, second try | 1,649 | 1,251 before the handler (server stalled 1,156) |
+| pr-05, Resend 1, refused | 7,115 | 3,736 before the handler (tail of a 10,226 stall), then 1,325 in scrolling and 1,347 in measuring the target, both stalls |
+| pr-08, Like 1, refused | 1,690 | 1,245 stall in one `page.answered` call (limit hit, answer 6 ms later), then a normal refusal |
+
+Outside these waits the parts of a press took their normal time, the pointer step (about 0.2 s) included. The page and the desktop process had no gap over 200 ms. There was no page or app reload in any start.
+
+Two further starts of each build, not counted, checked the cause. With process starts timed, the three stalls matched three blocking starts of the newly installed `scient-agent.exe`. Started again on the same state, with the runtime already installed, neither build had a press over 1 s.
+
+### Second series: every slow call
+
+"Rest" is what remains after the stretches with nothing in the server's trace and the request authentication: a normal press takes about 0.3 to 0.5 s.
+
+| Call over 1000 ms | Total ms | Before the tool call began, ms | Request authentication, ms | Stretches with nothing in the server's trace, ms into the call | Runtime install | Rest, ms |
+|---|---|---|---|---|---|---|
+| main-03, Resend, press 1, at 71.3 s | 4084 | 1267 | 0 | 0-1266, 1395-2655, 2699-3974 | running | 283 |
+| main-03, Like, press 1, at 96.7 s | 1385 | 1026 | 1013 | 17-1025 | ended 12 s before | 372 |
+| main-04, Resend, press 1, at 72.3 s | 2426 | 1963 | 102 | 0-1860 | running | 464 |
+| main-05, Resend, press 1, at 73.4 s | 2194 | 556 | 0 | 0-554, 639-1866 | running | 412 |
+| main-05, Like, press 2, at 104.0 s | 1364 | 1007 | 999 | none | ended 25 s before | 365 |
+| main-07, Resend, press 1, at 73.0 s | 2464 | 818 | 0 | 0-816, 899-2123 | running | 424 |
+| main-07, Like, press 1, at 100.3 s | 1385 | 1022 | 1003 | 26-1020 | ended 15 s before | 382 |
+| pr-03, Resend, press 1, refused, at 72.5 s | 2875 | 19 | 0 | 144-1421, 1482-2755 | running | 306 |
+| pr-03, Like, press 1 (again, 1), at 108.1 s | 1409 | 1019 | 1013 | none | ended 26 s before | 396 |
+| pr-04, Resend, press 1 (again, 1), at 82.7 s | 1496 | 1046 | 92 | 0-952 | running | 452 |
+| pr-05, Resend, press 2, at 90.3 s | 10368 | 7103 | 211 | 0-4500, 4813-6787, 7114-8367, 8789-9921 | running | 1298 |
+| pr-06, Resend, press 1, refused, at 72.2 s | 2860 | 1 | 0 | 85-2470 | running | 466 |
+| pr-06, Resend, press 1 (again, 1), at 80.7 s | 1306 | 848 | 1 | 0-846 | running | 459 |
+| pr-06, Resend, press 3, at 96.8 s | 1420 | 1012 | 1014 | 4-1012 | ended 10 s before | 408 |
+| pr-07, Resend, press 1 (again, 1), at 77.4 s | 2801 | 2344 | 1402 | 0-941, 954-2343 | running | 458 |
+| pr-08, Resend, press 1, refused, at 73.9 s | 3212 | 335 | 1 | 0-333, 463-1735, 1778-3082 | running | 298 |
+| pr-08, Resend, press 3, at 96.9 s | 1438 | 1016 | 1014 | none | ended 14 s before | 424 |
+| warm-pr, Resend, press 1 (again, 1), at 91.5 s | 1430 | 1008 | 1005 | 10-1007 | ended 7 s before | 425 |
+
+- The lookup wait (authentication about 1,000 ms, usually after the install) is in 3 of 8 starts on each build: main-03, 05, 07 and pr-03, 06, 08.
+- The highest, pr-05's 10,368 ms: the app's own stall log has a stall of 10,999 ms ending in this call. The window then connected again, which is part of the 1,298 ms rest. The press arrived once. The first series had stalls of 8,597 and 8,587 ms on main and 10,226 ms on the PR.
+- Other slow calls in counted starts: a snapshot of 1,272 ms in main-08; in pr-09 a page opening of 11,502 ms and a snapshot of 4,761 ms. All three lie over silent stretches of the trace. The two in pr-09 fell in the install; the one in main-08 came 5 s after it ended.
+
+### Unit test of the new head
+
+`apps/server/src/scient/browser/TargetIdentity.test.ts` on Windows:
+
+| Code | Result |
+|---|---|
+| `ddf5b79189` | 25 passed |
+| `82d8dff7cf` code (`TargetIdentity.ts`, `ServerBrowserPage.ts`) with the new test file | 24 passed, 1 failed: "shares one second across unanswered checks and still reports changes when the page resumes". Expected `sent`, received `Click dispatch is unknown. Check the page before retrying. After the timeout, 1 element matched.` |
+
+The new head was restored and checked clean before the second series. Full output: `second-comparison/tests/`.
+
+### Limits
+
+- In the second series a stall is inferred from silence in the app's trace. The app logs only stalls of 2 s or more itself. It is the same pattern the first series measured directly.
+- The second series cannot show whether an identity check reached its 1 s limit, so it does not test the new head's fix. The unit test does. In the first series that limit was reached twice, once per build, both inside a stall.
+- The opening time was not fully fixed. This PC's disk was often saturated and in 7 of 16 counted starts the window was not ready at 60 s, and the page opened 66 to 117 s after the server answered.
+- Eight starts per build show whether something happens, not how often. A small difference in frequency would not show.
+- One PC, Windows only, tab in the app's hidden host.
+- **Void starts, replaced:** pr-01, main-01 and main-02 in the first series; pr-02 in the second. No press was made in them. The app window had not yet connected its tabs, so the server opened the page in its own downloaded browser. The code that decides this is the same in both builds.
+- The first start of each build after a change is not counted (`warm-pr`: one lookup wait, 1,430 ms; `warm-main`: none).

@@ -1,0 +1,55 @@
+note: You are running `vp test` as a Vite+ built-in command. If you meant to run the test npm script, use `vpr test` instead.
+
+ RUN  v5.1.2 <worktrees>/bct-pr/apps/server
+
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused: a selector that now finds the button of another item 3264ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused: the same button given another label and item 1493ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused: an unchanged Save once another row is selected 1225ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused: an unchanged Edit in a row reused for another record 1213ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused: another selected row that begins like the first, where only the selected one is marked 1234ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused when the change comes after the pointer moved and before the press 1040ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > goes to a control redrawn under the pointer only if it stands for the same 1139ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused by ref when the control changed since the snapshot 949ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused by ref when the selected row changed since the snapshot 955ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > interrupts at most once for a control when its label ticks by itself 2750ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > interrupts at most once for a control when what names its row ticks by itself 2724ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused every time a number names an item, or comes with another item 1484ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is refused once when the agent's own earlier action renamed the control 1248ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > never repeats what the page hid when the target was chosen 1360ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > stops the rest of an action whose item changes after its first press or key 1255ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > says so for every other action on a target, and sends none of them 1180ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > is seen while a choice, a date, a hover or a drop waits its turn 7937ms
+ × |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > shares one second across unanswered checks and still reports changes when the page resumes 6282ms
+   → expected 'Click dispatch is unknown. Check the …' to be 'sent' // Object.is equality
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > types nothing in a field that becomes another item's once focused 924ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > fires exactly once when the page draws the same control again 1124ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > fires exactly once when the button is enabled, unchanged 1434ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > fires exactly once when something else on the page changes 1150ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > fires exactly once when a link to the same page counts up 1052ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > fires exactly once when a choice elsewhere on the page changes 1219ms
+ ✓ |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > fires exactly once when the label only said the page was busy 1481ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |server-isolated| src/scient/browser/TargetIdentity.test.ts > a click whose target changes while it waits > shares one second across unanswered checks and still reports changes when the page resumes
+AssertionError: expected 'Click dispatch is unknown. Check the …' to be 'sent' // Object.is equality
+
+Expected: "sent"
+Received: "Click dispatch is unknown. Check the page before retrying. After the timeout, 1 element matched."
+
+ ❯ src/scient/browser/TargetIdentity.test.ts:523:67
+    521|       const click = { locator: "#mark", timeoutMs };
+    522|       const drag = { source: "#mark", target: "#lane", timeoutMs };
+    523|       expect(await refusal(ServerBrowserPage.click(page, click))).toBe…
+       |                                                                   ^
+    524|       expect(await refusal(ServerBrowserPage.drag(page, drag))).toBe("…
+    525|       silent.mockRestore();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 24 passed (25)
+   Start at  14:36:28
+   Duration  49.45s (tests 98%, import 1%, setup 1%)
+

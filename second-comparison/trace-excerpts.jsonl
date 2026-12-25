@@ -1,0 +1,1438 @@
+{"start":"main-01","span":"PreviewAutomationBroker.connect","atS":-1.01,"ms":0}
+{"start":"main-01","span":"PullRequestService.readWorkspaceProjects","atS":29.95,"ms":1}
+{"start":"main-01","span":"PreviewAutomationBroker.connect","atS":74.22,"ms":0}
+{"start":"main-01","span":"DesktopBrowserChannel.awaitAttached","atS":76.67,"ms":3288}
+{"start":"main-01","span":"ServerBrowser.openTab","atS":76.67,"ms":5239}
+{"start":"main-01","span":"PullRequestService.readWorkspaceProjects","atS":90.32,"ms":65}
+{"start":"main-01","span":"tools/call preview_act","atS":90.38,"ms":396}
+{"start":"main-01","span":"ManagedProviderRuntimeActions.run","atS":59.82,"ms":35307}
+{"start":"main-01","span":"tools/call preview_act","atS":96.27,"ms":360}
+{"start":"main-01","span":"tools/call preview_act","atS":102.91,"ms":376}
+{"start":"main-01","span":"tools/call preview_act","atS":108.93,"ms":357}
+{"start":"main-01","span":"tools/call preview_act","atS":115.4,"ms":358}
+{"start":"main-01","span":"tools/call preview_act","atS":123.96,"ms":342}
+{"start":"main-01","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.41,"ms":71564}
+{"start":"main-01","span":"tools/call preview_act","atS":132.06,"ms":360}
+{"start":"main-01","span":"tools/call preview_act","atS":138.64,"ms":339}
+{"start":"main-01","span":"tools/call preview_act","atS":146.86,"ms":339}
+{"start":"main-01","span":"PullRequestService.readWorkspaceProjects","atS":154.7,"ms":80}
+{"start":"main-01","span":"tools/call preview_act","atS":154.78,"ms":342}
+{"start":"main-01","span":"tools/call preview_act","atS":162.21,"ms":341}
+{"start":"main-01","span":"tools/call preview_act","atS":168.98,"ms":319}
+{"start":"main-01","span":"PullRequestService.readWorkspaceProjects","atS":169.86,"ms":17}
+{"start":"main-01","span":"nothing in the trace","atS":5.44,"ms":1010}
+{"start":"main-01","span":"nothing in the trace","atS":6.45,"ms":1014}
+{"start":"main-01","span":"nothing in the trace","atS":7.46,"ms":1015}
+{"start":"main-01","span":"nothing in the trace","atS":8.48,"ms":1011}
+{"start":"main-01","span":"nothing in the trace","atS":9.49,"ms":1012}
+{"start":"main-01","span":"nothing in the trace","atS":10.5,"ms":8139}
+{"start":"main-01","span":"nothing in the trace","atS":19.54,"ms":3532}
+{"start":"main-01","span":"nothing in the trace","atS":23.21,"ms":2456}
+{"start":"main-01","span":"nothing in the trace","atS":25.67,"ms":1013}
+{"start":"main-01","span":"nothing in the trace","atS":31.74,"ms":1001}
+{"start":"main-01","span":"nothing in the trace","atS":32.74,"ms":1826}
+{"start":"main-01","span":"nothing in the trace","atS":34.57,"ms":19264}
+{"start":"main-01","span":"nothing in the trace","atS":53.84,"ms":1019}
+{"start":"main-01","span":"nothing in the trace","atS":54.86,"ms":1016}
+{"start":"main-01","span":"nothing in the trace","atS":55.87,"ms":1756}
+{"start":"main-01","span":"nothing in the trace","atS":62.89,"ms":1016}
+{"start":"main-01","span":"nothing in the trace","atS":63.91,"ms":1003}
+{"start":"main-01","span":"nothing in the trace","atS":64.91,"ms":1008}
+{"start":"main-01","span":"nothing in the trace","atS":65.92,"ms":2531}
+{"start":"main-01","span":"nothing in the trace","atS":68.46,"ms":2327}
+{"start":"main-01","span":"nothing in the trace","atS":71.68,"ms":1779}
+{"start":"main-01","span":"nothing in the trace","atS":75.63,"ms":917}
+{"start":"main-01","span":"nothing in the trace","atS":76.69,"ms":985}
+{"start":"main-01","span":"nothing in the trace","atS":78.49,"ms":1468}
+{"start":"main-01","span":"nothing in the trace","atS":79.97,"ms":1876}
+{"start":"main-01","span":"nothing in the trace","atS":83.03,"ms":1002}
+{"start":"main-01","span":"nothing in the trace","atS":84.04,"ms":2873}
+{"start":"main-01","span":"nothing in the trace","atS":86.92,"ms":2590}
+{"start":"main-01","span":"nothing in the trace","atS":90.99,"ms":4136}
+{"start":"main-01","span":"nothing in the trace","atS":96.83,"ms":1066}
+{"start":"main-01","span":"nothing in the trace","atS":97.89,"ms":1279}
+{"start":"main-01","span":"nothing in the trace","atS":99.17,"ms":1291}
+{"start":"main-01","span":"nothing in the trace","atS":100.46,"ms":1220}
+{"start":"main-01","span":"nothing in the trace","atS":101.69,"ms":1218}
+{"start":"main-01","span":"nothing in the trace","atS":103.57,"ms":3635}
+{"start":"main-01","span":"nothing in the trace","atS":107.33,"ms":1442}
+{"start":"main-01","span":"nothing in the trace","atS":112.11,"ms":986}
+{"start":"main-01","span":"nothing in the trace","atS":113.41,"ms":1345}
+{"start":"main-01","span":"nothing in the trace","atS":116.26,"ms":1296}
+{"start":"main-01","span":"nothing in the trace","atS":120.37,"ms":1259}
+{"start":"main-01","span":"nothing in the trace","atS":122.21,"ms":1331}
+{"start":"main-01","span":"nothing in the trace","atS":125.29,"ms":1334}
+{"start":"main-01","span":"nothing in the trace","atS":126.63,"ms":1328}
+{"start":"main-01","span":"nothing in the trace","atS":127.96,"ms":1713}
+{"start":"main-01","span":"nothing in the trace","atS":129.67,"ms":1288}
+{"start":"main-01","span":"nothing in the trace","atS":130.97,"ms":1089}
+{"start":"main-01","span":"nothing in the trace","atS":132.86,"ms":5777}
+{"start":"main-01","span":"nothing in the trace","atS":139.17,"ms":1284}
+{"start":"main-01","span":"nothing in the trace","atS":140.45,"ms":6410}
+{"start":"main-01","span":"nothing in the trace","atS":147.47,"ms":2060}
+{"start":"main-01","span":"nothing in the trace","atS":149.53,"ms":5171}
+{"start":"main-01","span":"nothing in the trace","atS":155.31,"ms":6901}
+{"start":"main-01","span":"nothing in the trace","atS":162.73,"ms":6254}
+{"start":"main-02","span":"PreviewAutomationBroker.connect","atS":-0.99,"ms":0}
+{"start":"main-02","span":"PullRequestService.readWorkspaceProjects","atS":29.39,"ms":1}
+{"start":"main-02","span":"PreviewAutomationBroker.connect","atS":67.34,"ms":0}
+{"start":"main-02","span":"DesktopBrowserChannel.awaitAttached","atS":69.08,"ms":4829}
+{"start":"main-02","span":"ServerBrowser.openTab","atS":69.07,"ms":5738}
+{"start":"main-02","span":"tools/call preview_act","atS":82.56,"ms":384}
+{"start":"main-02","span":"PullRequestService.readWorkspaceProjects","atS":90.24,"ms":71}
+{"start":"main-02","span":"tools/call preview_act","atS":90.31,"ms":348}
+{"start":"main-02","span":"ManagedProviderRuntimeActions.run","atS":59.95,"ms":30974}
+{"start":"main-02","span":"tools/call preview_act","atS":96.77,"ms":344}
+{"start":"main-02","span":"tools/call preview_act","atS":104.59,"ms":359}
+{"start":"main-02","span":"tools/call preview_act","atS":111.35,"ms":373}
+{"start":"main-02","span":"tools/call preview_act","atS":117.52,"ms":343}
+{"start":"main-02","span":"tools/call preview_act","atS":123.93,"ms":360}
+{"start":"main-02","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.42,"ms":68438}
+{"start":"main-02","span":"tools/call preview_act","atS":131.63,"ms":357}
+{"start":"main-02","span":"tools/call preview_act","atS":137.32,"ms":344}
+{"start":"main-02","span":"tools/call preview_act","atS":145.72,"ms":352}
+{"start":"main-02","span":"PullRequestService.readWorkspaceProjects","atS":153.18,"ms":79}
+{"start":"main-02","span":"tools/call preview_act","atS":153.26,"ms":337}
+{"start":"main-02","span":"tools/call preview_act","atS":160.98,"ms":355}
+{"start":"main-02","span":"PullRequestService.readWorkspaceProjects","atS":161.88,"ms":10}
+{"start":"main-02","span":"nothing in the trace","atS":5.89,"ms":1011}
+{"start":"main-02","span":"nothing in the trace","atS":6.9,"ms":1015}
+{"start":"main-02","span":"nothing in the trace","atS":7.92,"ms":14151}
+{"start":"main-02","span":"nothing in the trace","atS":22.78,"ms":1330}
+{"start":"main-02","span":"nothing in the trace","atS":24.11,"ms":1001}
+{"start":"main-02","span":"nothing in the trace","atS":25.11,"ms":1524}
+{"start":"main-02","span":"nothing in the trace","atS":32.19,"ms":1011}
+{"start":"main-02","span":"nothing in the trace","atS":33.2,"ms":1000}
+{"start":"main-02","span":"nothing in the trace","atS":34.2,"ms":1013}
+{"start":"main-02","span":"nothing in the trace","atS":35.21,"ms":1014}
+{"start":"main-02","span":"nothing in the trace","atS":36.22,"ms":1000}
+{"start":"main-02","span":"nothing in the trace","atS":37.23,"ms":1001}
+{"start":"main-02","span":"nothing in the trace","atS":38.23,"ms":10029}
+{"start":"main-02","span":"nothing in the trace","atS":48.26,"ms":1001}
+{"start":"main-02","span":"nothing in the trace","atS":49.26,"ms":1000}
+{"start":"main-02","span":"nothing in the trace","atS":50.26,"ms":1001}
+{"start":"main-02","span":"nothing in the trace","atS":53.27,"ms":1549}
+{"start":"main-02","span":"nothing in the trace","atS":54.83,"ms":3543}
+{"start":"main-02","span":"nothing in the trace","atS":58.37,"ms":1049}
+{"start":"main-02","span":"nothing in the trace","atS":62.71,"ms":3902}
+{"start":"main-02","span":"nothing in the trace","atS":68.1,"ms":926}
+{"start":"main-02","span":"nothing in the trace","atS":70.08,"ms":938}
+{"start":"main-02","span":"nothing in the trace","atS":71.68,"ms":952}
+{"start":"main-02","span":"nothing in the trace","atS":72.64,"ms":1264}
+{"start":"main-02","span":"nothing in the trace","atS":75.81,"ms":4560}
+{"start":"main-02","span":"nothing in the trace","atS":80.37,"ms":2185}
+{"start":"main-02","span":"nothing in the trace","atS":83.17,"ms":6369}
+{"start":"main-02","span":"nothing in the trace","atS":91.07,"ms":1595}
+{"start":"main-02","span":"nothing in the trace","atS":92.67,"ms":998}
+{"start":"main-02","span":"nothing in the trace","atS":93.67,"ms":1263}
+{"start":"main-02","span":"nothing in the trace","atS":94.93,"ms":1261}
+{"start":"main-02","span":"nothing in the trace","atS":97.44,"ms":1337}
+{"start":"main-02","span":"nothing in the trace","atS":98.78,"ms":4011}
+{"start":"main-02","span":"nothing in the trace","atS":102.79,"ms":1450}
+{"start":"main-02","span":"nothing in the trace","atS":106.24,"ms":1998}
+{"start":"main-02","span":"nothing in the trace","atS":114.55,"ms":1409}
+{"start":"main-02","span":"nothing in the trace","atS":115.96,"ms":1230}
+{"start":"main-02","span":"nothing in the trace","atS":120.63,"ms":1432}
+{"start":"main-02","span":"nothing in the trace","atS":122.38,"ms":1368}
+{"start":"main-02","span":"nothing in the trace","atS":125.08,"ms":1479}
+{"start":"main-02","span":"nothing in the trace","atS":129.56,"ms":2069}
+{"start":"main-02","span":"nothing in the trace","atS":132.2,"ms":5125}
+{"start":"main-02","span":"nothing in the trace","atS":137.98,"ms":7734}
+{"start":"main-02","span":"nothing in the trace","atS":146.27,"ms":3290}
+{"start":"main-02","span":"nothing in the trace","atS":149.56,"ms":3609}
+{"start":"main-02","span":"nothing in the trace","atS":153.78,"ms":7201}
+{"start":"main-03","span":"PreviewAutomationBroker.connect","atS":-1.05,"ms":0}
+{"start":"main-03","span":"PreviewAutomationBroker.connect","atS":22.91,"ms":0}
+{"start":"main-03","span":"PullRequestService.readWorkspaceProjects","atS":36.52,"ms":1}
+{"start":"main-03","span":"DesktopBrowserChannel.awaitAttached","atS":60.73,"ms":3406}
+{"start":"main-03","span":"ServerBrowser.openTab","atS":60.73,"ms":3774}
+{"start":"main-03","span":"tools/call preview_act","atS":72.54,"ms":2822}
+{"start":"main-03","span":"tools/call preview_act","atS":82.16,"ms":361}
+{"start":"main-03","span":"ManagedProviderRuntimeActions.run","atS":59.77,"ms":24593}
+{"start":"main-03","span":"tools/call preview_act","atS":90.31,"ms":376}
+{"start":"main-03","span":"McpHttpServer.authenticateRequest","atS":96.7,"ms":1013}
+{"start":"main-03","span":"tools/call preview_act","atS":97.72,"ms":365}
+{"start":"main-03","span":"PullRequestService.readWorkspaceProjects","atS":96.71,"ms":2459}
+{"start":"main-03","span":"tools/call preview_act","atS":104.58,"ms":373}
+{"start":"main-03","span":"tools/call preview_act","atS":113.09,"ms":357}
+{"start":"main-03","span":"tools/call preview_act","atS":121.56,"ms":359}
+{"start":"main-03","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.28,"ms":63390}
+{"start":"main-03","span":"tools/call preview_act","atS":129.56,"ms":350}
+{"start":"main-03","span":"tools/call preview_act","atS":136.41,"ms":355}
+{"start":"main-03","span":"tools/call preview_act","atS":144.75,"ms":347}
+{"start":"main-03","span":"tools/call preview_act","atS":152.16,"ms":353}
+{"start":"main-03","span":"PullRequestService.readWorkspaceProjects","atS":160.23,"ms":89}
+{"start":"main-03","span":"tools/call preview_act","atS":160.32,"ms":360}
+{"start":"main-03","span":"PullRequestService.readWorkspaceProjects","atS":161.22,"ms":10}
+{"start":"main-03","span":"nothing in the trace","atS":1.47,"ms":2449}
+{"start":"main-03","span":"nothing in the trace","atS":5.49,"ms":2016}
+{"start":"main-03","span":"nothing in the trace","atS":7.51,"ms":951}
+{"start":"main-03","span":"nothing in the trace","atS":9.53,"ms":1015}
+{"start":"main-03","span":"nothing in the trace","atS":10.54,"ms":1001}
+{"start":"main-03","span":"nothing in the trace","atS":11.56,"ms":990}
+{"start":"main-03","span":"nothing in the trace","atS":12.55,"ms":1001}
+{"start":"main-03","span":"nothing in the trace","atS":13.55,"ms":1002}
+{"start":"main-03","span":"nothing in the trace","atS":14.55,"ms":1001}
+{"start":"main-03","span":"nothing in the trace","atS":15.55,"ms":1002}
+{"start":"main-03","span":"nothing in the trace","atS":16.55,"ms":2084}
+{"start":"main-03","span":"nothing in the trace","atS":18.64,"ms":954}
+{"start":"main-03","span":"nothing in the trace","atS":19.59,"ms":1011}
+{"start":"main-03","span":"nothing in the trace","atS":20.6,"ms":998}
+{"start":"main-03","span":"nothing in the trace","atS":21.6,"ms":1000}
+{"start":"main-03","span":"nothing in the trace","atS":24.62,"ms":4754}
+{"start":"main-03","span":"nothing in the trace","atS":30.09,"ms":3631}
+{"start":"main-03","span":"nothing in the trace","atS":36.53,"ms":1039}
+{"start":"main-03","span":"nothing in the trace","atS":39.42,"ms":3672}
+{"start":"main-03","span":"nothing in the trace","atS":43.74,"ms":14651}
+{"start":"main-03","span":"nothing in the trace","atS":62.74,"ms":999}
+{"start":"main-03","span":"nothing in the trace","atS":65.38,"ms":4429}
+{"start":"main-03","span":"nothing in the trace","atS":70.39,"ms":2149}
+{"start":"main-03","span":"nothing in the trace","atS":72.66,"ms":1260}
+{"start":"main-03","span":"nothing in the trace","atS":73.97,"ms":1275}
+{"start":"main-03","span":"nothing in the trace","atS":75.55,"ms":4531}
+{"start":"main-03","span":"nothing in the trace","atS":80.09,"ms":2063}
+{"start":"main-03","span":"nothing in the trace","atS":82.73,"ms":979}
+{"start":"main-03","span":"nothing in the trace","atS":84.51,"ms":2546}
+{"start":"main-03","span":"nothing in the trace","atS":87.06,"ms":1280}
+{"start":"main-03","span":"nothing in the trace","atS":88.34,"ms":1054}
+{"start":"main-03","span":"nothing in the trace","atS":90.96,"ms":1238}
+{"start":"main-03","span":"nothing in the trace","atS":92.2,"ms":4035}
+{"start":"main-03","span":"nothing in the trace","atS":96.71,"ms":1008}
+{"start":"main-03","span":"nothing in the trace","atS":99.46,"ms":1367}
+{"start":"main-03","span":"nothing in the trace","atS":101.08,"ms":1599}
+{"start":"main-03","span":"nothing in the trace","atS":102.73,"ms":1421}
+{"start":"main-03","span":"nothing in the trace","atS":105.93,"ms":1373}
+{"start":"main-03","span":"nothing in the trace","atS":107.3,"ms":1280}
+{"start":"main-03","span":"nothing in the trace","atS":108.58,"ms":1553}
+{"start":"main-03","span":"nothing in the trace","atS":110.14,"ms":1303}
+{"start":"main-03","span":"nothing in the trace","atS":111.7,"ms":1094}
+{"start":"main-03","span":"nothing in the trace","atS":113.71,"ms":1120}
+{"start":"main-03","span":"nothing in the trace","atS":114.87,"ms":1890}
+{"start":"main-03","span":"nothing in the trace","atS":117.13,"ms":1268}
+{"start":"main-03","span":"nothing in the trace","atS":119.85,"ms":1533}
+{"start":"main-03","span":"nothing in the trace","atS":122.92,"ms":6631}
+{"start":"main-03","span":"nothing in the trace","atS":130.09,"ms":6313}
+{"start":"main-03","span":"nothing in the trace","atS":137.03,"ms":7711}
+{"start":"main-03","span":"nothing in the trace","atS":145.29,"ms":4115}
+{"start":"main-03","span":"nothing in the trace","atS":149.41,"ms":2752}
+{"start":"main-03","span":"nothing in the trace","atS":152.74,"ms":5966}
+{"start":"main-03","span":"nothing in the trace","atS":158.71,"ms":1513}
+{"start":"main-04","span":"PreviewAutomationBroker.connect","atS":-0.99,"ms":0}
+{"start":"main-04","span":"PullRequestService.readWorkspaceProjects","atS":11.47,"ms":3}
+{"start":"main-04","span":"PreviewAutomationBroker.connect","atS":56.38,"ms":0}
+{"start":"main-04","span":"DesktopBrowserChannel.awaitAttached","atS":60.84,"ms":4004}
+{"start":"main-04","span":"ServerBrowser.openTab","atS":60.83,"ms":5260}
+{"start":"main-04","span":"PullRequestService.readWorkspaceProjects","atS":74.18,"ms":88}
+{"start":"main-04","span":"tools/call preview_act","atS":74.27,"ms":459}
+{"start":"main-04","span":"tools/call preview_act","atS":80.8,"ms":397}
+{"start":"main-04","span":"ManagedProviderRuntimeActions.run","atS":60.08,"ms":25517}
+{"start":"main-04","span":"tools/call preview_act","atS":86.99,"ms":360}
+{"start":"main-04","span":"tools/call preview_act","atS":94.38,"ms":362}
+{"start":"main-04","span":"tools/call preview_act","atS":102.39,"ms":411}
+{"start":"main-04","span":"tools/call preview_act","atS":110.17,"ms":345}
+{"start":"main-04","span":"tools/call preview_act","atS":117.42,"ms":343}
+{"start":"main-04","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.41,"ms":63215}
+{"start":"main-04","span":"tools/call preview_act","atS":123.24,"ms":362}
+{"start":"main-04","span":"tools/call preview_act","atS":129.72,"ms":351}
+{"start":"main-04","span":"PullRequestService.readWorkspaceProjects","atS":136.86,"ms":81}
+{"start":"main-04","span":"tools/call preview_act","atS":136.94,"ms":350}
+{"start":"main-04","span":"tools/call preview_act","atS":144.32,"ms":341}
+{"start":"main-04","span":"tools/call preview_act","atS":152.23,"ms":358}
+{"start":"main-04","span":"PullRequestService.readWorkspaceProjects","atS":153.38,"ms":11}
+{"start":"main-04","span":"nothing in the trace","atS":0.73,"ms":1009}
+{"start":"main-04","span":"nothing in the trace","atS":1.74,"ms":1008}
+{"start":"main-04","span":"nothing in the trace","atS":2.75,"ms":1231}
+{"start":"main-04","span":"nothing in the trace","atS":5.24,"ms":3397}
+{"start":"main-04","span":"nothing in the trace","atS":11.49,"ms":919}
+{"start":"main-04","span":"nothing in the trace","atS":12.87,"ms":1012}
+{"start":"main-04","span":"nothing in the trace","atS":14.89,"ms":14626}
+{"start":"main-04","span":"nothing in the trace","atS":29.52,"ms":2500}
+{"start":"main-04","span":"nothing in the trace","atS":32.02,"ms":2006}
+{"start":"main-04","span":"nothing in the trace","atS":34.03,"ms":1001}
+{"start":"main-04","span":"nothing in the trace","atS":35.03,"ms":995}
+{"start":"main-04","span":"nothing in the trace","atS":36.02,"ms":1009}
+{"start":"main-04","span":"nothing in the trace","atS":37.03,"ms":2010}
+{"start":"main-04","span":"nothing in the trace","atS":41.06,"ms":1950}
+{"start":"main-04","span":"nothing in the trace","atS":43.02,"ms":12689}
+{"start":"main-04","span":"nothing in the trace","atS":57.14,"ms":995}
+{"start":"main-04","span":"nothing in the trace","atS":64.84,"ms":1184}
+{"start":"main-04","span":"nothing in the trace","atS":66.91,"ms":2275}
+{"start":"main-04","span":"nothing in the trace","atS":69.2,"ms":1154}
+{"start":"main-04","span":"nothing in the trace","atS":70.36,"ms":974}
+{"start":"main-04","span":"nothing in the trace","atS":71.89,"ms":2274}
+{"start":"main-04","span":"nothing in the trace","atS":74.92,"ms":5441}
+{"start":"main-04","span":"nothing in the trace","atS":81.41,"ms":4185}
+{"start":"main-04","span":"nothing in the trace","atS":85.73,"ms":1176}
+{"start":"main-04","span":"nothing in the trace","atS":88.34,"ms":1200}
+{"start":"main-04","span":"nothing in the trace","atS":90.87,"ms":1211}
+{"start":"main-04","span":"nothing in the trace","atS":92.08,"ms":1323}
+{"start":"main-04","span":"nothing in the trace","atS":93.4,"ms":975}
+{"start":"main-04","span":"nothing in the trace","atS":94.93,"ms":2543}
+{"start":"main-04","span":"nothing in the trace","atS":98.89,"ms":1238}
+{"start":"main-04","span":"nothing in the trace","atS":100.13,"ms":1221}
+{"start":"main-04","span":"nothing in the trace","atS":103.35,"ms":1314}
+{"start":"main-04","span":"nothing in the trace","atS":104.66,"ms":1385}
+{"start":"main-04","span":"nothing in the trace","atS":106.47,"ms":1299}
+{"start":"main-04","span":"nothing in the trace","atS":107.77,"ms":1273}
+{"start":"main-04","span":"nothing in the trace","atS":109.05,"ms":1127}
+{"start":"main-04","span":"nothing in the trace","atS":110.82,"ms":1041}
+{"start":"main-04","span":"nothing in the trace","atS":112.12,"ms":1124}
+{"start":"main-04","span":"nothing in the trace","atS":115.65,"ms":1283}
+{"start":"main-04","span":"nothing in the trace","atS":118.48,"ms":930}
+{"start":"main-04","span":"nothing in the trace","atS":119.78,"ms":1521}
+{"start":"main-04","span":"nothing in the trace","atS":121.31,"ms":1174}
+{"start":"main-04","span":"nothing in the trace","atS":123.81,"ms":5906}
+{"start":"main-04","span":"nothing in the trace","atS":130.37,"ms":6477}
+{"start":"main-04","span":"nothing in the trace","atS":137.5,"ms":6828}
+{"start":"main-04","span":"nothing in the trace","atS":144.86,"ms":4692}
+{"start":"main-04","span":"nothing in the trace","atS":149.56,"ms":2673}
+{"start":"main-04","span":"app's own stall log","atS":86.9,"ms":2143}
+{"start":"main-05","span":"PreviewAutomationBroker.connect","atS":-1.04,"ms":0}
+{"start":"main-05","span":"PullRequestService.readWorkspaceProjects","atS":39.59,"ms":2}
+{"start":"main-05","span":"PreviewAutomationBroker.connect","atS":58.38,"ms":0}
+{"start":"main-05","span":"DesktopBrowserChannel.awaitAttached","atS":60.91,"ms":3418}
+{"start":"main-05","span":"ServerBrowser.openTab","atS":60.91,"ms":3872}
+{"start":"main-05","span":"tools/call preview_act","atS":73.96,"ms":1638}
+{"start":"main-05","span":"ManagedProviderRuntimeActions.run","atS":59.99,"ms":18547}
+{"start":"main-05","span":"tools/call preview_act","atS":83.37,"ms":371}
+{"start":"main-05","span":"tools/call preview_act","atS":89.99,"ms":362}
+{"start":"main-05","span":"tools/call preview_act","atS":95.76,"ms":418}
+{"start":"main-05","span":"McpHttpServer.authenticateRequest","atS":103.97,"ms":999}
+{"start":"main-05","span":"tools/call preview_act","atS":104.97,"ms":359}
+{"start":"main-05","span":"PullRequestService.readWorkspaceProjects","atS":103.98,"ms":2178}
+{"start":"main-05","span":"tools/call preview_act","atS":112.95,"ms":359}
+{"start":"main-05","span":"tools/call preview_act","atS":119,"ms":345}
+{"start":"main-05","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.39,"ms":61141}
+{"start":"main-05","span":"tools/call preview_act","atS":127.41,"ms":340}
+{"start":"main-05","span":"tools/call preview_act","atS":135.23,"ms":389}
+{"start":"main-05","span":"tools/call preview_act","atS":143.51,"ms":342}
+{"start":"main-05","span":"tools/call preview_act","atS":149.11,"ms":340}
+{"start":"main-05","span":"tools/call preview_act","atS":156.19,"ms":358}
+{"start":"main-05","span":"PullRequestService.readWorkspaceProjects","atS":157.07,"ms":13}
+{"start":"main-05","span":"nothing in the trace","atS":0.72,"ms":1008}
+{"start":"main-05","span":"nothing in the trace","atS":1.73,"ms":1010}
+{"start":"main-05","span":"nothing in the trace","atS":2.74,"ms":1012}
+{"start":"main-05","span":"nothing in the trace","atS":5.77,"ms":1015}
+{"start":"main-05","span":"nothing in the trace","atS":6.79,"ms":1010}
+{"start":"main-05","span":"nothing in the trace","atS":7.8,"ms":1013}
+{"start":"main-05","span":"nothing in the trace","atS":8.81,"ms":1011}
+{"start":"main-05","span":"nothing in the trace","atS":9.82,"ms":1013}
+{"start":"main-05","span":"nothing in the trace","atS":10.84,"ms":10094}
+{"start":"main-05","span":"nothing in the trace","atS":20.93,"ms":1006}
+{"start":"main-05","span":"nothing in the trace","atS":21.94,"ms":1009}
+{"start":"main-05","span":"nothing in the trace","atS":22.94,"ms":1004}
+{"start":"main-05","span":"nothing in the trace","atS":23.95,"ms":1015}
+{"start":"main-05","span":"nothing in the trace","atS":24.96,"ms":1006}
+{"start":"main-05","span":"nothing in the trace","atS":25.97,"ms":1034}
+{"start":"main-05","span":"nothing in the trace","atS":27,"ms":965}
+{"start":"main-05","span":"nothing in the trace","atS":29.97,"ms":4576}
+{"start":"main-05","span":"nothing in the trace","atS":35.62,"ms":1119}
+{"start":"main-05","span":"nothing in the trace","atS":40.97,"ms":4618}
+{"start":"main-05","span":"nothing in the trace","atS":45.59,"ms":12563}
+{"start":"main-05","span":"nothing in the trace","atS":62.92,"ms":1000}
+{"start":"main-05","span":"nothing in the trace","atS":65.6,"ms":4184}
+{"start":"main-05","span":"nothing in the trace","atS":70.37,"ms":2213}
+{"start":"main-05","span":"nothing in the trace","atS":72.67,"ms":1284}
+{"start":"main-05","span":"nothing in the trace","atS":74.04,"ms":1227}
+{"start":"main-05","span":"nothing in the trace","atS":75.8,"ms":2739}
+{"start":"main-05","span":"nothing in the trace","atS":78.67,"ms":1610}
+{"start":"main-05","span":"nothing in the trace","atS":80.29,"ms":930}
+{"start":"main-05","span":"nothing in the trace","atS":81.22,"ms":1254}
+{"start":"main-05","span":"nothing in the trace","atS":83.93,"ms":1044}
+{"start":"main-05","span":"nothing in the trace","atS":84.98,"ms":1309}
+{"start":"main-05","span":"nothing in the trace","atS":86.29,"ms":3697}
+{"start":"main-05","span":"nothing in the trace","atS":90.65,"ms":1039}
+{"start":"main-05","span":"nothing in the trace","atS":91.69,"ms":1209}
+{"start":"main-05","span":"nothing in the trace","atS":92.9,"ms":2854}
+{"start":"main-05","span":"nothing in the trace","atS":96.49,"ms":1423}
+{"start":"main-05","span":"nothing in the trace","atS":97.91,"ms":2893}
+{"start":"main-05","span":"nothing in the trace","atS":100.81,"ms":1319}
+{"start":"main-05","span":"nothing in the trace","atS":106.46,"ms":1198}
+{"start":"main-05","span":"nothing in the trace","atS":107.65,"ms":2121}
+{"start":"main-05","span":"nothing in the trace","atS":109.79,"ms":1700}
+{"start":"main-05","span":"nothing in the trace","atS":111.56,"ms":1314}
+{"start":"main-05","span":"nothing in the trace","atS":114.88,"ms":1309}
+{"start":"main-05","span":"nothing in the trace","atS":116.19,"ms":1286}
+{"start":"main-05","span":"nothing in the trace","atS":117.47,"ms":925}
+{"start":"main-05","span":"nothing in the trace","atS":120.53,"ms":3086}
+{"start":"main-05","span":"nothing in the trace","atS":123.64,"ms":3766}
+{"start":"main-05","span":"nothing in the trace","atS":127.97,"ms":7258}
+{"start":"main-05","span":"nothing in the trace","atS":135.93,"ms":7571}
+{"start":"main-05","span":"nothing in the trace","atS":144.07,"ms":5045}
+{"start":"main-05","span":"nothing in the trace","atS":149.99,"ms":6191}
+{"start":"main-06","span":"PreviewAutomationBroker.connect","atS":-0.8,"ms":0}
+{"start":"main-06","span":"PullRequestService.readWorkspaceProjects","atS":11.59,"ms":1}
+{"start":"main-06","span":"PreviewAutomationBroker.connect","atS":66.29,"ms":0}
+{"start":"main-06","span":"DesktopBrowserChannel.awaitAttached","atS":68.02,"ms":3029}
+{"start":"main-06","span":"ServerBrowser.openTab","atS":68.01,"ms":3516}
+{"start":"main-06","span":"PullRequestService.readWorkspaceProjects","atS":72.2,"ms":1}
+{"start":"main-06","span":"tools/call preview_act","atS":79.22,"ms":403}
+{"start":"main-06","span":"ManagedProviderRuntimeActions.run","atS":60.38,"ms":23933}
+{"start":"main-06","span":"tools/call preview_act","atS":87.01,"ms":359}
+{"start":"main-06","span":"tools/call preview_act","atS":93.6,"ms":374}
+{"start":"main-06","span":"tools/call preview_act","atS":101.45,"ms":348}
+{"start":"main-06","span":"tools/call preview_act","atS":109.43,"ms":357}
+{"start":"main-06","span":"tools/call preview_act","atS":117.65,"ms":361}
+{"start":"main-06","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.54,"ms":60973}
+{"start":"main-06","span":"tools/call preview_act","atS":126.13,"ms":337}
+{"start":"main-06","span":"PullRequestService.readWorkspaceProjects","atS":132.52,"ms":77}
+{"start":"main-06","span":"tools/call preview_act","atS":132.6,"ms":354}
+{"start":"main-06","span":"tools/call preview_act","atS":140.34,"ms":341}
+{"start":"main-06","span":"tools/call preview_act","atS":148.11,"ms":343}
+{"start":"main-06","span":"tools/call preview_act","atS":155.74,"ms":354}
+{"start":"main-06","span":"tools/call preview_act","atS":162.49,"ms":362}
+{"start":"main-06","span":"PullRequestService.readWorkspaceProjects","atS":163.4,"ms":15}
+{"start":"main-06","span":"nothing in the trace","atS":0.84,"ms":1011}
+{"start":"main-06","span":"nothing in the trace","atS":1.85,"ms":1011}
+{"start":"main-06","span":"nothing in the trace","atS":2.86,"ms":1012}
+{"start":"main-06","span":"nothing in the trace","atS":5.43,"ms":3420}
+{"start":"main-06","span":"nothing in the trace","atS":11.6,"ms":943}
+{"start":"main-06","span":"nothing in the trace","atS":12.95,"ms":1710}
+{"start":"main-06","span":"nothing in the trace","atS":14.66,"ms":14991}
+{"start":"main-06","span":"nothing in the trace","atS":29.65,"ms":21679}
+{"start":"main-06","span":"nothing in the trace","atS":52.16,"ms":2283}
+{"start":"main-06","span":"nothing in the trace","atS":54.45,"ms":4197}
+{"start":"main-06","span":"nothing in the trace","atS":73.04,"ms":2277}
+{"start":"main-06","span":"nothing in the trace","atS":75.4,"ms":3645}
+{"start":"main-06","span":"nothing in the trace","atS":79.82,"ms":2375}
+{"start":"main-06","span":"nothing in the trace","atS":82.2,"ms":2106}
+{"start":"main-06","span":"nothing in the trace","atS":84.45,"ms":2548}
+{"start":"main-06","span":"nothing in the trace","atS":88.29,"ms":1266}
+{"start":"main-06","span":"nothing in the trace","atS":89.67,"ms":1089}
+{"start":"main-06","span":"nothing in the trace","atS":90.76,"ms":1318}
+{"start":"main-06","span":"nothing in the trace","atS":92.22,"ms":1376}
+{"start":"main-06","span":"nothing in the trace","atS":94.25,"ms":1853}
+{"start":"main-06","span":"nothing in the trace","atS":96.2,"ms":1299}
+{"start":"main-06","span":"nothing in the trace","atS":97.5,"ms":1234}
+{"start":"main-06","span":"nothing in the trace","atS":99.07,"ms":1289}
+{"start":"main-06","span":"nothing in the trace","atS":100.38,"ms":1075}
+{"start":"main-06","span":"nothing in the trace","atS":102.23,"ms":1125}
+{"start":"main-06","span":"nothing in the trace","atS":103.36,"ms":1322}
+{"start":"main-06","span":"nothing in the trace","atS":104.87,"ms":1311}
+{"start":"main-06","span":"nothing in the trace","atS":106.18,"ms":1264}
+{"start":"main-06","span":"nothing in the trace","atS":107.45,"ms":1501}
+{"start":"main-06","span":"nothing in the trace","atS":110.25,"ms":1259}
+{"start":"main-06","span":"nothing in the trace","atS":112.24,"ms":1256}
+{"start":"main-06","span":"nothing in the trace","atS":113.53,"ms":1340}
+{"start":"main-06","span":"nothing in the trace","atS":115.15,"ms":1315}
+{"start":"main-06","span":"nothing in the trace","atS":116.47,"ms":1178}
+{"start":"main-06","span":"nothing in the trace","atS":120.51,"ms":1727}
+{"start":"main-06","span":"nothing in the trace","atS":122.26,"ms":3865}
+{"start":"main-06","span":"nothing in the trace","atS":126.68,"ms":5838}
+{"start":"main-06","span":"nothing in the trace","atS":133.16,"ms":7179}
+{"start":"main-06","span":"nothing in the trace","atS":140.96,"ms":7143}
+{"start":"main-06","span":"nothing in the trace","atS":148.64,"ms":1044}
+{"start":"main-06","span":"nothing in the trace","atS":149.69,"ms":6048}
+{"start":"main-06","span":"nothing in the trace","atS":156.33,"ms":6161}
+{"start":"main-07","span":"PreviewAutomationBroker.connect","atS":-1.16,"ms":0}
+{"start":"main-07","span":"PreviewAutomationBroker.connect","atS":22.3,"ms":0}
+{"start":"main-07","span":"PullRequestService.readWorkspaceProjects","atS":37,"ms":1}
+{"start":"main-07","span":"DesktopBrowserChannel.awaitAttached","atS":60.79,"ms":3509}
+{"start":"main-07","span":"ServerBrowser.openTab","atS":60.79,"ms":3911}
+{"start":"main-07","span":"tools/call preview_act","atS":73.79,"ms":1654}
+{"start":"main-07","span":"tools/call preview_act","atS":83.61,"ms":362}
+{"start":"main-07","span":"ManagedProviderRuntimeActions.run","atS":59.77,"ms":25314}
+{"start":"main-07","span":"tools/call preview_act","atS":91.91,"ms":340}
+{"start":"main-07","span":"McpHttpServer.authenticateRequest","atS":100.37,"ms":1003}
+{"start":"main-07","span":"PullRequestService.readWorkspaceProjects","atS":100.37,"ms":1039}
+{"start":"main-07","span":"tools/call preview_act","atS":101.37,"ms":373}
+{"start":"main-07","span":"tools/call preview_act","atS":107.97,"ms":341}
+{"start":"main-07","span":"tools/call preview_act","atS":115.08,"ms":340}
+{"start":"main-07","span":"tools/call preview_act","atS":122.72,"ms":347}
+{"start":"main-07","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.17,"ms":64198}
+{"start":"main-07","span":"tools/call preview_act","atS":130.43,"ms":340}
+{"start":"main-07","span":"tools/call preview_act","atS":138.05,"ms":341}
+{"start":"main-07","span":"tools/call preview_act","atS":146.07,"ms":343}
+{"start":"main-07","span":"tools/call preview_act","atS":154,"ms":374}
+{"start":"main-07","span":"tools/call preview_act","atS":160.8,"ms":359}
+{"start":"main-07","span":"PullRequestService.readWorkspaceProjects","atS":161.67,"ms":121}
+{"start":"main-07","span":"nothing in the trace","atS":5.11,"ms":2883}
+{"start":"main-07","span":"nothing in the trace","atS":9.14,"ms":1002}
+{"start":"main-07","span":"nothing in the trace","atS":10.15,"ms":946}
+{"start":"main-07","span":"nothing in the trace","atS":11.15,"ms":1001}
+{"start":"main-07","span":"nothing in the trace","atS":12.15,"ms":1000}
+{"start":"main-07","span":"nothing in the trace","atS":13.15,"ms":1001}
+{"start":"main-07","span":"nothing in the trace","atS":14.15,"ms":8057}
+{"start":"main-07","span":"nothing in the trace","atS":23.52,"ms":5730}
+{"start":"main-07","span":"nothing in the trace","atS":29.25,"ms":1128}
+{"start":"main-07","span":"nothing in the trace","atS":30.53,"ms":2501}
+{"start":"main-07","span":"nothing in the trace","atS":33.03,"ms":1222}
+{"start":"main-07","span":"nothing in the trace","atS":37.01,"ms":940}
+{"start":"main-07","span":"nothing in the trace","atS":39.81,"ms":3231}
+{"start":"main-07","span":"nothing in the trace","atS":43.52,"ms":14724}
+{"start":"main-07","span":"nothing in the trace","atS":58.24,"ms":932}
+{"start":"main-07","span":"nothing in the trace","atS":62.81,"ms":999}
+{"start":"main-07","span":"nothing in the trace","atS":65.49,"ms":4113}
+{"start":"main-07","span":"nothing in the trace","atS":70.29,"ms":2211}
+{"start":"main-07","span":"nothing in the trace","atS":72.51,"ms":1276}
+{"start":"main-07","span":"nothing in the trace","atS":73.87,"ms":1224}
+{"start":"main-07","span":"nothing in the trace","atS":75.64,"ms":4419}
+{"start":"main-07","span":"nothing in the trace","atS":80.07,"ms":3177}
+{"start":"main-07","span":"nothing in the trace","atS":84.16,"ms":917}
+{"start":"main-07","span":"nothing in the trace","atS":85.25,"ms":2593}
+{"start":"main-07","span":"nothing in the trace","atS":87.85,"ms":1324}
+{"start":"main-07","span":"nothing in the trace","atS":90.43,"ms":1228}
+{"start":"main-07","span":"nothing in the trace","atS":93.05,"ms":4097}
+{"start":"main-07","span":"nothing in the trace","atS":97.23,"ms":1384}
+{"start":"main-07","span":"nothing in the trace","atS":98.61,"ms":1253}
+{"start":"main-07","span":"nothing in the trace","atS":100.37,"ms":995}
+{"start":"main-07","span":"nothing in the trace","atS":101.94,"ms":2191}
+{"start":"main-07","span":"nothing in the trace","atS":104.19,"ms":1287}
+{"start":"main-07","span":"nothing in the trace","atS":105.53,"ms":1352}
+{"start":"main-07","span":"nothing in the trace","atS":107.01,"ms":958}
+{"start":"main-07","span":"nothing in the trace","atS":108.5,"ms":1250}
+{"start":"main-07","span":"nothing in the trace","atS":109.75,"ms":1753}
+{"start":"main-07","span":"nothing in the trace","atS":111.5,"ms":1266}
+{"start":"main-07","span":"nothing in the trace","atS":113.03,"ms":1052}
+{"start":"main-07","span":"nothing in the trace","atS":116.15,"ms":1388}
+{"start":"main-07","span":"nothing in the trace","atS":118.26,"ms":918}
+{"start":"main-07","span":"nothing in the trace","atS":120.5,"ms":1461}
+{"start":"main-07","span":"nothing in the trace","atS":123.62,"ms":6806}
+{"start":"main-07","span":"nothing in the trace","atS":130.97,"ms":7079}
+{"start":"main-07","span":"nothing in the trace","atS":138.7,"ms":7374}
+{"start":"main-07","span":"nothing in the trace","atS":146.63,"ms":2656}
+{"start":"main-07","span":"nothing in the trace","atS":149.29,"ms":4712}
+{"start":"main-07","span":"nothing in the trace","atS":154.58,"ms":3666}
+{"start":"main-07","span":"nothing in the trace","atS":158.25,"ms":2551}
+{"start":"main-08","span":"PreviewAutomationBroker.connect","atS":-0.96,"ms":0}
+{"start":"main-08","span":"PullRequestService.readWorkspaceProjects","atS":29.4,"ms":1}
+{"start":"main-08","span":"PreviewAutomationBroker.connect","atS":81.7,"ms":0}
+{"start":"main-08","span":"ManagedProviderRuntimeActions.run","atS":60.26,"ms":24165}
+{"start":"main-08","span":"DesktopBrowserChannel.awaitAttached","atS":83.67,"ms":3467}
+{"start":"main-08","span":"ServerBrowser.openTab","atS":83.66,"ms":4916}
+{"start":"main-08","span":"McpHttpServer.authenticateRequest","atS":89.87,"ms":1000}
+{"start":"main-08","span":"tools/call preview_act","atS":98.61,"ms":404}
+{"start":"main-08","span":"PullRequestService.readWorkspaceProjects","atS":89.88,"ms":9188}
+{"start":"main-08","span":"tools/call preview_act","atS":104.47,"ms":390}
+{"start":"main-08","span":"tools/call preview_act","atS":113.06,"ms":358}
+{"start":"main-08","span":"tools/call preview_act","atS":120.66,"ms":351}
+{"start":"main-08","span":"tools/call preview_act","atS":128.94,"ms":344}
+{"start":"main-08","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.44,"ms":70754}
+{"start":"main-08","span":"tools/call preview_act","atS":136.18,"ms":387}
+{"start":"main-08","span":"tools/call preview_act","atS":143.67,"ms":391}
+{"start":"main-08","span":"tools/call preview_act","atS":149.64,"ms":358}
+{"start":"main-08","span":"tools/call preview_act","atS":156.49,"ms":355}
+{"start":"main-08","span":"PullRequestService.readWorkspaceProjects","atS":164.31,"ms":71}
+{"start":"main-08","span":"tools/call preview_act","atS":164.38,"ms":349}
+{"start":"main-08","span":"tools/call preview_act","atS":172.01,"ms":359}
+{"start":"main-08","span":"tools/call preview_act","atS":178.17,"ms":356}
+{"start":"main-08","span":"PullRequestService.readWorkspaceProjects","atS":179.06,"ms":13}
+{"start":"main-08","span":"nothing in the trace","atS":0.13,"ms":1010}
+{"start":"main-08","span":"nothing in the trace","atS":1.14,"ms":2026}
+{"start":"main-08","span":"nothing in the trace","atS":5.19,"ms":17313}
+{"start":"main-08","span":"nothing in the trace","atS":23.41,"ms":1008}
+{"start":"main-08","span":"nothing in the trace","atS":24.41,"ms":1013}
+{"start":"main-08","span":"nothing in the trace","atS":25.43,"ms":1261}
+{"start":"main-08","span":"nothing in the trace","atS":31.5,"ms":3036}
+{"start":"main-08","span":"nothing in the trace","atS":34.53,"ms":23916}
+{"start":"main-08","span":"nothing in the trace","atS":58.45,"ms":986}
+{"start":"main-08","span":"nothing in the trace","atS":64.11,"ms":1385}
+{"start":"main-08","span":"nothing in the trace","atS":66.79,"ms":1875}
+{"start":"main-08","span":"nothing in the trace","atS":68.77,"ms":1001}
+{"start":"main-08","span":"nothing in the trace","atS":69.77,"ms":1001}
+{"start":"main-08","span":"nothing in the trace","atS":72.43,"ms":2465}
+{"start":"main-08","span":"nothing in the trace","atS":74.91,"ms":1481}
+{"start":"main-08","span":"nothing in the trace","atS":76.41,"ms":4424}
+{"start":"main-08","span":"nothing in the trace","atS":87.14,"ms":1352}
+{"start":"main-08","span":"nothing in the trace","atS":89.92,"ms":953}
+{"start":"main-08","span":"nothing in the trace","atS":91.92,"ms":1003}
+{"start":"main-08","span":"nothing in the trace","atS":92.92,"ms":1518}
+{"start":"main-08","span":"nothing in the trace","atS":94.44,"ms":1792}
+{"start":"main-08","span":"nothing in the trace","atS":96.45,"ms":1324}
+{"start":"main-08","span":"nothing in the trace","atS":99.24,"ms":1146}
+{"start":"main-08","span":"nothing in the trace","atS":100.39,"ms":1343}
+{"start":"main-08","span":"nothing in the trace","atS":101.73,"ms":1330}
+{"start":"main-08","span":"nothing in the trace","atS":106.11,"ms":1297}
+{"start":"main-08","span":"nothing in the trace","atS":107.66,"ms":1182}
+{"start":"main-08","span":"nothing in the trace","atS":109.07,"ms":1406}
+{"start":"main-08","span":"nothing in the trace","atS":110.82,"ms":980}
+{"start":"main-08","span":"nothing in the trace","atS":112.04,"ms":1013}
+{"start":"main-08","span":"nothing in the trace","atS":114.48,"ms":1624}
+{"start":"main-08","span":"nothing in the trace","atS":116.1,"ms":995}
+{"start":"main-08","span":"nothing in the trace","atS":117.1,"ms":1270}
+{"start":"main-08","span":"nothing in the trace","atS":118.46,"ms":984}
+{"start":"main-08","span":"nothing in the trace","atS":121.33,"ms":1097}
+{"start":"main-08","span":"nothing in the trace","atS":123.41,"ms":1299}
+{"start":"main-08","span":"nothing in the trace","atS":124.78,"ms":1335}
+{"start":"main-08","span":"nothing in the trace","atS":126.11,"ms":1258}
+{"start":"main-08","span":"nothing in the trace","atS":127.37,"ms":1531}
+{"start":"main-08","span":"nothing in the trace","atS":130.19,"ms":5990}
+{"start":"main-08","span":"nothing in the trace","atS":136.85,"ms":3092}
+{"start":"main-08","span":"nothing in the trace","atS":140.75,"ms":2916}
+{"start":"main-08","span":"nothing in the trace","atS":144.27,"ms":5276}
+{"start":"main-08","span":"nothing in the trace","atS":150.22,"ms":6261}
+{"start":"main-08","span":"nothing in the trace","atS":157.14,"ms":7166}
+{"start":"main-08","span":"nothing in the trace","atS":164.94,"ms":7071}
+{"start":"main-08","span":"nothing in the trace","atS":172.59,"ms":5574}
+{"start":"pr-01","span":"PreviewAutomationBroker.connect","atS":-1.27,"ms":0}
+{"start":"pr-01","span":"PreviewAutomationBroker.connect","atS":22.31,"ms":0}
+{"start":"pr-01","span":"ManagedProviderRuntimeActions.run","atS":62.81,"ms":22479}
+{"start":"pr-01","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.04,"ms":52873}
+{"start":"pr-01","span":"PullRequestService.readWorkspaceProjects","atS":114,"ms":59}
+{"start":"pr-01","span":"DesktopBrowserChannel.awaitAttached","atS":117.23,"ms":3270}
+{"start":"pr-01","span":"ServerBrowser.openTab","atS":117.22,"ms":4778}
+{"start":"pr-01","span":"tools/call preview_act","atS":129,"ms":432}
+{"start":"pr-01","span":"tools/call preview_act","atS":134.48,"ms":427}
+{"start":"pr-01","span":"tools/call preview_act","atS":141.93,"ms":389}
+{"start":"pr-01","span":"tools/call preview_act","atS":147.87,"ms":426}
+{"start":"pr-01","span":"tools/call preview_act","atS":156.52,"ms":364}
+{"start":"pr-01","span":"tools/call preview_act","atS":163.75,"ms":411}
+{"start":"pr-01","span":"tools/call preview_act","atS":169.59,"ms":384}
+{"start":"pr-01","span":"PullRequestService.readWorkspaceProjects","atS":177.74,"ms":97}
+{"start":"pr-01","span":"tools/call preview_act","atS":177.83,"ms":400}
+{"start":"pr-01","span":"tools/call preview_act","atS":184.76,"ms":427}
+{"start":"pr-01","span":"tools/call preview_act","atS":192.86,"ms":387}
+{"start":"pr-01","span":"tools/call preview_act","atS":199,"ms":420}
+{"start":"pr-01","span":"tools/call preview_act","atS":206.54,"ms":374}
+{"start":"pr-01","span":"tools/call preview_act","atS":213.06,"ms":359}
+{"start":"pr-01","span":"tools/call preview_act","atS":220.36,"ms":378}
+{"start":"pr-01","span":"tools/call preview_act","atS":226.34,"ms":388}
+{"start":"pr-01","span":"tools/call preview_act","atS":233.13,"ms":384}
+{"start":"pr-01","span":"PullRequestService.readWorkspaceProjects","atS":234.08,"ms":12}
+{"start":"pr-01","span":"nothing in the trace","atS":5.09,"ms":1418}
+{"start":"pr-01","span":"nothing in the trace","atS":6.5,"ms":998}
+{"start":"pr-01","span":"nothing in the trace","atS":9.52,"ms":1001}
+{"start":"pr-01","span":"nothing in the trace","atS":11.52,"ms":1000}
+{"start":"pr-01","span":"nothing in the trace","atS":12.52,"ms":9694}
+{"start":"pr-01","span":"nothing in the trace","atS":23.56,"ms":5573}
+{"start":"pr-01","span":"nothing in the trace","atS":29.13,"ms":3967}
+{"start":"pr-01","span":"nothing in the trace","atS":33.1,"ms":20244}
+{"start":"pr-01","span":"nothing in the trace","atS":53.71,"ms":4472}
+{"start":"pr-01","span":"nothing in the trace","atS":59.78,"ms":2994}
+{"start":"pr-01","span":"nothing in the trace","atS":66.59,"ms":5404}
+{"start":"pr-01","span":"nothing in the trace","atS":73.09,"ms":2028}
+{"start":"pr-01","span":"nothing in the trace","atS":75.13,"ms":7970}
+{"start":"pr-01","span":"nothing in the trace","atS":83.21,"ms":2077}
+{"start":"pr-01","span":"nothing in the trace","atS":85.4,"ms":1312}
+{"start":"pr-01","span":"nothing in the trace","atS":86.71,"ms":1230}
+{"start":"pr-01","span":"nothing in the trace","atS":87.94,"ms":1204}
+{"start":"pr-01","span":"nothing in the trace","atS":89.15,"ms":2171}
+{"start":"pr-01","span":"nothing in the trace","atS":91.32,"ms":1362}
+{"start":"pr-01","span":"nothing in the trace","atS":93.12,"ms":908}
+{"start":"pr-01","span":"nothing in the trace","atS":94.03,"ms":1355}
+{"start":"pr-01","span":"nothing in the trace","atS":95.59,"ms":1365}
+{"start":"pr-01","span":"nothing in the trace","atS":96.95,"ms":1320}
+{"start":"pr-01","span":"nothing in the trace","atS":98.27,"ms":1600}
+{"start":"pr-01","span":"nothing in the trace","atS":101.18,"ms":1283}
+{"start":"pr-01","span":"nothing in the trace","atS":103.14,"ms":1330}
+{"start":"pr-01","span":"nothing in the trace","atS":104.5,"ms":921}
+{"start":"pr-01","span":"nothing in the trace","atS":106.74,"ms":987}
+{"start":"pr-01","span":"nothing in the trace","atS":107.73,"ms":1247}
+{"start":"pr-01","span":"nothing in the trace","atS":109.03,"ms":1222}
+{"start":"pr-01","span":"nothing in the trace","atS":110.43,"ms":1202}
+{"start":"pr-01","span":"nothing in the trace","atS":117.25,"ms":934}
+{"start":"pr-01","span":"nothing in the trace","atS":120.5,"ms":1437}
+{"start":"pr-01","span":"nothing in the trace","atS":122.98,"ms":1127}
+{"start":"pr-01","span":"nothing in the trace","atS":125.52,"ms":1001}
+{"start":"pr-01","span":"nothing in the trace","atS":126.54,"ms":1305}
+{"start":"pr-01","span":"nothing in the trace","atS":127.86,"ms":1135}
+{"start":"pr-01","span":"nothing in the trace","atS":129.43,"ms":1229}
+{"start":"pr-01","span":"nothing in the trace","atS":131.19,"ms":3282}
+{"start":"pr-01","span":"nothing in the trace","atS":135.86,"ms":6072}
+{"start":"pr-01","span":"nothing in the trace","atS":142.56,"ms":5312}
+{"start":"pr-01","span":"nothing in the trace","atS":149.16,"ms":7360}
+{"start":"pr-01","span":"nothing in the trace","atS":156.89,"ms":1335}
+{"start":"pr-01","span":"nothing in the trace","atS":158.23,"ms":5522}
+{"start":"pr-01","span":"nothing in the trace","atS":164.36,"ms":5228}
+{"start":"pr-01","span":"nothing in the trace","atS":170.17,"ms":5353}
+{"start":"pr-01","span":"nothing in the trace","atS":175.52,"ms":2204}
+{"start":"pr-01","span":"nothing in the trace","atS":179.8,"ms":4960}
+{"start":"pr-01","span":"nothing in the trace","atS":185.19,"ms":7666}
+{"start":"pr-01","span":"nothing in the trace","atS":193.46,"ms":5538}
+{"start":"pr-01","span":"nothing in the trace","atS":199.6,"ms":6932}
+{"start":"pr-01","span":"nothing in the trace","atS":207.2,"ms":1981}
+{"start":"pr-01","span":"nothing in the trace","atS":209.18,"ms":3877}
+{"start":"pr-01","span":"nothing in the trace","atS":213.42,"ms":6941}
+{"start":"pr-01","span":"nothing in the trace","atS":220.93,"ms":5401}
+{"start":"pr-01","span":"nothing in the trace","atS":226.93,"ms":6192}
+{"start":"pr-02","span":"PreviewAutomationBroker.connect","atS":-1.11,"ms":0}
+{"start":"pr-02","span":"PullRequestService.readWorkspaceProjects","atS":13.14,"ms":2}
+{"start":"pr-02","span":"PreviewAutomationBroker.connect","atS":105.22,"ms":0}
+{"start":"pr-02","span":"PullRequestService.readWorkspaceProjects","atS":105.48,"ms":50}
+{"start":"pr-02","span":"McpHttpServer.authenticateRequest","atS":105.25,"ms":274}
+{"start":"pr-02","span":"DesktopBrowserChannel.awaitAttached","atS":105.69,"ms":10011}
+{"start":"pr-02","span":"PreviewBrowser.install","atS":115.71,"ms":14282}
+{"start":"pr-02","span":"ManagedProviderRuntimeActions.run","atS":60.11,"ms":72764}
+{"start":"pr-02","span":"ServerBrowser.openTab","atS":105.69,"ms":30457}
+{"start":"pr-02","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.35,"ms":111203}
+{"start":"pr-02","span":"PullRequestService.readWorkspaceProjects","atS":199.16,"ms":122}
+{"start":"pr-02","span":"nothing in the trace","atS":5.06,"ms":1111}
+{"start":"pr-02","span":"nothing in the trace","atS":6.44,"ms":1759}
+{"start":"pr-02","span":"nothing in the trace","atS":8.2,"ms":1009}
+{"start":"pr-02","span":"nothing in the trace","atS":9.21,"ms":1007}
+{"start":"pr-02","span":"nothing in the trace","atS":15.27,"ms":2028}
+{"start":"pr-02","span":"nothing in the trace","atS":17.3,"ms":1014}
+{"start":"pr-02","span":"nothing in the trace","atS":18.32,"ms":11163}
+{"start":"pr-02","span":"nothing in the trace","atS":29.48,"ms":5047}
+{"start":"pr-02","span":"nothing in the trace","atS":34.53,"ms":14096}
+{"start":"pr-02","span":"nothing in the trace","atS":48.62,"ms":1008}
+{"start":"pr-02","span":"nothing in the trace","atS":49.63,"ms":1002}
+{"start":"pr-02","span":"nothing in the trace","atS":50.63,"ms":1014}
+{"start":"pr-02","span":"nothing in the trace","atS":51.65,"ms":1004}
+{"start":"pr-02","span":"nothing in the trace","atS":52.65,"ms":5652}
+{"start":"pr-02","span":"nothing in the trace","atS":58.3,"ms":1045}
+{"start":"pr-02","span":"nothing in the trace","atS":64.26,"ms":10508}
+{"start":"pr-02","span":"nothing in the trace","atS":76.78,"ms":1014}
+{"start":"pr-02","span":"nothing in the trace","atS":78.1,"ms":11380}
+{"start":"pr-02","span":"nothing in the trace","atS":89.89,"ms":1004}
+{"start":"pr-02","span":"nothing in the trace","atS":91.42,"ms":1963}
+{"start":"pr-02","span":"nothing in the trace","atS":94.35,"ms":1026}
+{"start":"pr-02","span":"nothing in the trace","atS":95.89,"ms":2501}
+{"start":"pr-02","span":"nothing in the trace","atS":99.4,"ms":2502}
+{"start":"pr-02","span":"nothing in the trace","atS":101.9,"ms":1001}
+{"start":"pr-02","span":"nothing in the trace","atS":102.9,"ms":2244}
+{"start":"pr-02","span":"nothing in the trace","atS":107.73,"ms":1016}
+{"start":"pr-02","span":"nothing in the trace","atS":108.75,"ms":1871}
+{"start":"pr-02","span":"nothing in the trace","atS":110.62,"ms":1322}
+{"start":"pr-02","span":"nothing in the trace","atS":111.95,"ms":1005}
+{"start":"pr-02","span":"nothing in the trace","atS":112.95,"ms":1001}
+{"start":"pr-02","span":"nothing in the trace","atS":113.95,"ms":1014}
+{"start":"pr-02","span":"nothing in the trace","atS":116.48,"ms":1829}
+{"start":"pr-02","span":"nothing in the trace","atS":118.31,"ms":1044}
+{"start":"pr-02","span":"nothing in the trace","atS":120.49,"ms":1569}
+{"start":"pr-02","span":"nothing in the trace","atS":122.06,"ms":2017}
+{"start":"pr-02","span":"nothing in the trace","atS":124.08,"ms":5892}
+{"start":"pr-02","span":"nothing in the trace","atS":129.99,"ms":2879}
+{"start":"pr-02","span":"nothing in the trace","atS":133.28,"ms":2869}
+{"start":"pr-02","span":"nothing in the trace","atS":136.75,"ms":958}
+{"start":"pr-02","span":"nothing in the trace","atS":137.71,"ms":1261}
+{"start":"pr-02","span":"nothing in the trace","atS":138.97,"ms":1193}
+{"start":"pr-02","span":"nothing in the trace","atS":140.17,"ms":1328}
+{"start":"pr-02","span":"nothing in the trace","atS":141.5,"ms":3969}
+{"start":"pr-02","span":"nothing in the trace","atS":146.94,"ms":1256}
+{"start":"pr-02","span":"nothing in the trace","atS":148.2,"ms":1294}
+{"start":"pr-02","span":"nothing in the trace","atS":150.25,"ms":1311}
+{"start":"pr-02","span":"nothing in the trace","atS":151.65,"ms":1400}
+{"start":"pr-02","span":"nothing in the trace","atS":153.1,"ms":1286}
+{"start":"pr-02","span":"nothing in the trace","atS":154.76,"ms":1336}
+{"start":"pr-02","span":"nothing in the trace","atS":156.09,"ms":1267}
+{"start":"pr-02","span":"nothing in the trace","atS":157.36,"ms":1526}
+{"start":"pr-02","span":"nothing in the trace","atS":158.89,"ms":1198}
+{"start":"pr-02","span":"nothing in the trace","atS":160.35,"ms":1020}
+{"start":"pr-02","span":"nothing in the trace","atS":162.35,"ms":1298}
+{"start":"pr-02","span":"nothing in the trace","atS":163.67,"ms":1305}
+{"start":"pr-02","span":"nothing in the trace","atS":165.21,"ms":1353}
+{"start":"pr-02","span":"nothing in the trace","atS":166.56,"ms":1260}
+{"start":"pr-02","span":"nothing in the trace","atS":167.82,"ms":1512}
+{"start":"pr-02","span":"nothing in the trace","atS":169.33,"ms":1204}
+{"start":"pr-02","span":"nothing in the trace","atS":170.81,"ms":7498}
+{"start":"pr-02","span":"nothing in the trace","atS":178.31,"ms":1051}
+{"start":"pr-02","span":"nothing in the trace","atS":179.86,"ms":19191}
+{"start":"pr-02","span":"app's own stall log","atS":116.48,"ms":12818}
+{"start":"pr-03","span":"PreviewAutomationBroker.connect","atS":-0.94,"ms":0}
+{"start":"pr-03","span":"PreviewAutomationBroker.connect","atS":40.78,"ms":0}
+{"start":"pr-03","span":"PullRequestService.readWorkspaceProjects","atS":40.94,"ms":2}
+{"start":"pr-03","span":"DesktopBrowserChannel.awaitAttached","atS":60.78,"ms":3339}
+{"start":"pr-03","span":"ServerBrowser.openTab","atS":60.77,"ms":3838}
+{"start":"pr-03","span":"tools/call preview_act","atS":72.52,"ms":2854}
+{"start":"pr-03","span":"tools/call preview_act","atS":80.93,"ms":405}
+{"start":"pr-03","span":"ManagedProviderRuntimeActions.run","atS":59.88,"ms":21884}
+{"start":"pr-03","span":"tools/call preview_act","atS":87.77,"ms":412}
+{"start":"pr-03","span":"tools/call preview_act","atS":94.05,"ms":394}
+{"start":"pr-03","span":"tools/call preview_act","atS":100.8,"ms":374}
+{"start":"pr-03","span":"McpHttpServer.authenticateRequest","atS":108.07,"ms":1013}
+{"start":"pr-03","span":"PullRequestService.readWorkspaceProjects","atS":108.08,"ms":1224}
+{"start":"pr-03","span":"tools/call preview_act","atS":109.09,"ms":389}
+{"start":"pr-03","span":"tools/call preview_act","atS":117.02,"ms":377}
+{"start":"pr-03","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.45,"ms":60993}
+{"start":"pr-03","span":"tools/call preview_act","atS":123.64,"ms":378}
+{"start":"pr-03","span":"tools/call preview_act","atS":130.88,"ms":379}
+{"start":"pr-03","span":"tools/call preview_act","atS":136.97,"ms":421}
+{"start":"pr-03","span":"tools/call preview_act","atS":144.84,"ms":407}
+{"start":"pr-03","span":"tools/call preview_act","atS":153.13,"ms":389}
+{"start":"pr-03","span":"tools/call preview_act","atS":160.15,"ms":379}
+{"start":"pr-03","span":"tools/call preview_act","atS":165.93,"ms":404}
+{"start":"pr-03","span":"PullRequestService.readWorkspaceProjects","atS":172.18,"ms":89}
+{"start":"pr-03","span":"tools/call preview_act","atS":172.27,"ms":427}
+{"start":"pr-03","span":"tools/call preview_act","atS":180.29,"ms":358}
+{"start":"pr-03","span":"PullRequestService.readWorkspaceProjects","atS":181.18,"ms":9}
+{"start":"pr-03","span":"nothing in the trace","atS":5.15,"ms":2012}
+{"start":"pr-03","span":"nothing in the trace","atS":7.16,"ms":1011}
+{"start":"pr-03","span":"nothing in the trace","atS":8.17,"ms":2015}
+{"start":"pr-03","span":"nothing in the trace","atS":10.19,"ms":1004}
+{"start":"pr-03","span":"nothing in the trace","atS":11.19,"ms":1005}
+{"start":"pr-03","span":"nothing in the trace","atS":12.2,"ms":1010}
+{"start":"pr-03","span":"nothing in the trace","atS":13.21,"ms":1001}
+{"start":"pr-03","span":"nothing in the trace","atS":14.21,"ms":2002}
+{"start":"pr-03","span":"nothing in the trace","atS":16.21,"ms":1002}
+{"start":"pr-03","span":"nothing in the trace","atS":17.21,"ms":1018}
+{"start":"pr-03","span":"nothing in the trace","atS":18.23,"ms":2003}
+{"start":"pr-03","span":"nothing in the trace","atS":20.23,"ms":1016}
+{"start":"pr-03","span":"nothing in the trace","atS":21.25,"ms":3974}
+{"start":"pr-03","span":"nothing in the trace","atS":26.35,"ms":939}
+{"start":"pr-03","span":"nothing in the trace","atS":27.29,"ms":1001}
+{"start":"pr-03","span":"nothing in the trace","atS":31.31,"ms":4749}
+{"start":"pr-03","span":"nothing in the trace","atS":46.51,"ms":1195}
+{"start":"pr-03","span":"nothing in the trace","atS":47.7,"ms":1933}
+{"start":"pr-03","span":"nothing in the trace","atS":49.64,"ms":4086}
+{"start":"pr-03","span":"nothing in the trace","atS":53.73,"ms":4750}
+{"start":"pr-03","span":"nothing in the trace","atS":58.48,"ms":973}
+{"start":"pr-03","span":"nothing in the trace","atS":62.78,"ms":1002}
+{"start":"pr-03","span":"nothing in the trace","atS":65.42,"ms":3948}
+{"start":"pr-03","span":"nothing in the trace","atS":70.3,"ms":2221}
+{"start":"pr-03","span":"nothing in the trace","atS":72.65,"ms":1278}
+{"start":"pr-03","span":"nothing in the trace","atS":73.98,"ms":1273}
+{"start":"pr-03","span":"nothing in the trace","atS":75.38,"ms":4806}
+{"start":"pr-03","span":"nothing in the trace","atS":81.9,"ms":2560}
+{"start":"pr-03","span":"nothing in the trace","atS":84.46,"ms":1244}
+{"start":"pr-03","span":"nothing in the trace","atS":85.7,"ms":1256}
+{"start":"pr-03","span":"nothing in the trace","atS":88.38,"ms":1201}
+{"start":"pr-03","span":"nothing in the trace","atS":90.21,"ms":2915}
+{"start":"pr-03","span":"nothing in the trace","atS":95.29,"ms":1392}
+{"start":"pr-03","span":"nothing in the trace","atS":96.68,"ms":1245}
+{"start":"pr-03","span":"nothing in the trace","atS":98.82,"ms":964}
+{"start":"pr-03","span":"nothing in the trace","atS":101.28,"ms":1327}
+{"start":"pr-03","span":"nothing in the trace","atS":103.49,"ms":1361}
+{"start":"pr-03","span":"nothing in the trace","atS":105.28,"ms":911}
+{"start":"pr-03","span":"nothing in the trace","atS":106.96,"ms":969}
+{"start":"pr-03","span":"nothing in the trace","atS":109.67,"ms":1187}
+{"start":"pr-03","span":"nothing in the trace","atS":111.82,"ms":1355}
+{"start":"pr-03","span":"nothing in the trace","atS":113.21,"ms":1371}
+{"start":"pr-03","span":"nothing in the trace","atS":114.83,"ms":1358}
+{"start":"pr-03","span":"nothing in the trace","atS":120.44,"ms":3193}
+{"start":"pr-03","span":"nothing in the trace","atS":124.3,"ms":4394}
+{"start":"pr-03","span":"nothing in the trace","atS":128.72,"ms":2156}
+{"start":"pr-03","span":"nothing in the trace","atS":131.26,"ms":5714}
+{"start":"pr-03","span":"nothing in the trace","atS":137.6,"ms":7239}
+{"start":"pr-03","span":"nothing in the trace","atS":145.48,"ms":4130}
+{"start":"pr-03","span":"nothing in the trace","atS":149.61,"ms":3526}
+{"start":"pr-03","span":"nothing in the trace","atS":153.84,"ms":6318}
+{"start":"pr-03","span":"nothing in the trace","atS":160.53,"ms":5396}
+{"start":"pr-03","span":"nothing in the trace","atS":166.57,"ms":5599}
+{"start":"pr-03","span":"nothing in the trace","atS":172.93,"ms":2639}
+{"start":"pr-03","span":"nothing in the trace","atS":175.57,"ms":2930}
+{"start":"pr-03","span":"nothing in the trace","atS":178.5,"ms":968}
+{"start":"pr-04","span":"PreviewAutomationBroker.connect","atS":-0.98,"ms":0}
+{"start":"pr-04","span":"PullRequestService.readWorkspaceProjects","atS":11.26,"ms":2}
+{"start":"pr-04","span":"PreviewAutomationBroker.connect","atS":44.74,"ms":0}
+{"start":"pr-04","span":"DesktopBrowserChannel.awaitAttached","atS":60.82,"ms":3297}
+{"start":"pr-04","span":"ServerBrowser.openTab","atS":60.82,"ms":3722}
+{"start":"pr-04","span":"tools/call preview_act","atS":70.95,"ms":218}
+{"start":"pr-04","span":"PullRequestService.readWorkspaceProjects","atS":83.68,"ms":85}
+{"start":"pr-04","span":"tools/call preview_act","atS":83.76,"ms":446}
+{"start":"pr-04","span":"tools/call preview_act","atS":89.64,"ms":412}
+{"start":"pr-04","span":"ManagedProviderRuntimeActions.run","atS":59.85,"ms":30583}
+{"start":"pr-04","span":"tools/call preview_act","atS":95.85,"ms":412}
+{"start":"pr-04","span":"tools/call preview_act","atS":102.1,"ms":452}
+{"start":"pr-04","span":"tools/call preview_act","atS":108.86,"ms":382}
+{"start":"pr-04","span":"tools/call preview_act","atS":116.33,"ms":385}
+{"start":"pr-04","span":"tools/call preview_act","atS":123.52,"ms":395}
+{"start":"pr-04","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.43,"ms":66699}
+{"start":"pr-04","span":"tools/call preview_act","atS":129.89,"ms":346}
+{"start":"pr-04","span":"tools/call preview_act","atS":136.57,"ms":407}
+{"start":"pr-04","span":"tools/call preview_act","atS":142.24,"ms":402}
+{"start":"pr-04","span":"PullRequestService.readWorkspaceProjects","atS":150.12,"ms":81}
+{"start":"pr-04","span":"tools/call preview_act","atS":150.2,"ms":385}
+{"start":"pr-04","span":"tools/call preview_act","atS":157.22,"ms":366}
+{"start":"pr-04","span":"tools/call preview_act","atS":164.26,"ms":390}
+{"start":"pr-04","span":"tools/call preview_act","atS":171.43,"ms":425}
+{"start":"pr-04","span":"tools/call preview_act","atS":178.25,"ms":378}
+{"start":"pr-04","span":"PullRequestService.readWorkspaceProjects","atS":179.22,"ms":15}
+{"start":"pr-04","span":"nothing in the trace","atS":0.58,"ms":1015}
+{"start":"pr-04","span":"nothing in the trace","atS":1.59,"ms":1009}
+{"start":"pr-04","span":"nothing in the trace","atS":2.6,"ms":1009}
+{"start":"pr-04","span":"nothing in the trace","atS":5.64,"ms":2885}
+{"start":"pr-04","span":"nothing in the trace","atS":11.27,"ms":972}
+{"start":"pr-04","span":"nothing in the trace","atS":12.65,"ms":1911}
+{"start":"pr-04","span":"nothing in the trace","atS":14.57,"ms":12304}
+{"start":"pr-04","span":"nothing in the trace","atS":26.87,"ms":991}
+{"start":"pr-04","span":"nothing in the trace","atS":27.86,"ms":999}
+{"start":"pr-04","span":"nothing in the trace","atS":29.87,"ms":1014}
+{"start":"pr-04","span":"nothing in the trace","atS":32,"ms":2228}
+{"start":"pr-04","span":"nothing in the trace","atS":34.24,"ms":9831}
+{"start":"pr-04","span":"nothing in the trace","atS":45.65,"ms":11881}
+{"start":"pr-04","span":"nothing in the trace","atS":57.53,"ms":944}
+{"start":"pr-04","span":"nothing in the trace","atS":58.48,"ms":949}
+{"start":"pr-04","span":"nothing in the trace","atS":65.7,"ms":4441}
+{"start":"pr-04","span":"nothing in the trace","atS":71.17,"ms":4975}
+{"start":"pr-04","span":"nothing in the trace","atS":76.14,"ms":1357}
+{"start":"pr-04","span":"nothing in the trace","atS":78.35,"ms":2495}
+{"start":"pr-04","span":"nothing in the trace","atS":80.87,"ms":2804}
+{"start":"pr-04","span":"nothing in the trace","atS":84.41,"ms":1743}
+{"start":"pr-04","span":"nothing in the trace","atS":86.97,"ms":2568}
+{"start":"pr-04","span":"nothing in the trace","atS":90.57,"ms":2588}
+{"start":"pr-04","span":"nothing in the trace","atS":93.16,"ms":1300}
+{"start":"pr-04","span":"nothing in the trace","atS":94.46,"ms":1257}
+{"start":"pr-04","span":"nothing in the trace","atS":96.97,"ms":1328}
+{"start":"pr-04","span":"nothing in the trace","atS":98.3,"ms":3797}
+{"start":"pr-04","span":"nothing in the trace","atS":102.6,"ms":1106}
+{"start":"pr-04","span":"nothing in the trace","atS":103.7,"ms":1244}
+{"start":"pr-04","span":"nothing in the trace","atS":105.3,"ms":1087}
+{"start":"pr-04","span":"nothing in the trace","atS":106.96,"ms":1237}
+{"start":"pr-04","span":"nothing in the trace","atS":109.78,"ms":1366}
+{"start":"pr-04","span":"nothing in the trace","atS":111.15,"ms":1361}
+{"start":"pr-04","span":"nothing in the trace","atS":112.51,"ms":1579}
+{"start":"pr-04","span":"nothing in the trace","atS":114.09,"ms":1261}
+{"start":"pr-04","span":"nothing in the trace","atS":115.37,"ms":958}
+{"start":"pr-04","span":"nothing in the trace","atS":117.37,"ms":1123}
+{"start":"pr-04","span":"nothing in the trace","atS":120.53,"ms":1383}
+{"start":"pr-04","span":"nothing in the trace","atS":121.91,"ms":1302}
+{"start":"pr-04","span":"nothing in the trace","atS":124.83,"ms":1232}
+{"start":"pr-04","span":"nothing in the trace","atS":126.98,"ms":2913}
+{"start":"pr-04","span":"nothing in the trace","atS":130.24,"ms":6330}
+{"start":"pr-04","span":"nothing in the trace","atS":137.18,"ms":5061}
+{"start":"pr-04","span":"nothing in the trace","atS":142.88,"ms":6681}
+{"start":"pr-04","span":"nothing in the trace","atS":150.88,"ms":6339}
+{"start":"pr-04","span":"nothing in the trace","atS":157.59,"ms":6672}
+{"start":"pr-04","span":"nothing in the trace","atS":164.86,"ms":6569}
+{"start":"pr-04","span":"nothing in the trace","atS":172.07,"ms":6182}
+{"start":"pr-04","span":"app's own stall log","atS":86.97,"ms":2245}
+{"start":"pr-05","span":"PreviewAutomationBroker.connect","atS":-0.95,"ms":0}
+{"start":"pr-05","span":"PullRequestService.readWorkspaceProjects","atS":29.08,"ms":1}
+{"start":"pr-05","span":"PreviewAutomationBroker.connect","atS":64.84,"ms":0}
+{"start":"pr-05","span":"DesktopBrowserChannel.awaitAttached","atS":66.87,"ms":2806}
+{"start":"pr-05","span":"ServerBrowser.openTab","atS":66.86,"ms":3221}
+{"start":"pr-05","span":"tools/call preview_act","atS":76.35,"ms":435}
+{"start":"pr-05","span":"tools/call preview_act","atS":84.36,"ms":462}
+{"start":"pr-05","span":"PullRequestService.readWorkspaceProjects","atS":97.28,"ms":160}
+{"start":"pr-05","span":"McpHttpServer.authenticateRequest","atS":97.23,"ms":211}
+{"start":"pr-05","span":"PreviewAutomationBroker.connect","atS":98.78,"ms":0}
+{"start":"pr-05","span":"tools/call preview_act","atS":97.44,"ms":3265}
+{"start":"pr-05","span":"ManagedProviderRuntimeActions.run","atS":60.21,"ms":46170}
+{"start":"pr-05","span":"tools/call preview_act","atS":106.86,"ms":445}
+{"start":"pr-05","span":"tools/call preview_act","atS":115.59,"ms":398}
+{"start":"pr-05","span":"tools/call preview_act","atS":123.98,"ms":399}
+{"start":"pr-05","span":"tools/call preview_act","atS":132.49,"ms":436}
+{"start":"pr-05","span":"tools/call preview_act","atS":140.68,"ms":409}
+{"start":"pr-05","span":"tools/call preview_act","atS":149.06,"ms":379}
+{"start":"pr-05","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.44,"ms":92735}
+{"start":"pr-05","span":"tools/call preview_act","atS":156.93,"ms":411}
+{"start":"pr-05","span":"PullRequestService.readWorkspaceProjects","atS":157.52,"ms":85}
+{"start":"pr-05","span":"tools/call preview_act","atS":164.54,"ms":386}
+{"start":"pr-05","span":"tools/call preview_act","atS":171.95,"ms":393}
+{"start":"pr-05","span":"tools/call preview_act","atS":179.85,"ms":371}
+{"start":"pr-05","span":"tools/call preview_act","atS":186.37,"ms":398}
+{"start":"pr-05","span":"tools/call preview_act","atS":194.76,"ms":392}
+{"start":"pr-05","span":"tools/call preview_act","atS":202.18,"ms":413}
+{"start":"pr-05","span":"PullRequestService.readWorkspaceProjects","atS":203.19,"ms":17}
+{"start":"pr-05","span":"nothing in the trace","atS":0.01,"ms":1012}
+{"start":"pr-05","span":"nothing in the trace","atS":1.02,"ms":1013}
+{"start":"pr-05","span":"nothing in the trace","atS":2.04,"ms":1000}
+{"start":"pr-05","span":"nothing in the trace","atS":3.04,"ms":982}
+{"start":"pr-05","span":"nothing in the trace","atS":5.06,"ms":1015}
+{"start":"pr-05","span":"nothing in the trace","atS":6.08,"ms":1013}
+{"start":"pr-05","span":"nothing in the trace","atS":7.09,"ms":1010}
+{"start":"pr-05","span":"nothing in the trace","atS":8.1,"ms":1012}
+{"start":"pr-05","span":"nothing in the trace","atS":9.11,"ms":1015}
+{"start":"pr-05","span":"nothing in the trace","atS":10.13,"ms":1012}
+{"start":"pr-05","span":"nothing in the trace","atS":11.14,"ms":1012}
+{"start":"pr-05","span":"nothing in the trace","atS":12.15,"ms":1016}
+{"start":"pr-05","span":"nothing in the trace","atS":13.17,"ms":9217}
+{"start":"pr-05","span":"nothing in the trace","atS":22.52,"ms":3848}
+{"start":"pr-05","span":"nothing in the trace","atS":30.93,"ms":1481}
+{"start":"pr-05","span":"nothing in the trace","atS":32.41,"ms":3020}
+{"start":"pr-05","span":"nothing in the trace","atS":35.43,"ms":1012}
+{"start":"pr-05","span":"nothing in the trace","atS":36.44,"ms":1002}
+{"start":"pr-05","span":"nothing in the trace","atS":37.44,"ms":10076}
+{"start":"pr-05","span":"nothing in the trace","atS":47.52,"ms":1003}
+{"start":"pr-05","span":"nothing in the trace","atS":48.52,"ms":1014}
+{"start":"pr-05","span":"nothing in the trace","atS":49.53,"ms":990}
+{"start":"pr-05","span":"nothing in the trace","atS":51.55,"ms":2078}
+{"start":"pr-05","span":"nothing in the trace","atS":53.63,"ms":4791}
+{"start":"pr-05","span":"nothing in the trace","atS":58.42,"ms":1016}
+{"start":"pr-05","span":"nothing in the trace","atS":79.67,"ms":1687}
+{"start":"pr-05","span":"nothing in the trace","atS":81.36,"ms":2996}
+{"start":"pr-05","span":"nothing in the trace","atS":85.87,"ms":8970}
+{"start":"pr-05","span":"nothing in the trace","atS":95.15,"ms":1974}
+{"start":"pr-05","span":"nothing in the trace","atS":97.46,"ms":1253}
+{"start":"pr-05","span":"nothing in the trace","atS":99.13,"ms":1132}
+{"start":"pr-05","span":"nothing in the trace","atS":100.91,"ms":5470}
+{"start":"pr-05","span":"nothing in the trace","atS":107.61,"ms":1476}
+{"start":"pr-05","span":"nothing in the trace","atS":109.09,"ms":1346}
+{"start":"pr-05","span":"nothing in the trace","atS":110.44,"ms":1192}
+{"start":"pr-05","span":"nothing in the trace","atS":111.7,"ms":3882}
+{"start":"pr-05","span":"nothing in the trace","atS":115.99,"ms":2447}
+{"start":"pr-05","span":"nothing in the trace","atS":119.82,"ms":1204}
+{"start":"pr-05","span":"nothing in the trace","atS":121.09,"ms":1205}
+{"start":"pr-05","span":"nothing in the trace","atS":122.3,"ms":1248}
+{"start":"pr-05","span":"nothing in the trace","atS":125.78,"ms":1465}
+{"start":"pr-05","span":"nothing in the trace","atS":127.74,"ms":944}
+{"start":"pr-05","span":"nothing in the trace","atS":128.68,"ms":1273}
+{"start":"pr-05","span":"nothing in the trace","atS":129.96,"ms":1268}
+{"start":"pr-05","span":"nothing in the trace","atS":133.19,"ms":921}
+{"start":"pr-05","span":"nothing in the trace","atS":134.57,"ms":1127}
+{"start":"pr-05","span":"nothing in the trace","atS":136.11,"ms":1320}
+{"start":"pr-05","span":"nothing in the trace","atS":137.43,"ms":1276}
+{"start":"pr-05","span":"nothing in the trace","atS":138.71,"ms":1540}
+{"start":"pr-05","span":"nothing in the trace","atS":141.76,"ms":1371}
+{"start":"pr-05","span":"nothing in the trace","atS":143.81,"ms":1388}
+{"start":"pr-05","span":"nothing in the trace","atS":146.87,"ms":1307}
+{"start":"pr-05","span":"nothing in the trace","atS":149.47,"ms":1496}
+{"start":"pr-05","span":"nothing in the trace","atS":150.96,"ms":1197}
+{"start":"pr-05","span":"nothing in the trace","atS":152.18,"ms":3793}
+{"start":"pr-05","span":"nothing in the trace","atS":155.98,"ms":949}
+{"start":"pr-05","span":"nothing in the trace","atS":157.64,"ms":6896}
+{"start":"pr-05","span":"nothing in the trace","atS":165.13,"ms":6823}
+{"start":"pr-05","span":"nothing in the trace","atS":172.69,"ms":5748}
+{"start":"pr-05","span":"nothing in the trace","atS":178.44,"ms":1017}
+{"start":"pr-05","span":"nothing in the trace","atS":180.22,"ms":6150}
+{"start":"pr-05","span":"nothing in the trace","atS":187.26,"ms":7493}
+{"start":"pr-05","span":"nothing in the trace","atS":195.35,"ms":5437}
+{"start":"pr-05","span":"nothing in the trace","atS":200.79,"ms":1384}
+{"start":"pr-05","span":"app's own stall log","atS":97.22,"ms":10999}
+{"start":"pr-06","span":"PreviewAutomationBroker.connect","atS":-1.16,"ms":0}
+{"start":"pr-06","span":"PreviewAutomationBroker.connect","atS":22.22,"ms":0}
+{"start":"pr-06","span":"PullRequestService.readWorkspaceProjects","atS":36.55,"ms":1}
+{"start":"pr-06","span":"DesktopBrowserChannel.awaitAttached","atS":60.78,"ms":3218}
+{"start":"pr-06","span":"ServerBrowser.openTab","atS":60.78,"ms":3693}
+{"start":"pr-06","span":"tools/call preview_act","atS":72.21,"ms":2848}
+{"start":"pr-06","span":"tools/call preview_act","atS":81.54,"ms":449}
+{"start":"pr-06","span":"ManagedProviderRuntimeActions.run","atS":59.75,"ms":26684}
+{"start":"pr-06","span":"tools/call preview_act","atS":89.7,"ms":411}
+{"start":"pr-06","span":"McpHttpServer.authenticateRequest","atS":96.77,"ms":1014}
+{"start":"pr-06","span":"tools/call preview_act","atS":97.79,"ms":399}
+{"start":"pr-06","span":"PullRequestService.readWorkspaceProjects","atS":96.78,"ms":3263}
+{"start":"pr-06","span":"tools/call preview_act","atS":106.24,"ms":463}
+{"start":"pr-06","span":"tools/call preview_act","atS":113.05,"ms":396}
+{"start":"pr-06","span":"tools/call preview_act","atS":120.68,"ms":392}
+{"start":"pr-06","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.25,"ms":65206}
+{"start":"pr-06","span":"tools/call preview_act","atS":127.29,"ms":404}
+{"start":"pr-06","span":"tools/call preview_act","atS":134.29,"ms":380}
+{"start":"pr-06","span":"tools/call preview_act","atS":142.6,"ms":405}
+{"start":"pr-06","span":"tools/call preview_act","atS":150.78,"ms":386}
+{"start":"pr-06","span":"tools/call preview_act","atS":157.77,"ms":433}
+{"start":"pr-06","span":"PullRequestService.readWorkspaceProjects","atS":164.42,"ms":74}
+{"start":"pr-06","span":"tools/call preview_act","atS":164.5,"ms":374}
+{"start":"pr-06","span":"tools/call preview_act","atS":170.32,"ms":411}
+{"start":"pr-06","span":"tools/call preview_act","atS":177.13,"ms":368}
+{"start":"pr-06","span":"tools/call preview_act","atS":184.58,"ms":385}
+{"start":"pr-06","span":"PullRequestService.readWorkspaceProjects","atS":185.56,"ms":9}
+{"start":"pr-06","span":"nothing in the trace","atS":0.11,"ms":983}
+{"start":"pr-06","span":"nothing in the trace","atS":1.09,"ms":2020}
+{"start":"pr-06","span":"nothing in the trace","atS":5.27,"ms":2649}
+{"start":"pr-06","span":"nothing in the trace","atS":9.16,"ms":1004}
+{"start":"pr-06","span":"nothing in the trace","atS":11.04,"ms":11091}
+{"start":"pr-06","span":"nothing in the trace","atS":24.21,"ms":1015}
+{"start":"pr-06","span":"nothing in the trace","atS":25.22,"ms":4128}
+{"start":"pr-06","span":"nothing in the trace","atS":30.3,"ms":2741}
+{"start":"pr-06","span":"nothing in the trace","atS":36.56,"ms":1079}
+{"start":"pr-06","span":"nothing in the trace","atS":39.47,"ms":3571}
+{"start":"pr-06","span":"nothing in the trace","atS":43.29,"ms":14907}
+{"start":"pr-06","span":"nothing in the trace","atS":65.87,"ms":4167}
+{"start":"pr-06","span":"nothing in the trace","atS":70.04,"ms":1623}
+{"start":"pr-06","span":"nothing in the trace","atS":72.29,"ms":2385}
+{"start":"pr-06","span":"nothing in the trace","atS":75.06,"ms":4989}
+{"start":"pr-06","span":"nothing in the trace","atS":80.05,"ms":1486}
+{"start":"pr-06","span":"nothing in the trace","atS":82.2,"ms":976}
+{"start":"pr-06","span":"nothing in the trace","atS":83.18,"ms":2927}
+{"start":"pr-06","span":"nothing in the trace","atS":86.58,"ms":2595}
+{"start":"pr-06","span":"nothing in the trace","atS":90.57,"ms":1269}
+{"start":"pr-06","span":"nothing in the trace","atS":91.84,"ms":1207}
+{"start":"pr-06","span":"nothing in the trace","atS":93.05,"ms":1316}
+{"start":"pr-06","span":"nothing in the trace","atS":94.36,"ms":2408}
+{"start":"pr-06","span":"nothing in the trace","atS":96.78,"ms":1007}
+{"start":"pr-06","span":"nothing in the trace","atS":98.62,"ms":1418}
+{"start":"pr-06","span":"nothing in the trace","atS":100.07,"ms":1334}
+{"start":"pr-06","span":"nothing in the trace","atS":101.41,"ms":4831}
+{"start":"pr-06","span":"nothing in the trace","atS":106.7,"ms":1900}
+{"start":"pr-06","span":"nothing in the trace","atS":108.61,"ms":937}
+{"start":"pr-06","span":"nothing in the trace","atS":110,"ms":1313}
+{"start":"pr-06","span":"nothing in the trace","atS":111.31,"ms":1575}
+{"start":"pr-06","span":"nothing in the trace","atS":114.18,"ms":1268}
+{"start":"pr-06","span":"nothing in the trace","atS":116.04,"ms":1330}
+{"start":"pr-06","span":"nothing in the trace","atS":121.66,"ms":1455}
+{"start":"pr-06","span":"nothing in the trace","atS":123.12,"ms":1323}
+{"start":"pr-06","span":"nothing in the trace","atS":124.46,"ms":2829}
+{"start":"pr-06","span":"nothing in the trace","atS":128.01,"ms":1798}
+{"start":"pr-06","span":"nothing in the trace","atS":129.83,"ms":4460}
+{"start":"pr-06","span":"nothing in the trace","atS":134.67,"ms":7930}
+{"start":"pr-06","span":"nothing in the trace","atS":143.23,"ms":6149}
+{"start":"pr-06","span":"nothing in the trace","atS":149.38,"ms":1393}
+{"start":"pr-06","span":"nothing in the trace","atS":151.35,"ms":6418}
+{"start":"pr-06","span":"nothing in the trace","atS":158.52,"ms":5897}
+{"start":"pr-06","span":"nothing in the trace","atS":164.87,"ms":5452}
+{"start":"pr-06","span":"nothing in the trace","atS":170.98,"ms":6152}
+{"start":"pr-06","span":"nothing in the trace","atS":178.22,"ms":1036}
+{"start":"pr-06","span":"nothing in the trace","atS":179.77,"ms":4810}
+{"start":"pr-06","span":"app's own stall log","atS":86.11,"ms":2029}
+{"start":"pr-07","span":"PreviewAutomationBroker.connect","atS":-0.94,"ms":0}
+{"start":"pr-07","span":"PullRequestService.readWorkspaceProjects","atS":11.23,"ms":2}
+{"start":"pr-07","span":"PreviewAutomationBroker.connect","atS":58.29,"ms":0}
+{"start":"pr-07","span":"DesktopBrowserChannel.awaitAttached","atS":60.73,"ms":3209}
+{"start":"pr-07","span":"ServerBrowser.openTab","atS":60.73,"ms":3606}
+{"start":"pr-07","span":"tools/call preview_act","atS":70.46,"ms":428}
+{"start":"pr-07","span":"McpHttpServer.authenticateRequest","atS":78.3,"ms":1402}
+{"start":"pr-07","span":"PullRequestService.readWorkspaceProjects","atS":78.31,"ms":1399}
+{"start":"pr-07","span":"tools/call preview_act","atS":79.71,"ms":454}
+{"start":"pr-07","span":"ManagedProviderRuntimeActions.run","atS":60.03,"ms":24027}
+{"start":"pr-07","span":"tools/call preview_act","atS":85.39,"ms":429}
+{"start":"pr-07","span":"tools/call preview_act","atS":91.3,"ms":399}
+{"start":"pr-07","span":"tools/call preview_act","atS":98.19,"ms":389}
+{"start":"pr-07","span":"tools/call preview_act","atS":104.18,"ms":395}
+{"start":"pr-07","span":"tools/call preview_act","atS":111.6,"ms":412}
+{"start":"pr-07","span":"tools/call preview_act","atS":118.17,"ms":377}
+{"start":"pr-07","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.45,"ms":60003}
+{"start":"pr-07","span":"tools/call preview_act","atS":126.29,"ms":369}
+{"start":"pr-07","span":"tools/call preview_act","atS":132.13,"ms":412}
+{"start":"pr-07","span":"tools/call preview_act","atS":138.41,"ms":393}
+{"start":"pr-07","span":"PullRequestService.readWorkspaceProjects","atS":145.7,"ms":75}
+{"start":"pr-07","span":"tools/call preview_act","atS":145.78,"ms":413}
+{"start":"pr-07","span":"tools/call preview_act","atS":153.94,"ms":376}
+{"start":"pr-07","span":"tools/call preview_act","atS":162.29,"ms":409}
+{"start":"pr-07","span":"tools/call preview_act","atS":169.78,"ms":408}
+{"start":"pr-07","span":"tools/call preview_act","atS":175.56,"ms":389}
+{"start":"pr-07","span":"PullRequestService.readWorkspaceProjects","atS":176.7,"ms":14}
+{"start":"pr-07","span":"nothing in the trace","atS":0.79,"ms":1010}
+{"start":"pr-07","span":"nothing in the trace","atS":1.8,"ms":1013}
+{"start":"pr-07","span":"nothing in the trace","atS":2.81,"ms":1010}
+{"start":"pr-07","span":"nothing in the trace","atS":5.85,"ms":2694}
+{"start":"pr-07","span":"nothing in the trace","atS":11.24,"ms":985}
+{"start":"pr-07","span":"nothing in the trace","atS":12.61,"ms":1946}
+{"start":"pr-07","span":"nothing in the trace","atS":14.56,"ms":14982}
+{"start":"pr-07","span":"nothing in the trace","atS":29.54,"ms":14903}
+{"start":"pr-07","span":"nothing in the trace","atS":45.3,"ms":2232}
+{"start":"pr-07","span":"nothing in the trace","atS":47.54,"ms":10074}
+{"start":"pr-07","span":"nothing in the trace","atS":65.17,"ms":5141}
+{"start":"pr-07","span":"nothing in the trace","atS":71.2,"ms":2357}
+{"start":"pr-07","span":"nothing in the trace","atS":73.58,"ms":4726}
+{"start":"pr-07","span":"nothing in the trace","atS":78.32,"ms":1389}
+{"start":"pr-07","span":"nothing in the trace","atS":80.36,"ms":3703}
+{"start":"pr-07","span":"nothing in the trace","atS":84.19,"ms":1203}
+{"start":"pr-07","span":"nothing in the trace","atS":86.78,"ms":1278}
+{"start":"pr-07","span":"nothing in the trace","atS":88.06,"ms":1248}
+{"start":"pr-07","span":"nothing in the trace","atS":91.98,"ms":3847}
+{"start":"pr-07","span":"nothing in the trace","atS":95.91,"ms":1382}
+{"start":"pr-07","span":"nothing in the trace","atS":98.91,"ms":1312}
+{"start":"pr-07","span":"nothing in the trace","atS":100.5,"ms":1312}
+{"start":"pr-07","span":"nothing in the trace","atS":101.81,"ms":1356}
+{"start":"pr-07","span":"nothing in the trace","atS":104.77,"ms":1256}
+{"start":"pr-07","span":"nothing in the trace","atS":106.03,"ms":1558}
+{"start":"pr-07","span":"nothing in the trace","atS":107.59,"ms":1231}
+{"start":"pr-07","span":"nothing in the trace","atS":108.83,"ms":1301}
+{"start":"pr-07","span":"nothing in the trace","atS":112.24,"ms":1358}
+{"start":"pr-07","span":"nothing in the trace","atS":113.91,"ms":1344}
+{"start":"pr-07","span":"nothing in the trace","atS":115.25,"ms":1280}
+{"start":"pr-07","span":"nothing in the trace","atS":116.53,"ms":1492}
+{"start":"pr-07","span":"nothing in the trace","atS":120.55,"ms":5747}
+{"start":"pr-07","span":"nothing in the trace","atS":126.67,"ms":5463}
+{"start":"pr-07","span":"nothing in the trace","atS":132.74,"ms":5664}
+{"start":"pr-07","span":"nothing in the trace","atS":139.01,"ms":6682}
+{"start":"pr-07","span":"nothing in the trace","atS":146.48,"ms":3094}
+{"start":"pr-07","span":"nothing in the trace","atS":149.58,"ms":4360}
+{"start":"pr-07","span":"nothing in the trace","atS":154.32,"ms":7978}
+{"start":"pr-07","span":"nothing in the trace","atS":162.93,"ms":6847}
+{"start":"pr-07","span":"nothing in the trace","atS":170.42,"ms":5139}
+{"start":"pr-08","span":"PreviewAutomationBroker.connect","atS":-1.14,"ms":0}
+{"start":"pr-08","span":"PreviewAutomationBroker.connect","atS":22.92,"ms":0}
+{"start":"pr-08","span":"PullRequestService.readWorkspaceProjects","atS":36.42,"ms":1}
+{"start":"pr-08","span":"DesktopBrowserChannel.awaitAttached","atS":60.84,"ms":3275}
+{"start":"pr-08","span":"ServerBrowser.openTab","atS":60.83,"ms":4551}
+{"start":"pr-08","span":"tools/call preview_act","atS":74.19,"ms":2872}
+{"start":"pr-08","span":"ManagedProviderRuntimeActions.run","atS":60.18,"ms":22728}
+{"start":"pr-08","span":"tools/call preview_act","atS":83.39,"ms":421}
+{"start":"pr-08","span":"tools/call preview_act","atS":90.69,"ms":412}
+{"start":"pr-08","span":"McpHttpServer.authenticateRequest","atS":96.88,"ms":1014}
+{"start":"pr-08","span":"tools/call preview_act","atS":97.89,"ms":417}
+{"start":"pr-08","span":"PullRequestService.readWorkspaceProjects","atS":96.89,"ms":2019}
+{"start":"pr-08","span":"tools/call preview_act","atS":106.01,"ms":386}
+{"start":"pr-08","span":"tools/call preview_act","atS":114.12,"ms":386}
+{"start":"pr-08","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.36,"ms":58470}
+{"start":"pr-08","span":"tools/call preview_act","atS":121.41,"ms":418}
+{"start":"pr-08","span":"tools/call preview_act","atS":128.94,"ms":393}
+{"start":"pr-08","span":"tools/call preview_act","atS":136.07,"ms":338}
+{"start":"pr-08","span":"tools/call preview_act","atS":142.61,"ms":427}
+{"start":"pr-08","span":"tools/call preview_act","atS":149.48,"ms":397}
+{"start":"pr-08","span":"tools/call preview_act","atS":155.31,"ms":512}
+{"start":"pr-08","span":"PullRequestService.readWorkspaceProjects","atS":161.22,"ms":86}
+{"start":"pr-08","span":"tools/call preview_act","atS":161.31,"ms":355}
+{"start":"pr-08","span":"tools/call preview_act","atS":167.96,"ms":395}
+{"start":"pr-08","span":"tools/call preview_act","atS":176.38,"ms":375}
+{"start":"pr-08","span":"tools/call preview_act","atS":184.05,"ms":420}
+{"start":"pr-08","span":"PullRequestService.readWorkspaceProjects","atS":185.17,"ms":18}
+{"start":"pr-08","span":"nothing in the trace","atS":5.19,"ms":3622}
+{"start":"pr-08","span":"nothing in the trace","atS":9.82,"ms":1429}
+{"start":"pr-08","span":"nothing in the trace","atS":12.25,"ms":10058}
+{"start":"pr-08","span":"nothing in the trace","atS":24.4,"ms":934}
+{"start":"pr-08","span":"nothing in the trace","atS":25.33,"ms":4169}
+{"start":"pr-08","span":"nothing in the trace","atS":29.83,"ms":3775}
+{"start":"pr-08","span":"nothing in the trace","atS":36.43,"ms":981}
+{"start":"pr-08","span":"nothing in the trace","atS":39.56,"ms":3254}
+{"start":"pr-08","span":"nothing in the trace","atS":42.82,"ms":1116}
+{"start":"pr-08","span":"nothing in the trace","atS":43.94,"ms":14201}
+{"start":"pr-08","span":"nothing in the trace","atS":64.12,"ms":1205}
+{"start":"pr-08","span":"nothing in the trace","atS":66.25,"ms":4208}
+{"start":"pr-08","span":"nothing in the trace","atS":70.47,"ms":915}
+{"start":"pr-08","span":"nothing in the trace","atS":71.91,"ms":2282}
+{"start":"pr-08","span":"nothing in the trace","atS":74.32,"ms":1273}
+{"start":"pr-08","span":"nothing in the trace","atS":75.64,"ms":1304}
+{"start":"pr-08","span":"nothing in the trace","atS":77.07,"ms":3415}
+{"start":"pr-08","span":"nothing in the trace","atS":80.49,"ms":2424}
+{"start":"pr-08","span":"nothing in the trace","atS":84.07,"ms":1554}
+{"start":"pr-08","span":"nothing in the trace","atS":85.62,"ms":1257}
+{"start":"pr-08","span":"nothing in the trace","atS":86.88,"ms":1249}
+{"start":"pr-08","span":"nothing in the trace","atS":88.13,"ms":1182}
+{"start":"pr-08","span":"nothing in the trace","atS":89.52,"ms":971}
+{"start":"pr-08","span":"nothing in the trace","atS":91.31,"ms":3324}
+{"start":"pr-08","span":"nothing in the trace","atS":94.71,"ms":1405}
+{"start":"pr-08","span":"nothing in the trace","atS":99.32,"ms":1185}
+{"start":"pr-08","span":"nothing in the trace","atS":100.65,"ms":1329}
+{"start":"pr-08","span":"nothing in the trace","atS":102.14,"ms":1332}
+{"start":"pr-08","span":"nothing in the trace","atS":103.48,"ms":1266}
+{"start":"pr-08","span":"nothing in the trace","atS":104.74,"ms":1263}
+{"start":"pr-08","span":"nothing in the trace","atS":106.39,"ms":1113}
+{"start":"pr-08","span":"nothing in the trace","atS":107.52,"ms":1238}
+{"start":"pr-08","span":"nothing in the trace","atS":109.35,"ms":1162}
+{"start":"pr-08","span":"nothing in the trace","atS":110.77,"ms":1375}
+{"start":"pr-08","span":"nothing in the trace","atS":112.44,"ms":1318}
+{"start":"pr-08","span":"nothing in the trace","atS":115.06,"ms":1548}
+{"start":"pr-08","span":"nothing in the trace","atS":116.61,"ms":1206}
+{"start":"pr-08","span":"nothing in the trace","atS":118.16,"ms":1201}
+{"start":"pr-08","span":"nothing in the trace","atS":122.03,"ms":6911}
+{"start":"pr-08","span":"nothing in the trace","atS":129.62,"ms":6444}
+{"start":"pr-08","span":"nothing in the trace","atS":136.41,"ms":6196}
+{"start":"pr-08","span":"nothing in the trace","atS":143.26,"ms":6218}
+{"start":"pr-08","span":"nothing in the trace","atS":150.07,"ms":5230}
+{"start":"pr-08","span":"nothing in the trace","atS":156.16,"ms":2908}
+{"start":"pr-08","span":"nothing in the trace","atS":159.07,"ms":2146}
+{"start":"pr-08","span":"nothing in the trace","atS":161.67,"ms":6291}
+{"start":"pr-08","span":"nothing in the trace","atS":168.59,"ms":7793}
+{"start":"pr-08","span":"nothing in the trace","atS":176.96,"ms":1205}
+{"start":"pr-08","span":"nothing in the trace","atS":178.17,"ms":1199}
+{"start":"pr-08","span":"nothing in the trace","atS":179.82,"ms":4224}
+{"start":"pr-09","span":"PreviewAutomationBroker.connect","atS":-0.97,"ms":0}
+{"start":"pr-09","span":"PullRequestService.readWorkspaceProjects","atS":29.17,"ms":1}
+{"start":"pr-09","span":"PreviewAutomationBroker.connect","atS":70.76,"ms":0}
+{"start":"pr-09","span":"DesktopBrowserChannel.awaitAttached","atS":73.85,"ms":2637}
+{"start":"pr-09","span":"ServerBrowser.openTab","atS":73.85,"ms":4835}
+{"start":"pr-09","span":"PullRequestService.readWorkspaceProjects","atS":90,"ms":167}
+{"start":"pr-09","span":"McpHttpServer.authenticateRequest","atS":89.96,"ms":213}
+{"start":"pr-09","span":"tools/call preview_act","atS":96.75,"ms":439}
+{"start":"pr-09","span":"ManagedProviderRuntimeActions.run","atS":59.92,"ms":39480}
+{"start":"pr-09","span":"tools/call preview_act","atS":102.46,"ms":421}
+{"start":"pr-09","span":"tools/call preview_act","atS":109.93,"ms":408}
+{"start":"pr-09","span":"tools/call preview_act","atS":116.62,"ms":413}
+{"start":"pr-09","span":"tools/call preview_act","atS":123.42,"ms":387}
+{"start":"pr-09","span":"tools/call preview_act","atS":129,"ms":424}
+{"start":"pr-09","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.44,"ms":76703}
+{"start":"pr-09","span":"tools/call preview_act","atS":136.55,"ms":394}
+{"start":"pr-09","span":"tools/call preview_act","atS":142.41,"ms":408}
+{"start":"pr-09","span":"tools/call preview_act","atS":148.63,"ms":375}
+{"start":"pr-09","span":"PullRequestService.readWorkspaceProjects","atS":154.29,"ms":72}
+{"start":"pr-09","span":"tools/call preview_act","atS":154.36,"ms":368}
+{"start":"pr-09","span":"tools/call preview_act","atS":160.14,"ms":380}
+{"start":"pr-09","span":"tools/call preview_act","atS":168.23,"ms":394}
+{"start":"pr-09","span":"tools/call preview_act","atS":175.16,"ms":367}
+{"start":"pr-09","span":"tools/call preview_act","atS":182.7,"ms":409}
+{"start":"pr-09","span":"tools/call preview_act","atS":188.91,"ms":393}
+{"start":"pr-09","span":"tools/call preview_act","atS":197.27,"ms":392}
+{"start":"pr-09","span":"PullRequestService.readWorkspaceProjects","atS":198.2,"ms":12}
+{"start":"pr-09","span":"nothing in the trace","atS":0.18,"ms":1012}
+{"start":"pr-09","span":"nothing in the trace","atS":1.2,"ms":1010}
+{"start":"pr-09","span":"nothing in the trace","atS":2.21,"ms":1013}
+{"start":"pr-09","span":"nothing in the trace","atS":5.25,"ms":2020}
+{"start":"pr-09","span":"nothing in the trace","atS":7.27,"ms":1012}
+{"start":"pr-09","span":"nothing in the trace","atS":8.28,"ms":1013}
+{"start":"pr-09","span":"nothing in the trace","atS":9.29,"ms":1014}
+{"start":"pr-09","span":"nothing in the trace","atS":10.31,"ms":2027}
+{"start":"pr-09","span":"nothing in the trace","atS":12.33,"ms":2024}
+{"start":"pr-09","span":"nothing in the trace","atS":14.36,"ms":5042}
+{"start":"pr-09","span":"nothing in the trace","atS":19.4,"ms":1000}
+{"start":"pr-09","span":"nothing in the trace","atS":20.4,"ms":1013}
+{"start":"pr-09","span":"nothing in the trace","atS":21.41,"ms":991}
+{"start":"pr-09","span":"nothing in the trace","atS":22.53,"ms":905}
+{"start":"pr-09","span":"nothing in the trace","atS":23.43,"ms":1008}
+{"start":"pr-09","span":"nothing in the trace","atS":24.44,"ms":1955}
+{"start":"pr-09","span":"nothing in the trace","atS":30.56,"ms":20143}
+{"start":"pr-09","span":"nothing in the trace","atS":50.7,"ms":995}
+{"start":"pr-09","span":"nothing in the trace","atS":51.7,"ms":1052}
+{"start":"pr-09","span":"nothing in the trace","atS":52.75,"ms":1952}
+{"start":"pr-09","span":"nothing in the trace","atS":56.72,"ms":1778}
+{"start":"pr-09","span":"nothing in the trace","atS":63.07,"ms":3253}
+{"start":"pr-09","span":"nothing in the trace","atS":66.34,"ms":3650}
+{"start":"pr-09","span":"nothing in the trace","atS":71.83,"ms":1659}
+{"start":"pr-09","span":"nothing in the trace","atS":74.86,"ms":1000}
+{"start":"pr-09","span":"nothing in the trace","atS":76.49,"ms":2133}
+{"start":"pr-09","span":"nothing in the trace","atS":79.39,"ms":4130}
+{"start":"pr-09","span":"nothing in the trace","atS":83.53,"ms":1378}
+{"start":"pr-09","span":"nothing in the trace","atS":85.13,"ms":4817}
+{"start":"pr-09","span":"nothing in the trace","atS":90.26,"ms":6490}
+{"start":"pr-09","span":"nothing in the trace","atS":97.19,"ms":2204}
+{"start":"pr-09","span":"nothing in the trace","atS":100.91,"ms":1546}
+{"start":"pr-09","span":"nothing in the trace","atS":103.49,"ms":1260}
+{"start":"pr-09","span":"nothing in the trace","atS":104.75,"ms":1307}
+{"start":"pr-09","span":"nothing in the trace","atS":106.06,"ms":1261}
+{"start":"pr-09","span":"nothing in the trace","atS":107.32,"ms":2610}
+{"start":"pr-09","span":"nothing in the trace","atS":110.55,"ms":965}
+{"start":"pr-09","span":"nothing in the trace","atS":111.62,"ms":1250}
+{"start":"pr-09","span":"nothing in the trace","atS":112.87,"ms":1583}
+{"start":"pr-09","span":"nothing in the trace","atS":114.45,"ms":1143}
+{"start":"pr-09","span":"nothing in the trace","atS":117.49,"ms":1026}
+{"start":"pr-09","span":"nothing in the trace","atS":120.32,"ms":1371}
+{"start":"pr-09","span":"nothing in the trace","atS":121.69,"ms":1260}
+{"start":"pr-09","span":"nothing in the trace","atS":124.51,"ms":1215}
+{"start":"pr-09","span":"nothing in the trace","atS":126.01,"ms":1019}
+{"start":"pr-09","span":"nothing in the trace","atS":127.61,"ms":1379}
+{"start":"pr-09","span":"nothing in the trace","atS":130.76,"ms":1329}
+{"start":"pr-09","span":"nothing in the trace","atS":132.09,"ms":1269}
+{"start":"pr-09","span":"nothing in the trace","atS":133.36,"ms":1432}
+{"start":"pr-09","span":"nothing in the trace","atS":134.8,"ms":1333}
+{"start":"pr-09","span":"nothing in the trace","atS":137.15,"ms":5256}
+{"start":"pr-09","span":"nothing in the trace","atS":143.12,"ms":5506}
+{"start":"pr-09","span":"nothing in the trace","atS":149.01,"ms":988}
+{"start":"pr-09","span":"nothing in the trace","atS":150,"ms":4287}
+{"start":"pr-09","span":"nothing in the trace","atS":154.94,"ms":5191}
+{"start":"pr-09","span":"nothing in the trace","atS":160.74,"ms":7492}
+{"start":"pr-09","span":"nothing in the trace","atS":168.92,"ms":6233}
+{"start":"pr-09","span":"nothing in the trace","atS":175.52,"ms":2995}
+{"start":"pr-09","span":"nothing in the trace","atS":178.52,"ms":934}
+{"start":"pr-09","span":"nothing in the trace","atS":180,"ms":2692}
+{"start":"pr-09","span":"nothing in the trace","atS":183.32,"ms":5593}
+{"start":"pr-09","span":"nothing in the trace","atS":189.52,"ms":7752}
+{"start":"pr-09","span":"app's own stall log","atS":89.95,"ms":4330}
+{"start":"warm-main","span":"PreviewAutomationBroker.connect","atS":-0.72,"ms":0}
+{"start":"warm-main","span":"PullRequestService.readWorkspaceProjects","atS":30.16,"ms":2}
+{"start":"warm-main","span":"PreviewAutomationBroker.connect","atS":66.13,"ms":0}
+{"start":"warm-main","span":"DesktopBrowserChannel.awaitAttached","atS":68.04,"ms":3018}
+{"start":"warm-main","span":"ServerBrowser.openTab","atS":68.03,"ms":3435}
+{"start":"warm-main","span":"tools/call preview_act","atS":80.07,"ms":397}
+{"start":"warm-main","span":"tools/call preview_act","atS":86.46,"ms":385}
+{"start":"warm-main","span":"PullRequestService.readWorkspaceProjects","atS":93.65,"ms":75}
+{"start":"warm-main","span":"ManagedProviderRuntimeActions.run","atS":60.35,"ms":33656}
+{"start":"warm-main","span":"tools/call preview_act","atS":93.72,"ms":346}
+{"start":"warm-main","span":"tools/call preview_act","atS":101.81,"ms":353}
+{"start":"warm-main","span":"tools/call preview_act","atS":108.79,"ms":361}
+{"start":"warm-main","span":"tools/call preview_act","atS":117.19,"ms":347}
+{"start":"warm-main","span":"tools/call preview_act","atS":124.35,"ms":343}
+{"start":"warm-main","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.64,"ms":71178}
+{"start":"warm-main","span":"tools/call preview_act","atS":131.39,"ms":332}
+{"start":"warm-main","span":"tools/call preview_act","atS":137.35,"ms":356}
+{"start":"warm-main","span":"tools/call preview_act","atS":145.96,"ms":388}
+{"start":"warm-main","span":"PullRequestService.readWorkspaceProjects","atS":154.02,"ms":83}
+{"start":"warm-main","span":"tools/call preview_act","atS":154.1,"ms":338}
+{"start":"warm-main","span":"tools/call preview_act","atS":159.8,"ms":344}
+{"start":"warm-main","span":"PullRequestService.readWorkspaceProjects","atS":160.71,"ms":9}
+{"start":"warm-main","span":"nothing in the trace","atS":0.79,"ms":1014}
+{"start":"warm-main","span":"nothing in the trace","atS":1.8,"ms":2422}
+{"start":"warm-main","span":"nothing in the trace","atS":5.27,"ms":1594}
+{"start":"warm-main","span":"nothing in the trace","atS":6.87,"ms":1014}
+{"start":"warm-main","span":"nothing in the trace","atS":7.88,"ms":1013}
+{"start":"warm-main","span":"nothing in the trace","atS":8.89,"ms":1015}
+{"start":"warm-main","span":"nothing in the trace","atS":9.91,"ms":1015}
+{"start":"warm-main","span":"nothing in the trace","atS":10.92,"ms":1014}
+{"start":"warm-main","span":"nothing in the trace","atS":11.94,"ms":1011}
+{"start":"warm-main","span":"nothing in the trace","atS":12.95,"ms":1011}
+{"start":"warm-main","span":"nothing in the trace","atS":13.96,"ms":1012}
+{"start":"warm-main","span":"nothing in the trace","atS":14.97,"ms":1011}
+{"start":"warm-main","span":"nothing in the trace","atS":15.98,"ms":1012}
+{"start":"warm-main","span":"nothing in the trace","atS":17,"ms":5927}
+{"start":"warm-main","span":"nothing in the trace","atS":23.05,"ms":1036}
+{"start":"warm-main","span":"nothing in the trace","atS":24.09,"ms":2829}
+{"start":"warm-main","span":"nothing in the trace","atS":31.17,"ms":1014}
+{"start":"warm-main","span":"nothing in the trace","atS":32.18,"ms":18146}
+{"start":"warm-main","span":"nothing in the trace","atS":52.34,"ms":1962}
+{"start":"warm-main","span":"nothing in the trace","atS":54.3,"ms":4416}
+{"start":"warm-main","span":"nothing in the trace","atS":58.72,"ms":922}
+{"start":"warm-main","span":"nothing in the trace","atS":63.66,"ms":1644}
+{"start":"warm-main","span":"nothing in the trace","atS":66.95,"ms":1024}
+{"start":"warm-main","span":"nothing in the trace","atS":68.06,"ms":988}
+{"start":"warm-main","span":"nothing in the trace","atS":70.05,"ms":1003}
+{"start":"warm-main","span":"nothing in the trace","atS":72.88,"ms":2458}
+{"start":"warm-main","span":"nothing in the trace","atS":75.35,"ms":3528}
+{"start":"warm-main","span":"nothing in the trace","atS":78.88,"ms":1184}
+{"start":"warm-main","span":"nothing in the trace","atS":80.69,"ms":1352}
+{"start":"warm-main","span":"nothing in the trace","atS":82.07,"ms":4395}
+{"start":"warm-main","span":"nothing in the trace","atS":87.09,"ms":2665}
+{"start":"warm-main","span":"nothing in the trace","atS":89.75,"ms":3891}
+{"start":"warm-main","span":"nothing in the trace","atS":94.37,"ms":2405}
+{"start":"warm-main","span":"nothing in the trace","atS":96.77,"ms":1294}
+{"start":"warm-main","span":"nothing in the trace","atS":98.06,"ms":1270}
+{"start":"warm-main","span":"nothing in the trace","atS":99.34,"ms":1211}
+{"start":"warm-main","span":"nothing in the trace","atS":100.55,"ms":1261}
+{"start":"warm-main","span":"nothing in the trace","atS":102.36,"ms":4243}
+{"start":"warm-main","span":"nothing in the trace","atS":106.61,"ms":1469}
+{"start":"warm-main","span":"nothing in the trace","atS":110.1,"ms":1593}
+{"start":"warm-main","span":"nothing in the trace","atS":113.57,"ms":1003}
+{"start":"warm-main","span":"nothing in the trace","atS":117.81,"ms":915}
+{"start":"warm-main","span":"nothing in the trace","atS":120.6,"ms":1175}
+{"start":"warm-main","span":"nothing in the trace","atS":122.35,"ms":1341}
+{"start":"warm-main","span":"nothing in the trace","atS":125.38,"ms":1074}
+{"start":"warm-main","span":"nothing in the trace","atS":126.69,"ms":1296}
+{"start":"warm-main","span":"nothing in the trace","atS":127.99,"ms":1468}
+{"start":"warm-main","span":"nothing in the trace","atS":129.46,"ms":1345}
+{"start":"warm-main","span":"nothing in the trace","atS":132,"ms":5352}
+{"start":"warm-main","span":"nothing in the trace","atS":138.03,"ms":7930}
+{"start":"warm-main","span":"nothing in the trace","atS":146.54,"ms":3227}
+{"start":"warm-main","span":"nothing in the trace","atS":149.77,"ms":4227}
+{"start":"warm-main","span":"nothing in the trace","atS":154.63,"ms":5166}
+{"start":"warm-pr","span":"PreviewAutomationBroker.connect","atS":-0.95,"ms":0}
+{"start":"warm-pr","span":"PullRequestService.readWorkspaceProjects","atS":30.64,"ms":2}
+{"start":"warm-pr","span":"PreviewAutomationBroker.connect","atS":71.36,"ms":0}
+{"start":"warm-pr","span":"DesktopBrowserChannel.awaitAttached","atS":74.76,"ms":3249}
+{"start":"warm-pr","span":"ServerBrowser.openTab","atS":74.75,"ms":3711}
+{"start":"warm-pr","span":"ManagedProviderRuntimeActions.run","atS":59.92,"ms":24745}
+{"start":"warm-pr","span":"tools/call preview_act","atS":84.48,"ms":450}
+{"start":"warm-pr","span":"McpHttpServer.authenticateRequest","atS":91.45,"ms":1005}
+{"start":"warm-pr","span":"tools/call preview_act","atS":92.46,"ms":418}
+{"start":"warm-pr","span":"PullRequestService.readWorkspaceProjects","atS":91.46,"ms":7758}
+{"start":"warm-pr","span":"tools/call preview_act","atS":99.54,"ms":448}
+{"start":"warm-pr","span":"tools/call preview_act","atS":107.88,"ms":403}
+{"start":"warm-pr","span":"tools/call preview_act","atS":116.01,"ms":386}
+{"start":"warm-pr","span":"ScientAgentBackgroundRuntime.tryOnce","atS":59.42,"ms":61044}
+{"start":"warm-pr","span":"tools/call preview_act","atS":122.15,"ms":454}
+{"start":"warm-pr","span":"tools/call preview_act","atS":129.62,"ms":394}
+{"start":"warm-pr","span":"tools/call preview_act","atS":137.88,"ms":419}
+{"start":"warm-pr","span":"tools/call preview_act","atS":145.61,"ms":357}
+{"start":"warm-pr","span":"tools/call preview_act","atS":153.42,"ms":413}
+{"start":"warm-pr","span":"PullRequestService.readWorkspaceProjects","atS":161.49,"ms":80}
+{"start":"warm-pr","span":"tools/call preview_act","atS":161.57,"ms":424}
+{"start":"warm-pr","span":"tools/call preview_act","atS":167.86,"ms":389}
+{"start":"warm-pr","span":"tools/call preview_act","atS":175.24,"ms":378}
+{"start":"warm-pr","span":"tools/call preview_act","atS":182.5,"ms":472}
+{"start":"warm-pr","span":"tools/call preview_act","atS":191.16,"ms":390}
+{"start":"warm-pr","span":"tools/call preview_act","atS":199.12,"ms":390}
+{"start":"warm-pr","span":"PullRequestService.readWorkspaceProjects","atS":200.06,"ms":11}
+{"start":"warm-pr","span":"nothing in the trace","atS":0.73,"ms":1012}
+{"start":"warm-pr","span":"nothing in the trace","atS":1.74,"ms":2010}
+{"start":"warm-pr","span":"nothing in the trace","atS":5.78,"ms":2012}
+{"start":"warm-pr","span":"nothing in the trace","atS":7.79,"ms":1015}
+{"start":"warm-pr","span":"nothing in the trace","atS":8.8,"ms":1013}
+{"start":"warm-pr","span":"nothing in the trace","atS":9.82,"ms":13207}
+{"start":"warm-pr","span":"nothing in the trace","atS":23.14,"ms":1847}
+{"start":"warm-pr","span":"nothing in the trace","atS":24.99,"ms":1002}
+{"start":"warm-pr","span":"nothing in the trace","atS":25.99,"ms":1014}
+{"start":"warm-pr","span":"nothing in the trace","atS":32.06,"ms":1000}
+{"start":"warm-pr","span":"nothing in the trace","atS":33.06,"ms":1001}
+{"start":"warm-pr","span":"nothing in the trace","atS":34.06,"ms":1001}
+{"start":"warm-pr","span":"nothing in the trace","atS":35.06,"ms":1003}
+{"start":"warm-pr","span":"nothing in the trace","atS":36.06,"ms":19795}
+{"start":"warm-pr","span":"nothing in the trace","atS":56.69,"ms":1794}
+{"start":"warm-pr","span":"nothing in the trace","atS":63.09,"ms":3575}
+{"start":"warm-pr","span":"nothing in the trace","atS":66.68,"ms":3931}
+{"start":"warm-pr","span":"nothing in the trace","atS":72.39,"ms":2300}
+{"start":"warm-pr","span":"nothing in the trace","atS":74.79,"ms":1285}
+{"start":"warm-pr","span":"nothing in the trace","atS":76.69,"ms":1312}
+{"start":"warm-pr","span":"nothing in the trace","atS":79.3,"ms":4829}
+{"start":"warm-pr","span":"nothing in the trace","atS":84.94,"ms":1761}
+{"start":"warm-pr","span":"nothing in the trace","atS":87.37,"ms":1262}
+{"start":"warm-pr","span":"nothing in the trace","atS":88.64,"ms":910}
+{"start":"warm-pr","span":"nothing in the trace","atS":89.88,"ms":1206}
+{"start":"warm-pr","span":"nothing in the trace","atS":91.46,"ms":997}
+{"start":"warm-pr","span":"nothing in the trace","atS":93.07,"ms":3475}
+{"start":"warm-pr","span":"nothing in the trace","atS":96.62,"ms":1295}
+{"start":"warm-pr","span":"nothing in the trace","atS":97.98,"ms":1230}
+{"start":"warm-pr","span":"nothing in the trace","atS":101.37,"ms":1301}
+{"start":"warm-pr","span":"nothing in the trace","atS":102.67,"ms":1327}
+{"start":"warm-pr","span":"nothing in the trace","atS":104.19,"ms":1313}
+{"start":"warm-pr","span":"nothing in the trace","atS":105.5,"ms":1373}
+{"start":"warm-pr","span":"nothing in the trace","atS":106.87,"ms":1010}
+{"start":"warm-pr","span":"nothing in the trace","atS":108.59,"ms":1074}
+{"start":"warm-pr","span":"nothing in the trace","atS":109.67,"ms":1248}
+{"start":"warm-pr","span":"nothing in the trace","atS":111.5,"ms":1364}
+{"start":"warm-pr","span":"nothing in the trace","atS":112.9,"ms":1333}
+{"start":"warm-pr","span":"nothing in the trace","atS":114.5,"ms":1388}
+{"start":"warm-pr","span":"nothing in the trace","atS":117.29,"ms":1201}
+{"start":"warm-pr","span":"nothing in the trace","atS":121.24,"ms":913}
+{"start":"warm-pr","span":"nothing in the trace","atS":122.82,"ms":6804}
+{"start":"warm-pr","span":"nothing in the trace","atS":131.11,"ms":6767}
+{"start":"warm-pr","span":"nothing in the trace","atS":138.6,"ms":7006}
+{"start":"warm-pr","span":"nothing in the trace","atS":145.97,"ms":3598}
+{"start":"warm-pr","span":"nothing in the trace","atS":149.57,"ms":3857}
+{"start":"warm-pr","span":"nothing in the trace","atS":154.06,"ms":7423}
+{"start":"warm-pr","span":"nothing in the trace","atS":162.18,"ms":5682}
+{"start":"warm-pr","span":"nothing in the trace","atS":168.56,"ms":6670}
+{"start":"warm-pr","span":"nothing in the trace","atS":175.62,"ms":2877}
+{"start":"warm-pr","span":"nothing in the trace","atS":178.49,"ms":948}
+{"start":"warm-pr","span":"nothing in the trace","atS":179.86,"ms":2638}
+{"start":"warm-pr","span":"nothing in the trace","atS":183.22,"ms":6579}
+{"start":"warm-pr","span":"nothing in the trace","atS":189.8,"ms":1357}
+{"start":"warm-pr","span":"nothing in the trace","atS":191.75,"ms":7366}

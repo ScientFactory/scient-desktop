@@ -1,0 +1,19 @@
+
+# time2-main-07 timing
+  [ok] Resend, press 1 (2464 ms)
+  [ok] Resend, press 2 (369 ms)
+  [ok] Resend, press 3 (348 ms)
+  == 4 Resend: {"completed":true,"refusals":[],"refusalsPerPress":[0,0,0],"clicksThePageSaw":3}
+  [ok] Like, press 1 (1385 ms)
+  [ok] Like, press 2 (347 ms)
+  [ok] Like, press 3 (346 ms)
+  == 4 Like: {"completed":true,"refusals":[],"refusalsPerPress":[0,0,0],"clicksThePageSaw":3}
+  [ok] Skip, press 1 (352 ms)
+  [ok] Skip, press 2 (346 ms)
+  [ok] Skip, press 3 (350 ms)
+  == 4 Skip: {"completed":true,"refusals":[],"refusalsPerPress":[0,0,0],"clicksThePageSaw":3}
+  [ok] Open in the ticking row, press 1 (349 ms)
+  [ok] Open in the ticking row, press 2 (386 ms)
+  [ok] Open in the ticking row, press 3 (367 ms)
+  == 4 Open in the ticking row: {"completed":true,"refusals":[],"refusalsPerPress":[0,0,0],"clicksThePageSaw":3}
+  == timing: {"pageReloaded":false,"appReloaded":false,"tabVisible":true,"origin":1798206385234.8,"gaps":[],"hidden":[[1798206385907,false]],"size":"1280x800","clicks":[[1798206395955,"resend pressed"],[1798206404492,"resend pressed"],[1798206412766,"resend pressed"],[1798206422259,"like pressed"],[1798206428830,"like pressed"],[1798206435937,"like pressed"],[1798206443577,"skip pressed"],[1798206451284,"skip pressed"],[1798206458908,"skip pressed"],[1798206466932,"open pressed"],[1798206474890,"open pressed"],[1798206481679,"open pressed"]]}
