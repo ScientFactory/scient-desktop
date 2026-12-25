@@ -1,0 +1,22 @@
+<!doctype html><meta charset=utf-8><title>Form page</title><style>body{font:16px system-ui;margin:20px;max-width:760px}button,input,select,textarea{font:inherit;margin:4px;padding:6px}#log{background:#eee;padding:8px;min-height:60px;white-space:pre}li,.row{margin:6px 0;padding:6px;border:1px solid #ccc}[aria-selected=true]{background:#cde}.lane{display:inline-block;vertical-align:top;width:200px;min-height:170px;border:2px solid #888;margin:6px;padding:6px}.card{background:#fd8;padding:10px;margin:6px;cursor:grab}</style><script src="/common.js"></script>
+<h1>Form page</h1>
+<form id="f">
+<p><label>Full name <input name="fullname"></label></p>
+<p><label>Notes <textarea name="notes"></textarea></label></p>
+<p><label>Start date <input type="date" name="start"></label></p>
+<p><label>Volume <input type="range" name="volume" min="0" max="100" value="10"></label></p>
+<p><label>Colour <select name="colour"><option value="">Choose</option><option value="r">Red</option><option value="g">Green</option></select></label></p>
+<p><label>Attachment <input type="file" name="file"></label></p>
+<p><label><input type="checkbox" name="agree"> I agree</label></p>
+<p><button>Submit form</button></p>
+</form>
+<h2>Files</h2>
+<p><label><input type="checkbox" class="pick"> notes.txt</label> <label><input type="checkbox" class="pick"> draft.txt</label></p>
+<p><button id="delete">Delete (0)</button></p>
+<pre id="log"></pre>
+<script>
+f.onsubmit = (e) => { e.preventDefault(); const d = new FormData(f); note("submitted " + JSON.stringify(Object.fromEntries([...d].map(([k, v]) => [k, v.name ?? v])))); };
+const del = document.getElementById("delete");
+for (const box of document.querySelectorAll(".pick")) box.onchange = () => { del.textContent = `Delete (${document.querySelectorAll(".pick:checked").length})`; note("box changed"); };
+del.onclick = () => note(del.textContent + " pressed");
+</script>

@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><title>Late select page</title><style>body{font:16px system-ui;margin:20px;max-width:760px}button,input,select,textarea{font:inherit;margin:4px;padding:6px}#log{background:#eee;padding:8px;min-height:60px;white-space:pre}li,.row{margin:6px 0;padding:6px;border:1px solid #ccc}[aria-selected=true]{background:#cde}.lane{display:inline-block;vertical-align:top;width:200px;min-height:170px;border:2px solid #888;margin:6px;padding:6px}.card{background:#fd8;padding:10px;margin:6px;cursor:grab}</style><script src="/common.js"></script>
+<h1>Late select page</h1>
+<p><label>City <select id="city" disabled><option value="">Loading</option></select></label></p>
+<pre id="log"></pre>
+<script>
+const city = document.getElementById("city");
+window.load = (ms) => { setTimeout(() => { city.innerHTML = '<option value="">Choose</option><option value="hfa">Haifa</option><option value="osl">Oslo</option>'; note("options arrived, still disabled"); }, ms); setTimeout(() => { city.disabled = false; note("enabled"); }, ms + 1200); };
+city.onchange = () => note("chose " + city.value);
+</script>

@@ -1,0 +1,12 @@
+<!doctype html><meta charset=utf-8><title>Frames and shadow page</title><style>body{font:16px system-ui;margin:20px;max-width:760px}button,input,select,textarea{font:inherit;margin:4px;padding:6px}#log{background:#eee;padding:8px;min-height:60px;white-space:pre}li,.row{margin:6px 0;padding:6px;border:1px solid #ccc}[aria-selected=true]{background:#cde}.lane{display:inline-block;vertical-align:top;width:200px;min-height:170px;border:2px solid #888;margin:6px;padding:6px}.card{background:#fd8;padding:10px;margin:6px;cursor:grab}</style><script src="/common.js"></script>
+<h1>Frames and shadow page</h1>
+<iframe title="Inner frame" width="600" height="190"></iframe>
+<p id="host"></p>
+<pre id="log"></pre>
+<script>
+document.querySelector("iframe").src = `http://localhost:${Number(location.port) + 1}/inner.html`;
+addEventListener("message", (e) => note("frame: " + e.data));
+const root = host.attachShadow({ mode: "open" });
+root.innerHTML = '<label>Shadow field <input></label> <button>Shadow button</button>';
+root.querySelector("button").onclick = () => note("shadow button pressed, field=" + root.querySelector("input").value);
+</script>

@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><title>Shared page</title><style>body{font:16px system-ui;margin:20px;max-width:760px}button,input,select,textarea{font:inherit;margin:4px;padding:6px}#log{background:#eee;padding:8px;min-height:60px;white-space:pre}li,.row{margin:6px 0;padding:6px;border:1px solid #ccc}[aria-selected=true]{background:#cde}.lane{display:inline-block;vertical-align:top;width:200px;min-height:170px;border:2px solid #888;margin:6px;padding:6px}.card{background:#fd8;padding:10px;margin:6px;cursor:grab}</style><script src="/common.js"></script>
+<h1>Shared page</h1>
+<p><label>Person's field <input id="mine" size="60"></label> <button id="pb">Person's button</button></p>
+<p><label>Agent's field <input id="agentfield"></label> <button id="ab">Agent's button</button>
+<label><input type="checkbox" id="ac"> Agent's box</label>
+<label>Agent's choice <select id="as"><option>One</option><option>Two</option><option>Three</option></select></label></p>
+<pre id="log"></pre><div style="height:3000px;background:linear-gradient(#eef,#fee)">Tall area</div>
+<script>
+window.keys = 0; window.pclicks = 0; window.aclicks = 0; window.focusLog = [];
+mine.addEventListener("keydown", () => keys++);
+pb.onclick = () => { pclicks++; note("person's button"); };
+ab.onclick = () => { aclicks++; note("agent's button"); };
+ac.onchange = () => note("agent's box " + ac.checked);
+as.onchange = () => note("agent's choice " + as.value);
+agentfield.oninput = () => note("agent's field " + agentfield.value);
+addEventListener("focusin", (e) => focusLog.push([Math.round(performance.now()), e.target.id]));
+</script>

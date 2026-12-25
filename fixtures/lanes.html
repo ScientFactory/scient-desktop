@@ -1,0 +1,35 @@
+<!doctype html><meta charset=utf-8><title>Lanes page</title><style>body{font:16px system-ui;margin:20px;max-width:760px}button,input,select,textarea{font:inherit;margin:4px;padding:6px}#log{background:#eee;padding:8px;min-height:60px;white-space:pre}li,.row{margin:6px 0;padding:6px;border:1px solid #ccc}[aria-selected=true]{background:#cde}.lane{display:inline-block;vertical-align:top;width:200px;min-height:170px;border:2px solid #888;margin:6px;padding:6px}.card{background:#fd8;padding:10px;margin:6px;cursor:grab}</style><script src="/common.js"></script>
+<h1>Lanes page</h1>
+<div id="board"></div>
+<pre id="log"></pre>
+<script>
+// mode: plain | redraw (same lanes drawn afresh) | sameid | inplace | swapped (another lane under the pointer)
+const mode = new URLSearchParams(location.search).get("mode") ?? "plain";
+const board = document.getElementById("board");
+const ids = mode === "sameid" ? ["slot-1", "slot-2"] : ["lane-doing", "lane-done"];
+const lane = (id, key, name) => {
+  const el = document.createElement("section");
+  el.className = "lane"; el.id = id; el.dataset.key = key; el.setAttribute("role", "region"); el.setAttribute("aria-label", name);
+  el.innerHTML = `<h2>${name}</h2>`;
+  el.ondragover = (e) => e.preventDefault();
+  el.ondrop = (e) => { e.preventDefault(); const card = e.dataTransfer.getData("text/plain"); note(`${card} dropped on ${el.getAttribute("aria-label")}`); const c = document.createElement("div"); c.className = "card"; c.textContent = card; el.append(c); };
+  return el;
+};
+const todo = lane("lane-todo", "todo", "To do");
+const card = document.createElement("div");
+card.className = "card"; card.id = "card-7"; card.draggable = true; card.textContent = "Card seven";
+todo.append(card);
+let others = [lane(ids[0], "doing", "Doing"), lane(ids[1], "done", "Done")];
+board.append(todo, ...others);
+const redraw = (next) => { for (const o of others) o.remove(); others = next; board.append(...others); };
+card.ondragstart = (e) => {
+  e.dataTransfer.setData("text/plain", "Card seven"); note("drag started");
+  setTimeout(() => {
+    if (mode === "redraw") redraw([lane(ids[0], "doing", "Doing"), lane(ids[1], "done", "Done")]);
+    if (mode === "sameid") redraw([lane(ids[0], "archive", "Archive"), lane(ids[1], "trash", "Trash")]);
+    if (mode === "swapped") redraw([lane("lane-done", "done", "Done"), lane("lane-doing", "doing", "Doing")]);
+    if (mode === "inplace") { others[1].dataset.key = "trash"; others[1].setAttribute("aria-label", "Trash"); others[1].querySelector("h2").textContent = "Trash"; }
+    if (mode !== "plain") note("lanes changed during the drag");
+  }, 0);
+};
+</script>

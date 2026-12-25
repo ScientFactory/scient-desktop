@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><title>Ticking page</title><style>body{font:16px system-ui;margin:20px;max-width:760px}button,input,select,textarea{font:inherit;margin:4px;padding:6px}#log{background:#eee;padding:8px;min-height:60px;white-space:pre}li,.row{margin:6px 0;padding:6px;border:1px solid #ccc}[aria-selected=true]{background:#cde}.lane{display:inline-block;vertical-align:top;width:200px;min-height:170px;border:2px solid #888;margin:6px;padding:6px}.card{background:#fd8;padding:10px;margin:6px;cursor:grab}</style><script src="/common.js"></script>
+<h1>Ticking page</h1>
+<p><button id="resend"></button> <button id="like"></button> <button id="skip"></button></p>
+<ul><li><span id="ago"></span> <b>Report</b> <button id="open">Open</button></li></ul>
+<pre id="log"></pre>
+<script>
+let n = 900, likes = 10, skip = 700, ago = 3;
+const $ = (id) => document.getElementById(id);
+const draw = () => { $("resend").textContent = `Resend code in ${n}s`; $("skip").textContent = `Skip in ${skip}`; $("ago").textContent = `updated ${ago}s ago`; };
+const like = () => { $("like").textContent = `Like ${likes}`; };
+draw(); like();
+setInterval(() => { n--; skip--; ago++; draw(); }, 1000);
+const more = () => setTimeout(() => { likes++; like(); more(); }, 2000 + Math.random() * 2000);
+more();
+for (const id of ["resend", "like", "skip", "open"]) $(id).onclick = () => note(`${id} pressed`);
+</script>

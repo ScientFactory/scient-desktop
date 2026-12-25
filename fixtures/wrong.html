@@ -1,0 +1,19 @@
+<!doctype html><meta charset=utf-8><title>Wrong item page</title><style>body{font:16px system-ui;margin:20px;max-width:760px}button,input,select,textarea{font:inherit;margin:4px;padding:6px}#log{background:#eee;padding:8px;min-height:60px;white-space:pre}li,.row{margin:6px 0;padding:6px;border:1px solid #ccc}[aria-selected=true]{background:#cde}.lane{display:inline-block;vertical-align:top;width:200px;min-height:170px;border:2px solid #888;margin:6px;padding:6px}.card{background:#fd8;padding:10px;margin:6px;cursor:grab}</style><script src="/common.js"></script>
+<h1>Wrong item page</h1>
+<h2>One button</h2><p><button id="one">Save item A</button></p>
+<h2>Selected row</h2>
+<ul role="listbox" aria-label="Items"><li role="option" id="ra" aria-selected="true">Item A</li><li role="option" id="rb" aria-selected="false">Item B</li></ul>
+<p><button id="save">Save</button></p>
+<h2>List</h2><ul id="list"></ul>
+<pre id="log"></pre>
+<script>
+let item = "A", row = "A";
+one.onclick = () => note(`saved item ${item} (one button)`);
+save.onclick = () => note(`saved item ${row} (selected row)`);
+const list = document.getElementById("list");
+const draw = (names, disabled) => { list.innerHTML = ""; for (const n of names) { const li = document.createElement("li"); li.innerHTML = `<span>Order ${n}</span> <button>Approve</button>`; const b = li.querySelector("button"); b.disabled = disabled; b.onclick = () => note(`approved order ${n}`); list.append(li); } };
+draw(["Alpha", "Beta"], true);
+window.changeOne = (ms) => setTimeout(() => { item = "B"; one.textContent = "Save item B"; note("button now stands for B"); }, ms);
+window.changeRow = (ms) => setTimeout(() => { row = "B"; ra.setAttribute("aria-selected", "false"); rb.setAttribute("aria-selected", "true"); note("selection moved to B"); }, ms);
+window.changeList = (ms) => setTimeout(() => { draw(["Beta", "Gamma"], false); note("list redrawn: Beta first, enabled"); }, ms);
+</script>
