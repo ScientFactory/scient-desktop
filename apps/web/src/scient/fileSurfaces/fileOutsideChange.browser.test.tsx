@@ -128,12 +128,14 @@ describe("an open file", () => {
   // regression: Pierre keeps the same annotations when no line moves, and its undo, which outlives
   // the open tab, restores old ones
   it.each([
-    { change: "replaced", after: ["TWO = 2", "three = 3"], reopens: false },
-    { change: "removed", after: ["three = 3"], reopens: false },
-    { change: "replaced", after: ["TWO = 2", "three = 3"], reopens: true },
+    { change: "replaced", after: ["BRAVO", "charlie"], reopens: false },
+    { change: "removed", after: ["charlie"], reopens: false },
+    { change: "replaced", after: ["BRAVO", "charlie"], reopens: true },
   ])(
     "keeps a comment away once its code is $change, also after undo and redo (reopened: $reopens)",
     async ({ change, after, reopens }) => {
+      // No letters in common, so removing a line removes it whole.
+      const original = "alpha\nbravo\ncharlie\n";
       const relativePath = fileName(`comment-${change}-${reopens}`);
       const target = {
         environmentId: threadRef.environmentId,
@@ -147,7 +149,7 @@ describe("an open file", () => {
           startLine: 2,
           endLine: 2,
           text: "Rename this",
-          contents: ORIGINAL,
+          contents: original,
         }),
       );
       const quoted = () =>
@@ -162,14 +164,14 @@ describe("an open file", () => {
       );
       const annotation = () => document.querySelector("[data-diff-comment-annotation]");
       const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-      const changed = ["#", "one = 1", ...after, ""];
+      const changed = ["#", "alpha", ...after, ""];
 
-      let screen = await render(show(ORIGINAL), { router: false });
+      let screen = await render(show(original), { router: false });
       try {
         await expect.poll(() => annotation()?.textContent).toContain("Rename this");
         await userEvent.click(textbox());
         await userEvent.keyboard(`{${mod}>}{ArrowUp}{/${mod}}{Home}#{Enter}`);
-        await expect.poll(rows).toEqual(["#", "one = 1", "two = 2", "three = 3", ""]);
+        await expect.poll(rows).toEqual(["#", "alpha", "bravo", "charlie", ""]);
         expect(annotation()).not.toBeNull();
 
         await screen.rerender(show(changed.join("\n")));
@@ -188,7 +190,7 @@ describe("an open file", () => {
         await userEvent.keyboard(`{${mod}>}{Shift>}z{/Shift}{/${mod}}`);
         await expect.poll(() => rows().includes("#")).toBe(true);
         expect(annotation()).toBeNull();
-        expect(quoted()).toBe("two = 2");
+        expect(quoted()).toBe("bravo");
       } finally {
         await screen[Symbol.asyncDispose]();
       }
