@@ -51,9 +51,10 @@ The upstream push URL is `DISABLED`. The upstream pointer stays fixed at the tar
 - **Host tools.** A lazily loaded adapter now takes Scient's tools unless its driver says
   it cannot. Copilot had not opted in, so its first live conversation had none. Ten
   drivers no longer need their own flag.
-- **Scient Connect.** A computer that sets up Scient Connect itself reports its choice with
-  the link state, and unlinking it from any client turns it off for good. The new switches
-  for several environments would otherwise miss one that was still connecting.
+- **Scient Connect.** The new switches for several environments use the choice the computer's
+  own server keeps, so Off reaches one that is still connecting. While that computer has not
+  answered, the change waits instead of unlinking around it. The phone apps still read only
+  the tunnel, as before.
 - **Custom models.** ACP agents list saved custom models again. They were missing on the
   web before this merge.
 - **Keyboard.** Ctrl+Tab still moves between right panel tabs. T3's late defaults that

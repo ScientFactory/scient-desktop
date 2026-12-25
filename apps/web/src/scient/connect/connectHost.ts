@@ -52,6 +52,18 @@ export const turnOffScientConnect = createEnvironmentRpcCommand(connectionAtomRu
 
 const NO_STATUS = Atom.make(AsyncResult.initial<ScientConnectHostStatus, never>());
 
+const isOn = (status: ScientConnectHostStatus) => !status.off && status.block?.reason !== "revoked";
+
+/** The choice this server keeps, or undefined where it leaves linking to clients or has not said. */
+export const scientConnectSwitchedOnAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const status = Option.getOrNull(
+      AsyncResult.value(get(scientConnectHostStatus({ environmentId, input: null }))),
+    );
+    return status?.managed === true ? isOn(status) : undefined;
+  }),
+);
+
 /** The computer's own Scient Connect status when its server manages it, otherwise null. */
 export function useScientConnectHost(
   environmentId: EnvironmentId | null,
@@ -209,8 +221,7 @@ export async function reconcileScientConnectHost(
     return result._tag === "Failure" ? failure(result) : { kind: "saved" };
   }
 
-  const hostOn = !host.off && host.block?.reason !== "revoked";
-  if (!hostOn || host.phase !== "connected" || host.linkedAccountId !== accountId) {
+  if (!isOn(host) || host.phase !== "connected" || host.linkedAccountId !== accountId) {
     const token = await settlePromise(client.readClerkToken);
     if (token._tag === "Failure") return failure(token);
     if (!token.value || typeof accountId !== "string") {
@@ -252,28 +263,45 @@ export async function reconcileScientConnectHost(
     : { kind: "saved" };
 }
 
-/** The status for a change made outside a component, or null when the server does not manage it. */
+/**
+ * The status for a change made outside a component, null when the server does not manage it, or
+ * undefined when it has not said. An older server refuses the request, so only a slow one is unknown.
+ */
 async function readScientConnectHost(
   registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-): Promise<ScientConnectHostStatus | null> {
+  atom: ReturnType<typeof scientConnectHostStatus>,
+): Promise<ScientConnectHostStatus | null | undefined> {
   const status = await Effect.runPromise(
-    AtomRegistry.getResult(registry, scientConnectHostStatus({ environmentId, input: null })).pipe(
-      Effect.timeout("3 seconds"),
-      Effect.option,
+    AtomRegistry.getResult(registry, atom).pipe(
+      Effect.map((read) => (read.managed ? read : null)),
+      Effect.catchCause(() => Effect.succeed(null)),
+      Effect.timeoutOption("3 seconds"),
     ),
   );
-  return Option.isSome(status) && status.value.managed ? status.value : null;
+  return Option.getOrUndefined(status);
 }
 
 const quiet = { reportFailure: false } as const;
 
 /** T3's link change, except on the desktop's own computer, where its server owns the switch. */
 export const createScientConnectReconcile =
-  (registry: AtomRegistry.AtomRegistry): typeof reconcileCloudLink =>
+  (
+    registry: AtomRegistry.AtomRegistry,
+    statusAtom = (environmentId: EnvironmentId) =>
+      scientConnectHostStatus({ environmentId, input: null }),
+  ): typeof reconcileCloudLink =>
   async (input, client) => {
     const { environmentId, desired } = input;
-    const host = await readScientConnectHost(registry, environmentId);
+    const host = await readScientConnectHost(registry, statusAtom(environmentId));
+    if (host === undefined) {
+      // Unlinking a computer that sets itself up would only make it link again.
+      return {
+        kind: "failed",
+        cause: new Error(
+          client.resolve(msg("Wait until the current Scient Connect settings can be read.")),
+        ),
+      };
+    }
     if (host === null) return reconcileCloudLink(input, client);
     return reconcileScientConnectHost(
       {

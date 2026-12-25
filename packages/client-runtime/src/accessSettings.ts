@@ -97,6 +97,9 @@ export interface AccessSettingsEnvironment {
   >;
   // SCIENT-FORK: no phone app to send activity to, so publishing has no switch and ends with the tunnel.
   readonly activityHidden?: boolean;
+  // SCIENT-FORK: the choice kept by a server that sets up Scient Connect itself, On while it still
+  // connects. Absent where clients link the environment.
+  readonly switchedOn?: boolean | undefined;
 }
 
 /**
@@ -180,8 +183,10 @@ export function createAccessSettingsAtom(input: {
   }>;
   /** False in a build without T3 Connect. */
   readonly cloudConfigured: () => boolean;
-  // SCIENT-FORK: see `activityHidden`.
+  // SCIENT-FORK:START — see `activityHidden` and `switchedOn`.
   readonly activityHidden?: boolean;
+  readonly switchedOnAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean | undefined>;
+  // SCIENT-FORK:END
 }): Atom.Atom<ReadonlyArray<AccessSettingsEnvironment>> {
   return Atom.make((get) => {
     const discovery = get(input.relayDiscoveryAtom).environments;
@@ -213,7 +218,10 @@ export function createAccessSettingsAtom(input: {
               presentation.entry,
               Option.getOrNull(get(input.preparedConnectionValueAtom(environmentId))),
             ),
-            ...(input.activityHidden ? { activityHidden: true } : {}), // SCIENT-FORK
+            // SCIENT-FORK:START
+            ...(input.activityHidden ? { activityHidden: true } : {}),
+            switchedOn: input.switchedOnAtom && get(input.switchedOnAtom(environmentId)),
+            // SCIENT-FORK:END
           },
           changes,
         ),
@@ -300,7 +308,7 @@ function reportedTarget(
     case "tunnel":
       return {
         environment,
-        on: link.switchedOn ?? tunnel, // SCIENT-FORK: its server may still be connecting it.
+        on: input.switchedOn ?? tunnel, // SCIENT-FORK
         blocked: {
           on: denied ?? relay ?? (relinks({ managedTunnel: true, publish }) ? HOST_ONLY : null),
           // Keeping activity on means a new link, which can't be finished through the old tunnel.

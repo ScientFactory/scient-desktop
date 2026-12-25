@@ -30,19 +30,19 @@ const settings = (
     relayIssuer: null,
     managedTunnelActive,
     publishAgentActivity: false,
-    ...(switchedOn === undefined ? {} : { switchedOn }),
   },
   linkPending: false,
   linkFailure: null,
   relayProviderKind: managedTunnelActive ? "cloudflare_tunnel" : undefined,
   connection: { throughTunnel: false, needsTunnel: false },
   activityHidden: true,
+  switchedOn,
 });
 
 it("shows Scient Connect as its server keeps it, so Off reaches one still connecting", () => {
   expect(accessSettingTarget("tunnel", settings(true, false))?.on).toBe(true);
   expect(accessSettingTarget("tunnel", settings(false, true))?.on).toBe(false);
-  // A server that leaves linking to its clients reports only the tunnel.
+  // Where clients link the environment, only the tunnel says.
   expect(accessSettingTarget("tunnel", settings(undefined, true))?.on).toBe(true);
 });
 

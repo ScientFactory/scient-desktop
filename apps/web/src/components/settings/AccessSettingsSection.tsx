@@ -33,7 +33,10 @@ import { cloudLinkStateAtom } from "../../cloud/cloudLinkState";
 import { refreshManagedTunnelUsage } from "../../cloud/managedRelayState";
 // SCIENT-FORK:START — scient/connect, and the phone-app switch.
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
-import { createScientConnectReconcile } from "../../scient/connect/connectHost";
+import {
+  createScientConnectReconcile,
+  scientConnectSwitchedOnAtom,
+} from "../../scient/connect/connectHost";
 // SCIENT-FORK:END
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -72,7 +75,10 @@ const settingsAtom = createAccessSettingsAtom({
   linkStateAtom: cloudLinkStateAtom,
   relayDiscoveryAtom: relayEnvironmentDiscovery.stateValueAtom,
   cloudConfigured: hasCloudPublicConfig,
-  activityHidden: !SCIENT_DESKTOP_IDENTITY.mobileAppEnabled, // SCIENT-FORK
+  // SCIENT-FORK:START
+  activityHidden: !SCIENT_DESKTOP_IDENTITY.mobileAppEnabled,
+  switchedOnAtom: scientConnectSwitchedOnAtom,
+  // SCIENT-FORK:END
 });
 
 const {

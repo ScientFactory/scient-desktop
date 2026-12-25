@@ -544,9 +544,6 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   tunnelHostname: Schema.optional(Schema.String),
   /** Whether this is the desktop app's own session, which may link from where it is. */
   linkableHere: Schema.optional(Schema.Boolean),
-  // SCIENT-FORK: the choice kept by a server that sets up Scient Connect itself. On can still be
-  // connecting. Absent where clients link the environment.
-  switchedOn: Schema.optional(Schema.Boolean),
 });
 export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateResult.Type;
 
