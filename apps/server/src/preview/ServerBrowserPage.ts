@@ -1916,7 +1916,6 @@ const optionsShown = async (
     );
   while (element.isConnected && !shown() && performance.now() < until)
     await new Promise((resolve) => setTimeout(resolve, 50));
-  return shown();
 };
 // SCIENT-FORK:END
 
@@ -1926,8 +1925,10 @@ export const select = async (
   // SCIENT-FORK
   assertCurrent: () => void = Function.constVoid,
 ): Promise<PreviewAutomationSelectResult> => {
-  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  const remaining = () => Math.max(1, deadline - Date.now());
+  // SCIENT-FORK:START — Its caller's clock, so its several waits end together in time.
+  const deadline = performance.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const remaining = () => Math.max(1, Math.floor(deadline - performance.now()));
+  // SCIENT-FORK:END
   const locator = targetLocator(page, input)!;
   // SCIENT-FORK
   const held = await holdTarget(page, locator, input.locator ?? input.selector);
@@ -1971,16 +1972,14 @@ export const select = async (
     selected: await refusingChanges(page, "choice", () =>
       held.act(remaining, async (element, guard) => {
         await element.waitForElementState("visible", { timeout: remaining() });
-        // Playwright's own look says which option is missing, so it keeps some time, and no more.
-        const ready = await pageAnswer(
+        await pageAnswer(
+          // Playwright's own look says which option is missing, so it keeps some time.
           element.evaluate(optionsShown, { values: input.values, waitMs: remaining() - 250 }),
           remaining(),
         );
         await guard?.check();
         assertCurrent();
-        return element.selectOption(wanted, {
-          timeout: Math.min(remaining(), ready ? Infinity : 250),
-        });
+        return element.selectOption(wanted, { timeout: remaining() });
       }),
     ),
   };
