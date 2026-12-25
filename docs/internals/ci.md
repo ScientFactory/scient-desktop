@@ -142,13 +142,14 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   or desktop source change can skip the remote install jobs. A diff or dependency graph the gate
   cannot read runs qualification. Lockfile changes are checked against each lane's install
   closure, and root manifest changes against the scripts that lane runs.
-  Windows qualification has two tiers. Both build, verify, install and launch the slim installer.
+  Windows qualification has two tiers. Both build, verify and install the slim installer, launch
+  the app and require its workspace to become usable.
   The full tier also upgrades 0.6.21, installs into shared and linked folders and checks the
   installer's times. Nightly runs, and main pushes that cannot reuse a queue result, always take it.
   Pull requests and queue runs take it when a changed path can reach the installer, its folder
   protection or its update (`windowsPackagingTier`). Web, contract, client runtime, orchestration
-  and extension source, and a shared manifest that changes only `exports`, reach it only as bundled
-  code and keep the PR tier.
+  and extension source reaches it only as bundled code and keeps the PR tier, as does a shared
+  manifest that only gains `exports` entries.
   The PR tier builds its slim Windows NSIS installer with 7-Zip compression level 1.
   Full qualification and Windows release builds use the builder's default compression.
 - **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):

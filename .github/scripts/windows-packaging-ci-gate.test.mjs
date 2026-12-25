@@ -35,6 +35,7 @@ NodeTest.test("only ordinary packaged source receives the PR installer proof", (
     "apps/web/src/scient/extensions/StoreInstall.tsx",
     "apps/web/src/scient/markdownEditor/prosemirror/sourceUpdate.ts",
     "packages/contracts/src/clientRpcPermissions.ts",
+    "packages/client-runtime/src/state/threadUpdates.ts",
     "apps/server/src/orchestration-v2/Adapters/NativeSessionAdapterV2.ts",
     "apps/server/src/scient/extensions/ClaudeInstalledPlugins.ts",
   ])
@@ -203,53 +204,62 @@ NodeTest.test(
   },
 );
 
-NodeTest.test(
-  "a shared manifest that changes only its exports keeps the PR installer proof",
-  () => {
-    const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "manifest-exports-"));
-    const git = (...args) =>
-      NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-    const path = "packages/shared/package.json";
-    const snapshot = (text) => {
-      NodeFS.writeFileSync(NodePath.join(cwd, path), text);
-      git("add", ".");
-      git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture");
-      return git("rev-parse", "HEAD");
+NodeTest.test("a shared manifest that only gains exports keeps the PR installer proof", () => {
+  const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "manifest-exports-"));
+  const git = (...args) =>
+    NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const path = "packages/shared/package.json";
+  const snapshot = (text) => {
+    NodeFS.writeFileSync(NodePath.join(cwd, path), text);
+    git("add", ".");
+    git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture");
+    return git("rev-parse", "HEAD");
+  };
+  try {
+    git("init", "-q");
+    git("config", "user.name", "Qualification fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    NodeFS.mkdirSync(NodePath.join(cwd, "packages/shared"), { recursive: true });
+    const manifest = {
+      name: "@t3tools/shared",
+      exports: { "./shell": "./src/shell.ts" },
+      dependencies: { effect: "1.0.0" },
     };
-    try {
-      git("init", "-q");
-      git("config", "user.name", "Qualification fixture");
-      git("config", "user.email", "fixture@example.invalid");
-      NodeFS.mkdirSync(NodePath.join(cwd, "packages/shared"), { recursive: true });
-      const manifest = {
-        name: "@t3tools/shared",
-        exports: { "./shell": "./src/shell.ts" },
-        dependencies: { effect: "1.0.0" },
-      };
-      const base = snapshot(JSON.stringify(manifest));
-      const exports = { ...manifest.exports, "./semver": "./src/semver.ts" };
-      const tier = (head, from = base) =>
-        windowsPackagingTier(["packages/shared/src/format.ts", path], { base: from, head, cwd });
-      NodeAssert.equal(tier(snapshot(JSON.stringify({ ...manifest, exports }))), "pr");
-      for (const change of [
-        { dependencies: { effect: "1.0.1" } },
-        { scripts: { postinstall: "node setup.mjs" } },
-        { type: "module" },
-      ])
-        NodeAssert.equal(
-          tier(snapshot(JSON.stringify({ ...manifest, exports, ...change }))),
-          "full",
-          JSON.stringify(change),
-        );
-      const unreadable = snapshot("{");
-      NodeAssert.equal(tier(unreadable), "full");
-      NodeAssert.equal(tier(unreadable, unreadable), "full");
-      NodeAssert.equal(tier(base, "0".repeat(40)), "full");
-    } finally {
-      NodeFS.rmSync(cwd, { recursive: true, force: true });
-    }
-  },
-);
+    const base = snapshot(JSON.stringify(manifest));
+    const exports = { ...manifest.exports, "./semver": "./src/semver.ts" };
+    const tier = (head, from = base) =>
+      windowsPackagingTier(["packages/shared/src/format.ts", path], { base: from, head, cwd });
+    NodeAssert.equal(tier(snapshot(JSON.stringify({ ...manifest, exports }))), "pr");
+    for (const change of [
+      { dependencies: { effect: "1.0.1" } },
+      { scripts: { postinstall: "node setup.mjs" } },
+      { type: "module" },
+      // The builder resolves its imports through the entries that already exist.
+      { exports: { "./shell": "./src/semver.ts" } },
+      { exports: { "./semver": "./src/semver.ts" } },
+      { exports: "./src/shell.ts" },
+    ])
+      NodeAssert.equal(
+        tier(snapshot(JSON.stringify({ ...manifest, exports, ...change }))),
+        "full",
+        JSON.stringify(change),
+      );
+    const pattern = { ...manifest, exports: { "./*": "./src/*.ts" } };
+    NodeAssert.equal(
+      tier(
+        snapshot(JSON.stringify({ ...pattern, exports: { ...pattern.exports, ...exports } })),
+        snapshot(JSON.stringify(pattern)),
+      ),
+      "full",
+    );
+    const unreadable = snapshot("{");
+    NodeAssert.equal(tier(unreadable), "full");
+    NodeAssert.equal(tier(unreadable, unreadable), "full");
+    NodeAssert.equal(tier(base, "0".repeat(40)), "full");
+  } finally {
+    NodeFS.rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 NodeTest.test(
   "Linux packaging selects assembly, native and dependency changes but skips ordinary renderer/server edits",
