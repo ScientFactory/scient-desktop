@@ -106,6 +106,39 @@ const WINDOWS_BUILDER_INPUTS = new Set([
   "packages/shared/src/shell.ts",
 ]);
 
+// Source that reaches the installer only inside the bundles, which the shorter proof builds,
+// installs and launches until the workspace is usable. A word such as "install", "update",
+// "permission" or "native" in its names is about plugins, documents, agent approvals or
+// provider sessions.
+const BUNDLED_ONLY_SOURCE =
+  /^(?:apps\/web|packages\/(?:contracts|client-runtime)|apps\/server\/src\/(?:orchestration-v2|scient\/extensions))\//;
+
+/**
+ * Whether a shared package's manifest only gained `exports` entries. The desktop builder resolves
+ * its own imports through that map, so every existing entry must stay as it was, and a pattern
+ * entry, which a new one could take a path from, counts as a change. So does an added or removed
+ * manifest, or one that cannot be read.
+ */
+function onlyAddsExports(path, context) {
+  if (!/^packages\/[^/]+\/package\.json$/.test(path)) return false;
+  try {
+    const [base, head] = [context.base, context.head].map((rev) => {
+      const { exports, ...rest } = JSON.parse(readGitBlob(rev, path, context.cwd));
+      return { exports: Object.entries(exports), rest: JSON.stringify(rest) };
+    });
+    const after = new Map(head.exports);
+    return (
+      base.rest === head.rest &&
+      base.exports.every(
+        ([name, target]) =>
+          !name.includes("*") && JSON.stringify(target) === JSON.stringify(after.get(name)),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 // Only ordinary packaged source qualifies for the shorter proof, which still builds, verifies,
 // installs and launches the app. Build inputs, copied trees and unfamiliar paths keep the full
 // installer fixtures when they accompany a runtime edit. A path that needs no Windows packaging
@@ -118,6 +151,7 @@ export function windowsPackagingTier(paths, context = null) {
     if (cannotAffectPackaging(path)) continue;
     // Test stories; nothing packaged imports them.
     if (path.startsWith("apps/server/stories/")) continue;
+    if (onlyAddsExports(path, context)) continue;
     if (
       // JSON and Markdown here are bundled data: translations, manifests, snapshots, skills.
       !/^(?:apps\/(?:web|server|desktop)|packages\/[^/]+)\/src\/.+\.(?:[cm]?[jt]sx?|css|json|md)$/.test(
@@ -125,11 +159,12 @@ export function windowsPackagingTier(paths, context = null) {
       ) ||
       // Source that the installer fixtures exercise. The desktop builder's own imports are
       // WINDOWS_BUILDER_INPUTS, so names such as LatexBuildService or releaseNotes are not.
-      /(?:install|updat|permission|security|junction|reparse|file.?exchange|publication|native|helper|packag(?:ing|ed)|resource.?monitor|win32|windows|wsl)/i.test(
-        path,
-      ) ||
-      // Whole words only: "acl" is also inside "wacli".
-      /(?:^|[^A-Za-z])acl|Acl|ACL/.test(path) ||
+      (!BUNDLED_ONLY_SOURCE.test(path) &&
+        (/(?:install|updat|permission|security|junction|reparse|file.?exchange|publication|native|helper|packag(?:ing|ed)|resource.?monitor|win32|windows|wsl)/i.test(
+          path,
+        ) ||
+          // Whole words only: "acl" is also inside "wacli".
+          /(?:^|[^A-Za-z])acl|Acl|ACL/.test(path))) ||
       /^apps\/desktop\/src\/(?:app\/|settings\/|linuxSecretStorage\.)/.test(path)
     )
       return "full";
