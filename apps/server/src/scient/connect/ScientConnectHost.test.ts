@@ -18,6 +18,9 @@ import * as ServerConfig from "../../config.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import { make, SCIENT_CONNECT_OFF_SECRET } from "./ScientConnectHost.ts";
 
+const linkStoreError = (operation: "read-relay-config" | "remove-relay-config") =>
+  new CloudLink.CloudLinkInternalError({ operation, cause: new Error("disk error") });
+
 /** A fake computer: tokens are `token-<account>`, and links wait on `gate` when one is set. */
 function makeComputer() {
   const secrets = new Map<string, Uint8Array>();
@@ -25,8 +28,11 @@ function makeComputer() {
     linkedAccount: null as string | null,
     links: [] as Array<string>,
     gate: null as Deferred.Deferred<void> | null,
+    unlinking: null as { started: Deferred.Deferred<void>; done: Deferred.Deferred<void> } | null,
     fail: [] as Array<RelayRequestError>,
     secretWritesFail: false,
+    linkReadFails: false,
+    unlinkFails: false,
   };
   const store: ServerSecretStore.ServerSecretStore["Service"] = {
     get: (name) => Effect.sync(() => Option.fromNullishOr(secrets.get(name))),
@@ -68,16 +74,25 @@ function makeComputer() {
     }),
     Layer.mock(CloudLink.CloudLink)({
       linkState: () =>
-        Effect.sync(() => ({
-          linked: computer.linkedAccount !== null,
-          cloudUserId: computer.linkedAccount,
-          relayUrl: null,
-          relayIssuer: null,
-          managedTunnelActive: computer.linkedAccount !== null,
-          publishAgentActivity: false,
-        })),
+        Effect.suspend(() =>
+          computer.linkReadFails
+            ? Effect.fail(linkStoreError("read-relay-config"))
+            : Effect.succeed({
+                linked: computer.linkedAccount !== null,
+                cloudUserId: computer.linkedAccount,
+                relayUrl: null,
+                relayIssuer: null,
+                managedTunnelActive: computer.linkedAccount !== null,
+                publishAgentActivity: false,
+              }),
+        ),
       unlink: () =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          if (computer.unlinking !== null) {
+            yield* Deferred.succeed(computer.unlinking.started, undefined);
+            yield* Deferred.await(computer.unlinking.done);
+          }
+          if (computer.unlinkFails) return yield* linkStoreError("remove-relay-config");
           computer.linkedAccount = null;
           return { ok: true, endpointRuntimeStatus: { status: "disabled" } } as const;
         }),
@@ -181,6 +196,73 @@ describe("ScientConnectHost", () => {
       // Another account signing in starts over without the person retrying.
       const other = yield* host.authorize(lend("B"));
       expect(other).toMatchObject({ phase: "connected", linkedAccountId: "B" });
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  });
+
+  // regression: Off asked through the tunnel stopped halfway when closing it dropped the phone
+  it.effect("finishes Off after the client that asked is gone", () => {
+    const { computer, layer } = makeComputer();
+    return Effect.gen(function* () {
+      const host = yield* make({ cloudConfigured: true });
+      yield* untilStatus((status) => status.phase === "needs-authorization")(host.status);
+      yield* host.authorize(lend("A"));
+      const unlinking = {
+        started: yield* Deferred.make<void>(),
+        done: yield* Deferred.make<void>(),
+      };
+      computer.unlinking = unlinking;
+      const request = yield* Effect.forkChild(host.turnOff({}));
+      yield* Deferred.await(unlinking.started);
+      // Its tunnel may close now, so the phone has heard Off already.
+      expect(yield* untilStatus(() => true)(host.status)).toMatchObject({ off: true });
+      const dropped = yield* Effect.forkChild(Fiber.interrupt(request));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(unlinking.done, undefined);
+      yield* Fiber.join(dropped);
+      // Waits its turn behind the Off.
+      const status = yield* host.authorize(lend("A"));
+      expect(status).toMatchObject({ off: true, phase: "idle", linkedAccountId: null });
+      expect(computer.linkedAccount).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  });
+
+  // regression: Off took its turn late and undid a Turn on asked after it
+  it.effect("keeps a Turn on asked right after Off", () => {
+    const { computer, layer } = makeComputer();
+    return Effect.gen(function* () {
+      const host = yield* make({ cloudConfigured: true });
+      yield* untilStatus((status) => status.phase === "needs-authorization")(host.status);
+      yield* host.authorize(lend("A"));
+      yield* Effect.all([host.turnOff({}), host.authorize(lend("A", true))], {
+        concurrency: "unbounded",
+      });
+      expect(yield* untilStatus(() => true)(host.status)).toMatchObject({
+        off: false,
+        phase: "connected",
+      });
+      expect(computer.linkedAccount).toBe("A");
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  });
+
+  // regression: Off answered success while the computer stayed linked
+  it.effect.each([
+    { problem: "the link cannot be removed", fault: { unlinkFails: true } },
+    { problem: "the link cannot be read", fault: { linkReadFails: true } },
+  ])("says when $problem, and keeps Off", ({ fault }) => {
+    const { computer, secrets, layer } = makeComputer();
+    return Effect.gen(function* () {
+      const host = yield* make({ cloudConfigured: true });
+      yield* untilStatus((status) => status.phase === "needs-authorization")(host.status);
+      yield* host.authorize(lend("A"));
+      Object.assign(computer, fault);
+      const failure = yield* Effect.flip(host.turnOff({}));
+      expect(failure.message).toContain("couldn't be disconnected");
+      expect(secrets.has(SCIENT_CONNECT_OFF_SECRET)).toBe(true);
+      expect(yield* untilStatus(() => true)(host.status)).toMatchObject({ off: true });
+
+      Object.assign(computer, { unlinkFails: false, linkReadFails: false });
+      expect(yield* host.turnOff({})).toMatchObject({ off: true, linkedAccountId: null });
+      expect(computer.linkedAccount).toBeNull();
     }).pipe(Effect.scoped, Effect.provide(layer));
   });
 
