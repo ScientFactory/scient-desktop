@@ -18100,7 +18100,7 @@
   "031bcdf4f01e456d": "Arten von Arbeit",
   "dee6613fe569e46e": "Sonstiges",
   "01bebf411a47e061": "Auswählen",
-  "5fe4f88f1bbd5285": ["Lauscht auf Port ", ["port"], ". Um ein Gerät hinzuzufügen, erstelle unter „Autorisierte Clients“ einen Link und wähle „Organisationsnetzwerk“."],
+  "e078fdab0703610d": ["Lauscht auf Port ", ["port"], ". Um ein Gerät hinzuzufügen, erstelle unter „Clients“ einen Link und wähle „Organisationsnetzwerk“."],
   "71646629cf987666": "Lauscht nicht.",
   "65cdf15802ed9522": "Ermöglicht der Scient-Desktop-App im Netzwerk oder VPN deiner Organisation, diesen Rechner direkt über eine verschlüsselte Verbindung zu erreichen – ohne Scient Connect.",
   "10abb9a95a70de7b": "Port für das Organisationsnetzwerk",

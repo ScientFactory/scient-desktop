@@ -17559,7 +17559,7 @@
   "031bcdf4f01e456d": "Typer av arbete",
   "dee6613fe569e46e": "Övrigt",
   "01bebf411a47e061": "Välj",
-  "5fe4f88f1bbd5285": ["Lyssnar på port ", ["port"], ". Om du vill lägga till en enhet skapar du en länk under ”Auktoriserade klienter” och väljer ”Organisationsnätverk”."],
+  "e078fdab0703610d": ["Lyssnar på port ", ["port"], ". Om du vill lägga till en enhet skapar du en länk under ”Klienter” och väljer ”Organisationsnätverk”."],
   "71646629cf987666": "Lyssnar inte.",
   "65cdf15802ed9522": "Låter Scients skrivbordsapp i din organisations nätverk eller VPN nå den här datorn direkt, över en krypterad anslutning, utan Scient Connect.",
   "10abb9a95a70de7b": "Port för organisationsnätverket",

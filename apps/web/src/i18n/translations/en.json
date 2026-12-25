@@ -17335,7 +17335,7 @@
   "031bcdf4f01e456d": "Kinds of work",
   "dee6613fe569e46e": "Other",
   "01bebf411a47e061": "Choose",
-  "5fe4f88f1bbd5285": ["Listening on port ", ["port"], ". To add a device, create a link under Authorized clients and choose Organization network."],
+  "e078fdab0703610d": ["Listening on port ", ["port"], ". To add a device, create a link under Clients and choose Organization network."],
   "71646629cf987666": "Not listening.",
   "65cdf15802ed9522": "Lets the Scient desktop app on your organization's network or VPN reach this machine directly, over an encrypted connection, without Scient Connect.",
   "10abb9a95a70de7b": "Organization network port",

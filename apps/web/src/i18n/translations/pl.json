@@ -18744,7 +18744,7 @@
   "031bcdf4f01e456d": "Rodzaje pracy",
   "dee6613fe569e46e": "Inne",
   "01bebf411a47e061": "Wybierz",
-  "5fe4f88f1bbd5285": ["Nasłuchuje na porcie ", ["port"], ". Aby dodać urządzenie, utwórz link w sekcji „Autoryzowani klienci” i wybierz „Sieć organizacji”."],
+  "e078fdab0703610d": ["Nasłuchuje na porcie ", ["port"], ". Aby dodać urządzenie, utwórz link w sekcji „Klienci” i wybierz „Sieć organizacji”."],
   "71646629cf987666": "Nie nasłuchuje.",
   "65cdf15802ed9522": "Umożliwia aplikacji desktopowej Scient w sieci lub VPN Twojej organizacji bezpośredni dostęp do tego komputera przez szyfrowane połączenie, bez Scient Connect.",
   "10abb9a95a70de7b": "Port sieci organizacji",

@@ -17840,7 +17840,7 @@
   "031bcdf4f01e456d": "Tipos de trabajo",
   "dee6613fe569e46e": "Otros",
   "01bebf411a47e061": "Elegir",
-  "5fe4f88f1bbd5285": ["Escuchando en el puerto ", ["port"], ". Para añadir un dispositivo, crea un enlace en «Clientes autorizados» y elige «Red de la organización»."],
+  "e078fdab0703610d": ["Escuchando en el puerto ", ["port"], ". Para añadir un dispositivo, crea un enlace en «Clientes» y elige «Red de la organización»."],
   "71646629cf987666": "No está escuchando.",
   "65cdf15802ed9522": "Permite que la app de escritorio de Scient en la red o VPN de tu organización llegue directamente a esta máquina, mediante una conexión cifrada, sin Scient Connect.",
   "10abb9a95a70de7b": "Puerto de la red de la organización",

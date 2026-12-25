@@ -366,10 +366,10 @@ On the machine you want to reach:
    another program uses it or your organization only allows certain ports.
 2. If Windows or macOS asks whether Scient may accept incoming connections, allow it. On a
    machine with its own firewall rules, allow incoming TCP on that port.
-3. Under **Authorized clients**, create a link, select **Share**, and choose an **Organization
-   network** address. A machine with several network connections lists one address for each;
-   choose the one the other computer can reach, which for a VPN is usually the machine's address
-   on the organization's network.
+3. Under **Clients**, select **Create link**. When the link offers several addresses under
+   **Reach this machine via**, choose an **Organization network** one. A machine with several
+   network connections lists one address for each; choose the one the other computer can reach,
+   which for a VPN is usually the machine's address on the organization's network.
 4. Copy the link and send it to the other computer by a private channel.
 
 On the other computer, connect to the organization's network or VPN first. Then, in the Scient

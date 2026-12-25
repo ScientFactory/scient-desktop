@@ -17916,7 +17916,7 @@
   "031bcdf4f01e456d": "Types de travail",
   "dee6613fe569e46e": "Autre",
   "01bebf411a47e061": "Choisir",
-  "5fe4f88f1bbd5285": ["À l’écoute sur le port ", ["port"], ". Pour ajouter un appareil, créez un lien dans « Clients autorisés » et choisissez « Réseau de l’organisation »."],
+  "e078fdab0703610d": ["À l’écoute sur le port ", ["port"], ". Pour ajouter un appareil, créez un lien dans « Clients » et choisissez « Réseau de l’organisation »."],
   "71646629cf987666": "Pas à l’écoute.",
   "65cdf15802ed9522": "Permet à l’application de bureau Scient sur le réseau ou le VPN de votre organisation d’atteindre directement cette machine, via une connexion chiffrée, sans Scient Connect.",
   "10abb9a95a70de7b": "Port du réseau de l’organisation",

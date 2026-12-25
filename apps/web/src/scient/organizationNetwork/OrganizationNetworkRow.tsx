@@ -58,7 +58,7 @@ export function OrganizationNetworkRow({
     : !settled || status.state === "off"
       ? gt`Starting…`
       : status.state === "listening"
-        ? gt`Listening on port ${{ port }}. To add a device, create a link under Authorized clients and choose Organization network.`
+        ? gt`Listening on port ${{ port }}. To add a device, create a link under Clients and choose Organization network.`
         : (status.message ?? gt`Not listening.`);
   const failed = enabled && settled && status.state !== "listening" && status.state !== "off";
 
