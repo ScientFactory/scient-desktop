@@ -814,6 +814,13 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`fac3d473ed6b5ae6ec8ae4960838fdfbffe8cdbc` is recorded in
+[the 2026-12-25 fac3d473ed6 receipt](docs/internals/t3-upstream-sync-20261225-fac3d473ed6.md), Scient PR #PRNUM.
+Literal merge `8bd5db4fb1bc7cbd7e08bd9c1d649c7d0f7cf1db` retains the 205 official commits after
+`07972e48198` from owned base `70717f682bee79bc4ea0ce7c055cef51522152ee`.
+T3's migration 182 is 192 here. The MCP gateway stays off under Decision A.
+
+The previous committed alignment through
 `07972e481983581b43f4036485981a8e95c46e80` is recorded in
 [the 2026-12-24 07972e48198 receipt](docs/internals/t3-upstream-sync-20261224-07972e48198.md), Scient PR #1634.
 Literal merge `7733362bcaf620a977ec7fdf4c2ac1a68e325eae` retains the 285 official commits after
