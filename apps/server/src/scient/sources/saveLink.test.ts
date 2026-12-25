@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { initializeScientProject } from "@scientfactory/project-init";
 import type { ScientSourceIdentifier } from "@scientfactory/scient-sources";
 import {
+  importScientSource,
   listScientSourceRecords,
   readScientSourceRecord,
 } from "@scientfactory/scient-sources/store";
@@ -16,7 +17,10 @@ import { previewTarget } from "@t3tools/shared/scientLinkTarget";
 import type { LinkedWork } from "./linkPreview.ts";
 import { matchingSource } from "./linkSource.ts";
 import { saveLinkedWork } from "./saveLink.ts";
-import type { ResolveSourceIdentifierBatch } from "./SourceIdentifierAdd.ts";
+import {
+  identifierOnlyCandidate,
+  type ResolveSourceIdentifierBatch,
+} from "./SourceIdentifierAdd.ts";
 
 async function project(): Promise<AsyncDisposable & { readonly root: string }> {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-save-link-"));
@@ -149,6 +153,20 @@ describe("saving a link to the Library", () => {
       reason: "identifier-mismatch",
       matchingSourceIds: [kept.sourceId],
     });
+    // A chapter's page may state its book's ISBN; an untitled book cannot bear out the title.
+    const isbn = { scheme: "isbn", value: "9780262033848" };
+    const book = await importScientSource({
+      root: fixture.root,
+      operationId: "untitled-book",
+      candidate: identifierOnlyCandidate([isbn], "user"),
+      actor: "user",
+    });
+    const chapter = await save(fixture.root, "https://books.example.org/1", null, null, [
+      { name: "citation_title", content: "Getting Started" },
+      { name: "citation_isbn", content: isbn.value },
+    ]);
+    expect(chapter).toMatchObject({ outcome: "added" });
+    expect(chapter).not.toMatchObject({ sourceId: book.record?.sourceId });
     // A DOI the page's own title bears out is the paper.
     const sea = await save(fixture.root, "https://papers.example.org/s", null, null, [
       { name: "citation_title", content: "Temperature records of the deep sea" },

@@ -87,7 +87,11 @@ export async function saveLinkedWork(
     const record = item?.sourceId ? await readScientSourceRecord(root, item.sourceId) : null;
     if (record) {
       const added = item?.outcome === "imported";
-      const problem = added ? null : mismatch(record.title, [record.sourceId]);
+      const problem = added
+        ? null
+        : claimed && !record.title?.trim()
+          ? refuse("possible-duplicate", item?.message ?? "", [record.sourceId])
+          : mismatch(record.title, [record.sourceId]);
       if (!problem)
         return {
           outcome: added ? "added" : "existing",
