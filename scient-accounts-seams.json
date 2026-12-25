@@ -908,9 +908,9 @@
       "purpose": "What only the desktop's main process asks its own backend: passwords handed straight to Accounts, and the write check for a desktop part."
     },
     {
-      "path": "apps/desktop/src/preview/sessionBeforeRequest.ts",
-      "anchor": "Scient Accounts' watch for a made password's own request share it here",
-      "purpose": "Share one onBeforeRequest per session between the loopback tunnel and the new-password submit watch."
+      "path": "apps/desktop/src/preview/sessionWebRequest.ts",
+      "anchor": "The one owner of a browser session's `webRequest` listeners",
+      "purpose": "Share a session's one listener per event between the loopback tunnel, the browser's own headers, the new-password submit watch and extensions."
     },
     {
       "path": ".github/scripts/overleaf-windows-ci-gate.mjs",

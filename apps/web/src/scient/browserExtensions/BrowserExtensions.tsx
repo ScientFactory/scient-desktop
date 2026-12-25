@@ -118,6 +118,7 @@ export function BrowserExtensionsMenu({ environmentId, profileId, extensions }: 
           <MenuCheckboxItem
             key={extension.id}
             checked={extension.status === "on" && !extension.failed}
+            closeOnClick
             disabled={changing !== undefined}
             onCheckedChange={(checked) => void change(extension, checked ? "on" : "off")}
           >

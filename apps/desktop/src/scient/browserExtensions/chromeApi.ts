@@ -86,6 +86,7 @@ export interface ChromeApiHost {
 export type ChromeApi = Awaited<ReturnType<typeof makeChromeApi>>;
 
 const NEW_TAB_MS = 10_000;
+const POPUP_CLOSE_MS = 250;
 const isWebPage = (url: string) => /^https?:\/\//i.test(url);
 const byte = (value: number) => Math.round(value).toString(16).padStart(2, "0");
 const cssColor = (color: ActionDetails["color"]) =>
@@ -118,10 +119,12 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     return active?.session === session ? active : undefined;
   };
 
-  const follow = (page: Electron.WebContents, from: () => PreviewTab | undefined) => {
+  const follow = (page: Electron.WebContents, onOpen?: () => void) => {
     const open = (url: string) => {
-      const tab = from();
-      if (tab && isWebPage(url)) host.openPage(tab, url);
+      const tab = currentTab();
+      if (!tab || !isWebPage(url)) return;
+      host.openPage(tab, url);
+      onOpen?.();
     };
     page.setWindowOpenHandler(({ url }) => {
       open(url);
@@ -158,7 +161,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       ownWindows.delete(window);
       parent?.off("closed", close);
     });
-    follow(window.webContents, currentTab);
+    follow(window.webContents);
     await window.loadURL(url);
     return window;
   };
@@ -292,8 +295,17 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       throw new Error("Unknown extension");
     return await onMessage(event, extensionId, ...rest);
   };
+  /** Pressing the button closes its open popup first, by taking the focus: that press is a close. */
+  let closed = { id: "", at: 0 };
+  let opening = "";
   library.on("browser-action-popup-created", (popup: Popup) => {
-    if (popup.browserWindow) follow(popup.browserWindow.webContents, currentTab);
+    const id = opening;
+    const window = popup.browserWindow;
+    if (!window) return;
+    follow(window.webContents, () => window.close());
+    window.once("closed", () => {
+      closed = { id, at: performance.now() };
+    });
   });
 
   const known = new WeakSet<Electron.WebContents>();
@@ -394,6 +406,8 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     /** A press of the toolbar button: its popup opens under it, or closes. */
     activate(id: string, tab: PreviewTab, anchorRect: Electron.Rectangle) {
       if (tab.guest.session !== session || !session.extensions.getExtension(id)) return;
+      if (closed.id === id && performance.now() - closed.at < POPUP_CLOSE_MS) return;
+      opening = id;
       api.browserAction.activateClick({ extensionId: id, tabId: tab.guest.id, anchorRect });
     },
   };

@@ -15,7 +15,8 @@ import { resolvePartitionScope } from "../../ipc/methods/preview.ts";
 import { PreviewManager } from "../../preview/Manager.ts";
 import { accountsSessionIdentity } from "../accounts/sessionIdentity.ts";
 import { appWindowForSender } from "../multiWindow/appWindows.ts";
-import { previewTab, previewTabs, usePreviewTab } from "../multiWindow/previewTabs.ts";
+import { previewTab, pressPreviewTab, previewTabs } from "../multiWindow/previewTabs.ts";
+import { makeChromeApi } from "./chromeApi.ts";
 import { browserExtensions, startBrowserExtensions } from "./current.ts";
 
 /** Before any page opens: extensions need the app's folders and its windows. */
@@ -24,6 +25,7 @@ export const installBrowserExtensions = Effect.fn("desktop.ipc.browserExtensions
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const run = Effect.runForkWith(yield* Effect.context<never>());
     startBrowserExtensions({
+      makeApi: makeChromeApi,
       stateDir: environment.stateDir,
       preloadPath: environment.browserExtensionPreloadPath,
       download: (url) => Electron.net.fetch(url, { credentials: "omit" }),
@@ -77,7 +79,7 @@ export const browserExtensionsRequest = makeIpcMethod({
     if (Option.isNone(owner) || !extensions) return undefined;
     if (input.action === "press") {
       if (previewTab(input.tabId)?.window !== owner.value) return undefined;
-      usePreviewTab(input.tabId);
+      pressPreviewTab(input.tabId);
       const zoom = owner.value.webContents.getZoomFactor();
       const { x, y, width, height } = input.anchor;
       return yield* Effect.promise(() =>

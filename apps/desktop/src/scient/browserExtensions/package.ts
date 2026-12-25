@@ -75,14 +75,12 @@ export function checkedManifest(extension: CatalogExtension, raw: string): strin
   return JSON.stringify({ ...manifest, key: extension.key }, null, 2);
 }
 
-/** Downloads, checks and unpacks the pinned package. A failure leaves nothing behind. */
+/** Downloads, checks and unpacks the pinned package, in place of any copy or version. */
 export async function installPackage(
   root: string,
   extension: CatalogExtension,
   download: (url: string) => Promise<Response>,
 ): Promise<string> {
-  const present = await installedPackage(root, extension);
-  if (present) return present;
   const response = await download(extension.package.url);
   if (!response.ok) throw new Error(`The package answered ${response.status}`);
   if (Number(response.headers.get("content-length") ?? 0) > extension.package.bytes)
@@ -111,5 +109,11 @@ export async function installPackage(
     await NodeFSP.rm(staging, { recursive: true, force: true });
     throw error;
   }
+  const versions = NodePath.dirname(folder);
+  for (const name of await NodeFSP.readdir(versions))
+    if (name !== extension.version)
+      await NodeFSP.rm(NodePath.join(versions, name), { recursive: true, force: true }).catch(
+        () => undefined,
+      );
   return folder;
 }

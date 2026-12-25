@@ -5,7 +5,7 @@ import type * as Electron from "electron";
 
 import { previewTab, previewTabs } from "../multiWindow/previewTabs.ts";
 import { EXTENSION_CATALOG, type CatalogExtension } from "./catalog.ts";
-import { makeChromeApi, type ChromeApi, type ChromeApiHost } from "./chromeApi.ts";
+import type { ChromeApi, ChromeApiHost } from "./chromeApi.ts";
 import { deletePackage, installedPackage, installPackage } from "./package.ts";
 import { makeExtensionState, type ExtensionProfile, type ExtensionStatus } from "./state.ts";
 
@@ -17,7 +17,7 @@ export interface BrowserExtensionsOptions extends ChromeApiHost {
   readonly download: (url: string) => Promise<Response>;
   readonly warn: (message: string, cause: unknown) => void;
   readonly catalog?: ReadonlyArray<CatalogExtension>;
-  readonly makeApi?: (session: Electron.Session, host: ChromeApiHost) => Promise<ChromeApi>;
+  readonly makeApi: (session: Electron.Session, host: ChromeApiHost) => Promise<ChromeApi>;
 }
 
 interface Running {
@@ -43,7 +43,7 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
   const runtime = (session: Electron.Session, profile: ExtensionProfile) => {
     let current = running.get(session);
     if (!current) {
-      const api = (options.makeApi ?? makeChromeApi)(session, options);
+      const api = options.makeApi(session, options);
       // Each use sees the failure for itself; a page never does.
       api.catch(() => running.delete(session));
       current = { profile, api, loaded: new Set(), failed: new Set(), queue: Promise.resolve() };
@@ -63,8 +63,20 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
     return next;
   };
 
+  /** Loads its package, fetching one that is missing, damaged, or newly pinned by an update. */
+  const start = async (api: ChromeApi, extension: CatalogExtension) => {
+    const folder = await inPackages(() => installedPackage(root, extension));
+    try {
+      if (folder) return await api.load(extension.id, folder);
+    } catch {
+      // Replaced below.
+    }
+    const fresh = await inPackages(() => installPackage(root, extension, options.download));
+    await api.load(extension.id, fresh);
+  };
+
   /** Brings a session to what its profile says now, whatever was asked for before. */
-  const apply = (session: Electron.Session, profile: ExtensionProfile, fetchPackage: boolean) => {
+  const apply = (session: Electron.Session, profile: ExtensionProfile) => {
     const current = runtime(session, profile);
     return inTurn(current, async (api) => {
       for (const extension of catalog) {
@@ -77,13 +89,7 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
         }
         if (current.loaded.has(id)) continue;
         try {
-          const folder = await inPackages(() =>
-            fetchPackage
-              ? installPackage(root, extension, options.download)
-              : installedPackage(root, extension),
-          );
-          if (!folder) throw new Error("The package is missing");
-          await api.load(id, folder);
+          await start(api, extension);
           // It may have been turned off while it loaded.
           if (!isOn(profile, extension)) {
             api.unload(id);
@@ -108,12 +114,9 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
     const { id } = extension;
     const current = runtime(session, profile);
     return inTurn(current, async (api) => {
-      const folder = await inPackages(() => installedPackage(root, extension));
       try {
-        if (folder) {
-          await api.load(id, folder);
-          await api.clearStorage(id);
-        }
+        await start(api, extension);
+        await api.clearStorage(id);
       } finally {
         api.unload(id);
         current.loaded.delete(id);
@@ -126,10 +129,14 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
   return {
     /** Before a page of the profile opens. Costs nothing for a profile with nothing on. */
     async prepare(session: Electron.Session, profile: ExtensionProfile): Promise<void> {
-      if (!catalog.some((extension) => isOn(profile, extension))) return;
+      const current = running.get(session);
+      // One that failed is not tried for every page; choosing it again, or a restart, does.
+      const waiting = ({ id }: CatalogExtension) =>
+        !current?.loaded.has(id) && !current?.failed.has(id);
+      if (!catalog.some((extension) => isOn(profile, extension) && waiting(extension))) return;
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
-        apply(session, profile, false).catch(() => undefined),
+        apply(session, profile).catch(() => undefined),
         new Promise<void>((resolve) => {
           timer = setTimeout(resolve, PREPARE_MS);
         }),
@@ -186,12 +193,12 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
           return true;
         }
         state.set(profile, id, status);
-        await apply(session, profile, true);
+        await apply(session, profile);
         if (status === "off" || running.get(session)?.loaded.has(id)) return true;
         // A start that failed doesn't stay on, unless it already was.
         if (before !== "on") {
           state.set(profile, id, before);
-          await apply(session, profile, false);
+          await apply(session, profile);
         }
         return false;
       } catch (error) {

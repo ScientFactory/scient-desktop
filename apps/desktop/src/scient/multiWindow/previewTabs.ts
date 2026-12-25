@@ -41,9 +41,18 @@ export function choosePreviewTab(tabId: string, selected: boolean) {
   changed();
 }
 
+/** The person pressed something of this tab's in the app: it is the current one, in its window. */
+export function pressPreviewTab(tabId: string) {
+  const entry = entries.get(tabId);
+  if (!entry) return;
+  entry.chosen = ++turn;
+  focused.set(entry.window, ++turn);
+  changed();
+}
+
 /**
- * The person used this tab's page or toolbar: of several shown together, it is the current one.
- * An agent's input in the background changes nothing.
+ * Input reached this tab's page: of several shown together, it is the current one. An agent's
+ * input in the background changes nothing.
  */
 export function usePreviewTab(tabId: string) {
   const entry = entries.get(tabId);
