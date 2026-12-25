@@ -12,6 +12,8 @@ function PreviewCardTrigger(props: PreviewCardPrimitive.Trigger.Props) {
 }
 
 function PreviewCardPopup({
+  // SCIENT-FORK: link previews mount only after intent.
+  anchor,
   className,
   align = "start",
   side = "top",
@@ -19,6 +21,7 @@ function PreviewCardPopup({
   radius = "default",
   ...props
 }: PreviewCardPrimitive.Popup.Props & {
+  anchor?: PreviewCardPrimitive.Positioner.Props["anchor"];
   align?: PreviewCardPrimitive.Positioner.Props["align"];
   side?: PreviewCardPrimitive.Positioner.Props["side"];
   sideOffset?: PreviewCardPrimitive.Positioner.Props["sideOffset"];
@@ -31,6 +34,7 @@ function PreviewCardPopup({
       {...usePortalInterfaceProps()}
     >
       <PreviewCardPrimitive.Positioner
+        anchor={anchor}
         align={align}
         className="z-[140] max-w-(--available-width) data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="preview-card-positioner"

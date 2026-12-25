@@ -15,9 +15,12 @@ import {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { userEvent } from "vite-plus/test/browser";
+
 import { act, render } from "../../test/render";
 import "../index.css";
 import { readLocalApi } from "../localApi";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { toastManager } from "./ui/toast";
 
 import { filesystemEnvironment } from "../state/filesystem";
@@ -157,6 +160,7 @@ function setMathRenderingEnabled(mathRenderingEnabled: boolean) {
 import ChatMarkdown from "./ChatMarkdown";
 import { MarkdownFindContext } from "./chat/markdownFindContext";
 import { collectThreadFindRanges, useThreadFindHighlights } from "./chat/threadFindHighlights";
+import { getLink } from "../scient/links/linkData";
 
 function setup() {
   setMathRenderingEnabled(false);
@@ -352,5 +356,51 @@ describe("ChatMarkdown workspace file opens", () => {
 
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/example.txt", 10]);
+  });
+});
+
+describe("ChatMarkdown web link previews", () => {
+  it("shows a page's card on hover, or only its address when link previews are off", async () => {
+    setup();
+    const url = "https://example.org/report";
+    const { environmentId } = fileOpeningThread;
+    await getLink(environmentId, url, false, async () => ({
+      title: "Annual report",
+      kind: "",
+      description: "",
+      details: [],
+      doi: "",
+      image: false,
+      thumbnail: "",
+      cacheMs: 60_000,
+    }));
+    const settings = getClientSettings();
+    using _restored = { [Symbol.dispose]: () => __setClientSettingsForTests(settings) };
+    const card = () => document.querySelector("[data-scient-link-preview]");
+    const hoverLink = async (linkPreviewsEnabled: boolean) => {
+      __setClientSettingsForTests({ ...settings, linkPreviewsEnabled });
+      const screen = await render(
+        <SharedTooltipProvider>
+          <ChatMarkdown
+            cwd="/tmp/project"
+            text={`[report](${url}) and text`}
+            threadRef={fileOpeningThread}
+          />
+        </SharedTooltipProvider>,
+      );
+      await userEvent.hover(screen.container.querySelector("a")!);
+      return screen;
+    };
+    {
+      await using _on = await hoverLink(true);
+      await vi.waitFor(() => expect(card()?.textContent).toContain("Annual report"));
+    }
+    await using _off = await hoverLink(false);
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(url),
+      { timeout: 2500 },
+    );
+    expect(card()).toBeNull();
   });
 });

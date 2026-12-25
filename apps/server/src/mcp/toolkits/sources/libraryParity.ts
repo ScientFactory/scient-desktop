@@ -189,6 +189,11 @@ export const LIBRARY_READ_PARITY: Record<LibraryReadEndpointTag, LibraryParityEn
       "Serves a PDF's bytes to the viewer; agents read its text with scient_sources_read_text.",
   },
   "scientSources.fullTextSearch": tool("scient_sources_search"),
+  "scientSources.linkSource": {
+    kind: "display",
+    reason: "Matches the preview to a Library source.",
+  },
+  "scientSources.linkPreview": { kind: "display", reason: "Displays a public link card." },
   "scientSources.journalIcon": { kind: "display", reason: "Serves a journal's icon for display." },
   // The Library's list tool takes `recentChanges`, as it takes `duplicates`.
   "scientSources.recentChanges": tool("scient_sources_list"),

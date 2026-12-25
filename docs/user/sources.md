@@ -1415,7 +1415,8 @@ name, for example "add a methods paragraph from this comparison to
 ## Save from the Browser
 
 In the Browser, choose **Save to Library** from the tab's menu. Select a
-passage first to keep it in the source's note.
+passage first to keep it in the source's note. Saving a page sets up the
+thread's folder as a Scient project first if it is not one yet.
 
 - On an article page, Scient reads the DOI, PMID, arXiv ID or ISBN the page
   states, checks it at its registry and saves the work with the registry's

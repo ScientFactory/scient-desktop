@@ -8,6 +8,8 @@ import type {
 import type {
   ScientSourceAttachmentPreviewRequest,
   ScientSourceDetailRequest,
+  ScientLinkSourceRequest,
+  ScientLinkPreviewRequest,
   ScientSourceJournalIconRequest,
   ScientSourceMetadataRefreshRequest,
   ScientSourceMetadataUpdateRequest,
@@ -153,6 +155,42 @@ export const getEnvironmentScientSourceAttachmentPreview = Effect.fn(
     timeoutMs: REQUEST_TIMEOUT_MS,
     group: "scientSources",
     request: ({ client, headers }) => client.attachmentPreview({ headers, payload }),
+  });
+});
+
+export const getEnvironmentScientLinkPreview = Effect.fn(
+  "clientRuntime.state.getEnvironmentScientLinkPreview",
+)(function* (input: { readonly prepared: PreparedConnection } & ScientLinkPreviewRequest) {
+  const { prepared, ...payload } = input;
+  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
+  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    prepared,
+    signer,
+    remoteAuthorization,
+    method: "POST",
+    url: (urls) => urls.linkPreview(),
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    group: "scientSources",
+    request: ({ client, headers }) => client.linkPreview({ headers, payload }),
+  });
+});
+
+export const getEnvironmentScientLinkSource = Effect.fn(
+  "clientRuntime.state.getEnvironmentScientLinkSource",
+)(function* (input: { readonly prepared: PreparedConnection } & ScientLinkSourceRequest) {
+  const { prepared, ...payload } = input;
+  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
+  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    prepared,
+    signer,
+    remoteAuthorization,
+    method: "POST",
+    url: (urls) => urls.linkSource(),
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    group: "scientSources",
+    request: ({ client, headers }) => client.linkSource({ headers, payload }),
   });
 });
 

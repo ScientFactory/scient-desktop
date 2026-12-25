@@ -68,6 +68,7 @@ require a cosmetic folder migration.
 - [Custom frontends on desktop](./user/custom-frontends.md)
 - [SnapShots](./user/snap-shot.md)
 - [Visual replies](./user/html-renders.md)
+- [Link previews](./user/link-previews.md)
 - [Import browser sessions](./user/browser-import.md)
 - [Default browser](./user/default-browser.md)
 - [New browser tab](./user/browser-new-tab.md)
