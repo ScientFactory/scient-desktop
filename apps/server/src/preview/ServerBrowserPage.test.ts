@@ -680,6 +680,7 @@ describe("server browser click", () => {
           click: async (options: unknown) => {
             clicks.push(options);
           },
+          waitForElementState: async () => {},
           dispose: async () => {},
         }),
         count: async () => 1,

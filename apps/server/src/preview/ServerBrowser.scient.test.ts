@@ -3440,6 +3440,7 @@ it.effect("a click on a download link waits for its file, which no navigation an
                 page.emit("download", fakeDownload("https://example.test/b.csv", "b.csv", "a,b\n")),
               );
             },
+            waitForElementState: async () => {},
             dispose: async () => {},
           }),
         }),

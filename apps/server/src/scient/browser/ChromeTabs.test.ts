@@ -640,7 +640,7 @@ it("a Chrome click stays on the item it chose, and its reply says when that chan
 
   await show();
   await changing(`draw("B", "Save item A")`);
-  await expect(invoke("click", { selector: "#mark" })).rejects.toThrow("was not sent");
+  await expect(invoke("click", { selector: "#mark" })).rejects.toThrow(/was (?:not sent|stopped)/);
   await page.mouse.move(700, 500);
 
   await show();

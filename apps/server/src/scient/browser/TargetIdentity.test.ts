@@ -68,11 +68,11 @@ const refusal = (act: Promise<unknown>) =>
     (cause: Error) => ServerBrowserPage.toOperationError(cause).message,
   );
 
-/** Clicks, changing the page once the click has found its target and before any input is sent. */
+/** Clicks a target that isn't ready, and changes the page while the click waits for it. */
 const clickWhile = (locator: string, change: string) =>
   refusal(
     ServerBrowserPage.click(page, { locator, timeoutMs: 5_000 }, async () => {
-      await page.evaluate(change);
+      await page.evaluate(`void setTimeout(() => { ${change} }, 100)`);
     }),
   );
 
@@ -106,6 +106,12 @@ describe("a click whose target changes while it waits", () => {
       "#mark",
       `document.querySelector("h3").textContent = "Item B"; mark().disabled = false`,
     ],
+    [
+      "another selected row that begins like the first",
+      `${rows("A").replaceAll("<td>", "<td>Draft</td><td>")}<button id="mark" disabled>Save</button>`,
+      "#mark",
+      `for (const row of document.querySelectorAll("tr")) row.ariaSelected = String(row.ariaSelected !== "true"); mark().disabled = false`,
+    ],
   ])("is refused: %s", async (_case, body, target, change) => {
     await show(body);
     const locator = target.startsWith("ref:") ? (await refsOf(target.slice(4)))[0]! : target;
@@ -115,10 +121,16 @@ describe("a click whose target changes while it waits", () => {
 
   it("is refused when the change comes after the pointer moved and before the press", async () => {
     await show(`<button id="mark" data-item="A">Save item A</button>`);
-    await page.evaluate(`mark().addEventListener("mousemove", () => {
-      mark().textContent = "Save item B"; mark().dataset.item = "B";
-    })`);
-    expect(await clickWhile("#mark", "0")).toMatch(/was not sent/);
+    // This page listens ahead of the guard, so the reply can't promise that it saw nothing.
+    await page.evaluate(`{
+      globalThis.early = 0;
+      window.addEventListener("pointerdown", () => early++, true);
+      mark().addEventListener("mousemove", () => {
+        mark().textContent = "Save item B"; mark().dataset.item = "B";
+      });
+    }`);
+    expect(await clickWhile("#mark", "")).toMatch(/was stopped as it arrived\. Check/);
+    expect(await page.evaluate("early")).toBe(1);
     expect(await sent()).toEqual([]);
     // Only that click is stopped.
     await page.locator("#mark").click();
@@ -129,7 +141,7 @@ describe("a click whose target changes while it waits", () => {
     for (const item of ["B", "A"]) {
       await show(`<button id="mark" data-item="A">Save</button>`);
       await page.evaluate(`mark().addEventListener("mousemove", () => ${redraw(item)})`);
-      const outcome = await clickWhile("#mark", "0");
+      const outcome = await clickWhile("#mark", "");
       if (item === "B") expect(outcome).toMatch(/another item .*was not sent/);
       else expect(outcome).toBe("sent");
       expect(await sent()).toEqual(item === "B" ? [] : ["A"]);
@@ -138,12 +150,44 @@ describe("a click whose target changes while it waits", () => {
     }
   });
 
-  it("is refused by ref when the control changed since the snapshot", async () => {
-    await show(`<button id="mark" data-item="A">Save item A</button>`);
+  it.each([
+    ["control", `mark().textContent = "Save item B"; mark().dataset.item = "B"`],
+    [
+      "selected row",
+      `for (const row of document.querySelectorAll("tr")) row.ariaSelected = String(row.ariaSelected !== "true")`,
+    ],
+  ])("is refused by ref when the %s changed since the snapshot", async (_case, change) => {
+    await show(`${rows("A")}<button id="mark" data-item="A">Save item A</button>`);
     const [ref] = await refsOf("Save item A");
-    await page.evaluate(`mark().textContent = "Save item B"; mark().dataset.item = "B"`);
-    expect(await clickWhile(ref!, "0")).toMatch(/was not sent/);
+    await page.evaluate(change);
+    expect(await clickWhile(ref!, "")).toMatch(/was not sent/);
     expect(await sent()).toEqual([]);
+  });
+
+  it("never repeats what the page hid when the target was chosen", async () => {
+    await show(`<input type="password" value="hidden-value-1">
+      <button id="mark" disabled>Use hidden-value-1</button>`);
+    const reply = await clickWhile(
+      "#mark",
+      `document.querySelector("input").remove(); mark().textContent = "Use B"; mark().disabled = false`,
+    );
+    expect(reply).toMatch(/now reads "Use B", so the click was not sent/);
+    expect(reply).not.toContain("hidden-value");
+  });
+
+  it("stops the rest of an action whose item changes after its first press or key", async () => {
+    await show(`<button id="mark" data-item="A">Save</button><input id="note" data-item="A">`);
+    await page.evaluate(`{
+      mark().addEventListener("click", () => { mark().dataset.item = "B"; });
+      const note = document.getElementById("note");
+      note.addEventListener("input", () => { note.dataset.item = "B"; });
+    }`);
+    const doubled = ServerBrowserPage.click(page, { locator: "#mark", clickCount: 2 });
+    expect(await refusal(doubled)).toMatch(/after part of the click was sent.*Check the outcome/);
+    expect(await sent()).toHaveLength(1);
+    const typed = ServerBrowserPage.type(page, { locator: "#note", text: "abc" });
+    expect(await refusal(typed)).toMatch(/after part of the text was sent.*Check the outcome/);
+    expect(await page.locator("#note").inputValue()).toBe("a");
   });
 
   it("says so for every other action on a target, and sends none of them", async () => {
@@ -176,12 +220,58 @@ describe("a click whose target changes while it waits", () => {
       () => ServerBrowserPage.drag(page, { source: card!, target: "#lane" }),
       () => ServerBrowserPage.drag(page, { source: "#card", target: lane! }),
     ])
-      expect(await refusal(act())).toMatch(/A" to ".* B", so the \w+ was not sent/);
+      expect(await refusal(act())).toMatch(/now reads ".* B", so the \w+ was not sent/);
     expect(
       await page.evaluate(`((form) =>
         [form.note.value, form.date.value, form.owner.value, form.file.files.length, sent.length]
       )(document.forms[0])`),
     ).toEqual(["", "", "Ada", 0, 0]);
+    // A refused edit leaves nothing behind that keeps later typing from the page.
+    await ServerBrowserPage.type(page, { locator: "#note", text: "later" });
+    expect(await page.locator("#note").inputValue()).toBe("later");
+  });
+
+  it("is seen while a choice, a date, a hover or a drop waits its turn", async () => {
+    await show(`<label>Owner of A <select id="owner" disabled><option>Ada</option><option>Bo</option></select></label>
+      <label>Date for A <input id="date" type="date" disabled></label>
+      <button id="card">Card A</button><button id="lane">Lane A</button>`);
+    const [owner, date, card] = await refsOf("Owner of A", "Date for A", "Card A");
+    await page.evaluate(`{
+      globalThis.rename = (id) => {
+        const node = document.getElementById(id);
+        const text = node.labels?.[0]?.firstChild ?? node.firstChild;
+        text.data = text.data.replace(" A", " B");
+        node.disabled = false;
+        node.style.visibility = "visible";
+      };
+      const [card, lane] = ["card", "lane"].map((id) => document.getElementById(id));
+      card.style.visibility = "hidden";
+      card.onmouseover = () => sent.push("hovered");
+      lane.onmouseup = () => sent.push("dropped");
+    }`);
+    const later = (id: string) => page.evaluate(`void setTimeout(rename, 300, "${id}")`);
+    await later("owner");
+    const chosen = ServerBrowserPage.select(page, { locator: owner!, values: ["Bo"] });
+    expect(await refusal(chosen)).toMatch(/"Owner of B.*, so the choice was not sent/);
+    await later("date");
+    const dated = ServerBrowserPage.type(page, { locator: date!, text: "2026-01-31", clear: true });
+    expect(await refusal(dated)).toMatch(/"Date for B.*, so the text was not sent/);
+    await later("card");
+    const hovered = ServerBrowserPage.hover(page, { locator: card! });
+    expect(await refusal(hovered)).toMatch(/"Card B", so the hover was not sent/);
+    expect(await sent()).toEqual([]);
+
+    await page.evaluate(`{
+      const card = document.getElementById("card");
+      card.onmouseover = null;
+      card.onmousedown = () => rename("lane");
+    }`);
+    const dropped = ServerBrowserPage.drag(page, { source: "#card", target: "#lane" });
+    expect(await refusal(dropped)).toMatch(/"Lane B", after part of the drag was sent/);
+    expect(await sent()).toEqual([]);
+    expect(
+      await page.evaluate(`["owner", "date"].map((id) => document.getElementById(id).value)`),
+    ).toEqual(["Ada", ""]);
   });
 
   it("types nothing in a field that becomes another item's once focused", async () => {
@@ -189,7 +279,7 @@ describe("a click whose target changes while it waits", () => {
       onfocus="document.getElementById('label').textContent = 'Note for B'">`);
     expect(
       await refusal(ServerBrowserPage.type(page, { locator: "#note", text: "hello" })),
-    ).toMatch(/"Note for A" to "Note for B", so the text was not sent/);
+    ).toMatch(/now reads "Note for B", so the text was/);
     expect(await page.locator("#note").inputValue()).toBe("");
   });
 
@@ -205,8 +295,13 @@ describe("a click whose target changes while it waits", () => {
     ],
     [
       "a link to the same page counts up",
-      `<a id="mark" data-item="A" href="/inbox">Inbox 1</a>`,
-      `mark().textContent = "Inbox 2"`,
+      `<a id="mark" data-item="A" href="/inbox" style="pointer-events: none">Inbox 1</a>`,
+      `mark().textContent = "Inbox 2"; mark().style = ""`,
+    ],
+    [
+      "a choice elsewhere on the page changes",
+      `<form><label><input type="radio" name="theme" checked>Light</label><label><input type="radio" name="theme" id="dark">Dark</label></form>${save}`,
+      `document.getElementById("dark").checked = true; mark().disabled = false`,
     ],
     [
       "the label only said the page was busy",

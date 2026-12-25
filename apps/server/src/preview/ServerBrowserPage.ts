@@ -1258,17 +1258,28 @@ const requireTarget = async (
 
 const isTargetChanged = Schema.is(TargetChanged);
 const CHANGES = {
-  label: (before: string, now: string) => `The target changed from ${before} to ${now}`,
-  item: (before: string, now: string) =>
-    `The target now stands for another item (${before} became ${now})`,
-  within: (before: string, now: string) => `The target now belongs to ${now}, not ${before}`,
-  selected: (before: string, now: string) => `${now} is now selected, not ${before}`,
-  heading: (before: string, now: string) => `The page now shows ${now}, not ${before}`,
+  label: (now: string) => `The target now reads ${now}`,
+  item: (now: string) => `The target now stands for another item (${now})`,
+  within: (now: string) => `The target now belongs to ${now}`,
+  selected: (now: string) => `${now} is now selected`,
+  heading: (now: string) => `The page now shows ${now}`,
+};
+const CHANGED_INPUT = {
+  none: (action: string) =>
+    `so the ${action} was not sent. Choose again from the page as it is now.`,
+  stopped: (action: string) =>
+    `so the ${action} was stopped as it arrived. Check that the page did not act on it before choosing again.`,
+  part: (action: string) =>
+    `after part of the ${action} was sent, so the rest was stopped. Check the outcome before continuing.`,
 };
 /** Holds an action's target to what it stood for when the agent chose it. */
-const holdTarget = (page: Page, locator: Locator, selector: string | undefined) =>
-  HeldTarget.hold(page, locator, /^\s*aria-ref\s*=/.test(selector ?? ""));
-/** Says how the target changed, when that is why `run` sent no input. */
+const holdTarget = (
+  page: Page,
+  locator: Locator,
+  selector: string | undefined,
+  at?: "press" | "hover" | "drop",
+) => HeldTarget.hold(page, locator, /^\s*aria-ref\s*=/.test(selector ?? ""), at);
+/** Says how the target changed, when that is why `run` was stopped, and what was sent. */
 const refusingChanges = async <A>(page: Page, action: string, run: () => Promise<A>) => {
   try {
     return await run();
@@ -1283,13 +1294,11 @@ const refusingChanges = async <A>(page: Page, action: string, run: () => Promise
     // Masked before the cut, so a value crossing it cannot leak its prefix.
     const shown = (text: string) =>
       JSON.stringify((pattern ? text.replace(pattern, MASKED_VALUE) : text).slice(0, 80));
-    const { what, before, now } = cause.change;
-    const reason = dotted.includes(undefined)
-      ? "The target changed"
-      : CHANGES[what](shown(before), shown(now));
+    const { what, now } = cause.change;
+    const reason = dotted.includes(undefined) ? "The target changed" : CHANGES[what](shown(now));
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
-      message: `${reason}, so the ${action} was not sent. Choose again from the page as it is now.`,
+      message: `${reason}, ${CHANGED_INPUT[cause.input](action)}`,
       detail: { targetChanged: true },
     });
   }
@@ -1384,7 +1393,15 @@ const clickTarget = async (
     held === null
       ? page.mouse.click(point.x, point.y, options)
       : // SCIENT-FORK:START — The element chosen, or one that stands for the same.
-        held.act(timeout, (element) => {
+        held.act(timeout, async (element, guard) => {
+          // Most waits are for the control to be enabled: a change by then is refused before any
+          // input. The click reports a control that never is, so it keeps some time.
+          await element
+            .waitForElementState("enabled", { timeout: Math.max(1, timeout() - 250) })
+            .catch((cause: Error) => {
+              if (cause.name !== "TimeoutError") throw cause;
+            });
+          await guard?.check();
           assertCurrent();
           return element.click({ ...options, timeout: timeout() });
         });
@@ -1747,6 +1764,7 @@ const typeInTarget = async (
     );
     if (valueOnly) {
       // SCIENT-FORK:START — Playwright sets the value itself, which the guard can't see coming.
+      await element.waitForElementState("visible", { timeout: remaining() });
       await element.waitForElementState("editable", { timeout: remaining() });
       await kept?.check();
       assertCurrent();
@@ -1831,9 +1849,11 @@ const typeInTarget = async (
     await kept?.end();
     throw cause;
   }
-  // SCIENT-FORK
+  // SCIENT-FORK:START — Both guards end, whichever of them speaks.
+  const redirected = await pageAnswer(stop(), remaining());
   await kept?.end();
-  if (await pageAnswer(stop(), remaining())) throw lostFocus();
+  if (redirected) throw lostFocus();
+  // SCIENT-FORK:END
 };
 
 export const hover = async (
@@ -1848,7 +1868,8 @@ export const hover = async (
   const locator = targetLocator(page, input);
   try {
     // SCIENT-FORK
-    const held = locator && (await holdTarget(page, locator, input.locator ?? input.selector));
+    const held =
+      locator && (await holdTarget(page, locator, input.locator ?? input.selector, "hover"));
     await pointer(await targetPoint(page, locator, input, remaining), "move");
     // SCIENT-FORK
     assertCurrent();
@@ -1859,7 +1880,10 @@ export const hover = async (
     }
     // SCIENT-FORK:START
     await refusingChanges(page, "hover", () =>
-      held.act(remaining, (element) => {
+      held.act(remaining, async (element, guard) => {
+        await element.waitForElementState("visible", { timeout: remaining() });
+        await element.waitForElementState("stable", { timeout: remaining() });
+        await guard?.check();
         assertCurrent();
         return element.hover({ timeout: remaining() });
       }),
@@ -1942,6 +1966,7 @@ export const select = async (
   return {
     selected: await refusingChanges(page, "choice", () =>
       held.act(remaining, async (element, guard) => {
+        await element.waitForElementState("visible", { timeout: remaining() });
         await element.waitForElementState("enabled", { timeout: remaining() });
         await pageAnswer(
           // Playwright's own look says which option is missing, so it keeps some time.
@@ -1971,12 +1996,14 @@ export const drag = async (
   // SCIENT-FORK:START
   const held = await Promise.all([
     holdTarget(page, source, input.source),
-    holdTarget(page, target, input.target),
+    holdTarget(page, target, input.target, "drop"),
   ]);
   // SCIENT-FORK:END
   await pointer(await targetPoint(page, source, {}, remaining), "move");
   // SCIENT-FORK
-  await using press = await refusingChanges(page, "drag", () => guardDrag(held, remaining));
+  await using drop = await refusingChanges(page, "drag", () => held[1].guardNow(remaining()));
+  // SCIENT-FORK
+  await using press = await refusingChanges(page, "drag", () => held[0].guardNow(remaining()));
   // SCIENT-FORK
   assertCurrent();
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
@@ -1989,18 +2016,12 @@ export const drag = async (
   if (end) await pointer({ x: end.x + end.width / 2, y: end.y + end.height / 2 }, "move");
   const failure = await dragFailure;
   // SCIENT-FORK
-  await refusingChanges(page, "drag", async () => press?.end());
+  await refusingChanges(page, "drag", async () => {
+    await press?.end();
+    await drop?.end();
+  });
   if (failure) throw failure.error;
 };
-
-// SCIENT-FORK:START
-/** Compares both ends of a drag where the page shows them, and guards the press on its source. */
-const guardDrag = async ([source, target]: ReadonlyArray<HeldTarget>, remaining: () => number) => {
-  const drop = await target!.guardNow(remaining());
-  await drop?.stop();
-  return source!.guardNow(remaining());
-};
-// SCIENT-FORK:END
 
 export const setInputFiles = async (
   page: Page,

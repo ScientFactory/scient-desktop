@@ -10,6 +10,7 @@ import type { PreviewAutomationInvokeInput as Request } from "../../mcp/PreviewA
 import { BrowserControlInterrupted, SessionControl } from "../../preview/SessionControl.ts";
 import * as Page from "../../preview/ServerBrowserPage.ts";
 import { HumanControl, keepInterruption } from "./HumanControl.ts";
+import { noteAction } from "./TargetIdentity.ts";
 import * as PageClipboard from "./PageClipboard.ts";
 import {
   connectChrome,
@@ -806,6 +807,7 @@ export class ChromeTabs {
               : loan.human.observe(run));
           return await run();
         } finally {
+          if (operation !== "snapshot" && operation !== "waitFor") noteAction(loan.page);
           delete loan.input.check;
           loan.page.off("dialog", onDialog);
           loan.cdp.off("Page.javascriptDialogClosed", resume);
