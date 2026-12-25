@@ -28,10 +28,11 @@ const registered: Record<string, string> = {
   "10.2307/1879431": 'The Market for "Lemons"',
   "1706.03762": "Attention Is All You Need",
   "10.1234/sea": "Temperature records of the deep sea",
+  "10.1234/untitled": "  ",
 };
 const registry: ResolveSourceIdentifierBatch = async (identifiers) =>
   identifiers.map((identifier) =>
-    registered[identifier.value]
+    identifier.value in registered
       ? {
           status: "found",
           identifier,
@@ -77,7 +78,6 @@ const save = (
     actor: "user",
     enrich: false,
     resolveIdentifiers: registry,
-    resolveIdentifier: async (identifiers) => (await registry(identifiers))[0] ?? null,
     readWork: async () => ({ identifier, tags }),
   });
 
@@ -131,6 +131,11 @@ describe("saving a link to the Library", () => {
       { name: "citation_title", content: shown },
       { name: "citation_doi", content: "10.1234/sea" },
     ];
+    // While the registry cannot say whose DOI it is, nothing is kept under it.
+    const unchecked = [...mixed.slice(0, 2), { name: "citation_doi", content: "10.1234/offline" }];
+    expect(await save(fixture.root, page, shown, null, unchecked)).toMatchObject({
+      outcome: "not-added",
+    });
     const kept = await save(fixture.root, page, shown, null, mixed);
     expect(kept).toMatchObject({ outcome: "added" });
     if (kept.outcome !== "added") return;
@@ -143,6 +148,17 @@ describe("saving a link to the Library", () => {
       outcome: "not-added",
       reason: "identifier-mismatch",
       matchingSourceIds: [kept.sourceId],
+    });
+    // A DOI the page's own title bears out is the paper.
+    const sea = await save(fixture.root, "https://papers.example.org/s", null, null, [
+      { name: "citation_title", content: "Temperature records of the deep sea" },
+      { name: "citation_doi", content: "10.1234/sea" },
+    ]);
+    expect(sea).toMatchObject({ outcome: "added" });
+    if (sea.outcome !== "added") return;
+    await expect(readScientSourceRecord(fixture.root, sea.sourceId)).resolves.toMatchObject({
+      identifiers: [{ scheme: "doi", value: "10.1234/sea" }],
+      verification: { state: "verified" },
     });
   });
 
@@ -201,6 +217,10 @@ describe("saving a link to the Library", () => {
     expect(
       await save(fixture.root, "https://www.youtube.com/watch?v=jNQXAC9IVRw", "   ", null),
     ).toMatchObject({ outcome: "not-added" });
+    const untitled = { scheme: "doi", value: "10.1234/untitled" };
+    expect(
+      await save(fixture.root, "https://doi.org/10.1234/untitled", null, untitled),
+    ).toMatchObject({ outcome: "not-added", message: expect.stringContaining("no title") });
     const refused = await save(fixture.root, "https://www.semanticscholar.org/paper/x", null, {
       scheme: "s2",
       value: "204e3073870fae3d05bcbc2f6a8e263d9b72e776",

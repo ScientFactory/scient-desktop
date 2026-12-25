@@ -82,6 +82,16 @@ const DOI = /^10\.\d{4,9}\/\S+$/u;
 /** Some journals name the article only in the query. */
 const queryDoi = (url: URL) =>
   ["id", "doi"].find((key) => DOI.test(url.searchParams.get(key) ?? ""));
+/**
+ * A DOI without the punctuation a sentence leaves after it, as the Library reads one. A closing
+ * bracket stays when the DOI opened it.
+ */
+function withoutPunctuation(value: string): string {
+  const doi = value.replace(/[.,;:'"\]}>]+$/u, "");
+  return doi.endsWith(")") && doi.split(")").length > doi.split("(").length
+    ? withoutPunctuation(doi.slice(0, -1))
+    : doi;
+}
 /** Zenodo, figshare, Dryad, OSF and Dataverse hold mostly data and software. */
 const DATA_DOI = /^10\.(?:5281|6084|5061|17605|7910)\//u;
 /** Sites whose own pages describe their papers in full; a slow one is still known by its address. */
@@ -115,9 +125,9 @@ function articleDoi(host: string, path: string, url: URL): string | null {
   }
   const query = queryDoi(url);
   const text = (query && url.searchParams.get(query)) || path;
-  // The Library drops the punctuation a sentence leaves after a DOI, so the card must too.
-  let doi = /(?:^|\/)(10\.\d{4,9}\/\S+?)[.,;:'"\]}>]*$/u.exec(text)?.[1]?.replace(/\/$/u, "");
-  if (!doi) return null;
+  let doi = withoutPunctuation(/(?:^|\/)(10\.\d{4,9}\/\S+)$/u.exec(text)?.[1] ?? "");
+  if (!query) doi = doi.replace(/\/$/u, "");
+  if (!DOI.test(doi)) return null;
   if (query || host === "doi.org" || host === "dx.doi.org") return doi;
   while (DOI_VIEW.test(doi)) doi = doi.replace(DOI_VIEW, "");
   // bioRxiv and medRxiv number their versions; Oxford Academic adds its own article number.

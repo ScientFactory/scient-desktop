@@ -197,6 +197,8 @@ function Actions({
             <Button
               variant="ghost"
               size="icon-xs"
+              // As high as the button beside it in a narrow window too: it arrives in an open card.
+              className="size-6"
               aria-label={gt`Open PDF`}
               onClick={() =>
                 useRightPanelStore.getState().openScient(

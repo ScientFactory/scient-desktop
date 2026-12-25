@@ -179,8 +179,18 @@ it("asks a registry about papers whose publishers refuse automated readers", () 
   for (const address of [
     "https://journals.example.org/article?doi=10.1234/a%3B",
     "https://doi.org/10.1234/a.",
+    "https://doi.org/10.1234/a).",
   ])
     expect([address, previewTarget(address)?.id]).toEqual([address, "10.1234/a"]);
+  for (const doi of [
+    "10.1234/abc(42)",
+    "10.1002/(SICI)1097-4571(199806)49:8<693::AID-ASI4>3.0.CO;2-O",
+  ])
+    expect(previewTarget("https://doi.org/" + encodeURI(doi))?.id).toBe(doi);
+  // In a query a last slash is the DOI's own.
+  expect(previewTarget("https://journals.example.org/article?doi=10.1234%2Fabc%2F")?.id).toBe(
+    "10.1234/abc/",
+  );
   expect(previewTarget("https://journals.example.org/article?doi=10.1234/a")?.original).not.toBe(
     previewTarget("https://journals.example.org/article?doi=10.1234/b")?.original,
   );

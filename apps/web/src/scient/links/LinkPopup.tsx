@@ -190,8 +190,9 @@ function Content({
     });
   const forge = sourceControlClients.findByPublicDomain(url.hostname);
   const brand = forge?.icon;
-  // An open tab's title alone would take the place of a paper's Save to Library.
-  const title = target?.paper && !data ? null : tabTitle || data?.title;
+  // A paper's card shows the title it saves. An open tab's could be another page's, and alone it
+  // would take the place of Save to Library.
+  const title = target?.paper || paper ? data?.title : tabTitle || data?.title;
 
   const image =
     data?.thumbnail && !failed ? (

@@ -902,9 +902,9 @@ const TITLE_STOPWORDS = new Set([
   "with",
 ]);
 
-function normalizedTitle(value: string): string {
+function normalizedTitle(value: string, tag: string): string {
   return value
-    .replace(/<[^>]*>/gu, " ")
+    .replace(/<[^>]*>/gu, tag)
     .replace(/&(?:[a-z]+|#\d+);/giu, " ")
     .normalize("NFKD")
     .replace(/\p{M}+/gu, "")
@@ -915,11 +915,15 @@ function normalizedTitle(value: string): string {
 
 /** Whether an agent's title plausibly names the work its identifier resolved to. */
 export function titlesAgree(claimed: string, resolved: string): boolean {
-  const left = normalizedTitle(claimed);
-  const right = normalizedTitle(resolved);
+  // A tag may part two words or stand inside one, as in "CO<sub>2</sub>".
+  return (
+    normalizedTitlesAgree(normalizedTitle(claimed, " "), normalizedTitle(resolved, " ")) ||
+    normalizedTitlesAgree(normalizedTitle(claimed, ""), normalizedTitle(resolved, ""))
+  );
+}
+
+function normalizedTitlesAgree(left: string, right: string): boolean {
   if (!left || !right) return true;
-  // "CO<sub>2</sub>" becomes "co 2" where another copy of the title has "co2".
-  if (left.replaceAll(" ", "") === right.replaceAll(" ", "")) return true;
   const words = (value: string) =>
     new Set(value.split(" ").filter((word) => !TITLE_STOPWORDS.has(word)));
   const leftWords = words(left);

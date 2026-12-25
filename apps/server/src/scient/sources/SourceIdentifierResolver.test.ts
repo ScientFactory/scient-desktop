@@ -422,7 +422,9 @@ describe("titlesAgree", () => {
     },
     { claimed: "On the", resolved: "Measured outcomes", agree: false },
     { claimed: "CO2 transport", resolved: "CO<sub>2</sub> transport.", agree: true },
+    { claimed: "CO 2 transport", resolved: "CO<sub>2</sub> transport.", agree: true },
     { claimed: "CO2 transport", resolved: "H<sub>2</sub> transport.", agree: false },
+    { claimed: "Dose: 1.0 mg", resolved: "Dose: 10 mg", agree: false },
   ])("$claimed vs $resolved -> $agree", ({ claimed, resolved, agree }) => {
     expect(titlesAgree(claimed, resolved)).toBe(agree);
   });

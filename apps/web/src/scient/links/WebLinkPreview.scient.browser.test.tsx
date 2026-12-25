@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "../../index.css";
+import { applyPreviewServerSnapshot, clearThreadPreviewState } from "~/previewStateStore";
 import { WebLinkPreview } from "./WebLinkPreview";
 
 import { getLink, cachedLink, readLink } from "./linkData";
@@ -119,6 +120,16 @@ it("opens YouTube in preview only on an explicit play click", async () => {
 it("reveals a complete paper once and switches cleanly to a blog", async () => {
   const threadRef = { environmentId: env, threadId: ThreadId.make("test-thread") };
   const urls = ["https://arxiv.org/pdf/1706.03762", "https://example.org/blog"];
+  // The paper's address is open in a tab that has moved on to something else.
+  applyPreviewServerSnapshot(threadRef, {
+    threadId: threadRef.threadId,
+    tabId: "tab-paper",
+    navStatus: { _tag: "Success", url: urls[0]!, title: "Another title" },
+    canGoBack: false,
+    canGoForward: false,
+    updatedAt: "2026-12-26T00:00:00.000Z",
+  });
+  using _tabs = { [Symbol.dispose]: () => clearThreadPreviewState(threadRef) };
   const work = Promise.withResolvers<ScientLinkPreview>();
   const pending = getLink(env, urls[0]!, false, () => work.promise);
   const result = {
@@ -162,6 +173,9 @@ it("reveals a complete paper once and switches cleanly to a blog", async () => {
   const height = card().offsetHeight;
   expect(card().textContent).toContain("Author et al.");
   expect(card().textContent).toContain("2023");
+  // Saving sends the paper's title, so that is the one to show.
+  expect(card().textContent).toContain("An unusually long title");
+  expect(card().textContent).not.toContain("Another title");
   expect(card().querySelector("img")?.alt).toBe("arXiv");
   await vi.waitFor(() => expect(paper!.hasAttribute("aria-busy")).toBe(false));
   expect(card().offsetHeight).toBe(height);
