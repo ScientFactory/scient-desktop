@@ -1916,6 +1916,7 @@ const optionsShown = async (
     );
   while (element.isConnected && !shown() && performance.now() < until)
     await new Promise((resolve) => setTimeout(resolve, 50));
+  return shown();
 };
 // SCIENT-FORK:END
 
@@ -1970,14 +1971,16 @@ export const select = async (
     selected: await refusingChanges(page, "choice", () =>
       held.act(remaining, async (element, guard) => {
         await element.waitForElementState("visible", { timeout: remaining() });
-        await pageAnswer(
-          // Playwright's own look says which option is missing, so it keeps some time.
+        // Playwright's own look says which option is missing, so it keeps some time, and no more.
+        const ready = await pageAnswer(
           element.evaluate(optionsShown, { values: input.values, waitMs: remaining() - 250 }),
           remaining(),
         );
         await guard?.check();
         assertCurrent();
-        return element.selectOption(wanted, { timeout: remaining() });
+        return element.selectOption(wanted, {
+          timeout: Math.min(remaining(), ready ? Infinity : 250),
+        });
       }),
     ),
   };
