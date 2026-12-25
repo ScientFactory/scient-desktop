@@ -3434,11 +3434,14 @@ it.effect("a click on a download link waits for its file, which no navigation an
           },
           scrollIntoViewIfNeeded: async () => {},
           boundingBox: async () => null,
-          click: async () => {
-            setImmediate(() =>
-              page.emit("download", fakeDownload("https://example.test/b.csv", "b.csv", "a,b\n")),
-            );
-          },
+          elementHandle: async () => ({
+            click: async () => {
+              setImmediate(() =>
+                page.emit("download", fakeDownload("https://example.test/b.csv", "b.csv", "a,b\n")),
+              );
+            },
+            dispose: async () => {},
+          }),
         }),
       });
       const clicked = yield* broker.invoke<{ download?: unknown }>({

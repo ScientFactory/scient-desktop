@@ -33,6 +33,8 @@ import { rawAsset } from "../rawAsset.ts";
 import type { BrowserRecordingFrameRate } from "@t3tools/contracts/preview";
 import * as Function from "effect/Function";
 // SCIENT-FORK
+import { HeldTarget, recordTargets, TargetChanged } from "../scient/browser/TargetIdentity.ts";
+// SCIENT-FORK
 import {
   collapsedSections,
   focusSnapshot,
@@ -972,7 +974,8 @@ const capture = async (
   invalidateRefs(input.page);
   const generation = state.generation;
   const { readers, read } = await track("frames", () => openReaders(input.page, input.cdp));
-  const before = await track("frames", () => read());
+  // SCIENT-FORK: What each control stands for, so its ref can't act on another item later.
+  const [before] = await Promise.all([track("frames", () => read()), recordTargets(input.page)]);
   // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
   // SCIENT-FORK:START — Text never waits on a picture: none is taken unless asked for, and one
   // that fails is reported beside the text. The metrics size a picture not taken.
@@ -1254,6 +1257,45 @@ const requireTarget = async (
   if ((await answered(isUsable(locator, state))) === false) throw refusal;
 };
 
+const isTargetChanged = Schema.is(TargetChanged);
+const CHANGES = {
+  label: (before: string, now: string) => `The target changed from ${before} to ${now}`,
+  item: (before: string, now: string) =>
+    `The target now stands for another item (${before} became ${now})`,
+  within: (before: string, now: string) => `The target now belongs to ${now}, not ${before}`,
+  selected: (before: string, now: string) => `${now} is now selected, not ${before}`,
+  heading: (before: string, now: string) => `The page now shows ${now}, not ${before}`,
+};
+/** Holds an action's target to what it stood for when the agent chose it. */
+const holdTarget = (page: Page, locator: Locator, selector: string | undefined) =>
+  HeldTarget.hold(page, locator, /^\s*aria-ref\s*=/.test(selector ?? ""));
+/** Says how the target changed, when that is why `run` sent no input. */
+const refusingChanges = async <A>(page: Page, action: string, run: () => Promise<A>) => {
+  try {
+    return await run();
+  } catch (cause) {
+    if (!isTargetChanged(cause)) throw cause;
+    const dotted = await Promise.all(
+      page
+        .frames()
+        .map((frame) => answered(frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>)),
+    );
+    const pattern = dottedPattern(dotted.flatMap((values) => values ?? []));
+    // Masked before the cut, so a value crossing it cannot leak its prefix.
+    const shown = (text: string) =>
+      JSON.stringify((pattern ? text.replace(pattern, MASKED_VALUE) : text).slice(0, 80));
+    const { what, before, now } = cause.change;
+    const reason = dotted.includes(undefined)
+      ? "The target changed"
+      : CHANGES[what](shown(before), shown(now));
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message: `${reason}, so the ${action} was not sent. Choose again from the page as it is now.`,
+      detail: { targetChanged: true },
+    });
+  }
+};
+
 const isDownloadLink = (node: unknown) =>
   (node as { closest(selector: string): unknown }).closest("a[download], area[download]") !== null;
 /** False when the page cannot say, so this check never fails a click. */
@@ -1277,7 +1319,9 @@ export const click = async (
   const locator = targetLocator(page, input);
   try {
     // SCIENT-FORK: Pass through the action's original generation.
-    return await clickTarget(page, locator, input, remaining, pointer, assertCurrent);
+    return await refusingChanges(page, "click", () =>
+      clickTarget(page, locator, input, remaining, pointer, assertCurrent),
+    );
   } catch (cause) {
     throw locator === null ? cause : await namedTargetTimeout("click", locator, cause);
   }
@@ -1325,9 +1369,11 @@ const clickTarget = async (
   assertCurrent: () => void,
   // SCIENT-FORK:END
 ) => {
-  // SCIENT-FORK
+  // SCIENT-FORK:START
+  const held = locator && (await holdTarget(page, locator, input.locator ?? input.selector));
   if (locator !== null && input.targetWaitMs !== undefined)
     await requireTarget(page, locator, input, "visible", Math.min(input.targetWaitMs, timeout()));
+  // SCIENT-FORK:END
   const point = await targetPoint(page, locator, input, timeout);
   // SCIENT-FORK
   const downloadLink = locator !== null && (await onDownloadLink(locator));
@@ -1336,9 +1382,14 @@ const clickTarget = async (
   assertCurrent();
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
   const clicked =
-    locator === null
+    held === null
       ? page.mouse.click(point.x, point.y, options)
-      : locator.click({ ...options, timeout: timeout() });
+      : // SCIENT-FORK:START — The element chosen, or one that stands for the same.
+        held.act(timeout, (element) => {
+          assertCurrent();
+          return element.click({ ...options, timeout: timeout() });
+        });
+  // SCIENT-FORK:END
   let onDialog = Function.constVoid;
   const dialogOpened = new Promise<"dialog">((resolve) => {
     onDialog = () => resolve("dialog");
@@ -1629,10 +1680,16 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
 };
 
 // SCIENT-FORK:START — Recheck after every asynchronous step that precedes another edit.
-export const type = async (
+export const type = (
   page: Page,
   input: PreviewAutomationTypeInput & TargetWait,
   assertCurrent: () => void = Function.constVoid,
+) => refusingChanges(page, "text", () => typeInTarget(page, input, assertCurrent));
+
+const typeInTarget = async (
+  page: Page,
+  input: PreviewAutomationTypeInput & TargetWait,
+  assertCurrent: () => void,
 ) => {
   // SCIENT-FORK:END
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
@@ -1640,6 +1697,8 @@ export const type = async (
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
+  // SCIENT-FORK
+  const held = locator && (await holdTarget(page, locator, input.locator ?? input.selector));
   // SCIENT-FORK
   if (locator !== null && input.targetWaitMs !== undefined)
     await requireTarget(
@@ -1672,6 +1731,9 @@ export const type = async (
     }
   }
 
+  // SCIENT-FORK
+  await using kept = await held?.guard(element, remaining());
+
   if (input.clear && locator !== null) {
     // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
     const valueOnly = await pageAnswer(
@@ -1685,8 +1747,11 @@ export const type = async (
       remaining(),
     );
     if (valueOnly) {
-      // SCIENT-FORK
+      // SCIENT-FORK:START — Playwright sets the value itself, which the guard can't see coming.
+      await element.waitForElementState("editable", { timeout: remaining() });
+      await kept?.check();
       assertCurrent();
+      // SCIENT-FORK:END
       await element.fill(input.text, { timeout: remaining() });
       return;
     }
@@ -1763,8 +1828,12 @@ export const type = async (
   } catch (cause) {
     // Preserve the original error even if the deadline passed or the page navigated.
     await pageAnswer(stop(), 100).catch(() => undefined);
+    // SCIENT-FORK
+    await kept?.end();
     throw cause;
   }
+  // SCIENT-FORK
+  await kept?.end();
   if (await pageAnswer(stop(), remaining())) throw lostFocus();
 };
 
@@ -1779,18 +1848,50 @@ export const hover = async (
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
   try {
+    // SCIENT-FORK
+    const held = locator && (await holdTarget(page, locator, input.locator ?? input.selector));
     await pointer(await targetPoint(page, locator, input, remaining), "move");
     // SCIENT-FORK
     assertCurrent();
-    if (locator === null) {
+    // SCIENT-FORK
+    if (held === null) {
       await page.mouse.move(input.x ?? 0, input.y ?? 0);
       return;
     }
-    await locator.hover({ timeout: remaining() });
+    // SCIENT-FORK:START
+    await refusingChanges(page, "hover", () =>
+      held.act(remaining, (element) => {
+        assertCurrent();
+        return element.hover({ timeout: remaining() });
+      }),
+    );
+    // SCIENT-FORK:END
   } catch (cause) {
     throw locator === null ? cause : await namedTargetTimeout("hover", locator, cause);
   }
 };
+
+// SCIENT-FORK:START
+/** Waits until a <select> offers `values`, or until `waitMs` passed or it left. Serialized. */
+const optionsShown = async (
+  node: unknown,
+  { values, waitMs }: { readonly values: ReadonlyArray<string>; readonly waitMs: number },
+) => {
+  const element = node as {
+    readonly isConnected: boolean;
+    readonly options: ArrayLike<{ readonly value: string; readonly label: string }>;
+  };
+  const until = performance.now() + waitMs;
+  const shown = () =>
+    values.every((value) =>
+      Array.from(element.options).some(
+        (option) => option.value === value || option.label.trim() === value.trim(),
+      ),
+    );
+  while (element.isConnected && !shown() && performance.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+};
+// SCIENT-FORK:END
 
 export const select = async (
   page: Page,
@@ -1801,6 +1902,8 @@ export const select = async (
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input)!;
+  // SCIENT-FORK
+  const held = await holdTarget(page, locator, input.locator ?? input.selector);
   const options = await locator.evaluate(
     (element) =>
       element.tagName === "SELECT"
@@ -1831,14 +1934,28 @@ export const select = async (
   // SCIENT-FORK: Do not select if the person acted during option lookup.
   assertCurrent();
   // Playwright takes all strings or all objects, so an option not loaded yet sends resolved ones as values.
+  // SCIENT-FORK:START — Playwright sets the choice itself, which no guard sees coming, so its
+  // waits are done first and the target is compared just before.
+  const wanted =
+    resolved.length === choices.length
+      ? resolved
+      : choices.map((choice, index) => choice?.value ?? input.values[index]!);
   return {
-    selected: await locator.selectOption(
-      resolved.length === choices.length
-        ? resolved
-        : choices.map((choice, index) => choice?.value ?? input.values[index]!),
-      { timeout: remaining() },
+    selected: await refusingChanges(page, "choice", () =>
+      held.act(remaining, async (element, guard) => {
+        await element.waitForElementState("enabled", { timeout: remaining() });
+        await pageAnswer(
+          // Playwright's own look says which option is missing, so it keeps some time.
+          element.evaluate(optionsShown, { values: input.values, waitMs: remaining() - 250 }),
+          remaining(),
+        );
+        await guard?.check();
+        assertCurrent();
+        return element.selectOption(wanted, { timeout: remaining() });
+      }),
     ),
   };
+  // SCIENT-FORK:END
 };
 
 export const drag = async (
@@ -1852,7 +1969,15 @@ export const drag = async (
   const remaining = () => Math.max(1, deadline - Date.now());
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
+  // SCIENT-FORK:START
+  const held = await Promise.all([
+    holdTarget(page, source, input.source),
+    holdTarget(page, target, input.target),
+  ]);
+  // SCIENT-FORK:END
   await pointer(await targetPoint(page, source, {}, remaining), "move");
+  // SCIENT-FORK
+  await using press = await refusingChanges(page, "drag", () => guardDrag(held, remaining));
   // SCIENT-FORK
   assertCurrent();
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
@@ -1864,13 +1989,41 @@ export const drag = async (
   const end = await target.boundingBox({ timeout: remaining() }).catch(() => null);
   if (end) await pointer({ x: end.x + end.width / 2, y: end.y + end.height / 2 }, "move");
   const failure = await dragFailure;
+  // SCIENT-FORK
+  await refusingChanges(page, "drag", async () => press?.end());
   if (failure) throw failure.error;
 };
 
-export const setInputFiles = async (page: Page, input: PreviewAutomationUploadInput) => {
+// SCIENT-FORK:START
+/** Compares both ends of a drag where the page shows them, and guards the press on its source. */
+const guardDrag = async ([source, target]: ReadonlyArray<HeldTarget>, remaining: () => number) => {
+  const drop = await target!.guardNow(remaining());
+  await drop?.stop();
+  return source!.guardNow(remaining());
+};
+// SCIENT-FORK:END
+
+export const setInputFiles = async (
+  page: Page,
+  input: PreviewAutomationUploadInput,
+  // SCIENT-FORK:START — Chrome sends the files' contents.
+  files: Parameters<Locator["setInputFiles"]>[0] = [...input.paths],
+  assertCurrent: () => void = Function.constVoid,
+  // SCIENT-FORK:END
+) => {
   const locator = targetLocator(page, input);
   if (locator === null) return false;
-  await locator.setInputFiles([...input.paths], { timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+  // SCIENT-FORK:START
+  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const remaining = () => Math.max(1, deadline - Date.now());
+  const held = await holdTarget(page, locator, input.locator ?? input.selector);
+  await refusingChanges(page, "upload", () =>
+    held.act(remaining, (element) => {
+      assertCurrent();
+      return element.setInputFiles(files, { timeout: remaining() });
+    }),
+  );
+  // SCIENT-FORK:END
   return true;
 };
 

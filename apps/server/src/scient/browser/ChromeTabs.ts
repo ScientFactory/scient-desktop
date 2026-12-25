@@ -328,12 +328,11 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
           return { name: NodePath.basename(path), buffer, mimeType: "" };
         }),
       );
-      const locator = Page.targetLocator(page, upload);
-      const options = { timeout: remaining(deadline) };
+      const timeoutMs = remaining(deadline);
       check?.();
-      if (locator) await locator.setInputFiles(files, options);
-      else if (loan.chooser) {
-        await loan.chooser.setFiles(files, options);
+      if (await Page.setInputFiles(page, { ...upload, timeoutMs }, files, check)) break;
+      if (loan.chooser) {
+        await loan.chooser.setFiles(files, { timeout: timeoutMs });
         delete loan.chooser;
       } else throw new Error("Pass the file input locator or open a file picker.");
       break;
