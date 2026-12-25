@@ -67,28 +67,29 @@ const dataciteWorks: Record<string, true> = {
 
 /**
  * PubMed's record of the article a publisher's address names, among the ones a search found. The
- * search terms alone can also fit another journal's article.
+ * search terms alone can also fit another journal's article, and two short pieces can share a first
+ * page: of several that fit, none is taken.
  */
 export function pubmedArticle(text: string, target: PreviewTarget): LinkMetadata | null {
   const result = object(object(JSON.parse(text)).result);
   const [journal = "", volume, issue, page] = target.id.split("/");
-  for (const uid of list(result.uids).map(clean)) {
-    const work = object(result[uid]);
-    const ids = list(work.articleids).map(object);
-    const doi = clean(ids.find((x) => x.idtype === "doi")?.value).toLowerCase();
-    const numbered = ids.some(
-      (x) => x.idtype === "pii" && clean(x.value).replace(/[().-]/gu, "") === target.id,
-    );
-    const named =
-      target.kind === "oup"
+  const fitting = list(result.uids)
+    .map(clean)
+    .filter((uid) => {
+      const work = object(result[uid]);
+      const ids = list(work.articleids).map(object);
+      const doi = clean(ids.find((x) => x.idtype === "doi")?.value).toLowerCase();
+      const numbered = ids.some(
+        (x) => x.idtype === "pii" && clean(x.value).replace(/[().-]/gu, "") === target.id,
+      );
+      return target.kind === "oup"
         ? doi.startsWith(`10.1093/${journal.toLowerCase()}/`) &&
-          clean(work.volume) === volume &&
-          clean(work.issue).replaceAll(" ", "_").toLowerCase() === issue?.toLowerCase() &&
-          clean(work.pages).split("-")[0] === page
+            clean(work.volume) === volume &&
+            clean(work.issue).replaceAll(" ", "_").toLowerCase() === issue?.toLowerCase() &&
+            clean(work.pages).split("-")[0] === page
         : numbered && (target.kind !== "jama" || doi.startsWith("10.1001/"));
-    if (named) return providerMetadata("pubmed", text, uid);
-  }
-  return null;
+    });
+  return fitting.length === 1 ? providerMetadata("pubmed", text, fitting[0]!) : null;
 }
 
 const markup = (x: unknown) =>

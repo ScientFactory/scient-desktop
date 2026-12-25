@@ -187,6 +187,18 @@ it("asks a registry about papers whose publishers refuse automated readers", () 
       "https://journals.plos.org/plosmedicine/article?id=10.1371/journal.pmed.0020124&token=x",
     )?.original,
   ).toBe("https://journals.plos.org/plosmedicine/article?id=10.1371/journal.pmed.0020124");
+  // Whichever key names it, and whatever its characters, the kept address names the same article.
+  for (const address of [
+    "https://journals.example.org/article?doi=10.1234/a",
+    "https://journals.example.org/article?doi=10.1234/b&utm_source=x",
+    "https://journals.example.org/article?id=10.1234%2Fa%2Bb%26c",
+  ]) {
+    const target = previewTarget(address)!;
+    expect([address, previewTarget(target.original)]).toEqual([address, target]);
+  }
+  expect(previewTarget("https://journals.example.org/article?doi=10.1234/a")?.original).not.toBe(
+    previewTarget("https://journals.example.org/article?doi=10.1234/b")?.original,
+  );
   // A PDF address is never requested; the article page can still lend its figure.
   expect(previewTarget("https://www.science.org/doi/pdf/10.1126/science.1058040")?.page).toBe(
     undefined,
@@ -266,6 +278,8 @@ it("knows a paper by its address alone, so it can be saved when its details do n
     "https://www.thelancet.com/journals/lancet/home",
     "https://ieeexplore.ieee.org/document/7780459",
     "https://example.net/blog/a-post",
+    // Software and data: a paper only if its registry says so.
+    "https://doi.org/10.5281/zenodo.3509134",
   ])
     expect([address, previewTarget(address)?.paper]).toEqual([address, undefined]);
 });
@@ -299,6 +313,10 @@ it("takes only the article an address names from a PubMed search", () => {
     )?.title,
   ).toBe("Article 2");
   expect(pubmedArticle(answer(work("1", "10.1093/nar/a", "x", "D48-D50")), oup)).toBeNull();
+  // Two notices that start on one page: neither is taken, whichever comes first.
+  const notices = [work("1", "10.1093/nar/gkaa1", "x"), work("2", "10.1093/nar/gkaa2", "y")];
+  expect(pubmedArticle(answer(...notices), oup)).toBeNull();
+  expect(pubmedArticle(answer(...notices.toReversed()), oup)).toBeNull();
   const jama = previewTarget("https://jamanetwork.com/journals/jama/fullarticle/2762130")!;
   // Other publishers number their articles too.
   expect(pubmedArticle(answer(work("1", "10.1186/s1", "2762130")), jama)).toBeNull();

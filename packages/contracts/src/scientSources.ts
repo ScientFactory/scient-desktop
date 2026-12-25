@@ -337,6 +337,7 @@ export type ScientLinkSourceRequest = typeof ScientLinkSourceRequest.Type;
 export const ScientLinkSourceResult = Schema.NullOr(
   Schema.Struct({ ...ScientSourceSummary.fields, pinned: ScientSourcePinFields.pinned }),
 );
+export type ScientLinkSourceResult = typeof ScientLinkSourceResult.Type;
 
 export const ScientSourceJournalIconRequest = Schema.Struct({
   root: NonEmptyString,

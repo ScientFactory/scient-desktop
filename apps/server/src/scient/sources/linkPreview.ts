@@ -64,7 +64,7 @@ async function download(
   const reply = await (url.hostname === "api.crossref.org" && !url.search
     ? inCrossrefLane(load, signal)
     : url.hostname === "eutils.ncbi.nlm.nih.gov"
-      ? runWithNcbiRequestLimit(load)
+      ? runWithNcbiRequestLimit(load, signal)
       : load());
   if (reply === "busy") {
     if (hops > 0) return null;

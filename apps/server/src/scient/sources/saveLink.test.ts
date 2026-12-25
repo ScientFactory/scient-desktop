@@ -11,7 +11,10 @@ import {
 } from "@scientfactory/scient-sources/store";
 import { describe, expect, it } from "@effect/vitest";
 
+import { previewTarget } from "@t3tools/shared/scientLinkTarget";
+
 import type { LinkedWork } from "./linkPreview.ts";
+import { matchingSource } from "./linkSource.ts";
 import { saveLinkedWork } from "./saveLink.ts";
 import type { ResolveSourceIdentifierBatch } from "./SourceIdentifierAdd.ts";
 
@@ -21,16 +24,21 @@ async function project(): Promise<AsyncDisposable & { readonly root: string }> {
   return { root, [Symbol.asyncDispose]: () => NodeFSP.rm(root, { recursive: true, force: true }) };
 }
 
+const registered: Record<string, string> = {
+  "10.2307/1879431": 'The Market for "Lemons"',
+  "1706.03762": "Attention Is All You Need",
+  "10.1234/sea": "Temperature records of the deep sea",
+};
 const registry: ResolveSourceIdentifierBatch = async (identifiers) =>
   identifiers.map((identifier) =>
-    identifier.value === "10.2307/1879431"
+    registered[identifier.value]
       ? {
           status: "found",
           identifier,
           retrievedAt: "2026-12-24T00:00:00.000Z",
           metadata: {
             type: "article",
-            title: 'The Market for "Lemons"',
+            title: registered[identifier.value]!,
             creators: [
               {
                 creatorType: "author",
@@ -90,6 +98,72 @@ describe("saving a link to the Library", () => {
       outcome: "existing",
       sourceId: saved.sourceId,
     });
+  });
+
+  it("saves nothing when the address names another paper than the card showed", async () => {
+    await using fixture = await project();
+    const url = "https://www.jstor.org/stable/1879431";
+    const doi = { scheme: "doi", value: "10.2307/1879431" };
+    const shown = "Blood pressure in young adults";
+    // The registry's record of the address is another work.
+    expect(await save(fixture.root, url, shown, doi)).toMatchObject({
+      outcome: "not-added",
+      message: expect.stringContaining("Lemons"),
+    });
+    await expect(listScientSourceRecords(fixture.root)).resolves.toEqual([]);
+    // So is the Library's, which a card would not have offered as this paper either.
+    const held = await save(fixture.root, url, 'The market for "lemons"', doi);
+    expect(held).toMatchObject({ outcome: "added" });
+    const records = await listScientSourceRecords(fixture.root);
+    expect(matchingSource(records, { url, doi: doi.value, title: shown })).toBeNull();
+    expect(await save(fixture.root, url, shown, doi)).toMatchObject({
+      outcome: "not-added",
+      matchingSourceIds: [records[0]?.sourceId],
+    });
+    await expect(listScientSourceRecords(fixture.root)).resolves.toHaveLength(1);
+  });
+
+  it("finds a paper saved from a link under every address of the same work", async () => {
+    await using fixture = await project();
+    const saved: string[] = [];
+    for (const [address, title, others] of [
+      [
+        "https://doi.org/10.48550/arXiv.1706.03762",
+        "Attention Is All You Need",
+        ["https://arxiv.org/html/1706.03762v2", "https://arxiv.org/pdf/1706.03762"],
+      ],
+      [
+        "https://www.jstor.org/stable/1879431#metadata",
+        'The Market for "Lemons"',
+        ["https://doi.org/10.2307/1879431"],
+      ],
+      [
+        "https://journals.example.org/article?doi=10.1234/sea&utm_source=x",
+        "Temperature records of the deep sea",
+        [],
+      ],
+    ] as const) {
+      // What the card sends: the address as the app keeps it, and no title when none arrived.
+      const url = previewTarget(address)!.original;
+      const result = await saveLinkedWork({
+        root: fixture.root,
+        page: { url, title: null, selection: null, meta: [] },
+        actor: "user",
+        enrich: false,
+        resolveIdentifiers: registry,
+      });
+      expect([address, result]).toEqual([address, expect.objectContaining({ outcome: "added" })]);
+      if (result.outcome !== "added") continue;
+      saved.push(result.sourceId);
+      const records = await listScientSourceRecords(fixture.root);
+      for (const again of [address, ...others])
+        expect([
+          again,
+          matchingSource(records, { url: previewTarget(again)!.original, doi: "", title })
+            ?.sourceId,
+        ]).toEqual([again, result.sourceId]);
+    }
+    expect(new Set(saved).size).toBe(3);
   });
 
   it("says why instead of saving a bare address", async () => {

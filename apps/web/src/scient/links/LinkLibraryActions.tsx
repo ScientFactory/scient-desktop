@@ -1,6 +1,6 @@
 import { selectScientSourceMaterial } from "@scientfactory/scient-sources/material-selection";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ScientLinkPreview } from "@t3tools/contracts/scientSources";
+import type { ScientLinkPreview, ScientLinkSourceResult } from "@t3tools/contracts/scientSources";
 import { useGT, useMessages } from "gt-react";
 import { BookmarkPlus, BookOpen, FileText, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -73,7 +73,7 @@ function Actions({
   const gt = useGT();
   const messages = useMessages();
   const env = threadRef.environmentId;
-  const [record, setRecord] = useState<Awaited<ReturnType<typeof readLinkSource>> | undefined>(
+  const [record, setRecord] = useState<ScientLinkSourceResult | undefined | "unanswered">(
     undefined,
   );
   const target = previewTarget(url.href);
@@ -91,13 +91,16 @@ function Actions({
         if (current) setRecord(value);
       },
       () => {
-        if (current) setRecord(null);
+        if (current) setRecord("unanswered");
       },
     );
     return () => {
       current = false;
     };
   }, [env, root, href, doi, title, saved]);
+  // An older server knows neither this question nor how to save a link: it would keep the bare
+  // address. Without an answer there is nothing to offer.
+  if (record === "unanswered") return null;
   const id = saved || record?.sourceId;
   const selection = record && selectScientSourceMaterial({ materials: record.attachments });
   const pdf = selection?._tag === "Selected" ? selection.material : null;

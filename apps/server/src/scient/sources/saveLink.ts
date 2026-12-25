@@ -7,14 +7,19 @@ import {
   addScientSourcesByIdentifier,
   type ResolveSourceIdentifierBatch,
 } from "./SourceIdentifierAdd.ts";
-import type { ResolveSourceIdentifier } from "./SourceIdentifierResolver.ts";
+import {
+  resolveSourceIdentifierBatch,
+  titlesAgree,
+  type ResolveSourceIdentifier,
+} from "./SourceIdentifierResolver.ts";
 import type { SourceImportObserver } from "./SourceImportObservation.ts";
 import { saveWebPageSource, type SaveWebPageResult } from "./SourceWebPage.ts";
 
 /**
  * Saves what a link points at, without a browser tab to read. The address, or a registry's record of
  * it, names the work, so publishers that refuse automated readers save as well as any other. A page
- * that names no work is saved with the details it states.
+ * that names no work is saved with the details it states. A title the card showed must agree with
+ * the work found, as a page's title must: the address may name another paper than the one shown.
  */
 export async function saveLinkedWork(
   input: {
@@ -30,18 +35,38 @@ export async function saveLinkedWork(
 ): Promise<SaveWebPageResult> {
   const { root, page, actor, enrich = true } = input;
   const { identifier, tags } = await (input.readWork ?? readLinkedWork)(page.url);
+  const shown = page.title?.trim() || null;
+  const another = (title: string | null) =>
+    shown && title && !titlesAgree(shown, title) ? title : null;
+  const notShown = (title: string, matchingSourceIds: ReadonlyArray<string>) => ({
+    outcome: "not-added" as const,
+    reason: "possible-duplicate" as const,
+    message: `This address names “${title}”, not the paper shown. Nothing was saved.`,
+    matchingSourceIds,
+  });
   let refusal: string | null = null;
   if (identifier) {
+    const registered: Array<string> = [];
     const [item] = await addScientSourcesByIdentifier(
       {
         root,
         entries: [`${identifier.scheme}:${identifier.value}`],
         actor,
         enrich,
-        ...(input.resolveIdentifiers ? { resolveIdentifiers: input.resolveIdentifiers } : {}),
+        // A work with another title is refused before it reaches the Library.
+        resolveIdentifiers: async (identifiers) =>
+          (await (input.resolveIdentifiers ?? resolveSourceIdentifierBatch)(identifiers)).map(
+            (found) => {
+              const title = found.status === "found" ? another(found.metadata.title) : null;
+              if (!title) return found;
+              registered.push(title);
+              return { status: "unavailable", identifier: found.identifier };
+            },
+          ),
       },
       observer,
     );
+    if (registered[0]) return notShown(registered[0], []);
     if (item?.possibleMatch)
       return {
         outcome: "not-added",
@@ -50,6 +75,8 @@ export async function saveLinkedWork(
         matchingSourceIds: item.sourceId ? [item.sourceId] : [],
       };
     const record = item?.sourceId ? await readScientSourceRecord(root, item.sourceId) : null;
+    const held = record && item?.outcome !== "imported" ? another(record.title) : null;
+    if (held && record) return notShown(held, [record.sourceId]);
     if (record)
       return {
         outcome: item?.outcome === "imported" ? "added" : "existing",

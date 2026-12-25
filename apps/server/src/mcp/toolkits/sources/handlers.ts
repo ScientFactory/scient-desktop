@@ -220,6 +220,7 @@ import {
   searchSourceFullText,
   type SourceTextReadResult,
 } from "../../../scient/sources/SourceFullText.ts";
+import { saveLinkedWork } from "../../../scient/sources/saveLink.ts";
 import { saveWebPageSource } from "../../../scient/sources/SourceWebPage.ts";
 import { listProjectSourceUses, listSourceUses } from "../../../scient/sources/SourceUses.ts";
 
@@ -2818,27 +2819,27 @@ const saveScientSourcePageForInvocation = Effect.fn("ScientSourcesToolkit.savePa
     readonly url: string;
     readonly title?: string;
     readonly passage?: string;
+    readonly link?: boolean;
     readonly meta?: ReadonlyArray<{ readonly name: string; readonly content: string }>;
   }) {
     const store = yield* resolveScientSourcesStore("write", input);
-    const root = store.store;
-    const resolveIdentifier = yield* keyedIdentifierLookup();
+    const request = {
+      root: store.store,
+      page: {
+        url: input.url,
+        title: input.title ?? null,
+        selection: input.passage ?? null,
+        meta: input.meta ?? [],
+      },
+      actor: "agent" as const,
+      resolveIdentifier: yield* keyedIdentifierLookup(),
+    };
+    const resolveIdentifiers = yield* keyedBatchLookup(yield* SourceIdentifierBatchLookup);
     const observeImport = yield* makeSourceImportAnalytics("agent");
     const result = yield* attempt(() =>
-      saveWebPageSource(
-        {
-          root,
-          page: {
-            url: input.url,
-            title: input.title ?? null,
-            selection: input.passage ?? null,
-            meta: input.meta ?? [],
-          },
-          actor: "agent",
-          resolveIdentifier,
-        },
-        observeImport,
-      ),
+      input.link
+        ? saveLinkedWork({ ...request, resolveIdentifiers }, observeImport)
+        : saveWebPageSource(request, observeImport),
     );
     if (result.outcome === "not-added") {
       return { ...result, sourceId: null, revision: null, passageSaved: false };

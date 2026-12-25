@@ -40,6 +40,32 @@ describe("createSerialRequestLane", () => {
     expect(waits).toEqual([350]);
   });
 
+  it("gives a request abandoned in the queue none of the lane's time", async () => {
+    let now = 0;
+    const started: number[] = [];
+    const run = createSerialRequestLane({
+      minimumStartIntervalMs: 350,
+      now: () => now,
+      wait: async (milliseconds) => {
+        now += milliseconds;
+      },
+    });
+    const first = run(async () => {
+      started.push(now);
+    });
+    const abandoned = [1, 2, 3].map(() =>
+      run(async () => {
+        started.push(now);
+      }, AbortSignal.abort()),
+    );
+    const kept = run(async () => {
+      started.push(now);
+    });
+    await Promise.all([first, kept, ...abandoned.map((job) => job.catch(() => undefined))]);
+    await expect(abandoned[0]).rejects.toThrow();
+    expect(started).toEqual([0, 350]);
+  });
+
   it("releases the lane when a request fails", async () => {
     const run = createSerialRequestLane({
       minimumStartIntervalMs: 0,

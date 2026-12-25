@@ -1872,7 +1872,8 @@ whole Library, and check quotes against it before they give them to you: `scient
 `scient_sources_quote_check` says whether a quote is exactly in a paper (or the
 same once spacing, ligatures and line-break hyphens are evened out), on which
 page, and what the paper says instead when it is not there. An agent can also
-save a web page with `scient_sources_save_page`, keeping a passage as you would.
+save a web page with `scient_sources_save_page`, keeping a passage as you would,
+and save a paper from its link alone, as a [link's card](link-previews.md) does.
 
 The conversation's [permission mode](permission-modes.md) and provider approval
 flow still apply to writes. Library tools read and change the current

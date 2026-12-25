@@ -79,6 +79,11 @@ export interface PreviewTarget {
 }
 
 const DOI = /^10\.\d{4,9}\/\S+$/u;
+/** Some journals name the article only in the query. */
+const queryDoi = (url: URL) =>
+  ["id", "doi"].find((key) => DOI.test(url.searchParams.get(key) ?? ""));
+/** Zenodo, figshare, Dryad, OSF and Dataverse hold mostly data and software. */
+const DATA_DOI = /^10\.(?:5281|6084|5061|17605|7910)\//u;
 /** Sites whose own pages describe their papers in full; a slow one is still known by its address. */
 const PAPER_PAGE =
   /^(?:(?:proceedings\.neurips\.cc|papers\.nips\.cc)\/paper(?:_files\/paper)?\/\d{4}\/hash\/|proceedings\.mlr\.press\/v\d+\/[\w-]+\.html$|aclanthology\.org\/[A-Z\d][\w.-]*\d\/?$|openaccess\.thecvf\.com\/content\w*\/.+\.html$|jmlr\.org\/papers\/v\d+\/[\w-]+\.html$|mdpi\.com\/\d{4}-\d{3}[\dX]\/\d+\/\w+\/\d+(?:\/htm)?\/?$|eprint\.iacr\.org\/\d{4}\/\d+\/?$)/iu;
@@ -108,8 +113,8 @@ function articleDoi(host: string, path: string, url: URL): string | null {
     const id = url.searchParams.get("abstract_id") ?? "";
     return /^\d{3,9}$/u.test(id) ? "10.2139/ssrn." + id : null;
   }
-  const query = url.searchParams.get("id") ?? url.searchParams.get("doi") ?? "";
-  if (DOI.test(query)) return query;
+  const query = queryDoi(url);
+  if (query) return url.searchParams.get(query);
   let doi = /(?:^|\/)(10\.\d{4,9}\/\S+)$/u.exec(path)?.[1]?.replace(/\/$/u, "");
   if (!doi) return null;
   if (host === "doi.org" || host === "dx.doi.org") return doi;
@@ -218,14 +223,15 @@ function article(host: string, path: string, url: URL): PreviewTarget | null {
     };
   const page = /\.pdf$/iu.test(path) || /\/e?pdf\//iu.test(path) ? null : publicPage(url.href);
   const ssrn = host === "papers.ssrn.com" && url.searchParams.get("abstract_id");
+  const query = queryDoi(url);
   return {
-    // Some journals name the article only in the query.
-    original: DOI.test(url.searchParams.get("id") ?? "")
-      ? `${original}?id=${encodeURI(doi)}`
-      : ssrn
-        ? `${original}?abstract_id=${ssrn}`
+    original: ssrn
+      ? `${original}?abstract_id=${ssrn}`
+      : query
+        ? `${original}?${query}=${encodeURIComponent(doi).replaceAll("%2F", "/")}`
         : original,
-    paper: true,
+    // Until its registry says what it is, a data repository's DOI is not taken for a paper.
+    ...(DATA_DOI.test(doi) ? {} : { paper: true }),
     kind: "doi",
     id: doi,
     url: new URL(

@@ -21,7 +21,8 @@ link goes. A slow page usually has its details the next time you hover.
 When the address itself names a paper, you can still use **Save to Library** there: Scient looks the
 paper up as it saves, and tells you if it cannot find it. Semantic Scholar links usually need your
 own Semantic Scholar key in **Settings → Accounts & secrets**. IEEE Xplore, ResearchGate and
-OpenReview tell Scient nothing about a paper, so their links have no such button.
+OpenReview tell Scient nothing about a paper, so their links have no such button. Neither does a
+project on a computer whose Scient is older than yours, until that computer is updated.
 
 ## What is sent
 

@@ -18,4 +18,10 @@ it("matches normalized scholarly identifiers without picking an ambiguous record
     expect(matchingSource([row, row], query)).toBeNull();
     expect(matchingSource([row], { ...query, title: "Temperature of deep sea water" })).toBeNull();
   }
+  // The same address is not enough either when the card shows another paper.
+  const page = { url: "https://papers.example.org/p/12", title: row.title, identifiers: [] };
+  expect(matchingSource([page], { url: page.url, doi: "", title: "" })).toBe(page);
+  expect(
+    matchingSource([page], { url: page.url, doi: "", title: "Temperature of deep sea water" }),
+  ).toBeNull();
 });

@@ -51,6 +51,7 @@ const tool = (name: LibraryToolName, input?: string): LibraryParityEntry => ({
 
 /** Every Library change command and the agent tool with the same power. */
 export const LIBRARY_COMMAND_PARITY: Record<ScientSourcesHttpCommandTag, LibraryParityEntry> = {
+  // The tool's `link` saves from an address alone, as a link's card does.
   "scientSources.savePage": tool("scient_sources_save_page"),
   "scientSources.updateMetadata": tool("scient_sources_update"),
   "scientSources.updateNote": tool("scient_sources_note_update"),

@@ -1,6 +1,5 @@
 import {
   detectSourceIdentifier,
-  normalizePersistentIdentifier,
   scientSourceSummaryFromRecord,
   sourceMetadataKey,
   workLevelIdentifierKey,
@@ -10,6 +9,7 @@ import { resolveScientProjectSources } from "@scientfactory/scient-sources/libra
 import { readScientProjectPins } from "@scientfactory/scient-sources/project-pins";
 import { listScientSourceRecords } from "@scientfactory/scient-sources/store";
 import type { ScientLinkSourceRequest } from "@t3tools/contracts/scientSources";
+import { previewTarget } from "@t3tools/shared/scientLinkTarget";
 import { titlesAgree } from "./SourceIdentifierResolver.ts";
 import type { ScientSourcesLibraryStore } from "./SourcesBackend.ts";
 
@@ -21,22 +21,28 @@ export function matchingSource<A extends Candidate>(
   const url = URL.parse(input.url);
   if (!url) return null;
   url.hash = "";
-  const direct = detectSourceIdentifier(url.href);
-  const identifiers = new Set<string>();
-  if (direct) identifiers.add(normalizePersistentIdentifier(direct.scheme, direct.value));
-  if (input.doi) identifiers.add(normalizePersistentIdentifier("doi", input.doi));
-  const matches = rows.filter((row) => {
-    if (row.url === input.url || row.url === url.href) return true;
-    if (
-      !row.identifiers.some((i) =>
-        identifiers.has(normalizePersistentIdentifier(i.scheme, i.value)),
-      )
-    )
-      return false;
-    return (
-      !row.title || !input.title || row.title === input.title || titlesAgree(row.title, input.title)
-    );
-  });
+  // The Library keeps one work under its arXiv number, any version of it and its arXiv DOI.
+  const target = previewTarget(url.href);
+  const named = [
+    detectSourceIdentifier(url.href),
+    target?.kind === "html" ? detectSourceIdentifier(target.url.href) : null,
+    target?.kind === "doi" ? { scheme: "doi", value: target.id } : null,
+    target?.kind === "pubmed" ? { scheme: "pmid", value: target.id } : null,
+    input.doi ? { scheme: "doi", value: input.doi } : null,
+  ];
+  const works = new Set(named.map((i) => i && workLevelIdentifierKey(i.scheme, i.value)));
+  works.delete(null);
+  const matches = rows.filter(
+    (row) =>
+      (row.url === input.url ||
+        row.url === url.href ||
+        row.identifiers.some((i) => works.has(workLevelIdentifierKey(i.scheme, i.value)))) &&
+      // A record under this address or identifier with another title is another paper.
+      (!row.title ||
+        !input.title ||
+        row.title === input.title ||
+        titlesAgree(row.title, input.title)),
+  );
   return matches.length === 1 ? matches[0]! : null;
 }
 
