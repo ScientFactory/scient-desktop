@@ -623,107 +623,107 @@
     "scient": {
       "contractRevision": 1,
       "channel": "stable",
-      "version": "0.2.9",
+      "version": "0.2.10",
       "artifacts": {
         "darwin-arm64": {
           "artifactName": "scient-agent-darwin-arm64",
-          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.9/scient-agent-darwin-arm64",
+          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.10/scient-agent-darwin-arm64",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "a448017526aaaa85cd4760997f055219fab554d93c966b52027918387369f6cd"
+            "digest": "4c7a2deb0c62b91bcda8f764913e5941b0545ff1baed648edacffdf8281e373c"
           },
-          "size": 322276656,
+          "size": 322359600,
           "compressed": {
             "format": "zstd",
-            "size": 123333585,
+            "size": 123352516,
             "checksum": {
               "algorithm": "sha256",
-              "digest": "f3c65b80543ac040343aeda9fd09a59c2b3da7ea88ce20088768df3f2458d300"
+              "digest": "e14fa2287da69c09d164dca5ec94ad95ea8362a568241ecde96a14bec8bdbe7c"
             }
           }
         },
         "darwin-x64": {
           "artifactName": "scient-agent-darwin-x64",
-          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.9/scient-agent-darwin-x64",
+          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.10/scient-agent-darwin-x64",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "9f43e1734be440e788e25375b5fc634cbc953b5fc558bc5783f35a33b795ad73"
+            "digest": "fba43f9a0580fe4fbd5cd40aa9fdb0319731ea07a8ea92025f2b9542a099a16e"
           },
-          "size": 333940384,
+          "size": 334023328,
           "compressed": {
             "format": "zstd",
-            "size": 129310202,
+            "size": 129344896,
             "checksum": {
               "algorithm": "sha256",
-              "digest": "9731cea7ba442100cc6afe4dac80373f2f7e100e1da051afc9fcf1e35b4aa0dc"
+              "digest": "1cf7bcf6ee5f82c4a1935bedfda9da48c264c7aff10d8d89c63d7db5f041bbd3"
             }
           }
         },
         "linux-arm64-glibc": {
           "artifactName": "scient-agent-linux-arm64",
-          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.9/scient-agent-linux-arm64",
+          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.10/scient-agent-linux-arm64",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "559d14ab046894bd1e2b6090cff288d538a2ab8a9415d7a00fc5b14533cecca5"
+            "digest": "bcb7caf8365e268db6ba5e3b322a5839a6ea68e89eef672394c35020c6a7f932"
           },
-          "size": 343264248,
+          "size": 343395320,
           "compressed": {
             "format": "zstd",
-            "size": 134183789,
+            "size": 134206323,
             "checksum": {
               "algorithm": "sha256",
-              "digest": "d2bf02b1d62a065adf9f7a46a9155f9c7ba40f5c10229e8002ff511205677b04"
+              "digest": "2a4db317e0e01e91b3ae0d595e180b0058fb94ecf896e3f5a718c6cb4d14c5db"
             }
           }
         },
         "linux-x64-glibc": {
           "artifactName": "scient-agent-linux-x64",
-          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.9/scient-agent-linux-x64",
+          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.10/scient-agent-linux-x64",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "16d702ed5e1bdefa81e01011c33493c6adaa03fc6665aa6e6c6969b26e5fb13c"
+            "digest": "adf6604f32e4058dc67998e143123118b70a74a3d1c340650e4e84f302791590"
           },
-          "size": 346294448,
+          "size": 346376368,
           "compressed": {
             "format": "zstd",
-            "size": 138081347,
+            "size": 138115116,
             "checksum": {
               "algorithm": "sha256",
-              "digest": "d6f2ad722c9b0756ec86884858e71581172a7fb4685d67c7d192405ef6c91d10"
+              "digest": "6f6805c33d708f75059e4a82b4da0d92d9f13d81ef5a1eebdc302b9847ae7b04"
             }
           }
         },
         "win32-arm64": {
           "artifactName": "scient-agent-windows-arm64.exe",
-          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.9/scient-agent-windows-arm64.exe",
+          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.10/scient-agent-windows-arm64.exe",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "6bee87e017b333290baf37c7f8755a3190261b82eca23997ad40eb82d7f9b901"
+            "digest": "5bf87cacf4dd1fecfc4b5873e8440588b57c2916c859dd0d4b5f1ced0de098b0"
           },
-          "size": 332968960,
+          "size": 333050368,
           "compressed": {
             "format": "zstd",
-            "size": 132116081,
+            "size": 132143936,
             "checksum": {
               "algorithm": "sha256",
-              "digest": "855139b3c71046f22434e7862d822f5745b8e25ee80c33c3889db38aaeec19c5"
+              "digest": "a771ce9f0be2c6bf1400d9489f034f24a48a5a92936a3e92754c763296ffc315"
             }
           }
         },
         "win32-x64": {
           "artifactName": "scient-agent-windows-x64.exe",
-          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.9/scient-agent-windows-x64.exe",
+          "url": "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.10/scient-agent-windows-x64.exe",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "25313e31e42503c33c423fd1f9ecea6457781075d6a4ddadcf2f63c7470ffd05"
+            "digest": "2d12f59601ed68b694a628cf15dac6a73eb5d633859be07bf723dcda025ae8da"
           },
-          "size": 350609920,
+          "size": 350691328,
           "compressed": {
             "format": "zstd",
-            "size": 139206582,
+            "size": 139241554,
             "checksum": {
               "algorithm": "sha256",
-              "digest": "102c30d90b44d92baa28422dc6841e14c440a7ea0d95dfafab44bcd34efca1ab"
+              "digest": "edb6717c3e447f4683bdfe6540c81acfb9875d1a6382be4ad4a552764072bdb3"
             }
           }
         }
