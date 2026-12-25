@@ -216,6 +216,10 @@ function Content({
       <PreviewCardPopup
         anchor={anchor}
         align="center"
+        ref={(card) => {
+          // "In Library" and Open PDF arrive after the card is up; they must not resize it.
+          if (card) card.style.width = `${Math.ceil(parseFloat(getComputedStyle(card).width))}px`;
+        }}
         onPointerEnter={hold}
         onPointerLeave={leave}
         onFocus={hold}

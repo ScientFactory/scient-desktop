@@ -2812,7 +2812,7 @@ export const checkScientSourceQuotesForInvocation = Effect.fn("ScientSourcesTool
   },
 );
 
-const saveScientSourcePageForInvocation = Effect.fn("ScientSourcesToolkit.savePage")(
+export const saveScientSourcePageForInvocation = Effect.fn("ScientSourcesToolkit.savePage")(
   function* (input: {
     readonly libraryId?: string;
     readonly projectId?: string;
@@ -2822,6 +2822,16 @@ const saveScientSourcePageForInvocation = Effect.fn("ScientSourcesToolkit.savePa
     readonly link?: boolean;
     readonly meta?: ReadonlyArray<{ readonly name: string; readonly content: string }>;
   }) {
+    // A link is saved from its registry's record, which has no place for a page's own details.
+    if (input.link && (input.title ?? input.passage ?? input.meta) !== undefined) {
+      return {
+        outcome: "not-added" as const,
+        sourceId: null,
+        revision: null,
+        passageSaved: false,
+        message: "link: true takes only a url. Leave link out to save an open page's details.",
+      };
+    }
     const store = yield* resolveScientSourcesStore("write", input);
     const request = {
       root: store.store,

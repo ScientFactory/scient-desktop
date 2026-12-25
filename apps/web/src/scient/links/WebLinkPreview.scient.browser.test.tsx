@@ -202,6 +202,12 @@ it("fits a single line to its contents, leaves the title in place and dismisses 
   });
   const card = preview()!;
   expect(card.offsetHeight).toBeLessThan(85);
+  // A Library answer changes the card's words after it opened, but not its width.
+  const title = card.querySelector("a")!.firstElementChild!;
+  const opened = card.offsetWidth;
+  title.textContent = "Way";
+  expect(card.offsetWidth).toBe(opened);
+  title.textContent = "Wayback Machine";
   const link = card.querySelector("a")!;
   expect(parseInt(getComputedStyle(link).fontWeight)).toBeLessThan(600);
   expect(

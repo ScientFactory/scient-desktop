@@ -73,9 +73,7 @@ function Actions({
   const gt = useGT();
   const messages = useMessages();
   const env = threadRef.environmentId;
-  const [record, setRecord] = useState<ScientLinkSourceResult | undefined | "unanswered">(
-    undefined,
-  );
+  const [record, setRecord] = useState<ScientLinkSourceResult | undefined>(undefined);
   const target = previewTarget(url.href);
   const href = target?.original;
   const doi = preview?.doi || (target?.kind === "doi" ? target.id : "");
@@ -90,17 +88,14 @@ function Actions({
       (value) => {
         if (current) setRecord(value);
       },
-      () => {
-        if (current) setRecord("unanswered");
-      },
+      // Unanswered, the space stays empty until the next hover asks again. An older server never
+      // answers, and does not know how to save a link: it would keep the bare address.
+      () => undefined,
     );
     return () => {
       current = false;
     };
   }, [env, root, href, doi, title, saved]);
-  // An older server knows neither this question nor how to save a link: it would keep the bare
-  // address. Without an answer there is nothing to offer.
-  if (record === "unanswered") return null;
   const id = saved || record?.sourceId;
   const selection = record && selectScientSourceMaterial({ materials: record.attachments });
   const pdf = selection?._tag === "Selected" ? selection.material : null;

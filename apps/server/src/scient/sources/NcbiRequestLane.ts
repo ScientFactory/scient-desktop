@@ -30,6 +30,7 @@ export function createSerialRequestLane(options: SerialRequestLaneOptions) {
       signal?.throwIfAborted();
       const waitMs = Math.max(0, nextRequestAt - now());
       if (waitMs > 0) await wait(waitMs);
+      signal?.throwIfAborted();
       nextRequestAt = now() + options.minimumStartIntervalMs;
       return await run();
     } finally {

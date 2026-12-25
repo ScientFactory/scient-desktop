@@ -32,7 +32,7 @@ export type SaveWebPageResult =
     }
   | {
       readonly outcome: "not-added";
-      readonly reason: "identifier-not-found" | "possible-duplicate";
+      readonly reason: "identifier-not-found" | "identifier-mismatch" | "possible-duplicate";
       readonly message: string;
       readonly matchingSourceIds: ReadonlyArray<string>;
     };

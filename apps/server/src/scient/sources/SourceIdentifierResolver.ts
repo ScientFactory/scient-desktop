@@ -918,6 +918,8 @@ export function titlesAgree(claimed: string, resolved: string): boolean {
   const left = normalizedTitle(claimed);
   const right = normalizedTitle(resolved);
   if (!left || !right) return true;
+  // "CO<sub>2</sub>" becomes "co 2" where another copy of the title has "co2".
+  if (left.replaceAll(" ", "") === right.replaceAll(" ", "")) return true;
   const words = (value: string) =>
     new Set(value.split(" ").filter((word) => !TITLE_STOPWORDS.has(word)));
   const leftWords = words(left);

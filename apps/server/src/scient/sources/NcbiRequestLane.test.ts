@@ -64,6 +64,22 @@ describe("createSerialRequestLane", () => {
     await Promise.all([first, kept, ...abandoned.map((job) => job.catch(() => undefined))]);
     await expect(abandoned[0]).rejects.toThrow();
     expect(started).toEqual([0, 350]);
+
+    // Nor does one given up while it waits out the interval.
+    const leaving = new AbortController();
+    const waiting = createSerialRequestLane({
+      minimumStartIntervalMs: 350,
+      now: () => now,
+      wait: async (milliseconds) => {
+        now += milliseconds;
+        leaving.abort();
+      },
+    });
+    const from = now;
+    await waiting(async () => undefined);
+    await expect(waiting(async () => started.push(now), leaving.signal)).rejects.toThrow();
+    await waiting(async () => started.push(now - from));
+    expect(started).toEqual([0, 350, 350]);
   });
 
   it("releases the lane when a request fails", async () => {

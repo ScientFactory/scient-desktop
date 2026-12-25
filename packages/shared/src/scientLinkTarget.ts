@@ -114,10 +114,11 @@ function articleDoi(host: string, path: string, url: URL): string | null {
     return /^\d{3,9}$/u.test(id) ? "10.2139/ssrn." + id : null;
   }
   const query = queryDoi(url);
-  if (query) return url.searchParams.get(query);
-  let doi = /(?:^|\/)(10\.\d{4,9}\/\S+)$/u.exec(path)?.[1]?.replace(/\/$/u, "");
+  const text = (query && url.searchParams.get(query)) || path;
+  // The Library drops the punctuation a sentence leaves after a DOI, so the card must too.
+  let doi = /(?:^|\/)(10\.\d{4,9}\/\S+?)[.,;:'"\]}>]*$/u.exec(text)?.[1]?.replace(/\/$/u, "");
   if (!doi) return null;
-  if (host === "doi.org" || host === "dx.doi.org") return doi;
+  if (query || host === "doi.org" || host === "dx.doi.org") return doi;
   while (DOI_VIEW.test(doi)) doi = doi.replace(DOI_VIEW, "");
   // bioRxiv and medRxiv number their versions; Oxford Academic adds its own article number.
   if (/^(?:bio|med)rxiv\.org$/u.test(host)) doi = doi.replace(/v\d+$/u, "");
@@ -212,24 +213,25 @@ function article(host: string, path: string, url: URL): PreviewTarget | null {
     };
   const doi = articleDoi(host, path, url);
   if (!doi) return null;
+  const ssrn = host === "papers.ssrn.com" && url.searchParams.get("abstract_id");
+  const query = queryDoi(url);
+  const named = ssrn
+    ? `${original}?abstract_id=${ssrn}`
+    : query
+      ? `${original}?${query}=${encodeURIComponent(doi).replaceAll("%2F", "/")}`
+      : original;
   const arxiv = /^10\.48550\/arxiv\.(.+)$/iu.exec(doi)?.[1];
   if (arxiv)
     return {
-      original,
+      original: named,
       paper: true,
       kind: "html",
       id: "",
       url: new URL("https://arxiv.org/abs/" + arxiv),
     };
   const page = /\.pdf$/iu.test(path) || /\/e?pdf\//iu.test(path) ? null : publicPage(url.href);
-  const ssrn = host === "papers.ssrn.com" && url.searchParams.get("abstract_id");
-  const query = queryDoi(url);
   return {
-    original: ssrn
-      ? `${original}?abstract_id=${ssrn}`
-      : query
-        ? `${original}?${query}=${encodeURIComponent(doi).replaceAll("%2F", "/")}`
-        : original,
+    original: named,
     // Until its registry says what it is, a data repository's DOI is not taken for a paper.
     ...(DATA_DOI.test(doi) ? {} : { paper: true }),
     kind: "doi",

@@ -170,10 +170,17 @@ it("asks a registry about papers whose publishers refuse automated readers", () 
     "https://journals.example.org/article?doi=10.1234/a",
     "https://journals.example.org/article?doi=10.1234/b&utm_source=x",
     "https://journals.example.org/article?id=10.1234%2Fa%2Bb%26c",
+    "https://journals.example.org/article?doi=10.48550/arXiv.2401.00001",
   ]) {
     const target = previewTarget(address)!;
     expect([address, previewTarget(target.original)]).toEqual([address, target]);
   }
+  // Punctuation after a DOI belongs to the sentence, to the Library and so to the card.
+  for (const address of [
+    "https://journals.example.org/article?doi=10.1234/a%3B",
+    "https://doi.org/10.1234/a.",
+  ])
+    expect([address, previewTarget(address)?.id]).toEqual([address, "10.1234/a"]);
   expect(previewTarget("https://journals.example.org/article?doi=10.1234/a")?.original).not.toBe(
     previewTarget("https://journals.example.org/article?doi=10.1234/b")?.original,
   );

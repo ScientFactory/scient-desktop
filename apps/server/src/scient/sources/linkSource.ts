@@ -13,6 +13,12 @@ import { previewTarget } from "@t3tools/shared/scientLinkTarget";
 import { titlesAgree } from "./SourceIdentifierResolver.ts";
 import type { ScientSourcesLibraryStore } from "./SourcesBackend.ts";
 
+/** PubMed's records write a PMC number under `pmc`, reference managers under `pmcid`. */
+const workKey = ({ scheme, value }: { readonly scheme: string; readonly value: string }) =>
+  /^\s*pmc(?:id)?\s*$/iu.test(scheme)
+    ? `pmcid:${/\d+/u.exec(value)?.[0]}`
+    : workLevelIdentifierKey(scheme, value);
+
 type Candidate = Pick<ScientSourceRecord, "url" | "identifiers" | "title">;
 export function matchingSource<A extends Candidate>(
   rows: readonly A[],
@@ -28,15 +34,16 @@ export function matchingSource<A extends Candidate>(
     target?.kind === "html" ? detectSourceIdentifier(target.url.href) : null,
     target?.kind === "doi" ? { scheme: "doi", value: target.id } : null,
     target?.kind === "pubmed" ? { scheme: "pmid", value: target.id } : null,
+    target?.kind === "pmc" ? { scheme: "pmcid", value: target.id } : null,
     input.doi ? { scheme: "doi", value: input.doi } : null,
   ];
-  const works = new Set(named.map((i) => i && workLevelIdentifierKey(i.scheme, i.value)));
+  const works = new Set(named.map((i) => i && workKey(i)));
   works.delete(null);
   const matches = rows.filter(
     (row) =>
       (row.url === input.url ||
         row.url === url.href ||
-        row.identifiers.some((i) => works.has(workLevelIdentifierKey(i.scheme, i.value)))) &&
+        row.identifiers.some((i) => works.has(workKey(i)))) &&
       // A record under this address or identifier with another title is another paper.
       (!row.title ||
         !input.title ||

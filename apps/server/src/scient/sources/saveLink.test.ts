@@ -77,6 +77,7 @@ const save = (
     actor: "user",
     enrich: false,
     resolveIdentifiers: registry,
+    resolveIdentifier: async (identifiers) => (await registry(identifiers))[0] ?? null,
     readWork: async () => ({ identifier, tags }),
   });
 
@@ -118,9 +119,31 @@ describe("saving a link to the Library", () => {
     expect(matchingSource(records, { url, doi: doi.value, title: shown })).toBeNull();
     expect(await save(fixture.root, url, shown, doi)).toMatchObject({
       outcome: "not-added",
+      reason: "identifier-mismatch",
       matchingSourceIds: [records[0]?.sourceId],
     });
     await expect(listScientSourceRecords(fixture.root)).resolves.toHaveLength(1);
+
+    // A page may state two papers, and the DOI of the one its card did not show.
+    const page = "https://papers.example.org/sea";
+    const mixed = [
+      { name: "dc.title", content: "Temperature records of the deep sea" },
+      { name: "citation_title", content: shown },
+      { name: "citation_doi", content: "10.1234/sea" },
+    ];
+    const kept = await save(fixture.root, page, shown, null, mixed);
+    expect(kept).toMatchObject({ outcome: "added" });
+    if (kept.outcome !== "added") return;
+    await expect(readScientSourceRecord(fixture.root, kept.sourceId)).resolves.toMatchObject({
+      title: shown,
+      identifiers: [],
+    });
+    // Later that address shows something else: the paper saved under it is not that.
+    expect(await save(fixture.root, page, "A survey of alpine lichens", null)).toMatchObject({
+      outcome: "not-added",
+      reason: "identifier-mismatch",
+      matchingSourceIds: [kept.sourceId],
+    });
   });
 
   it("finds a paper saved from a link under every address of the same work", async () => {
@@ -175,6 +198,9 @@ describe("saving a link to the Library", () => {
       null,
     );
     expect(unknown).toMatchObject({ outcome: "not-added" });
+    expect(
+      await save(fixture.root, "https://www.youtube.com/watch?v=jNQXAC9IVRw", "   ", null),
+    ).toMatchObject({ outcome: "not-added" });
     const refused = await save(fixture.root, "https://www.semanticscholar.org/paper/x", null, {
       scheme: "s2",
       value: "204e3073870fae3d05bcbc2f6a8e263d9b72e776",
