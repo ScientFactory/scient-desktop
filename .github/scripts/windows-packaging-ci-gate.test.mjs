@@ -31,6 +31,12 @@ NodeTest.test("only ordinary packaged source receives the PR installer proof", (
     "apps/server/stories/ProviderSessions.story.ts",
     "apps/mobile/src/lib/modelOptions.ts",
     ".github/workflows/pr-size.yml",
+    // Bundled source about plugins, documents, approvals and provider sessions.
+    "apps/web/src/scient/extensions/StoreInstall.tsx",
+    "apps/web/src/scient/markdownEditor/prosemirror/sourceUpdate.ts",
+    "packages/contracts/src/clientRpcPermissions.ts",
+    "apps/server/src/orchestration-v2/Adapters/NativeSessionAdapterV2.ts",
+    "apps/server/src/scient/extensions/ClaudeInstalledPlugins.ts",
   ])
     NodeAssert.equal(windowsPackagingTier([...ordinary, input]), "pr", input);
   for (const input of [
@@ -39,7 +45,12 @@ NodeTest.test("only ordinary packaged source receives the PR installer proof", (
     "packages/shared/src/directoryEntries.ts",
     "packages/shared/src/scientDesktopIdentity.ts",
     "packages/shared/src/windowsSecurityDescriptor.ts",
+    "packages/shared/src/scientInstallerTimes.ts",
     "apps/server/src/workspace/folderAcl.ts",
+    "apps/server/src/scient/workspace/WindowsNativeFile.ts",
+    "apps/server/src/telemetry/PackageInstallAnalytics.ts",
+    "apps/desktop/src/scient/installTiming/DesktopInstallTiming.ts",
+    "packages/shared/package.json",
     ".github/workflows/windows-packaging.yml",
     "native/resource-monitor/build.rs",
     ".cargo/config.toml",
@@ -186,6 +197,54 @@ NodeTest.test(
       manifest("packages/bridge", { name: "bridge", dependencies: { missing: "workspace:*" } });
       const broken = snapshot("unresolved workspace edge");
       NodeAssert.equal(gate("packages/unused/src/worker.ts", { base, head: broken, cwd }), true);
+    } finally {
+      NodeFS.rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "a shared manifest that changes only its exports keeps the PR installer proof",
+  () => {
+    const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "manifest-exports-"));
+    const git = (...args) =>
+      NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const path = "packages/shared/package.json";
+    const snapshot = (text) => {
+      NodeFS.writeFileSync(NodePath.join(cwd, path), text);
+      git("add", ".");
+      git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture");
+      return git("rev-parse", "HEAD");
+    };
+    try {
+      git("init", "-q");
+      git("config", "user.name", "Qualification fixture");
+      git("config", "user.email", "fixture@example.invalid");
+      NodeFS.mkdirSync(NodePath.join(cwd, "packages/shared"), { recursive: true });
+      const manifest = {
+        name: "@t3tools/shared",
+        exports: { "./shell": "./src/shell.ts" },
+        dependencies: { effect: "1.0.0" },
+      };
+      const base = snapshot(JSON.stringify(manifest));
+      const exports = { ...manifest.exports, "./semver": "./src/semver.ts" };
+      const tier = (head, from = base) =>
+        windowsPackagingTier(["packages/shared/src/format.ts", path], { base: from, head, cwd });
+      NodeAssert.equal(tier(snapshot(JSON.stringify({ ...manifest, exports }))), "pr");
+      for (const change of [
+        { dependencies: { effect: "1.0.1" } },
+        { scripts: { postinstall: "node setup.mjs" } },
+        { type: "module" },
+      ])
+        NodeAssert.equal(
+          tier(snapshot(JSON.stringify({ ...manifest, exports, ...change }))),
+          "full",
+          JSON.stringify(change),
+        );
+      const unreadable = snapshot("{");
+      NodeAssert.equal(tier(unreadable), "full");
+      NodeAssert.equal(tier(unreadable, unreadable), "full");
+      NodeAssert.equal(tier(base, "0".repeat(40)), "full");
     } finally {
       NodeFS.rmSync(cwd, { recursive: true, force: true });
     }

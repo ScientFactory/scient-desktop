@@ -106,6 +106,29 @@ const WINDOWS_BUILDER_INPUTS = new Set([
   "packages/shared/src/shell.ts",
 ]);
 
+// Source that reaches the installer only inside the bundles, which the shorter proof builds,
+// installs and launches. A word such as "install", "update", "permission" or "native" in its
+// names is about plugins, documents, agent approvals or provider sessions.
+const BUNDLED_ONLY_SOURCE =
+  /^(?:apps\/web|packages\/(?:contracts|client-runtime)|apps\/server\/src\/(?:orchestration-v2|scient\/extensions))\//;
+
+/**
+ * Whether a shared package's manifest changed only its `exports`, the entry points the bundlers
+ * resolve. An added or removed manifest, or one that cannot be read, counts as more than that.
+ */
+function onlyExportsChanged(path, context) {
+  if (!/^packages\/[^/]+\/package\.json$/.test(path)) return false;
+  const [base, head] = [context?.base, context?.head].map((rev) => {
+    try {
+      const { exports: _exports, ...rest } = JSON.parse(readGitBlob(rev, path, context.cwd));
+      return JSON.stringify(rest);
+    } catch {
+      return null;
+    }
+  });
+  return base !== null && base === head;
+}
+
 // Only ordinary packaged source qualifies for the shorter proof, which still builds, verifies,
 // installs and launches the app. Build inputs, copied trees and unfamiliar paths keep the full
 // installer fixtures when they accompany a runtime edit. A path that needs no Windows packaging
@@ -118,6 +141,7 @@ export function windowsPackagingTier(paths, context = null) {
     if (cannotAffectPackaging(path)) continue;
     // Test stories; nothing packaged imports them.
     if (path.startsWith("apps/server/stories/")) continue;
+    if (onlyExportsChanged(path, context)) continue;
     if (
       // JSON and Markdown here are bundled data: translations, manifests, snapshots, skills.
       !/^(?:apps\/(?:web|server|desktop)|packages\/[^/]+)\/src\/.+\.(?:[cm]?[jt]sx?|css|json|md)$/.test(
@@ -125,11 +149,12 @@ export function windowsPackagingTier(paths, context = null) {
       ) ||
       // Source that the installer fixtures exercise. The desktop builder's own imports are
       // WINDOWS_BUILDER_INPUTS, so names such as LatexBuildService or releaseNotes are not.
-      /(?:install|updat|permission|security|junction|reparse|file.?exchange|publication|native|helper|packag(?:ing|ed)|resource.?monitor|win32|windows|wsl)/i.test(
-        path,
-      ) ||
-      // Whole words only: "acl" is also inside "wacli".
-      /(?:^|[^A-Za-z])acl|Acl|ACL/.test(path) ||
+      (!BUNDLED_ONLY_SOURCE.test(path) &&
+        (/(?:install|updat|permission|security|junction|reparse|file.?exchange|publication|native|helper|packag(?:ing|ed)|resource.?monitor|win32|windows|wsl)/i.test(
+          path,
+        ) ||
+          // Whole words only: "acl" is also inside "wacli".
+          /(?:^|[^A-Za-z])acl|Acl|ACL/.test(path))) ||
       /^apps\/desktop\/src\/(?:app\/|settings\/|linuxSecretStorage\.)/.test(path)
     )
       return "full";
