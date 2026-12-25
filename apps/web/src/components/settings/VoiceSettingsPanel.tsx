@@ -463,7 +463,7 @@ export function CleanupModelRow({
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { environment, connectedEnvironments } = useSettingsScope();
+  const { environment, connectedEnvironments, configPending } = useSettingsScope();
   const settings = useScopedSettings();
   const modelKey = recordings
     ? "recordingCorrectionModelSelection"
@@ -530,7 +530,7 @@ export function CleanupModelRow({
       control={
         connectedEnvironments.length === 0 ? (
           <span className="text-sm text-muted-foreground">
-            <T>Connect an environment first.</T>
+            {configPending ? <T>Loading…</T> : <T>Connect an environment first.</T>}
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">

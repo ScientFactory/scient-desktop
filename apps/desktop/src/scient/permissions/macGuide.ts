@@ -1,4 +1,4 @@
-import { msg } from "gt-i18n";
+import { getLocale, msg } from "gt-i18n";
 import { m } from "../../i18n/messages.ts";
 import {
   MAC_PERMISSION_SETUP_TITLES,
@@ -21,7 +21,7 @@ export function macGuideHtml(permission: MacPermission, icon: string) {
       ? msg("Drag Scient into the top list")
       : msg("Drag Scient into the list above");
   const image = `<img src="${escapeHtml(icon)}" alt="" draggable="false">`;
-  return `<!doctype html><html><head><meta charset="utf-8">
+  return `<!doctype html><html lang="${escapeHtml(getLocale())}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <title>${escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]))}</title><style>
 :root { color-scheme: light dark; --base:#fff; --row:#f2f3f6; --text:#191b20; --sub:#595e66; --line:#0002; --link:#0069da; --ok:#127944; }

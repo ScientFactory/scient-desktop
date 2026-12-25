@@ -26,8 +26,8 @@ without prompting; commands and anything else still stop for approval.
 differently, and some read-only actions can proceed in **Supervised**. How this is enforced depends
 on the provider: Codex delegates routine approvals to an AI reviewer, Claude uses its own auto
 permission mode, Grok Build uses Smart Auto review, Antigravity uses its own Auto review and sends you the actions it does
-not approve, Muse Code uses its own auto-review, and fx handles routine actions itself and sends you
-anything it still asks about.
+not approve, Muse Code uses its own auto-review, and fx and GitHub Copilot handle routine actions themselves and
+send you anything they still ask about.
 Providers without an equivalent (such as OpenCode) fall back to asking, like Supervised.
 
 **Full access**: allow commands and edits without prompts. The default. The agent runs
@@ -129,6 +129,9 @@ Codex, for example, translates the mode into its approval policy and sandbox lev
 
 Kiro offers only **Supervised** and **Full access**. In **Supervised** Kiro also asks you to
 review a turn's file changes. See [Kiro permissions](./providers-kiro.md#permission-modes).
+
+GitHub Copilot reads files in the workspace and runs commands it considers read-only without asking,
+in every mode. See [GitHub Copilot permissions](./providers-copilot.md#permission-modes).
 
 Mobile offers the same four modes with the same labels and descriptions.
 

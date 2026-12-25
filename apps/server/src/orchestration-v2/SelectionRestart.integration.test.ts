@@ -607,7 +607,7 @@ it.live.each(["pooled", "exclusive"] as const)(
           worktreePath: handoffCwd,
           continuation: {
             messageId: MessageId.make("message:workspace-handoff:continuation"),
-            text: "continue in the worktree",
+            resumeRunId: (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id,
           },
         });
         // The detach can settle the run at once, so its follow-up must exist in the same commit.

@@ -218,8 +218,9 @@ jobs:
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Electron download
+        id: electron_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
@@ -227,30 +228,66 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 
-      # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-      - name: Check unused code
-        run: vp run knip:check
+      # Only main saves this and Chromium. A pull request's copy is readable by its own
+      # reruns alone, saves them a 2s download, and evicts caches every branch reads.
+      - name: Save Electron download
+        # SCIENT-FORK:START — a main push that reuses its queue run skips this job; the nightly run saves.
+        if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.electron_cache.outputs.cache-hit != 'true'
+        # SCIENT-FORK:END
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: ${{ steps.electron_cache.outputs.cache-primary-key }}
 
-      - name: Check generated GitHub GraphQL operations
-        run: vp run --filter @t3tools/source-control-github generate --check
+      # These only read the checkout and keep separate caches, so they run at once.
+      # A check added here must not write a file another one reads.
+      - name: Check
+        run: |
+          log_dir=$(mktemp -d)
+          pids=() titles=()
+          # Runs a check in the background with its own log: start <title> <command...>.
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
 
-      - name: Check generated Expo GraphQL operations
-        run: vp run --filter t3 generate --check
+          start "Check generated GitHub GraphQL operations" \
+            vp run --filter @t3tools/source-control-github generate --check
+          start "Check generated Expo GraphQL operations" vp run --filter t3 generate --check
+          start "Check generated Linear GraphQL operations" \
+            vp run --filter @t3tools/issue-tracker-linear generate --check
+          start "Check generated HTML preview assets" vp run html-render:generate --check
+          start "Check i18n catalogs" vp run i18n:check
+          # Files/dependencies are repo-wide; export checks cover clean workspaces only.
+          start "Check unused code" vp run knip:check
+          # SCIENT-FORK:START — product identity stays part of lint qualification. Format and
+          # lint follow in their own step.
+          start "Verify Scient product identity" vp run brand:check
+          # SCIENT-FORK:END
 
-      - name: Check generated Linear GraphQL operations
-        run: vp run --filter @t3tools/issue-tracker-linear generate --check
-
-      - name: Check generated HTML preview assets
-        run: vp run html-render:generate --check
-
-      - name: Check i18n catalogs
-        run: vp run i18n:check
+          # Waits by PID: `wait -n` loses the PID and status of a check that a signal killed.
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status, ${SECONDS}s)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       # SCIENT-FORK:START — format and lint, with the Effect rules, in one pass; the Build and
       # Typecheck job checks types, as Scient keeps `typeCheck: false` in its lint options.
       # Type-aware lint holds every TypeScript program at once (about 14 GB for this repo), more
-      # than the hosted runner's 16 GB leave free; T3 runs it on a larger paid runner. Swap on the
-      # runner's temporary disk carries the peak.
+      # than the hosted runner's 16 GB leave free, so it runs after the checks above rather than
+      # beside them as T3's larger paid runner does. Swap on the runner's temporary disk carries
+      # the peak.
       - name: Add swap for type-aware lint
         run: |
           sudo swapoff -a
@@ -259,13 +296,8 @@ jobs:
           sudo mkswap /mnt/lint.swap
           sudo swapon /mnt/lint.swap
           free -h
-      - name: Check
+      - name: Format and lint
         run: vpr check
-      # SCIENT-FORK:END
-
-      # SCIENT-FORK:START — product identity stays part of lint qualification.
-      - name: Verify Scient product identity
-        run: vp run brand:check
       # SCIENT-FORK:END
 
   build:
@@ -275,6 +307,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # SCIENT-FORK:START — this job also typechecks every package, so it needs their sources; T3
+      # leaves out the apps its desktop build does not read.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -283,6 +317,7 @@ jobs:
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
+      # SCIENT-FORK:END
 
       - uses: ./.github/actions/setup-apt-mirrors
 
@@ -321,8 +356,8 @@ jobs:
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Electron download
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
@@ -479,11 +514,11 @@ jobs:
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
+      - name: Restore Electron download
         # SCIENT-FORK:START — Scient's own runner for desktop.
         if: ${{ matrix.part == 6 }}
         # SCIENT-FORK:END
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
@@ -651,9 +686,9 @@ jobs:
         id: playwright_version
         run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Chromium
+      - name: Restore Chromium
         id: chromium_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
@@ -661,6 +696,15 @@ jobs:
       - name: Install Chromium for web browser tests
         if: steps.chromium_cache.outputs.cache-hit != 'true'
         run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Save Chromium
+        # SCIENT-FORK:START — a main push that reuses its queue run skips this job; the nightly run saves.
+        if: (github.event_name == 'push' || github.event_name == 'schedule') && matrix.shard == 1 && steps.chromium_cache.outputs.cache-hit != 'true'
+        # SCIENT-FORK:END
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.chromium_cache.outputs.cache-primary-key }}
 
       - name: Install missing Chromium system dependencies
         id: browser
@@ -791,9 +835,9 @@ jobs:
         id: playwright_version
         run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Chromium
+      - name: Restore Chromium
         id: chromium_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}

@@ -199,6 +199,8 @@ import {
   composerDraftHasNonPromptContent,
   composerDraftHasUserContent,
   composerTargetKey,
+  isFollowUpDraft,
+  markFollowUpDraft,
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
@@ -3118,12 +3120,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   >(() => {});
   const turnActive = phase === "running" || phase === "connecting";
   const draftHasContent = composerDraftHasUserContent(composerDraft);
-  const followUpDraftKeyRef = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server ends the turn, so the draft written during it is marked while both are there
   useLayoutEffect(() => {
-    if (!draftHasContent) followUpDraftKeyRef.current = null;
-    else if (turnActive) followUpDraftKeyRef.current = composerDraftTargetKey;
-  }, [turnActive, draftHasContent, composerDraftTargetKey]);
+    if (turnActive && draftHasContent) markFollowUpDraft(composerDraftTarget);
+  }, [turnActive, draftHasContent, composerDraftTarget]);
   // Send-and-next shares its default chord with steer/queue and Send now. While the thread still
   // looks like it means those, the chord must not leave it.
   const readSendAndNextChord = (event: KeyboardEvent) => {
@@ -3139,8 +3139,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     return {
       sendsQueuedMessage,
-      staysInThread:
-        followsUp && (followUpDraftKeyRef.current === composerDraftTargetKey || threadOwesWork()),
+      staysInThread: followsUp && (isFollowUpDraft(composerDraftTarget) || threadOwesWork()),
     };
   };
   const submitComposer = (
@@ -3158,6 +3157,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
     // SCIENT-FORK:END
   ) => {
+    const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
     // SCIENT-FORK:START — resolve dispatch mode, steer, and room routing once for every trigger;
     // model setup itself runs at the shared agent-dispatch boundary in useComposerSend.
     const effectiveDispatchMode =
@@ -3253,9 +3253,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeThreadId &&
       questionAttachmentTarget &&
-      submitAfterPreparingImages(() =>
-        submitComposerRef.current(dispatchMode, submissionIntent, options),
-      )
+      submitAfterPreparingImages(() => submitComposerRef.current(dispatchMode, sendIntent, options))
     ) {
       event?.preventDefault();
       return false;
@@ -3325,13 +3323,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(
-          sendEvent,
-          effectiveDispatchMode,
-          options?.staysInThread ? "foreground" : submissionIntent,
-          undefined,
-          effectiveOptions,
-        );
+        onSend(sendEvent, effectiveDispatchMode, sendIntent, undefined, effectiveOptions);
         return !providerInputRejectedRef.current;
       },
     });

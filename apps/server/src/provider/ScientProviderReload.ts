@@ -32,7 +32,9 @@ export function makeScientProviderReload(deps: {
     instance: ProviderInstance,
   ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly readRefreshedSource: (instance: ProviderInstance) => Effect.Effect<ServerProvider>;
-  readonly syncProvider: (provider: ServerProvider) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+  readonly synchronizeInstanceSnapshot: (
+    instance: ProviderInstance,
+  ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly authenticationFailuresRef: Ref.Ref<
     ReadonlyMap<ProviderInstanceId, ProviderAuthenticationFailure>
   >;
@@ -46,7 +48,7 @@ export function makeScientProviderReload(deps: {
     refreshInstance,
     refreshOneSource,
     readRefreshedSource,
-    syncProvider,
+    synchronizeInstanceSnapshot,
     authenticationFailuresRef,
   } = deps;
 
@@ -146,7 +148,8 @@ export function makeScientProviderReload(deps: {
       });
     }
     // SCIENT-FORK:END
-    return yield* syncProvider(canonicalProvider);
+    // Read again: a snapshot streamed in since the probe was published under the old failure.
+    return yield* synchronizeInstanceSnapshot(instance);
   });
 
   const readFreshInstance = Effect.fn("ProviderRegistry.readFreshInstance")(function* (

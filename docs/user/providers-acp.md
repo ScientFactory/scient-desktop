@@ -104,7 +104,8 @@ running. Commands the agent names with a `$` prefix appear in Scient's `$` skill
 ## Native sessions
 
 When an agent advertises ACP session listing and import support, expand its provider card,
-choose a project, and select **List sessions**. Importing one creates a deterministic Scient thread
+choose a project, and select **List sessions**. On mobile, open the agent in **Settings →
+Providers** and tap **Native sessions**. Importing one creates a deterministic Scient thread
 backed by that native session. Importing the same agent session again returns the existing thread,
 including when another client performs the import.
 

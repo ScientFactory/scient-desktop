@@ -2,6 +2,7 @@ import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CommandId, EventId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerSettings } from "@t3tools/contracts/settings";
@@ -270,6 +271,7 @@ describe("V2 Compute worktree cleanup lifecycle", () => {
       );
       const changes = yield* PubSub.unbounded<ServerSettings>();
       const cleanupLayer = StorageCleanup.layer.pipe(
+        Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
         Layer.provide(PendingSettleScripts.layer),
         Layer.provide(
           Layer.mergeAll(

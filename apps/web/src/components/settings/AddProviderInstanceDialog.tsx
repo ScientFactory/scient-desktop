@@ -39,7 +39,7 @@ import { managedInstanceLocks } from "@t3tools/client-runtime/provider-instance-
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
-import { Gemini, GithubCopilotIcon, type Icon } from "../Icons";
+import { Gemini, type Icon } from "../Icons";
 import { Dialog } from "../ui/dialog";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -93,12 +93,6 @@ interface ComingSoonDriverOption {
 }
 
 const COMING_SOON_DRIVER_OPTIONS: readonly ComingSoonDriverOption[] = [
-  {
-    value: ProviderDriverKind.make("githubCopilot"),
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, shown as-is
-    label: "Github Copilot",
-    icon: GithubCopilotIcon,
-  },
   {
     value: ProviderDriverKind.make("gemini"),
     // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, shown as-is

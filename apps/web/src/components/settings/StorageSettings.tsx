@@ -380,7 +380,8 @@ function CleanupResults({
             }
             control={
               (entry.outcome === "removed" ||
-                (entry.outcome === "kept" && entry.bytes !== null)) && (
+                (entry.outcome === "kept" &&
+                  (entry.bytes !== null || entry.bytesFreed !== undefined))) && (
                 <span className="text-xs text-muted-foreground">
                   {[
                     entry.kind !== "worktree" && entry.files !== null
@@ -393,6 +394,9 @@ function CleanupResults({
                         )}`
                       : null,
                     entry.bytes !== null ? formatBytes(entry.bytes) : null,
+                    entry.bytesFreed !== undefined
+                      ? gt`${{ size: formatBytes(entry.bytesFreed) }} freed`
+                      : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -837,7 +841,7 @@ export function WorktreeCleanupSection() {
                 <SettingsRow
                   {...setting("storage-worktree-keep-when")}
                   // SCIENT-FORK: cleanup always keeps worktrees with local changes; there is no choice.
-                  description={gt`Worktrees with local changes are always kept, including untracked files and nonreproducible ignored work.`}
+                  description={gt`Worktrees with local changes are always kept, including untracked files and nonreproducible ignored work. Cleanup removes only their node_modules.`}
                   serverScoped={!isProjectScope}
                 />
               )}

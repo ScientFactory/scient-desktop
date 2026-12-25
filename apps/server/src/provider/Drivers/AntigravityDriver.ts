@@ -1233,9 +1233,6 @@ export const AntigravityDriver: ScientProviderDriver<
       ),
     );
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
-      // SCIENT-FORK:START — the ACP adapter accepts the host MCP session before it loads.
-      mcpSessionInjection: true,
-      // SCIENT-FORK:END
       instanceId,
       driver: DRIVER,
       checksVersionAtHandshake: true,

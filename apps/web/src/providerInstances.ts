@@ -17,7 +17,7 @@ import {
   resolveAutomaticModel,
   resolveProviderModelPreferences, // SCIENT-FORK
 } from "@t3tools/shared/model";
-import { sortModelsForProviderInstance } from "./modelOrdering"; // SCIENT-FORK
+import { sortModelsForProviderInstance } from "@t3tools/client-runtime/model-ordering"; // SCIENT-FORK
 import {
   isProviderSnapshotHealthy,
   isProviderSnapshotPickerReady,

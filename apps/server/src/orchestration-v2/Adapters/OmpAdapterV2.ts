@@ -2220,9 +2220,13 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 "thinkingLevel",
               );
               const requestedSlug = encodeOmpModelSlug(model.provider, model.modelId)!;
+              // SCIENT-FORK: a /plan task is the prompt, so a command given as the task waits too.
               if (
                 previous.hasPendingAsyncWork &&
-                ompCommandDecision(turnInput.message.text, runtime.catalog()) === "allowed"
+                ompCommandDecision(
+                  planCommand?.type === "enter" ? planCommand.task : turnInput.message.text,
+                  runtime.catalog(),
+                ) === "allowed"
               )
                 return yield* new NativeSessionOperationError({
                   detail: `${target.name} commands wait until background work settles.`,

@@ -857,7 +857,8 @@ the agent's cancellation closes expired dialogs. Plain confirms offer Yes/No onl
   alone does not cancel detached work. Late output from a stopped session cannot reopen a turn.
   Native compact reports a compacted
   thread only when OMP confirms success. Only explicitly qualified commands are exposed; discovered
-  session, export, sharing, model, configuration, and extension commands are rejected. The
+  session, export, sharing, model, configuration, and extension commands are rejected. Loop mode,
+  guided goals and neuron doses, which Oh My Pi 19.8.14 offers to hosts, answer as unavailable. The
   v18.2.8 runtime exposes context usage through `get_state`, not a standalone event, so OMP does not
   invent a native context-window capacity when none is reported. V2 provider-turn usage and
   shared session-runtime estimates remain separately attributed.

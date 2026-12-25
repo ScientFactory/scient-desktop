@@ -140,6 +140,8 @@ function isWindowFresh(
 function windowAvailability(
   window: ServerProviderUsageWindow,
 ): "available" | "blocked" | "unknown" {
+  // Past its included allowance, the account still runs on extra usage.
+  if (window.overageAllowed === true) return "available";
   if (window.status !== undefined) {
     if (window.status === "exhausted") return "blocked";
     if (window.status === "ok" || window.status === "warning") return "available";
@@ -345,6 +347,7 @@ export function exhaustedUsageWindow(
   const exhausted = windows.filter(
     (window) =>
       !(hasClaudePlanWindows && window.id === "monthly_spend") &&
+      window.overageAllowed !== true &&
       (window.usedPercent ?? 0) >= 100 &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||

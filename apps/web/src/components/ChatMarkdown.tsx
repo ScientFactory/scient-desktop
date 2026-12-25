@@ -1,3 +1,4 @@
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { Link } from "@tanstack/react-router";
 // SCIENT-FORK:START — Scient's inline-colour code (scient/**). Kept first so the
@@ -24,7 +25,7 @@ import {
   safeDecodeURIComponent,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { isAbsolutePath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
@@ -340,9 +341,15 @@ interface ChatMarkdownProps {
   // SCIENT-FORK:END
   /**
    * Groups of folders the agent's files can be in, searched in order, each the latest first: where
-   * it worked before writing `text`, then its delegates' worktrees. Read when a link opens.
+   * it worked before writing `text`, then its delegates' worktrees. `git` holds the folders
+   * `git -C` named, tried only once the workspace has no file for the link. Read when a link opens.
    */
-  agentDirectories?: (() => ReadonlyArray<AgentDirectoryGroup>) | undefined;
+  agentDirectories?:
+    | (() => {
+        readonly worked: ReadonlyArray<AgentDirectoryGroup>;
+        readonly git?: AgentDirectoryGroup;
+      })
+    | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   projectId?: ProjectId | undefined;
@@ -1011,7 +1018,7 @@ function useChatMarkdownState(
           ? (path) =>
               useRightPanelStore
                 .getState()
-                .openFile(threadRef, resolvePanelFilePath(threadRef, path, cwd))
+                .openFile(threadRef, resolvePanelFilePath(threadRef, projectPanelPath(path), cwd))
           : undefined,
       });
     void resolvePreview().then(
@@ -1340,24 +1347,31 @@ function useChatMarkdownState(
     }
     if (!agentDirectories) return caseInsensitiveMatch();
     // An unresolved project lookup falls back to the agent's working directories.
-    const groups = agentDirectories().map(
-      (group) => () =>
-        Promise.resolve()
-          .then(group)
-          .then(
-            (roots) => roots.filter((root) => root !== cwd),
-            () => [],
-          ),
-    );
+    const directories = agentDirectories();
+    const beyondWorkspace = (group: AgentDirectoryGroup) => () =>
+      Promise.resolve()
+        .then(group)
+        .then(
+          (roots) => roots.filter((root) => root !== cwd),
+          () => [],
+        );
     const literalFile = async (roots: ReadonlyArray<string>) => {
       const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
       const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
       if (metadata._tag !== "Success") return null;
       return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
     };
+    const findIn = (groups: ReadonlyArray<AgentDirectoryGroup>) =>
+      findAgentReplyFile(
+        workspaceRelativePath,
+        groups.map(beyondWorkspace),
+        literalFile,
+        searchRoot,
+      );
     return (
-      (await findAgentReplyFile(workspaceRelativePath, groups, literalFile, searchRoot)) ??
-      caseInsensitiveMatch()
+      (await findIn(directories.worked)) ??
+      caseInsensitiveMatch() ??
+      (directories.git ? findIn([directories.git]) : null)
     );
   };
   // SCIENT-FORK:START — every file link asks the environment what it means
@@ -1435,11 +1449,12 @@ function useChatMarkdownState(
         ? canPreviewMedia
           ? null
           : homeRelativePath
-        : (fileLinkMeta.workspaceRelativePath ??
-          (!canPreviewMedia && isAbsolutePath(fileLinkMeta.filePath)
+        : // SCIENT-FORK:END
+          fileLinkMeta.workspaceRelativePath !== null
+          ? projectPanelPath(fileLinkMeta.workspaceRelativePath)
+          : !canPreviewMedia && isHostPath(fileLinkMeta.filePath)
             ? fileLinkMeta.filePath
-            : null));
-    // SCIENT-FORK:END
+            : null;
 
     return (
       <MarkdownFileLink
@@ -2671,7 +2686,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     // SCIENT-FORK:START — rich fences (Mermaid, Plotly, Vega) render once they close, even
     // mid-stream; unfinished source stays readable while its renderer loads. An empty fence
     // has nothing to draw, so it stays a plain code block.
-    const fenceMeta = extractPreCodeMeta(node);
+    const fenceMeta = extractPreCodeMeta(node, text);
     const fenceTitle = extractFenceTitle(fenceMeta);
     const richFenceKind =
       codeBlock.code.trim().length > 0 ? resolveScientRichFenceKind(language) : null;

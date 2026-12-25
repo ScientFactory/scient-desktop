@@ -31,7 +31,6 @@ export interface DriverOption {
   /** The schema and generic fields owned by the provider package. */
   readonly clientDefinition: CoreProviderClientDefinition;
   readonly settingsSchema: ProviderSettingsSchema;
-  readonly supportsCustomModels?: boolean;
   readonly environmentFields?: readonly ProviderEnvironmentFieldDefinition[];
   readonly hasDefaultInstance?: boolean;
   readonly badgeLabel?: string;
@@ -62,18 +61,14 @@ const metadataByDriver: Readonly<
   // SCIENT-FORK: people still look for the old name.
   cursor: { searchAliases: ["cursor"] },
   // oxlint-disable-next-line t3code/no-untranslated-copy -- company name
-  droid: { vendorLabel: "Factory", searchAliases: ["factory"], supportsCustomModels: false },
+  droid: { vendorLabel: "Factory", searchAliases: ["factory"] },
   antigravity: {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- company name
     vendorLabel: "Google",
     accountLabel: msg("Gemini subscription"),
     searchAliases: ["google", "gemini"],
-    supportsCustomModels: false,
   },
-  pi: { supportsCustomModels: false },
-  omp: { supportsCustomModels: false },
-  scient: { supportsCustomModels: false },
-  acpRegistry: { hasDefaultInstance: false, supportsCustomModels: false },
+  acpRegistry: { hasDefaultInstance: false },
   muse: { badgeLabel: msg("Beta") },
 };
 
