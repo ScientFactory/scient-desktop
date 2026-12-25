@@ -35,7 +35,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
-import { openApp } from "../../../test/openApp";
+import { loadAppCode, openApp } from "../../../test/openApp";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the one seam `fakeEnvironment` plugs into; everything above the wire is the app's own.
 vi.mock(
@@ -49,6 +49,8 @@ vi.mock(
     return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
   },
 );
+
+await loadAppCode("/settings/accounts");
 
 const AT = "2026-12-24T00:00:00.000Z";
 const DRIVE = ConnectorId.make("con_drive000");

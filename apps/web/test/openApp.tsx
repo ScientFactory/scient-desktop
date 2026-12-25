@@ -9,6 +9,16 @@ import { render } from "./render";
 type AppRouter = ReturnType<typeof getRouter>;
 
 /**
+ * Loads the code of the routes `path` opens. Awaited at the top of a file, it keeps that load,
+ * most of a first open on a slow machine, off the test's clock.
+ */
+export async function loadAppCode(path: string) {
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  const { matchedRoutes } = router.getMatchedRoutes(path);
+  await Promise.all(matchedRoutes.map((route) => router.loadRouteChunk(route)));
+}
+
+/**
  * Boots the whole app at `path`, with onboarding done. Install the fake environment first.
  * `beforeRender` gets the loaded router, for a test that watches where the first render goes.
  */
