@@ -3320,6 +3320,11 @@ Threads any link starts already get Accounts, connectors and WhatsApp the way lo
 Accounts and connector tools act as the calling thread, so a link reaches them through a thread it
 starts there.
 
+On 2026-12-24 the owner decided when Scient may close an agent's Compute session: only an idle one,
+and only when another session needs its slot. There is no idle timer, and saving and restoring session
+variables is not being built for now. Another agent may take the slot of a session unused for 10
+minutes; see "Room on the host" in `docs/internals/scient-compute.md`.
+
 Known limits still to remove, each after its check:
 
 - **Browser tabs without a profile:** first protect tabs where a connector waits for the user to
@@ -3363,17 +3368,33 @@ starts by itself out of the wrong session.
 ## Connector system and the MCP gateway (Decision A)
 
 The owner decided on 2026-12-07 that Scient's connector system is the product feature, always on
-and not in Labs, and `ConnectorRuntime` stays Scient's one relay and OAuth broker. T3 removed its Labs switch in #64068.
-`ScientMcpGatewayGate.ts` keeps gateway routing off in the session manager and the
-live settings service. Gateway sign-in checks that service. An old saved or managed
-setting cannot turn the gateway back on. See `serverSettings.scient.test.ts`. The Labs toggle, settings navigation and settings search entries for
-`/settings/tools` stay hidden while the gateway is off. T3's own Settings → Tools servers (#47948)
-stay supported. T3's gateway includes a destination guard, instance binding, and settings
-re-checks, but lacks Scient's address egress policy, per-agent grants, delivery receipts,
-empty-server fallback, local stdio transport, and support for Muse, Pi, and Scient Agent. Pure
-upstream trust helpers may be reused; never instantiate a second token store or OAuth broker. RFC
-9207 `iss` callback validation is a separate follow-up for `ConnectorOAuth` (upstream does not
-check `iss` in callback either).
+and not in Labs, and `ConnectorRuntime` stays Scient's one relay and OAuth broker. On 2026-12-24 he
+confirmed it after T3's gateway left Labs (#64068), and asked for T3's to be fully off, never partly on.
+
+**T3's MCP gateway (#47943, #64068) is not mounted.** `server.ts` and `server.testkit.ts` leave out
+`McpGateway`, `McpClientOAuth`, `CommandRelay` and the `/mcp/up` route (`McpGatewayHttp`). Provider
+sessions, the Claude adapter and `McpSignIn` look these services up with `Effect.serviceOption`, so
+without them no session is routed, no sign-in is started, refreshed or sent, and no command server is
+started by T3. Nothing depends on a setting or a managed policy. When aligning:
+
+- Take T3's changes to the gateway's own files and tests as they come; they build and run, unmounted.
+- Never restore those layers in `server.ts` or its testkit. `server.mcpGateway.scient.test.ts` fails
+  if the route returns, and its type check fails if `server.ts` provides one of the services. Run the
+  server type check to see that one. `McpSignIn.scient.test.ts` covers sign-out without the gateway.
+- Check that a new T3 consumer also takes the services as optional and does nothing without them.
+- `ScientMcpGatewayGate.ts` tells the code that runs either way that the gateway is off: the session
+  manager, and the live settings service that `McpSignIn` asks. See `serverSettings.scient.test.ts`.
+- Keep Tools out of settings navigation and search on web and both mobile apps.
+- Keep `canSetMcpStartup` (`client-runtime/toolsSettings.ts`) `false`. Without the gateway every
+  command server starts with every session, so there is no choice to offer. Extensions also opens
+  that form.
+
+T3's own Settings → Tools servers (#47948) stay supported, and agents reach them directly. T3's
+gateway includes a destination guard, instance binding, and settings re-checks, and starts command
+servers on first use. It lacks Scient's address egress policy, per-agent grants, delivery receipts,
+empty-server fallback, and support for Muse, Pi, and Scient Agent. Pure
+upstream trust helpers may be reused; never instantiate a second token store or OAuth broker.
+`ConnectorOAuth` checks the callback's RFC 9207 `iss`, which upstream does not.
 
 ## Agent device access on by default
 

@@ -71,6 +71,7 @@ interface FakeBridge {
   readonly stallCancellation: () => void;
   readonly cancellationStarted: Effect.Effect<void>;
   readonly restartReceived: Effect.Effect<void>;
+  readonly startKernelReceived: Effect.Effect<void>;
   readonly allowCancellation: Effect.Effect<void>;
   readonly respond: (responder: Responder) => void;
 }
@@ -163,6 +164,7 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
   const exited = yield* Deferred.make<number, DuplexProcessError>();
   const cancellationStarted = yield* Deferred.make<void>();
   const restartReceived = yield* Deferred.make<void>();
+  const startKernelReceived = yield* Deferred.make<void>();
   const cancellationAllowed = yield* Deferred.make<void>();
   const received: ComputeProtocolMessage[] = [];
   const inboundDecoder = makeComputeFrameDecoder();
@@ -204,6 +206,9 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
           const command = yield* decodeComputeProtocolMessage(frame).pipe(Effect.orDie);
           received.push(command);
           if (command.type === "restart") yield* Deferred.succeed(restartReceived, undefined);
+          if (command.type === "start-kernel") {
+            yield* Deferred.succeed(startKernelReceived, undefined);
+          }
           for (const reply of responder(command)) {
             yield* say({ generation: command.generation, ...reply });
           }
@@ -240,6 +245,7 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
     },
     cancellationStarted: Deferred.await(cancellationStarted),
     restartReceived: Deferred.await(restartReceived),
+    startKernelReceived: Deferred.await(startKernelReceived),
     allowCancellation: Deferred.succeed(cancellationAllowed, undefined).pipe(Effect.asVoid),
     respond: (next) => {
       responder = next;
@@ -480,6 +486,30 @@ describe("jupyter bridge handshake", () => {
       // A bridge that will not talk still has to be taken down, or every failed
       // start would leak an interpreter.
       expect(bridge.cancels()).toBeGreaterThan(0);
+    }),
+  );
+
+  it.effect("says why a kernel that died while starting could not start", () =>
+    Effect.gen(function* () {
+      const bridge = yield* makeFakeBridge();
+      const healthy = healthyResponder(
+        (command) => (command.payload as { ownerToken: string }).ownerToken,
+      );
+      bridge.respond((command) => (command.type === "start-kernel" ? [] : healthy(command)));
+      const opening = yield* Effect.scoped(openChannel(bridge)).pipe(Effect.flip, Effect.forkChild);
+      yield* bridge.startKernelReceived;
+      // The kernel inherits the bridge's stderr, so its import error lands there; the bridge
+      // then reports the dead kernel and exits.
+      yield* bridge.writeStderr("ImportError: DLL load failed while importing _zmq\n");
+      // The stderr pump is a separate fibre; let it land before the failure.
+      yield* Effect.yieldNow;
+      yield* bridge.say({
+        type: "fatal",
+        payload: { reason: "Protocol error: Kernel died before replying to kernel_info" },
+      });
+      const failure = yield* Fiber.join(opening);
+      expect(failure.message).toContain("Kernel died before replying");
+      expect(failure.message).toContain("DLL load failed while importing _zmq");
     }),
   );
 

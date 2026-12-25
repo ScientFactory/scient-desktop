@@ -7,11 +7,14 @@ import * as NodeTimersPromises from "node:timers/promises";
 import { ComputeRuntimeError } from "@scientfactory/compute";
 import type { ExecutionProcessPort } from "@scientfactory/execution";
 import {
+  runtimeFilesystem,
   tryAcquireManagedRuntimeMutationLock,
   type ManagedRuntimeMutationLock,
 } from "@scientfactory/provider-runtime";
 import * as Effect from "effect/Effect";
 
+import { markComputeFailure } from "../../telemetry/ComputeFailures.ts";
+import { isInstallerNetworkFailure } from "../../telemetry/PackageInstallAnalytics.ts";
 import { privateKernelDirectory } from "./KernelSpecs.ts";
 import {
   managedPythonProvisioningEnvironment,
@@ -44,6 +47,8 @@ const kernelPresent = (directory: string) =>
 
 const PUBLICATION_ATTEMPTS = 600;
 const PUBLICATION_RETRY_MS = 50;
+/** Per move, of which there are at most three, so they end before another server stops waiting. */
+const PUBLICATION_MOVE_BUDGET_MS = 8_000;
 
 /** One folder per interpreter and version, since compiled packages are built for one. */
 export function makePythonPrivateKernels(input: {
@@ -53,9 +58,12 @@ export function makePythonPrivateKernels(input: {
   readonly uv: (signal: AbortSignal) => Promise<string>;
   /** Takes the lock servers publish a kernel folder under; undefined while another holds it. */
   readonly tryLock?: (lockPath: string) => Promise<ManagedRuntimeMutationLock | undefined>;
+  /** Moves folders, waiting out the brief locks Windows takes on files uv just wrote. */
+  readonly filesystem?: Pick<typeof runtimeFilesystem, "rename">;
 }) {
   const installing = new Map<string, Promise<void>>();
   const tryLock = input.tryLock ?? tryAcquireManagedRuntimeMutationLock;
+  const { rename } = input.filesystem ?? runtimeFilesystem;
 
   // Publishing takes milliseconds; a lock left by a server that exited is reclaimed at once.
   const lockPublication = async (directory: string, signal: AbortSignal) => {
@@ -108,16 +116,21 @@ export function makePythonPrivateKernels(input: {
         if (await kernelPresent(directory)) return;
         // A lock taken over no longer keeps others out, so nothing here may be moved.
         held.signal.throwIfAborted();
+        // On Windows a folder cannot be renamed while any file in it is open, and antivirus
+        // scanning reads the files uv just wrote, so each move retries through that.
+        const windowsRetryBudgetMs = PUBLICATION_MOVE_BUDGET_MS;
+        const moving = { signal: AbortSignal.any([signal, held.signal]), windowsRetryBudgetMs };
         const previous = `${directory}.previous-${NodeCrypto.randomUUID()}`;
-        const replaced = await NodeFSP.rename(directory, previous).then(
+        const replaced = await rename(directory, previous, moving).then(
           () => true,
           (cause: NodeJS.ErrnoException) => {
             if (cause.code !== "ENOENT") throw cause;
             return false;
           },
         );
-        await NodeFSP.rename(staging, directory).catch(async (cause: unknown) => {
-          if (replaced) await NodeFSP.rename(previous, directory).catch(() => undefined);
+        await rename(staging, directory, moving).catch(async (cause: unknown) => {
+          if (replaced)
+            await rename(previous, directory, { windowsRetryBudgetMs }).catch(() => undefined);
           throw cause;
         });
         if (replaced)
@@ -143,13 +156,18 @@ export function makePythonPrivateKernels(input: {
         await pending;
         return directory;
       },
-      catch: (cause) =>
-        kernelError(
-          `Scient could not add a kernel for this Python: ${
-            cause instanceof Error ? cause.message : String(cause)
-          }`,
-          cause,
-        ),
+      catch: (cause) => {
+        const detail = cause instanceof Error ? cause.message : String(cause);
+        // Adding the kernel is Scient's own step, whoever's Python it is for.
+        return markComputeFailure(
+          kernelError(`Scient could not add a kernel for this Python: ${detail}`, cause),
+          {
+            attribution: isInstallerNetworkFailure(detail)
+              ? { failureOwner: "external", failureCategory: "network" }
+              : { failureOwner: "scient", failureCategory: "installer-unavailable" },
+          },
+        );
+      },
     });
   };
 

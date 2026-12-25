@@ -101,7 +101,10 @@ import { makeRunningForkTextSnapshots } from "./scient-fork/runningForkSource.ts
 // SCIENT-FORK:START — refused child threads cannot route or reserve positions.
 import { makeRefusedChildThreads } from "./scient-fork/RefusedChildThreads.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — a Stop before native acceptance settles the declined start.
+// SCIENT-FORK:START — Stop before a receipt handles both accepted and declined starts.
+import * as Cache from "effect/Cache";
+import * as Deferred from "effect/Deferred";
+import { ImmediateStartInterrupts } from "./scient-fork/PendingStartInterrupt.ts";
 import {
   cancelDeclinedPendingStart,
   settleCancelledStart,
@@ -904,6 +907,7 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const immediateInterrupts = yield* ImmediateStartInterrupts; // SCIENT-FORK
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -2596,21 +2600,41 @@ export const layer: Layer.Layer<
           const shouldStartProviderTurn = input.shouldStartProviderTurn;
           if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
             rootTurnOwnershipChecked = true;
-            // Stop plans under this lock from stored turns. Storing the first turn and rechecking
-            // the attempt under it means Stop either saw the turn or already settled the run.
-            const [stored, owned] = yield* threadCommands.withLock(
+            // SCIENT-FORK:START — steering also supersedes an attempt. Only a recorded
+            // Stop on this attempt targets earlier background work on the provider thread.
+            const { stored, owned, immediate } = yield* threadCommands.withLock(
               input.run.threadId,
-              Effect.all([
-                ingestDelivered(event, deliveredEvent),
-                shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
-              ]),
+              Effect.gen(function* () {
+                const owned = yield* shouldStartProviderTurn().pipe(
+                  Effect.orElseSucceed(() => true),
+                );
+                const stopped =
+                  !owned &&
+                  (yield* (
+                    input.shouldFinalizeRun?.().pipe(Effect.orElseSucceed(() => false)) ??
+                    Effect.succeed(false)
+                  )) &&
+                  (yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false));
+                const immediate = stopped ? yield* Deferred.make<boolean>() : undefined;
+                // Register before the worker can see the receipt.
+                if (immediate !== undefined)
+                  yield* Cache.set(immediateInterrupts, input.attempt.id, {
+                    turnId: startedRootTurn.id,
+                    stopped: immediate,
+                  });
+                const stored = yield* ingestDelivered(event, deliveredEvent);
+                return { stored, owned, immediate };
+              }),
             );
             storedEventCount = stored;
             if (!owned) {
-              // Steering also supersedes an attempt. Only a recorded Stop should end its children.
+              // A current Stop must also reach work left by earlier turns. Keep the adapter's
+              // session-close fallback for a recorded Stop that already settled the attempt.
               const closeSession =
-                input.session.closeSessionOnStop === true &&
-                (yield* input.loadRunInterruptReason?.() ?? Effect.undefined) !== undefined;
+                immediate !== undefined ||
+                (input.session.closeSessionOnStop === true &&
+                  (yield* input.loadRunInterruptReason?.() ?? Effect.undefined) !== undefined);
+              // SCIENT-FORK:END
               yield* Ref.get(latestProviderThread).pipe(
                 Effect.flatMap((providerThread) =>
                   input.session.interruptTurn({
@@ -2619,6 +2643,14 @@ export const layer: Layer.Layer<
                     ...(closeSession ? { requestRuntimeRestart: true } : {}),
                   }),
                 ),
+                // SCIENT-FORK:START — a failed immediate control must leave the durable retry eligible.
+                Effect.onExit((exit) =>
+                  immediate === undefined
+                    ? Effect.void
+                    : Deferred.succeed(immediate, Exit.isSuccess(exit)),
+                ),
+                Effect.onError(() => Cache.invalidate(immediateInterrupts, input.attempt.id)),
+                // SCIENT-FORK:END
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
@@ -3272,4 +3304,4 @@ export const layer: Layer.Layer<
       }),
     } satisfies RunExecutionServiceV2Shape);
   }),
-);
+).pipe(Layer.provide(ImmediateStartInterrupts.layer)); // SCIENT-FORK

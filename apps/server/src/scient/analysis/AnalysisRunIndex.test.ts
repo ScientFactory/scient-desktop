@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import { AnalysisRunIndex, layer } from "./AnalysisRunIndex.ts";
@@ -100,6 +101,33 @@ describe("AnalysisRunIndex", () => {
         200,
       );
     }).pipe(Effect.provide(indexLayer)),
+  );
+
+  it.effect("skips a row it cannot read and still pages past it", () =>
+    Effect.gen(function* () {
+      const index = yield* AnalysisRunIndex;
+      const sql = yield* SqlClient.SqlClient;
+      const mutation = yield* index.beginMutation("project-1");
+      yield* index.replaceProject(
+        "project-1",
+        [0, 1, 2, 3].map((id) => summary(id)),
+        mutation,
+      );
+      // What a run written by another version looks like to this one.
+      yield* sql`
+        UPDATE scient_analysis_run_index SET summary_json = '{"contractVersion":99}'
+        WHERE run_id = 'run-00002'
+      `;
+      const first = yield* index.list({ projectId: "project-1", limit: 2 });
+      expect(first.runs.map((run) => run.receipt.runId)).toEqual(["run-00003"]);
+      const second = yield* index.list({
+        projectId: "project-1",
+        limit: 2,
+        cursor: first.nextCursor!,
+      });
+      expect(second.runs.map((run) => run.receipt.runId)).toEqual(["run-00001", "run-00000"]);
+      expect(yield* index.listRetainedTerminal("project-1")).toHaveLength(3);
+    }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SqlitePersistenceMemory)))),
   );
 
   it.effect("never marks an obsolete or incrementally incomplete projection generation clean", () =>

@@ -119,6 +119,17 @@ pinned identity. Older apps safely lack this new same-date update capability.
 
 ## Automated path
 
+`managed-provider-runtime-updates.yml` also accepts the `scient-agent-release-published`
+repository dispatch from Agent publication. It qualifies only Scient. The payload
+`{tag, sha, repository: "ScientFactory/scient-agent"}` is a notification, not a
+catalog override: discovery still resolves the official stable release, and all native
+qualification and full candidate mirror checks still precede publication. A delayed
+notification cannot publish an older release. Agent needs a token scoped to dispatch to
+this repository; its own `GITHUB_TOKEN` cannot cross repositories. The Agent sender's
+`DESKTOP_QUALIFICATION_TOKEN` must be provisioned separately; adding the receiver does
+not configure that credential. Desktop's existing release app credentials still own
+catalog publication. No runtime activates without its existing local qualification.
+
 `managed-provider-runtime-updates.yml` runs every two hours and may also be
 started manually. It invokes `managed-provider-runtime-update-provider.yml`
 once for each of Codex, Claude, Antigravity, Cursor, Droid,

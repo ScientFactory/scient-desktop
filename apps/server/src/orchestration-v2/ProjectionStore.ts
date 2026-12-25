@@ -63,6 +63,9 @@ import {
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+// SCIENT-FORK:START
+import { OPENROUTER_SPENDING_LIMIT_CODE } from "@t3tools/shared/usageLimits";
+// SCIENT-FORK:END
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 // SCIENT-FORK:START — Scient's thread-shell fields and completed-answer marker.
 import {
@@ -8012,8 +8015,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     // The latest run's usage-limit reset is after the run ended.
     const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
+    // SCIENT-FORK:START — retrying cannot lift an OpenRouter limit that never resets.
+    const neverResets = (alias: string) => {
+      const failed = sql.literal(alias);
+      return sql`(json_extract(${failed}.payload_json, '$.failure.code') IS ${OPENROUTER_SPENDING_LIMIT_CODE}
+        AND json_extract(${failed}.payload_json, '$.failure.resetAt') IS NULL)`;
+    };
+    // SCIENT-FORK:END
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
+      AND NOT ${neverResets("item")}
     )`;
     // The refused continuation `from` retried, when it was one too; mirrors usageLimitRecoveryResetAt.
     const refusedSourceOf = (alias: string, from: string) => {
@@ -8027,6 +8038,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           SELECT json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
             AND NOT COALESCE(julianday(json_extract(error.payload_json, '$.failure.resetAt'))
               > julianday(COALESCE(${run}.completed_at, ${run}.requested_at)), 0)
+            AND NOT ${neverResets("error")}
           FROM orchestration_v2_projection_turn_items error
           WHERE error.thread_id = t.thread_id AND error.run_id = ${run}.run_id
             AND error.type = 'error' AND error.status = 'failed'
@@ -8185,6 +8197,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             row.last_error,
           );
           if (summary.lastErrorClass !== "usage_limit") continue;
+          // SCIENT-FORK:START — it limits OpenRouter, not the instance whose launches this holds.
+          if (
+            options.activeLimitsOnly &&
+            item.type === "error" &&
+            item.failure.code === OPENROUTER_SPENDING_LIMIT_CODE
+          )
+            continue;
+          // SCIENT-FORK:END
           const refusedSource =
             !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
           candidates.push({

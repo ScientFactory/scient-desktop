@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { EventSinkV2 } from "./EventSink.ts"; // SCIENT-FORK: count what Stop committed.
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -86,6 +87,7 @@ const now = DateTime.makeUnsafe("2026-11-11T20:00:00.000Z");
 const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
   scope: string,
   openSession = false,
+  phase: "starting" | "awaiting receipt" | "running" = "running",
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -96,7 +98,8 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
   const seededRunId = RunId.make(`run:${scope}`);
   const seededAttemptId = RunAttemptId.make(`attempt:${scope}:1`);
   const seededRoot = NodeId.make(`node:${scope}:original`);
-  const seededTurnId = ProviderTurnId.make(`provider-turn:${scope}:original`);
+  const seededTurnId =
+    phase === "running" ? ProviderTurnId.make(`provider-turn:${scope}:original`) : null;
   yield* orchestrator.dispatch({
     type: "thread.create",
     commandId: CommandId.make(`create:${scope}`),
@@ -182,7 +185,7 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
       // SCIENT-FORK: Scient runs capture their modes; a run without them restarts on a promoted steer.
       runtimeMode: "full-access",
       interactionMode: "default",
-      status: "running",
+      status: phase === "starting" ? "starting" : "running",
       requestedAt: now,
       startedAt: now,
       completedAt: null,
@@ -227,28 +230,30 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
       providerThreadId: seededProviderThreadId,
       providerTurnId: seededTurnId,
       reason: "initial",
-      status: "running",
-      startedAt: now,
+      status: phase === "starting" ? "pending" : "running",
+      startedAt: phase === "starting" ? null : now,
       completedAt: null,
     },
   });
-  yield* projections.apply({
-    id: EventId.make(`${scope}:turn`),
-    type: "provider-turn.updated",
-    threadId: seededThreadId,
-    occurredAt: now,
-    payload: {
-      id: seededTurnId,
-      providerThreadId: seededProviderThreadId,
-      nodeId: seededRoot,
-      runAttemptId: seededAttemptId,
-      nativeTurnRef: { driver: adapter.driver, nativeId: `turn:${scope}`, strength: "strong" },
-      ordinal: 1,
-      status: "running",
-      startedAt: now,
-      completedAt: null,
-    },
-  });
+  if (seededTurnId !== null) {
+    yield* projections.apply({
+      id: EventId.make(`${scope}:turn`),
+      type: "provider-turn.updated",
+      threadId: seededThreadId,
+      occurredAt: now,
+      payload: {
+        id: seededTurnId,
+        providerThreadId: seededProviderThreadId,
+        nodeId: seededRoot,
+        runAttemptId: seededAttemptId,
+        nativeTurnRef: { driver: adapter.driver, nativeId: `turn:${scope}`, strength: "strong" },
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+  }
 
   const record = (commandId: string, nodeId: NodeId, turnItemId: TurnItemId) =>
     orchestrator.dispatch({
@@ -502,3 +507,37 @@ it.effect(
       yield* orchestrator.awaitActiveSteerDelivery(interrupted.threadId);
     }).pipe(Effect.provide(layerTest)),
 );
+
+// SCIENT-FORK:START — exercise Stop through the private run and secret-card fixture above.
+it.effect.each(["starting", "awaiting receipt", "running"] as const)(
+  "commits one cancellation for a pending secret card when Stop interrupts a run (%s)",
+  (phase) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSinkV2;
+      const run = yield* seedRunningTurn("secret-stop", true, phase);
+      const card = TurnItemId.make("turn-item:secret:stop");
+      yield* run.record("open:stop", run.rootNodeId, card);
+      const commandId = CommandId.make("stop-while-secret");
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId,
+        threadId: run.threadId,
+        runId: run.runId,
+        reason: "user_stop",
+        holdQueue: true,
+      });
+
+      // A projection alone cannot distinguish duplicate writes of the same cancellation.
+      const committed = yield* sink.readByCommandId({ commandId }).pipe(Stream.runCollect);
+      const cancelled = committed.filter(
+        ({ event }) =>
+          event.type === "turn-item.updated" &&
+          event.payload.type === "secret_request" &&
+          event.payload.id === card &&
+          event.payload.secretStatus === "cancelled",
+      );
+      assert.lengthOf(cancelled, 1);
+    }).pipe(Effect.provide(layerTest)),
+);
+// SCIENT-FORK:END

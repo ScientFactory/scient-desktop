@@ -310,7 +310,8 @@ function McpServerForm({
               </T>
             </p>
           </div>
-          {http ? null : (
+          {/* SCIENT-FORK: hidden, not greyed out, when there is no choice */}
+          {http || !canSetStartup ? null : (
             <label className="flex items-start justify-between gap-6 text-sm">
               <span className="grid gap-0.5">
                 <span className="font-medium">{m(STARTUP_LABEL)}</span>

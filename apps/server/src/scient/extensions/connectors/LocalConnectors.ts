@@ -22,6 +22,7 @@ import {
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -38,8 +39,11 @@ import {
   type SessionMark,
 } from "../../accounts/connectorSessions.ts";
 import { latestHistory } from "../../storage/FolderHistory.ts";
+import { agentProcessEnvironment } from "../../../provider/agentProcessEnvironment.ts";
 import { downloadBundle } from "./LocalBundleDownload.ts";
 import type { ConnectorFetch } from "./ConnectorOutbound.ts";
+import type { PluginProgram } from "../ExtensionsServices.ts";
+import { AGENT_PLUGIN_MANIFEST_FILE, agentPluginIdentity } from "../plugins/AgentPluginPackage.ts";
 import type { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import {
   parseScientPluginManifest,
@@ -57,6 +61,7 @@ import {
   inspectionOf,
   manifestSignIn,
   manifestWorkingDirectory,
+  manifestStartsWithChat,
   platformUnavailable,
   readBundleManifest,
   readFolderManifest,
@@ -68,7 +73,11 @@ import {
 import {
   folderServers,
   type ImportedServer,
+  fillReferences,
   importableSummary,
+  importedRemoteInput,
+  isImportedKey,
+  isRemote,
   keyArgument,
   looksLikeKey,
   readImportableServers,
@@ -143,6 +152,30 @@ type LocalTarget = Extract<
       | "registry-bundle";
   }
 >;
+/** A stdio server an installed plugin declares, run from the plugin's own folder. */
+interface PluginProgramTarget {
+  readonly type: "plugin-program";
+  readonly name: string;
+  readonly description: string | undefined;
+  readonly program: PluginProgram;
+}
+type PrepareTarget = LocalTarget | PluginProgramTarget;
+
+/**
+ * The plugin's author wrote these values; they are part of the package, not keys someone typed,
+ * so they stay as written rather than becoming questions.
+ */
+const pluginProgramManifest = (target: PluginProgramTarget, displayName: string) =>
+  generatedManifest({
+    name: slug(target.name),
+    displayName,
+    description: target.description,
+    command: target.program.command,
+    args: target.program.args,
+    fixed: target.program.env,
+    variables: [],
+    workingDirectory: target.program.cwd,
+  });
 
 const invalid = (message: string) => new ExtensionsError({ reason: "invalid-input", message });
 const unsupported = (message: string) => new ExtensionsError({ reason: "unsupported", message });
@@ -276,19 +309,6 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   const started = new Map<string, Set<string>>();
   /** Every session cookie value a running copy may hold, kept across new sign-ins. */
   const startedCookies = new Map<string, Set<string>>();
-  /** The Accounts revision and key values each connector last started with, per project. */
-  const authorized = new Map<
-    string,
-    {
-      readonly revision: number | undefined;
-      readonly values: string;
-      /** A copy started with other key values while older copies may still run. */
-      readonly mixed: boolean;
-    }
-  >();
-  const authorizationKey = (connectorId: string, projectId: ProjectId | undefined) =>
-    `${connectorId}\u0000${projectId ?? ""}`;
-
   /** Parsed manifests by folder, re-read when the file changes. */
   const manifests = new Map<
     string,
@@ -349,7 +369,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   });
 
   const summarize = Effect.fn("LocalConnectors.summarize")(function* (
-    record: Pick<ConnectorRecord, "connectorId">,
+    record: Pick<ConnectorRecord, "connectorId" | "source">,
     local: LocalLaunchRecord,
     names: ReadonlyMap<VaultSecretRef, string>,
   ): Effect.fn.Return<Omit<LocalConnectorSummary, "running">> {
@@ -391,11 +411,20 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     );
     if (signIn?.state === "missing") missing.push(`Sign-in to ${hostOf(signIn.site)}`);
     const author = manifest.author?.name?.trim();
+    const program = programOf(
+      manifest,
+      local.directory,
+      yield* directories,
+      yield* HostProcess.Platform,
+    );
+    // Only a plugin's connector is added before its program is known to be here.
+    const missingProgram =
+      record.source.type === "plugin" ? yield* withFiles(programUnavailable(program)) : undefined;
     return {
       ...base,
-      commandLine: commandLineOf(
-        programOf(manifest, local.directory, yield* directories, yield* HostProcess.Platform),
-      ),
+      startWithEveryChat: local.startWithEveryChat ?? manifestStartsWithChat(manifest),
+      commandLine: commandLineOf(program),
+      ...(missingProgram === undefined ? {} : { missingProgram }),
       version: manifest.version.trim(),
       ...(author ? { author } : {}),
       setup,
@@ -516,10 +545,26 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
    * values only that app hands it (Codex `env_vars` that are not in the user's environment and
    * are not keys Scient could ask for).
    */
+  /** What a program gets, so an imported file can't read Scient's own variables either. */
+  const userEnvironment = Effect.gen(function* () {
+    return agentProcessEnvironment({
+      baseEnv: yield* HostProcess.Environment,
+      platform: yield* HostProcess.Platform,
+    });
+  });
+
   const importProblem = Effect.fn("LocalConnectors.importProblem")(function* (
     server: ImportedServer,
   ) {
-    const env = yield* HostProcess.Environment;
+    const env = yield* userEnvironment;
+    if (isRemote(server)) {
+      const input = importedRemoteInput(server, env);
+      if ("keyInAddress" in input)
+        return `${server.name} has a key in its web address. Add it by its web address, with the key as a header if it takes one.`;
+      return "missing" in input
+        ? `${server.name} needs ${input.missing.join(", ")} from the environment, which isn't set where Scient runs. Add it by its web address instead.`
+        : undefined;
+    }
     const appOnly = server.passEnv.filter(
       (name) => env[name] === undefined && server.env[name] === undefined && !looksLikeKey(name),
     );
@@ -536,6 +581,20 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       Effect.map((info) => info.type === "Directory"),
       Effect.orElseSucceed(() => false),
     );
+    // An Agent Plugins package: a root plugin.json that names an agent-plugins.org $schema.
+    const agentPlugin = isFolder
+      ? yield* fileSystem.readFile(path.join(input.path, AGENT_PLUGIN_MANIFEST_FILE)).pipe(
+          Effect.map(agentPluginIdentity),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    if (agentPlugin !== undefined) {
+      return {
+        kind: "plugin",
+        displayName: agentPlugin.displayName ?? agentPlugin.name ?? path.basename(input.path),
+      } satisfies LocalInspection;
+    }
+    // A bundle in the earlier Scient format: offered, so installing explains how to convert it.
     if (
       isFolder &&
       (yield* fileSystem
@@ -601,28 +660,53 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   ) {
     const found = yield* importable;
     // Only what would start here is offered; a server another app runs from inside itself is not.
+    const env = yield* userEnvironment;
+    const installedAs = (server: ImportedServer) => {
+      const address = isRemote(server) ? fillReferences(server.url, env).value : undefined;
+      return records.find((record) =>
+        address === undefined
+          ? record.local?.imported !== undefined &&
+            record.local.imported.name === server.name &&
+            sameSource(record.local.imported.source, server.source)
+          : URL.canParse(address) && record.url === new URL(address).href,
+      );
+    };
     const servers = yield* Effect.filter(found, (server) =>
-      records.some(
-        (record) =>
-          record.local?.imported !== undefined &&
-          record.local.imported.name === server.name &&
-          sameSource(record.local.imported.source, server.source),
-      )
+      installedAs(server) !== undefined
         ? Effect.succeed(true)
         : importProblem(server).pipe(Effect.map((problem) => problem === undefined)),
     );
     return servers.map((server): LocalImportableServer => {
-      const installed = records.find(
-        (record) =>
-          record.local?.imported !== undefined &&
-          record.local.imported.name === server.name &&
-          sameSource(record.local.imported.source, server.source),
-      );
+      const installed = installedAs(server);
       return {
         ...importableSummary(server),
         ...(installed === undefined ? {} : { installedConnectorId: installed.connectorId }),
       };
     });
+  });
+
+  const importedServer = Effect.fn("LocalConnectors.importedServer")(function* (
+    target: Extract<ConnectorAddInput["target"], { readonly type: "local-import" }>,
+  ) {
+    const servers =
+      target.source.type === "file" ? yield* folderServers(target.source.path) : yield* importable;
+    const server = servers.find(
+      (item) => item.name === target.name && sameSource(item.source, target.source),
+    );
+    if (server === undefined) return yield* invalid(`${target.name} is no longer set up there.`);
+    const problem = yield* importProblem(server);
+    if (problem !== undefined) return yield* unsupported(problem);
+    return server;
+  });
+
+  /** A hosted server another app uses, as Add takes it; undefined for one that is a program. */
+  const importedRemote = Effect.fn("LocalConnectors.importedRemote")(function* (
+    target: Extract<ConnectorAddInput["target"], { readonly type: "local-import" }>,
+  ) {
+    const server = yield* importedServer(target);
+    if (!isRemote(server)) return undefined;
+    const input = importedRemoteInput(server, yield* userEnvironment);
+    return "url" in input ? input : undefined;
   });
 
   /**
@@ -631,8 +715,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
    */
   const prepare = Effect.fn("LocalConnectors.prepare")(function* (
     connectorId: ConnectorId,
-    target: LocalTarget,
+    target: PrepareTarget,
     requestedName: string | undefined,
+    moving = false,
   ) {
     const platform = yield* HostProcess.Platform;
     const folderFor = (name: string) =>
@@ -640,8 +725,23 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     const created: Array<AccountSummary["accountId"]> = [];
     let owned: string | undefined;
     const cleanup = Effect.gen(function* () {
-      if (owned !== undefined)
-        yield* fileSystem.remove(owned, { recursive: true }).pipe(Effect.ignore);
+      if (owned !== undefined) {
+        const remove = fileSystem.remove(owned, { recursive: true, force: true });
+        yield* moving
+          ? remove.pipe(
+              Effect.tapError(() =>
+                Effect.logWarning("Could not discard the staged connector folder", { connectorId }),
+              ),
+              Effect.mapError(
+                () =>
+                  new ExtensionsError({
+                    reason: "state-unavailable",
+                    message: "Scient couldn't remove the unfinished connector's folder.",
+                  }),
+              ),
+            )
+          : remove.pipe(Effect.ignore);
+      }
       const accounts = Option.getOrUndefined(options.accounts);
       if (accounts !== undefined) {
         for (const accountId of created) yield* accounts.remove(accountId).pipe(Effect.ignore);
@@ -708,38 +808,38 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         }
         case "local-command":
         case "local-package":
-        case "local-import": {
+        case "local-import":
+        case "plugin-program": {
           let manifest: BundleManifest;
           if (target.type === "local-import") {
-            const servers: ReadonlyArray<ImportedServer> =
-              target.source.type === "file"
-                ? yield* folderServers(target.source.path)
-                : yield* importable;
-            const server = servers.find(
-              (item) => item.name === target.name && sameSource(item.source, target.source),
-            );
-            if (server === undefined) {
-              return yield* invalid(`${target.name} is no longer set up there.`);
-            }
+            const server = yield* importedServer(target);
+            if (isRemote(server)) return yield* unsupported(`${server.name} is a web address.`);
             const flag = keyArgument(server.args);
             if (flag !== undefined) {
               return yield* unsupported(
                 `${server.name} passes a key on its command line (${flag}), where other programs can read it. In ${server.sourceLabel}, give it the key in an environment variable instead, then add it again.`,
               );
             }
-            const problem = yield* importProblem(server);
-            if (problem !== undefined) return yield* unsupported(problem);
-            const env = yield* HostProcess.Environment;
+            const env = yield* userEnvironment;
             const entries = [
-              ...Object.entries(server.env).map(([name, value]) => ({
-                name,
-                value,
-                secret: looksLikeKey(name),
-              })),
-              // A key the app takes from its environment and this one lacks is asked for later.
-              ...server.passEnv
-                .filter((name) => env[name] === undefined && server.env[name] === undefined)
-                .map((name) => ({ name, value: "", secret: true })),
+              // An unset variable's value is asked for later.
+              ...Object.entries(server.env).map(([name, text]) => {
+                const filled = fillReferences(text, env);
+                const unset = filled.missing.length > 0;
+                return {
+                  name,
+                  value: unset ? "" : filled.value,
+                  secret: unset || isImportedKey(name, filled),
+                };
+              }),
+              // A key the app hands over from its environment; one missing here is asked for later.
+              ...server.passEnv.flatMap((name) => {
+                const value = env[name] ?? "";
+                return server.env[name] === undefined &&
+                  (value === "" || isImportedKey(name, { value, names: [name] }))
+                  ? [{ name, value, secret: true }]
+                  : [];
+              }),
             ];
             const variables = variablesOf(entries);
             manifest = generatedManifest({
@@ -750,11 +850,19 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
               args: server.args,
               fixed: variables.fixed,
               variables: variables.variables,
-              workingDirectory: server.cwd,
+              // Coding agents run a server in the project they work in; Claude Desktop has none.
+              workingDirectory:
+                server.cwd ??
+                (server.source.type === "app" && server.source.app === "claude-desktop"
+                  ? undefined
+                  : "project"),
             });
             keys = variables.keys;
             kind = "import";
             imported = { source: target.source, name: target.name };
+          } else if (target.type === "plugin-program") {
+            manifest = pluginProgramManifest(target, requestedName ?? target.name);
+            kind = "command";
           } else if (target.type === "local-command") {
             const flag = keyArgument(target.args);
             if (flag !== undefined) {
@@ -772,6 +880,8 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
               args: target.args,
               fixed: variables.fixed,
               variables: variables.variables,
+              // As an agent runs its own servers, so `.` and relative paths mean the project.
+              workingDirectory: "project",
             });
             keys = variables.keys;
             kind = "command";
@@ -821,6 +931,17 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
             registry = { name: target.name, version: target.version };
           }
           directory = folderFor(manifest.display_name ?? manifest.name);
+          if (moving) {
+            // Own the directory before writing so a partial manifest is discarded too.
+            yield* fileSystem
+              .makeDirectory(directory)
+              .pipe(
+                Effect.mapError(() =>
+                  unsupported("Scient couldn't create a folder for this connector."),
+                ),
+              );
+            owned = directory;
+          }
           yield* writeFolderManifest(directory, manifest);
           owned = directory;
           break;
@@ -829,7 +950,11 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       const manifest = yield* readFolderManifest(directory);
       const found = yield* directories;
       const program = programOf(manifest, directory, found, platform);
-      const unavailable = yield* withFiles(programUnavailable(program));
+      // A plugin's server is kept without its program (uvx, say): its page says what to install.
+      const unavailable =
+        target.type === "plugin-program"
+          ? undefined
+          : yield* withFiles(programUnavailable(program));
       if (unavailable !== undefined) return yield* unsupported(unavailable);
       const fields = bundleFields(manifest, found);
       // Refused now rather than at first use: a key on the command line is never passed.
@@ -864,12 +989,34 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return { ...prepared, cleanup };
   });
 
+  /** Point a plugin's connector at its package's current folders; false when it already is. */
+  const movePluginProgram = Effect.fn("LocalConnectors.movePluginProgram")(function* (
+    local: LocalLaunchRecord,
+    target: PluginProgramTarget,
+  ) {
+    const current = yield* manifestOf(local.directory);
+    const env = current.server.mcp_config?.env ?? {};
+    if (
+      env.PLUGIN_ROOT === target.program.env.PLUGIN_ROOT &&
+      env.PLUGIN_DATA === target.program.env.PLUGIN_DATA
+    )
+      return false;
+    const moved = pluginProgramManifest(target, current.display_name ?? target.name);
+    yield* writeFolderManifest(
+      local.directory,
+      { ...moved, name: current.name },
+      { replace: true },
+    );
+    return true;
+  });
+
   /** New settings and keys for an existing connector; answers it leaves out are kept. */
   const setup = Effect.fn("LocalConnectors.setup")(function* (
     record: ConnectorRecord,
     input: {
       readonly settings: LocalBundleSettingsInput;
       readonly keys: LocalKeysInput;
+      readonly startWithEveryChat?: boolean | undefined;
       readonly signIn?: string | undefined;
     },
   ) {
@@ -889,6 +1036,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return {
       ...rest,
       settings: { ...local.settings, ...settings },
+      ...(input.startWithEveryChat === undefined
+        ? {}
+        : { startWithEveryChat: input.startWithEveryChat }),
       keys,
       ...(signIn === undefined ? {} : { signIn }),
       // A sign-in chosen again is a fresh start; the next session finds out whether it works.
@@ -930,7 +1080,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
             readonly scheduledTaskId?: string | undefined;
           }
         | undefined,
-      mode: { readonly checking?: boolean } = {},
+      mode: { readonly checking?: boolean; readonly agent?: boolean } = {},
     ): Effect.fn.Return<CheckedStart, LocalLaunchError, FileSystem.FileSystem | Path.Path> {
       const local = record.local!;
       const manifest = yield* manifestOf(local.directory).pipe(
@@ -941,6 +1091,36 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       const found = yield* directories;
       const platform = yield* HostProcess.Platform;
       const fields = bundleFields(manifest, found);
+      // A revision belongs to one launch. Neither a newer copy nor a setup answerer
+      // should inherit another process's keys. Read it before resolving any of them.
+      let revision = yield* revisionOf;
+      const resolved = new Map<string, string | undefined>();
+      const keysCurrent = Effect.gen(function* () {
+        if (resolved.size === 0 || Option.isNone(options.accounts)) return true;
+        const next = yield* revisionOf;
+        if (next !== undefined && next === revision) return true;
+        for (const [key, previous] of resolved) {
+          const ref = local.keys[key];
+          if (ref === undefined) return false;
+          const value = yield* options.accounts.value
+            .resolveBound(
+              ref,
+              {
+                kind: "local-connector",
+                connectorId: record.connectorId,
+                connector: record.displayName,
+                key,
+                ...(location === undefined ? {} : { projectId: location.projectId }),
+              },
+              { auditAllowed: false },
+            )
+            .pipe(Effect.result);
+          if ((value._tag === "Success" ? Redacted.value(value.success) : undefined) !== previous)
+            return false;
+        }
+        revision = next;
+        return true;
+      });
       const answers: Record<string, SettingValue> = {};
       const missing: string[] = [];
       for (const field of fields) {
@@ -964,6 +1144,10 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
             ...(location === undefined ? {} : { projectId: location.projectId }),
           })
           .pipe(Effect.result);
+        resolved.set(
+          field.key,
+          value._tag === "Success" ? Redacted.value(value.success) : undefined,
+        );
         if (value._tag === "Success") answers[field.key] = Redacted.value(value.success);
         else missing.push(`${field.title} (its key in Accounts is unavailable)`);
       }
@@ -1032,9 +1216,11 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         );
         return {
           launch,
+          keysCurrent,
           credentials: NO_CREDENTIALS,
           missing: [signInProblem],
           waitingForSignIn: signingIn,
+          setupAnswerer: true,
         } satisfies CheckedStart;
       }
       if (mode.checking !== true && missing.length > 0) {
@@ -1058,10 +1244,18 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
           {},
           local.directory,
         );
-        return { launch, credentials: NO_CREDENTIALS, missing } satisfies CheckedStart;
+        return {
+          launch,
+          keysCurrent,
+          credentials: NO_CREDENTIALS,
+          missing,
+          setupAnswerer: true,
+        } satisfies CheckedStart;
       }
       if (signInProblem !== undefined) missing.push(signInProblem);
+      const plugin = record.source.type === "plugin";
       const built = yield* bundleLaunch({
+        literal: plugin,
         manifest,
         bundleDir: local.directory,
         platform,
@@ -1079,14 +1273,49 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
           location.worktreePath ??
           (Option.isSome(project) ? project.value.workspaceRoot : local.directory);
       } else if (where !== undefined && path.isAbsolute(where)) cwd = where;
+      if (plugin) {
+        // Persistent data can acquire symlinks after installation. Resolve on every launch.
+        const { PLUGIN_ROOT, PLUGIN_DATA } = built.launch.environment;
+        // The package may count on it at every start, also after someone cleared it.
+        if (PLUGIN_DATA !== undefined)
+          yield* fileSystem.makeDirectory(PLUGIN_DATA, { recursive: true, mode: 0o700 }).pipe(
+            Effect.mapError(
+              () =>
+                new LocalLaunchError({
+                  message: "Scient could not create the plugin's data folder.",
+                }),
+            ),
+          );
+        const within = (base: string, child: string) => {
+          const relative = path.relative(base, child);
+          return (
+            relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)
+          );
+        };
+        const root = [PLUGIN_ROOT, PLUGIN_DATA].find((base) => base && within(base, cwd));
+        const invalidDirectory = new LocalLaunchError({
+          message: "The plugin working directory is missing or outside its package or data folder.",
+        });
+        if (!root) return yield* invalidDirectory;
+        const [parent, actual] = yield* Effect.all([
+          fileSystem.realPath(path.dirname(root)),
+          fileSystem.realPath(cwd),
+        ]).pipe(Effect.mapError(() => invalidDirectory));
+        if (!within(path.join(parent, path.basename(root)), actual)) return yield* invalidDirectory;
+        cwd = actual;
+      }
       const launch = yield* resolveLocalLaunch(
         {
           ...built.launch,
           environment: { ...built.launch.environment, ...session.environment },
         },
-        built.secrets,
+        plugin ? undefined : built.secrets,
         cwd,
       );
+      const executable =
+        mode.agent && !path.isAbsolute(launch.executable)
+          ? yield* resolveCommandPath(launch.executable, { env: launch.environment })
+          : launch.executable;
       const values = Object.values(built.secrets);
       const known = started.get(record.connectorId) ?? new Set<string>();
       for (const value of values) known.add(value);
@@ -1095,16 +1324,25 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       const cookies = startedCookies.get(record.connectorId) ?? new Set<string>();
       for (const value of session.hide) cookies.add(value);
       startedCookies.set(record.connectorId, cookies);
-      const entry = authorizationKey(record.connectorId, location?.projectId);
-      const joined = values.join("\u0000");
-      const before = authorized.get(entry);
-      authorized.set(entry, {
-        revision: yield* revisionOf,
-        values: joined,
-        mixed: before !== undefined && (before.mixed || before.values !== joined),
-      });
       return {
         launch,
+        keysCurrent,
+        startWithEveryChat: local.startWithEveryChat ?? manifestStartsWithChat(manifest),
+        ...(mode.agent && executable
+          ? {
+              catalogInputs: [
+                platform,
+                executable,
+                manifests.get(local.directory)?.stamp,
+                manifest,
+                record.source,
+                local,
+                built.launch.environment,
+                built.secrets,
+                generation,
+              ],
+            }
+          : {}),
         credentials: credentialSet(Object.values(built.secrets), session.hide),
         liveCredentials: () => credentialsFor(record.connectorId),
         missing,
@@ -1293,73 +1531,36 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return yield* Effect.fail({ message: `Scient has no ${method.slice(0, 80)}.` });
   });
 
+  /** The Accounts revision each connector's sign-in was last allowed under, per project. */
+  const signInChecked = new Map<string, number>();
+
   /**
-   * Whether running copies may keep their keys: checked again whenever Accounts changed since
-   * they started. A key turned off, removed, out of the project's scope or changed returns false.
+   * A revoked website grant ends the session even if its process is currently idle. Checked again
+   * only when Accounts changed: a refusal deletes the saved sign-in, so one failed read must not
+   * get a chance to on every request.
    */
-  const stillAuthorized = Effect.fn("LocalConnectors.stillAuthorized")(function* (
+  const signInAllowed = Effect.fn("LocalConnectors.signInAllowed")(function* (
     record: ConnectorRecord,
-    location:
-      | { readonly projectId: ProjectId; readonly scheduledTaskId?: string | undefined }
-      | undefined,
+    projectId: ProjectId | undefined,
   ) {
     const local = record.local;
-    const signInAccount = local === undefined ? undefined : signInAccountOf(local);
-    const checksKeys = local !== undefined && Object.keys(local.keys).length > 0;
-    if (
-      local === undefined ||
-      ((!checksKeys || Option.isNone(options.accounts)) && signInAccount === undefined)
-    ) {
-      return true;
-    }
-    const key = authorizationKey(record.connectorId, location?.projectId);
-    const previous = authorized.get(key);
-    if (previous === undefined) return true;
-    // Older copies may hold a key the newest start replaced: restart them all.
-    if (previous.mixed) {
-      authorized.delete(key);
-      return false;
-    }
+    if (!local || Option.isNone(options.sessions)) return true;
+    const accountId = signInAccountOf(local);
+    if (!accountId) return true;
+    const site = yield* signInSiteOf(local);
+    const checkedKey = [record.connectorId, projectId ?? "", accountId, site ?? ""].join("\u0000");
     const revision = yield* revisionOf;
-    if (revision !== undefined && previous.revision === revision) return true;
-    // The linked sign-in is held to Accounts' Off switches, scope and existence, like a key.
-    if (signInAccount !== undefined && Option.isSome(options.sessions)) {
-      const site = yield* signInSiteOf(local);
-      const allowed =
-        site !== undefined &&
-        (yield* options.sessions.value.allowed({
-          connectorId: record.connectorId,
-          accountId: signInAccount,
-          site,
-          projectId: location?.projectId,
-        }));
-      if (!allowed) return false;
-    }
-    if (!checksKeys || Option.isNone(options.accounts)) {
-      authorized.set(key, { revision, values: previous.values, mixed: false });
-      return true;
-    }
-    const values: string[] = [];
-    for (const [name, ref] of Object.entries(local.keys)) {
-      const value = yield* options.accounts.value
-        .resolveBound(
-          ref,
-          {
-            kind: "local-connector",
-            connectorId: record.connectorId,
-            connector: record.displayName,
-            key: name,
-            ...(location === undefined ? {} : { projectId: location.projectId }),
-          },
-          { auditAllowed: false },
-        )
-        .pipe(Effect.result);
-      if (value._tag === "Failure") return false;
-      values.push(Redacted.value(value.success));
-    }
-    if (values.join("\u0000") !== previous.values) return false;
-    authorized.set(key, { revision, values: previous.values, mixed: false });
-    return true;
+    if (revision !== undefined && signInChecked.get(checkedKey) === revision) return true;
+    const allowed =
+      site !== undefined &&
+      (yield* options.sessions.value.allowed({
+        connectorId: record.connectorId,
+        accountId,
+        site,
+        projectId,
+      }));
+    if (allowed && revision !== undefined) signInChecked.set(checkedKey, revision);
+    return allowed;
   });
 
   const discard = (local: LocalLaunchRecord) =>
@@ -1399,6 +1600,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         owned: true,
         settings,
         keys,
+        ...(keep?.startWithEveryChat === undefined
+          ? {}
+          : { startWithEveryChat: keep.startWithEveryChat }),
         ...(keep?.imported === undefined ? {} : { imported: keep.imported }),
         ...(signIn === undefined ? {} : { signIn }),
       } satisfies LocalLaunchRecord,
@@ -1420,7 +1624,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     historyRoot,
     inspect,
     importables,
+    importedRemote,
     prepare,
+    movePluginProgram,
     setup,
     relink,
     adopt,
@@ -1436,7 +1642,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     secretsFor: (connectorId: string) => [...(started.get(connectorId) ?? [])],
     /** Every key and session cookie its starts handed the program, read live for each answer. */
     credentialsFor,
-    stillAuthorized,
+    signInAllowed,
   };
 });
 

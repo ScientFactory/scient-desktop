@@ -121,10 +121,44 @@ export type ServerProviderDraft = Omit<ServerProvider, "instanceId" | "driver"> 
   readonly checkFailure?: ProviderStatusCheckFailure;
 };
 
-/** Keep previously discovered native agent models visible in Settings after native discovery removes them. */
+type ProviderAccounts = NonNullable<ServerProvider["connection"]>["accounts"];
+
+/**
+ * Whether a model discovery no longer reports may belong to an earlier sign-in: the account that
+ * serves it (the `account/` of its slug) is signed in now, and not known to be the one signed in
+ * before. Without an account list from before, nothing says so. A signed-out account keeps its
+ * models, so Settings still says what signing in restores.
+ */
+function isFromEarlierSignIn(previous: ProviderAccounts, next: ProviderAccounts) {
+  if (previous === undefined) return () => false;
+  const signIns = (accounts: ProviderAccounts) =>
+    new Map(
+      accounts
+        ?.filter((account) => account.connected)
+        .map((account) => [
+          String(account.id),
+          [...new Set([account.email ?? [], account.emails ?? []].flat())]
+            .map((email) => email.toLowerCase())
+            .toSorted()
+            .join("\n"),
+        ]),
+    );
+  const before = signIns(previous);
+  const now = signIns(next);
+  return (slug: string) => {
+    const account = slug.split("/", 1)[0]!;
+    return now.has(account) && now.get(account) !== before.get(account);
+  };
+}
+
+/**
+ * Keep previously discovered native agent models visible in Settings after native discovery removes them.
+ * `previousAccounts` is the last account list a check read; a failed check has none.
+ */
 export function retainUnavailableAgentModels(
   previous: ServerProvider,
   next: ServerProvider,
+  previousAccounts: ProviderAccounts,
 ): ServerProvider {
   if (
     (next.driver !== "pi" && next.driver !== "omp" && next.driver !== "scient") ||
@@ -140,7 +174,10 @@ export function retainUnavailableAgentModels(
   if (next.status !== "ready" && next.status !== "warning") return next;
   if (previous.version && next.version && previous.version !== next.version) return next;
   const reported = new Set(next.models.map((model) => model.slug));
-  const missing = previous.models.filter((model) => !model.isCustom && !reported.has(model.slug));
+  const fromEarlierSignIn = isFromEarlierSignIn(previousAccounts, next.connection?.accounts);
+  const missing = previous.models.filter(
+    (model) => !model.isCustom && !reported.has(model.slug) && !fromEarlierSignIn(model.slug),
+  );
   if (missing.length === 0) return next;
   return {
     ...next,

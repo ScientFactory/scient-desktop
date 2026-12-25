@@ -16,6 +16,24 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
 - History is files under `<state>/compute/sessions/<project>/<session>/` (session record, journal,
   per-execution request/result/output, content-addressed resources). Reopening history never starts
   a kernel.
+- **Room on the host.** `ComputeHostCapacity` admits `floor(total memory / 4 GiB)` live sessions,
+  fresh runs and batch runs (1–16, or `SCIENT_COMPUTE_MAX_LIVE_SESSIONS`). Only when it is full
+  and something needs a slot does an idle session give way: the agent session idle longest, or else
+  the script tab idle longest. A Console or a notebook never does, because it holds work built by
+  hand, nor does a session that is running, starting, stopping or getting a package. A person's
+  request may take any idle agent session. An agent's request takes only one unused for 10 minutes
+  (`AGENT_SESSION_IN_USE_MS`), a safety minimum so two chats don't keep closing each other's
+  session; until then it is refused with how long to wait.
+- **No idle timer.** The owner decided on 2026-12-24 that Scient may close an idle agent session only
+  when another session needs the slot, and that saving and restoring session variables will not be
+  built for now. So idle agent sessions hold their memory until a slot is needed, and an agent whose
+  session was closed must rerun its code. Do not add a timer without a new decision.
+- **Ended sessions explain themselves.** A closed or lost session keeps its `lostReason`. The next
+  agent call that starts a replacement says so in `session.notice`: variables are gone, files are
+  unchanged. The first call after a restart says the same. A session named by ID that has ended is
+  refused with its reason.
+- **Recovery** settles sessions an earlier server left open, first when a project is used and for
+  every project a few seconds after startup, so no record claims `ready` without a process.
 
 ## Runtimes
 
@@ -26,16 +44,46 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
 - **Scient-managed Python** is a private, uv-built CPython with reviewed Toolkits, installed as
   immutable generations (`ManagedPythonEnvironment`, `ManagedPythonProvisioner`, recipes in
   `managed-python/`). See [Managed compute recipes](../operations/managed-compute-recipes.md).
-- **Added packages** (`PythonLibraries`) live in `kernels/python-libraries/<hash of sys.prefix and
-  version>` under the compute directory, never in the person's environment. Each addition is one
-  folder in it, published with one rename; before each cell a kernel appends any new one, in order,
-  after its own packages. An add names a ready session; the server takes the interpreter and
-  folders from that session's launch and refuses if the interpreter now maps elsewhere. It
-  resolves with `uv pip compile`, constrained by what the kernel can already import (a local build
-  by its public version), refuses a resolution that needs another version of something installed,
-  and installs only the missing pins with `--no-deps`. Python's descriptor carries the `packages`
-  capability only when this is available. The app offers it for the reviewed names in
-  `computeDependencyRecovery`; agents use `scient_compute_setup` with `package`.
+- **Added packages** (`PythonLibraries`). An add names a session; the server takes the interpreter
+  from that session's record (a live kernel's launch folders, or an ended session's runtime, so a
+  fresh file run's or an idle-stopped session's Python can still get a package) and refuses if a
+  live kernel's interpreter now maps elsewhere. Where it goes (`planPackageDestination`):
+  - A **virtual environment directly in the project folder** is the project's own: uv installs into
+    it like a person would, honouring their uv settings and never downloading an interpreter. An
+    installed version is never replaced: that would change results unasked, and on Windows it can
+    leave a package half deleted under a live kernel. Agents choose this by default (`into: auto`);
+    the app's **Add** and `into: scient` keep Scient's folder.
+    - A uv project whose `.venv` this is gets `uv add`. uv would sync the whole environment to the
+      lock, so a `uv sync --dry-run` comes first and an environment that already differs is refused.
+      Scient runs `uv add --no-sync` on temporary copies and checks the proposed lock against the
+      real environment. A replacement or a concurrent manifest edit stops the update. On sync
+      failure Scient restores only files that still match its own changes and reports any it could
+      not restore.
+    - Any other venv gets a resolution constrained by what is installed and by what
+      `requirements.txt` (and the files it includes in the project) names, then only the missing
+      pins with `--no-deps`. Scient stops before installing if a file is missing, remote, outside
+      the project or beyond the 16-file limit, counting the root. A listed package installs as listed.
+      An unlisted one is appended as `name>=version`, unless the file is not UTF-8, has hashes
+      or says it is generated
+      (`pythonRequirements`); the result then says nothing was recorded.
+  - **Any other Python** (an installation, conda or pixi, managed Python or anything else under the
+    compute directory, a venv elsewhere or further down, since a project can be a whole home
+    folder) is never written to. The package lives in `kernels/python-libraries/<hash of sys.prefix
+    and version>` under the compute directory. Each addition is one folder in it, published with
+    one rename; before each cell a kernel appends any new one, in order, after its own packages. It
+    resolves with `uv pip compile`, constrained by everything the kernel can already import at its
+    public version (including path and URL installs, which is how conda builds most packages:
+    leaving those free made the resolver pick newer versions that the plan then refused), refuses a
+    resolution that needs another version of something installed, and installs only the missing
+    pins with `--no-deps`. Nothing in the project records these.
+    Python's descriptor carries the `packages` capability only when this is available. The app offers
+    it for the reviewed names in `@t3tools/shared/pythonPackages`; agents use `scient_compute_setup`
+    with `package`, and a run that stops on `ModuleNotFoundError` returns `missing` (module, package
+    name when known, the Python that ran, and that call).
+- **Shell and Compute.** A `pip install` in the agent's shell reaches whichever `pip` is first on
+  its PATH, which need not be the Python a session runs; Compute does not adopt it. A run's
+  `missing` names the exact interpreter so an agent can tell, and `scient_compute_setup` is the one
+  path that installs for that interpreter without writing to a Python the person keeps.
 - Compute is trusted local execution with the server account's authority. Launches drop
   Python/Jupyter overrides and the app's own sign-in tokens (`ComputeEnvironmentPolicy`); the user's
   own credentials stay available to their code.
@@ -140,25 +188,45 @@ setup, and output files through the same project-scoped operations used by the a
 The `compute` grant gives every provider session these MCP tools
 (`apps/server/src/mcp/toolkits/compute/`):
 
-| Tool                       | Does                                                                                                                                                                                                               |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `scient_compute_run`       | Runs code in the agent's own session for its chat and language (started on first use, Scient-managed Python when installed) or in a given session; waits up to `waitSeconds` and returns text, errors and figures. |
-| `scient_compute_run_file`  | Runs a saved script through the project session gateway used by the editor. Sessionless languages use the one-shot runner.                                                                                         |
-| `scient_compute_output`    | Reads a run's output, by default the session's latest.                                                                                                                                                             |
-| `scient_compute_sessions`  | Lists live sessions in the project with owners and recent runs.                                                                                                                                                    |
-| `scient_compute_variables` | Lists a session's variables without running code.                                                                                                                                                                  |
-| `scient_compute_control`   | Interrupts, restarts or stops a session.                                                                                                                                                                           |
-| `scient_compute_setup`     | Installs Scient-managed Python or adds Toolkits.                                                                                                                                                                   |
-| `scient_compute_inventory` | Lists languages, runtimes and Toolkits.                                                                                                                                                                            |
-| `scient_notebook_read`     | Reads headings, parameter defaults, cells, and saved alternatives.                                                                                                                                                 |
-| `scient_notebook_edit`     | Edits and folds cells, tags a parameters cell, or clears outputs.                                                                                                                                                  |
-| `scient_notebook_run`      | Runs cells in the live session, or the whole notebook in a fresh kernel; that run publishes a linked revision when it writes to `SCIENT_RESULTS_DIR`.                                                              |
-| `scient_notebook_stop`     | Stops a fresh notebook run or sweep by path and run ID; completed sweep settings stay saved.                                                                                                                       |
+| Tool                       | Does                                                                                                                                                                                                                                         |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scient_compute_run`       | Runs code in the agent's own session for its chat and language (started on first use, Scient-managed Python when installed) or in a given session; waits up to `waitSeconds` and returns text, errors and figures.                           |
+| `scient_compute_run_file`  | Runs a saved script from a clean start (a `runOnce` session the agent owns). `publish` also publishes what it writes to `SCIENT_RESULTS_DIR`. `session` runs it in that live session instead. Sessionless languages use the one-shot runner. |
+| `scient_compute_save`      | Saves the succeeded runs (snippets and whole files) of the chat's own sessions in one language, or of a named session, as a new `%%`-cell script or `.ipynb`. The file and the result say which runs were left out.                          |
+| `scient_compute_output`    | Reads a run's output, by default the session's latest.                                                                                                                                                                                       |
+| `scient_compute_sessions`  | Lists live sessions in the project with owners and recent runs.                                                                                                                                                                              |
+| `scient_compute_variables` | Lists a session's variables without running code.                                                                                                                                                                                            |
+| `scient_compute_control`   | Interrupts, restarts or stops a session.                                                                                                                                                                                                     |
+| `scient_compute_setup`     | Installs Scient-managed Python or adds Toolkits.                                                                                                                                                                                             |
+| `scient_compute_inventory` | Lists languages, runtimes and Toolkits.                                                                                                                                                                                                      |
+| `scient_notebook_read`     | Reads headings, parameter defaults, cells, and saved alternatives.                                                                                                                                                                           |
+| `scient_notebook_edit`     | Edits and folds cells, tags a parameters cell, or clears outputs.                                                                                                                                                                            |
+| `scient_notebook_run`      | Runs cells in the live session, or the whole notebook in a fresh kernel; that run publishes a linked revision when it writes to `SCIENT_RESULTS_DIR`.                                                                                        |
+| `scient_notebook_stop`     | Stops a fresh notebook run or sweep by path and run ID; completed sweep settings stay saved.                                                                                                                                                 |
 
-Both execution tools are exposed before discovery on providers that defer tools. File runs
-with parameters or declared inputs use an isolated runtime lifetime and record that setup. The
-runtime receives the same JSON environment variable as a linked-result run. Use
-`scient_results_run` to publish results.
+Both execution tools are exposed before discovery on providers that defer tools.
+
+Agents get one rule for Compute against their shell, in `ScientAwareness.ts` and repeated by the
+tool descriptions and the user guide: analysis whose results the user relies on runs in Compute;
+file edits, inspection, git and orchestration stay in the shell; results that change real data or
+go into a deliverable come from a saved script run from a clean start. Compute's value over the
+shell is the record and the zero-setup runtime, so mechanical runs only bury the record.
+
+A saved file therefore runs from a clean start by default. It publishes only with `publish`: older
+revisions of a script lose their stored figures and tables after the newest 20, so a sweep that
+published by default would drop ones a document links. Omitted parameters and inputs are the
+script's own defaults, never the last published setup, and the result names the revision that run
+made. `scient_compute_output` reports the publication of a run that outlasted its wait. SQLite and
+batch MATLAB scripts have no session and cannot publish.
+
+`scient_results_run` did the same clean, publishing run under another name. It stays registered
+for agents holding an earlier tool list, whose client may or may not still send the call, but
+`isUnlistedScientTool` keeps it out of tool lists and search.
+
+A clean run never closes a session to get room, since that would lose variables. On a full host an
+agent's clean run may use one slot of its own (`ComputeHostCapacity`, `oneRun`), so a computer
+with room for one session runs scripts while the chat's session stays open. Further clean runs
+wait their turn for up to `waitSeconds`; the error after that names the chat's own session.
 
 Figures return to the model as MCP image content (`scientToolImages.ts`). Session runs record the
 agent actor independently of the session owner. One-shot runs store the invoking thread on their

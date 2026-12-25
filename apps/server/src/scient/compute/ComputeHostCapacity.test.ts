@@ -45,9 +45,58 @@ describe("compute host capacity", () => {
     Effect.gen(function* () {
       const capacity = yield* ComputeHostCapacity;
       const held = yield* capacity.acquire();
-      yield* capacity.setReclaim(held.pipe(Effect.as(true)));
-      const release = yield* capacity.acquire();
+      const asked: Array<string> = [];
+      yield* capacity.setReclaim((requester) =>
+        Effect.sync(() => asked.push(requester)).pipe(
+          Effect.andThen(held),
+          Effect.as({ ended: true as const }),
+        ),
+      );
+      const release = yield* capacity.acquire({ requester: "agent" });
+      expect(asked).toEqual(["agent"]);
       yield* release;
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(HostProcess.Environment, { SCIENT_COMPUTE_MAX_LIVE_SESSIONS: "1" }),
+    ),
+  );
+
+  it.effect("gives an agent's one run a slot of its own, and never ends a session for it", () =>
+    Effect.gen(function* () {
+      const capacity = yield* ComputeHostCapacity;
+      yield* capacity.setReclaim(() => Effect.die("A clean run closed someone's session."));
+      const run = { requester: "agent", oneRun: true } as const;
+      const session = yield* capacity.acquire();
+      const first = yield* capacity.acquire(run);
+      const second = yield* capacity.acquire(run).pipe(Effect.result);
+      expect(second._tag === "Failure" && second.failure.reason).toBe("capacity-reached");
+      yield* first;
+      yield* first;
+      const next = yield* capacity.acquire(run);
+      yield* session;
+      // A free ordinary slot is used first, so the extra one stays for a full host.
+      const ordinary = yield* capacity.acquire(run);
+      yield* capacity.setReclaim(() => Effect.succeed({ ended: false, roomInMs: null }));
+      const person = yield* capacity.acquire().pipe(Effect.result);
+      expect(person._tag).toBe("Failure");
+      yield* ordinary;
+      yield* next;
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(HostProcess.Environment, { SCIENT_COMPUTE_MAX_LIVE_SESSIONS: "1" }),
+    ),
+  );
+
+  it.effect("says when room will be possible if every idle agent session was just used", () =>
+    Effect.gen(function* () {
+      const capacity = yield* ComputeHostCapacity;
+      const held = yield* capacity.acquire();
+      yield* capacity.setReclaim(() => Effect.succeed({ ended: false, roomInMs: 61_000 }));
+      const refused = yield* capacity.acquire({ requester: "agent" }).pipe(Effect.result);
+      expect(refused._tag === "Failure" && refused.failure.message).toMatch(
+        /^This host has 1 active .* try again in 2 minutes\.$/u,
+      );
+      yield* held;
     }).pipe(
       Effect.provide(layer),
       Effect.provideService(HostProcess.Environment, { SCIENT_COMPUTE_MAX_LIVE_SESSIONS: "1" }),
@@ -58,7 +107,7 @@ describe("compute host capacity", () => {
     Effect.gen(function* () {
       const capacity = yield* ComputeHostCapacity;
       const held = yield* capacity.acquire();
-      yield* capacity.setReclaim(Effect.succeed(false));
+      yield* capacity.setReclaim(() => Effect.succeed({ ended: false, roomInMs: null }));
       const next = yield* capacity.acquire().pipe(Effect.result);
       expect(next._tag === "Failure" && next.failure.reason).toBe("capacity-reached");
       yield* held;

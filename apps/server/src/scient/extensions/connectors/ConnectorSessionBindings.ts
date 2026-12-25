@@ -1,22 +1,21 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Synchronous random ids for proxy-owned session handles.
 /**
- * Proxy-owned MCP session ids. An agent never sees a vendor `mcp-session-id`;
- * it receives an opaque id bound to the connector and to the Scient provider
- * session that opened it, so one session's upstream id cannot be replayed by
- * another session that shares the same vendor credential.
+ * Proxy-owned MCP session ids: opaque to the agent and bound to the connector, the Scient provider
+ * session that opened it and `reach` (the address and extra headers it was opened with).
  */
 import * as NodeCrypto from "node:crypto";
 
-const MAX_BINDINGS = 4096;
+export const MAX_BINDINGS = 4096;
 
 interface Binding {
   readonly connectorId: string;
   readonly providerSessionId: string;
   readonly upstreamSessionId: string;
+  readonly reach: string;
 }
 
 const ownerKey = (binding: Binding) =>
-  `${binding.connectorId}\u0000${binding.providerSessionId}\u0000${binding.upstreamSessionId}`;
+  `${binding.connectorId}\u0000${binding.providerSessionId}\u0000${binding.upstreamSessionId}\u0000${binding.reach}`;
 
 export class ConnectorSessionBindings {
   /** Insertion order is eviction order. */
@@ -28,18 +27,25 @@ export class ConnectorSessionBindings {
     proxySessionId: string,
     connectorId: string,
     providerSessionId: string,
+    reach: string,
   ): string | undefined {
     const binding = this.byProxyId.get(proxySessionId);
     return binding !== undefined &&
       binding.connectorId === connectorId &&
-      binding.providerSessionId === providerSessionId
+      binding.providerSessionId === providerSessionId &&
+      binding.reach === reach
       ? binding.upstreamSessionId
       : undefined;
   }
 
   /** The proxy id the caller sees for an upstream session the vendor issued to it. */
-  bind(connectorId: string, providerSessionId: string, upstreamSessionId: string): string {
-    const binding = { connectorId, providerSessionId, upstreamSessionId };
+  bind(
+    connectorId: string,
+    providerSessionId: string,
+    upstreamSessionId: string,
+    reach: string,
+  ): string {
+    const binding = { connectorId, providerSessionId, upstreamSessionId, reach };
     const key = ownerKey(binding);
     const existing = this.byOwner.get(key);
     if (existing !== undefined) return existing;

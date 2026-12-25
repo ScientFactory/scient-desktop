@@ -45,6 +45,10 @@ import { checkpointCaptureLaneBarrier } from "./scient-fork/CheckpointCaptureLan
 import { PendingStartInterruptRequest } from "./scient-fork/PendingStartInterrupt.ts";
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — stable retry reason stored in last_error only for a missing receipt.
+export const WAITING_FOR_PROVIDER_RECEIPT = "provider-run.interrupt:receipt_pending";
+// SCIENT-FORK:END
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({ type: Schema.Literal("scient-fork.provision") }),
   /** SCIENT-FORK: after a thread is deleted, release its files that no live conversation names. */
@@ -398,6 +402,8 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly error: string;
     readonly delayMs: number;
+    /** SCIENT-FORK: a wait, not a failure. Keep every attempt for the work itself. */
+    readonly uncounted?: boolean;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly fail: (input: {
     readonly effectId: string;
@@ -596,6 +602,85 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- SCIENT-FORK:START stop-independence
+            -- One session's interrupts keep their order. Nothing else waits for an earlier session's:
+            -- it can hang. Delegated tasks and earlier sessions wait for the selected session's, whose
+            -- end lets their work settle, unless a launch or a missing receipt holds that up. Only
+            -- its retry records the missing receipt, and each claim clears it.
+            AND NOT (
+              candidate.effect_type IN (
+                'delegated-tasks.stop', 'provider-turn.interrupt', 'provider-run.interrupt'
+              )
+              AND active.effect_type IN ('provider-turn.interrupt', 'provider-run.interrupt')
+              AND (
+                candidate.effect_type = 'delegated-tasks.stop'
+                OR json_extract(candidate.payload_json, '$.providerSessionId')
+                  != json_extract(active.payload_json, '$.providerSessionId')
+              )
+              AND (
+                EXISTS (
+                  SELECT 1
+                  FROM orchestration_v2_projection_threads AS thread
+                  JOIN orchestration_v2_projection_provider_threads AS selected
+                    ON selected.provider_thread_id = thread.active_provider_thread_id
+                  WHERE thread.thread_id = candidate.thread_id
+                    AND selected.provider_session_id
+                      != json_extract(active.payload_json, '$.providerSessionId')
+                )
+                OR (
+                  active.status = 'pending'
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_effect_outbox AS holding
+                    WHERE holding.thread_id = candidate.thread_id
+                      AND (
+                        (holding.status = 'running'
+                          AND holding.effect_type IN (
+                            'provider-turn.start', 'provider-turn.restart'
+                          ))
+                        OR (holding.status = 'pending'
+                          AND holding.effect_type = 'provider-run.interrupt'
+                          AND holding.last_error IS ${WAITING_FOR_PROVIDER_RECEIPT})
+                      )
+                  )
+                )
+              )
+            )
+            -- A provider can take a long time to launch. Stop reaches delegated tasks and other
+            -- sessions' work meanwhile. A restart can still be interrupting an earlier session, so
+            -- only delegated tasks pass that.
+            AND NOT (
+              active.status = 'running'
+              AND (
+                (
+                  candidate.effect_type = 'delegated-tasks.stop'
+                  AND active.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+                )
+                OR (
+                  candidate.effect_type = 'provider-turn.interrupt'
+                  AND active.effect_type = 'provider-turn.start'
+                  AND EXISTS (
+                    SELECT 1
+                    FROM orchestration_v2_projection_runs AS run
+                    JOIN orchestration_v2_projection_provider_threads AS owner
+                      ON owner.provider_thread_id = run.provider_thread_id
+                    WHERE run.run_id = json_extract(active.payload_json, '$.runId')
+                      AND owner.provider_session_id
+                        IS NOT json_extract(candidate.payload_json, '$.providerSessionId')
+                  )
+                )
+              )
+            )
+            -- A rename or model change queued behind that launch must not hold Stop back.
+            AND NOT (
+              candidate.effect_type IN (
+                'delegated-tasks.stop', 'provider-turn.interrupt', 'provider-run.interrupt'
+              )
+              AND active.status = 'pending'
+              AND active.effect_type IN (
+                'provider-session.apply-thread-title', 'provider-session.apply-model-selection'
+              )
+            )
+            -- SCIENT-FORK:END stop-independence
         )
         )
         ${
@@ -1032,7 +1117,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       retry: Effect.fn("EffectOutbox.retry")(
-        function* ({ effectId, workerId, error, delayMs }) {
+        function* ({ effectId, workerId, error, delayMs, uncounted = false }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const availableAt = DateTime.formatIso(
@@ -1045,6 +1130,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               available_at = ${availableAt},
               lease_owner = NULL,
               updated_at = ${nowIso},
+              attempt_count = attempt_count - ${uncounted ? 1 : 0}, -- SCIENT-FORK
               last_error = ${error}
             WHERE effect_id = ${effectId}
               AND status = 'running'

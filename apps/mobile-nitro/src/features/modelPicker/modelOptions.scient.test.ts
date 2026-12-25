@@ -1,3 +1,4 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -88,4 +89,59 @@ describe("automatic model", () => {
     // Nothing is ready yet, as while the server starts.
     expect(defaults([account("claudeAgent", timedOut)])).toEqual([ownDefault]);
   });
+});
+
+describe("a model that cannot run", () => {
+  const instanceId = ProviderInstanceId.make("scient");
+  const gone = { instanceId, model: "ollama/llama" };
+  const config = {
+    providers: [
+      {
+        instanceId,
+        driver: "scient",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "unknown", required: false },
+        models: [
+          { slug: "ollama/llama", unavailableReason: "No longer reported." },
+          { slug: "ollama/qwen" },
+        ].map((model) => ({ name: model.slug, isCustom: false, capabilities: null, ...model })),
+      },
+    ],
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      providerModelPreferences: {},
+    },
+  } as unknown as ServerConfig;
+
+  it("is offered only on a thread that already uses it", () => {
+    const slugs = (current: typeof gone | null) =>
+      buildModelOptions(config, current, null).map((option) => option.selection.model);
+    expect(slugs(null)).toEqual(["ollama/qwen"]);
+    expect(slugs(gone)).toEqual(["ollama/llama", "ollama/qwen"]);
+    expect(slugs(null)).toEqual(["ollama/qwen"]);
+  });
+
+  it.each(["thread", "picker"])(
+    "keeps lists apart for a curated-hidden model, %s first",
+    (first) => {
+      const [provider] = config.providers;
+      const models = [
+        { slug: "ollama/llama", hiddenByDefault: true },
+        { slug: "ollama/qwen", hiddenByDefault: false },
+      ].map((model) => ({ name: model.slug, isCustom: false, capabilities: null, ...model }));
+      // A new object, since lists are cached per config.
+      const curated = {
+        ...config,
+        providers: [{ ...provider, models }],
+      } as unknown as ServerConfig;
+      const slugs = (current: typeof gone | null) =>
+        buildModelOptions(curated, current, null).map((option) => option.selection.model);
+      if (first === "thread") slugs(gone);
+      expect(slugs(null)).toEqual(["ollama/qwen"]);
+      expect(slugs(gone)).toEqual(["ollama/llama", "ollama/qwen"]);
+    },
+  );
 });

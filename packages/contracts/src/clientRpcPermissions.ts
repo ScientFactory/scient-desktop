@@ -305,7 +305,10 @@ export function clientRpcRequiredScopes(
     return [AuthFilesystemWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.voiceSavedKeys)
     return [AuthAccessWriteScope, AuthSettingsWriteScope, AuthProvidersManageScope];
-  if (method === WS_METHODS.voiceConfigureCloud)
+  if (
+    method === WS_METHODS.voiceConfigureCloud ||
+    method === WS_METHODS.extensionsSettingsServerMove
+  )
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   if (
     method === WS_METHODS.projectsPodcastJob &&

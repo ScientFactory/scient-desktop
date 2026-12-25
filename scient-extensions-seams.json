@@ -46,6 +46,7 @@
     "scripts/generate-extension-brand-icons.mjs",
     "scripts/generate-claude-connectors.mjs",
     "scripts/scient-extension-brands.json",
+    "packages/contracts/src/scient/agentPlugin.ts",
     "packages/contracts/src/scient/pluginContents.ts",
     "packages/contracts/src/scient/pluginKeys.ts",
     "apps/server/src/scient/extensions/brandIcons/NOTICE",
@@ -85,6 +86,11 @@
     }
   ],
   "upstreamMounts": [
+    {
+      "path": "apps/web/src/components/ChatView.tsx",
+      "anchor": "useHookSwitchBannerItem",
+      "purpose": "Tell the person, above the composer, when switching to an agent that won't run the hooks of their plugins."
+    },
     {
       "path": "apps/web/src/components/chat/TimelineWorkEntryRow.tsx",
       "anchor": "connectorRecoveryTarget",
@@ -151,6 +157,11 @@
       "purpose": "Carry the MCP server names a Claude query registered, so connectors named like a native server are withheld (ClaudeAdapter.scient.test.ts)."
     },
     {
+      "path": "apps/server/src/provider/CodexProvider.ts",
+      "anchor": "omitPluginKeywords(child.stdout)",
+      "purpose": "Drop unused plugin keywords from Codex's directory so it fits the client's message limit (CodexCatalogStream.test.ts)."
+    },
+    {
       "path": "packages/effect-codex-app-server/src/_generated/schema.gen.ts",
       "anchor": "EXPERIMENTAL - list available apps/connectors.",
       "purpose": "Generated Codex app-server protocol, regenerated from upstream; Scient's Codex plugin and connector inventory reads its app and connector methods."
@@ -204,6 +215,16 @@
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
       "anchor": "/settings/extensions",
       "purpose": "Link Settings → Extensions from the maintained Settings shell."
+    },
+    {
+      "path": "apps/server/src/mcp/toolkits/environment/tools.ts",
+      "anchor": "scient_connector_add",
+      "purpose": "Point agents that would add a settings server to connectors."
+    },
+    {
+      "path": "apps/web/src/components/settings/ToolsSettingsPanel.tsx",
+      "anchor": "AddAgentServerDialog",
+      "purpose": "Add a server found in an agent's config as a connector instead of a settings server."
     },
     {
       "path": "apps/web/src/components/settings/settingsSearch.ts",

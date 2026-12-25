@@ -30,6 +30,7 @@
     "apps/server/src/provider/Drivers/OmpDriver.ts",
     "apps/server/src/provider/Drivers/ScientAgentDriver.ts",
     "apps/server/src/provider/OmpProvider.ts",
+    "apps/server/src/provider/ScientProviderModelMerge.ts",
     "apps/server/src/scient/providerLifecycle/OmpManagedRuntimeActions.ts",
     "apps/server/src/scient/providerLifecycle/QualifiedRpcManagedRuntime.ts",
     "apps/server/src/scient/providerLifecycle/ScientAgentConnectionActions.ts",

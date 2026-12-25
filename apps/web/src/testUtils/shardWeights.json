@@ -1516,7 +1516,6 @@
   "src/scient/sections/pendingNewThreadSections.test.ts": 0.753,
   "src/scient/sections/picker.test.ts": 0.013,
   "src/scient/sections/placementEligibility.test.ts": 0.01,
-  "src/scient/sections/placementMigration.test.ts": 0.012,
   "src/scient/sections/SectionPickerPopover.browser.test.tsx": 0.396,
   "src/scient/sections/sectionStatus.test.ts": 0.01,
   "src/scient/sections/useAutomaticPlacement.browser.test.tsx": 0.166,

@@ -538,6 +538,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.extensionsConnectorInspectLocal]: "extensions",
   [WS_METHODS.extensionsConnectorUndo]: "extensions",
   [WS_METHODS.extensionsConnectorExport]: "extensions",
+  [WS_METHODS.extensionsSettingsServerMove]: "extensions",
   [WS_METHODS.extensionsConnectorImportable]: "extensions",
   [WS_METHODS.extensionsDiscoverSearch]: "extensions",
   [WS_METHODS.extensionsDiscoverCatalog]: "extensions",

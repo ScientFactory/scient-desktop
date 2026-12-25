@@ -1,3 +1,8 @@
+import {
+  makeModelRefreshRequests,
+  makeInstanceModelRefreshReservations,
+} from "./provider/ModelRefreshRequests.ts";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -15,6 +20,7 @@ import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type AuthAccessStreamEvent,
 } from "@t3tools/contracts/auth";
@@ -4974,3 +4980,216 @@ it.effect(
       }
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
+// SCIENT-FORK:START — actual RPC path uses the registry's cross-client refresh owner.
+it.effect.each(["matching", "workspace", "instance-success", "instance-failure"] as const)(
+  "coalesces model refresh RPCs (%s) and publishes failures",
+  (mode) =>
+    Effect.gen(function* () {
+      const banner = mode !== "matching";
+      const instanceId = ProviderInstanceId.make("scient");
+      const otherId = ProviderInstanceId.make("other");
+      let first = makeTestServerProvider({
+        instanceId,
+        driver: ProviderDriverKind.make("scient"),
+        models: [{ slug: "native/saved", name: "Saved", isCustom: false, capabilities: null }],
+      });
+      const other = makeTestServerProvider({
+        instanceId: otherId,
+        driver: ProviderDriverKind.make("scient"),
+      });
+      const runModelRefreshRequest = yield* makeModelRefreshRequests();
+      const reserveInstanceModelRefresh = yield* makeInstanceModelRefreshReservations();
+      const forced = yield* Deferred.make<void>();
+      const bannerStarted = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let probes = 0;
+      let forces = 0;
+      let fail = mode === "instance-failure";
+      let blockOther = false;
+      const otherStarted = yield* Deferred.make<void>();
+      const releaseOther = yield* Deferred.make<void>();
+      let otherRefreshes = 0;
+      const synchronized: string[] = [];
+      const instances = [
+        makeTestProviderInstance({
+          instanceId,
+          driverKind: first.driver,
+          refreshModels: () =>
+            Effect.suspend(() => {
+              forces++;
+              first = {
+                ...first,
+                modelFreshness: {
+                  lastSuccessAt: fail ? null : "2026-12-22T12:00:00.000Z",
+                  pending: false,
+                  error: fail ? "Could not refresh models." : null,
+                },
+              };
+              return Deferred.succeed(forced, undefined).pipe(
+                Effect.andThen(
+                  fail
+                    ? Effect.fail(
+                        new ProviderDriverError({
+                          driver: first.driver,
+                          instanceId,
+                          detail: "Could not refresh models.",
+                        }),
+                      )
+                    : Effect.void,
+                ),
+              );
+            }),
+        }),
+        makeTestProviderInstance({
+          instanceId: otherId,
+          driverKind: other.driver,
+          refreshModels: () =>
+            Effect.sync(() => {
+              otherRefreshes++;
+            }).pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  blockOther
+                    ? Deferred.succeed(otherStarted, undefined).pipe(
+                        Effect.andThen(Deferred.await(releaseOther)),
+                      )
+                    : Effect.void,
+                ),
+              ),
+            ),
+        }),
+      ];
+      const exits = yield* Queue.unbounded<unknown>();
+      const services = Layer.mergeAll(
+        layerServerConfigRpcServices("model-refresh-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          runModelRefreshRequest,
+          reserveInstanceModelRefresh,
+          refreshInstance: () =>
+            Effect.gen(function* () {
+              const owned = yield* ProviderRegistry.NativeModelRefreshOwnsProbe;
+              probes++;
+              yield* Deferred.succeed(bannerStarted, undefined);
+              yield* Deferred.await(forced);
+              // An ordinary delayed native probe would replace the forced outcome.
+              if (!owned)
+                first = {
+                  ...first,
+                  modelFreshness: {
+                    lastSuccessAt: null,
+                    pending: false,
+                    error: fail ? null : "Stale probe failure",
+                  },
+                };
+              return [first, other];
+            }),
+          refreshWorkspaceSnapshot: () =>
+            Effect.sync(() => {
+              probes++;
+            }).pipe(
+              Effect.andThen(Deferred.succeed(bannerStarted, undefined)),
+              Effect.andThen(Deferred.await(forced)),
+              Effect.as([first, other]),
+            ),
+          getProviders: Effect.succeed([first, other]),
+          invalidateModelCaches: () => Effect.void,
+          refresh: () =>
+            Effect.sync(() => {
+              probes++;
+            }).pipe(
+              Effect.andThen(Deferred.succeed(started, undefined)),
+              Effect.andThen(Deferred.await(release)),
+              // A first boot has published no native row yet; discovery must still run.
+              Effect.as([]),
+            ),
+          synchronizeInstanceSnapshot: (instance) =>
+            Effect.sync(() => {
+              synchronized.push(instance.instanceId);
+              return [first, other];
+            }),
+        }),
+        overrideService(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+          listInstances: Effect.succeed(instances),
+        }),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed([]),
+            streamChanges: Stream.empty,
+            refresh: Effect.void,
+            consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" }),
+            resetActivity: Stream.empty,
+            publishResetActivity: () => Effect.void,
+            refreshHub: () => Effect.void,
+          }),
+        ),
+      );
+      const servers = yield* Effect.forEach(
+        ["refresh-client-a", "refresh-client-b"],
+        (clientName) =>
+          RpcServer.makeNoSerialization(RpcGroup.make(WsServerRefreshProvidersRpc), {
+            ...WS_RPC_SERVER_OPTIONS,
+            onFromServer: (response) =>
+              response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
+          }).pipe(
+            Effect.provide(
+              makeServerConfigRpcLayer(clientName, [
+                AuthOrchestrationReadScope,
+                AuthProvidersManageScope,
+              ]).pipe(Layer.provide(services)),
+            ),
+          ),
+      );
+      const request = (client: number, id: string, retry = false) =>
+        servers[client]!.write(0, {
+          _tag: "Request",
+          id: RpcMessage.RequestId(id),
+          tag: WS_METHODS.serverRefreshProviders,
+          payload: {
+            refreshModels: true,
+            ...(retry || (banner && client === 1)
+              ? {
+                  instanceId,
+                  ...(mode === "workspace" && !retry ? { cwd: "/tmp/model-refresh-banner" } : {}),
+                }
+              : {}),
+          },
+          headers: Headers.empty,
+        });
+      yield* request(0, "one");
+      yield* Deferred.await(started);
+      yield* request(1, "two");
+      if (banner) yield* Deferred.await(bannerStarted);
+      else yield* Effect.yieldNow;
+      assert.equal(probes, banner ? 2 : 1);
+      yield* Deferred.succeed(release, undefined);
+      const firstExit = yield* Queue.take(exits);
+      const secondExit = yield* Queue.take(exits);
+      assert.propertyVal(firstExit, "_tag", fail ? "Failure" : "Success");
+      assert.propertyVal(secondExit, "_tag", fail ? "Failure" : "Success");
+      assert.equal(first.modelFreshness?.error, fail ? "Could not refresh models." : null);
+      assert.equal(forces, 1);
+      assert.equal(otherRefreshes, 1);
+      assert.equal(synchronized.filter((id) => id === instanceId).length, banner ? 2 : 1);
+      assert.equal(synchronized.filter((id) => id === otherId).length, 1);
+      fail = true;
+      first = { ...first, models: [] };
+      blockOther = true;
+      synchronized.length = 0;
+      yield* request(0, "three");
+      yield* Deferred.await(otherStarted);
+      yield* request(1, "independent-retry", true);
+      const failed = yield* Queue.take(exits);
+      assert.equal(forces, 3);
+      yield* Deferred.succeed(releaseOther, undefined);
+      yield* Queue.take(exits);
+      assert.propertyVal(failed, "_tag", "Failure");
+      assert.notInclude(JSON.stringify(failed), "saved list");
+      assert.include(JSON.stringify(failed), "Could not refresh models.");
+      assert.equal(otherRefreshes, 2);
+      assert.equal(synchronized.filter((id) => id === instanceId).length, 2);
+      assert.equal(synchronized.filter((id) => id === otherId).length, 1);
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+// SCIENT-FORK:END

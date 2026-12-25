@@ -8,6 +8,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -359,6 +360,33 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
         );
       });
 
+      it("drops Oh My Pi's models when an updated release lists none", () => {
+        const previous: ServerProvider = {
+          driver: ProviderDriverKind.make("omp"),
+          instanceId: ProviderInstanceId.make("omp"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "unknown", required: false },
+          version: "17.1.0",
+          checkedAt: "2026-10-02T00:00:00.000Z",
+          models: [{ slug: "ollama/llama", name: "Llama", isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        };
+        const empty: ServerProvider = {
+          ...previous,
+          status: "warning",
+          version: "17.2.0",
+          models: [],
+        };
+        const merged = mergeProviderSnapshot(previous, empty);
+        assert.deepStrictEqual(merged.models, []);
+        assert.strictEqual(merged.modelsRetained, undefined);
+        const failed: ServerProvider = { ...empty, status: "error" };
+        assert.deepStrictEqual(mergeProviderSnapshot(previous, failed).models, previous.models);
+      });
+
       it("retains stale Droid models when the installed CLI probe fails", () => {
         const previousProvider = {
           instanceId: ProviderInstanceId.make("droid"),
@@ -641,6 +669,269 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
           assert.deepStrictEqual(mergeProviderSnapshot(probed, verified).auth, signedIn.auth);
         });
       });
+
+      it.effect(
+        "synchronizes refreshed instances canonically without reprobe and ignores replaced owners",
+        () =>
+          Effect.gen(function* () {
+            const driver = ProviderDriverKind.make("scient");
+            const instanceId = ProviderInstanceId.make("scient");
+            const initial: ServerProvider = {
+              instanceId,
+              driver,
+              enabled: true,
+              installed: true,
+              status: "ready",
+              auth: { status: "authenticated" },
+              version: "1.0.0",
+              checkedAt: "2026-12-22T12:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+              connection: {
+                methods: [],
+                canDisconnect: false,
+                operation: null,
+                accounts: [
+                  {
+                    id: "openai-codex",
+                    name: "ChatGPT",
+                    kind: "account",
+                    connected: true,
+                    canDisconnect: true,
+                  },
+                ],
+              },
+              workspaceSnapshots: [
+                {
+                  cwd: "/fixture",
+                  checkedAt: "2026-12-22T12:00:00.000Z",
+                  slashCommands: [],
+                  skills: [],
+                },
+              ],
+            };
+            const value = yield* Ref.make(initial);
+            const readStarted = yield* Deferred.make<void>();
+            const releaseRead = yield* Deferred.make<void>();
+            let blocked = false;
+            let probes = 0;
+            const instance: ProviderInstance = {
+              instanceId,
+              driverKind: driver,
+              enabled: true,
+              displayName: undefined,
+              continuationIdentity: { driverKind: driver, continuationKey: "scient:fixture" },
+              snapshot: {
+                resolveMaintenance: () =>
+                  Effect.succeed(
+                    makeManualOnlyProviderMaintenanceCapabilities({
+                      provider: driver,
+                      packageName: null,
+                    }),
+                  ),
+                applyUsageLimits: () => Effect.void,
+                getSnapshot: Effect.suspend(() =>
+                  blocked
+                    ? Deferred.succeed(readStarted, undefined).pipe(
+                        Effect.andThen(Deferred.await(releaseRead)),
+                        Effect.andThen(Ref.get(value)),
+                      )
+                    : Ref.get(value),
+                ),
+                refresh: Effect.sync(() => {
+                  probes++;
+                  return initial;
+                }),
+                streamChanges: Stream.empty,
+              },
+              orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+              textGeneration: {} as ProviderInstance["textGeneration"],
+            };
+            let current = instance;
+            const instanceRegistryLayer = Layer.succeed(
+              ProviderInstanceRegistry.ProviderInstanceRegistry,
+              {
+                getInstance: (id) => Effect.sync(() => (id === instanceId ? current : undefined)),
+                listInstances: Effect.sync(() => [current]),
+                listUnavailable: Effect.succeed([]),
+                streamChanges: Stream.empty,
+                subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+              },
+            );
+            const scope = yield* Scope.make();
+            yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+            const services = yield* Layer.build(
+              ProviderRegistryLive.pipe(
+                Layer.provide(layerUnusedMutator),
+                Layer.provideMerge(instanceRegistryLayer),
+                Layer.provideMerge(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "registry-model-refresh-" }),
+                ),
+                Layer.provideMerge(BackgroundPolicyAlwaysRunLayer),
+                Layer.provideMerge(NodeServices.layer),
+              ),
+            ).pipe(Scope.provide(scope));
+            yield* Effect.gen(function* () {
+              const registry = yield* ProviderRegistry.ProviderRegistry;
+              yield* registry.setProviderAuthenticationFailure({
+                instanceId,
+                message: "Synthetic auth failure",
+                account: "openai-codex",
+              });
+              const runtime = {
+                source: "scient_managed",
+                supportTier: "fully_assisted",
+                target: "darwin-arm64",
+                actions: ["repair", "remove"],
+                managedVersion: "1.0.0",
+                previousManagedVersion: null,
+                operation: null,
+                message: "Synthetic runtime",
+              } as const;
+              yield* registry.setProviderManagedRuntimeSummary({ instanceId, runtime });
+              const { workspaceSnapshots: _workspace, ...withoutWorkspace } = initial;
+              const refreshed = {
+                ...withoutWorkspace,
+                checkedAt: "2026-12-22T12:00:01.000Z",
+                modelFreshness: {
+                  lastSuccessAt: "2026-12-22T12:00:01.000Z",
+                  pending: false,
+                  error: null,
+                },
+              } satisfies ServerProvider;
+              yield* Ref.set(value, refreshed);
+              const before = probes;
+              const synchronized = (yield* registry.synchronizeInstanceSnapshot(instance))[0]!;
+              assert.strictEqual(probes, before);
+              assert.strictEqual(synchronized.workspaceSnapshots?.[0]?.cwd, "/fixture");
+              assert.strictEqual(synchronized.connection?.runtime?.managedVersion, "1.0.0");
+              assert.strictEqual(synchronized.connection?.accounts?.[0]?.connected, false);
+              assert.strictEqual(synchronized.modelFreshness?.lastSuccessAt, refreshed.checkedAt);
+              blocked = true;
+              const late = yield* registry
+                .synchronizeInstanceSnapshot(instance)
+                .pipe(Effect.forkChild);
+              yield* Deferred.await(readStarted);
+              current = { ...instance };
+              yield* Ref.set(value, { ...refreshed, checkedAt: "2026-12-22T12:00:02.000Z" });
+              yield* Deferred.succeed(releaseRead, undefined);
+              const ignored = (yield* Fiber.join(late))[0]!;
+              assert.strictEqual(ignored.checkedAt, synchronized.checkedAt);
+            }).pipe(Effect.provide(services));
+          }),
+      );
+
+      it.effect("leaves the native probe to an explicit model refresh, not to its bystanders", () =>
+        Effect.gen(function* () {
+          const probes: string[] = [];
+          const codexStarted = yield* Deferred.make<void>();
+          const releaseCodex = yield* Deferred.make<void>();
+          const makeInstance = (kind: "scient" | "codex", enabled = true): ProviderInstance => {
+            const driver = ProviderDriverKind.make(kind);
+            const instanceId = ProviderInstanceId.make(enabled ? kind : `${kind}-off`);
+            const provider: ServerProvider = {
+              instanceId,
+              driver,
+              enabled,
+              installed: true,
+              status: "ready",
+              auth: { status: "authenticated" },
+              version: "1.0.0",
+              checkedAt: "2026-12-22T12:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            };
+            return {
+              instanceId,
+              driverKind: driver,
+              enabled,
+              displayName: undefined,
+              continuationIdentity: {
+                driverKind: driver,
+                continuationKey: `${instanceId}:fixture`,
+              },
+              ...(kind === "scient" ? { refreshModels: () => Effect.void } : {}),
+              snapshot: {
+                resolveMaintenance: () =>
+                  Effect.succeed(
+                    makeManualOnlyProviderMaintenanceCapabilities({
+                      provider: driver,
+                      packageName: null,
+                    }),
+                  ),
+                applyUsageLimits: () => Effect.void,
+                getSnapshot: Effect.succeed(provider),
+                refresh: Effect.gen(function* () {
+                  probes.push(instanceId);
+                  if (kind === "codex") {
+                    yield* Deferred.succeed(codexStarted, undefined);
+                    yield* Deferred.await(releaseCodex);
+                  }
+                  return provider;
+                }),
+                streamChanges: Stream.empty,
+              },
+              orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+              textGeneration: {} as ProviderInstance["textGeneration"],
+            };
+          };
+          const instances = [
+            makeInstance("scient"),
+            makeInstance("scient", false),
+            makeInstance("codex"),
+          ];
+          const scope = yield* Scope.make();
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+          const services = yield* Layer.build(
+            ProviderRegistryLive.pipe(
+              Layer.provide(
+                Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({
+                  rebuild: () => Effect.void,
+                }),
+              ),
+              Layer.provideMerge(
+                Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+                  getInstance: (id) =>
+                    Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+                  listInstances: Effect.succeed(instances),
+                  listUnavailable: Effect.succeed([]),
+                  streamChanges: Stream.empty,
+                  subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+                }),
+              ),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), { prefix: "registry-probe-owner-" }),
+              ),
+              Layer.provideMerge(BackgroundPolicyAlwaysRunLayer),
+              Layer.provideMerge(NodeServices.layer),
+            ),
+          ).pipe(Scope.provide(scope));
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            const owned = Effect.provideService(ProviderRegistry.NativeModelRefreshOwnsProbe, true);
+            const scient = ProviderInstanceId.make("scient");
+
+            yield* registry.refreshInstance(scient).pipe(owned);
+            assert.deepStrictEqual(probes, []);
+            yield* registry.refreshInstance(scient);
+            assert.deepStrictEqual(probes, ["scient"]);
+
+            probes.length = 0;
+            const explicit = yield* registry.refresh().pipe(owned, Effect.forkChild);
+            yield* Deferred.await(codexStarted);
+            // A disabled instance is never force-refreshed, so its ordinary probe still runs.
+            assert.deepStrictEqual([...probes].toSorted(), ["codex", "scient-off"]);
+            const ordinary = yield* registry.refresh().pipe(Effect.forkChild);
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(releaseCodex, undefined);
+            yield* Fiber.join(explicit);
+            yield* Fiber.join(ordinary);
+            assert.strictEqual(probes.filter((id) => id === "scient").length, 1);
+          }).pipe(Effect.provide(services));
+        }),
+      );
 
       it.effect("does not publish an older provider snapshot after terminal runtime state", () =>
         Effect.gen(function* () {

@@ -8,6 +8,7 @@ import type {
   ComputeExecutionResultRecord,
   ComputeRuntimePackageEvidence,
 } from "@scientfactory/compute";
+import { runtimeFilesystem } from "@scientfactory/provider-runtime";
 import type {
   ComputeResultCause,
   ComputeResultInput,
@@ -732,7 +733,10 @@ export async function publishScriptRun(
       omitted: files.length - outputs.length,
     });
     await writeRevision(pending, revision);
-    await NodeFSP.rename(pending, revisionFolder(layout, run.projectId, revisionId));
+    // A Windows scanner can briefly hold the new folder. Retry only while the destination is absent.
+    await runtimeFilesystem.rename(pending, revisionFolder(layout, run.projectId, revisionId), {
+      windowsRetryBudgetMs: 2_000,
+    });
     // Retention is housekeeping; a failure here must not undo a published revision.
     await pruneFigureBytes(layout, run.projectId, run.scriptPath).catch(() => undefined);
     return { _tag: "published", revision };
@@ -1131,6 +1135,7 @@ export function makeResultsReader(layout: ResultsLayout, projectId: string, root
       _tag: "published" as const,
       count: counts.values + counts.tables + counts.figures + counts.files,
       counts,
+      revision: revision.revision,
     };
   };
 

@@ -175,7 +175,10 @@ import {
 } from "./scient-fork/ConversationForkNativeSource.ts";
 // SCIENT-FORK:START — Scient orchestration modules
 import { scientAgentCopy } from "../provider/ScientAgentCopy.ts";
-import { pendingStartInterruptEffect } from "./scient-fork/PendingStartInterrupt.ts";
+import {
+  pendingStartInterruptEffect,
+  pendingStartOwnerForSettlement,
+} from "./scient-fork/PendingStartInterrupt.ts";
 import { dispatchCheckpointRollbackComplete } from "./scient-fork/CheckpointRollbackCompletion.ts";
 import { startsDirectUserRun } from "./scient-fork/QueuedRunSend.ts";
 import {
@@ -16978,7 +16981,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly projection: Pick<
       OrchestrationV2ThreadProjection,
-      "runs" | "nodes" | "subagents" | "turnItems" | "providerThreads"
+      "thread" | "runs" | "nodes" | "subagents" | "turnItems" | "providerThreads"
     >;
     readonly stoppedProviderThreadId: OrchestrationV2ProviderThread["id"] | null;
     readonly throughRunOrdinal: number;
@@ -17069,6 +17072,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now: input.now,
       });
     }
+    // SCIENT-FORK:START — a provider-thread update also selects that provider.
+    const activeId = input.projection.thread.activeProviderThreadId;
+    let restoreSelection = false;
+    // SCIENT-FORK:END
     for (const providerThread of input.projection.providerThreads) {
       if ((providerThread.pendingBackgroundTasks?.length ?? 0) === 0) continue;
       if (providerThread.id === input.stoppedProviderThreadId) {
@@ -17096,7 +17103,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: input.now,
         },
       });
+      // SCIENT-FORK: only the final roster update for this thread determines selection.
+      if (providerThread.appThreadId === input.command.threadId)
+        restoreSelection = providerThread.id !== activeId;
     }
+    // SCIENT-FORK:START — selection only. EventSink resolves the provider row at commit.
+    if (restoreSelection && activeId !== null) {
+      const active = input.projection.providerThreads.find((owner) => owner.id === activeId);
+      if (active !== undefined) {
+        yield* emitEvent({
+          type: "provider-thread.updated",
+          threadId: input.command.threadId,
+          cleanup: true,
+          occurredAt: input.now,
+          payload: active,
+        });
+      }
+    }
+    // SCIENT-FORK:END
   });
 
   const runInterruptReason = Effect.fnUntraced(function* (
@@ -17746,12 +17770,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (attempt) => attempt.id === stopped.providerTurn?.runAttemptId,
       )?.runId;
       const stoppedRun = projection.runs.find((run) => run.id === stoppedRunId);
-      if (
-        stoppedRun === undefined ||
-        (["preparing", "starting", "running"].includes(stoppedRun.status) &&
-          stoppedRun.activeAttemptId !== stopped.providerTurn?.runAttemptId)
-      )
-        return;
+      if (stoppedRun === undefined) return;
+      // SCIENT-FORK:START — a restart can move the run to another provider, leaving earlier work.
+      const superseded =
+        ["preparing", "starting", "running"].includes(stoppedRun.status) &&
+        stoppedRun.activeAttemptId !== stopped.providerTurn?.runAttemptId;
+      if (superseded && command.subagent !== undefined) return;
+      // SCIENT-FORK:END
       const now = yield* DateTime.now;
       if (command.subagent !== undefined) {
         const target = command.subagent;
@@ -18183,7 +18208,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       let cancellation;
-      if (stopped.providerTurn !== undefined && stoppedRun.status === "running") {
+      if (stopped.providerTurn !== undefined && stoppedRun.status === "running" && !superseded) {
         const output = yield* projectionStore
           .getThreadRecords(command.threadId, ["messages"], {
             messageRunIds: [stoppedRun.id],
@@ -18201,18 +18226,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // A new turn may have started since Stop; its work is not this Stop's.
       if (
+        superseded ||
         projection.runs.some(
           (run) =>
             run.id !== stoppedRun.id &&
             (run.status === "preparing" || run.status === "starting" || run.status === "running"),
         )
       ) {
-        return;
+        // SCIENT-FORK:START — earlier work stopped by this command need not wait for a receipt.
+        const pendingOwner = yield* pendingStartOwnerForSettlement(
+          effectOutbox,
+          projection,
+          command,
+        ).pipe(mapDispatchError(command));
+        if (pendingOwner === undefined) return;
+        // SCIENT-FORK:END
       }
+      // SCIENT-FORK:START — the run goes on elsewhere, so end only what this provider owns. Delegated
+      // tasks have their own Stop.
+      const ownsItem = (item: (typeof projection.turnItems)[number]) =>
+        !(item.type === "subagent" && item.origin === "app_owned") &&
+        (projection.providerTurns.find((turn) => turn.id === item.providerTurnId)
+          ?.providerThreadId ?? item.providerThreadId) === command.providerThreadId;
+      // SCIENT-FORK:END
       yield* settleBackgroundWork({
         command,
         events,
-        projection,
+        projection: superseded
+          ? { ...projection, turnItems: projection.turnItems.filter(ownsItem) }
+          : projection,
         stoppedProviderThreadId: command.providerThreadId,
         throughRunOrdinal: stoppedRun.ordinal,
         now,
@@ -18564,11 +18606,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // SCIENT-FORK:END
     const otherProviderInterrupts: Array<PendingOrchestrationEffectV2> = [];
     if (hasBackgroundWork || command.holdQueue === true) {
-      const runOrdinals = new Map(
-        projection.runs.map((candidate) => [candidate.id, candidate.ordinal]),
-      );
-      const runOrdinalOf = (item: (typeof projection.turnItems)[number]) =>
-        item.runId === null ? -1 : (runOrdinals.get(item.runId) ?? -1);
       const backgroundItems = pendingBackgroundTurnItems(projection);
       const { providerTurns: backgroundTurns } = yield* loadProjectionForCommand(
         command,
@@ -18579,31 +18616,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         },
       );
-      // Interrupt each provider thread at its latest pending turn so settlement covers all its work.
       // Use the item's provider turn: native subagent items name the child thread but the parent turn,
       // and interrupting the parent turn reaches the subagent.
-      const latestTurnByProviderThread = new Map<
-        OrchestrationV2ProviderThread["id"],
-        { readonly turn: (typeof backgroundTurns)[number]; readonly runOrdinal: number }
-      >();
-      for (const item of backgroundItems) {
-        const turn = backgroundTurns.find((candidate) => candidate.id === item.providerTurnId);
-        if (turn === undefined || turn.providerThreadId === providerThread.id) continue;
-        const runOrdinal = runOrdinalOf(item);
-        const latest = latestTurnByProviderThread.get(turn.providerThreadId);
-        if (latest === undefined || runOrdinal > latest.runOrdinal) {
-          latestTurnByProviderThread.set(turn.providerThreadId, { turn, runOrdinal });
+      const ownersWithWork = new Set(backgroundTurns.map((turn) => turn.providerThreadId));
+      // SCIENT-FORK:START — some providers list a background task only on their thread.
+      if (command.holdQueue === true) {
+        for (const owner of projection.providerThreads) {
+          if (
+            owner.appThreadId === command.threadId &&
+            (owner.pendingBackgroundTasks?.length ?? 0) > 0
+          )
+            ownersWithWork.add(owner.id);
         }
       }
-      for (const { turn } of latestTurnByProviderThread.values()) {
-        const owner = projection.providerThreads.find(
-          (candidate) => candidate.id === turn.providerThreadId,
-        );
-        if (owner === undefined || owner.providerSessionId === null) continue;
+      // SCIENT-FORK:END
+      for (const owner of projection.providerThreads) {
+        if (
+          owner.id === providerThread.id ||
+          owner.providerSessionId === null ||
+          !ownersWithWork.has(owner.id)
+        )
+          continue;
         const ownerSession = yield* providerSessions
           .get(owner.providerSessionId)
           .pipe(Effect.orElseSucceed(() => Option.none()));
         if (Option.isNone(ownerSession)) continue;
+        // SCIENT-FORK:START — the latest turn settles all of the thread's work, and Claude refuses
+        // a Stop that names an earlier one.
+        const {
+          providerTurns: [turn],
+        } = yield* loadProjectionForCommand(command, ["providerTurns"], {
+          providerTurnThreadIds: [owner.id],
+          latestProviderTurnOnly: true,
+        });
+        if (turn === undefined) continue;
+        // SCIENT-FORK:END
         otherProviderInterrupts.push({
           id: `effect:${command.commandId}:provider-turn.interrupt:${turn.id}`,
           commandId: command.commandId,
@@ -18728,7 +18775,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...run, status: "interrupted", completedAt: now },
       });
       if (command.holdQueue !== false) yield* holdQueuedRuns;
-      yield* stopRemainingWork();
       if (
         settledHeldOwner &&
         providerTurn !== undefined &&
@@ -18952,11 +18998,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* stopRemainingWork();
     // SCIENT-FORK:START — keep the shared Stop plan; only its native control effect differs.
     if (providerTurn === undefined) {
-      yield* Ref.update(effects, (existing) => [...existing, pendingInterrupt!]);
+      // Effects run in order. A missing receipt must not delay other providers' interrupts.
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        ...otherProviderInterrupts,
+        pendingInterrupt!,
+      ]);
       return cancelledHeldSteer;
     }
     // SCIENT-FORK:END
-    yield* stopRemainingWork();
     yield* Ref.update(effects, (existing) => [
       ...existing,
       {

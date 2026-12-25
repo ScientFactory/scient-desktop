@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { makeOmpExecutableGate, OmpExecutableGate } from "../../provider/omp/OmpExecutableGate.ts";
 import * as Commands from "./ProviderPluginCommand.ts";
+import { SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO } from "../../provider/scient/ScientAgentTarget.ts";
 
 import { chatGptAppRows, scientAgentCapabilities } from "./ScientAgentChatGptApps.ts";
 
@@ -84,12 +85,16 @@ describe("scientAgentCapabilities", () => {
         return { capabilities, calls };
       };
       const sources = { enableSources: ["claude-plugins", "codex-plugins"] };
-      const lists = { ...sources, hostEnvironment: ["SCIENT_AGENT_CODEX_REMOTE_PLUGINS"] };
+      const lists = {
+        ...sources,
+        hostEnvironment: ["SCIENT_AGENT_CODEX_REMOTE_PLUGINS", "SCIENT_AGENT_PLUGIN_DATA_DIRS"],
+      };
       const both = yield* read(lists);
       expect(both.capabilities).toEqual({
         runsApps: true,
         codexPlugins: true,
         codexRemotePlugins: true,
+        agentPlugins: SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO,
       });
       expect(both.calls).toEqual([
         ["--runtime-info"],
@@ -100,27 +105,48 @@ describe("scientAgentCapabilities", () => {
         runsApps: true,
         codexPlugins: true,
         codexRemotePlugins: false,
+        agentPlugins: SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO,
       });
       // The person's disabledProviders outranks Scient's enable list.
       expect((yield* read(lists, { value: ["codex-plugins"] })).capabilities).toEqual({
         runsApps: true,
         codexPlugins: false,
         codexRemotePlugins: false,
+        agentPlugins: SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO,
       });
+      // A build that declares Agent Plugins support reports what it loads.
+      const agentPlugins = { versions: ["1.0.0", "1.1.0"], components: ["skills", "mcp", "hooks"] };
+      expect((yield* read({ ...lists, agentPlugins })).capabilities?.agentPlugins).toEqual(
+        agentPlugins,
+      );
       // An unreadable setting is unknown, so the caller keeps what it last knew.
       expect(
         (yield* read({ enableSources: ["codex-plugins"] }, "not json")).capabilities,
       ).toBeUndefined();
+      // With Agent Plugins turned off there it runs no package's hooks, Scient's included.
+      expect(
+        (yield* read({ ...lists, agentPlugins }, { value: ["agent-plugins"] })).capabilities,
+      ).toEqual({ runsApps: true, codexPlugins: true, codexRemotePlugins: true });
+      // Without Codex's plugins an unreadable setting keeps what the build says it loads.
+      const hooksOnly = { agentPlugins, hostEnvironment: ["SCIENT_AGENT_PLUGIN_DATA_DIRS"] };
+      expect((yield* read(hooksOnly, "not json")).capabilities).toEqual({
+        runsApps: true,
+        codexPlugins: false,
+        codexRemotePlugins: false,
+        agentPlugins,
+      });
       // An older build names no sources; one too old for Claude's plugins gets none enabled.
       expect((yield* read({})).capabilities).toEqual({
         runsApps: true,
         codexPlugins: false,
         codexRemotePlugins: false,
+        agentPlugins: SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO,
       });
       expect((yield* read({ ...lists, version: "0.1.2", hostCommands: [] })).capabilities).toEqual({
         runsApps: false,
         codexPlugins: false,
         codexRemotePlugins: false,
+        agentPlugins: SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO,
       });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

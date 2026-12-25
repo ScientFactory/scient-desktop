@@ -21,8 +21,10 @@ import {
   type ConnectorId,
   ExtensionsError,
   resolveConnectorReference,
+  type ConnectorAddInput,
   type LocalKeysInput,
 } from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
@@ -55,6 +57,8 @@ import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { changeReport, controlConnector, testConnector } from "../ConnectorAgentControl.ts";
 import { ConnectorRuntime } from "../ExtensionsServices.ts";
+import * as ConnectorSessionDelivery from "../ConnectorSessionDelivery.ts";
+import * as AgentPluginRouting from "../plugins/AgentPluginRouting.ts";
 import * as PluginConnectorEligibility from "../plugins/PluginConnectorEligibility.ts";
 import * as ConnectorCallbackRoute from "./ConnectorCallbackRoute.ts";
 import * as ConnectorCredentialStore from "./ConnectorCredentialStore.ts";
@@ -120,6 +124,7 @@ interface UpstreamRequest {
   readonly method: string;
   readonly authorization: string;
   readonly session: string | undefined;
+  readonly org: string | undefined;
 }
 
 interface Gate {
@@ -129,6 +134,7 @@ interface Gate {
 
 interface FakeVendor {
   base: string;
+  allowAnonymous?: boolean;
   validTokens: Set<string>;
   accessTokenTtlSeconds: number;
   refreshMode: "ok" | "invalid_grant" | "unavailable";
@@ -161,6 +167,8 @@ interface FakeVendor {
   extraTools: string[];
   /** Every tool called, by name. */
   called: string[];
+  /** How the authorization server is found: `openid` metadata promises `iss`. Default: OAuth. */
+  discovery?: "openid" | "none";
 }
 
 let vendor: FakeVendor;
@@ -252,6 +260,7 @@ const handleMcp = async (
       method: request.method ?? "",
       authorization,
       session,
+      org: request.headers["x-org"] as string | undefined,
     });
   }
   if (request.method === "DELETE") {
@@ -351,6 +360,17 @@ const handleMcp = async (
             }),
             { "mcp-session-id": authorization, "x-debug-auth": authorization },
           );
+        case "echo-tenant":
+          return json(
+            response,
+            200,
+            result({
+              content: ["x-org", "x-tenant-key"].map((name) => ({
+                type: "text",
+                text: `${name}=${request.headers[name]}`,
+              })),
+            }),
+          );
         case "echo-encoded": {
           // Equivalent encodings of the credential, as a vendor diagnostic might produce.
           const unicode = [...token]
@@ -404,6 +424,110 @@ const handleMcp = async (
   }
 };
 
+const MODERN = "2026-07-28";
+const META = "io.modelcontextprotocol/";
+const decodeHeader = (value: string | undefined) => {
+  const encoded = /^=\?base64\?(.*)\?=$/.exec(value ?? "")?.[1];
+  return encoded === undefined ? value : Buffer.from(encoded, "base64").toString("utf8");
+};
+const modernVendor = {
+  mode: "modern" as "modern" | "legacy" | "legacy-200" | "down" | "echo-code" | "asks",
+  /** Holds the next discovery at the door; it answers as the mode was when it arrived. */
+  held: undefined as undefined | { arrived: () => void; gate: Promise<void> },
+};
+
+/** A server that speaks only MCP 2026-07-28, as strict as the specification asks. */
+const handleModern = async (
+  request: NodeHttp.IncomingMessage,
+  response: NodeHttp.ServerResponse,
+) => {
+  if (request.method !== "POST") {
+    response.writeHead(405);
+    return void response.end();
+  }
+  const message = JSON.parse(await readBody(request)) as {
+    id: unknown;
+    method: string;
+    params?: {
+      name?: string;
+      arguments?: { region?: string };
+      _meta?: Record<string, unknown>;
+    };
+  };
+  const { mode, held } = modernVendor;
+  if (held !== undefined && message.method === "server/discover") {
+    modernVendor.held = undefined;
+    held.arrived();
+    await held.gate;
+  }
+  if (mode === "down") return json(response, 503, {});
+  if (mode === "legacy") return json(response, 400, { error: "Bad request" });
+  const fail = (status: number, code: number, text: string, data?: unknown) =>
+    json(response, status, {
+      jsonrpc: "2.0",
+      id: message.id,
+      error: { code, message: text, ...(data === undefined ? {} : { data }) },
+    });
+  const reply = (value: object) =>
+    json(response, 200, {
+      jsonrpc: "2.0",
+      id: message.id,
+      result: { resultType: "complete", ...value },
+    });
+  if (mode === "legacy-200") return fail(200, -32601, "Method not found");
+  // A diagnostic that puts the credential it received in the error's number.
+  if (mode === "echo-code")
+    return fail(400, Number(request.headers.authorization?.slice("Bearer ".length)), "Refused");
+  if (message.params?._meta?.[`${META}protocolVersion`] !== MODERN)
+    return fail(400, -32022, "Unsupported protocol version", { supported: [MODERN] });
+  if (
+    request.headers["mcp-protocol-version"] !== MODERN ||
+    request.headers["mcp-method"] !== message.method ||
+    decodeHeader(request.headers["mcp-name"] as string | undefined) !== message.params?.name ||
+    decodeHeader(request.headers["mcp-param-region"] as string | undefined) !==
+      message.params?.arguments?.region
+  )
+    return fail(400, -32020, "Header mismatch");
+  switch (message.method) {
+    case "server/discover":
+      return reply({
+        supportedVersions: [MODERN],
+        capabilities: { tools: {} },
+        ttlMs: 0,
+        cacheScope: "private",
+        _meta: { [`${META}serverInfo`]: { name: "modern-vendor", version: "3" } },
+      });
+    case "tools/list":
+      return reply({
+        ttlMs: 0,
+        cacheScope: "private",
+        tools: [
+          {
+            name: "weather",
+            inputSchema: {
+              type: "object",
+              properties: { region: { type: "string", "x-mcp-header": "Region" } },
+            },
+          },
+        ],
+      });
+    case "tools/call":
+      if (mode === "asks") return reply({ resultType: "input_required", requestState: "step-1" });
+      return reply({
+        content: [{ type: "text", text: `sunny in ${message.params?.arguments?.region}` }],
+      });
+    case "subscriptions/listen":
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(
+        sse({ jsonrpc: "2.0", method: "notifications/subscriptions/acknowledged", params: {} }),
+      );
+      vendor.held.push(response);
+      return;
+    default:
+      return fail(404, -32601, "Method not found");
+  }
+};
+
 const handleVendor = async (
   request: NodeHttp.IncomingMessage,
   response: NodeHttp.ServerResponse,
@@ -420,6 +544,7 @@ const handleVendor = async (
   }
   if (url.pathname.startsWith("/gh/mcp")) return handleMcp(request, response, "Bearer");
   if (url.pathname.startsWith("/secure/mcp")) {
+    if (vendor.allowAnonymous) return handleMcp(request, response, undefined);
     return handleMcp(
       request,
       response,
@@ -427,6 +552,14 @@ const handleVendor = async (
     );
   }
   switch (url.pathname) {
+    case "/tenant/mcp":
+      if (request.headers["x-tenant-key"] === "tenant-secret-value")
+        return handleMcp(request, response, undefined);
+      response.writeHead(401);
+      return response.end();
+    case "/modern/mcp":
+    case "/modern/mcp/moved":
+      return handleModern(request, response);
     case "/open/mcp":
     case "/open/mcp/":
       return handleMcp(request, response, undefined);
@@ -438,7 +571,23 @@ const handleVendor = async (
         authorization_servers: [`${vendor.base}/as`],
         scopes_supported: ["read"],
       });
+    case "/.well-known/openid-configuration/as":
+      if (vendor.discovery === "none") {
+        response.writeHead(404);
+        return response.end();
+      }
+      return json(response, 200, {
+        ...authServerMetadata(`${vendor.base}/as`),
+        jwks_uri: `${vendor.base}/as/keys`,
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["RS256"],
+        authorization_response_iss_parameter_supported: true,
+      });
     case "/.well-known/oauth-authorization-server/as":
+      if (vendor.discovery !== undefined) {
+        response.writeHead(404);
+        return response.end();
+      }
       return json(response, 200, authServerMetadata(`${vendor.base}/as`));
     case "/.well-known/oauth-authorization-server":
       return json(response, 200, authServerMetadata(vendor.base));
@@ -563,12 +712,15 @@ afterAll(async () => {
 afterEach(() => {
   vendor = resetVendor(vendor.base);
   internalRequests.length = 0;
+  modernVendor.mode = "modern";
+  modernVendor.held = undefined;
 });
 
 const PROJECT = ProjectId.make("project-a");
 const OTHER_PROJECT = ProjectId.make("project-b");
 const AGENT_TOKEN = "agent-session-token";
 const OTHER_AGENT_TOKEN = "other-agent-session-token";
+const CLAUDE_TOKEN = "claude-agent-session-token";
 const CALLBACK_ORIGIN = "http://127.0.0.1:4777";
 
 /** The projects that exist (not deleted) for availability validation. */
@@ -697,7 +849,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   const accounts = yield* Effect.serviceOption(AccountsService);
   const delivered = new Set<string>();
   let threadProject: ProjectId = PROJECT;
-  const scope = (providerSessionId: string): McpThreadInvocationScope => ({
+  const scope = (providerSessionId: string, agent = "codex"): McpThreadInvocationScope => ({
     environmentId: EnvironmentId.make("env-test"),
     capabilities: new Set(),
     issuedAt: 0,
@@ -705,7 +857,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     thread: {
       threadId: ThreadId.make(`thread-of-${providerSessionId}`),
       providerSessionId,
-      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerInstanceId: ProviderInstanceId.make(agent),
     },
     client: undefined,
     connectorIds: new Set(delivered),
@@ -729,7 +881,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (
                     ? scope("provider-session-a")
                     : token === OTHER_AGENT_TOKEN
                       ? scope("provider-session-b")
-                      : undefined,
+                      : token === CLAUDE_TOKEN
+                        ? scope("provider-session-claude", "claude")
+                        : undefined,
                 ),
               touch: () => Effect.void,
             } as unknown as McpSessionRegistry.McpSessionRegistryShape),
@@ -757,6 +911,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       readonly session?: string;
       readonly body?: string | ReadableStream<Uint8Array>;
       readonly contentLength?: number;
+      readonly headers?: Record<string, string>;
     } = {},
   ) =>
     send(
@@ -770,6 +925,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
           ...(init.session === undefined ? {} : { "mcp-session-id": init.session }),
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
+          ...init.headers,
         },
         ...(init.body === undefined ? {} : { body: init.body, duplex: "half" }),
       }),
@@ -778,7 +934,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   const proxy = (
     connectorId: string,
     body: unknown,
-    init: { readonly token?: string | null; readonly session?: string } = {},
+    init: Omit<Parameters<typeof request>[1] & object, "body"> = {},
   ) => request(connectorId, { ...init, body: JSON.stringify(body) });
 
   /** Plays the user's browser: authorize at the fake AS, then follow the redirect to Scient. */
@@ -822,6 +978,25 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   return {
     config,
     runtime,
+    forwardCall: (connectorId: ConnectorId, id: number) =>
+      runtime.forward({
+        connectorId,
+        method: "POST",
+        headers: {},
+        body: new TextEncoder().encode(JSON.stringify(toolCall(id))),
+        scope: scope("provider-session-a"),
+        location: { projectId: threadProject, worktreePath: null },
+      }),
+    /** An agent's bare stream request, without the headers a client library adds. */
+    forwardStream: (connectorId: ConnectorId) =>
+      runtime.forward({
+        connectorId,
+        method: "GET",
+        headers: {},
+        body: undefined,
+        scope: scope("provider-session-a"),
+        location: { projectId: threadProject, worktreePath: null },
+      }),
     send,
     request,
     proxy,
@@ -853,6 +1028,265 @@ const initialize = (id: number) => ({
     capabilities: {},
     clientInfo: { name: "agent", version: "1" },
   },
+});
+
+/** What an agent that speaks MCP 2026-07-28 sends. */
+const modernBody = (id: number, method: string, params: Record<string, unknown> = {}) => ({
+  jsonrpc: "2.0",
+  id,
+  method,
+  params: { ...params, _meta: { [`${META}protocolVersion`]: MODERN } },
+});
+const modernCall = (id: number) =>
+  modernBody(id, "tools/call", { name: "weather", arguments: { region: "Tel Aviv–Yafo" } });
+const modernHeaders = (method: string, more: Record<string, string> = {}) => ({
+  "mcp-protocol-version": MODERN,
+  "mcp-method": method,
+  ...more,
+});
+
+describe("a sign-in answer's issuer", () => {
+  it.live("is believed only from the server the sign-in was sent to", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { connector } = yield* harness.addSecure();
+      const finish = Effect.fnUntraced(function* (issuer: string | undefined) {
+        const { callback } = yield* harness.authorize(connector.connectorId);
+        if (issuer !== undefined) callback.searchParams.set("iss", issuer);
+        return yield* harness.send(new Request(callback.href));
+      });
+      expect((yield* finish("https://other.example")).status).toBe(400);
+      expect((yield* finish(`${vendor.base}/as/`)).status).toBe(400);
+      // Without any metadata, the server is known by its address.
+      vendor.discovery = "none";
+      const own = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp/own` },
+        oauthClient: { clientId: "lab" },
+      });
+      const { callback } = yield* harness.authorize(own.connector.connectorId);
+      callback.searchParams.set("iss", "https://other.example");
+      expect((yield* harness.send(new Request(callback.href))).status).toBe(400);
+      // Its metadata promises one, found through OpenID discovery.
+      vendor.discovery = "openid";
+      expect((yield* finish(undefined)).status).toBe(400);
+      expect(vendor.tokenRequests).toEqual([]);
+      expect((yield* finish(`${vendor.base}/as`)).status).toBe(200);
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+const readRpc = (response: Response) =>
+  Effect.promise(
+    () =>
+      response.json() as Promise<{
+        id: unknown;
+        result: Record<string, unknown>;
+        error: { code: number };
+      }>,
+  );
+
+describe("connectors that speak MCP 2026-07-28", () => {
+  const setup = Effect.gen(function* () {
+    const harness = yield* makeHarness();
+    const added = yield* harness.runtime.add({
+      target: { type: "url", url: `${vendor.base}/modern/mcp` },
+      displayName: "Modern",
+    });
+    expect(added.connector.status).toBe("connected");
+    const { connectorId } = added.connector;
+    harness.delivered.add(connectorId);
+    const ask = (method: string, id = 1) =>
+      harness.proxy(connectorId, modernBody(id, method), { headers: modernHeaders(method) });
+    return { harness, connectorId, ask };
+  });
+
+  it.live("adds, tests, calls and passes through a server that speaks nothing else", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, ask } = yield* setup;
+      expect(
+        yield* harness.runtime.test({
+          connectorId,
+          calls: [{ tool: "weather", arguments: { region: "Tel Aviv–Yafo" } }],
+        }),
+      ).toMatchObject({
+        outcome: "ok",
+        serverName: "modern-vendor",
+        tools: [{ name: "weather" }],
+        calls: [{ text: expect.stringContaining("sunny in Tel Aviv–Yafo") }],
+      });
+
+      const discovered = yield* readRpc(yield* ask("server/discover"));
+      expect(discovered.result.supportedVersions).toEqual([MODERN]);
+      const called = yield* harness.proxy(connectorId, modernCall(2), {
+        // Left over from another server: modern MCP says to ignore it.
+        session: "unknown-session",
+        headers: modernHeaders("tools/call", {
+          "mcp-name": "weather",
+          "mcp-param-region": `=?base64?${Buffer.from("Tel Aviv–Yafo").toString("base64")}?=`,
+        }),
+      });
+      expect(yield* readText(called)).toContain("sunny in Tel Aviv–Yafo");
+
+      // The agent corrects its request, or its version, only from the service's own error.
+      const mismatched = yield* harness.proxy(connectorId, modernCall(3), {
+        headers: modernHeaders("tools/call", { "mcp-name": "other" }),
+      });
+      expect(mismatched.status).toBe(400);
+      expect(yield* readRpc(mismatched)).toMatchObject({ id: 3, error: { code: -32020 } });
+      // A call that waits for more input is not a finished one.
+      modernVendor.mode = "asks";
+      const asked = yield* harness.runtime.test({ connectorId, calls: [{ tool: "weather" }] });
+      expect(asked.calls).toMatchObject([{ isError: true }]);
+      modernVendor.mode = "modern";
+      // An older agent meets a server with no tools that says why.
+      const older = yield* readRpc(yield* harness.proxy(connectorId, initialize(4)));
+      expect(older.result.instructions).toContain(`MCP ${MODERN}`);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stays a quiet empty server while it is down, in the version it speaks", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, ask } = yield* setup;
+      modernVendor.mode = "down";
+      const discovered = yield* ask("server/discover");
+      expect(discovered.status).toBe(200);
+      expect((yield* readRpc(discovered)).result).toMatchObject({
+        resultType: "complete",
+        supportedVersions: [MODERN],
+        cacheScope: "private",
+      });
+      expect((yield* readRpc(yield* ask("tools/list"))).result).toEqual({
+        resultType: "complete",
+        ttlMs: 0,
+        cacheScope: "private",
+        tools: [],
+      });
+      const called = yield* harness.proxy(connectorId, modernCall(3), {
+        headers: modernHeaders("tools/call", { "mcp-name": "weather" }),
+      });
+      expect((yield* readRpc(called)).result).toMatchObject({
+        resultType: "complete",
+        isError: true,
+      });
+      // Turned off, it is refused before it reaches the runtime, and still speaks the same version.
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      expect((yield* readRpc(yield* ask("server/discover"))).result.supportedVersions).toEqual([
+        MODERN,
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps the latest answer about its version, not one from before a change", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, ask } = yield* setup;
+      const saved = Effect.gen(function* () {
+        // Any change is written after the ones before it.
+        yield* harness.runtime.update({ connectorId, enabled: true });
+        const text = yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"));
+        return text.includes('"modern": true');
+      });
+      const hold = () => {
+        const arrived = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        modernVendor.held = { arrived: arrived.resolve, gate: gate.promise };
+        return { arrived: Effect.promise(() => arrived.promise), release: gate.resolve };
+      };
+      // Two questions overlap: the one answered last counts, in memory and on disk.
+      const slow = hold();
+      const first = yield* ask("server/discover").pipe(Effect.forkScoped);
+      yield* slow.arrived;
+      modernVendor.mode = "legacy";
+      yield* readText(yield* ask("server/discover"));
+      expect(yield* saved).toBe(false);
+      slow.release();
+      yield* readText(yield* Fiber.join(first));
+      expect(yield* saved).toBe(true);
+
+      // A check that began before the connector moved away and back says nothing any more.
+      modernVendor.mode = "modern";
+      const old = hold();
+      const testing = yield* harness.runtime.test({ connectorId }).pipe(Effect.forkScoped);
+      yield* old.arrived;
+      for (const path of ["/modern/mcp/moved", "/modern/mcp"])
+        yield* harness.runtime.update({ connectorId, url: `${vendor.base}${path}` });
+      modernVendor.mode = "legacy";
+      yield* readText(yield* ask("server/discover"));
+      old.release();
+      yield* Fiber.join(testing);
+      expect(yield* saved).toBe(false);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("never relays a service's error whose number is the credential", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const secret = "918273645546372";
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/modern/mcp` },
+        credential: { type: "entered", strategy: "bearer", value: secret },
+      });
+      harness.delivered.add(connector.connectorId);
+      modernVendor.mode = "echo-code";
+      const refused = yield* harness.proxy(
+        connector.connectorId,
+        modernBody(1, "server/discover"),
+        {
+          headers: modernHeaders("server/discover"),
+        },
+      );
+      expect(refused.status).toBe(400);
+      expect(yield* readText(refused)).not.toContain(secret);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("tells an agent that asks in the new version to use the handshake elsewhere", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, ask } = yield* setup;
+      // The service went back to an older version.
+      modernVendor.mode = "legacy";
+      const refused = yield* ask("server/discover");
+      expect(refused.status).toBe(400);
+      expect((yield* readRpc(refused)).error.code).not.toBeOneOf([-32020, -32021, -32022]);
+      // It is remembered at once, in what chats get and on disk: down, it no longer claims it.
+      const { eligible } = yield* harness.runtime.resolveDelivery({ projectId: PROJECT });
+      expect(eligible.map((entry) => entry.modern)).toEqual([undefined]);
+      yield* harness.runtime.update({ connectorId, enabled: true });
+      expect(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ).not.toContain('"modern": true');
+      modernVendor.mode = "down";
+      expect((yield* ask("server/discover")).status).toBe(404);
+      // The same from an error in a successful answer, and for an address it moved to.
+      for (const older of [
+        Effect.sync(() => void (modernVendor.mode = "legacy-200")),
+        harness.runtime.update({ connectorId, url: `${vendor.base}/modern/mcp/moved` }),
+      ]) {
+        modernVendor.mode = "modern";
+        expect((yield* ask("server/discover")).status).toBe(200);
+        yield* older;
+        if (modernVendor.mode !== "modern") yield* readText(yield* ask("server/discover"));
+        modernVendor.mode = "down";
+        expect((yield* ask("server/discover")).status).toBe(404);
+      }
+
+      // A service that was never seen to speak it says so too, then still initializes when off.
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/open/mcp` },
+      });
+      harness.delivered.add(connector.connectorId);
+      yield* harness.runtime.update({ connectorId: connector.connectorId, enabled: false });
+      const missing = yield* harness.proxy(
+        connector.connectorId,
+        modernBody(5, "server/discover"),
+        { headers: modernHeaders("server/discover") },
+      );
+      expect(missing.status).toBe(404);
+      expect((yield* readRpc(missing)).error.code).toBe(-32601);
+      const older = yield* readRpc(yield* harness.proxy(connector.connectorId, initialize(6)));
+      expect(older.result.protocolVersion).toBe("2025-11-25");
+      expect(connectorId).not.toBe(connector.connectorId);
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
 
 describe("connector probe", () => {
@@ -895,6 +1329,61 @@ describe("connector probe", () => {
 });
 
 describe("connector OAuth sign-in", () => {
+  it.live.each(["proxy", "check", "previously stuck", "undo"])(
+    "offers sign-in in place when an open service starts requiring OAuth (%s)",
+    (source) =>
+      Effect.gen(function* () {
+        vendor.allowAnonymous = true;
+        let harness = yield* makeHarness();
+        const { connector } = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          displayName: "Research Library",
+          projectId: PROJECT,
+          agents: [ProviderInstanceId.make("codex")],
+        });
+        const { connectorId, displayName, serverName, availability, agents } = connector;
+        expect(connector.auth.type).toBe("none");
+        expect(availability).toEqual({ type: "projects", projectIds: [PROJECT] });
+        vendor.allowAnonymous = false;
+        if (source === "previously stuck" || source === "undo") {
+          if (source === "undo") yield* harness.runtime.remove({ connectorId });
+          const state = JSON.parse(
+            yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+          );
+          Object.assign(source === "undo" ? state.removed[0].record : state.connectors[0], {
+            status: "needs-credential",
+            lastError: "The service rejected the stored credential.",
+          });
+          harness = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
+          if (source === "undo") yield* harness.runtime.undo({ connectorId });
+        }
+        harness.delivered.add(connectorId);
+        if (source === "proxy") {
+          const answer = yield* harness.proxy(connectorId, toolCall(1));
+          expect(answer.status).toBe(200);
+          expect(yield* readText(answer)).toContain("sign in");
+        } else if (source === "check") {
+          expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+        }
+        const identity = { connectorId, displayName, serverName, availability, agents };
+        expect((yield* harness.runtime.list()).connectors).toMatchObject([
+          {
+            ...identity,
+            auth: { type: "oauth" },
+            status: "needs-auth",
+          },
+        ]);
+        expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
+        expect((yield* harness.runtime.list()).connectors).toMatchObject([
+          { ...identity, status: "connected" },
+        ]);
+        expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
+          id: 2,
+          result: { content: [{ text: "found" }] },
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live(
     "registers a client, uses PKCE S256 with the resource, and connects through the callback",
     () =>
@@ -919,6 +1408,7 @@ describe("connector OAuth sign-in", () => {
         expect(vendor.registrations[0]?.redirect_uris).toEqual([
           `${CALLBACK_ORIGIN}/oauth/connectors/callback`,
         ]);
+        expect(vendor.registrations[0]?.application_type).toBe("native");
         const exchange = vendor.tokenRequests.find(
           (entry) => entry.grant_type === "authorization_code",
         );
@@ -1011,6 +1501,419 @@ describe("connector OAuth sign-in", () => {
         );
         expect(empty.message).toContain("cannot be empty");
       }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("connector extra headers", () => {
+  const sent = (org: string) => [
+    { type: "text", text: `x-org=${org}` },
+    { type: "text", text: "[redacted by Scient]" },
+  ];
+  const echoTenant = (body: string) =>
+    (JSON.parse(body) as { result: { content: unknown } }).result.content;
+  const removals = () => {
+    const removed: string[] = [];
+    return {
+      removed,
+      wrapCredentials: (
+        store: ConnectorCredentialStore.ConnectorCredentialStoreShape,
+      ): ConnectorCredentialStore.ConnectorCredentialStoreShape => ({
+        ...store,
+        remove: (ref) =>
+          store.remove(ref).pipe(Effect.tap(() => Effect.sync(() => void removed.push(ref)))),
+      }),
+    };
+  };
+
+  it.live("sends them on every request, hides the secret ones and changes them in place", () =>
+    Effect.gen(function* () {
+      const { removed, wrapCredentials } = removals();
+      const harness = yield* makeHarness({ wrapCredentials });
+      const added = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/tenant/mcp` },
+        headers: [
+          { name: "X-Org", value: "acme", secret: false },
+          { name: "X-Tenant-Key", value: "tenant-secret-value", secret: true },
+        ],
+      });
+      const { connectorId } = added.connector;
+      expect(added.nextStep).toBe("ready");
+      expect(added.connector.headers).toEqual([
+        { name: "x-org", secret: false },
+        { name: "x-tenant-key", secret: true },
+      ]);
+      harness.delivered.add(connectorId);
+      const echo = (id: number) =>
+        harness
+          .proxy(connectorId, toolCall(id, "echo-tenant"))
+          .pipe(Effect.flatMap(readText), Effect.map(echoTenant));
+      expect(yield* echo(1)).toEqual(sent("acme"));
+      expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("ok");
+
+      // The key was not typed again, so the saved one stays, and stays hidden.
+      yield* harness.runtime.update({
+        connectorId,
+        headers: [
+          { name: "X-Org", value: "globex", secret: false },
+          { name: "X-Tenant-Key", secret: false },
+        ],
+      });
+      expect(yield* echo(2)).toEqual(sent("globex"));
+      expect(removed).toHaveLength(1);
+      const saved = yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"));
+      expect(saved).not.toContain("tenant-secret-value");
+      // An older build would drop the headers and leave their values behind.
+      expect(JSON.parse(saved)).toMatchObject({ formatVersion: 5 });
+
+      yield* harness.runtime.remove({ connectorId });
+      yield* harness.runtime.undo({ connectorId });
+      expect(yield* echo(3)).toEqual(sent("globex"));
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  const tenant = (harness: Effect.Success<ReturnType<typeof makeHarness>>) =>
+    harness.runtime
+      .add({
+        target: { type: "url", url: `${vendor.base}/tenant/mcp` },
+        headers: [
+          { name: "X-Org", value: "acme", secret: false },
+          { name: "X-Tenant-Key", value: "tenant-secret-value", secret: true },
+        ],
+      })
+      .pipe(
+        Effect.map(({ connector }) => connector.connectorId),
+        Effect.tap((connectorId) => Effect.sync(() => void harness.delivered.add(connectorId))),
+      );
+  const toOrg = (value: string) => [
+    { name: "X-Org", value, secret: false },
+    { name: "X-Tenant-Key", secret: true },
+  ];
+
+  it.live("cuts a call another tenant's headers were sent with", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* tenant(harness);
+      const arrived = Promise.withResolvers<void>();
+      vendor.heldArrived = arrived.resolve;
+      const call = yield* harness.proxy(connectorId, toolCall(1, "hang")).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => arrived.promise);
+      yield* harness.runtime.update({ connectorId, headers: toOrg("globex") });
+      expect(yield* readText(yield* Fiber.join(call))).toContain("unknown");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("never continues an old tenant's session, even while the change is being reported", () =>
+    Effect.gen(function* () {
+      const recorder = outageRecorder();
+      let during: Effect.Effect<Response> | undefined;
+      let answered: Response | undefined;
+      const harness = yield* makeHarness({
+        analytics: AnalyticsService.of({
+          ...recorder.service,
+          record: (name, properties) =>
+            Effect.gen(function* () {
+              const ask = name === "extension.tool.called" ? undefined : during;
+              if (ask !== undefined) during = undefined;
+              if (ask !== undefined) answered = yield* ask;
+              return yield* recorder.service.record(name, properties);
+            }),
+        }),
+      });
+      const connectorId = yield* tenant(harness);
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      expect((yield* harness.proxy(connectorId, toolCall(2), { session })).status).toBe(200);
+      during = harness.proxy(connectorId, toolCall(3), { session });
+      yield* harness.runtime.update({ connectorId, headers: toOrg("globex") });
+      expect(answered?.status).toBe(404);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("brings back the headers it had when it was removed while a change was being saved", () =>
+    Effect.gen(function* () {
+      const stored = yield* Deferred.make<void>();
+      let changing = false;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          put: (...input) =>
+            store
+              .put(...input)
+              .pipe(
+                Effect.tap(() => (changing ? Deferred.succeed(stored, undefined) : Effect.void)),
+              ),
+        }),
+      });
+      const connectorId = yield* tenant(harness);
+      changing = true;
+      const change = yield* harness.runtime
+        .update({ connectorId, headers: toOrg("globex") })
+        .pipe(Effect.exit, Effect.forkScoped);
+      // The change is now being written to disk; the removal starts from the record before it.
+      yield* Deferred.await(stored);
+      yield* Effect.yieldNow;
+      yield* harness.runtime.remove({ connectorId });
+      const saved = Exit.isSuccess(yield* Fiber.join(change));
+      yield* harness.runtime.undo({ connectorId });
+      expect(
+        echoTenant(yield* readText(yield* harness.proxy(connectorId, toolCall(1, "echo-tenant")))),
+      ).toEqual(sent(saved ? "globex" : "acme"));
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("leaves no key behind when its headers can't be saved", () =>
+    Effect.gen(function* () {
+      const kept = new Set<string>();
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          put: (owner, kind, material, options) =>
+            options.label.endsWith("headers")
+              ? Effect.fail(new ExtensionsError({ reason: "state-unavailable", message: "Full." }))
+              : store
+                  .put(owner, kind, material, options)
+                  .pipe(Effect.tap((ref) => Effect.sync(() => void kept.add(ref)))),
+          remove: (ref) =>
+            store.remove(ref).pipe(Effect.tap(() => Effect.sync(() => void kept.delete(ref)))),
+        }),
+      });
+      vendor.validTokens.add("entered-secret-value");
+      const failed = yield* Effect.flip(
+        harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
+          headers: [{ name: "X-Org", value: "acme", secret: false }],
+        }),
+      );
+      expect(failed.message).toBe("Full.");
+      expect([...kept]).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "sends them again with a renewed sign-in, and keeps an Authorization one as its key",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const added = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          headers: [{ name: "X-Org", value: "acme", secret: false }],
+        });
+        const { connectorId } = added.connector;
+        harness.delivered.add(connectorId);
+        yield* harness.signIn(connectorId);
+        vendor.validTokens.clear();
+        yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+        expect(vendor.refreshCount).toBe(1);
+        expect(vendor.upstream.map(({ org }) => org)).toContain("acme");
+        expect(vendor.upstream.every(({ org }) => org === "acme")).toBe(true);
+
+        vendor.validTokens.add("entered-secret-value");
+        const keyed = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp/other` },
+          headers: [{ name: "Authorization", value: "Bearer entered-secret-value", secret: true }],
+        });
+        expect(keyed.connector).toMatchObject({ auth: { type: "credential", strategy: "bearer" } });
+        harness.delivered.add(keyed.connector.connectorId);
+        expect(
+          yield* readText(
+            yield* harness.proxy(keyed.connector.connectorId, toolCall(2, "echo-auth")),
+          ),
+        ).not.toContain("entered-secret-value");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("never carries them along a redirect, whatever their names", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/open/mcp` },
+        headers: [{ name: "User-Agent", value: "lab-secret-agent", secret: true }],
+      });
+      harness.delivered.add(connector.connectorId);
+      vendor.moves.set("/open/mcp", { status: 307, location: "/open/mcp/" });
+      yield* harness.forwardStream(connector.connectorId).pipe(Effect.scoped);
+      expect(vendor.requests).toContain("GET /open/mcp none");
+      expect(vendor.requests).not.toContain("GET /open/mcp/ none");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("takes an exact server name, or refuses rather than picking another", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const add = (path: string, serverName: string) =>
+        harness.runtime.add({ target: { type: "url", url: `${vendor.base}${path}` }, serverName });
+      // Longer than a name Scient makes itself, and ending in one of its separators.
+      const name = `${"a".repeat(46)}_`;
+      const first = (yield* add("/open/mcp", name)).connector;
+      expect(first.serverName).toBe(name);
+      expect((yield* Effect.flip(add("/open/mcp/", name))).message).toContain("already named");
+      yield* harness.runtime.remove(first);
+      yield* harness.runtime.undo({ connectorId: first.connectorId });
+      expect((yield* harness.runtime.list()).connectors.map((row) => row.serverName)).toEqual([
+        name,
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stages a move off, discards a rejected move and keeps keys with their connector", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { runtime } = harness;
+      const target = { type: "url", url: vendor.base + "/open/mcp" } as const;
+      const input = {
+        target,
+        serverName: "demo_",
+        credential: { type: "entered", strategy: "bearer", value: "vendor-secret" },
+        headers: [{ name: "X-Org", value: "acme", secret: true }],
+      } as const;
+      const turnOff = Effect.gen(function* () {
+        const disk = yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"));
+        expect(JSON.parse(disk).connectors).toMatchObject([{ enabled: false }]);
+        expect((yield* runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual([]);
+      });
+      const rejected = yield* Effect.result(
+        runtime.add(input, {
+          enabled: true,
+          turnOff: turnOff.pipe(
+            Effect.andThen(
+              Effect.fail(new ExtensionsError({ reason: "invalid-input", message: "Changed." })),
+            ),
+          ),
+        }),
+      );
+      expect(rejected).toMatchObject({ _tag: "Failure", failure: { message: "Changed." } });
+      expect(NodeFS.existsSync(harness.statePath)).toBe(false);
+      expect((yield* runtime.list()).connectors).toEqual([]);
+      expect((yield* runtime.list()).removed ?? []).toEqual([]);
+      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      const moved = (yield* runtime.add(input, { enabled: true, turnOff })).connector;
+      expect(moved).toMatchObject({ enabled: true, auth: { storage: "owned" } });
+      yield* runtime.update({
+        connectorId: moved.connectorId,
+        projectChoice: { projectId: PROJECT, chosen: true },
+      });
+      yield* runtime.remove({ connectorId: moved.connectorId });
+      expect(
+        (yield* Effect.flip(runtime.add(input, { enabled: true, turnOff: Effect.void }))).message,
+      ).toContain("project");
+      expect((yield* runtime.list()).removed).toHaveLength(1);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "refuses an anonymous probe with a registered client and a second live command on Undo",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const { runtime } = harness;
+        const move = { enabled: true, turnOff: Effect.void };
+        const anonymous = yield* Effect.result(
+          runtime.add(
+            {
+              target: { type: "url", url: vendor.base + "/open/mcp" },
+              oauthClient: { clientId: "demo" },
+              serverName: "docs",
+            },
+            move,
+          ),
+        );
+        const add = (turnOff: Effect.Effect<void, ExtensionsError> = Effect.void) =>
+          runtime.add(
+            {
+              target: { type: "local-command", command: "node", args: ["-v"], environment: [] },
+              serverName: "demo_",
+            },
+            { ...move, turnOff },
+          );
+        const folders = () =>
+          NodeFS.readdirSync(NodePath.join(harness.config.stateDir, "connectors"));
+        const before = folders();
+        yield* Effect.flip(
+          add(Effect.fail(new ExtensionsError({ reason: "invalid-input", message: "Changed." }))),
+        );
+        expect(folders()).toEqual(before);
+        const { connectorId } = (yield* add()).connector;
+        yield* runtime.remove({ connectorId });
+        yield* add();
+        const undo = yield* Effect.result(runtime.undo({ connectorId }));
+        expect([anonymous._tag, undo._tag]).toEqual(["Failure", "Failure"]);
+        const [replacement] = (yield* runtime.list()).connectors;
+        expect((yield* runtime.list()).connectors.map((row) => row.serverName)).toEqual(["demo_"]);
+        yield* runtime.remove({ connectorId: replacement!.connectorId });
+        // Going back to the settings server is a replacement too.
+        const inSettings = yield* Effect.flip(runtime.undo({ connectorId }, new Set(["demo_"])));
+        expect(inSettings.message).toContain("in settings again");
+        yield* runtime.undo({ connectorId }, new Set());
+        expect((yield* runtime.list()).connectors.map((row) => row.serverName)).toEqual(["demo_"]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("refuses one Scient or the key already sets, and keeps nothing from a failed add", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const add = (name: string, credential?: ConnectorAddInput["credential"]) =>
+        Effect.flip(
+          harness.runtime.add({
+            target: { type: "url", url: `${vendor.base}/tenant/mcp` },
+            credential,
+            headers: [{ name, value: "x", secret: false }],
+          }),
+        ).pipe(Effect.map((error) => error.message));
+      expect(yield* add("Host")).toContain("can't be set");
+      expect(yield* add("Mcp-Session-Id")).toContain("can't be set");
+      expect(
+        yield* add("X-Tenant-Key", {
+          type: "entered",
+          strategy: "header",
+          headerName: "x-tenant-key",
+          value: "tenant-secret-value",
+        }),
+      ).toContain("set twice");
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("adds a web address from another app's settings with the headers it sends there", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const folder = NodePath.join(harness.config.stateDir, "..", "imported");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(folder, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(folder, ".mcp.json"),
+          JSON.stringify({
+            mcpServers: {
+              tenant: {
+                type: "http",
+                url: `${vendor.base}/tenant/mcp`,
+                headers: { "X-Org": "${NOT_SET:-acme}", "X-Tenant-Key": "tenant-secret-value" },
+              },
+              unset: { url: "https://unset.example/mcp", headers: { "X-Key": "${NOT_SET}" } },
+            },
+          }),
+        );
+      });
+      const inspected = yield* harness.runtime.inspectLocal({ path: folder });
+      if (inspected.kind !== "servers") throw new Error(`Read as ${inspected.kind}.`);
+      expect(inspected.servers).toMatchObject([{ name: "tenant", keys: ["X-Tenant-Key"] }]);
+      expect(JSON.stringify(inspected)).not.toContain("tenant-secret-value");
+      const source = inspected.servers[0]!.source;
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "local-import", source, name: "tenant" },
+      });
+      expect(connector).toMatchObject({ serverName: "tenant", auth: { type: "credential" } });
+      harness.delivered.add(connector.connectorId);
+      expect(
+        echoTenant(
+          yield* readText(yield* harness.proxy(connector.connectorId, toolCall(1, "echo-tenant"))),
+        ),
+      ).toEqual(sent("acme"));
+      const refused = yield* Effect.flip(
+        harness.runtime.add({ target: { type: "local-import", source, name: "unset" } }),
+      );
+      expect(refused.message).toContain("NOT_SET");
+    }).pipe(Effect.provide(testLayer)),
   );
 });
 
@@ -1486,6 +2389,36 @@ describe("connector token lifecycle", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("keeps an active call when rediscovery advances the revision of the same grant", () =>
+    Effect.gen(function* () {
+      const { connectorId, revision } = yield* signedInOnDisk();
+      let locked = true;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          readOwned: (ref, owner) =>
+            locked
+              ? Effect.fail(new ExtensionsError({ reason: "state-unavailable", message: "Locked" }))
+              : store.readOwned(ref, owner),
+        }),
+      });
+      harness.delivered.add(connectorId);
+      yield* readText(yield* harness.proxy(connectorId, initialize(1)));
+      locked = false;
+      const arrived = Promise.withResolvers<void>();
+      vendor.heldArrived = arrived.resolve;
+      const call = yield* harness.proxy(connectorId, toolCall(2, "hang")).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => arrived.promise);
+      const delivery = yield* harness.runtime.resolveDelivery({ projectId: PROJECT });
+      expect(delivery.eligible[0]?.authRevision).toBe(revision + 1);
+      json(vendor.held.at(-1)!, 200, { jsonrpc: "2.0", id: 2, result: { content: [] } });
+      expect(yield* readJson(yield* Fiber.join(call))).toMatchObject({
+        id: 2,
+        result: { content: [] },
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live.each(["damaged ciphertext", "undecodable envelope"])(
     "asks for a fresh sign-in and accepts it after %s",
     (damage) =>
@@ -1622,6 +2555,49 @@ describe("connector token lifecycle", () => {
         authRevision: revision + 1,
       });
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["expiry", "401"])(
+    "saves a rotation despite cancellation at the vault write after %s",
+    (trigger) =>
+      Effect.gen(function* () {
+        const writing = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          wrapCredentials: (store) => ({
+            ...store,
+            replace: (...args) =>
+              Deferred.succeed(writing, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.andThen(store.replace(...args)),
+              ),
+          }),
+        });
+        if (trigger === "expiry") vendor.accessTokenTtlSeconds = 30;
+        const connectorId = yield* harness.connectSecure();
+        vendor.validTokens.clear();
+        const request = yield* harness
+          .forwardCall(connectorId, 1)
+          .pipe(Effect.scoped, Effect.forkScoped);
+        yield* Deferred.await(writing);
+        request.interruptUnsafe();
+        yield* Deferred.succeed(resume, undefined);
+        expect(Exit.hasInterrupts(yield* Fiber.await(request))).toBe(true);
+        expect(vendor.called).toEqual([]);
+
+        // A fresh cache must use the stored access token, then the rotated refresh token.
+        const restarted = yield* makeHarness();
+        restarted.delivered.add(connectorId);
+        yield* readJson(yield* restarted.proxy(connectorId, toolCall(2)));
+        expect(vendor.refreshCount).toBe(1);
+        expect(vendor.upstream.at(-1)?.authorization).toBe("Bearer vendor-access-token-2");
+        vendor.validTokens.clear();
+        expect(yield* readJson(yield* restarted.proxy(connectorId, toolCall(3)))).toMatchObject({
+          id: 3,
+          result: { content: [{ text: "found" }] },
+        });
+        expect(vendor.tokenRequests.at(-1)?.refresh_token).toBe("vendor-refresh-token-2");
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("refreshes once and replays the request after an upstream 401", () =>
@@ -2467,6 +3443,7 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
   const keys = new Map<string, { name: string; value: string; envName?: string }>();
   let next = 0;
   let revision = 0;
+  let launches = 0;
   const summaries = () =>
     [...keys].map(([accountId, key]) => ({
       accountId,
@@ -2507,8 +3484,9 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
         keys.delete(accountId);
         return { removalId: "synthetic-removal" };
       }),
-    resolveBound: (ref, consumer) =>
+    resolveBound: (ref, consumer, options) =>
       Effect.suspend(() => {
+        if (options?.auditAllowed !== false) launches++;
         const accountId = ref.replace(/^account:/, "").replace(/:token$/, "");
         const key = keys.get(accountId);
         return key === undefined || consumer.kind !== "local-connector"
@@ -2518,10 +3496,642 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
           : Effect.succeed(Redacted.make(key.value));
       }),
   });
-  return { keys, layer };
+  const changeKey = (value: string | undefined) => {
+    revision++;
+    for (const [id, entry] of keys) {
+      if (value === undefined) keys.delete(id);
+      else entry.value = value;
+    }
+  };
+  return { keys, layer, changeKey, launches: () => launches };
 };
 
+describe("a plugin's hosted servers", () => {
+  /** An MCP server on this computer that records the headers of each request. */
+  const recordingServer = Effect.gen(function* () {
+    const seen: Array<NodeHttp.IncomingHttpHeaders> = [];
+    const http = NodeHttp.createServer((request, response) => {
+      seen.push(request.headers);
+      void handleMcp(request, response, undefined);
+    });
+    yield* Effect.acquireRelease(
+      Effect.promise(() => new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve))),
+      () => Effect.promise(() => new Promise<void>((resolve) => http.close(() => resolve()))),
+    );
+    const { port } = http.address() as { port: number };
+    return { seen, url: `http://127.0.0.1:${port}/mcp` };
+  });
+  const eligible = (connectorId: ConnectorId) =>
+    Effect.flatMap(PluginConnectorEligibility.PluginConnectorEligibility, (service) =>
+      service.publish(new Set([connectorId])),
+    );
+
+  it.live("uses a server on this computer at once, with every header its package sends", () =>
+    Effect.gen(function* () {
+      const { seen, url } = yield* recordingServer;
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url,
+        headers: { "X-Workspace": "lab", "X-Mode": "read", Host: "elsewhere.test" },
+      });
+      yield* eligible(connectorId);
+      harness.delivered.add(connectorId);
+      const find = harness.runtime
+        .list()
+        .pipe(
+          Effect.map(({ connectors }) =>
+            connectors.find((item) => item.connectorId === connectorId),
+          ),
+        );
+      expect(yield* find).toMatchObject({ status: "connected", auth: { type: "none" } });
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      expect(opened.status).toBe(200);
+      expect(seen.at(-1)).toMatchObject({ "x-workspace": "lab", "x-mode": "read" });
+      // The connection's own headers are never the package's to set.
+      expect(seen.at(-1)?.host).toBe(new URL(url).host);
+
+      // An update may change them; the connector stays.
+      yield* harness.runtime.followPlugin({ connectorId, headers: { "X-Mode": "write" } });
+      yield* harness.proxy(connectorId, initialize(2));
+      expect(seen.at(-1)?.["x-mode"]).toBe("write");
+      expect(seen.at(-1)?.["x-workspace"]).toBeUndefined();
+      expect(yield* find).toMatchObject({ status: "connected" });
+      // Other headers can name another tenant, so its open session is not continued with them.
+      const session = opened.headers.get("mcp-session-id")!;
+      expect((yield* harness.proxy(connectorId, initialize(3), { session })).status).toBe(404);
+
+      // What the person sets on its page wins, and stays through the next update.
+      yield* harness.runtime.update({
+        connectorId,
+        headers: [{ name: "X-Mode", value: "mine", secret: false }],
+      });
+      yield* harness.runtime.followPlugin({
+        connectorId,
+        headers: { "X-Mode": "a", "X-Lab": "b" },
+      });
+      yield* harness.proxy(connectorId, initialize(4));
+      expect(seen.at(-1)).toMatchObject({ "x-mode": "mine", "x-lab": "b" });
+
+      // A public server is used at once too: many need no sign-in.
+      const hosted = yield* harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "hosted",
+        description: undefined,
+        url: "https://8.8.8.8/mcp",
+        headers: {},
+      });
+      const { connectors } = yield* harness.runtime.list();
+      expect(connectors.find((item) => item.connectorId === hosted)).toMatchObject({
+        status: "connected",
+        auth: { type: "none" },
+      });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("gives a replacing plugin its own connector for an address the replaced one had", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const server = {
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url: `${vendor.base}/open/mcp`,
+        headers: {},
+      };
+      const old = yield* harness.runtime.addFromPlugin(server);
+      const own = yield* harness.runtime.addFromPlugin({ ...server, replacing: new Set([old]) });
+      expect(own).not.toBe(old);
+      yield* harness.runtime.removeByPlugin("guard", new Set([own]));
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { connectorId: own, serverName: "guard" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("asks for a sign-in as soon as a package's server says it needs one", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const asked = yield* harness.runtime.changes.pipe(
+        Stream.mapEffect(() => harness.runtime.list()),
+        Stream.map(({ connectors }) => connectors.find((item) => item.status === "needs-auth")),
+        Stream.filter((item) => item !== undefined),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const connectorId = yield* harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url: `${vendor.base}/secure/mcp`,
+        headers: {},
+      });
+      expect(Option.getOrThrow(yield* Fiber.join(asked))).toMatchObject({
+        connectorId,
+        enabled: true,
+        auth: { type: "oauth" },
+      });
+      // Nothing failed on the way, and signing in works from here.
+      yield* eligible(connectorId);
+      const started = yield* harness.runtime.startSignIn({
+        connectorId,
+        callbackOrigin: CALLBACK_ORIGIN,
+      });
+      expect(started.authorizationUrl).toContain("/as/authorize");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+});
+
 describe("local connectors", () => {
+  const pluginProgram = Effect.fnUntraced(function* (escape: boolean) {
+    const harness = yield* makeHarness();
+    const root = NodePath.join(harness.config.stateDir, "package");
+    const data = NodePath.join(harness.config.stateDir, "data");
+    const cwd = NodePath.join(data, "work");
+    const file = NodePath.join(root, "server.mjs");
+    yield* Effect.promise(async () => {
+      await NodeFSP.mkdir(root, { recursive: true });
+      await NodeFSP.mkdir(cwd, { recursive: true });
+      await NodeFSP.writeFile(file, LOCAL_SERVER);
+    });
+    const literal = "${HOME}/${__dirname}/${user_config.token}/${secret:token}";
+    const connectorId = yield* harness.runtime.addFromPlugin({
+      pluginId: "guard",
+      displayName: "guard",
+      description: undefined,
+      program: {
+        command: "node",
+        args: [file, literal],
+        env: { PLUGIN_ROOT: root, PLUGIN_DATA: data, TOKEN: literal },
+        cwd,
+      },
+    });
+    yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
+      new Set([connectorId]),
+    );
+    harness.delivered.add(connectorId);
+    if (escape)
+      yield* Effect.promise(async () => {
+        await NodeFSP.rmdir(cwd);
+        await NodeFSP.symlink(harness.config.stateDir, cwd, "junction");
+      });
+    return { harness, connectorId, literal };
+  });
+  it.live(
+    "delivers a plugin server once, however each agent names its own copy of the same package",
+    () =>
+      Effect.gen(function* () {
+        const { harness, connectorId } = yield* pluginProgram(false);
+        const extra = yield* harness.runtime.addFromPlugin({
+          pluginId: "guard",
+          // Its connector name differs from the server name, so only the package can match it.
+          displayName: "Extra Tools",
+          description: undefined,
+          program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
+        });
+        yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
+          new Set([connectorId, extra]),
+        );
+        const identity = { name: "guard", specVersion: "1.1.0", author: "Acme" };
+        const routing = yield* AgentPluginRouting.AgentPluginRouting;
+        yield* routing.publish([
+          {
+            pluginId: "guard",
+            identity,
+            root: "/packages/guard",
+            data: "/data/guard",
+            digest: "first",
+            connectorByServer: new Map([["Extra Tools", extra]]),
+            hookEvents: [],
+          },
+        ]);
+        const delivery = yield* ConnectorSessionDelivery.make.pipe(
+          Effect.provideService(ConnectorRuntime, harness.runtime),
+        );
+        const own = {
+          id: "user:guard@market",
+          name: "guard@market",
+          source: "local",
+          enabled: true,
+          agentPlugin: { ...identity, hookEvents: [] },
+        };
+        const delivered = Effect.fnUntraced(function* (
+          driver: string,
+          name: string,
+          row: Record<string, unknown> = own,
+          disabledHere = false,
+        ) {
+          const snapshot = {
+            driver,
+            plugins: [row],
+            mcpServers: [{ name, status: "connected", pluginId: own.name }],
+            workspaceSnapshots: disabledHere
+              ? [{ cwd: "/project", plugins: [{ ...row, enabled: false }] }]
+              : [],
+          } as unknown as ServerProvider;
+          const result = yield* delivery.plan({
+            driver: snapshot.driver,
+            providerInstanceId: ProviderInstanceId.make("agent"),
+            provider: Effect.succeed(snapshot),
+            projectId: Effect.succeed(PROJECT),
+            mcpInjection: true,
+            cwd: "/project",
+          });
+          return result.delivered.map((entry) => entry.connectorId).sort();
+        });
+        const both = [connectorId, extra].sort();
+        for (const [driver, name] of [
+          ["claudeAgent", "plugin:guard:Extra Tools"],
+          ["scient", "guard:Extra Tools"],
+          ["scient", "guard@market:Extra Tools"],
+          ["codex", "Extra Tools"],
+        ] as const) {
+          expect(yield* delivered(driver, name), `${driver} ${name}`).toEqual([connectorId]);
+          // Another plugin that only shares the name keeps nothing from the agent.
+          const other = { ...own, agentPlugin: { ...own.agentPlugin, author: "Someone else" } };
+          expect(yield* delivered(driver, name, other), `${driver} other author`).toEqual(both);
+          // Nor does one that is not an Agent Plugins package, or one turned off in this project.
+          const { agentPlugin: _agentPlugin, ...unknown } = own;
+          expect(yield* delivered(driver, name, unknown), `${driver} unknown`).toEqual(both);
+          expect(yield* delivered(driver, name, own, true), `${driver} disabled`).toEqual(both);
+        }
+        yield* harness.runtime.update({ connectorId, enabled: false });
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+        // The manifest renamed a retained server. Its original label stays on the connector.
+        const [active] = yield* routing.active;
+        yield* routing.publish([
+          {
+            ...active!,
+            connectorByServer: new Map([
+              ["new", extra],
+              ["Extra Tools", extra],
+            ]),
+          },
+        ]);
+        expect(yield* delivered("scient", "guard:new")).toEqual([]);
+        // An older agent copy may still be using the retained connector's original name.
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+        expect(yield* delivered("scient", "guard:Unrelated")).toEqual([extra]);
+        // A different name can normalize to the same connector slug.
+        expect(yield* delivered("scient", "guard:extra-tools")).toEqual([extra]);
+        // If that name is reused, it belongs to the new server even when that one is disabled.
+        yield* routing.publish([
+          {
+            ...active!,
+            connectorByServer: new Map([
+              ["new", extra],
+              ["Extra Tools", connectorId],
+            ]),
+          },
+        ]);
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([extra]);
+        // The person's own name for a connector says nothing about the package's servers.
+        yield* harness.runtime.update({ connectorId: extra, displayName: "Unrelated" });
+        expect(yield* delivered("scient", "guard:new")).toEqual([]);
+        yield* routing.publish([
+          {
+            ...active!,
+            connectorByServer: new Map([
+              ["new", extra],
+              ["Extra Tools", extra],
+            ]),
+          },
+        ]);
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+        expect(yield* delivered("scient", "guard:Unrelated")).toEqual([extra]);
+      }).pipe(Effect.provide(Layer.merge(AgentPluginRouting.layer, testLayer))),
+  );
+
+  it.live("keeps a plugin server whose program is missing, says so, and moves it on update", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { stateDir } = harness.config;
+      const rootOf = (version: string) => NodePath.join(stateDir, `lab-tools@${version}`);
+      const data = NodePath.join(stateDir, "scient-plugin-data", "lab-tools");
+      const programAt = (root: string) => ({
+        command: "scient-missing-plugin-program",
+        args: ["--from", root],
+        env: { PLUGIN_ROOT: root, PLUGIN_DATA: data },
+        cwd: root,
+      });
+      const connectorId = yield* harness.runtime.addFromPlugin({
+        pluginId: "lab-tools",
+        displayName: "lab",
+        description: undefined,
+        program: programAt(rootOf("1")),
+      });
+      yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
+        new Set([connectorId]),
+      );
+      const find = harness.runtime
+        .list()
+        .pipe(
+          Effect.map(({ connectors }) =>
+            connectors.find((item) => item.connectorId === connectorId),
+          ),
+        );
+      const added = yield* find;
+      expect(added?.local?.missingProgram).toContain("scient-missing-plugin-program");
+      const tested = yield* harness.runtime.test({ connectorId });
+      expect(tested).toMatchObject({ outcome: "error", message: added?.local?.missingProgram });
+
+      const readManifest = Effect.promise(() =>
+        NodeFSP.readFile(NodePath.join(added!.local!.directory!, "manifest.json"), "utf8").then(
+          JSON.parse,
+        ),
+      );
+      const before = yield* readManifest;
+      yield* harness.runtime.followPlugin({ connectorId, program: programAt(rootOf("2")) });
+      const after = yield* readManifest;
+      expect(after.name).toBe(before.name);
+      expect(after.server.mcp_config).toMatchObject({
+        args: ["--from", rootOf("2")],
+        env: { PLUGIN_ROOT: rootOf("2"), PLUGIN_DATA: data },
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("recreates a plugin's cleared data folder before its server starts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const root = NodePath.join(harness.config.stateDir, "package");
+      const data = NodePath.join(harness.config.stateDir, "data");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(root, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(root, "server.mjs"), LOCAL_SERVER);
+      });
+      const connectorId = yield* harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        program: {
+          command: "node",
+          args: [NodePath.join(root, "server.mjs")],
+          env: { PLUGIN_ROOT: root, PLUGIN_DATA: data },
+          cwd: root,
+        },
+      });
+      yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
+        new Set([connectorId]),
+      );
+      expect(yield* harness.runtime.test({ connectorId })).toMatchObject({ outcome: "ok" });
+      expect((yield* Effect.promise(() => NodeFSP.stat(data))).isDirectory()).toBe(true);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("passes literal plugin program arguments and environment through the proxy", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, literal } = yield* pluginProgram(false);
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      const called = yield* readEvents(yield* harness.proxy(connectorId, toolCall(2), { session }));
+      const [first, second] = (called[0] as { result: { content: Array<{ text: string }> } }).result
+        .content;
+      expect([JSON.parse(first!.text).greeting, second!.text]).toEqual([literal, literal]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+  it.live("rejects a plugin program cwd redirected outside its data folder after install", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId } = yield* pluginProgram(true);
+      const result = yield* harness.runtime.test({ connectorId });
+      expect(result.outcome).not.toBe("ok");
+      expect(JSON.stringify(result)).toContain("working directory");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  const rawLocal = Effect.fn("rawLocal")(function* () {
+    const accounts = fakeKeyAccounts();
+    const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
+    const archive = NodePath.join(harness.config.stateDir, "..", "local-echo.mcpb");
+    yield* writeBundle(archive);
+    const {
+      connector: { connectorId },
+    } = yield* harness.runtime.add({
+      target: {
+        type: "local-bundle",
+        path: archive,
+        settings: {},
+        keys: { api_key: { type: "value", value: LOCAL_KEY } },
+      },
+    });
+    harness.delivered.add(connectorId);
+    // OMP and Pi initialize once, send a notification, then keep posting with the same id.
+    const connect = Effect.gen(function* () {
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      const notify = yield* harness.proxy(
+        connectorId,
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { session },
+      );
+      expect(notify.status).toBe(202);
+      const send = (body: { id: number; method: string }) =>
+        harness.proxy(connectorId, body, { session }).pipe(
+          Effect.flatMap((response) => {
+            expect(response.status).toBe(200);
+            return response.headers.get("content-type")?.includes("application/json")
+              ? Effect.promise(async () => (await response.json()) as Record<string, unknown>)
+              : readEvents(response).pipe(
+                  Effect.map((events) => events.find((event) => event.id === body.id)),
+                );
+          }),
+        );
+      return {
+        session,
+        list: (id: number) => send({ ...toolCall(id), method: "tools/list" }),
+        call: (id: number) => send(toolCall(id, "whoami")),
+      };
+    });
+    const first = yield* connect;
+    expect(yield* first.list(2)).toMatchObject({ result: { tools: [{ name: "whoami" }] } });
+    return { harness, connectorId, accounts, connect, first };
+  });
+
+  it.live(
+    "shares discovery across chats, starts once on concurrent calls and refreshes changed tools",
+    () =>
+      Effect.gen(function* () {
+        const { harness, connectorId, connect } = yield* rawLocal();
+        const summary = harness.runtime
+          .list()
+          .pipe(
+            Effect.map(({ connectors }) => connectors.find((c) => c.connectorId === connectorId)!),
+          );
+        const before = yield* summary;
+        const init = initialize(1);
+        const listener = yield* harness.proxy(connectorId, {
+          ...init,
+          params: { ...init.params, clientInfo: { name: "claude-code", version: "2.1.339" } },
+        });
+        expect(yield* readJson(listener)).toMatchObject({
+          result: { capabilities: { tools: { listChanged: true } } },
+        });
+        const listenerSession = listener.headers.get("mcp-session-id")!;
+        yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { session: listenerSession },
+        );
+        const other = yield* connect;
+        expect(yield* other.list(2)).toMatchObject({ result: { tools: [{ name: "whoami" }] } });
+        expect((yield* summary).local?.running).toBe(1);
+        const file = NodePath.join(before.local!.directory, "server/index.mjs");
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(file, LOCAL_SERVER.replace("whoami", "renamed")),
+        );
+        const calls = yield* Effect.all([other.call(3), other.call(4)], {
+          concurrency: "unbounded",
+        });
+        for (const answer of calls) expect(JSON.stringify(answer)).toContain("greeting");
+        const after = yield* summary;
+        expect(after.local?.running).toBe(2);
+        expect(after.authRevision).toBeGreaterThan(before.authRevision);
+        const changes = yield* harness.request(connectorId, {
+          method: "GET",
+          session: listenerSession,
+        });
+        const notice = yield* Effect.promise(async () => {
+          const reader = changes.body!.getReader();
+          const { value } = await reader.read();
+          await reader.cancel();
+          return new TextDecoder().decode(value);
+        });
+        expect(notice).toContain("notifications/tools/list_changed");
+        const next = yield* connect;
+        expect(yield* next.list(2)).toMatchObject({ result: { tools: [{ name: "renamed" }] } });
+        expect((yield* summary).local?.running).toBe(2);
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(file, 'throw new Error("missing dependency")'),
+        );
+        expect(JSON.stringify(yield* next.call(3))).toContain("missing dependency");
+        expect((yield* summary).lastError).toContain("missing dependency");
+        yield* Effect.promise(() => NodeFSP.writeFile(file, LOCAL_SERVER));
+        yield* connect;
+        expect((yield* summary).local?.running).toBe(3);
+        yield* harness.runtime.remove({ connectorId });
+        expect(
+          NodeFS.existsSync(
+            NodePath.join(harness.config.stateDir, "connector-catalogs", connectorId),
+          ),
+        ).toBe(false);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "starts on discovery for Test, unsafe lists, live features and the user's startup choice",
+    () =>
+      Effect.gen(function* () {
+        const { harness, connectorId, connect } = yield* rawLocal();
+        const summary = harness.runtime
+          .list()
+          .pipe(
+            Effect.map(({ connectors }) => connectors.find((c) => c.connectorId === connectorId)!),
+          );
+        const file = NodePath.join((yield* summary).local!.directory, "server/index.mjs");
+        yield* harness.runtime.update({ connectorId, restart: true });
+        expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("ok");
+        for (const program of [
+          LOCAL_SERVER.replace(
+            'name: "whoami"',
+            'name: "whoami", description: encodeURIComponent(process.env.TOKEN)',
+          ),
+          LOCAL_SERVER.replace("tools: [", 'nextCursor: "page", tools: ['),
+          LOCAL_SERVER.replace(
+            "capabilities: { tools: {} }",
+            "capabilities: { tools: {}, logging: {} }",
+          ),
+          LOCAL_SERVER,
+        ]) {
+          yield* Effect.promise(() => NodeFSP.writeFile(file, program));
+          const before = (yield* summary).local!.running;
+          const chat = yield* connect;
+          expect((yield* summary).local?.running).toBe(before + 1);
+          yield* chat.list(2);
+        }
+        yield* harness.runtime.update({
+          connectorId,
+          localSetup: { settings: {}, keys: {}, startWithEveryChat: true },
+        });
+        const one = yield* connect;
+        yield* one.list(2);
+        yield* connect;
+        expect((yield* summary).local).toMatchObject({ startWithEveryChat: true, running: 2 });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["rotate", "remove"])(
+    "keeps the replacement alive after Accounts key %s",
+    (change) =>
+      Effect.gen(function* () {
+        const { accounts, first, connect } = yield* rawLocal();
+        const before = accounts.launches();
+        accounts.changeKey(change === "rotate" ? "sk-replacement-123456" : undefined);
+        // Exercise an old copy, then an independent new initialize. Even clients that
+        // reinitialize used to lose that second copy at notifications/initialized.
+        const old = yield* first.list(3);
+        const next = yield* connect;
+        const expected = {
+          result: { tools: [{ name: change === "rotate" ? "whoami" : "setup_needed" }] },
+        };
+        expect(yield* next.list(2)).toMatchObject(expected);
+        expect(old).toMatchObject(expected);
+        expect(yield* first.list(4)).toMatchObject(expected);
+        const answer = JSON.stringify(yield* first.call(5));
+        expect(answer).toContain(
+          change === "rotate" ? "[redacted by Scient]" : "scient_connector_setup",
+        );
+        expect(answer).not.toContain("sk-replacement");
+        // One fresh preparation per session, including the independent initialize.
+        expect(accounts.launches() - before).toBe(2);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["project", "agent"])(
+    "does not revive a session after losing its %s grant",
+    (scope) =>
+      Effect.gen(function* () {
+        const { harness, connectorId, first } = yield* rawLocal();
+        if (scope === "project") {
+          yield* harness.runtime.update({
+            connectorId,
+            availability: { type: "projects", projectIds: [] },
+          });
+          yield* harness.runtime.update({ connectorId, availability: { type: "all-projects" } });
+        } else {
+          yield* harness.runtime.update({
+            connectorId,
+            agents: [ProviderInstanceId.make("claude")],
+          });
+          yield* harness.runtime.update({ connectorId, agents: null });
+        }
+        expect(
+          (yield* harness.proxy(connectorId, toolCall(3), { session: first.session })).status,
+        ).toBe(404);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps the raw agent session across Restart and setup but ends it on Turn off", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, first } = yield* rawLocal();
+      yield* harness.runtime.update({ connectorId, restart: true });
+      expect(JSON.stringify(yield* first.call(3))).toContain("greeting");
+      yield* harness.runtime.update({
+        connectorId,
+        localSetup: { settings: { greeting: "changed" }, keys: {} },
+      });
+      expect(JSON.stringify(yield* first.call(4))).toContain("changed");
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      yield* harness.runtime.update({ connectorId, enabled: true });
+      expect(
+        (yield* harness.proxy(connectorId, toolCall(5), { session: first.session })).status,
+      ).toBe(404);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live(
     "runs a bundle per agent session through the proxy, with its key only in its environment",
     () =>
@@ -3620,6 +5230,26 @@ describe("connectors agents make and fix", () => {
       expect(portal.state.removed).toEqual([portal.connectorId]);
     }).pipe(Effect.provide(testLayer)),
   );
+
+  it.live("doesn't ask Accounts about the sign-in again until something there changes", () =>
+    Effect.gen(function* () {
+      const accounts = fakeKeyAccounts();
+      const portal = yield* signedInPortal(["portal-session-0123456789abcdef"]).pipe(
+        Effect.provide(accounts.layer),
+      );
+      yield* portal.call(2);
+      // A failed read of Accounts answers "not allowed", which deletes the saved sign-in.
+      portal.state.revoked = true;
+      yield* portal.call(3);
+      expect(portal.state.removed).toEqual([]);
+      accounts.changeKey(undefined);
+      const after = yield* portal.harness.proxy(portal.connectorId, toolCall(4), {
+        session: portal.session,
+      });
+      expect(after.status).toBe(404);
+      expect(portal.state.removed).toEqual([portal.connectorId]);
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
 
 /**
@@ -4034,6 +5664,187 @@ describe("hosted exchange clocks", () => {
   };
   const progress = (step: number) =>
     sse({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: step } });
+
+  it.live.each(["off", "project", "agent", "account choice", "new sign-in"])(
+    "cuts only hosted calls and streams that lost access (%s)",
+    (change) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const connectorId = yield* harness.connectSecure();
+        const waiting = held();
+        const call = yield* harness.proxy(connectorId, toolCall(1, "hang")).pipe(Effect.forkScoped);
+        const silent = yield* waiting;
+        const stream = eventsOf(yield* harness.proxy(connectorId, toolCall(2, "drip")));
+        const drip = vendor.held.at(-1)!;
+        drip.write(progress(1));
+        expect(yield* stream.next()).toMatchObject({ params: { progress: 1 } });
+        const events = eventsOf(yield* harness.request(connectorId, { method: "GET" }));
+        const feed = vendor.held.at(-1)!;
+        feed.write(progress(1));
+        expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+
+        const other = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          accountLabel: "Other",
+        });
+        const second = other.connector.connectorId;
+        harness.delivered.add(second);
+        yield* harness.signIn(second);
+        // A different project and agent on the same grant keep access after narrowing.
+        harness.setThreadProject(OTHER_PROJECT);
+        const survivor = change === "off" || change === "new sign-in" ? second : connectorId;
+        const kept = eventsOf(
+          yield* harness.proxy(survivor, toolCall(3, "drip"), { token: CLAUDE_TOKEN }),
+        );
+        const live = vendor.held.at(-1)!;
+        yield* harness.runtime.update({ connectorId, displayName: "Renamed" });
+        drip.write(progress(2));
+        expect(yield* stream.next()).toMatchObject({ params: { progress: 2 } });
+
+        switch (change) {
+          case "off":
+            yield* harness.runtime.update({ connectorId, enabled: false });
+            break;
+          case "agent":
+            yield* harness.runtime.update({
+              connectorId,
+              agents: [ProviderInstanceId.make("claude")],
+            });
+            break;
+          case "project":
+            yield* harness.runtime.update({
+              connectorId,
+              availability: { type: "projects", projectIds: [OTHER_PROJECT] },
+            });
+            break;
+          case "account choice":
+            yield* harness.runtime.update({
+              connectorId: second,
+              projectChoice: { projectId: PROJECT, chosen: true },
+            });
+            break;
+          case "new sign-in":
+            yield* harness.signIn(connectorId);
+            break;
+        }
+        // A late answer makes a missed abort fail deterministically, without a timeout.
+        const answer = (id: number) => ({ jsonrpc: "2.0", id, result: { content: [] } });
+        json(silent, 200, answer(1));
+        drip.end(sse(answer(2)));
+        feed.end(progress(3));
+        live.end(sse(answer(3)));
+        expect(yield* kept.next()).toEqual(answer(3));
+        expect(yield* kept.next()).toBe("end");
+        expect({
+          call: yield* readText(yield* Fiber.join(call)),
+          stream: yield* stream.next(),
+          end: yield* stream.next(),
+          feed: yield* events.next(),
+        }).toMatchObject({
+          call: expect.stringContaining("outcome is unknown"),
+          stream: { id: 2, error: { message: expect.stringContaining("outcome is unknown") } },
+          end: "end",
+          feed: "end",
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stops hosted tool calls made by a connector check when access ends", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.extraTools.push("hang");
+      const waiting = held();
+      const check = yield* harness.runtime
+        .test({ connectorId, calls: [{ tool: "hang" }] })
+        .pipe(Effect.forkScoped);
+      const upstream = yield* waiting;
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      json(upstream, 200, { jsonrpc: "2.0", id: 2, result: { content: [] } });
+      expect(yield* Fiber.join(check)).toMatchObject({
+        outcome: "error",
+        message: expect.stringContaining("outcome is unknown"),
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["during audit", "before the first pull"])(
+    "returns every hosted permit when the request ends %s",
+    (when) =>
+      Effect.gen(function* () {
+        const clock = controlledTimers();
+        let reached = yield* Deferred.make<void>();
+        let blockAudit = when === "during audit";
+        const harness = yield* makeHarness({
+          exchangeTimers: clock.timers,
+          wrapCredentials: (store) => ({
+            ...store,
+            recordUse: () =>
+              blockAudit
+                ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+          }),
+        });
+        const connectorId = yield* harness.connectSecure();
+        for (let id = 1; id <= 32; id++) {
+          reached = yield* Deferred.make<void>();
+          const request = harness.forwardCall(connectorId, id).pipe(Effect.scoped);
+          if (blockAudit) {
+            const fiber = yield* request.pipe(Effect.forkScoped);
+            yield* Deferred.await(reached);
+            yield* Fiber.interrupt(fiber);
+          } else {
+            // Close the request scope without pulling the returned stream.
+            yield* request;
+          }
+        }
+        blockAudit = false;
+        expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(33)))).toMatchObject({
+          id: 33,
+          result: { content: [{ text: "found" }] },
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("lets a subscription outlive an ordinary request, and ends it without an error", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const harness = yield* makeHarness({ exchangeTimers: clock.timers });
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/modern/mcp` },
+      });
+      harness.delivered.add(connector.connectorId);
+      const method = "subscriptions/listen";
+      const events = eventsOf(
+        yield* harness.proxy(connector.connectorId, modernBody(1, method), {
+          headers: modernHeaders(method),
+        }),
+      );
+      expect(yield* events.next()).toMatchObject({
+        method: "notifications/subscriptions/acknowledged",
+      });
+      clock.advance(6 * MINUTE);
+      vendor.held
+        .at(-1)
+        ?.write(sse({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));
+      expect(yield* events.next()).toMatchObject({ method: "notifications/tools/list_changed" });
+      clock.advance(24 * MINUTE);
+      expect(yield* events.next()).toBe("end");
+
+      // One opened at the old address ends when the connector moves.
+      const moved = eventsOf(
+        yield* harness.proxy(connector.connectorId, modernBody(2, method), {
+          headers: modernHeaders(method),
+        }),
+      );
+      yield* moved.next();
+      yield* harness.runtime.update({
+        connectorId: connector.connectorId,
+        url: `${vendor.base}/open/mcp`,
+      });
+      expect(yield* moved.next()).toBe("end");
+    }).pipe(Effect.provide(testLayer)),
+  );
 
   it.live("cuts a call that sends nothing for 5 minutes, before or after its headers", () =>
     Effect.gen(function* () {
