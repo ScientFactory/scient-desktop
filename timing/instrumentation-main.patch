@@ -1,0 +1,469 @@
+diff --git a/apps/desktop/src/preview/DesktopBrowserHost.ts b/apps/desktop/src/preview/DesktopBrowserHost.ts
+index 229579c2f0..771eae3e0a 100644
+--- a/apps/desktop/src/preview/DesktopBrowserHost.ts
++++ b/apps/desktop/src/preview/DesktopBrowserHost.ts
+@@ -20,6 +20,23 @@ import * as Schema from "effect/Schema";
+ import * as Stream from "effect/Stream";
+ 
+ import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
++import { log as logTiming, span } from "./clickTiming.ts";
++
++/** Every input command, and any other that took 100 ms or more. */
++const timedCommand = (method: string, params: Record<string, unknown>, work: () => Promise<unknown>) => {
++  const started = performance.now();
++  const about =
++    typeof params["functionDeclaration"] === "string"
++      ? JSON.stringify(params["arguments"] ?? "").replace(/[^\w .,:()=>-]/g, "").slice(0, 160)
++      : String(params["type"] ?? "");
++  const done = (failed: boolean) => () => {
++    const ms = performance.now() - started;
++    if (ms >= 100 || method.startsWith("Input.")) logTiming("cdp." + method, ms, { about, failed });
++  };
++  const answer = work();
++  void answer.then(done(false), done(true));
++  return answer;
++};
+ import {
+   type FrameDetachWatch,
+   type PointerRoute,
+@@ -450,6 +467,7 @@ export const make = Effect.gen(function* () {
+   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
+     if (tab.focusEmulated === enabled) return;
+     tab.focusEmulated = enabled;
++    logTiming("host.focus-emulation", 0, { enabled });
+     for (const sessionId of tab.frameSessions.values()) emulateFrameFocus(tab, sessionId, enabled);
+     // A guest that refuses it, or a debugger already gone, behaves as unfocused.
+     const change: Promise<void> = tab.debuggee.debugger
+@@ -520,6 +538,7 @@ export const make = Effect.gen(function* () {
+     // SCIENT-FORK:END
+     if (tab.painting === active) return;
+     tab.painting = active;
++    logTiming("host.painting", 0, { active });
+     runFork(PubSub.publish(painting, { key: tab.key, active }));
+   };
+ 
+@@ -543,7 +562,7 @@ export const make = Effect.gen(function* () {
+     const settled = () => {
+       nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
+     };
+-    webContents.capturePage().then(settled, settled);
++    void span("host.nudge-capture", () => webContents.capturePage()).then(settled, settled);
+   };
+ 
+   /**
+@@ -567,6 +586,7 @@ export const make = Effect.gen(function* () {
+           // On Windows a hidden window's throttled guest draws nothing, and capturePage cannot wake it.
+           if (!tab.frameStalled) {
+             tab.frameStalled = true;
++            logTiming("host.frame-stalled", 0);
+             syncPainting(tab);
+           }
+           prod(webContents);
+@@ -744,7 +764,7 @@ export const make = Effect.gen(function* () {
+     { epoch, deadline }: AgentInputLease,
+   ) => {
+     const admitted = tab.agentInputGate.then(() =>
+-      INPUT_COMPLETIONS.has(params["type"]) ? undefined : waitForPerson(tab, live, epoch, deadline),
++      INPUT_COMPLETIONS.has(params["type"]) ? undefined : span("host.wait-for-person", () => waitForPerson(tab, live, epoch, deadline)),
+     );
+     tab.agentInputGate = admitted.catch(() => {});
+     return admitted;
+@@ -926,7 +946,7 @@ export const make = Effect.gen(function* () {
+     const streamingOwners = new Set<string>();
+     const relay: CdpRelayConnection = createCdpRelayConnection(
+       {
+-        send: (method, params, sessionId, owner, received) => {
++        send: (method, params, sessionId, owner, received) => timedCommand(method, params, () => {
+           // A child session's screencast is not the page's, such as a late one on a detached session.
+           const stream =
+             sessionId === undefined && method === "Page.startScreencast"
+@@ -1079,7 +1099,7 @@ export const make = Effect.gen(function* () {
+               : mayWaitOnFrame(tab.frameSessions, method, sessionId)
+                 ? holdFocus(tab, owner, sessionId, forward)
+                 : forward();
+-        },
++        }),
+         sessionDetached: (owner) => {
+           detachedOwners.add(owner);
+           dropSessionHolds(tab, owner);
+@@ -1376,6 +1396,7 @@ export const make = Effect.gen(function* () {
+     }
+     if (shownTabs.get(id) === shown) return;
+     shownTabs.set(id, shown);
++    logTiming("host.shown", 0, { shown });
+     if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
+   };
+ 
+@@ -1510,6 +1531,7 @@ export const make = Effect.gen(function* () {
+     // Trusted events include the agent's own, which arrive while or just after it sends them.
+     if (tab.agentInputs > 0 || at - tab.agentInputSettledAt < AGENT_ECHO_MS) return;
+     tab.personUntil = at + PERSON_INPUT_HOLD_MS;
++    logTiming("host.person-input", 0);
+     personActed(tab, at);
+   };
+   // SCIENT-FORK:END
+diff --git a/apps/server/src/mcp/toolkits/preview/handlers.ts b/apps/server/src/mcp/toolkits/preview/handlers.ts
+index a6837c7c93..7d762ed25f 100644
+--- a/apps/server/src/mcp/toolkits/preview/handlers.ts
++++ b/apps/server/src/mcp/toolkits/preview/handlers.ts
+@@ -35,6 +35,7 @@ import {
+ } from "../../../scient/browser/ChromeTabs.ts";
+ // SCIENT-FORK:END
+ import * as Effect from "effect/Effect";
++import { newPress, spanEffect } from "../../../preview/clickTiming.ts";
+ import * as FileSystem from "effect/FileSystem";
+ import * as Record from "effect/Record";
+ import * as Schema from "effect/Schema";
+@@ -137,8 +138,9 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
+     return yield* profileUnavailable();
+   // SCIENT-FORK:END
+   let targetTabId = tabId;
+-  // SCIENT-FORK:START — Scient Accounts: recheck existing-tab profile access before every action.
+-  const request = (
++  const request = (...args: Parameters<typeof requestNow>) =>
++    spanEffect(`handler.request.${operation}`, requestNow(...args));
++  const requestNow = (
+     budgetMs = timeoutMs,
+     persistent?: { readonly scientPersistentKey?: string },
+     resumeTab?: PreviewTabId,
+@@ -233,7 +235,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
+     (operation !== "evaluate" && typeof result === "object" && result !== null
+       ? (result as { tabId?: PreviewTabId }).tabId
+       : undefined) ?? targetTabId;
+-  const page = yield* broker
++  const page = yield* spanEffect("handler.status-after", broker
+     .invoke<PreviewAutomationStatus>({
+       scope,
+       operation: "status",
+@@ -242,7 +244,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
+       updateCurrentTab: false,
+       ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
+     })
+-    .pipe(Effect.orElseSucceed(() => null));
++    .pipe(Effect.orElseSucceed(() => null)));
+   return {
+     result,
+     ...(page?.url && /^https?:\/\//i.test(page.url) && page.url.length <= 4096
+@@ -615,9 +617,10 @@ const handlers = {
+       // SCIENT-FORK:START
+       Effect.flatMap((decoded) =>
+         Effect.gen(function* () {
++          newPress(action);
+           const startedAt = yield* monotonicMillis;
+           const timeoutMs = "timeoutMs" in decoded ? decoded.timeoutMs : undefined;
+-          const result = yield* resumeAfterGesture(
++          const result = yield* spanEffect("handler.act", resumeAfterGesture(
+             invokeTargeted<Pick<PreviewAutomationStatus, "dialog" | "download">>(
+               action,
+               // An agent that gives a timeout asked to wait that long.
+@@ -626,7 +629,7 @@ const handlers = {
+                 : decoded,
+               timeoutMs,
+             ),
+-          );
++          ));
+           if (!observe) return result;
+           // These already say what the action led to, and an open dialog blocks a read.
+           if ("interrupted" in result || result.dialog || result.download) return result;
+diff --git a/apps/server/src/preview/ServerBrowser.ts b/apps/server/src/preview/ServerBrowser.ts
+index 7bc4ca99ac..05ce78cd23 100644
+--- a/apps/server/src/preview/ServerBrowser.ts
++++ b/apps/server/src/preview/ServerBrowser.ts
+@@ -125,6 +125,7 @@ import * as Queue from "effect/Queue";
+ import * as Schedule from "effect/Schedule";
+ import * as Schema from "effect/Schema";
+ import * as Semaphore from "effect/Semaphore";
++import { log as logTiming, span } from "./clickTiming.ts";
+ import * as Exit from "effect/Exit";
+ import * as Scope from "effect/Scope";
+ import * as Stream from "effect/Stream";
+@@ -3872,7 +3873,9 @@ const make = Effect.gen(function* () {
+   };
+   // SCIENT-FORK:END
+ 
+-  const runOperation = async (
++  const runOperation = (request: PreviewAutomationRequest, deadlineMs: number): Promise<unknown> =>
++    span(`browser.request.${request.operation}`, () => runOperationNow(request, deadlineMs));
++  const runOperationNow = async (
+     request: PreviewAutomationRequest,
+     deadlineMs: number,
+   ): Promise<unknown> => {
+@@ -4173,7 +4176,7 @@ const make = Effect.gen(function* () {
+     // pause. A use that outlasts the call's time is handed back, for the agent to look again.
+     const writes = !onlyReads(request);
+     if (writes && !(tab.control.agentId === null && personRun(request.agentSessionId))) {
+-      await tab.human.waitForPerson(deadlineMs - 1000);
++      await span("browser.wait-for-person", () => tab.human.waitForPerson(deadlineMs - 1000));
+       if (tab.human.busy)
+         throw new BrowserControlInterrupted({
+           reason: "humanControl",
+@@ -4207,7 +4210,7 @@ const make = Effect.gen(function* () {
+           temporary.pressedButtons.size === 0 &&
+           temporary.pressedKeys.size === 0
+         )
+-          await temporary.returnControl();
++          await span("browser.return-control", () => temporary.returnControl());
+       });
+     }
+     // The person left a page dialog open and paused: an answer is the agent's to give. Control
+@@ -4305,9 +4308,11 @@ const make = Effect.gen(function* () {
+         // SCIENT-FORK:END
+       });
+     }
++    const queuedAt = performance.now();
+     return tab.control.agent(
+       agentSessionId,
+       async () => {
++        logTiming(`browser.queue.${request.operation}`, performance.now() - queuedAt);
+         if (tab.dialog)
+           throw new BrowserControlInterrupted({
+             message:
+@@ -4573,21 +4578,21 @@ const make = Effect.gen(function* () {
+         // SCIENT-FORK
+         const { downloadLink } = await recordAction(tab, "click", () =>
+           // SCIENT-FORK
+-          ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent),
++          span("page.click", () => ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent)),
+         );
+         // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
+         // A dialog the click opened stops the page until it is answered.
+         if (tab.dialog) return { dialog: dialogStatus(tab) };
+         // A navigation the click started may still turn out to be a download, and a download
+         // link's file starts without one.
+-        const download = await tab.actionDownloads.after(
++        const download = await span("browser.downloads-after", () => tab.actionDownloads.after(
+           { since: clickedAt, navigation: generation },
+           deadlineMs - DOWNLOAD_ANSWER_MARGIN_MS,
+           () =>
+             downloadLink === true ||
+             (tab.navigationGeneration > generation &&
+               tab.settledGeneration < tab.navigationGeneration),
+-        );
++        ));
+         return download === undefined ? undefined : { download };
+         // SCIENT-FORK:END
+       }
+diff --git a/apps/server/src/preview/ServerBrowserPage.ts b/apps/server/src/preview/ServerBrowserPage.ts
+index 81571ccf27..58839ada6f 100644
+--- a/apps/server/src/preview/ServerBrowserPage.ts
++++ b/apps/server/src/preview/ServerBrowserPage.ts
+@@ -32,6 +32,7 @@ import { BrowserControlInterrupted } from "./SessionControl.ts";
+ import { rawAsset } from "../rawAsset.ts";
+ import type { BrowserRecordingFrameRate } from "@t3tools/contracts/preview";
+ import * as Function from "effect/Function";
++import { answer, span } from "./clickTiming.ts";
+ // SCIENT-FORK
+ import {
+   collapsedSections,
+@@ -274,8 +275,8 @@ const targetPoint = async (
+   timeout: () => number,
+ ) => {
+   if (locator === null) return { x: input.x ?? 0, y: input.y ?? 0 };
+-  await scrollIntoView(locator, timeout());
+-  const box = await locator.boundingBox({ timeout: timeout() });
++  await span("targetPoint.scrollIntoView", () => scrollIntoView(locator, timeout()));
++  const box = await span("targetPoint.boundingBox", () => locator.boundingBox({ timeout: timeout() }));
+   if (box) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+   const viewport = page.viewportSize();
+   return { x: (viewport?.width ?? 0) / 2, y: (viewport?.height ?? 0) / 2 };
+@@ -384,12 +385,13 @@ const VALUE_TOO_LONG = "A password field holds a value too long to hide, so no s
+ const frameSessions = new WeakMap<Frame, Promise<CDPSession>>();
+ 
+ /** Returns undefined on failure or frame timeout. */
+-const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
++const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS, name = "other") => {
++  const timing = answer(`page.answered.${name}`, limitMs, promise);
+   let timer: ReturnType<typeof setTimeout> | undefined;
+   const late = new Promise<undefined>((resolve) => {
+-    timer = setTimeout(() => resolve(undefined), limitMs);
++    timer = setTimeout(() => { timing.hit(); resolve(undefined); }, limitMs);
+   });
+-  return Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
++  return Promise.race([promise.catch(() => undefined), late]).finally(() => { clearTimeout(timer); timing.end(); });
+ };
+ 
+ /** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
+@@ -947,7 +949,9 @@ const capture = async (
+   metadataOnly: boolean,
+ ) => {
+   const { running } = stages;
+-  const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
++  const track = <A>(stage: SnapshotStage, operation: () => Promise<A>) =>
++    span(`snapshot.${stage}`, () => trackNow(stage, operation));
++  const trackNow = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
+     running.set(stage, (running.get(stage) ?? 0) + 1);
+     try {
+       const result = await operation();
+@@ -1216,8 +1220,8 @@ const targetProblem = async (
+ ) => {
+   const until = Date.now() + waitMs;
+   try {
+-    await locator.waitFor({ state, timeout: waitMs });
+-    if (await answered(locator.evaluate(coveredByDialog, until - Date.now()), waitMs + 250))
++    await span("requireTarget.waitFor", () => locator.waitFor({ state, timeout: waitMs }));
++    if (await answered(locator.evaluate(coveredByDialog, until - Date.now()), waitMs + 250, "coveredByDialog"))
+       return "An open dialog covers the target";
+     return undefined;
+   } catch (cause) {
+@@ -1251,14 +1255,14 @@ const requireTarget = async (
+     if (!refusal) return;
+   }
+   // The target may have come while the refusal was put together.
+-  if ((await answered(isUsable(locator, state))) === false) throw refusal;
++  if ((await answered(isUsable(locator, state), undefined, "isUsable")) === false) throw refusal;
+ };
+ 
+ const isDownloadLink = (node: unknown) =>
+   (node as { closest(selector: string): unknown }).closest("a[download], area[download]") !== null;
+ /** False when the page cannot say, so this check never fails a click. */
+ const onDownloadLink = async (locator: Locator) =>
+-  (await answered((async () => locator.evaluate(isDownloadLink))())) === true;
++  (await answered((async () => locator.evaluate(isDownloadLink))(), undefined, "onDownloadLink")) === true;
+ // SCIENT-FORK:END
+ 
+ /** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
+@@ -1327,18 +1331,18 @@ const clickTarget = async (
+ ) => {
+   // SCIENT-FORK
+   if (locator !== null && input.targetWaitMs !== undefined)
+-    await requireTarget(page, locator, input, "visible", Math.min(input.targetWaitMs, timeout()));
+-  const point = await targetPoint(page, locator, input, timeout);
++    await span("click.requireTarget", () => requireTarget(page, locator, input, "visible", Math.min(input.targetWaitMs!, timeout())));
++  const point = await span("click.targetPoint", () => targetPoint(page, locator, input, timeout));
+   // SCIENT-FORK
+   const downloadLink = locator !== null && (await onDownloadLink(locator));
+-  await pointer(point, "click");
++  await span("click.pointer", () => Promise.resolve(pointer(point, "click")));
+   // SCIENT-FORK: Stop before dispatch when control changed during the pointer move.
+   assertCurrent();
+   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
+   const clicked =
+     locator === null
+       ? page.mouse.click(point.x, point.y, options)
+-      : locator.click({ ...options, timeout: timeout() });
++      : span("click.playwright-click", () => locator.click({ ...options, timeout: timeout() }));
+   let onDialog = Function.constVoid;
+   const dialogOpened = new Promise<"dialog">((resolve) => {
+     onDialog = () => resolve("dialog");
+diff --git a/apps/server/src/preview/clickTiming.ts b/apps/server/src/preview/clickTiming.ts
+new file mode 100644
+index 0000000000..d83a316432
+--- /dev/null
++++ b/apps/server/src/preview/clickTiming.ts
+@@ -0,0 +1,58 @@
++// TEMPORARY TIMING, never merged. Appends JSON lines to a fixed test file.
++import * as NodeFS from "node:fs";
++import * as Effect from "effect/Effect";
++
++const FILE = "C:/bct/timing/raw/live-server.jsonl";
++let lines: Array<string> = [];
++let press = 0;
++export const newPress = (what: string) => {
++  press += 1;
++  log("press.start", 0, { what });
++};
++/** `t` is the wall time at the span's end, `ms` its length. */
++export const log = (span: string, ms: number, more: object = {}) =>
++  void lines.push(JSON.stringify({ t: Date.now(), press, span, ms: Math.round(ms * 10) / 10, ...more }) + "\n");
++setInterval(() => {
++  if (lines.length === 0) return;
++  const text = lines.join("");
++  lines = [];
++  NodeFS.appendFile(FILE, text, () => {});
++}, 200).unref();
++let last = performance.now();
++setInterval(() => {
++  const now = performance.now();
++  if (now - last - 50 > 200) log("event-loop.gap", now - last - 50);
++  last = now;
++}, 50).unref();
++log("process.start", 0, { build: "main", pid: process.pid });
++
++export const span = async <A>(name: string, work: () => Promise<A>, more: object = {}): Promise<A> => {
++  const started = performance.now();
++  let failed: string | undefined;
++  try {
++    return await work();
++  } catch (cause) {
++    failed = String((cause as Error)?.message ?? cause).slice(0, 120);
++    throw cause;
++  } finally {
++    log(name, performance.now() - started, failed === undefined ? more : { ...more, failed });
++  }
++};
++/** For answered(): whether it gave up, and when the work came after all. */
++export const answer = (name: string, limitMs: number, work: Promise<unknown>) => {
++  const started = performance.now();
++  let hit = false;
++  const late = (how: string) => () => {
++    if (hit) log(name + "." + how, performance.now() - started, { limitMs });
++  };
++  void work.then(late("came-late"), late("failed-late"));
++  return {
++    hit: () => { hit = true; },
++    end: () => log(name, performance.now() - started, { limitMs, hit }),
++  };
++};
++export const spanEffect = <A, E, R>(name: string, work: Effect.Effect<A, E, R>) =>
++  Effect.suspend(() => {
++    const started = performance.now();
++    return Effect.ensuring(work, Effect.sync(() => log(name, performance.now() - started)));
++  });
+diff --git a/apps/desktop/src/preview/clickTiming.ts b/apps/desktop/src/preview/clickTiming.ts
+new file mode 100644
+index 0000000000..ee5e39dd84
+--- /dev/null
++++ b/apps/desktop/src/preview/clickTiming.ts
+@@ -0,0 +1,52 @@
++// TEMPORARY TIMING, never merged. Appends JSON lines to a fixed test file.
++import * as NodeFS from "node:fs";
++
++const FILE = "C:/bct/timing/raw/live-desktop.jsonl";
++let lines: Array<string> = [];
++let press = 0;
++export const newPress = (what: string) => {
++  press += 1;
++  log("press.start", 0, { what });
++};
++/** `t` is the wall time at the span's end, `ms` its length. */
++export const log = (span: string, ms: number, more: object = {}) =>
++  void lines.push(JSON.stringify({ t: Date.now(), press, span, ms: Math.round(ms * 10) / 10, ...more }) + "\n");
++setInterval(() => {
++  if (lines.length === 0) return;
++  const text = lines.join("");
++  lines = [];
++  NodeFS.appendFile(FILE, text, () => {});
++}, 200).unref();
++let last = performance.now();
++setInterval(() => {
++  const now = performance.now();
++  if (now - last - 50 > 200) log("event-loop.gap", now - last - 50);
++  last = now;
++}, 50).unref();
++log("process.start", 0, { build: "main", pid: process.pid });
++
++export const span = async <A>(name: string, work: () => Promise<A>, more: object = {}): Promise<A> => {
++  const started = performance.now();
++  let failed: string | undefined;
++  try {
++    return await work();
++  } catch (cause) {
++    failed = String((cause as Error)?.message ?? cause).slice(0, 120);
++    throw cause;
++  } finally {
++    log(name, performance.now() - started, failed === undefined ? more : { ...more, failed });
++  }
++};
++/** For answered(): whether it gave up, and when the work came after all. */
++export const answer = (name: string, limitMs: number, work: Promise<unknown>) => {
++  const started = performance.now();
++  let hit = false;
++  const late = (how: string) => () => {
++    if (hit) log(name + "." + how, performance.now() - started, { limitMs });
++  };
++  void work.then(late("came-late"), late("failed-late"));
++  return {
++    hit: () => { hit = true; },
++    end: () => log(name, performance.now() - started, { limitMs, hit }),
++  };
++};

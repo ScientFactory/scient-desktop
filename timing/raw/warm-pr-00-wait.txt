@@ -1,0 +1,6 @@
+server 16445 web 8405
+Fri Dec 25 12:55:20 JST 2026
+READY
+   "title": "Scient (Dev)",
+   "type": "page",
+   "url": "scient-next-dev://app/",

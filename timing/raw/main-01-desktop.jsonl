@@ -1,0 +1,2 @@
+{"t":1798196531052,"press":0,"span":"process.start","ms":0,"build":"main","pid":7944}
+{"t":1798196533530,"press":0,"span":"event-loop.gap","ms":1229.7}

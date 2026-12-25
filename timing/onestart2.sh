@@ -1,0 +1,19 @@
+#!/bin/bash
+# onestart.sh <base|pr> <name> : one full start with new state, the ticking page first, then stop.
+L=$1; N=$2; W=<worktrees>/bct-$L; RAW=/c/bct/timing/raw; cd /c/bct/run
+[ "$KEEP" = 1 ] || { [ -d $W/.scient-next ] && rm -rf $W/.scient-next; }
+rm -f $RAW/live-*.jsonl app-$L.log
+date +"%T start $L $N"; bash start.sh $L >/dev/null || exit 1
+timeout 1500 bash wait.sh $L > $RAW/$N-wait.txt 2>&1; grep -q READY $RAW/$N-wait.txt || { echo "NOT READY $N"; tail -5 $RAW/$N-wait.txt; }
+S=$(sed -nE 's/^server ([0-9]+).*/\1/p' $RAW/$N-wait.txt); date +"%T ready"
+typeperf '\Processor(_Total)\% Processor Time' '\PhysicalDisk(_Total)\% Disk Time' -si 5 -sc 60 > $RAW/$N-load.csv 2>/dev/null &
+bash cli.sh $L project add "C:/bct/project-$L" --title "Browser test" >/dev/null 2>&1
+bash cli.sh $L thread start "C:/bct/project-$L" "Run the browser test script" --title "Browser click test" --provider testAgent --model test --json 2>/dev/null | tail -1 > thread-$L.json
+for i in $(seq 1 40); do curl -sf -m 2 http://127.0.0.1:47820/tools >/dev/null && break; sleep 1; done
+( . ./cleanenv.sh; E=$(curl -s http://127.0.0.1:$S/.well-known/t3/environment | grep -oE '"environmentId":"[^"]+"' | cut -d'"' -f4); node show.mjs $L $E >/dev/null 2>&1; date +"%T press"
+timeout 400 node /c/bct/evidence/driver/driver.mjs time-$N 47820 9477 timing > $RAW/$N-driver.txt 2>&1; echo "driver $?" )
+curl -s -m 5 http://127.0.0.1:47820/end >/dev/null; sleep 1
+powershell -NoProfile -ExecutionPolicy Bypass -File stop.ps1 -ConsolePid $(cat app-$L.pid)
+for i in $(seq 1 30); do netstat -ano | grep -qE ":(9477|47820|$S) .*LISTEN" || break; sleep 1; done
+sleep 2; for p in server desktop; do mv $RAW/live-$p.jsonl $RAW/$N-$p.jsonl; done; mv /c/bct/evidence/calls-time-$N.jsonl $RAW/$N-calls.jsonl; cp app-$L.log /c/bct/timing/$N-app.log
+cp $W/.scient-next/scient-next-dev/logs/server.trace.ndjson /c/bct/timing/trace/$N.ndjson; cp $W/.scient-next/scient-next-dev/logs/event-loop-stalls.ndjson /c/bct/timing/trace/$N-stalls.ndjson 2>/dev/null; rm -f /c/bct/evidence/shots/time-*; grep -oE '\] .* \([0-9]+ ms\)$' $RAW/$N-driver.txt | grep -oE '\([0-9]+' | tr -d '(' | tr '\n' ' '; date +"%T done $N"

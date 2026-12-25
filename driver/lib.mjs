@@ -79,7 +79,7 @@ export function makeRun({ label, agentPort, debugPort, out }) {
   // --- apart from the agent: the app's debugging port ---
   const targets = async () => (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
   const attach = async (match) => {
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 240; i++) {
       const found = (await targets()).find(match);
       if (found) {
         const ws = new WebSocket(found.webSocketDebuggerUrl);

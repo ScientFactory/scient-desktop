@@ -1,0 +1,4 @@
+pr-05 {"time":"2026-12-25T11:33:29.427Z","delayMaxMs":9922,"utilization":0.58,"cpuUserMs":3875,"cpuSystemMs":9312,"majorPageFaults":122955,"minorPageFaults":0,"involuntaryContextSwitches":0,"rssMb":395}
+main-05 {"time":"2026-12-25T11:38:15.999Z","delayMaxMs":2150,"utilization":0.45,"cpuUserMs":7062,"cpuSystemMs":7344,"majorPageFaults":440060,"minorPageFaults":0,"involuntaryContextSwitches":0,"rssMb":404}
+pr-01 {"time":"2026-12-25T11:00:24.728Z","delayMaxMs":12830,"utilization":0.57,"cpuUserMs":6938,"cpuSystemMs":4266,"majorPageFaults":219498,"minorPageFaults":0,"involuntaryContextSwitches":0,"rssMb":385}
+main-01 {"time":"2026-12-25T11:03:54.774Z","delayMaxMs":7688,"utilization":0.72,"cpuUserMs":7531,"cpuSystemMs":5078,"majorPageFaults":431235,"minorPageFaults":0,"involuntaryContextSwitches":0,"rssMb":408}

@@ -1,0 +1,23 @@
+
+# time-pr-06 timing
+  [refused-not-sent] Resend, press 1 -> The target now reads "Resend code in 893s", so the click was not sent. Choose again from the page as it is now. (522 ms)
+  [ok] Resend, press 1 (again, 1) (430 ms)
+  [ok] Resend, press 2 (422 ms)
+  [ok] Resend, press 3 (448 ms)
+  == 4 Resend: {"completed":true,"refusals":["The target now reads \"Resend code in 893s\", so the click was not sent. Choose again from the page as it is now."],"refusalsPerPress":[1,0,0],"clicksThePageSaw":3}
+  [refused-not-sent] Like, press 1 -> The target now reads "Like 21", so the click was not sent. Choose again from the page as it is now. (387 ms)
+  [ok] Like, press 1 (again, 1) (441 ms)
+  [ok] Like, press 2 (386 ms)
+  [ok] Like, press 3 (416 ms)
+  == 4 Like: {"completed":true,"refusals":["The target now reads \"Like 21\", so the click was not sent. Choose again from the page as it is now."],"refusalsPerPress":[1,0,0],"clicksThePageSaw":3}
+  [refused-not-sent] Skip, press 1 -> The target now reads "Skip in 641", so the click was not sent. Choose again from the page as it is now. (379 ms)
+  [ok] Skip, press 1 (again, 1) (410 ms)
+  [ok] Skip, press 2 (439 ms)
+  [ok] Skip, press 3 (417 ms)
+  == 4 Skip: {"completed":true,"refusals":["The target now reads \"Skip in 641\", so the click was not sent. Choose again from the page as it is now."],"refusalsPerPress":[1,0,0],"clicksThePageSaw":3}
+  [refused-not-sent] Open in the ticking row, press 1 -> The target now belongs to "updated 92s ago", so the click was not sent. Choose again from the page as it is now. (412 ms)
+  [ok] Open in the ticking row, press 1 (again, 1) (451 ms)
+  [ok] Open in the ticking row, press 2 (418 ms)
+  [ok] Open in the ticking row, press 3 (398 ms)
+  == 4 Open in the ticking row: {"completed":true,"refusals":["The target now belongs to \"updated 92s ago\", so the click was not sent. Choose again from the page as it is now."],"refusalsPerPress":[1,0,0],"clicksThePageSaw":3}
+  == timing: {"pageReloaded":false,"appReloaded":false,"tabVisible":true,"origin":1798198938025.3,"gaps":[],"hidden":[[1798198938864,false]],"size":"1280x800","clicks":[[1798198952883,"resend pressed"],[1798198959018,"resend pressed"],[1798198965825,"resend pressed"],[1798198978336,"like pressed"],[1798198984609,"like pressed"],[1798198991497,"like pressed"],[1798199005982,"skip pressed"],[1798199011953,"skip pressed"],[1798199019972,"skip pressed"],[1798199035821,"open pressed"],[1798199043977,"open pressed"],[1798199052451,"open pressed"]]}

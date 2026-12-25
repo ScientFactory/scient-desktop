@@ -1,0 +1,13 @@
+{"t":1798196359306,"press":0,"span":"process.start","ms":0,"build":"pr","pid":18472}
+{"t":1798196359957,"press":0,"span":"event-loop.gap","ms":601.1}
+{"t":1798196363383,"press":0,"span":"event-loop.gap","ms":475}
+{"t":1798196365398,"press":0,"span":"event-loop.gap","ms":360.3}
+{"t":1798196388094,"press":0,"span":"browser.request.status","ms":1}
+{"t":1798196388095,"press":0,"span":"handler.request.status","ms":2.8}
+{"t":1798196411205,"press":0,"span":"event-loop.gap","ms":262.2}
+{"t":1798196424723,"press":0,"span":"event-loop.gap","ms":13467}
+{"t":1798196428934,"press":0,"span":"browser.request.open","ms":40822.6}
+{"t":1798196428935,"press":0,"span":"handler.request.open","ms":40823.9}
+{"t":1798196437694,"press":0,"span":"event-loop.gap","ms":2411.6}
+{"t":1798196437970,"press":0,"span":"event-loop.gap","ms":225.4}
+{"t":1798196444251,"press":0,"span":"event-loop.gap","ms":1199.4}

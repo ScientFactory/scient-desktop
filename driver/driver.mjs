@@ -167,8 +167,8 @@ const steps = {
     await sleep(300); seen.deleted = await state(); await shot("deleted");
     result("3 todomvc", { ...sum(all), actions: all.length, seen });
   },
-  async ticking() {
-    await local("tick.html");
+  async ticking(opened = false) {
+    if (opened !== true) await local("tick.html");
     const controls = [
       ["Resend", (t) => ref(t, "button", /^Resend code in/), "resend"],
       ["Like", (t) => ref(t, "button", /^Like \d/), "like"],
@@ -185,6 +185,20 @@ const steps = {
       await shot(`tick-${key}`);
       result(`4 ${name}`, { ...sum(presses), refusalsPerPress: presses.map((p) => p.refusals.length), clicksThePageSaw: landed });
     }
+  },
+  /** The ticking step with a watcher in the page: stalls over 200 ms, reloads and visibility. */
+  async timing() {
+    const app = await run.attach((t) => t.type === "page" && t.url.startsWith("scient-next-dev:"));
+    const appOrigin = await app.evaluate("performance.timeOrigin");
+    await local("tick.html");
+    const watch = `(() => { window.gaps = []; window.seenHidden = [[Date.now(), document.hidden]]; let last = performance.now();
+      setInterval(() => { const now = performance.now(); if (now - last - 50 > 200) gaps.push([Date.now(), Math.round(now - last - 50)]); last = now; }, 50);
+      document.addEventListener("visibilitychange", () => seenHidden.push([Date.now(), document.hidden])); return performance.timeOrigin; })()`;
+    const origin = await run.watched.evaluate(watch);
+    await steps.ticking(true);
+    const page = await run.watched.evaluate("({ origin: performance.timeOrigin, gaps: window.gaps, hidden: window.seenHidden, size: innerWidth + 'x' + innerHeight, clicks: window.log.map((e) => [Math.round(performance.timeOrigin + e.t), e.what]) })");
+    const { value } = await run.call("preview_status");
+    result("timing", { pageReloaded: page.origin !== origin, appReloaded: (await app.evaluate("performance.timeOrigin")) !== appOrigin, tabVisible: value.visible, ...page });
   },
   /** How long a press takes after a refusal (or, where nothing is refused, simply again). */
   async retry() {
