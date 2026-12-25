@@ -38,6 +38,7 @@ import type {
   ScientPluginSetEnabledInput,
   ScientPluginSummary,
 } from "@t3tools/contracts/scient/extensions";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
@@ -159,6 +160,8 @@ export interface ConnectorRuntimeShape {
     readonly displayName: string;
     readonly url: string;
     readonly projectId: ProjectId | undefined;
+    /** The Accounts keys it sends, by setting: whose it is, as a stored connector's keys say. */
+    readonly usesAccounts?: ReadonlyArray<AccountId> | undefined;
     readonly authorize: (scope: McpInvocationScope | undefined) => Effect.Effect<
       {
         readonly headers: Readonly<Record<string, string>>;

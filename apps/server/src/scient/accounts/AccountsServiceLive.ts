@@ -2959,6 +2959,14 @@ export const layer = Layer.effect(
             ...(input.details.kind === "api-key" && !isSpeech && Redacted.value(value).length > 4
               ? { hint: Redacted.value(value).slice(-4) }
               : {}),
+            // Another key in its place may be anyone's, and its hint alone can't always say so.
+            ...(input.details.kind === "api-key"
+              ? unchanged
+                ? old?.changedAt === undefined
+                  ? {}
+                  : { changedAt: old.changedAt }
+                : { changedAt: timestamp }
+              : {}),
             ...(field === "recovery"
               ? {
                   left: backupCodeList(

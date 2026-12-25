@@ -9,8 +9,10 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpPluginKeyPolicy } from "@t3tools/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";
+import { boundAccountId } from "../accounts/AccountBoundRef.ts";
 import type { ConnectorRuntimeShape, EligibleConnector } from "./ExtensionsServices.ts";
 import type { PluginKeyBindings } from "./PluginKeyBindings.ts";
 import { readLocalPluginContents, readLocalPluginKeyHttpServers } from "./LocalPluginContents.ts";
@@ -163,6 +165,11 @@ export const preparePluginKeyHttpDelivery = Effect.fn("PluginKeyHttpDelivery.pre
           displayName: `${policy.pluginName}: ${server.name}`,
           url: server.url,
           projectId: input.projectId,
+          // By the setting each is for, as a stored connector's keys are.
+          usesAccounts: server.envNames.toSorted().flatMap((envName) => {
+            const ref = expectedRefs.get(envName);
+            return ref === undefined ? [] : Option.toArray(boundAccountId(ref));
+          }),
           authorize,
         }),
       );

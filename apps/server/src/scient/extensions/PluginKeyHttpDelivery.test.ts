@@ -145,6 +145,8 @@ it.effect(
       expect(Object.values(delivery.serverNames)).toEqual(["plugin:sample:api"]);
       expect(JSON.stringify(delivery).includes(original)).toBe(false);
       const registered = registrations[0]!;
+      // Whose it is goes with it: a scheduled run is held to its account by the key it sends.
+      expect(registered.usesAccounts).toEqual([accountId]);
       const scope: McpThreadInvocationScope = {
         environmentId: EnvironmentId.make("synthetic"),
         capabilities: new Set(),

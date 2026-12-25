@@ -73,7 +73,8 @@ export const signInAddress = ({
 
 /**
  * What a row is right now: who it signs in as, and where. A key says no name, so it is the key it
- * holds, as far as Scient shows it: another put in its place may be anyone's. `AccountSet` remembers it.
+ * holds, as far as Scient shows it: another put in its place may be anyone's, alike as its last
+ * characters may be (`changedAt`). `AccountSet` remembers it.
  */
 export function rowMark({ details, secrets }: Pick<IdentityRow, "details" | "secrets">): string {
   return details.kind === "website"
@@ -82,7 +83,10 @@ export function rowMark({ details, secrets }: Pick<IdentityRow, "details" | "sec
         details.kind,
         ...Object.keys(secrets)
           .sort()
-          .map((field) => [field, secrets[field]?.source, secrets[field]?.hint ?? ""]),
+          .map((field) => {
+            const { source, hint = "", changedAt } = secrets[field] ?? {};
+            return [field, source, hint, ...(changedAt === undefined ? [] : [changedAt])];
+          }),
       ]);
 }
 

@@ -336,7 +336,8 @@ the one row it uses are always sorted together (`inseparable`), so one given ano
 have been put somewhere. A way left
 alone when the rest of its set is taken away stays an account of its own (`withSorting`). A set also keeps
 the `services` its rows, and the sets they came from, were at, since a connector names none of them. Each member keeps what it was
-(`as`: username and tenant; for a key, which key it holds, by the hint Scient shows; for a connector, its
+(`as`: username and tenant; for a key, which key it holds, by the hint Scient shows and when Scient last wrote another
+(`changedAt`), since two keys can end alike; for a connector, its
 `authRevision` and the rows it uses; the steps of it that only said a local program restarted or lists
 other tools are counted apart, `toolsRevision`, and change nothing). Once that differs the way is confirmed no
 longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
@@ -2139,7 +2140,8 @@ profile than Main, where the pin's check looked. A connector the person put with
 put with or set apart from (`services`) at a service that row opens. Removing or renaming the row it was
 put with frees nothing, and signed in again or given another key it is nobody's until the person says whose it
 is. The runtime asks it of the record the request goes out with (`refuses`). One nobody sorted, itself or by its row,
-may be anyone's and stays usable. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
+may be anyone's and stays usable. A plugin's own server that sends a saved key is asked the same by that key's row
+(`registerPluginKeyHttp`'s `usesAccounts`), though it is in no inventory to sort. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
 tools once a session (OMP) may keep the empty list of a refused run until its session starts again. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 

@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { TOTP } from "otpauth";
+import { rowMark } from "@t3tools/shared/scientAccountIdentity";
 import { universityPeer } from "@t3tools/shared/scientLoginIdentity";
 import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
 import {
@@ -408,6 +409,24 @@ describe("AccountsService persistence", () => {
         const account = (yield* service.snapshot).accounts[0]!;
         expect(Object.keys(account.secrets)).toEqual(["token"]);
         expect(account.secrets.token?.hint === value.slice(-4)).toBe(true);
+        // Saved again it is the key it was. Another in its place may be anyone's, same ending or not.
+        const keep = (token: string) =>
+          TestClock.adjust("1 second").pipe(
+            Effect.andThen(
+              service.save({
+                accountId,
+                name: account.name,
+                details: account.details,
+                secrets: { token: { type: "scient", value: token } },
+              }),
+            ),
+            Effect.andThen(service.snapshot),
+            Effect.map(({ accounts }) => accounts[0]!),
+          );
+        expect(rowMark(yield* keep(value))).toBe(rowMark(account));
+        const other = yield* keep(`another-${value}`);
+        expect(other.secrets.token?.hint).toBe(account.secrets.token?.hint);
+        expect(rowMark(other)).not.toBe(rowMark(account));
         yield* service.save({
           accountId,
           name: account.name,

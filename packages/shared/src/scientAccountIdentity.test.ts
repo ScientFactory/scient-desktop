@@ -130,6 +130,15 @@ describe("confirmedWays", () => {
     expect(confirmed(idp, [idp, org("other")], { sets: [set(idp, org("acme"))] })).toEqual(["idp"]);
     const renamed = { ...site, details: { ...site.details, username: "noa@example.com" } };
     expect(confirmed(idp, [renamed, twin, idp], { sets })).toEqual(["idp"]);
+    // Another key in a key's place is someone else's too, though it ends the same.
+    const token = key("token");
+    const replaced = {
+      ...token,
+      secrets: { token: { ...token.secrets.token, changedAt: "2026-01-02T00:00:00.000Z" } },
+    };
+    expect(confirmed(idp, [idp, token], { sets: [set(idp, token)] })).toHaveLength(2);
+    expect(confirmed(idp, [idp, replaced], { sets: [set(idp, token)] })).toEqual(["idp"]);
+    expect(confirmed(idp, [idp, replaced], { sets: [set(idp, replaced)] })).toHaveLength(2);
   });
 
   it("keeps apart what the person set apart, even one sign-in", () => {

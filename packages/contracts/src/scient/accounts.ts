@@ -157,7 +157,7 @@ export const AccountSecretSummary = Schema.Struct({
   hint: Schema.optional(Schema.String.check(Schema.isMaxLength(4))),
   /** Password or HUJI setup (on hujiKey): when this method last worked. A new value starts without it. */
   verifiedAt: Schema.optional(IsoDateTime),
-  /** Password change time. Unknown for undated imports. */
+  /** When a password, or a key Scient holds, last changed. Unknown for undated imports. */
   changedAt: Schema.optional(IsoDateTime),
   passwordOrigin: Schema.optional(Schema.Literals(["import", "scient"])),
   /** Passwords only: when a newer password replaced the one kept for recovery. */

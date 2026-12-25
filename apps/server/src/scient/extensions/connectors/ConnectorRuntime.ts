@@ -972,6 +972,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly authorize: Parameters<
         NonNullable<ConnectorRuntimeShape["registerPluginKeyHttp"]>
       >[0]["authorize"];
+      readonly usesAccounts: ReadonlyArray<AccountId>;
     }
   >();
   const eligibility = yield* PluginConnectorEligibility;
@@ -4648,7 +4649,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           record !== undefined && speaksModern(record),
         );
       }
-      const notFor = request.refuses?.(toSummary(record));
+      // A plugin's keys are in its registration, not its record.
+      const pluginKeys = pluginHttp.get(record.connectorId)?.usesAccounts;
+      const notFor = request.refuses?.({
+        ...toSummary(record),
+        ...(pluginKeys?.length ? { usesAccounts: pluginKeys } : {}),
+      });
       if (notFor !== undefined) {
         yield* recordToolUse("denied");
         yield* recordToolCall("denied", { failureClass: "unavailable" });
@@ -5149,7 +5155,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         createdAt,
         updatedAt: createdAt,
       };
-      pluginHttp.set(input.connectorId, { record, authorize: input.authorize });
+      pluginHttp.set(input.connectorId, {
+        record,
+        authorize: input.authorize,
+        usesAccounts: input.usesAccounts ?? [],
+      });
       return eligibleOf(record);
     }),
     listStored: Effect.fn("ConnectorRuntime.listStored")(function* () {
