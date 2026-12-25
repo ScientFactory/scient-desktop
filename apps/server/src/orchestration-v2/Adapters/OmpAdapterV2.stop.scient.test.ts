@@ -867,6 +867,24 @@ it.layer(TestLayer)("a Scient Agent too busy to answer while a turn starts", (it
     };
   });
 
+  it.effect("holds a /plan task that is itself a command while background work is pending", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness({}, scientAgentTarget);
+        yield* h.peer.finish();
+        yield* h.until((event) => event.type === "turn.terminal");
+        h.peer.state.pendingAsyncWork = true;
+        const refused = yield* h
+          .start(2, false, undefined, undefined, { text: "/plan /help" })
+          .pipe(Effect.flip);
+        assert.include(JSON.stringify(refused), "commands wait until background work settles");
+        // Neither plan mode nor the command reached the agent.
+        assert.lengthOf(h.peer.state.prompts, 1);
+        assert.notInclude(h.peer.state.log, "plan");
+      }),
+    ),
+  );
+
   it.effect("ends as stopped when a Stop is recorded just before custom models time out", () =>
     Effect.scoped(
       Effect.gen(function* () {
