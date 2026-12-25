@@ -117,7 +117,7 @@ async function requestFollowing(
   // Release it after each response so a redirect can safely re-enter the lane.
   const load = () => requestHop(url, headers, limits, send, signal);
   const reply =
-    url.hostname === "api.crossref.org" ? await crossrefHop(load, signal) : await load();
+    url.hostname === "api.crossref.org" ? await inCrossrefLane(load, signal) : await load();
   if (!reply.location) return reply;
   const next = new URL(reply.location, url);
   return requestFollowing(
@@ -130,7 +130,8 @@ async function requestFollowing(
   );
 }
 
-async function crossrefHop<A>(load: () => Promise<A>, signal: AbortSignal): Promise<A> {
+/** Crossref refuses a second request while one is running. */
+export async function inCrossrefLane<A>(load: () => Promise<A>, signal: AbortSignal): Promise<A> {
   signal.throwIfAborted();
   const expired = Promise.withResolvers<never>();
   const abort = () => expired.reject(signal.reason);

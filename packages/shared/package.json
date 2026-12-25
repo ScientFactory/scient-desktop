@@ -29,6 +29,7 @@
     "./scientBrowserSite": "./src/scientBrowserSite.ts",
     "./scientConnectorKeys": "./src/scientConnectorKeys.ts",
     "./scientLibraryKeys": "./src/scientLibraryKeys.ts",
+    "./scientLinkTarget": "./src/scientLinkTarget.ts",
     "./scientPaperLinks": "./src/scientPaperLinks.ts",
     "./scientExtensionSearch": "./src/scientExtensionSearch.ts",
     "./scientUniversityGroups": "./src/scientUniversityGroups.ts",

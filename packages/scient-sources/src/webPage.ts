@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { detectSourceIdentifier } from "./identifierInput.ts";
 import type {
   ScientSourceCandidate,
   ScientSourceCreator,
@@ -85,7 +86,9 @@ export function webPageIdentifiers(
     "dc.identifier",
     "dc.identifier.doi",
   )) {
-    add("doi", cleanDoi(value));
+    // A tag that is one DOI keeps its brackets; `cleanDoi` finds one inside other text.
+    const stated = detectSourceIdentifier(value);
+    add("doi", stated?.scheme === "doi" ? stated.value : cleanDoi(value));
   }
   add("pmid", /^\d{1,9}$/u.exec(firstMeta(page, "citation_pmid") ?? "")?.[0] ?? null);
   add("arxiv", text(firstMeta(page, "citation_arxiv_id")));

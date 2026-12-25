@@ -1801,6 +1801,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/browser",
     searchTerms: [msg("links default browser in-app browser external open")],
   },
+  // SCIENT-FORK:START — web link cards in chats.
+  {
+    id: "link-previews",
+    title: msg("Link previews"),
+    to: "/settings/browser",
+    searchTerms: [msg("hover card web page website article paper thumbnail privacy")],
+  },
+  // SCIENT-FORK:END
   {
     id: "browser-search-engine",
     title: msg("Search engine"),

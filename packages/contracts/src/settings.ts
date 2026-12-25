@@ -610,6 +610,9 @@ export const ClientSettingsSchema = Schema.Struct({
   browserSearchEngine: BrowserSearchEngine.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_SEARCH_ENGINE)),
   ),
+  // SCIENT-FORK:START — hovering a web link in a chat asks its site for a preview (owner, 2026-12-24).
+  linkPreviewsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Browser: search suggestions.
   browserSearchSuggestions: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // SCIENT-FORK:END

@@ -306,6 +306,8 @@ import {
   resolvePanelFilePath,
   threadPanelRoot,
 } from "./chat/ChatMarkdownMedia";
+// SCIENT-FORK: public link cards.
+import { WebLinkPreview } from "~/scient/links/WebLinkPreview";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
@@ -1169,6 +1171,8 @@ function useChatMarkdownState(
     });
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
+  // SCIENT-FORK: public link cards. Read once here, not by every link.
+  const linkPreviewsEnabled = useClientSettings((settings) => settings.linkPreviewsEnabled);
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
@@ -1614,6 +1618,7 @@ function useChatMarkdownState(
     fileLinkWorkspaceRoot,
     imageCaptions,
     resolvedContentDirection,
+    linkPreviewsEnabled,
     // SCIENT-FORK:END
   }))();
   return {
@@ -1897,6 +1902,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       renderContextReference,
       // SCIENT-FORK:START — file links resolve against the editable workspace root.
       fileLinkWorkspaceRoot,
+      linkPreviewsEnabled,
       // SCIENT-FORK:END
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
@@ -2303,6 +2309,30 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (issuePreviewTarget !== null) {
         return <IssueLinkPreview link={link} originalUrl={href} target={issuePreviewTarget} />;
       }
+      // SCIENT-FORK:START — WebLinkPreview preserves upstream navigation and copy handling.
+      if (linkPreviewsEnabled && hasText && !isPullRequestAutolink) {
+        return (
+          <WebLinkPreview
+            key={href}
+            link={link}
+            href={href}
+            environmentId={environmentId}
+            threadRef={threadRef}
+            onWatch={
+              canOpenInPreview
+                ? () => {
+                    void openExternalLinkInPreview(href).then((result) => {
+                      if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+                      if (!isBrowserSettingsReadError(squashAtomCommandFailure(result)))
+                        void openExternalLink(href);
+                    });
+                  }
+                : undefined
+            }
+          />
+        );
+      }
+      // SCIENT-FORK:END
       return <SharedTooltipTrigger render={link} label={href} />;
     }
 

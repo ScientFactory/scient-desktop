@@ -41,6 +41,7 @@ import {
 } from "@scientfactory/scient-sources/store";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import {
+  ScientLinkSourceResult,
   ScientSourceDetailResult,
   ScientSourceMetadataUpdateRequest,
   ScientSourceMetadataUpdateResult,
@@ -77,6 +78,7 @@ import {
   updateLibraryProjectNote,
   updateLibrarySourceMetadata,
 } from "./LibrarySourcesRoutes.ts";
+import { linkSource } from "./linkSource.ts";
 import { setLibraryReadingState } from "./LibraryProjectSources.ts";
 import { createScientSourceCollection } from "@scientfactory/scient-sources/collections";
 import { advanceSourceImport, beginZoteroImport } from "./ScientSourcesCoordinator.ts";
@@ -161,6 +163,7 @@ async function prepareRestore(libraryRoot: string, folder: string) {
 const encodeEditAnswer = Schema.encodeSync(ScientSourceMetadataUpdateResult);
 const decodeEditRequest = Schema.decodeUnknownSync(ScientSourceMetadataUpdateRequest);
 const encodeNoteAnswer = Schema.encodeSync(ScientSourceNoteUpdateResult);
+const encodeLink = Schema.encodeSync(ScientLinkSourceResult);
 const encodeDetail = Schema.encodeSync(ScientSourceDetailResult);
 const encodeDuplicates = Schema.encodeSync(ScientSourcesDuplicatesResult);
 
@@ -266,6 +269,54 @@ async function threeSources(fixture: Fixture) {
 }
 
 describe("Library routes on the library backend", () => {
+  it.effect("tells a linked paper this project uses from one only in the personal Library", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const paper = yield* Effect.promise(() =>
+        libraryRecord(fixture, "linked", {
+          title: "Vasopressin timing",
+          identifiers: [{ scheme: "doi", value: "10.1000/linked" }],
+        }),
+      );
+      const store = yield* storeFor(fixture, "read");
+      const query = {
+        root: fixture.root,
+        url: "https://doi.org/10.1000/linked",
+        doi: "10.1000/linked",
+        title: "Vasopressin timing",
+      };
+      const read = () =>
+        Effect.promise(() => linkSource(store, query).then((found) => encodeLink(found)));
+      expect(yield* read()).toMatchObject({ sourceId: paper.sourceId, pinned: false });
+      // A project from another computer knows the paper by that Library's ID and its saved details.
+      const elsewhere = yield* Effect.promise(setup);
+      yield* Effect.promise(async () => {
+        const other = await libraryRecord(elsewhere, "elsewhere", {
+          title: "Vasopressin timing",
+          identifiers: [{ scheme: "doi", value: "10.1000/linked" }],
+        });
+        const unrelated = await libraryRecord(elsewhere, "unrelated", {
+          title: "Lactate clearance",
+        });
+        await pin(elsewhere, unrelated.sourceId);
+        const pins = NodePath.join(".scient", "library", "pins.json");
+        const copy = () =>
+          NodeFSP.cp(NodePath.join(elsewhere.root, pins), NodePath.join(fixture.root, pins));
+        await NodeFSP.mkdir(NodePath.dirname(NodePath.join(fixture.root, pins)), {
+          recursive: true,
+        });
+        await copy();
+        expect(await linkSource(store, query)).toMatchObject({ pinned: false });
+        await pin(elsewhere, other.sourceId);
+        await copy();
+        expect(await linkSource(store, query)).toMatchObject({ pinned: true });
+        await NodeFSP.rm(NodePath.join(fixture.root, pins));
+      });
+      yield* Effect.promise(() => pin(fixture, paper.sourceId));
+      expect(yield* read()).toMatchObject({ sourceId: paper.sourceId, pinned: true });
+    }),
+  );
+
   it.effect(
     "blocks writes until an interrupted merge can finish, while keeping reads available",
     () =>
