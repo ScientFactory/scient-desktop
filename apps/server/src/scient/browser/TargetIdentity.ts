@@ -80,6 +80,7 @@ interface PageElement extends PageNode {
   contains(other: unknown): boolean;
   getRootNode(): PageRoot & { readonly host?: PageElement };
   querySelector(selector: string): PageElement | null;
+  querySelectorAll(selector: string): ArrayLike<PageElement>;
 }
 interface PageRoot {
   querySelector(selector: string): PageElement | null;
@@ -233,6 +234,8 @@ const pageTargets = (
     };
   };
   const ROWS = "tr,li,[role=row],[role=option],[role=gridcell],[role=treeitem],[role=listitem]";
+  const LIST =
+    "table,ul,ol,[role=grid],[role=treegrid],[role=table],[role=listbox],[role=tree],[role=list]";
   const SELECTABLE = `:is(${ROWS}):is([aria-selected],[aria-current])`;
   const DIALOG = "dialog,[role=dialog],[role=alertdialog]";
   /** Every selectable row, and all that holds one. */
@@ -244,11 +247,14 @@ const pageTargets = (
     const marked = rows
       .filter((row) => row.matches("[aria-selected=true],[aria-current]:not([aria-current=false])"))
       .slice(0, 50);
-    // Among every row, as some lists mark only the selected one.
-    const all = marked.length > 0 ? Array.from(document.querySelectorAll(ROWS)) : [];
+    // Among every row of its list, as some lists mark only the selected one.
+    const placeOf = (row: PageElement) => {
+      const list = nearest(up(row), LIST) ?? up(row);
+      return list ? Array.from(list.querySelectorAll(ROWS)).indexOf(row) : -1;
+    };
     const chosen = marked.map((row) => ({
       row,
-      at: all.indexOf(row),
+      at: placeOf(row),
       name: rowName(row),
       text: textOf(row),
     }));
@@ -419,7 +425,8 @@ const pageTargets = (
     const id = element.getAttribute("id");
     if (task.at !== "drop" || element.isConnected || !id) return undefined;
     const path = event.composedPath() as unknown as ReadonlyArray<PageElement>;
-    return path.find((each) => each.nodeType === 1 && each.getAttribute("id") === id);
+    const drawn = path.find((each) => each.nodeType === 1 && each.getAttribute("id") === id);
+    return drawn && controlOf(drawn);
   };
   const check = (event: Event) => {
     if (!event.isTrusted) return;

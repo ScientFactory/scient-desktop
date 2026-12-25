@@ -108,9 +108,9 @@ describe("a click whose target changes while it waits", () => {
     ],
     [
       "another selected row that begins like the first, where only the selected one is marked",
-      `<table role="grid"><tr role="row" aria-selected="true"><td>Draft</td><td>Item A</td></tr><tr role="row"><td>Draft</td><td>Item B</td></tr></table><button id="mark" disabled>Save</button>`,
+      `<ul><li id="news">News</li></ul><table role="grid"><tr role="row" aria-selected="true"><td>Draft</td><td>Item A</td></tr><tr role="row"><td>Draft</td><td>Item B</td></tr></table><button id="mark" disabled>Save</button>`,
       "#mark",
-      `{ const [a, b] = document.querySelectorAll("tr"); a.removeAttribute("aria-selected"); b.ariaSelected = "true"; mark().disabled = false; }`,
+      `{ const [a, b] = document.querySelectorAll("tr"); a.removeAttribute("aria-selected"); b.ariaSelected = "true"; document.getElementById("news").remove(); mark().disabled = false; }`,
     ],
   ])("is refused: %s", async (_case, body, target, change) => {
     await show(body);
@@ -314,12 +314,13 @@ describe("a click whose target changes while it waits", () => {
     await later("owner");
     const chosen = ServerBrowserPage.select(page, { locator: owner!, values: ["Bo"] });
     expect(await refusal(chosen)).toMatch(/"Owner of B.*, so the choice was not sent/);
-    // Its option comes while it is disabled, and it is enabled only for another item.
+    // Its option and its being enabled never come together until it is another item's.
     await page.evaluate(`{
       const owner = document.getElementById("owner");
       owner.labels[0].firstChild.data = "Owner of A";
       setTimeout(() => { owner.disabled = true; owner.add(new Option("Cy")); }, 200);
-      setTimeout(rename, 600, "owner");
+      setTimeout(() => { owner.lastChild.remove(); owner.disabled = false; }, 400);
+      setTimeout(() => { owner.add(new Option("Cy")); rename("owner"); }, 700);
     }`);
     const added = ServerBrowserPage.select(page, { locator: "#owner", values: ["Cy"] });
     expect(await refusal(added)).toMatch(/"Owner of B.*, so the choice was not sent/);
@@ -351,6 +352,15 @@ describe("a click whose target changes while it waits", () => {
     }`);
     expect(await drop()).toMatch(/"Lane B", after part of the drag was sent/);
     expect(await sent()).toEqual([]);
+    // One drawn the same, inside the control it belongs to, still gets its drop.
+    await page.evaluate(`{
+      document.getElementById("lane").outerHTML = '<button id="place"><i id="lane">Lane A</i></button>';
+      const place = document.getElementById("place");
+      place.onmouseup = () => sent.push("dropped");
+      document.getElementById("card").onmousedown = () => { place.innerHTML = place.innerHTML; };
+    }`);
+    expect(await drop()).toBe("sent");
+    expect(await sent()).toContain("dropped");
     expect(
       await page.evaluate(`["owner", "date"].map((id) => document.getElementById(id).value)`),
     ).toEqual(["Ada", ""]);

@@ -1895,17 +1895,20 @@ export const hover = async (
 };
 
 // SCIENT-FORK:START
-/** Waits until a <select> offers `values`, or until `waitMs` passed or it left. Serialized. */
+/** Waits until a <select> is enabled and offers `values`, `waitMs` passed or it left. Serialized. */
 const optionsShown = async (
   node: unknown,
   { values, waitMs }: { readonly values: ReadonlyArray<string>; readonly waitMs: number },
 ) => {
   const element = node as {
     readonly isConnected: boolean;
+    closest(selector: string): unknown;
     readonly options: ArrayLike<{ readonly value: string; readonly label: string }>;
   };
   const until = performance.now() + waitMs;
+  // Together: a page may disable it while its options load, or empty it as it enables it.
   const shown = () =>
+    element.closest(":disabled, [aria-disabled=true]") === null &&
     values.every((value) =>
       Array.from(element.options).some(
         (option) => option.value === value || option.label.trim() === value.trim(),
@@ -1966,14 +1969,12 @@ export const select = async (
   return {
     selected: await refusingChanges(page, "choice", () =>
       held.act(remaining, async (element, guard) => {
+        await element.waitForElementState("visible", { timeout: remaining() });
         await pageAnswer(
           // Playwright's own look says which option is missing, so it keeps some time.
           element.evaluate(optionsShown, { values: input.values, waitMs: remaining() - 250 }),
           remaining(),
         );
-        // Last, as a page may disable it while its options load.
-        await element.waitForElementState("visible", { timeout: remaining() });
-        await element.waitForElementState("enabled", { timeout: remaining() });
         await guard?.check();
         assertCurrent();
         return element.selectOption(wanted, { timeout: remaining() });
