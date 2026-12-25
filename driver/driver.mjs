@@ -251,7 +251,7 @@ const steps = {
     result("6 frame and shadow", { ...sum(all), actions: all.length, page: await log() });
   },
   async drags() {
-    for (const [mode, name] of [["plain", "5 drag, lanes unchanged"], ["redraw", "5 drag, same lanes redrawn"], ["sameid", "7 drag, lane becomes another (same id)"], ["inplace", "7 drag, lane becomes another (in place)"], ["swapped", "7 drag, lanes swap places (ids move)"]]) {
+    for (const [mode, name] of [["plain", "5 drag, lanes unchanged"], ["redraw", "5 drag, same lanes redrawn"], ["sameid", "7 drag, lane becomes another (same id)"], ["inplace", "7 drag, lane becomes another (in place)"], ["swapped", "7 drag, lanes swap places (ids move)"], ["moved", "7 drag, the same lanes change places (moved)"], ["moved&shadow=1", "7 drag, the same lanes change places (moved), in an open shadow root"]]) {
       for (let i = 1; i <= 3; i++) {
         await local(`lanes.html?mode=${mode}`);
         const { tree } = await snapshot();
@@ -266,10 +266,56 @@ const steps = {
           target: target ?? (mode === "sameid" ? "#slot-2" : "#lane-done"),
         });
         await sleep(300);
-        if (i === 1) await shot(`drag-${mode}`);
+        if (i === 1) await shot(`drag-${mode.replace(/\W+/g, "-")}`);
         result(`${name}, try ${i}`, { completed: r.kind === "ok", outcome: r.kind, refusals: r.guidance ? [r.guidance] : [], error: r.kind === "error" ? r.reply : undefined, refs: !!(source && target), page: await log() });
       }
     }
+  },
+  /** A sortable list: the page moves the dragged row to the place it is over, before the drop. */
+  async sortable(page = "sortable.html", label = "Sortable list") {
+    const row = (tree, name) => {
+      const line = tree.split("\n").find((l) => l.includes(name) && /\[ref=/.test(l));
+      return line && `aria-ref=${/\[ref=([\w-]+)\]/.exec(line)[1]}`;
+    };
+    for (const [from, to, want] of [["one", "three", "two,three,one,four"], ["three", "one", "three,one,two,four"]])
+      for (let i = 1; i <= 3; i++) {
+        await local(page);
+        const { tree } = await snapshot();
+        const source = row(tree, `Row ${from}`), target = row(tree, `Row ${to}`);
+        if (!source || !target) run.write({ kind: "missing", what: "sortable", tree });
+        await think();
+        const r = await act(`drag Row ${from} to Row ${to}`, { action: "drag", source: source ?? `[data-key=${from}]`, target: target ?? `[data-key=${to}]` });
+        await sleep(300);
+        if (i === 1) await shot(`${page.replace(/\W+/g, "-")}-${from}-to-${to}`);
+        const order = await run.watched.evaluate("[...list.children].map((each) => each.dataset.key).join()");
+        const seen = await log();
+        result(`${label}, Row ${from} to Row ${to}, try ${i}`, { completed: r.kind === "ok" && seen.some((l) => l.startsWith("dropped")) && order === want, outcome: r.kind, refusals: r.guidance ? [r.guidance] : [], error: r.kind === "error" ? r.reply : undefined, refs: !!(source && target), order, page: seen });
+      }
+  },
+  /** Added after the sortable step gave no drop: the same list, also accepting dragenter. */
+  async sortableEnter() {
+    await steps.sortable("sortable.html?enter=1", "Sortable list that also accepts dragenter");
+  },
+  /** A sortable list worked by pointer events from a grip button in each row. */
+  async grip() {
+    const nth = (tree, role, n) => {
+      const refs = tree.split("\n").filter((l) => new RegExp(`\\b${role}\\b.*\\[ref=`).test(l)).map((l) => /\[ref=([\w-]+)\]/.exec(l)[1]);
+      return refs[n] && `aria-ref=${refs[n]}`;
+    };
+    for (const [from, to, want] of [[0, 2, "two,three,one,four"], [2, 0, "three,one,two,four"]])
+      for (let i = 1; i <= 3; i++) {
+        await local("grip.html");
+        const { tree } = await snapshot();
+        const source = nth(tree, "button", from), target = nth(tree, "listitem", to);
+        if (!source || !target) run.write({ kind: "missing", what: "grip", tree });
+        await think();
+        const r = await act(`drag the grip of row ${from + 1} onto row ${to + 1}`, { action: "drag", source: source ?? `#list li:nth-child(${from + 1}) button`, target: target ?? `#list li:nth-child(${to + 1})` });
+        await sleep(300);
+        if (i === 1) await shot(`grip-${from + 1}-to-${to + 1}`);
+        const order = await run.watched.evaluate("[...list.children].map((each) => each.dataset.key).join()");
+        const seen = await log();
+        result(`Grip list, row ${from + 1} to row ${to + 1}, try ${i}`, { completed: r.kind === "ok" && seen.some((l) => l.startsWith("released")) && order === want, outcome: r.kind, refusals: r.guidance ? [r.guidance] : [], error: r.kind === "error" ? r.reply : undefined, refs: !!(source && target), order, page: seen });
+      }
   },
   async wrong() {
     const cases = [

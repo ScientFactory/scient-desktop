@@ -1,0 +1,25 @@
+<!doctype html><meta charset=utf-8><title>Sortable page</title><style>body{font:16px system-ui;margin:20px;max-width:760px}button,input,select,textarea{font:inherit;margin:4px;padding:6px}#log{background:#eee;padding:8px;min-height:60px;white-space:pre}li,.row{margin:6px 0;padding:6px;border:1px solid #ccc}[aria-selected=true]{background:#cde}.lane{display:inline-block;vertical-align:top;width:200px;min-height:170px;border:2px solid #888;margin:6px;padding:6px}.card{background:#fd8;padding:10px;margin:6px;cursor:grab}#list{list-style:none;padding:0;width:320px}#list li{height:40px;background:#fd8;cursor:grab}</style><script src="/common.js"></script>
+<h1>Sortable page</h1>
+<ul id="list"><li draggable="true" data-key="one">Row one</li><li draggable="true" data-key="two">Row two</li><li draggable="true" data-key="three">Row three</li><li draggable="true" data-key="four">Row four</li></ul>
+<pre id="log"></pre>
+<script>
+// While a row is dragged over another, the same element moves to that row's place, so at the drop
+// the dragged row itself lies under the pointer.
+const list = document.getElementById("list");
+const order = () => [...list.children].map((each) => each.dataset.key).join();
+let dragged = null;
+list.ondragstart = (e) => { dragged = e.target.closest("li"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", dragged.dataset.key); note("drag started: " + dragged.dataset.key); };
+list.ondragover = (e) => {
+  e.preventDefault();
+  const over = e.target.closest("li");
+  if (!dragged || !over || over === dragged) return;
+  const rows = [...list.children];
+  if (rows.indexOf(dragged) < rows.indexOf(over)) over.after(dragged); else over.before(dragged);
+  note("moved while dragging: " + order());
+};
+// With ?enter=1 the list also accepts dragenter. Without it, a release straight after a row has
+// moved gives no drop, as the browser's last question was a dragenter nobody accepted.
+if (new URLSearchParams(location.search).has("enter")) list.ondragenter = (e) => e.preventDefault();
+list.ondrop = (e) => { e.preventDefault(); note("dropped " + e.dataTransfer.getData("text/plain") + ": " + order()); };
+list.ondragend = () => { dragged = null; note("drag ended"); };
+</script>

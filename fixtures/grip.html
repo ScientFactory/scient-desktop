@@ -1,0 +1,22 @@
+<!doctype html><meta charset=utf-8><title>Grip page</title><style>body{font:16px system-ui;margin:20px;max-width:760px}button,input,select,textarea{font:inherit;margin:4px;padding:6px}#log{background:#eee;padding:8px;min-height:60px;white-space:pre}li,.row{margin:6px 0;padding:6px;border:1px solid #ccc}[aria-selected=true]{background:#cde}.lane{display:inline-block;vertical-align:top;width:200px;min-height:170px;border:2px solid #888;margin:6px;padding:6px}.card{background:#fd8;padding:10px;margin:6px;cursor:grab}#list{list-style:none;padding:0;width:320px}#list li{height:40px;background:#fd8;user-select:none}.grip{cursor:grab;touch-action:none}</style><script src="/common.js"></script>
+<h1>Grip page</h1>
+<ul id="list"><li data-key="one"><button type="button" class="grip" aria-label="Move">⠿</button> <span>Row one</span></li><li data-key="two"><button type="button" class="grip" aria-label="Move">⠿</button> <span>Row two</span></li><li data-key="three"><button type="button" class="grip" aria-label="Move">⠿</button> <span>Row three</span></li><li data-key="four"><button type="button" class="grip" aria-label="Move">⠿</button> <span>Row four</span></li></ul>
+<pre id="log"></pre>
+<script>
+// Rows without a draggable attribute, moved by pointer events from the grip button in each. The
+// same row element moves to the place of the row under the pointer; releasing keeps the order.
+const list = document.getElementById("list");
+const order = () => [...list.children].map((each) => each.dataset.key).join();
+let dragged = null;
+for (const grip of document.querySelectorAll(".grip"))
+  grip.onpointerdown = (e) => { dragged = grip.closest("li"); note("picked up: " + dragged.dataset.key); };
+document.addEventListener("pointermove", (e) => {
+  if (!dragged) return;
+  const over = document.elementFromPoint(e.clientX, e.clientY)?.closest("#list li");
+  if (!over || over === dragged) return;
+  const rows = [...list.children];
+  if (rows.indexOf(dragged) < rows.indexOf(over)) over.after(dragged); else over.before(dragged);
+  note("moved while dragging: " + order());
+});
+document.addEventListener("pointerup", () => { if (dragged) note("released " + dragged.dataset.key + ": " + order()); dragged = null; });
+</script>

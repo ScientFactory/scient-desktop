@@ -4,8 +4,14 @@
 <pre id="log"></pre>
 <script>
 // mode: plain | redraw (same lanes drawn afresh) | sameid | inplace | swapped (another lane under the pointer)
+// | moved (as swapped, but the same two elements change places instead of being drawn afresh)
 const mode = new URLSearchParams(location.search).get("mode") ?? "plain";
-const board = document.getElementById("board");
+// With &shadow=1 the lanes and the card are inside an open shadow root.
+let board = document.getElementById("board");
+if (new URLSearchParams(location.search).has("shadow")) {
+  board = board.attachShadow({ mode: "open" });
+  board.append(document.querySelector("style").cloneNode(true));
+}
 const ids = mode === "sameid" ? ["slot-1", "slot-2"] : ["lane-doing", "lane-done"];
 const lane = (id, key, name) => {
   const el = document.createElement("section");
@@ -28,6 +34,7 @@ card.ondragstart = (e) => {
     if (mode === "redraw") redraw([lane(ids[0], "doing", "Doing"), lane(ids[1], "done", "Done")]);
     if (mode === "sameid") redraw([lane(ids[0], "archive", "Archive"), lane(ids[1], "trash", "Trash")]);
     if (mode === "swapped") redraw([lane("lane-done", "done", "Done"), lane("lane-doing", "doing", "Doing")]);
+    if (mode === "moved") { others = others.toReversed(); board.append(...others); }
     if (mode === "inplace") { others[1].dataset.key = "trash"; others[1].setAttribute("aria-label", "Trash"); others[1].querySelector("h2").textContent = "Trash"; }
     if (mode !== "plain") note("lanes changed during the drag");
   }, 0);

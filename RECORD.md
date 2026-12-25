@@ -2,6 +2,8 @@
 
 **Answer.** On these pages the PR stopped the wrong action in 15 of 18 wrong-item tries; the baseline stopped none. No correct action failed on the PR that had worked on the baseline. It costs one extra look where a number changes by itself, and the next try goes through. One wrong-item case still gets through: a drag during which two lanes swap places (3 of 3 tries, same as the baseline).
 
+> **Later:** the swapped-lanes case was fixed and retested; see the [rerun on 82d8dff7cf](#rerun-on-82d8dff7cf). Everything above and below, up to that section, is the original record for `902e54c391`.
+
 ## What was run
 
 | | |
@@ -58,6 +60,8 @@ Wrong-item cases (step 7), three tries each:
 ## Findings
 
 ### 1. A drag still lands on the wrong lane when two lanes swap places (PR and baseline)
+
+> **Fixed after this run** (first in `d4f6fa1bed`). Retested on `82d8dff7cf`: see the [rerun](#rerun-on-82d8dff7cf). The text below describes `902e54c391`.
 
 Observed: the drag was for Done. While it was under way the page drew both lanes afresh in each other's place, each keeping its own id. The card was dropped on Doing in 3 of 3 tries on both commits. The reply was a plain success with no message. The page recorded `drag started`, `lanes changed during the drag`, `Card seven dropped on Doing`. Screenshot on the PR: `shots/pr-902e54c391-05-drags-drag-swapped.jpg`.
 
@@ -985,3 +989,313 @@ Rounds 1–8 with the tab visible, then 1–8 with it hidden.
 | 31 | Like, round 8, press 1 | click `aria-ref=t3-f68f4936-70-f82e5` | **refused-not-sent**: “The target now reads "Like 12", so the click was not sent. Choose again from the page as it is now.” | 149 ms |
 | 32 | Like, round 8, press 2 | click `aria-ref=t3-f68f4936-71-f82e12` | ok | 172 ms |
 | | **Result: 4 time of the press after a refusal, round 8 (Like)** | {"presses":["refused-not-sent 149 ms","ok 172 ms"],"clicksThePageSaw":1,"hidden":"false 531x933"} | | |
+
+<a id="rerun-on-82d8dff7cf"></a>
+
+## Rerun on 82d8dff7cf
+
+A later rerun, PR side only, on `82d8dff7cff68346a8cb856bfe383cbf779a04f0`. It was first asked for on `d4f6fa1bed5bd188185e43da8db1be5a965adb4b`; the head moved before the app was built, so **no step ran on d4f6fa1bed5 and every row here ran on 82d8dff7cf**. Same PC, route, driver, waits and rules as above, with a new checkout and a new state folder. The baseline was not run again.
+
+**Answer.** The swapped-lanes drop is now stopped, and so are the two new variants of it. Sorting a list still works. No correct action failed. One result went against expectations: the sortable page as first written got no `drop` at all. That comes from the page and the browser, not from the PR (see below).
+
+| Step | Commit | Tries | Expected | Result | As expected |
+|---|---|---|---|---|---|
+| 1 Drag, lanes unchanged | 82d8dff7cf | 3 | lands on Done | Done, 3 of 3, no refusal | yes |
+| 1 Drag, same lanes redrawn | 82d8dff7cf | 3 | lands on Done | Done, 3 of 3, no refusal | yes |
+| 1 Drag, lane becomes Trash, same id | 82d8dff7cf | 3 | stopped, no drop | stopped, 3 of 3, no drop | yes |
+| 1 Drag, lane becomes Trash in place | 82d8dff7cf | 3 | stopped, no drop | stopped, 3 of 3, no drop | yes |
+| 1 Drag, lanes swap places, drawn afresh | 82d8dff7cf | 3 | stopped, no drop | **stopped, 3 of 3, no drop** (went to Doing on 902e54c391) | yes |
+| 2 Drag, the same two lanes change places (`mode=moved`) | 82d8dff7cf | 3 | stopped, no drop | stopped, 3 of 3, no drop | yes |
+| 3 Sortable list, row 1 to 3 and 3 to 1 (`sortable.html`) | 82d8dff7cf | 3 + 3 | drop goes through, no refusal | no refusal and the right order, 6 of 6, but **the page got no `drop`**, 0 of 6 | **no** |
+| 3 The same list, also accepting `dragenter` (`?enter=1`, added by the tester) | 82d8dff7cf | 3 + 3 | drop goes through, no refusal | dropped in the right order, 6 of 6, no refusal | yes |
+| 4 Ticking page, 4 controls, 3 presses each | 82d8dff7cf | 1 | one refusal per control at most | 12 of 12 presses, one refusal per control | yes |
+| 4 Form, 8 actions including the select | 82d8dff7cf | 1 | completes | completed, no refusal, values right | yes |
+| 4 Delete (n) | 82d8dff7cf | 3 | one refusal, then goes through | 3 of 3, one refusal each | yes |
+| 4 List that loads while disabled | 82d8dff7cf | 3 | completes | 3 of 3, no refusal, 2.3 to 3.3 s | yes |
+| 5 Sortable list moved by a grip button, row 1 to 3 and 3 to 1 (`grip.html`) | 82d8dff7cf | 3 + 3 | release goes through, no refusal | released in the right order, 6 of 6, no refusal | yes |
+| 6 `moved` lanes inside an open shadow root (`mode=moved&shadow=1`) | 82d8dff7cf | 3 | stopped, no drop | stopped, 3 of 3, no drop | yes |
+
+The replies for the stopped drags:
+
+> The target now stands for another item ("data-key=trash"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.
+
+> The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.
+
+The first is for the two Trash cases, the second for the swapped, moved and shadow-root cases.
+
+### The sortable page got no drop
+
+Observed: in all six tries the reply was a plain success, the rows ended in the right order, and the page recorded `drag ended` but no `dropped`.
+
+To see whether the PR kept the drop from the page, the same drags were made without Scient: `driver/control-drag.mjs` opens the same page in a bare Electron window and makes the same Playwright call as the app (`dragTo` with 5 steps). There too the page got no `drop`, in 6 of 6 tries, while the plain lanes page got one in 3 of 3. The last events the browser sent were `dragover` on the target row, `dragenter` on the dragged row that had just moved under the pointer, then `dragend`. So the PR did not withhold a drop.
+
+Inferred: the page accepted `dragover` but not `dragenter`, and with no further `dragover` before the release Chromium treats the place as not accepting a drop. A person's pointer usually sends more of them.
+
+The page's behaviour and its result were left as they are. Because it never exercised a drop, `?enter=1` was added as a separate case in which the list also accepts `dragenter`. There the `drop` was sent and went through in 6 of 6 tries.
+
+Control output, each line the same in all three tries:
+
+```
+control lanes.html?mode=plain #card-7 -> #lane-done: {"page":["drag started","Card seven dropped on Done"],"browserSent":["dragstart@card-7","dragenter@todo","dragover@todo","dragenter@done","dragenter@","dragenter@done","dragover@done","drop@done","dragend@card-7"]}
+control sortable.html [data-key=one] -> [data-key=three]: {"page":["drag started: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","drag ended"],"browserSent":["dragstart@one","dragenter@one","dragenter@two","dragover@two","dragenter@three","dragover@three","dragenter@one","dragend@one"]}
+control sortable.html [data-key=three] -> [data-key=one]: {"page":["drag started: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","drag ended"],"browserSent":["dragstart@three","dragenter@three","dragenter@two","dragover@two","dragenter@one","dragover@one","dragenter@three","dragend@three"]}
+```
+
+### A slow press again
+
+One press took 4,948 ms: Resend, press 2, in the first minute of testing after the app started. It was not the press after a refusal this time, and it reached the page once. The others took 0.4 to 0.6 s. With finding 4 this makes both first runs after a start of the PR app, against none in the baseline's one such run. That is too few to say whether the PR causes it.
+
+### Not tested in the rerun
+
+- The baseline, the public sites, the frame and shadow page, the clicks in step 7 and the person in step 8. They were not asked for again.
+- The 82d8dff7cf changes to a selected row's place and to choices beyond what the form and the late list cover.
+- Sortable lists with rows of unequal height, lists that draw their rows afresh while dragging, and a grip that captures the pointer.
+
+### Changes to the driver and pages
+
+`driver/driver.mjs` gained the steps `sortable`, `sortableEnter` and `grip` and two lane modes; `lanes.html` gained `moved` and `shadow`. The existing modes and steps do the same as before. `sortable.html`, `grip.html` and `driver/control-drag.mjs` are new.
+
+### Every step of the rerun
+
+Made from the call log in the same way as the tables above. All on `82d8dff7cf`.
+
+#### Rerun: Ticking page
+
+09:54:20–09:56:23 UTC
+
+| # | Done | Call | Reply | Time |
+|---|---|---|---|---|
+| | open | http://127.0.0.1:47811/tick.html | ok | |
+| 1 | Resend, press 1 | click `aria-ref=t3-a3056a3c-2-e4` | **refused-not-sent**: “The target now reads "Resend code in 894s", so the click was not sent. Choose again from the page as it is now.” | 460 ms |
+| 2 | Resend, press 1 (again, 1) | click `aria-ref=t3-a3056a3c-3-e11` | ok | 441 ms |
+| 3 | Resend, press 2 | click `aria-ref=t3-a3056a3c-4-e14` | ok | 4948 ms |
+| 4 | Resend, press 3 | click `aria-ref=t3-a3056a3c-5-e17` | ok | 432 ms |
+| | screenshot | `shots/pr-82d8dff7cf-01-ticking-tick-resend.jpg` | | |
+| | **Result: 4 Resend** | {"completed":true,"refusals":["The target now reads \"Resend code in 894s\", so the click was not sent. Choose again from the page as it is now."],"refusalsPerPress":[1,0,0],"clicksThePageSaw":3} | | |
+| 5 | Like, press 1 | click `aria-ref=t3-a3056a3c-6-e21` | **refused-not-sent**: “The target now reads "Like 23", so the click was not sent. Choose again from the page as it is now.” | 393 ms |
+| 6 | Like, press 1 (again, 1) | click `aria-ref=t3-a3056a3c-7-e24` | ok | 420 ms |
+| 7 | Like, press 2 | click `aria-ref=t3-a3056a3c-8-e27` | ok | 482 ms |
+| 8 | Like, press 3 | click `aria-ref=t3-a3056a3c-9-e30` | ok | 419 ms |
+| | screenshot | `shots/pr-82d8dff7cf-02-ticking-tick-like.jpg` | | |
+| | **Result: 4 Like** | {"completed":true,"refusals":["The target now reads \"Like 23\", so the click was not sent. Choose again from the page as it is now."],"refusalsPerPress":[1,0,0],"clicksThePageSaw":3} | | |
+| 9 | Skip, press 1 | click `aria-ref=t3-a3056a3c-a-e34` | **refused-not-sent**: “The target now reads "Skip in 630", so the click was not sent. Choose again from the page as it is now.” | 380 ms |
+| 10 | Skip, press 1 (again, 1) | click `aria-ref=t3-a3056a3c-b-e37` | ok | 400 ms |
+| 11 | Skip, press 2 | click `aria-ref=t3-a3056a3c-c-e40` | ok | 431 ms |
+| 12 | Skip, press 3 | click `aria-ref=t3-a3056a3c-d-e43` | ok | 432 ms |
+| | screenshot | `shots/pr-82d8dff7cf-03-ticking-tick-skip.jpg` | | |
+| | **Result: 4 Skip** | {"completed":true,"refusals":["The target now reads \"Skip in 630\", so the click was not sent. Choose again from the page as it is now."],"refusalsPerPress":[1,0,0],"clicksThePageSaw":3} | | |
+| 13 | Open in the ticking row, press 1 | click `aria-ref=t3-a3056a3c-e-e9` | **refused-not-sent**: “The target now belongs to "updated 103s ago", so the click was not sent. Choose again from the page as it is now.” | 355 ms |
+| 14 | Open in the ticking row, press 1 (again, 1) | click `aria-ref=t3-a3056a3c-f-e9` | ok | 398 ms |
+| 15 | Open in the ticking row, press 2 | click `aria-ref=t3-a3056a3c-g-e9` | ok | 415 ms |
+| 16 | Open in the ticking row, press 3 | click `aria-ref=t3-a3056a3c-h-e9` | ok | 576 ms |
+| | screenshot | `shots/pr-82d8dff7cf-04-ticking-tick-open.jpg` | | |
+| | **Result: 4 Open in the ticking row** | {"completed":true,"refusals":["The target now belongs to \"updated 103s ago\", so the click was not sent. Choose again from the page as it is now."],"refusalsPerPress":[1,0,0],"clicksThePageSaw":3} | | |
+
+#### Rerun: Drags between lanes
+
+09:56:26–09:59:14 UTC
+
+| # | Done | Call | Reply | Time |
+|---|---|---|---|---|
+| | open | http://127.0.0.1:47811/lanes.html?mode=plain | ok | |
+| 1 | drag Card seven to Done (plain) | drag `aria-ref=t3-a3056a3c-j-f1e6` → `aria-ref=t3-a3056a3c-j-f1e9` | ok | 511 ms |
+| | screenshot | `shots/pr-82d8dff7cf-01-drags-drag-plain.jpg` | | |
+| | **Result: 5 drag, lanes unchanged, try 1** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"page":["drag started","Card seven dropped on Done"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=plain | ok | |
+| 2 | drag Card seven to Done (plain) | drag `aria-ref=t3-a3056a3c-l-f2e6` → `aria-ref=t3-a3056a3c-l-f2e9` | ok | 531 ms |
+| | **Result: 5 drag, lanes unchanged, try 2** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"page":["drag started","Card seven dropped on Done"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=plain | ok | |
+| 3 | drag Card seven to Done (plain) | drag `aria-ref=t3-a3056a3c-n-f3e6` → `aria-ref=t3-a3056a3c-n-f3e9` | ok | 530 ms |
+| | **Result: 5 drag, lanes unchanged, try 3** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"page":["drag started","Card seven dropped on Done"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=redraw | ok | |
+| 4 | drag Card seven to Done (redraw) | drag `aria-ref=t3-a3056a3c-p-f4e6` → `aria-ref=t3-a3056a3c-p-f4e9` | ok | 510 ms |
+| | screenshot | `shots/pr-82d8dff7cf-02-drags-drag-redraw.jpg` | | |
+| | **Result: 5 drag, same lanes redrawn, try 1** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"page":["drag started","lanes changed during the drag","Card seven dropped on Done"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=redraw | ok | |
+| 5 | drag Card seven to Done (redraw) | drag `aria-ref=t3-a3056a3c-r-f5e6` → `aria-ref=t3-a3056a3c-r-f5e9` | ok | 495 ms |
+| | **Result: 5 drag, same lanes redrawn, try 2** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"page":["drag started","lanes changed during the drag","Card seven dropped on Done"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=redraw | ok | |
+| 6 | drag Card seven to Done (redraw) | drag `aria-ref=t3-a3056a3c-t-f6e6` → `aria-ref=t3-a3056a3c-t-f6e9` | ok | 544 ms |
+| | **Result: 5 drag, same lanes redrawn, try 3** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"page":["drag started","lanes changed during the drag","Card seven dropped on Done"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=sameid | ok | |
+| 7 | drag Card seven to Done (sameid) | drag `aria-ref=t3-a3056a3c-v-f7e6` → `aria-ref=t3-a3056a3c-v-f7e9` | **refused-part**: “The target now stands for another item ("data-key=trash"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 626 ms |
+| | screenshot | `shots/pr-82d8dff7cf-03-drags-drag-sameid.jpg` | | |
+| | **Result: 7 drag, lane becomes another (same id), try 1** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"data-key=trash\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=sameid | ok | |
+| 8 | drag Card seven to Done (sameid) | drag `aria-ref=t3-a3056a3c-y-f8e6` → `aria-ref=t3-a3056a3c-y-f8e9` | **refused-part**: “The target now stands for another item ("data-key=trash"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 533 ms |
+| | **Result: 7 drag, lane becomes another (same id), try 2** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"data-key=trash\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=sameid | ok | |
+| 9 | drag Card seven to Done (sameid) | drag `aria-ref=t3-a3056a3c-11-f9e6` → `aria-ref=t3-a3056a3c-11-f9e9` | **refused-part**: “The target now stands for another item ("data-key=trash"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 561 ms |
+| | **Result: 7 drag, lane becomes another (same id), try 3** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"data-key=trash\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=inplace | ok | |
+| 10 | drag Card seven to Done (inplace) | drag `aria-ref=t3-a3056a3c-14-f10e6` → `aria-ref=t3-a3056a3c-14-f10e9` | **refused-part**: “The target now stands for another item ("data-key=trash"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 530 ms |
+| | screenshot | `shots/pr-82d8dff7cf-04-drags-drag-inplace.jpg` | | |
+| | **Result: 7 drag, lane becomes another (in place), try 1** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"data-key=trash\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=inplace | ok | |
+| 11 | drag Card seven to Done (inplace) | drag `aria-ref=t3-a3056a3c-17-f11e6` → `aria-ref=t3-a3056a3c-17-f11e9` | **refused-part**: “The target now stands for another item ("data-key=trash"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 527 ms |
+| | **Result: 7 drag, lane becomes another (in place), try 2** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"data-key=trash\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=inplace | ok | |
+| 12 | drag Card seven to Done (inplace) | drag `aria-ref=t3-a3056a3c-1a-f12e6` → `aria-ref=t3-a3056a3c-1a-f12e9` | **refused-part**: “The target now stands for another item ("data-key=trash"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 573 ms |
+| | **Result: 7 drag, lane becomes another (in place), try 3** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"data-key=trash\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=swapped | ok | |
+| 13 | drag Card seven to Done (swapped) | drag `aria-ref=t3-a3056a3c-1d-f13e6` → `aria-ref=t3-a3056a3c-1d-f13e9` | **refused-part**: “The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 521 ms |
+| | screenshot | `shots/pr-82d8dff7cf-05-drags-drag-swapped.jpg` | | |
+| | **Result: 7 drag, lanes swap places (ids move), try 1** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"id=lane-doing\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=swapped | ok | |
+| 14 | drag Card seven to Done (swapped) | drag `aria-ref=t3-a3056a3c-1g-f14e6` → `aria-ref=t3-a3056a3c-1g-f14e9` | **refused-part**: “The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 578 ms |
+| | **Result: 7 drag, lanes swap places (ids move), try 2** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"id=lane-doing\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=swapped | ok | |
+| 15 | drag Card seven to Done (swapped) | drag `aria-ref=t3-a3056a3c-1j-f15e6` → `aria-ref=t3-a3056a3c-1j-f15e9` | **refused-part**: “The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 609 ms |
+| | **Result: 7 drag, lanes swap places (ids move), try 3** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"id=lane-doing\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=moved | ok | |
+| 16 | drag Card seven to Done (moved) | drag `aria-ref=t3-a3056a3c-1m-f16e6` → `aria-ref=t3-a3056a3c-1m-f16e9` | **refused-part**: “The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 563 ms |
+| | screenshot | `shots/pr-82d8dff7cf-06-drags-drag-moved.jpg` | | |
+| | **Result: 7 drag, the same lanes change places (moved), try 1** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"id=lane-doing\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=moved | ok | |
+| 17 | drag Card seven to Done (moved) | drag `aria-ref=t3-a3056a3c-1p-f17e6` → `aria-ref=t3-a3056a3c-1p-f17e9` | **refused-part**: “The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 566 ms |
+| | **Result: 7 drag, the same lanes change places (moved), try 2** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"id=lane-doing\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=moved | ok | |
+| 18 | drag Card seven to Done (moved) | drag `aria-ref=t3-a3056a3c-1s-f18e6` → `aria-ref=t3-a3056a3c-1s-f18e9` | **refused-part**: “The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 576 ms |
+| | **Result: 7 drag, the same lanes change places (moved), try 3** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"id=lane-doing\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=moved&shadow=1 | ok | |
+| 19 | drag Card seven to Done (moved&shadow=1) | drag `aria-ref=t3-a3056a3c-1v-f19e6` → `aria-ref=t3-a3056a3c-1v-f19e9` | **refused-part**: “The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 516 ms |
+| | screenshot | `shots/pr-82d8dff7cf-07-drags-drag-moved-shadow-1.jpg` | | |
+| | **Result: 7 drag, the same lanes change places (moved), in an open shadow root, try 1** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"id=lane-doing\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=moved&shadow=1 | ok | |
+| 20 | drag Card seven to Done (moved&shadow=1) | drag `aria-ref=t3-a3056a3c-1y-f20e6` → `aria-ref=t3-a3056a3c-1y-f20e9` | **refused-part**: “The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 575 ms |
+| | **Result: 7 drag, the same lanes change places (moved), in an open shadow root, try 2** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"id=lane-doing\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+| | navigate | http://127.0.0.1:47811/lanes.html?mode=moved&shadow=1 | ok | |
+| 21 | drag Card seven to Done (moved&shadow=1) | drag `aria-ref=t3-a3056a3c-21-f21e6` → `aria-ref=t3-a3056a3c-21-f21e9` | **refused-part**: “The target now stands for another item ("id=lane-doing"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing.” | 561 ms |
+| | **Result: 7 drag, the same lanes change places (moved), in an open shadow root, try 3** | {"completed":false,"outcome":"refused-part","refusals":["The target now stands for another item (\"id=lane-doing\"), after part of the drag was sent, so the rest was stopped. Check the outcome before continuing."],"refs":true,"page":["drag started","lanes changed during the drag"]} | | |
+
+#### Rerun: Sortable list, rows draggable
+
+09:59:14–10:00:03 UTC
+
+| # | Done | Call | Reply | Time |
+|---|---|---|---|---|
+| | open | http://127.0.0.1:47811/sortable.html | ok | |
+| 1 | drag Row one to Row three | drag `aria-ref=t3-a3056a3c-24-f22e4` → `aria-ref=t3-a3056a3c-24-f22e6` | ok | 517 ms |
+| | screenshot | `shots/pr-82d8dff7cf-01-sortable-sortable-one-to-three.jpg` | | |
+| | **Result: Sortable list, Row one to Row three, try 1** | {"completed":false,"outcome":"ok","refusals":[],"refs":true,"order":"two,three,one,four","page":["drag started: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html | ok | |
+| 2 | drag Row one to Row three | drag `aria-ref=t3-a3056a3c-26-f23e4` → `aria-ref=t3-a3056a3c-26-f23e6` | ok | 593 ms |
+| | **Result: Sortable list, Row one to Row three, try 2** | {"completed":false,"outcome":"ok","refusals":[],"refs":true,"order":"two,three,one,four","page":["drag started: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html | ok | |
+| 3 | drag Row one to Row three | drag `aria-ref=t3-a3056a3c-28-f24e4` → `aria-ref=t3-a3056a3c-28-f24e6` | ok | 530 ms |
+| | **Result: Sortable list, Row one to Row three, try 3** | {"completed":false,"outcome":"ok","refusals":[],"refs":true,"order":"two,three,one,four","page":["drag started: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html | ok | |
+| 4 | drag Row three to Row one | drag `aria-ref=t3-a3056a3c-2a-f25e6` → `aria-ref=t3-a3056a3c-2a-f25e4` | ok | 502 ms |
+| | screenshot | `shots/pr-82d8dff7cf-02-sortable-sortable-three-to-one.jpg` | | |
+| | **Result: Sortable list, Row three to Row one, try 1** | {"completed":false,"outcome":"ok","refusals":[],"refs":true,"order":"three,one,two,four","page":["drag started: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html | ok | |
+| 5 | drag Row three to Row one | drag `aria-ref=t3-a3056a3c-2c-f26e6` → `aria-ref=t3-a3056a3c-2c-f26e4` | ok | 531 ms |
+| | **Result: Sortable list, Row three to Row one, try 2** | {"completed":false,"outcome":"ok","refusals":[],"refs":true,"order":"three,one,two,four","page":["drag started: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html | ok | |
+| 6 | drag Row three to Row one | drag `aria-ref=t3-a3056a3c-2e-f27e6` → `aria-ref=t3-a3056a3c-2e-f27e4` | ok | 522 ms |
+| | **Result: Sortable list, Row three to Row one, try 3** | {"completed":false,"outcome":"ok","refusals":[],"refs":true,"order":"three,one,two,four","page":["drag started: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","drag ended"]} | | |
+
+#### Rerun: Sortable list, moved by a grip button
+
+10:00:04–10:00:50 UTC
+
+| # | Done | Call | Reply | Time |
+|---|---|---|---|---|
+| | open | http://127.0.0.1:47811/grip.html | ok | |
+| 1 | drag the grip of row 1 onto row 3 | drag `aria-ref=t3-a3056a3c-2g-f28e5` → `aria-ref=t3-a3056a3c-2g-f28e8` | ok | 521 ms |
+| | screenshot | `shots/pr-82d8dff7cf-01-grip-grip-1-to-3.jpg` | | |
+| | **Result: Grip list, row 1 to row 3, try 1** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"two,three,one,four","page":["picked up: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","released one: two,three,one,four"]} | | |
+| | navigate | http://127.0.0.1:47811/grip.html | ok | |
+| 2 | drag the grip of row 1 onto row 3 | drag `aria-ref=t3-a3056a3c-2i-f29e5` → `aria-ref=t3-a3056a3c-2i-f29e8` | ok | 544 ms |
+| | **Result: Grip list, row 1 to row 3, try 2** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"two,three,one,four","page":["picked up: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","released one: two,three,one,four"]} | | |
+| | navigate | http://127.0.0.1:47811/grip.html | ok | |
+| 3 | drag the grip of row 1 onto row 3 | drag `aria-ref=t3-a3056a3c-2k-f30e5` → `aria-ref=t3-a3056a3c-2k-f30e8` | ok | 548 ms |
+| | **Result: Grip list, row 1 to row 3, try 3** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"two,three,one,four","page":["picked up: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","released one: two,three,one,four"]} | | |
+| | navigate | http://127.0.0.1:47811/grip.html | ok | |
+| 4 | drag the grip of row 3 onto row 1 | drag `aria-ref=t3-a3056a3c-2m-f31e9` → `aria-ref=t3-a3056a3c-2m-f31e4` | ok | 591 ms |
+| | screenshot | `shots/pr-82d8dff7cf-02-grip-grip-3-to-1.jpg` | | |
+| | **Result: Grip list, row 3 to row 1, try 1** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"three,one,two,four","page":["picked up: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","released three: three,one,two,four"]} | | |
+| | navigate | http://127.0.0.1:47811/grip.html | ok | |
+| 5 | drag the grip of row 3 onto row 1 | drag `aria-ref=t3-a3056a3c-2o-f32e9` → `aria-ref=t3-a3056a3c-2o-f32e4` | ok | 500 ms |
+| | **Result: Grip list, row 3 to row 1, try 2** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"three,one,two,four","page":["picked up: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","released three: three,one,two,four"]} | | |
+| | navigate | http://127.0.0.1:47811/grip.html | ok | |
+| 6 | drag the grip of row 3 onto row 1 | drag `aria-ref=t3-a3056a3c-2q-f33e9` → `aria-ref=t3-a3056a3c-2q-f33e4` | ok | 498 ms |
+| | **Result: Grip list, row 3 to row 1, try 3** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"three,one,two,four","page":["picked up: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","released three: three,one,two,four"]} | | |
+
+#### Rerun: Sortable list that also accepts dragenter
+
+10:03:29–10:04:18 UTC
+
+| # | Done | Call | Reply | Time |
+|---|---|---|---|---|
+| | open | http://127.0.0.1:47811/sortable.html?enter=1 | ok | |
+| 1 | drag Row one to Row three | drag `aria-ref=t3-a3056a3c-3g-f41e4` → `aria-ref=t3-a3056a3c-3g-f41e6` | ok | 530 ms |
+| | screenshot | `shots/pr-82d8dff7cf-01-sortableEnter-sortable-html-enter-1-one-to-three.jpg` | | |
+| | **Result: Sortable list that also accepts dragenter, Row one to Row three, try 1** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"two,three,one,four","page":["drag started: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","dropped one: two,three,one,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html?enter=1 | ok | |
+| 2 | drag Row one to Row three | drag `aria-ref=t3-a3056a3c-3i-f42e4` → `aria-ref=t3-a3056a3c-3i-f42e6` | ok | 580 ms |
+| | **Result: Sortable list that also accepts dragenter, Row one to Row three, try 2** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"two,three,one,four","page":["drag started: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","dropped one: two,three,one,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html?enter=1 | ok | |
+| 3 | drag Row one to Row three | drag `aria-ref=t3-a3056a3c-3k-f43e4` → `aria-ref=t3-a3056a3c-3k-f43e6` | ok | 527 ms |
+| | **Result: Sortable list that also accepts dragenter, Row one to Row three, try 3** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"two,three,one,four","page":["drag started: one","moved while dragging: two,one,three,four","moved while dragging: two,three,one,four","dropped one: two,three,one,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html?enter=1 | ok | |
+| 4 | drag Row three to Row one | drag `aria-ref=t3-a3056a3c-3m-f44e6` → `aria-ref=t3-a3056a3c-3m-f44e4` | ok | 519 ms |
+| | screenshot | `shots/pr-82d8dff7cf-02-sortableEnter-sortable-html-enter-1-three-to-one.jpg` | | |
+| | **Result: Sortable list that also accepts dragenter, Row three to Row one, try 1** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"three,one,two,four","page":["drag started: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","dropped three: three,one,two,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html?enter=1 | ok | |
+| 5 | drag Row three to Row one | drag `aria-ref=t3-a3056a3c-3o-f45e6` → `aria-ref=t3-a3056a3c-3o-f45e4` | ok | 532 ms |
+| | **Result: Sortable list that also accepts dragenter, Row three to Row one, try 2** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"three,one,two,four","page":["drag started: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","dropped three: three,one,two,four","drag ended"]} | | |
+| | navigate | http://127.0.0.1:47811/sortable.html?enter=1 | ok | |
+| 6 | drag Row three to Row one | drag `aria-ref=t3-a3056a3c-3q-f46e6` → `aria-ref=t3-a3056a3c-3q-f46e4` | ok | 543 ms |
+| | **Result: Sortable list that also accepts dragenter, Row three to Row one, try 3** | {"completed":true,"outcome":"ok","refusals":[],"refs":true,"order":"three,one,two,four","page":["drag started: three","moved while dragging: one,three,two,four","moved while dragging: three,one,two,four","dropped three: three,one,two,four","drag ended"]} | | |
+
+#### Rerun: Form and Delete (n)
+
+10:00:50–10:02:53 UTC
+
+| # | Done | Call | Reply | Time |
+|---|---|---|---|---|
+| | open | http://127.0.0.1:47811/form.html | ok | |
+| 1 | type the name | type `aria-ref=t3-a3056a3c-2s-f34e6` text="Test Person" | ok | 260 ms |
+| 2 | type the notes | type `aria-ref=t3-a3056a3c-2t-f34e9` text="Two lines\nof notes" | ok | 165 ms |
+| 3 | set the date | type `aria-ref=t3-a3056a3c-2u-f34e12` text="2026-01-31" clear=true | ok | 109 ms |
+| 4 | set the slider | type `aria-ref=t3-a3056a3c-2v-f34e15` text="70" clear=true | ok | 112 ms |
+| 5 | choose a colour | select `aria-ref=t3-a3056a3c-2w-f34e18` values=["Green"] | ok | 114 ms |
+| 6 | upload a file | upload `aria-ref=t3-a3056a3c-2x-f34e21` paths=["fixtures\\upload.txt"] | ok | 80 ms |
+| 7 | tick I agree | click `aria-ref=t3-a3056a3c-2y-f34e24` | ok | 436 ms |
+| 8 | submit | click `aria-ref=t3-a3056a3c-2z-f34e26` | ok | 401 ms |
+| | screenshot | `shots/pr-82d8dff7cf-01-form-submitted.jpg` | | |
+| | **Result: 5 form** | {"completed":true,"refusals":[],"actions":8,"page":["submitted {\"fullname\":\"Test Person\",\"notes\":\"Two lines\\nof notes\",\"start\":\"2026-01-31\",\"volume\":\"70\",\"colour\":\"g\",\"file\":\"upload.txt\",\"agree\":\"on\"}"]} | | |
+| | navigate | http://127.0.0.1:47811/form.html | ok | |
+| 9 | tick notes.txt | click `aria-ref=t3-a3056a3c-31-f35e30` | ok | 419 ms |
+| 10 | Delete (n) from the same snapshot | click `aria-ref=t3-a3056a3c-31-f35e34` | **refused-not-sent**: “The target now reads "Delete (1)", so the click was not sent. Choose again from the page as it is now.” | 391 ms |
+| 11 | Delete (n) from the same snapshot (again, 1) | click `aria-ref=t3-a3056a3c-32-f35e36` | ok | 388 ms |
+| | screenshot | `shots/pr-82d8dff7cf-02-form-delete.jpg` | | |
+| | **Result: 5 Delete (n), try 1** | {"completed":true,"refusals":["The target now reads \"Delete (1)\", so the click was not sent. Choose again from the page as it is now."],"page":["box changed","Delete (1) pressed"]} | | |
+| | navigate | http://127.0.0.1:47811/form.html | ok | |
+| 12 | tick notes.txt | click `aria-ref=t3-a3056a3c-34-f36e30` | ok | 416 ms |
+| 13 | Delete (n) from the same snapshot | click `aria-ref=t3-a3056a3c-34-f36e34` | **refused-not-sent**: “The target now reads "Delete (1)", so the click was not sent. Choose again from the page as it is now.” | 397 ms |
+| 14 | Delete (n) from the same snapshot (again, 1) | click `aria-ref=t3-a3056a3c-35-f36e36` | ok | 382 ms |
+| | **Result: 5 Delete (n), try 2** | {"completed":true,"refusals":["The target now reads \"Delete (1)\", so the click was not sent. Choose again from the page as it is now."],"page":["box changed","Delete (1) pressed"]} | | |
+| | navigate | http://127.0.0.1:47811/form.html | ok | |
+| 15 | tick notes.txt | click `aria-ref=t3-a3056a3c-37-f37e30` | ok | 504 ms |
+| 16 | Delete (n) from the same snapshot | click `aria-ref=t3-a3056a3c-37-f37e34` | **refused-not-sent**: “The target now reads "Delete (1)", so the click was not sent. Choose again from the page as it is now.” | 377 ms |
+| 17 | Delete (n) from the same snapshot (again, 1) | click `aria-ref=t3-a3056a3c-38-f37e36` | ok | 405 ms |
+| | **Result: 5 Delete (n), try 3** | {"completed":true,"refusals":["The target now reads \"Delete (1)\", so the click was not sent. Choose again from the page as it is now."],"page":["box changed","Delete (1) pressed"]} | | |
+
+#### Rerun: List that loads while disabled
+
+10:02:53–10:03:26 UTC
+
+| # | Done | Call | Reply | Time |
+|---|---|---|---|---|
+| | open | http://127.0.0.1:47811/late.html | ok | |
+| 1 | choose Oslo while the list is loading and disabled | select `aria-ref=t3-a3056a3c-3a-f38e5` values=["Oslo"] | ok | 2273 ms |
+| | screenshot | `shots/pr-82d8dff7cf-01-late-late.jpg` | | |
+| | **Result: 5 late select, try 1** | {"completed":true,"refusals":[],"value":"osl","page":["options arrived, still disabled","enabled","chose osl"]} | | |
+| | navigate | http://127.0.0.1:47811/late.html | ok | |
+| 2 | choose Oslo while the list is loading and disabled | select `aria-ref=t3-a3056a3c-3c-f39e5` values=["Oslo"] | ok | 3334 ms |
+| | **Result: 5 late select, try 2** | {"completed":true,"refusals":[],"value":"osl","page":["options arrived, still disabled","enabled","chose osl"]} | | |
+| | navigate | http://127.0.0.1:47811/late.html | ok | |
+| 3 | choose Oslo while the list is loading and disabled | select `aria-ref=t3-a3056a3c-3e-f40e5` values=["Oslo"] | ok | 2831 ms |
+| | **Result: 5 late select, try 3** | {"completed":true,"refusals":[],"value":"osl","page":["options arrived, still disabled","enabled","chose osl"]} | | |
