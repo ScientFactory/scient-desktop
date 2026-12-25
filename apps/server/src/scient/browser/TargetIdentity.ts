@@ -65,6 +65,7 @@ interface PageNode {
 }
 interface PageElement extends PageNode {
   readonly tagName: string;
+  readonly isConnected: boolean;
   readonly type?: string;
   readonly isContentEditable?: boolean;
   readonly control?: PageElement | null;
@@ -240,13 +241,17 @@ const pageTargets = (
     const holders = new Set<PageElement>();
     for (const row of rows)
       for (let at = up(row); at && !holders.has(at); at = up(at)) holders.add(at);
-    const chosen = rows
-      .map((row, at) => ({ row, at }))
-      .filter(({ row }) =>
-        row.matches("[aria-selected=true],[aria-current]:not([aria-current=false])"),
-      )
-      .slice(0, 50)
-      .map(({ row, at }) => ({ row, at, name: rowName(row), text: textOf(row) }));
+    const marked = rows
+      .filter((row) => row.matches("[aria-selected=true],[aria-current]:not([aria-current=false])"))
+      .slice(0, 50);
+    // Among every row, as some lists mark only the selected one.
+    const all = marked.length > 0 ? Array.from(document.querySelectorAll(ROWS)) : [];
+    const chosen = marked.map((row) => ({
+      row,
+      at: all.indexOf(row),
+      name: rowName(row),
+      text: textOf(row),
+    }));
     const radios = Array.from(document.querySelectorAll("input[type=radio]:checked"));
     return { holders, chosen, radios };
   };
@@ -318,7 +323,9 @@ const pageTargets = (
     selected: ({ selected: before }, { selected: now }) =>
       counted(namesOf(before), namesOf(now)) &&
       before.length === now.length &&
-      before.every(({ at }, index) => at === now[index]!.at),
+      before.every(
+        ({ at, text }, index) => at === now[index]!.at && counted(text, now[index]!.text),
+      ),
   };
   const selectionDiffers = (
     before: TargetIdentity["selected"],
@@ -371,7 +378,8 @@ const pageTargets = (
   const element = target;
   const control = controlOf(element);
   const document = element.ownerDocument;
-  const read = () => identify(control, page(document), selectedFor(control, selectionIn(document)));
+  const read = (of = control) =>
+    identify(of, page(document), selectedFor(of, selectionIn(document)));
   const now = read();
   const recorded = task.byRef ? task.recorded?.controls.get(control) : undefined;
   // Agents choose a row, then act on it, so after one of their actions what is selected counts
@@ -395,7 +403,8 @@ const pageTargets = (
       (element.isContentEditable === true && path[0]?.contains(element) === true)
     );
   };
-  const changed = () => differs(identity, read(), task.recorded?.ticking.get(control));
+  const changed = (of = control) =>
+    differs(identity, read(of), task.recorded?.ticking.get(control));
   /** One refusal shows the agent that a number changes by itself: another would never end. */
   const refuse = () => {
     const now = read();
@@ -405,10 +414,19 @@ const pageTargets = (
         ticking.add(what);
     task.recorded?.ticking.set(control, ticking);
   };
+  /** What the page drew in place of a drop target since the drag began, known by its id. */
+  const redrawn = (event: Event) => {
+    const id = element.getAttribute("id");
+    if (task.at !== "drop" || element.isConnected || !id) return undefined;
+    const path = event.composedPath() as unknown as ReadonlyArray<PageElement>;
+    return path.find((each) => each.nodeType === 1 && each.getAttribute("id") === id);
+  };
   const check = (event: Event) => {
-    if (!event.isTrusted || !reaches(event)) return;
+    if (!event.isTrusted) return;
+    const instead = redrawn(event);
+    if (!instead && !reaches(event)) return;
     if (state === "waiting") {
-      change = changed();
+      change = changed(instead);
       if (change) refuse();
       // What is dropped was already picked up.
       const kept = task.at === "drop" ? "part" : "stopped";
@@ -419,7 +437,8 @@ const pageTargets = (
       state === "sent" &&
       ["pointerdown", "keydown", "beforeinput", "drop"].includes(event.type)
     ) {
-      // The first press or key may rename the control, but the next is still for the same item.
+      // The first press or key may rename the control or what holds it, as a dialog titled by the
+      // name typed in it, but the next is still for the same item.
       const row = nearest(up(control), ROW);
       change = itemDiffers(identity, {
         ...(row ? rowItem(row, control) : {}),

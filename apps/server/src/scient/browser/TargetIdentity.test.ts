@@ -107,10 +107,10 @@ describe("a click whose target changes while it waits", () => {
       `document.querySelector("h3").textContent = "Item B"; mark().disabled = false`,
     ],
     [
-      "another selected row that begins like the first",
-      `${rows("A").replaceAll("<td>", "<td>Draft</td><td>")}<button id="mark" disabled>Save</button>`,
+      "another selected row that begins like the first, where only the selected one is marked",
+      `<table role="grid"><tr role="row" aria-selected="true"><td>Draft</td><td>Item A</td></tr><tr role="row"><td>Draft</td><td>Item B</td></tr></table><button id="mark" disabled>Save</button>`,
       "#mark",
-      `for (const row of document.querySelectorAll("tr")) row.ariaSelected = String(row.ariaSelected !== "true"); mark().disabled = false`,
+      `{ const [a, b] = document.querySelectorAll("tr"); a.removeAttribute("aria-selected"); b.ariaSelected = "true"; mark().disabled = false; }`,
     ],
   ])("is refused: %s", async (_case, body, target, change) => {
     await show(body);
@@ -193,12 +193,24 @@ describe("a click whose target changes while it waits", () => {
     expect(await sent()).toHaveLength(first === "sent" ? 4 : 3);
   });
 
-  it("is refused every time a number that names an item changes", async () => {
+  it("is refused every time a number names an item, or comes with another item", async () => {
     await show(`<button id="mark">Open ticket 101</button>`);
     for (const next of [102, 103, 104]) {
       const [ref] = await refsOf(`Open ticket ${next - 1}`);
       await page.evaluate(`mark().textContent = "Open ticket ${next}"`);
       expect(await clickWhile(ref!, "")).toMatch(/was not sent/);
+    }
+    // The selected row ticks, then is reused for someone else at the same place.
+    await show(`<table role="grid"><tr role="row" aria-selected="true"><td>3s ago</td><td>Ada</td></tr></table>
+      <button id="mark">Save</button>`);
+    for (const [ago, name] of [
+      ["4s ago", "Ada"],
+      ["5s ago", "Bob"],
+    ]) {
+      const [ref] = await refsOf("Save");
+      await page.evaluate(`{ const [ago, name] = document.querySelectorAll("td");
+        ago.textContent = "${ago}"; name.textContent = "${name}"; }`);
+      expect(await clickWhile(ref!, "")).toMatch(/is now selected, so the click was not sent/);
     }
     expect(await sent()).toEqual([]);
   });
@@ -302,6 +314,15 @@ describe("a click whose target changes while it waits", () => {
     await later("owner");
     const chosen = ServerBrowserPage.select(page, { locator: owner!, values: ["Bo"] });
     expect(await refusal(chosen)).toMatch(/"Owner of B.*, so the choice was not sent/);
+    // Its option comes while it is disabled, and it is enabled only for another item.
+    await page.evaluate(`{
+      const owner = document.getElementById("owner");
+      owner.labels[0].firstChild.data = "Owner of A";
+      setTimeout(() => { owner.disabled = true; owner.add(new Option("Cy")); }, 200);
+      setTimeout(rename, 600, "owner");
+    }`);
+    const added = ServerBrowserPage.select(page, { locator: "#owner", values: ["Cy"] });
+    expect(await refusal(added)).toMatch(/"Owner of B.*, so the choice was not sent/);
     await later("date");
     const dated = ServerBrowserPage.type(page, { locator: date!, text: "2026-01-31", clear: true });
     expect(await refusal(dated)).toMatch(/"Date for B.*, so the text was not sent/);
@@ -315,8 +336,20 @@ describe("a click whose target changes while it waits", () => {
       card.onmouseover = null;
       card.onmousedown = () => rename("lane");
     }`);
-    const dropped = ServerBrowserPage.drag(page, { source: "#card", target: "#lane" });
-    expect(await refusal(dropped)).toMatch(/"Lane B", after part of the drag was sent/);
+    const drop = () => refusal(ServerBrowserPage.drag(page, { source: "#card", target: "#lane" }));
+    expect(await drop()).toMatch(/"Lane B", after part of the drag was sent/);
+    // The same when the page puts a new element in its place.
+    await page.evaluate(`{
+      const lane = document.getElementById("lane");
+      lane.textContent = "Lane A";
+      document.getElementById("card").onmousedown = () => {
+        const next = lane.cloneNode();
+        next.textContent = "Lane B";
+        next.onmouseup = () => sent.push("dropped");
+        lane.replaceWith(next);
+      };
+    }`);
+    expect(await drop()).toMatch(/"Lane B", after part of the drag was sent/);
     expect(await sent()).toEqual([]);
     expect(
       await page.evaluate(`["owner", "date"].map((id) => document.getElementById(id).value)`),

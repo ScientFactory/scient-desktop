@@ -1966,13 +1966,14 @@ export const select = async (
   return {
     selected: await refusingChanges(page, "choice", () =>
       held.act(remaining, async (element, guard) => {
-        await element.waitForElementState("visible", { timeout: remaining() });
-        await element.waitForElementState("enabled", { timeout: remaining() });
         await pageAnswer(
           // Playwright's own look says which option is missing, so it keeps some time.
           element.evaluate(optionsShown, { values: input.values, waitMs: remaining() - 250 }),
           remaining(),
         );
+        // Last, as a page may disable it while its options load.
+        await element.waitForElementState("visible", { timeout: remaining() });
+        await element.waitForElementState("enabled", { timeout: remaining() });
         await guard?.check();
         assertCurrent();
         return element.selectOption(wanted, { timeout: remaining() });
