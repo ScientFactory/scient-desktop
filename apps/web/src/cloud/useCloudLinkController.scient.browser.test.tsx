@@ -6,11 +6,16 @@ import {
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import type { RelayManagedEndpointProviderKind } from "@t3tools/contracts/relay";
+import type { ScientConnectHostStatus } from "@t3tools/contracts/scient/connectHost";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
+
+type HostStatus = AsyncResult.AsyncResult<ScientConnectHostStatus, Cause.NoSuchElementError>;
 
 const testState = vi.hoisted(() => ({
   scopes: new Set<string>(),
@@ -25,6 +30,7 @@ const testState = vi.hoisted(() => ({
   refreshDiscovery: vi.fn(),
   refreshLink: vi.fn(),
   toast: vi.fn(),
+  hostStatus: null as HostStatus | null,
 }));
 
 vi.mock(import("@effect/atom-react"), async (original) => ({
@@ -96,6 +102,16 @@ vi.mock(import("./publicConfig"), async (original) => ({
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
+// The computer's own answer about who keeps its Scient Connect switch.
+vi.mock(import("../scient/connect/connectHost"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    createScientConnectReconcile: (registry) =>
+      actual.createScientConnectReconcile(registry, () => Atom.make(testState.hostStatus!)),
+  };
+});
+
 import type { CloudLinkDesiredState } from "@t3tools/client-runtime/cloud-link";
 
 import { useCloudLinkController } from "./useCloudLinkController";
@@ -109,6 +125,14 @@ const linkedState: EnvironmentCloudLinkStateResult = {
   managedTunnelActive: true,
   publishAgentActivity: false,
 };
+
+const LEAVES_LINKING: HostStatus = AsyncResult.success({
+  managed: false,
+  off: false,
+  phase: "idle",
+  linkedAccountId: null,
+  authorizationRequest: 0,
+});
 
 type Controller = ReturnType<typeof useCloudLinkController>;
 
@@ -145,6 +169,7 @@ async function mountController() {
 
 function setup() {
   // The desktop's own session holds every relay scope, including the new relay:configure.
+  testState.hostStatus = LEAVES_LINKING;
   testState.scopes = new Set([AuthRelayReadScope, AuthRelayWriteScope, AuthRelayConfigureScope]);
   testState.snapshot = linkedState;
   testState.renderedSnapshot = linkedState;
@@ -202,4 +227,61 @@ describe("useCloudLinkController account switch", () => {
     expect(testState.switchAccount).not.toHaveBeenCalled();
     expect(testState.link).toHaveBeenCalledOnce();
   });
+});
+
+// regression: this switch unlinked a computer that had not said it manages itself, and the
+// computer linked again
+describe("useCloudLinkController turning one computer off", () => {
+  it.each<{ readonly answer: string; readonly status: HostStatus }>([
+    { answer: "has not answered", status: AsyncResult.initial(true) },
+    {
+      answer: "failed to answer",
+      status: AsyncResult.failure(Cause.die(new Error("Connection lost"))),
+    },
+  ])("refuses while the computer $answer", async ({ status }) => {
+    using _setup = setup();
+    testState.hostStatus = status;
+    await using screen = await mountController();
+
+    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(false);
+    expect(testState.unlink).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(screen.controller()?.operationError).toBe(
+        "Wait until the current Scient Connect settings can be read.",
+      ),
+    );
+  });
+
+  it.each<{ readonly answer: string; readonly status: HostStatus }>([
+    { answer: "leaves linking to clients", status: LEAVES_LINKING },
+    {
+      answer: "is too old to say",
+      status: AsyncResult.failure(Cause.die("Unknown request tag: scientConnect.status")),
+    },
+  ])("unlinks a computer that $answer", async ({ status }) => {
+    using _setup = setup();
+    testState.hostStatus = status;
+    await using screen = await mountController();
+
+    expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
+    expect(testState.unlink).toHaveBeenCalledOnce();
+  });
+});
+
+// regression: the account came from the relay session, which is absent while it is being set up
+it("changes a setting of the signed-in account's computer without a relay session", async () => {
+  using _setup = setup();
+  testState.hostStatus = AsyncResult.success({
+    managed: true,
+    off: false,
+    phase: "connected",
+    linkedAccountId: "account-2",
+    authorizationRequest: 0,
+  });
+  await using screen = await mountController();
+
+  expect(
+    await screen.reconcile({ managedTunnel: true, publish: false, holdWebhooksWhileOffline: true }),
+  ).toBe(true);
+  expect(testState.preferences).toHaveBeenCalledOnce();
 });

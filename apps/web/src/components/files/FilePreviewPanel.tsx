@@ -238,6 +238,8 @@ import {
 } from "~/scient/markdownEditor/host/sourceViewParticipant";
 import {
   pierreForm,
+  pierreLineEnding,
+  pierreText,
   sourcePatchesForPierreChanges,
 } from "~/scient/markdownEditor/host/sourceLineEndings";
 import {
@@ -1406,15 +1408,45 @@ export function EditableFileEditor({
   const viewActive = useMarkdownViewActive(viewBinding);
   // SCIENT-FORK:END
   // SCIENT-FORK:START — an open editor takes a new version as an edit, which keeps your place.
+  // It holds the file from its creation, a frame before `onAttach`; replacing the file under it
+  // in that frame would add the new version to your undo history.
+  const [editorOpen, setEditorOpen] = useState(false);
+  const createEditor: typeof createFileEditor = (editorType, options, stateKey) => {
+    setEditorOpen(true);
+    return createFileEditor(editorType, options, stateKey);
+  };
   const outsideChange = viewActive && contents !== (editedContents ?? externalFile.contents);
-  const updatesInPlace = editor !== null && externalPersistence === undefined;
+  const updatesInPlace = editorOpen && externalPersistence === undefined;
+  // `onAttach` belongs to the render that created the editor, which a newer version can follow.
+  const moveToLatestSource = useStableCallback((attachedEditor: FileEditor) => {
+    moveEditorToSource(attachedEditor, contents, applyingExternal);
+    // A retained editor can already show a version that came while it attached, and reports nothing.
+    if (contents !== externalFile.contents) {
+      lastEditorSource.current = { file: externalFile, contents };
+      setEditedContents(contents);
+    }
+  });
+  const noteLatestComments = useStableCallback((attachedEditor: FileEditor) =>
+    noteOpenedFileComments(attachedEditor, reviewComments, lineAnnotations),
+  );
   // The version last taken from outside, in place or not; undoing back to it restores its line
   // endings.
   const [loadedSource, setLoadedSource] = useState(externalFile.contents);
   if (outsideChange && loadedSource !== contents) setLoadedSource(contents);
+  // The editor keeps its own line endings, so a change of those alone leaves it and its undo as is.
+  if (
+    outsideChange &&
+    updatesInPlace &&
+    normalizeLineBreaks(contents) === normalizeLineBreaks(editedContents ?? externalFile.contents)
+  ) {
+    setEditedContents(contents);
+  }
   if (outsideChange && !updatesInPlace) {
     setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
+  }
+  // Until the editor reports itself attached, this check stands in for the in-place one.
+  if (outsideChange && !(updatesInPlace && editor !== null)) {
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.
     const lastLine = Math.max(0, ...lineAnnotations.map((annotation) => annotation.lineNumber));
@@ -1485,7 +1517,7 @@ export function EditableFileEditor({
       editorRef.current = attachedEditor;
       setEditor(attachedEditor);
       onEditorChange?.(attachedEditor);
-      noteOpenedFileComments(attachedEditor, reviewComments, lineAnnotations);
+      noteLatestComments(attachedEditor);
       const persistence = externalBindings.current.externalPersistence;
       projectionReady.current = persistence === undefined;
       const snapshot = persistence?.getSnapshot();
@@ -1520,7 +1552,7 @@ export function EditableFileEditor({
         }
       }
       // Without a document session the latest text, or your unsaved draft, wins over a retained copy.
-      if (!persistence) moveEditorToSource(attachedEditor, contents, applyingExternal);
+      if (!persistence) moveToLatestSource(attachedEditor);
       const projected = attachedEditor.getFile();
       if (persistence) {
         const current = persistence.getSnapshot();
@@ -1560,6 +1592,7 @@ export function EditableFileEditor({
       editorRef.current = null;
       // SCIENT-FORK:START — a detached editor takes no in-place update.
       setEditor(null);
+      setEditorOpen(false);
       // SCIENT-FORK:END
       onEditorChange?.(null);
     },
@@ -1569,6 +1602,9 @@ export function EditableFileEditor({
   // SCIENT-FORK: an open editor keeps the line ending it opened with when it takes a reload in
   // place, so the loaded text is compared without its line endings.
   const editorBaseline = normalizeLineBreaks(loadedSource);
+  // A file whose endings an outside version converted is saved with its new ones.
+  const loadedEnding =
+    pierreForm(loadedSource) === loadedSource ? pierreLineEnding(loadedSource) : null;
   const handleEditChange = ({
     file,
     changes,
@@ -1613,8 +1649,10 @@ export function EditableFileEditor({
     } else {
       // The editor uses one line ending throughout. Undoing back to the loaded text must
       // restore the original line endings, including mixed ones.
-      nextContents =
-        normalizeLineBreaks(file.contents) === editorBaseline ? loadedSource : file.contents;
+      if (normalizeLineBreaks(file.contents) === editorBaseline) nextContents = loadedSource;
+      else if (loadedEnding === null || pierreLineEnding(file.contents) === loadedEnding)
+        nextContents = file.contents;
+      else nextContents = pierreText(file.contents, loadedEnding);
     }
     // SCIENT-FORK:END
     setEditedContents(nextContents);
@@ -1959,7 +1997,7 @@ export function EditableFileEditor({
   };
 
   return (
-    <EditProvider createEditor={createFileEditor}>
+    <EditProvider createEditor={createEditor}>
       <div
         ref={attachSurface}
         className="relative flex min-h-0 flex-1"

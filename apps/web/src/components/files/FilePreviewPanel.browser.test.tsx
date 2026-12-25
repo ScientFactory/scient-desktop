@@ -1576,18 +1576,20 @@ describe("source file highlight quoting", () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const thread = { environmentId, threadId: ThreadId.make(`stale-comment ${when}`) };
+    // SCIENT-FORK: its own path, since an editor's retained undo outlives each test's mount.
+    const relativePath = `src/stale ${when}.txt`;
     // SCIENT-FORK: a runnable file selects the line for its run controls instead of commenting.
     const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
     const show = (contents: string) => {
       state.file = {
-        relativePath: "src/stale.txt",
+        relativePath,
         contents,
         byteLength: contents.length,
         truncated: false,
       };
       return (
         <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
-          {filePreview("src/stale.txt", null, null, thread)}
+          {filePreview(relativePath, null, null, thread)}
         </div>
       );
     };
@@ -1597,7 +1599,7 @@ describe("source file highlight quoting", () => {
         thread,
         buildFileReviewComment({
           id: "stale-comment",
-          filePath: "src/stale.txt",
+          filePath: relativePath,
           startLine: 2,
           endLine: 2,
           text: "Rename this",
@@ -1605,7 +1607,8 @@ describe("source file highlight quoting", () => {
         }),
       );
     }
-    const changed = `// new a\n// new b\n${original}`;
+    // SCIENT-FORK: an open editor moves a comment with its code, so the change replaces that code.
+    const changed = "// new a\n// new b\nconst three = 3;\n";
     let quoted = "const two = 2;";
     const openedOnOriginal = when.startsWith("after");
 
