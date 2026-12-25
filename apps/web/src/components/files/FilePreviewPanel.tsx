@@ -352,7 +352,10 @@ import {
 } from "~/scient/documents/newDocuments";
 import { getProjectFileQueryAtom, setProjectFileQueryData } from "./projectFilesQueryState";
 import { restoreFileCommentAnnotations } from "./fileCommentAnnotations";
-import { dropChangedFileComments } from "../../scient/fileSurfaces/dropChangedFileComments";
+import {
+  noteChangedFileComments,
+  withoutDroppedFileComments,
+} from "../../scient/fileSurfaces/dropChangedFileComments";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
@@ -1352,6 +1355,7 @@ export function EditableFileEditor({
   });
   // SCIENT-FORK:START — Shared document lease gates retained native source history.
   const applyingExternal = useRef(false);
+  const droppedComments = useRef(new Set<string>());
   // The exact source (all its line endings) an in-place projection moves the editor to.
   const projectedSource = useRef<string | null>(null);
   const projectionReady = useRef(false);
@@ -1620,12 +1624,22 @@ export function EditableFileEditor({
     // SCIENT-FORK:END
     if (nextLineAnnotations) {
       const moved = remapFileCommentAnnotations(nextLineAnnotations);
-      // SCIENT-FORK: an outside version taken in place drops the comments whose code it changed, as
-      // the reload above does.
-      const remapped = applyingExternal.current
-        ? dropChangedFileComments(moved, lineAnnotations, previousSource, nextContents)
-        : moved;
-      setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
+      // SCIENT-FORK:START — an outside version taken in place drops the comments whose code it
+      // changed, as the reload above does. Undo would bring them back with their old lines.
+      if (applyingExternal.current) {
+        noteChangedFileComments(
+          droppedComments.current,
+          moved,
+          lineAnnotations,
+          previousSource,
+          nextContents,
+        );
+      }
+      const remapped = withoutDroppedFileComments(moved, droppedComments.current);
+      setLineAnnotations((current) =>
+        current === nextLineAnnotations && remapped === moved ? current : remapped,
+      );
+      // SCIENT-FORK:END
       for (const annotation of remapped) {
         for (const entry of annotation.metadata.entries) {
           if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;

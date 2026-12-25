@@ -14,8 +14,16 @@ type Status = AsyncResult.AsyncResult<ScientConnectHostStatus, never>;
 // regression: an unanswered status fell back to T3's unlink, which a computer that sets itself up undoes
 it.each<{ readonly answer: string; readonly status: Status; readonly unlinks: number }>([
   { answer: "has not answered", status: AsyncResult.initial(true), unlinks: 0 },
-  // An older server has no such status.
-  { answer: "cannot answer", status: AsyncResult.failure(Cause.die("unknown")), unlinks: 1 },
+  {
+    answer: "failed to answer",
+    status: AsyncResult.failure(Cause.die(new Error("Connection lost"))),
+    unlinks: 0,
+  },
+  {
+    answer: "is too old to answer",
+    status: AsyncResult.failure(Cause.die("Unknown request tag: scientConnect.status")),
+    unlinks: 1,
+  },
 ])("turns off a computer that $answer with $unlinks unlinks", async ({ status, unlinks }) => {
   vi.useFakeTimers();
   const registry = AtomRegistry.make();

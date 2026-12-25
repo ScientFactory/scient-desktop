@@ -25,6 +25,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScientConnectHostStatus } from "@t3tools/contracts/scient/connectHost";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { msg } from "gt-react";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -54,15 +55,21 @@ const NO_STATUS = Atom.make(AsyncResult.initial<ScientConnectHostStatus, never>(
 
 const isOn = (status: ScientConnectHostStatus) => !status.off && status.block?.reason !== "revoked";
 
-/** The choice this server keeps, or undefined where it leaves linking to clients or has not said. */
+/** The choice this server keeps, or undefined where it leaves linking to clients. */
 export const scientConnectSwitchedOnAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
-    const status = Option.getOrNull(
-      AsyncResult.value(get(scientConnectHostStatus({ environmentId, input: null }))),
-    );
+    const result = get(scientConnectHostStatus({ environmentId, input: null }));
+    if (AsyncResult.isInitial(result)) return "pending" as const;
+    const status = Option.getOrNull(AsyncResult.value(result));
     return status?.managed === true ? isOn(status) : undefined;
   }),
 );
+
+/** A server older than this status refuses the request by name. */
+const lacksHostStatus = (cause: Cause.Cause<unknown>) =>
+  cause.reasons.some(
+    (reason) => reason._tag === "Die" && String(reason.defect).includes("Unknown request tag"),
+  );
 
 /** The computer's own Scient Connect status when its server manages it, otherwise null. */
 export function useScientConnectHost(
@@ -265,7 +272,7 @@ export async function reconcileScientConnectHost(
 
 /**
  * The status for a change made outside a component, null when the server does not manage it, or
- * undefined when it has not said. An older server refuses the request, so only a slow one is unknown.
+ * undefined when it could not be read.
  */
 async function readScientConnectHost(
   registry: AtomRegistry.AtomRegistry,
@@ -274,7 +281,7 @@ async function readScientConnectHost(
   const status = await Effect.runPromise(
     AtomRegistry.getResult(registry, atom).pipe(
       Effect.map((read) => (read.managed ? read : null)),
-      Effect.catchCause(() => Effect.succeed(null)),
+      Effect.catchCause((cause) => Effect.succeed(lacksHostStatus(cause) ? null : undefined)),
       Effect.timeoutOption("3 seconds"),
     ),
   );

@@ -9,7 +9,7 @@ import {
 } from "./accessSettings.ts";
 
 const settings = (
-  switchedOn: boolean | undefined,
+  switchedOn: AccessSettingsEnvironment["switchedOn"],
   managedTunnelActive: boolean,
 ): AccessSettingsEnvironment => ({
   environment: {
@@ -42,6 +42,8 @@ const settings = (
 it("shows Scient Connect as its server keeps it, so Off reaches one still connecting", () => {
   expect(accessSettingTarget("tunnel", settings(true, false))?.on).toBe(true);
   expect(accessSettingTarget("tunnel", settings(false, true))?.on).toBe(false);
+  // Until it answers, its tunnel would read as Off and a change for all would pass it by.
+  expect(accessSettingTarget("tunnel", settings("pending", false))).toBeNull();
   // Where clients link the environment, only the tunnel says.
   expect(accessSettingTarget("tunnel", settings(undefined, true))?.on).toBe(true);
 });

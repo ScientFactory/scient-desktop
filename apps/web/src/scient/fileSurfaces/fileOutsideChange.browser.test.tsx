@@ -8,6 +8,9 @@ import { page, userEvent } from "vitest/browser";
 
 import { DiffWorkerPoolProvider } from "~/components/DiffWorkerPoolProvider";
 import { EditableFileEditor } from "~/components/files/FilePreviewPanel";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { isMacPlatform } from "~/lib/utils";
+import { buildFileReviewComment } from "~/reviewCommentContext";
 
 const threadRef = {
   environmentId: EnvironmentId.make("outside-change"),
@@ -119,5 +122,47 @@ describe("an open file", () => {
     );
     await expect.poll(rows).toEqual(["changed = 1", "two = 2", "three = 3", ""]);
     expect(onContentsChange).not.toHaveBeenCalled();
+  });
+
+  // regression: Pierre keeps the same annotations when no line moves, and its undo restores old ones
+  it("drops a comment whose code an outside change replaced, also after undo and redo", async () => {
+    const relativePath = fileName("comment");
+    useComposerDraftStore.getState().addReviewComment(
+      threadRef,
+      buildFileReviewComment({
+        id: "replaced-code",
+        filePath: relativePath,
+        startLine: 2,
+        endLine: 2,
+        text: "Rename this",
+        contents: ORIGINAL,
+      }),
+    );
+    const quoted = () =>
+      useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments[0]?.diff;
+    const show = (contents: string) => (
+      <Editor relativePath={relativePath} contents={contents} onContentsChange={() => {}} />
+    );
+    const annotation = () => document.querySelector("[data-diff-comment-annotation]");
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+
+    await using screen = await render(show(ORIGINAL), { router: false });
+    await expect.poll(() => annotation()?.textContent).toContain("Rename this");
+    await userEvent.click(textbox());
+    await userEvent.keyboard(`{${mod}>}{ArrowUp}{/${mod}}{Home}#{Enter}`);
+    await expect.poll(rows).toEqual(["#", "one = 1", "two = 2", "three = 3", ""]);
+    expect(annotation()).not.toBeNull();
+
+    await screen.rerender(show("#\none = 1\nTWO = 2\nthree = 3\n"));
+    await expect.poll(rows).toEqual(["#", "one = 1", "TWO = 2", "three = 3", ""]);
+    await expect.poll(annotation).toBeNull();
+
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect.poll(() => rows().includes("#")).toBe(false);
+    expect(annotation()).toBeNull();
+    await userEvent.keyboard(`{${mod}>}{Shift>}z{/Shift}{/${mod}}`);
+    await expect.poll(() => rows().includes("#")).toBe(true);
+    expect(annotation()).toBeNull();
+    expect(quoted()).toBe("two = 2");
   });
 });

@@ -98,8 +98,8 @@ export interface AccessSettingsEnvironment {
   // SCIENT-FORK: no phone app to send activity to, so publishing has no switch and ends with the tunnel.
   readonly activityHidden?: boolean;
   // SCIENT-FORK: the choice kept by a server that sets up Scient Connect itself, On while it still
-  // connects. Absent where clients link the environment.
-  readonly switchedOn?: boolean | undefined;
+  // connects, or "pending" until it answers. Absent where clients link the environment.
+  readonly switchedOn?: boolean | "pending" | undefined;
 }
 
 /**
@@ -162,6 +162,9 @@ export function tunnelUse(
   };
 }
 
+// SCIENT-FORK: for a client without `switchedOnAtom`.
+const NO_SWITCH = Atom.make(undefined);
+
 export function createAccessSettingsAtom(input: {
   readonly accessEnvironmentsAtom: Atom.Atom<ReadonlyArray<AccessEnvironment>>;
   readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
@@ -185,7 +188,9 @@ export function createAccessSettingsAtom(input: {
   readonly cloudConfigured: () => boolean;
   // SCIENT-FORK:START — see `activityHidden` and `switchedOn`.
   readonly activityHidden?: boolean;
-  readonly switchedOnAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean | undefined>;
+  readonly switchedOnAtom?: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AccessSettingsEnvironment["switchedOn"]>;
   // SCIENT-FORK:END
 }): Atom.Atom<ReadonlyArray<AccessSettingsEnvironment>> {
   return Atom.make((get) => {
@@ -199,6 +204,9 @@ export function createAccessSettingsAtom(input: {
         input.cloudConfigured() && scopes?.includes(AuthRelayReadScope)
           ? get(input.linkStateAtom(environmentId))
           : null;
+      // SCIENT-FORK: only a client that may read the link asks who keeps it.
+      const switchedOn =
+        result === null ? undefined : get(input.switchedOnAtom?.(environmentId) ?? NO_SWITCH);
       return [
         withPendingChanges(
           {
@@ -208,7 +216,7 @@ export function createAccessSettingsAtom(input: {
               result === null || result._tag === "Failure"
                 ? null
                 : AsyncResult.getOrElse(result, () => null),
-            linkPending: result?._tag === "Initial",
+            linkPending: result?._tag === "Initial" || switchedOn === "pending", // SCIENT-FORK
             linkFailure:
               result?._tag === "Failure"
                 ? { error: Cause.squash(result.cause), retrying: result.waiting }
@@ -220,7 +228,7 @@ export function createAccessSettingsAtom(input: {
             ),
             // SCIENT-FORK:START
             ...(input.activityHidden ? { activityHidden: true } : {}),
-            switchedOn: input.switchedOnAtom && get(input.switchedOnAtom(environmentId)),
+            switchedOn,
             // SCIENT-FORK:END
           },
           changes,
@@ -287,6 +295,7 @@ function reportedTarget(
   const tunnel = isManagedTunnelActive(link, relayProviderKind);
   // SCIENT-FORK:START
   if (id === "activity" && input.activityHidden) return null;
+  if (id === "tunnel" && input.switchedOn === "pending") return null;
   const publish = link.publishAgentActivity && !(id === "tunnel" && input.activityHidden);
   // SCIENT-FORK:END
   const relay = scopes.includes(AuthRelayWriteScope) ? null : NOT_YOURS;
@@ -308,7 +317,7 @@ function reportedTarget(
     case "tunnel":
       return {
         environment,
-        on: input.switchedOn ?? tunnel, // SCIENT-FORK
+        on: typeof input.switchedOn === "boolean" ? input.switchedOn : tunnel, // SCIENT-FORK
         blocked: {
           on: denied ?? relay ?? (relinks({ managedTunnel: true, publish }) ? HOST_ONLY : null),
           // Keeping activity on means a new link, which can't be finished through the old tunnel.
