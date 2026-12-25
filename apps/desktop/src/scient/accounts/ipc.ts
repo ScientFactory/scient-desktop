@@ -100,6 +100,7 @@ import {
   undoProfileCopy,
   signOutSiteKept,
   loadProfileGenerations,
+  profileGeneration,
   restoreSignOutCookies,
   setProfileGenerations,
   setSaveDeadlines,
@@ -585,7 +586,11 @@ const purgeProfileData = Effect.fn("DesktopAccounts.purgeProfileData")(function*
     Effect.flatMap((session) =>
       Effect.tryPromise({
         try: async () => {
-          await browserExtensions()?.release(session);
+          const { profileId, generation } = input.value;
+          const environmentId = input.value.environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID;
+          // Clear leaves an earlier generation; only a removed profile loses its current one.
+          const removed = generation === profileGeneration(environmentId, profileId);
+          await browserExtensions()?.release(session, { environmentId, profileId }, removed);
           await session.clearStorageData();
           await session.clearCache();
           return true;

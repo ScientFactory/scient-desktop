@@ -29,6 +29,10 @@ interface TabDetails {
   active: boolean;
   index: number;
 }
+interface WindowDetails {
+  type: string;
+  tabs: TabDetails[];
+}
 interface Popup extends NodeJS.EventEmitter {
   readonly browserWindow?: Electron.BrowserWindow;
   isDestroyed(): boolean;
@@ -65,8 +69,8 @@ interface Internals {
       update(event: ExtensionEvent, tabId: number, props: object): Promise<unknown>;
     };
     readonly windows: {
-      getWindowDetails(window: Electron.BrowserWindow): { type: string };
-      createWindowDetails(window: Electron.BrowserWindow): { type: string };
+      getWindowDetails(window: Electron.BrowserWindow): WindowDetails;
+      createWindowDetails(window: Electron.BrowserWindow): WindowDetails;
     };
   };
 }
@@ -103,8 +107,11 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     ElectronChromeExtensions.prototype as unknown as { prependPreload: () => Promise<void> }
   ).prependPreload = async () => {};
 
-  /** Windows the extensions opened for their own pages. */
-  const ownWindows = new Map<Electron.BrowserWindow, string>();
+  /** Windows the extensions opened for their own pages, each from a tab. */
+  const ownWindows = new Map<
+    Electron.BrowserWindow,
+    { readonly extensionId: string; readonly tabId: string | undefined }
+  >();
   const tabs = () => previewTabs().filter(({ guest }) => guest.session === session);
   const tabOf = (guest: Electron.WebContents) => tabs().find((tab) => tab.guest === guest);
   const lastWindow = () => {
@@ -119,9 +126,16 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     return active?.session === session ? active : undefined;
   };
 
-  const follow = (page: Electron.WebContents, onOpen?: () => void) => {
+  /** The tab in use, of this session's; another profile's may be in front of it. */
+  const currentTab = () => {
+    const window = lastWindow();
+    const guest = window && activeIn(window);
+    return (guest && tabOf(guest)) ?? tabs()[0];
+  };
+  /** A page of an extension's own opens web pages as tabs beside the one it came from. */
+  const follow = (page: Electron.WebContents, tabId: string | undefined, onOpen?: () => void) => {
     const open = (url: string) => {
-      const tab = currentTab();
+      const tab = tabs().find((each) => each.tabId === tabId) ?? currentTab();
       if (!tab || !isWebPage(url)) return;
       host.openPage(tab, url);
       onOpen?.();
@@ -136,17 +150,14 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       open(event.url);
     });
   };
-  const currentTab = () => {
-    const window = lastWindow();
-    return (window && activePreviewTab(window)) ?? tabs()[0];
-  };
 
   const openOwnWindow = async (
     extension: Electron.Extension,
     url: string,
     size?: { width?: number; height?: number },
   ) => {
-    const parent = currentTab()?.window;
+    const from = currentTab();
+    const parent = from?.window;
     const window = new Electron.BrowserWindow({
       width: size?.width ?? 800,
       height: size?.height ?? 600,
@@ -154,14 +165,14 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       autoHideMenuBar: true,
       webPreferences: { session, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-    ownWindows.set(window, extension.id);
+    ownWindows.set(window, { extensionId: extension.id, tabId: from?.tabId });
     const close = () => window.destroy();
     parent?.once("closed", close);
     window.once("closed", () => {
       ownWindows.delete(window);
       parent?.off("closed", close);
     });
-    follow(window.webContents);
+    follow(window.webContents, from?.tabId);
     await window.loadURL(url);
     return window;
   };
@@ -178,7 +189,10 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     const before = new Set(tabs().map(({ guest }) => guest));
     const { promise, resolve, reject } = Promise.withResolvers<PreviewTab>();
     const stop = watchPreviewTabs(() => {
-      const opened = tabs().find(({ guest }) => !before.has(guest));
+      // The new tab in front; an agent may open others in the background meanwhile.
+      const opened = tabs().find(
+        ({ guest, window }) => !before.has(guest) && activeIn(window) === guest,
+      );
       if (opened) resolve(opened);
     });
     // oxlint-disable-next-line effecttsgo/global-timers -- The extension's call runs outside Effect.
@@ -229,6 +243,9 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   api.windows.createWindowDetails = (window) => {
     const details = describeWindow(window);
     if (ownWindows.has(window)) details.type = "popup";
+    details.tabs = pages()
+      .filter((page) => windowOf(page) === window)
+      .map((page) => api.tabs.getTabDetails(page));
     return details;
   };
   api.windows.getWindowDetails = api.windows.createWindowDetails;
@@ -296,15 +313,15 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     return await onMessage(event, extensionId, ...rest);
   };
   /** Pressing the button closes its open popup first, by taking the focus: that press is a close. */
-  let closed = { id: "", at: 0 };
-  let opening = "";
+  let closed = { id: "", tabId: "", at: 0 };
+  let opening = { id: "", tabId: "" };
   library.on("browser-action-popup-created", (popup: Popup) => {
-    const id = opening;
+    const from = opening;
     const window = popup.browserWindow;
     if (!window) return;
-    follow(window.webContents, () => window.close());
+    follow(window.webContents, from.tabId, () => window.close());
     window.once("closed", () => {
-      closed = { id, at: performance.now() };
+      closed = { ...from, at: performance.now() };
     });
   });
 
@@ -329,7 +346,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     activeId = active?.id;
   };
   sync();
-  watchPreviewTabs(sync);
+  const unwatch = watchPreviewTabs(sync);
 
   const preloads = ["frame", "service-worker"] as const;
   const usePreloads = () => {
@@ -338,6 +355,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
         id: `scient-extension-${type}`,
         type,
         filePath: host.preloadPath,
+        includeGlobs: ["chrome-extension://*/*"],
       });
   };
   const dropPreloads = () => {
@@ -346,7 +364,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   const closeOwn = (id: string) => {
     api.browserAction.popup?.destroy();
     api.browserAction.popup = undefined;
-    for (const [window, owner] of ownWindows) if (owner === id) window.destroy();
+    for (const [window, { extensionId }] of ownWindows) if (extensionId === id) window.destroy();
   };
 
   return {
@@ -370,6 +388,8 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       session.extensions.removeExtension(id);
       if (session.extensions.getAllExtensions().length === 0) dropPreloads();
     },
+    /** Its session will not be used again. */
+    dispose: unwatch,
     /** Empties the storage a loaded extension keeps for itself, from a page of its own. */
     async clearStorage(id: string) {
       const window = new Electron.BrowserWindow({
@@ -406,8 +426,10 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     /** A press of the toolbar button: its popup opens under it, or closes. */
     activate(id: string, tab: PreviewTab, anchorRect: Electron.Rectangle) {
       if (tab.guest.session !== session || !session.extensions.getExtension(id)) return;
-      if (closed.id === id && performance.now() - closed.at < POPUP_CLOSE_MS) return;
-      opening = id;
+      const { tabId } = tab;
+      const again = closed.id === id && closed.tabId === tabId;
+      if (again && performance.now() - closed.at < POPUP_CLOSE_MS) return;
+      opening = { id, tabId };
       api.browserAction.activateClick({ extensionId: id, tabId: tab.guest.id, anchorRect });
     },
   };

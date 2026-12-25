@@ -19,6 +19,9 @@ import { previewTab, pressPreviewTab, previewTabs } from "../multiWindow/preview
 import { makeChromeApi } from "./chromeApi.ts";
 import { browserExtensions, startBrowserExtensions } from "./current.ts";
 
+/** For the whole package; under a megabyte so far. */
+const DOWNLOAD_MS = 60_000;
+
 /** Before any page opens: extensions need the app's folders and its windows. */
 export const installBrowserExtensions = Effect.fn("desktop.ipc.browserExtensions.install")(
   function* () {
@@ -28,7 +31,11 @@ export const installBrowserExtensions = Effect.fn("desktop.ipc.browserExtensions
       makeApi: makeChromeApi,
       stateDir: environment.stateDir,
       preloadPath: environment.browserExtensionPreloadPath,
-      download: (url) => Electron.net.fetch(url, { credentials: "omit" }),
+      download: (url) =>
+        Electron.net.fetch(url, {
+          credentials: "omit",
+          signal: AbortSignal.timeout(DOWNLOAD_MS),
+        }),
       openPage: ({ tabId, guest, window }, url) =>
         window.webContents.send(PREVIEW_OPEN_LINK_CHANNEL, {
           tabId,

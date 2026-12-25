@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Electron sessions and their extensions are plain promises.
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { DesktopBrowserExtension } from "@t3tools/contracts/scient/desktopBrowserExtensions";
 import type * as Electron from "electron";
@@ -21,21 +22,39 @@ export interface BrowserExtensionsOptions extends ChromeApiHost {
 }
 
 interface Running {
-  readonly profile: ExtensionProfile;
+  readonly profile: string;
   readonly api: Promise<ChromeApi>;
   readonly loaded: Set<string>;
   readonly failed: Set<string>;
-  /** Changes to one session run one at a time. */
-  queue: Promise<unknown>;
+  /** Loaded at some point since the app started, so its storage may still be open. */
+  readonly opened: Set<string>;
 }
 
-/** Chrome extensions in Scient's browser: which profile has which, and their life in a session. */
+const keyOf = ({ environmentId, profileId }: ExtensionProfile) =>
+  JSON.stringify([environmentId, profileId]);
+
+/**
+ * Chrome extensions in Scient's browser: which profile has which, and their life in its sessions.
+ * A profile has several sessions while a Clear can be undone; what it says holds for all of them.
+ */
 export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
   const catalog = options.catalog ?? EXTENSION_CATALOG;
   const root = NodePath.join(options.stateDir, "browser-extensions");
   const state = makeExtensionState(options.stateDir);
   const running = new Map<Electron.Session, Running>();
-  let packages: Promise<unknown> = Promise.resolve();
+  /** Packages already fetched again since the app started; a second damage is not a download's. */
+  const repaired = new Set<string>();
+
+  const turns = new Map<string, Promise<unknown>>();
+  /** One at a time: a profile's changes, and the package folders every profile shares. */
+  const inTurn = <A>(key: string, work: () => Promise<A>): Promise<A> => {
+    const next = (turns.get(key) ?? Promise.resolve()).then(work);
+    const done = next.catch(() => undefined);
+    turns.set(key, done);
+    void done.then(() => turns.get(key) === done && turns.delete(key));
+    return next;
+  };
+  const inPackages = <A>(work: () => Promise<A>) => inTurn("packages", work);
 
   const isOn = (profile: ExtensionProfile, extension: CatalogExtension) =>
     !extension.withdrawn && state.status(profile, extension.id) === "on";
@@ -46,97 +65,124 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
       const api = options.makeApi(session, options);
       // Each use sees the failure for itself; a page never does.
       api.catch(() => running.delete(session));
-      current = { profile, api, loaded: new Set(), failed: new Set(), queue: Promise.resolve() };
+      current = {
+        profile: keyOf(profile),
+        api,
+        loaded: new Set(),
+        failed: new Set(),
+        opened: new Set(),
+      };
       running.set(session, current);
     }
     return current;
   };
-  const inTurn = <A>(current: Running, work: (api: ChromeApi) => Promise<A>) => {
-    const next = current.queue.then(async () => work(await current.api));
-    current.queue = next.catch(() => undefined);
-    return next;
-  };
-  /** Package folders are shared by every profile, so they change one at a time too. */
-  const inPackages = <A>(work: () => Promise<A>) => {
-    const next = packages.then(work);
-    packages = next.catch(() => undefined);
-    return next;
-  };
+  const sessionsOf = (profile: ExtensionProfile) =>
+    [...running].filter(([, each]) => each.profile === keyOf(profile));
 
   /** Loads its package, fetching one that is missing, damaged, or newly pinned by an update. */
-  const start = async (api: ChromeApi, extension: CatalogExtension) => {
-    const folder = await inPackages(() => installedPackage(root, extension));
-    try {
-      if (folder) return await api.load(extension.id, folder);
-    } catch {
-      // Replaced below.
-    }
-    const fresh = await inPackages(() => installPackage(root, extension, options.download));
-    await api.load(extension.id, fresh);
-  };
-
-  /** Brings a session to what its profile says now, whatever was asked for before. */
-  const apply = (session: Electron.Session, profile: ExtensionProfile) => {
-    const current = runtime(session, profile);
-    return inTurn(current, async (api) => {
-      for (const extension of catalog) {
-        const { id } = extension;
-        if (!isOn(profile, extension)) {
-          api.unload(id);
-          current.loaded.delete(id);
-          current.failed.delete(id);
-          continue;
-        }
-        if (current.loaded.has(id)) continue;
-        try {
-          await start(api, extension);
-          // It may have been turned off while it loaded.
-          if (!isOn(profile, extension)) {
-            api.unload(id);
-            continue;
-          }
-          current.loaded.add(id);
-          current.failed.delete(id);
-        } catch (error) {
-          current.failed.add(id);
-          options.warn(`${extension.name} did not start`, error);
-        }
-      }
-    }).finally(options.onChange);
-  };
-
-  /** The extension's own data goes with it, from a session where it is loaded for that moment. */
-  const erase = (
-    session: Electron.Session,
-    profile: ExtensionProfile,
-    extension: CatalogExtension,
-  ) => {
+  const start = async (current: Running, extension: CatalogExtension) => {
     const { id } = extension;
-    const current = runtime(session, profile);
-    return inTurn(current, async (api) => {
-      try {
-        await start(api, extension);
-        await api.clearStorage(id);
-      } finally {
-        api.unload(id);
-        current.loaded.delete(id);
-        current.failed.delete(id);
+    const api = await current.api;
+    const fetched = () => installPackage(root, extension, options.download);
+    const folder = await inPackages(
+      async () => (await installedPackage(root, extension)) ?? (await fetched()),
+    );
+    current.opened.add(id);
+    try {
+      await api.load(id, folder);
+    } catch (error) {
+      const fresh = await inPackages(async () => {
+        // Another profile may have repaired it meanwhile, or be running it.
+        if (repaired.has(id)) return folder;
+        if ([...running.values()].some(({ loaded }) => loaded.has(id))) throw error;
+        const replaced = await fetched();
+        repaired.add(id);
+        return replaced;
+      });
+      await api.load(id, fresh);
+    }
+    current.loaded.add(id);
+  };
+
+  const stop = async (current: Running, id: string) => {
+    if (current.loaded.delete(id)) (await current.api).unload(id);
+    current.failed.delete(id);
+  };
+
+  /** Starts what the profile has on in this session, and stops what it doesn't in any of its. */
+  const apply = async (session: Electron.Session, profile: ExtensionProfile, retry: boolean) => {
+    for (const extension of catalog) {
+      const { id, name } = extension;
+      if (!isOn(profile, extension)) {
+        for (const [, each] of sessionsOf(profile)) await stop(each, id);
+        continue;
       }
-      await session.clearStorageData({ origin: `chrome-extension://${id}` });
-    });
+      const current = runtime(session, profile);
+      if (current.loaded.has(id) || (!retry && current.failed.has(id))) continue;
+      try {
+        await start(current, extension);
+        current.failed.delete(id);
+      } catch (error) {
+        current.failed.add(id);
+        options.warn(`${name} did not start`, error);
+      }
+    }
+    options.onChange();
+  };
+
+  /**
+   * Its own data goes with it. One that ran since the app started is asked to clear it, as its
+   * storage may be open; for any other the files go, and nothing has to start.
+   */
+  const erase = async (session: Electron.Session, current: Running | undefined, id: string) => {
+    if (current?.opened.has(id)) {
+      const api = await current.api;
+      try {
+        const extension = catalog.find((entry) => entry.id === id);
+        const folder = extension && (await inPackages(() => installedPackage(root, extension)));
+        if (folder) await api.load(id, folder);
+        await api.clearStorage(id);
+      } catch (error) {
+        options.warn("An extension's settings could not be cleared by itself", error);
+      }
+      api.unload(id);
+      current.loaded.delete(id);
+      current.failed.delete(id);
+    }
+    if (session.storagePath)
+      for (const kind of ["Local", "Sync"])
+        await NodeFSP.rm(NodePath.join(session.storagePath, `${kind} Extension Settings`, id), {
+          recursive: true,
+          force: true,
+        });
+    await session.clearStorageData({ origin: `chrome-extension://${id}` });
+  };
+
+  /** A package no profile has any more. */
+  const dropUnused = async () => {
+    for (const extension of catalog)
+      if (!state.used(extension.id))
+        await inPackages(async () => {
+          repaired.delete(extension.id);
+          await deletePackage(root, extension);
+        }).catch(() => undefined);
   };
 
   return {
     /** Before a page of the profile opens. Costs nothing for a profile with nothing on. */
     async prepare(session: Electron.Session, profile: ExtensionProfile): Promise<void> {
       const current = running.get(session);
-      // One that failed is not tried for every page; choosing it again, or a restart, does.
-      const waiting = ({ id }: CatalogExtension) =>
-        !current?.loaded.has(id) && !current?.failed.has(id);
-      if (!catalog.some((extension) => isOn(profile, extension) && waiting(extension))) return;
+      const settled = (extension: CatalogExtension) => {
+        const { id } = extension;
+        // One that failed is not tried for every page; choosing it again, or a restart, does.
+        return isOn(profile, extension)
+          ? current?.loaded.has(id) || current?.failed.has(id)
+          : !current?.loaded.has(id);
+      };
+      if (catalog.every(settled)) return;
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
-        apply(session, profile).catch(() => undefined),
+        inTurn(keyOf(profile), () => apply(session, profile, false)).catch(() => undefined),
         new Promise<void>((resolve) => {
           timer = setTimeout(resolve, PREPARE_MS);
         }),
@@ -181,31 +227,33 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
     ): Promise<boolean> {
       const extension = catalog.find((entry) => entry.id === id);
       if (!extension || (status === "on" && extension.withdrawn)) return false;
-      const before = state.status(profile, id);
-      try {
+      return await inTurn(keyOf(profile), async () => {
+        const before = state.status(profile, id);
+        state.set(profile, id, status);
         if (status === "absent") {
-          await erase(session, profile, extension);
-          state.set(profile, id, "absent");
-          // Another profile may still run it, and Windows keeps a loaded folder's files.
-          if (!state.used(id))
-            await inPackages(() => deletePackage(root, extension)).catch(() => undefined);
+          const sessions = new Map<Electron.Session, Running | undefined>(sessionsOf(profile));
+          if (!sessions.has(session)) sessions.set(session, undefined);
+          for (const [each, current] of sessions)
+            await erase(each, current, id).catch((error: unknown) =>
+              options.warn(`Some of ${extension.name}'s data stayed`, error),
+            );
+          await dropUnused();
           options.onChange();
           return true;
         }
-        state.set(profile, id, status);
-        await apply(session, profile);
+        await apply(session, profile, true);
         if (status === "off" || running.get(session)?.loaded.has(id)) return true;
         // A start that failed doesn't stay on, unless it already was.
         if (before !== "on") {
           state.set(profile, id, before);
-          await apply(session, profile);
+          await apply(session, profile, false);
         }
         return false;
-      } catch (error) {
+      }).catch((error: unknown) => {
         options.warn(`${extension.name} did not change`, error);
         options.onChange();
         return false;
-      }
+      });
     },
 
     reloadPages(session: Electron.Session) {
@@ -219,14 +267,23 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
       (await current.api).activate(id, tab, anchor);
     },
 
-    /** Its data is about to be erased whole: nothing of an extension may be running there. */
-    async release(session: Electron.Session) {
-      const current = running.get(session);
-      if (!current) return;
-      await inTurn(current, async (api) => {
-        for (const id of current.loaded) api.unload(id);
-        current.loaded.clear();
-      }).catch(() => undefined);
+    /**
+     * The session's data is about to be erased whole, for good: nothing of an extension may be
+     * running there. `removed` when the profile itself is gone, not only what a Clear left.
+     */
+    async release(session: Electron.Session, profile: ExtensionProfile, removed: boolean) {
+      await inTurn(keyOf(profile), async () => {
+        const current = running.get(session);
+        if (current) {
+          running.delete(session);
+          const api = await current.api;
+          for (const id of current.loaded) api.unload(id);
+          api.dispose();
+        }
+        if (!removed) return;
+        state.forget(profile);
+        await dropUnused();
+      }).catch((error: unknown) => options.warn("A profile's extensions did not stop", error));
     },
   };
 }

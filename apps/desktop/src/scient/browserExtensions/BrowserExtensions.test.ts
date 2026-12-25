@@ -81,8 +81,12 @@ beforeEach(async () => {
 afterEach(() => NodeFSP.rm(folder, { recursive: true, force: true }));
 
 const answer = (archive: Buffer) => async () => new Response(new Uint8Array(archive));
+let made = 0;
 const fakeSession = () =>
-  ({ clearStorageData: vi.fn(async () => {}) }) as unknown as Electron.Session;
+  ({
+    storagePath: NodePath.join(folder, `partition-${made++}`),
+    clearStorageData: vi.fn(async () => {}),
+  }) as unknown as Electron.Session;
 
 function setUp(options: { load?: () => Promise<void>; archive?: Buffer } = {}) {
   const loaded = new Map<Electron.Session, Set<string>>();
@@ -115,6 +119,7 @@ function setUp(options: { load?: () => Promise<void>; archive?: Buffer } = {}) {
           clearStorage: async () => void cleared.push(session),
           action: async () => ({ title: "One" }),
           activate: () => {},
+          dispose: () => {},
         } satisfies ChromeApi;
       },
     });
@@ -170,8 +175,7 @@ it("removes an extension that was off with its data, and its package once nobody
   const restarted = app.make();
   const again = fakeSession();
   expect(await restarted.set(again, main, id, "absent")).toBe(true);
-  expect(app.cleared).toEqual([again]);
-  expect(app.on(again)).toBe(false);
+  expect(app.on(again)).toBeUndefined();
   expect(again.clearStorageData).toHaveBeenCalledWith({ origin: `chrome-extension://${id}` });
   await NodeFSP.access(unpacked);
   await restarted.set(fakeSession(), other, id, "absent");
@@ -194,7 +198,7 @@ it("does not stay on when it can't start, and one that was on says so", async ()
   expect(await next.list(later, main, undefined)).toMatchObject([{ status: "on", failed: true }]);
 });
 
-it("fetches a damaged or newly pinned package by itself, once, and removes one that can't start", async () => {
+it("fetches a damaged or newly pinned package by itself, once, and removes one offline", async () => {
   await setUp().make().set(fakeSession(), main, id, "on");
   const versions = NodePath.join(folder, "browser-extensions", id);
   const file = NodePath.join(versions, "1.0", "manifest.json");
@@ -214,10 +218,52 @@ it("fetches a damaged or newly pinned package by itself, once, and removes one t
   expect(app.on(later)).toBe(true);
   expect(await NodeFSP.readdir(versions)).toEqual(["1.0"]);
 
+  // Removing needs no connection and starts nothing, whatever state the package is in.
   await NodeFSP.writeFile(file, "{ broken");
   const last = fakeSession();
-  expect(await app.make().set(last, main, id, "absent")).toBe(true);
-  expect(app.cleared).toEqual([last]);
+  const settings = NodePath.join(last.storagePath!, "Local Extension Settings", id);
+  await NodeFSP.mkdir(settings, { recursive: true });
+  expect(await offline.make().set(last, main, id, "absent")).toBe(true);
+  expect(offline.on(last)).toBeUndefined();
+  await expect(NodeFSP.access(settings)).rejects.toThrow();
+});
+
+it("holds for the data a Clear keeps for Undo too, and forgets a removed profile", async () => {
+  const app = setUp();
+  const extensions = app.make();
+  const [before, after] = [fakeSession(), fakeSession()];
+  await extensions.set(before, main, id, "on");
+  await extensions.prepare(after, main);
+  expect([app.on(before), app.on(after)]).toEqual([true, true]);
+  await extensions.set(after, main, id, "off");
+  expect([app.on(before), app.on(after)]).toEqual([false, false]);
+
+  await extensions.set(after, main, id, "on");
+  await extensions.release(before, main, false);
+  expect(await extensions.list(after, main, undefined)).toMatchObject([{ status: "on" }]);
+  await extensions.release(after, main, true);
+  expect(app.on(after)).toBe(false);
+  expect(await NodeFSP.readdir(NodePath.join(folder, "browser-extensions"))).toEqual([]);
+});
+
+it("fetches one package for two profiles starting together, and takes changes in order", async () => {
+  const app = setUp();
+  const extensions = app.make();
+  const [mainSession, otherSession] = [fakeSession(), fakeSession()];
+  const both = [extensions.set(mainSession, main, id, "on")];
+  both.push(extensions.set(otherSession, other, id, "on"));
+  expect(await Promise.all(both)).toEqual([true, true]);
+  expect(app.downloads).toBe(1);
+
+  const removed = extensions.set(mainSession, main, id, "absent");
+  const added = extensions.set(mainSession, main, id, "on");
+  expect(await Promise.all([removed, added])).toEqual([true, true]);
+  await extensions.set(mainSession, main, id, "off");
+  await extensions.set(mainSession, main, id, "absent");
+  // It ran since the start, so it clears its own open storage.
+  expect(app.cleared).toEqual([mainSession, mainSession]);
+  expect(await extensions.list(mainSession, main, undefined)).toMatchObject([{ status: "absent" }]);
+  expect(app.on(otherSession)).toBe(true);
 });
 
 it("opens the page when an extension is slow, and an answer that comes after Off doesn't count", async () => {

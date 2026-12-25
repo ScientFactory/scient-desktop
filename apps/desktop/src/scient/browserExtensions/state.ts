@@ -25,23 +25,31 @@ export function makeExtensionState(stateDir: string) {
     const value = saved[environmentId]?.[profileId]?.[id];
     return value === "on" || value === "off" ? value : "absent";
   };
+  /** Written before it counts, so a failed write changes nothing. */
+  const write = (updated: Saved) => {
+    NodeFS.mkdirSync(stateDir, { recursive: true });
+    const staging = `${file}.new`;
+    NodeFS.writeFileSync(staging, JSON.stringify(updated), { mode: 0o600 });
+    NodeFS.renameSync(staging, file);
+    saved = updated;
+  };
   return {
     status,
-    /** Written before it counts, so a failed write changes nothing. */
     set({ environmentId, profileId }: ExtensionProfile, id: string, next: ExtensionStatus) {
       const { [id]: _, ...others } = saved[environmentId]?.[profileId] ?? {};
-      const updated: Saved = {
+      write({
         ...saved,
         [environmentId]: {
           ...saved[environmentId],
           [profileId]: next === "absent" ? others : { ...others, [id]: next },
         },
-      };
-      NodeFS.mkdirSync(stateDir, { recursive: true });
-      const staging = `${file}.new`;
-      NodeFS.writeFileSync(staging, JSON.stringify(updated), { mode: 0o600 });
-      NodeFS.renameSync(staging, file);
-      saved = updated;
+      });
+    },
+    /** The profile is gone. */
+    forget({ environmentId, profileId }: ExtensionProfile) {
+      if (!saved[environmentId]?.[profileId]) return;
+      const { [profileId]: _, ...others } = saved[environmentId];
+      write({ ...saved, [environmentId]: others });
     },
     /** Whether any profile still has the extension, on or off. */
     used: (id: string) =>

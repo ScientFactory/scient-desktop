@@ -27,7 +27,9 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
 - As in Chrome, pages already open change only after a reload. The app offers one.
 - **Clear cookies** spares running extensions: clearing an extension's address stops its worker for
   good.
-- Deleting a profile stops its extensions before its data goes.
+- Clearing a profile's data moves it to a new session and keeps the old one for Undo. On, off and
+  remove hold for all of them. Deleting a profile stops its extensions before its data goes.
+- Removing an extension deletes its settings and needs no connection.
 
 ## Packages
 
