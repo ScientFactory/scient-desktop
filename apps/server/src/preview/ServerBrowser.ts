@@ -172,6 +172,7 @@ import { rawAsset } from "../rawAsset.ts";
 import { type BrowserDownloadOutcome, BrowserTabNotes } from "../telemetry/BrowserTabNotes.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+import { noteAction } from "../scient/browser/TargetIdentity.ts";
 import { ActionDownloads, DOWNLOAD_ANSWER_MARGIN_MS } from "../scient/browser/ActionDownloads.ts";
 import { DEFAULT_BROWSER_RECORDING_FRAME_RATE } from "@t3tools/contracts/preview";
 import * as Function from "effect/Function";
@@ -2471,7 +2472,12 @@ const make = Effect.gen(function* () {
     if (tab.fileChooser?.chooser === open.chooser) closeFileChooser(tab);
     return true;
   };
-  const uploadFiles = async (tab: ServerTab, input: PreviewAutomationUploadInput) => {
+  const uploadFiles = async (
+    tab: ServerTab,
+    input: PreviewAutomationUploadInput,
+    // SCIENT-FORK
+    assertCurrent: () => void,
+  ) => {
     const relative = input.paths.find((path) => !NodePath.isAbsolute(path));
     if (relative !== undefined)
       throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -2480,7 +2486,9 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK: a fixed reason analytics keep.
         detail: { failureClass: "upload_precondition" },
       });
-    if (await ServerBrowserPage.setInputFiles(tab.page, input)) return undefined;
+    // SCIENT-FORK
+    if (await ServerBrowserPage.setInputFiles(tab.page, input, undefined, assertCurrent))
+      return undefined;
     const open = tab.fileChooser;
     if (!open)
       throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -4343,6 +4351,7 @@ const make = Effect.gen(function* () {
         } finally {
           tab.agentOperating = false;
           // SCIENT-FORK:START
+          if (!READ_OPERATIONS.has(request.operation)) noteAction(tab.page);
           tab.guardInput = Function.constVoid;
           tab.inputDeadline = undefined;
           // SCIENT-FORK:END
@@ -4621,7 +4630,8 @@ const make = Effect.gen(function* () {
         );
       case "upload":
         return recordAction(tab, "upload", () =>
-          uploadFiles(tab, input as PreviewAutomationUploadInput),
+          // SCIENT-FORK
+          uploadFiles(tab, input as PreviewAutomationUploadInput, assertCurrent),
         );
       case "type":
         return recordAction(tab, "type", () =>

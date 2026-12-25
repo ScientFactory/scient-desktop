@@ -675,9 +675,14 @@ describe("server browser click", () => {
           }
         },
         boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
-        click: async (options: unknown) => {
-          clicks.push(options);
-        },
+        // SCIENT-FORK: The click holds the element it found.
+        elementHandle: async () => ({
+          click: async (options: unknown) => {
+            clicks.push(options);
+          },
+          waitForElementState: async () => {},
+          dispose: async () => {},
+        }),
         count: async () => 1,
       }),
       once: () => {},

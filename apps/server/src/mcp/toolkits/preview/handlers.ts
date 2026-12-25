@@ -274,6 +274,15 @@ const invokeTargeted = <A extends object>(
 };
 
 // SCIENT-FORK:START — Keep an interrupted tool alive through a short gesture.
+/** Why an action was not sent, if its target came to stand for something else. */
+const targetChangeReason = (
+  error: PreviewAutomationControlInterruptedError | PreviewAutomationExecutionError,
+) => {
+  if (error._tag !== "PreviewAutomationExecutionError") return undefined;
+  const detail = (error.cause as { readonly detail?: { readonly targetChanged?: unknown } | null })
+    ?.detail;
+  return detail?.targetChanged === true ? error.reason : undefined;
+};
 // Chrome wraps CDP failures as execution errors. Only a matching tab owner's
 // temporary state may replace either error with a fresh observation.
 const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
@@ -296,18 +305,20 @@ const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
               error.reason !== "interrupted")
           )
             return yield* error;
+          // The agent chooses again from the page as it is, in the same turn.
+          const changed = targetChangeReason(error);
           const { result } = yield* invoke<PreviewAutomationSnapshotMetadata>(
             "snapshot",
             { pixelsRequired: false },
             undefined,
             error.tabId,
             undefined,
-            error,
-          );
+            changed === undefined ? error : undefined,
+          ).pipe(Effect.mapError((failure) => (changed === undefined ? failure : error)));
           return {
             interrupted: true as const,
             tabId: error.tabId,
-            guidance: RESUME_GUIDANCE,
+            guidance: changed ?? RESUME_GUIDANCE,
             snapshot: {
               url: result.url,
               title: result.title,

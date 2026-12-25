@@ -10,6 +10,7 @@ import type { PreviewAutomationInvokeInput as Request } from "../../mcp/PreviewA
 import { BrowserControlInterrupted, SessionControl } from "../../preview/SessionControl.ts";
 import * as Page from "../../preview/ServerBrowserPage.ts";
 import { HumanControl, keepInterruption } from "./HumanControl.ts";
+import { noteAction } from "./TargetIdentity.ts";
 import * as PageClipboard from "./PageClipboard.ts";
 import {
   connectChrome,
@@ -328,12 +329,11 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
           return { name: NodePath.basename(path), buffer, mimeType: "" };
         }),
       );
-      const locator = Page.targetLocator(page, upload);
-      const options = { timeout: remaining(deadline) };
+      const timeoutMs = remaining(deadline);
       check?.();
-      if (locator) await locator.setInputFiles(files, options);
-      else if (loan.chooser) {
-        await loan.chooser.setFiles(files, options);
+      if (await Page.setInputFiles(page, { ...upload, timeoutMs }, files, check)) break;
+      if (loan.chooser) {
+        await loan.chooser.setFiles(files, { timeout: timeoutMs });
         delete loan.chooser;
       } else throw new Error("Pass the file input locator or open a file picker.");
       break;
@@ -807,6 +807,7 @@ export class ChromeTabs {
               : loan.human.observe(run));
           return await run();
         } finally {
+          if (operation !== "snapshot" && operation !== "waitFor") noteAction(loan.page);
           delete loan.input.check;
           loan.page.off("dialog", onDialog);
           loan.cdp.off("Page.javascriptDialogClosed", resume);

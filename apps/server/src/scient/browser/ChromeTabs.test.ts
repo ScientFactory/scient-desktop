@@ -620,6 +620,44 @@ it("waits outside Chrome's queue and returns a fresh snapshot with the person's 
   expect(released).toEqual([false]);
 });
 
+it("a Chrome click stays on the item it chose, and its reply says when that changed", async () => {
+  await using loan = await localChromeLoan();
+  const { page, invoke } = loan;
+  const show = () =>
+    page.evaluate(`{
+      globalThis.sent = [];
+      document.body.innerHTML = '<button id="mark" data-item="A">Save item A</button>';
+      globalThis.draw = (item, label) => {
+        const next = document.getElementById("mark").cloneNode(true);
+        next.dataset.item = item;
+        next.textContent = label;
+        document.getElementById("mark").replaceWith(next);
+      };
+      document.onclick = (event) => sent.push(event.target.dataset.item);
+    }`);
+  const changing = (change: string) =>
+    page.evaluate(`document.getElementById("mark").addEventListener("mousemove", () => ${change})`);
+
+  await show();
+  await changing(`draw("B", "Save item A")`);
+  await expect(invoke("click", { selector: "#mark" })).rejects.toThrow(/was (?:not sent|stopped)/);
+  await page.mouse.move(700, 500);
+
+  await show();
+  const { accessibilityTree } = (await invoke("snapshot", {
+    pixelsRequired: false,
+  })) as unknown as { accessibilityTree: string };
+  await changing(`{ event.target.textContent = "Save item B"; event.target.dataset.item = "B"; }`);
+  const ref = /\[ref=(\S+?)\]/.exec(accessibilityTree)![1]!;
+  await expect(invoke("click", { locator: `aria-ref=${ref}` })).rejects.toMatchObject({
+    detail: { targetChanged: true },
+  });
+  expect(await page.evaluate("sent")).toEqual([]);
+
+  await invoke("click", { selector: "#mark" });
+  expect(await page.evaluate("sent")).toEqual(["B"]);
+});
+
 it("Stop ends a running loan without pressing a key or closing its page", async () => {
   await using loan = await localChromeLoan();
   const { page, invoke, call, tabId, lifetime, released } = loan;
