@@ -9,7 +9,6 @@ import { page, userEvent } from "vitest/browser";
 import { DiffWorkerPoolProvider } from "~/components/DiffWorkerPoolProvider";
 import { EditableFileEditor } from "~/components/files/FilePreviewPanel";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { isMacPlatform } from "~/lib/utils";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 
 import { RetainedSourceUndoContext } from "./retainedSourceUndo";
@@ -166,14 +165,13 @@ describe("an open file", () => {
         />
       );
       const annotation = () => document.querySelector("[data-diff-comment-annotation]");
-      const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
       const changed = ["#", "alpha", ...after, ""];
 
       let screen = await render(show(original), { router: false });
       try {
         await expect.poll(() => annotation()?.textContent).toContain("Rename this");
         await userEvent.click(textbox());
-        await userEvent.keyboard(`{${mod}>}{ArrowUp}{/${mod}}{Home}#{Enter}`);
+        await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}#{Enter}");
         await expect.poll(rows).toEqual(["#", "alpha", "bravo", "charlie", ""]);
         expect(annotation()).not.toBeNull();
 
@@ -189,10 +187,10 @@ describe("an open file", () => {
           await userEvent.click(textbox());
         }
 
-        await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+        await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
         await expect.poll(() => rows().includes("#")).toBe(false);
         expect(annotation()).toBeNull();
-        await userEvent.keyboard(`{${mod}>}{Shift>}z{/Shift}{/${mod}}`);
+        await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
         await expect.poll(() => rows().includes("#")).toBe(true);
         expect(annotation()).toBeNull();
         expect(quoted()).toBe("bravo");
@@ -240,8 +238,7 @@ describe("an open file", () => {
     await using _screen = await render(<TwoViews />, { router: false });
     await expect.poll(() => page.getByRole("textbox").all().length).toBe(2);
     await userEvent.click(textbox());
-    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-    await userEvent.keyboard(`{${mod}>}{ArrowUp}{/${mod}}{Home}x`);
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}x");
     await expect.poll(rows).toContain("xone = 1");
     await userEvent.keyboard("y");
     await expect
