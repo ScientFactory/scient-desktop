@@ -114,7 +114,7 @@ interface PageTask {
 const pageTargets = (
   target: { readonly previous?: Recorded | undefined } | PageElement,
   task: PageTask = {},
-): Recorded | Guard => {
+): Recorded | TargetIdentity | Guard => {
   const CONTROL =
     "a,button,input,select,textarea,summary,[onclick],[contenteditable],[role=button],[role=link]," +
     "[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=tab]," +
@@ -401,8 +401,10 @@ const pageTargets = (
     (recorded && task.acted
       ? { ...recorded, selected: now.selected, path: now.path, heading: now.heading }
       : (recorded ?? now));
+  // An initial read needs no listeners and no second trip to the page to remove them.
+  if (task.forMs === undefined) return identity;
   const events = new AbortController();
-  const signal = AbortSignal.any([events.signal, AbortSignal.timeout(task.forMs ?? 1_000)]);
+  const signal = AbortSignal.any([events.signal, AbortSignal.timeout(task.forMs)]);
   let state: ReturnType<Guard["stop"]>["state"] = "waiting";
   let change: TargetChange | null = null;
   /** Only input that reaches this control: a person may be using the rest of the page. */
@@ -555,6 +557,31 @@ const answered = async <A>(work: Promise<A>, limitMs = ANSWER_MS): Promise<A | u
 };
 const dispose = (handle: JSHandle | null | undefined) => void handle?.dispose().catch(() => {});
 
+/** Only time spent waiting for identity checks counts, never the normal wait for a button. */
+export class CheckTime {
+  private left = ANSWER_MS;
+  private countedUntil = 0;
+
+  async take<A>(work: Promise<A>): Promise<A | undefined> {
+    if (this.left <= 0) {
+      void work.catch(() => {});
+      return undefined;
+    }
+    // Leave time to hear from a late guard, in particular whether it stopped the input.
+    const limit = Math.min(this.left, Math.max(50, this.left / 2));
+    const started = performance.now();
+    try {
+      return await answered(work, limit);
+    } finally {
+      // A drag reads both ends in parallel. Charge that wait once. A stalled event loop can
+      // also delay the timer itself, which should not use up the next check's allowance.
+      const finished = performance.now();
+      this.left -= Math.min(limit, finished - Math.max(started, this.countedUntil));
+      this.countedUntil = finished;
+    }
+  }
+}
+
 interface PageRecords {
   readonly frames: Map<Frame, JSHandle<Recorded>>;
   acted: boolean;
@@ -598,16 +625,22 @@ const changedAt = ({ state, change }: ReturnType<Guard["stop"]>) =>
 
 /** One element's guard, for as long as an action works on it. */
 export class TargetGuard {
-  private readonly handle: JSHandle<Guard>;
-  constructor(handle: JSHandle<Guard>) {
-    this.handle = handle;
+  private readonly placed: Promise<JSHandle<Guard>>;
+  private readonly time: CheckTime;
+  /** One placed only after a check gave up on it still says at the end what it stopped. */
+  constructor(placed: Promise<JSHandle<Guard>>, time: CheckTime) {
+    this.placed = placed;
+    this.time = time;
+  }
+  private ask<A>(question: (guard: Guard) => A) {
+    return this.time.take(this.placed.then((handle) => handle.evaluate(question)));
   }
   /** Throws if the target now stands for something else. */
   readonly check = async () => {
-    const change = await answered(this.handle.evaluate((guard) => guard.changed()));
+    const change = await this.ask((guard) => guard.changed());
     if (change) throw new TargetChanged({ change, input: "none" });
   };
-  readonly identity = () => answered(this.handle.evaluate((guard) => guard.identity));
+  readonly identity = () => this.ask((guard) => guard.identity);
   async [Symbol.asyncDispose]() {
     await this.stop();
   }
@@ -621,8 +654,8 @@ export class TargetGuard {
   };
   private stopped: Promise<ReturnType<Guard["stop"]> | undefined> | undefined;
   readonly stop = () =>
-    (this.stopped ??= answered(this.handle.evaluate((guard) => guard.stop())).finally(() =>
-      dispose(this.handle),
+    (this.stopped ??= this.ask((guard) => guard.stop()).finally(
+      () => void this.placed.then(dispose, () => {}),
     ));
 }
 
@@ -637,27 +670,36 @@ export class HeldTarget {
   private readonly records: PageRecords | undefined;
   private expected: TargetIdentity | undefined;
   private readonly at: PageTask["at"];
+  private readonly time: CheckTime;
   private constructor(
     locator: Locator,
     at: PageTask["at"],
     byRef: boolean,
     known: PageRecords | undefined,
     expected: TargetIdentity | undefined,
+    time: CheckTime,
   ) {
     this.locator = locator;
     this.at = at;
     this.byRef = byRef;
     this.records = known;
     this.expected = expected;
+    this.time = time;
   }
 
   /**
    * Reads what `locator` stands for now, without waiting for it: a target the page has yet to
    * show is read once it does. `byRef` reads what its snapshot showed instead.
    */
-  static async hold(page: Page, locator: Locator, byRef: boolean, at: PageTask["at"] = "press") {
+  static async hold(
+    page: Page,
+    locator: Locator,
+    byRef: boolean,
+    at: PageTask["at"] = "press",
+    time = new CheckTime(),
+  ) {
     const known = records.get(page);
-    const expected = await answered(
+    const expected = await time.take(
       (async () => {
         const elements = await locator.elementHandles();
         const [element] = elements;
@@ -665,50 +707,40 @@ export class HeldTarget {
           if (!element || elements.length !== 1) return undefined;
           const frame = known ? await element.ownerFrame() : null;
           const recorded = frame ? known?.frames.get(frame) : undefined;
-          const guard = await HeldTarget.guardOn(element, {
-            recorded,
-            byRef,
-            acted: known?.acted,
-            at,
-          });
-          const identity = await guard.identity();
-          await guard.stop();
-          return identity;
+          return await element.evaluate(
+            pageTargets as (element: unknown, task: unknown) => TargetIdentity,
+            { recorded, byRef, acted: known?.acted, at },
+          );
         } finally {
           for (const each of elements) dispose(each);
         }
       })(),
     );
-    return new HeldTarget(locator, at, byRef, known, expected);
+    return new HeldTarget(locator, at, byRef, known, expected, time);
   }
 
   private static async guardOn(
     element: ElementHandle,
     task: Omit<PageTask, "recorded"> & { recorded?: JSHandle<Recorded> | undefined },
   ) {
-    return new TargetGuard(
-      (await element.evaluateHandle(
-        pageTargets as (element: unknown, task: unknown) => Guard,
-        task,
-      )) as JSHandle<Guard>,
-    );
+    return (await element.evaluateHandle(
+      pageTargets as (element: unknown, task: unknown) => Guard,
+      task,
+    )) as JSHandle<Guard>;
   }
 
   /** Guards `element`, which this target resolved to. Throws if it already stands for another. */
   async guard(element: ElementHandle, timeoutMs: number) {
-    const frame = this.records ? await answered(element.ownerFrame()) : undefined;
-    const guard = await answered(
-      HeldTarget.guardOn(element, {
-        expected: this.expected,
-        recorded: frame ? this.records?.frames.get(frame) : undefined,
-        byRef: this.byRef,
-        acted: this.records?.acted,
-        at: this.at,
-        forMs: Math.ceil(timeoutMs),
-      }),
-      timeoutMs,
-    );
-    if (!guard) return undefined;
+    const frame = this.records ? await this.time.take(element.ownerFrame()) : undefined;
+    const placed = HeldTarget.guardOn(element, {
+      expected: this.expected,
+      recorded: frame ? this.records?.frames.get(frame) : undefined,
+      byRef: this.byRef,
+      acted: this.records?.acted,
+      at: this.at,
+      forMs: Math.ceil(timeoutMs),
+    });
+    const guard = new TargetGuard(placed, this.time);
     this.expected ??= await guard.identity();
     try {
       await guard.check();
@@ -721,7 +753,7 @@ export class HeldTarget {
 
   /** Guards the one element the page shows for this target now, if it does. */
   async guardNow(timeoutMs: number) {
-    const elements = (await answered((async () => this.locator.elementHandles())())) ?? [];
+    const elements = (await this.time.take((async () => this.locator.elementHandles())())) ?? [];
     try {
       return elements.length === 1 ? await this.guard(elements[0]!, timeoutMs) : undefined;
     } finally {
@@ -735,7 +767,7 @@ export class HeldTarget {
    */
   async act<A>(
     remaining: () => number,
-    send: (element: ElementHandle, guard: TargetGuard | undefined) => Promise<A>,
+    send: (element: ElementHandle, guard: TargetGuard) => Promise<A>,
   ): Promise<A> {
     const deadline = Date.now() + remaining();
     for (;;) {
@@ -747,7 +779,7 @@ export class HeldTarget {
         try {
           result = await send(element, guard);
         } catch (cause) {
-          const end = await guard?.stop();
+          const end = await guard.stop();
           const changed = end && changedAt(end);
           if (changed) throw changed;
           const message = cause instanceof Error ? cause.message : "";
@@ -760,7 +792,7 @@ export class HeldTarget {
             );
           continue;
         }
-        await guard?.end();
+        await guard.end();
         return result;
       } finally {
         dispose(element);

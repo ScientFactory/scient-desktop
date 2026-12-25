@@ -33,7 +33,12 @@ import { rawAsset } from "../rawAsset.ts";
 import type { BrowserRecordingFrameRate } from "@t3tools/contracts/preview";
 import * as Function from "effect/Function";
 // SCIENT-FORK
-import { HeldTarget, recordTargets, TargetChanged } from "../scient/browser/TargetIdentity.ts";
+import {
+  CheckTime,
+  HeldTarget,
+  recordTargets,
+  TargetChanged,
+} from "../scient/browser/TargetIdentity.ts";
 // SCIENT-FORK
 import {
   collapsedSections,
@@ -1278,7 +1283,8 @@ const holdTarget = (
   locator: Locator,
   selector: string | undefined,
   at?: "press" | "hover" | "drop",
-) => HeldTarget.hold(page, locator, /^\s*aria-ref\s*=/.test(selector ?? ""), at);
+  time?: CheckTime,
+) => HeldTarget.hold(page, locator, /^\s*aria-ref\s*=/.test(selector ?? ""), at, time);
 /** Says how the target changed, when that is why `run` was stopped, and what was sent. */
 const refusingChanges = async <A>(page: Page, action: string, run: () => Promise<A>) => {
   try {
@@ -1401,7 +1407,7 @@ const clickTarget = async (
             .catch((cause: Error) => {
               if (cause.name !== "TimeoutError") throw cause;
             });
-          await guard?.check();
+          await guard.check();
           assertCurrent();
           return element.click({ ...options, timeout: timeout() });
         });
@@ -1883,7 +1889,7 @@ export const hover = async (
       held.act(remaining, async (element, guard) => {
         await element.waitForElementState("visible", { timeout: remaining() });
         await element.waitForElementState("stable", { timeout: remaining() });
-        await guard?.check();
+        await guard.check();
         assertCurrent();
         return element.hover({ timeout: remaining() });
       }),
@@ -1992,7 +1998,7 @@ export const select = async (
           element.evaluate(optionsShown, { values: input.values, waitMs: remaining() - 250 }),
           remaining(),
         );
-        await guard?.check();
+        await guard.check();
         assertCurrent();
         return element.selectOption(wanted, { timeout: remaining() });
       }),
@@ -2013,9 +2019,10 @@ export const drag = async (
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
   // SCIENT-FORK:START
+  const time = new CheckTime();
   const held = await Promise.all([
-    holdTarget(page, source, input.source),
-    holdTarget(page, target, input.target, "drop"),
+    holdTarget(page, source, input.source, "press", time),
+    holdTarget(page, target, input.target, "drop", time),
   ]);
   // SCIENT-FORK:END
   await pointer(await targetPoint(page, source, {}, remaining), "move");

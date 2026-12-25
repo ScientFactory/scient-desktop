@@ -3,9 +3,20 @@ import {
   type Browser,
   type BrowserContext,
   type CDPSession,
+  type ElementHandle,
+  type JSHandle,
   type Page,
 } from "playwright-core";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 
 import * as ServerBrowserPage from "../../preview/ServerBrowserPage.ts";
 
@@ -28,6 +39,7 @@ beforeEach(async () => {
   cdp = await context.newCDPSession(page);
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await context.close();
 });
 
@@ -481,6 +493,75 @@ describe("a click whose target changes while it waits", () => {
     expect(
       await page.evaluate(`["owner", "date"].map((id) => document.getElementById(id).value)`),
     ).toEqual(["Ada", ""]);
+  });
+
+  it("shares one second across unanswered checks and still reports changes when the page resumes", async () => {
+    const board = `<button id="mark">Save A</button><button id="lane">Lane A</button>`;
+    await show(board);
+    const handles = Object.getPrototypeOf(await page.evaluateHandle("0")) as JSHandle;
+    const elements = Object.getPrototypeOf(await page.$("#mark")) as ElementHandle;
+    const { evaluate } = handles;
+    const never = () => new Promise<never>(() => {});
+    for (const silence of [
+      // No identity read or guard answers, or the guard itself is never placed.
+      () =>
+        vi.spyOn(handles, "evaluate").mockImplementation(function (this: JSHandle, ...args) {
+          // Keep Playwright's ordinary element checks, including the download link check.
+          const task = args[1];
+          if (this.asElement() && !(task && typeof task === "object" && "byRef" in task))
+            return evaluate.apply(this, args);
+          return never();
+        }),
+      () => vi.spyOn(elements, "evaluateHandle").mockImplementation(never),
+    ]) {
+      await show(board);
+      const silent = silence();
+      // Allow for Playwright's own action time on top of the shared second.
+      const timeoutMs = 1_750;
+      const click = { locator: "#mark", timeoutMs };
+      const drag = { source: "#mark", target: "#lane", timeoutMs };
+      expect(await refusal(ServerBrowserPage.click(page, click))).toBe("sent");
+      expect(await refusal(ServerBrowserPage.drag(page, drag))).toBe("sent");
+      silent.mockRestore();
+      expect(await sent()).toEqual(["Save A"]);
+    }
+
+    // One placed too late for its first check still counts.
+    await show(board);
+    const place = elements.evaluateHandle;
+    const late = vi.spyOn(elements, "evaluateHandle").mockImplementation(async function (
+      this: ElementHandle,
+      ...args: Parameters<ElementHandle["evaluateHandle"]>
+    ) {
+      const { waitForElementState } = this;
+      const placed = new Promise<void>((resolve) => {
+        this.waitForElementState = async (...state) => {
+          await waitForElementState.apply(this, state);
+          resolve();
+        };
+      });
+      await placed;
+      await page.evaluate(`mark().textContent = "Save B"`);
+      return place.apply(this, args);
+    } as typeof place);
+    expect(await refusal(ServerBrowserPage.click(page, { locator: "#mark" }))).toMatch(
+      /now reads "Save B", so the click was /,
+    );
+    late.mockRestore();
+    expect(await sent()).toEqual([]);
+
+    // The page stands still for longer than that wait, then shows another item.
+    await show(board);
+    await cdp.send("Debugger.enable");
+    cdp.once("Debugger.paused", () => {
+      // oxlint-disable-next-line effecttsgo/global-timers -- Holds a real page still.
+      setTimeout(() => void cdp.send("Debugger.resume"), 1_500);
+    });
+    const click = ServerBrowserPage.click(page, { locator: "#mark" }, async () => {
+      await page.evaluate(`void setTimeout(() => { debugger; mark().textContent = "Save B"; })`);
+    });
+    expect(await refusal(click)).toMatch(/now reads "Save B", so the click was not sent/);
+    expect(await sent()).toEqual([]);
   });
 
   it("types nothing in a field that becomes another item's once focused", async () => {
