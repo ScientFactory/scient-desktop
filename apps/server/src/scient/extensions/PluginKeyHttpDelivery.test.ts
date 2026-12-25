@@ -235,5 +235,33 @@ it.effect(
         ),
       );
       expect((yield* registered.authorize(scope).pipe(Effect.result))._tag).toBe("Failure");
+      // A setting the plugin no longer declares a key, still bound: its row is named too, and
+      // the server is held to that binding.
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          manifest,
+          JSON.stringify({
+            mcpServers: {
+              api: {
+                type: "http",
+                url: "https://api.example.com/mcp",
+                headers: { Authorization: "Bearer ${TOKEN}", "X-Extra": "${user_config.EXTRA}" },
+              },
+            },
+          }),
+        ),
+      );
+      const extra = { agent, pluginId: "native-plugin-id", envName: "EXTRA" };
+      yield* bindings.bind({ ...extra, accountRef: accountTokenRef(another.accountId) });
+      yield* preparePluginKeyHttpDelivery(providers, runtime, bindings, input);
+      const both = registrations.at(-1)!;
+      expect(both.usesAccounts).toEqual([another.accountId, accountId]);
+      const itsScope = { ...scope, connectorIds: new Set([both.connectorId]) };
+      expect(Object.keys((yield* both.authorize(itsScope)).headers)).toEqual([
+        "Authorization",
+        "X-Extra",
+      ]);
+      yield* bindings.bind({ ...extra, accountRef: accountTokenRef(accountId) });
+      expect((yield* both.authorize(itsScope).pipe(Effect.result))._tag).toBe("Failure");
     }),
 );

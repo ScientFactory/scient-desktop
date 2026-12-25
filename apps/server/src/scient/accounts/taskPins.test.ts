@@ -227,4 +227,37 @@ describe("connectorIsSomeoneElse", () => {
     expect([row(), noa, elsewhere].map((account) => linked(account))).toEqual([false, true, true]);
     expect(linked(row(), "unreadable")).toBe(true);
   });
+
+  it("holds one nobody sorted to every key it sends", () => {
+    const key = (accountId: string) =>
+      ({
+        accountId,
+        name: accountId,
+        details: { kind: "api-key", sites: [], auth: { type: "bearer" } },
+        controls: { access: "allowed", scope: { type: "all-projects" } },
+        secrets: { token: { source: { type: "scient" }, hint: "1111" } },
+      }) as unknown as AccountSummary;
+    const [mine, hers] = [key("acc_keymine01"), key("acc_keyhers01")];
+    const together = (...rows: ReadonlyArray<AccountSummary>) => ({
+      services: servicesOf(rows),
+      ways: rows.map((each) => ({
+        way: { type: "account" as const, accountId: each.accountId },
+        as: rowMark(each),
+      })),
+    });
+    const sends = (keys: ReadonlyArray<AccountSummary>, ...sets: ReturnType<typeof together>[]) =>
+      connectorIsSomeoneElse(
+        pin,
+        { accounts: [row(), noa, mine, hers], accountSets: sets },
+        { ...drive, usesAccounts: keys.map(({ accountId }) => accountId) },
+      );
+    expect(sends([mine, hers])).toBe(false);
+    expect(sends([hers], together(noa, hers))).toBe(true);
+    expect(sends([mine], together(noa, hers))).toBe(false);
+    expect(sends([mine], together(row(), mine), together(noa, hers))).toBe(false);
+    // regression: with a second key beside it, the one put with her was never asked about.
+    expect(sends([mine, hers], together(noa, hers))).toBe(true);
+    expect(sends([mine, hers], together(row(), mine), together(noa, hers))).toBe(true);
+    expect(sends([mine, hers], together(row(), mine, hers))).toBe(false);
+  });
 });

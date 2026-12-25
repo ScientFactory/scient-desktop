@@ -2139,9 +2139,10 @@ profile than Main, where the pin's check looked. A connector the person put with
 (`connectorIsSomeoneElse`): sorted, not confirmed as the pinned row's now, and it or the account it was
 put with or set apart from (`services`) at a service that row opens. Removing or renaming the row it was
 put with frees nothing, and signed in again or given another key it is nobody's until the person says whose it
-is. The runtime asks it of the record the request goes out with (`refuses`). One nobody sorted, itself or by its row,
-may be anyone's and stays usable. A plugin's own server that sends a saved key is asked the same by that key's row
-(`registerPluginKeyHttp`'s `usesAccounts`), though it is in no inventory to sort. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
+is. The runtime asks it of the record the request goes out with (`refuses`). One nobody sorted, itself or by a row it uses,
+may be anyone's and stays usable; one that sends several keys is asked of each, since any may be another account's. A plugin's own server that sends a saved key is asked the same by that key's row
+(`registerPluginKeyHttp`'s `usesAccounts`), though it is in no inventory to sort. Every setting its headers take is
+held to the binding it had when the server was prepared, one the plugin no longer declares a key included. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
 tools once a session (OMP) may keep the empty list of a refused run until its session starts again. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 

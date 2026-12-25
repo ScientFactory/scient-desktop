@@ -69,6 +69,14 @@ export const preparePluginKeyHttpDelivery = Effect.fn("PluginKeyHttpDelivery.pre
     const expectedRefs = new Map(
       initialEligibility.keys.map((key) => [key.envName, key.accountRef]),
     );
+    // A setting the plugin no longer declares a key may still be bound and fill a header. It is
+    // held to that binding too, so whose key a server sends is known and can't change under it.
+    const undeclared = [...new Set(servers.flatMap((server) => server.envNames))].filter(
+      (envName) => !expectedRefs.has(envName),
+    );
+    if (undeclared.length > 0)
+      for (const key of (yield* bindings.list(target, undeclared)).keys)
+        expectedRefs.set(key.envName, key.accountRef);
     const bindingIdentity = fingerprint(
       initialEligibility.keys.map((key) => [key.envName, key.accountRef]),
     );

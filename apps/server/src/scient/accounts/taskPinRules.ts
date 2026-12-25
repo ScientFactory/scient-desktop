@@ -1,7 +1,6 @@
 /** What a task pin allows, read wherever an account is used: the scheduler and Accounts alike. */
 import {
   confirmedWays,
-  connectorRow,
   connectorService,
   servicesOf,
   signInAddress,
@@ -162,7 +161,7 @@ export function otherWays(
 }
 
 /**
- * Whether a connector the person sorted, itself or by its row, is not, as far as they said, the pinned sign-in's account,
+ * Whether a connector the person sorted, itself or by a row it uses, is not, as far as they said, the pinned sign-in's account,
  * at a service the task runs at: put with another, set apart, or signed in again since. One they
  * never sorted stays usable; when the pin or its row can't be read, any they sorted is refused.
  */
@@ -184,24 +183,32 @@ export function connectorIsSomeoneElse(
     return true;
   const isIt = (way: AccountWayRef) =>
     way.type === "connector" && way.connectorId === connector.connectorId;
-  const its = connectorRow(connector);
-  const said =
-    accountSets?.find(({ ways }) => ways.some(({ way }) => isIt(way))) ??
-    // One they didn't sort is whoever its row is.
-    accountSets?.find(({ ways }) =>
-      ways.some(({ way }) => way.type === "account" && way.accountId === its),
-    );
-  if (said === undefined) return false;
+  const own = accountSets?.find(({ ways }) => ways.some(({ way }) => isIt(way)));
+  // One they didn't sort is whoever its rows are: every key it sends, since any may be another's.
+  const said = own
+    ? [{ set: own, is: isIt }]
+    : (connector.usesAccounts ?? []).flatMap((id) => {
+        const is = (way: AccountWayRef) => way.type === "account" && way.accountId === id;
+        const set = accountSets?.find(({ ways }) => ways.some(({ way }) => is(way)));
+        return set ? [{ set, is }] : [];
+      });
+  if (said.length === 0) return false;
   if (pin === "unreadable") return true;
   const row = accounts.find(({ accountId }) => accountId === pin.accountId);
   if (!stillPinned(pin, row)) return true;
-  const waysOf = confirmedWays({ accounts, connectors: [connector], sets: accountSets });
-  if (waysOf({ type: "account", accountId: row.accountId }).some(isIt)) return false;
-  const beside = accounts.filter(({ accountId }) =>
-    said.ways.some(({ way }) => way.type === "account" && way.accountId === accountId),
-  );
-  const services = [connectorService(connector), ...(said.services ?? []), ...servicesOf(beside)];
-  return servicesOf([row]).some((service) => services.includes(service));
+  const pinned = confirmedWays({ accounts, connectors: [connector], sets: accountSets })({
+    type: "account",
+    accountId: row.accountId,
+  });
+  const at = servicesOf([row]);
+  return said.some(({ set, is }) => {
+    if (pinned.some(is)) return false;
+    const beside = accounts.filter(({ accountId }) =>
+      set.ways.some(({ way }) => way.type === "account" && way.accountId === accountId),
+    );
+    const services = [connectorService(connector), ...(set.services ?? []), ...servicesOf(beside)];
+    return at.some((service) => services.includes(service));
+  });
 }
 
 /**
