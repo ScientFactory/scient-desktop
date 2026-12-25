@@ -145,6 +145,8 @@ it.effect(
       expect(Object.values(delivery.serverNames)).toEqual(["plugin:sample:api"]);
       expect(JSON.stringify(delivery).includes(original)).toBe(false);
       const registered = registrations[0]!;
+      // Whose it is goes with it: a scheduled run is held to its account by the key it sends.
+      expect(registered.usesAccounts).toEqual([accountId]);
       const scope: McpThreadInvocationScope = {
         environmentId: EnvironmentId.make("synthetic"),
         capabilities: new Set(),
@@ -233,5 +235,54 @@ it.effect(
         ),
       );
       expect((yield* registered.authorize(scope).pipe(Effect.result))._tag).toBe("Failure");
+      // A setting the plugin no longer declares a key, still bound: its row is named too, and
+      // the server is held to that binding.
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          manifest,
+          JSON.stringify({
+            mcpServers: {
+              api: {
+                type: "http",
+                url: "https://api.example.com/mcp",
+                headers: { Authorization: "Bearer ${TOKEN}", "X-Extra": "${user_config.EXTRA}" },
+              },
+            },
+          }),
+        ),
+      );
+      const extra = { agent, pluginId: "native-plugin-id", envName: "EXTRA" };
+      yield* bindings.bind({ ...extra, accountRef: accountTokenRef(another.accountId) });
+      // Bound just after it was read as unbound, the server is left out: nothing says whose it is.
+      const readBefore: typeof bindings = {
+        ...bindings,
+        list: (target, keys, origins) =>
+          bindings.list(target, keys, origins).pipe(
+            Effect.map((listed) => ({
+              ...listed,
+              keys: listed.keys.map((key) =>
+                key.envName === "EXTRA"
+                  ? { envName: key.envName, origins: key.origins, available: key.available }
+                  : key,
+              ),
+            })),
+          ),
+      };
+      const before = registrations.length;
+      yield* preparePluginKeyHttpDelivery(providers, runtime, readBefore, input);
+      expect(registrations).toHaveLength(before);
+      yield* preparePluginKeyHttpDelivery(providers, runtime, bindings, input);
+      const both = registrations.at(-1)!;
+      expect(both.usesAccounts).toEqual([another.accountId, accountId]);
+      const itsScope = { ...scope, connectorIds: new Set([both.connectorId]) };
+      expect(Object.keys((yield* both.authorize(itsScope)).headers)).toEqual([
+        "Authorization",
+        "X-Extra",
+      ]);
+      yield* bindings.bind({ ...extra, accountRef: accountTokenRef(accountId) });
+      expect((yield* both.authorize(itsScope).pipe(Effect.result))._tag).toBe("Failure");
+      // Bound to another row, it registers apart, so a call checked against one can't be sent as the other.
+      yield* preparePluginKeyHttpDelivery(providers, runtime, bindings, input);
+      expect(registrations.at(-1)!.connectorId).not.toBe(both.connectorId);
     }),
 );

@@ -97,6 +97,11 @@ export const customModelsTestMethods = {
 
 /** Scient's settings capabilities; the settings layers build it with the settings service. */
 interface ScientServerSettingsShape extends CustomModelSettingsMethods {
+  /** The keys chosen for the Library; fails when the settings file does not read. */
+  readonly readLibraryKeys: Effect.Effect<
+    ServerSettings["scientSources"]["keys"],
+    ServerSettingsError
+  >;
   /** Authoritative project deletion. Server-only: no RPC exposes it. */
   readonly removeProjectSettingsOverrides: (
     projectIds: ReadonlyArray<ProjectId>,

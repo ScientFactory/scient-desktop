@@ -6175,6 +6175,9 @@ export const layerWsRpc = (
               observeRpcEffect,
               observeRpcStream,
               check: accountUserRuns.check,
+              pinTask: accountUserRuns.pinTask,
+              saveTask: (input) =>
+                authorizeEffect(AuthOrchestrationOperateScope, accountUserRuns.saveTask(input)),
               tabShows: accountUserRuns.tabShows,
               paperForSource: accountUserRuns.paperForSource,
               papers: accountUserRuns.papers,

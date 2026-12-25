@@ -9,8 +9,10 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpPluginKeyPolicy } from "@t3tools/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";
+import { boundAccountId } from "../accounts/AccountBoundRef.ts";
 import type { ConnectorRuntimeShape, EligibleConnector } from "./ExtensionsServices.ts";
 import type { PluginKeyBindings } from "./PluginKeyBindings.ts";
 import { readLocalPluginContents, readLocalPluginKeyHttpServers } from "./LocalPluginContents.ts";
@@ -67,11 +69,20 @@ export const preparePluginKeyHttpDelivery = Effect.fn("PluginKeyHttpDelivery.pre
     const expectedRefs = new Map(
       initialEligibility.keys.map((key) => [key.envName, key.accountRef]),
     );
-    const bindingIdentity = fingerprint(
-      initialEligibility.keys.map((key) => [key.envName, key.accountRef]),
+    // A setting the plugin no longer declares a key may still be bound and fill a header. It is
+    // held to that binding too, so whose key a server sends is known and can't change under it.
+    const undeclared = [...new Set(servers.flatMap((server) => server.envNames))].filter(
+      (envName) => !expectedRefs.has(envName),
     );
+    if (undeclared.length > 0)
+      for (const key of (yield* bindings.list(target, undeclared)).keys)
+        expectedRefs.set(key.envName, key.accountRef);
+    // Every binding a server is held to: another key in a setting's place is another registration.
+    const bindingIdentity = fingerprint([...expectedRefs]);
     for (const server of servers) {
       if (provider.driver === "codex" && isReservedConnectorServerName(server.name)) continue;
+      // One bound only after it was read here would be sent as whatever it is bound to by then.
+      if (server.envNames.some((envName) => expectedRefs.get(envName) === undefined)) continue;
       const origin = new URL(server.url).origin;
       const originAllowed = yield* Effect.forEach(server.envNames, (envName) =>
         bindings.resolveKey({
@@ -163,6 +174,11 @@ export const preparePluginKeyHttpDelivery = Effect.fn("PluginKeyHttpDelivery.pre
           displayName: `${policy.pluginName}: ${server.name}`,
           url: server.url,
           projectId: input.projectId,
+          // By the setting each is for, as a stored connector's keys are.
+          usesAccounts: server.envNames.toSorted().flatMap((envName) => {
+            const ref = expectedRefs.get(envName);
+            return ref === undefined ? [] : Option.toArray(boundAccountId(ref));
+          }),
           authorize,
         }),
       );

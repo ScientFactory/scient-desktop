@@ -28,6 +28,7 @@ import { signedOutOnPurpose } from "./AccountDecisions.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { recordRenewal } from "./agent/guardedSignIn.ts";
 import { renewAccount, worthChecking } from "./checkAccounts.ts";
+import { checkAddress } from "./checkAddress.ts";
 import { mayAskCode, personActive, type SignInFactor } from "./signInCodes.ts";
 import { signedOutHere } from "./signOuts.ts";
 import { pinBinds, waitReason } from "./taskPinRules.ts";
@@ -168,7 +169,7 @@ export function renewalTurn(input: {
       return (
         account.details.kind === "website" &&
         !googleRow(account) &&
-        worthChecking(account) &&
+        checkAddress(account) !== undefined &&
         !loginHeld(account, logins.of(account).newest, input.now) &&
         (renewed < Date.parse(since) || input.now - renewed >= PIN_WAIT_LOOK_MS)
       );
@@ -214,7 +215,8 @@ export function renewalTurn(input: {
     const away = !input.personActive && mayAskCode(input.factors[account.accountId]);
     return {
       account,
-      lookOnly: !input.renewAutomatically || kept || away,
+      // A task may wait on a password never used here: its first look never types it.
+      lookOnly: !input.renewAutomatically || kept || away || !worthChecking(account),
       defers: input.renewAutomatically && !kept,
       lane: laneOf.get(account)!,
     };

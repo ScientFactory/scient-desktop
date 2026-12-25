@@ -313,6 +313,46 @@ compares fixed-length SHA-256 digests with `timingSafeEqual`, returning only `ne
 `password-changed` or `same` and the matching account id. Optional `profileId` separates accounts
 with the same origin and username in different profiles.
 
+### Whose account a way is
+
+An account belongs to its service; Scient holds ways into it (rows and connectors).
+`@t3tools/shared/scientAccountIdentity` computes which ways are one account, on every read. Nothing
+about identity is written on a row, and two relations are never mixed:
+
+- **Shown together** (`accountServices`), to look at only: one service (`serviceOf`, the registrable
+  domain and a short alias table) and one username, its domain forms included. A connector sits with
+  the row it acts as, and keys of one value together.
+- **Confirmed** (`confirmedWays`), which may be acted on: the same non-empty username, exactly the same
+  sites and the same sign-in address, query and fragment included (`signInAddress`: a tenant can be only there); a
+  connector whose only credential is that row (`usesAccounts`); or ways the person put together. A university's row is
+  never confirmed by likeness. Each way is in exactly one confirmed account.
+
+The person's sorting is the only thing stored: `accountSets`, written by `accounts.sort`. A way in a
+set is no longer guessed about; a set of one is an account of its own. A set is all there is to its
+account: a copy of one of its rows, kept out before or saved later, joins only when the person says so,
+or the first connector put beside a row they set apart would bring back what they set it apart from.
+A row nobody sorted brings its own copies along when it is first sorted (`sameAccount`). A connector and
+the one row it uses are always sorted together (`inseparable`), so one given another key later is known to
+have been put somewhere. A way left
+alone when the rest of its set is taken away stays an account of its own (`withSorting`). A set also keeps
+the `services` its rows, and the sets they came from, were at, since a connector names none of them. Each member keeps what it was
+(`as`: username and tenant; for a key, which key it holds, by the hint Scient shows and when Scient last wrote another
+(`changedAt`), since two keys can end alike; for a connector, its
+`authRevision` and the rows it uses; the steps of it that only said a local program restarted or lists
+other tools are counted apart, `toolsRevision`, and change nothing). Once that differs the way is confirmed no
+longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
+says no name, is still shown there. "Same account as…" lists confirmed accounts (`accountTargets`), never
+the guesses shown with them, so two tenants with one username are two choices, told apart by name, site,
+address or profile (`tellApart`, as "Runs as" does). It joins the way that names the one chosen, and keeps
+what was said of that way only while it is who that was said of. A sorting names the sets it saw (`was`) and is refused when they
+changed since, so an Undo pressed late never overwrites a newer choice.
+
+**Services** (`ServicesDialog.tsx`, protocol 14) shows the first relation. Its "Turn off for agents"
+writes each listed way's own control (Source Control's login is only listed: it is managed there), so there is no second, account-level permission to combine, and
+a way added later follows its own setting. Its Undo puts each way back only while it is still at the
+version this change wrote (`useAgentsAccess`). Tasks use only the second relation, and agents see it as
+`sameAccount` in `scient_accounts_list`. Papers, sign-ins and shares choose rows as before.
+
 ### Browser profiles
 
 Profiles are upstream T3 (`browserProfile.ts`, client settings `browserProfiles`). Scient keeps a
@@ -1112,7 +1152,7 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
 ## The user's side
 
 - **Settings → Accounts & secrets**: the global switch and the sign-ins added on purpose, then one
-  row each for lists that grow on their own (Saved passwords, API keys, Apps and connectors you
+  row each for lists that grow on their own (Services, Saved passwords, API keys, Apps and connectors you
   sign in to in Claude, Codex, Droid, Source Control or Extensions), each opening a dialog; then browser profiles, each opening
   its sites (its sign-in rows with access and status, then other cookie sites), and password stores. The route stays `/settings/accounts`.
   Built from the existing settings components; labels say what a thing is and status appears only
@@ -1955,15 +1995,20 @@ own write when the row changed since. The desktop window's quiet visits
 `automaticSignInOnHold` stops it, because something keeps ending it.
 
 **Pinned scheduled tasks** (`taskPins.ts`, rules in `taskPinRules.ts`).
-`scient_account_manage pin_task` keeps a pin (`taskPins`, persisted) until an explicit unpin. A
-pin records:
+The task editor's "Runs as" (`accounts.saveTask`), Services (`accounts.pinTask`) and
+`scient_account_manage pin_task` keep a pin (`taskPins`, persisted) until an explicit unpin; all go
+through `pinTask.ts`. A pin records:
 
 - the task;
-- the row, its profile and its username (a row with none can't be pinned);
+- the row, its profile, its username (a row with none can't be pinned), its sites and its sign-in
+  address. The row may open more sites since, never others;
+- `anyWay`, unless the task is held to this row (`only`). Pins made before it are held;
 - this server's environment;
 - the project that made it.
 
-A pin binds only that project's tasks, and only that project can replace or remove it. Stored pins
+A pin holds only in the project it was made in. A task moved to another project by anything but its
+editor, which saves the account with it, stops until its account is chosen again (`PINNED_ELSEWHERE`).
+An agent can replace or remove only its own project's pins. Stored pins
 are read one by one (`readTaskPins`). One that can't be read, such as an earlier shape, never
 stops Accounts loading: its task stays blocked until it is pinned again, and Activity names it
 once.
@@ -1973,8 +2018,11 @@ once.
 
 - the sign-in is on another computer, or was removed;
 - it moved to another profile;
-- it is now someone else (`loginUserKey`);
-- it is Off, or out of the task's project.
+- it is now someone else (`loginUserKey`), or signs in at another address or to other sites;
+- it or its profile is Off, or out of the task's project.
+
+A row or profile set to Ask, and not approved for the project or thread, is `not-allowed` too, before
+any visit: nobody is there to answer.
 
 It reads `signed-out` without a visit from an open `sign-in:` entry or a sign-out on purpose. It
 uses Google's per-address session report for Google session rows. For other rows it visits the
@@ -1993,6 +2041,50 @@ failed navigation (the browser's `navigation_network` failure of the open itself
 a page that never loads or a sign-in that failed otherwise is `unreachable`. The class comes from
 this visit, not the row: a university that keeps its last signed-in through a failed visit is still
 `unreachable` for the run.
+
+**Another way in.** When the chosen row is signed out, out of reach or not usable by the task, and the
+pin has `anyWay`, the gate looks at its `otherWays`: confirmed the same account, opening every site the
+chosen row does at the same sign-in address, and usable by the task's project without asking, profile
+included, so one set to Ask counts only once approved for the project. It is looked at in its own profile but where the chosen row is checked (`lookBeforeRun`'s `insteadOf`),
+since it can list its sites in another order. One counts for nothing while another row here, not confirmed
+the same, has its username where a look could show it (`showTogether`: one's site holds or lies under
+the other's, or both are asked on one page, as all of Microsoft's are): the look reads a username, so it could
+take one tenant for the other. Google's own session rows are never another way: their state is what Google last
+said, which no look can renew. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
+instead. Another way that shows someone else is only passed over: it is never used, and which way is
+looked at first must not decide whether the task runs. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
+written with the verdict. Only a look that worked changes `using`; a failed one leaves it. A run therefore has one row and one profile: `pinInUse` gives every check
+below the way its gate verified, and a `using` that is a way no longer is refused (`WAY_GONE`), never
+swapped. The chosen row passing clears it. A chosen row that changed stops the task whatever else is
+saved; one that was removed hands the pin to another way in the same write (`withPinsMoved`), and a run
+already going stops, since nothing has looked at that way, as it is saved now, for it. A wait for the removed row, and what
+still asks the person about it, goes to the new one if it was seen signed out; otherwise the task waits
+for a `check` of it. Earlier builds ignore these fields
+and hold the task to its chosen row. They also drop `accountSets` when they save, so what the person
+sorted has to be sorted again after going back to one.
+
+**Saving a task with its account** (`accounts.saveTask`, `saveTaskAs`) is one server operation in the
+task's edit lane (`withTaskEdit`), which its gate waits for: no run starts in between. The pin and the
+task live in two stores, so while both are written the pin is `held`: an entry that says no account,
+which reads as one that can't be read and blocks the task. A refused save puts the old pin back; a stop
+half way, or a pin that can't be written, leaves the task waiting to be pinned, never running as the
+wrong account. A save that lets go of the account writes the task first (`LettingGo` lets it become
+webhook-run) and drops the pin after. It takes the settings permission and the one an ordinary task
+save takes.
+
+Changing only how a task runs as its sign-in ("Only with…") edits its pin, so a run still waiting for
+that sign-in goes on waiting. Every pin write waits for a save going on (`updateTaskPin` runs in the
+task's edit lane), so none, a run's own verdict included, takes the held pin for no pin.
+
+Every change from the person's own screens names the pin it replaces (`was`, an `AccountTaskPin.mark`)
+and is refused once it is another, as a save over a newer task revision is. Undo of an unpin also names
+the pin it gives back (`undo`) and is refused when the sign-in is by then someone else's, and a new
+choice who the sign-in was when it was chosen (`as`, its `choiceMark`: profile and sites too). One that names nobody only changes
+how the task runs as who it already does. A pin whose row is someone else's by now is shown with no
+account ("Sign-in unavailable"), never under whoever the row is. A task edited
+or paused while its gate looked never starts with what was read before: the row's `updated_at` is
+compared as the run is marked started, and the task is read and looked at again. One that became
+webhook-run by then sends nothing: only a delivery runs it.
 
 Once a pin was read, a check that fails, a defect included, never lets the run through: it
 returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than
@@ -2023,9 +2115,10 @@ until the task waits anew; the same holds for the `sign-in:` entry. A sign-in wa
 finds the row signed out again starts a new wait, and asks once more: the sign-in that answered it
 settled its entry. A blocked run that changes nothing on the pin writes nothing, so it publishes
 no change. `withNeedsYouSettled` keeps that entry only while the pin waits for one
-of those, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
+of those, or its pin can't be read, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
 Renewal looks at a row a `computer` or `check` wait of an enabled task its pin binds is on
-(`pinWaitsOf`) in its front lane: in the first turn after the wait began, then once an hour
+(`pinWaitsOf`) in its front lane, a saved password never used here included (its first look
+never types it): in the first turn after the wait began, then once an hour
 (`PIN_WAIT_LOOK_MS`) while it lasts, after the rows a person came back for. One such row a turn,
 the least recently looked at first, and a turn after one spent on such a row a row due its renewal
 goes first, so waits never starve renewals.
@@ -2036,8 +2129,23 @@ profile or username changed (reason `pinned`). `forSession` lists only the pinne
 run's tabs, existing ones included, are in it. Papers the run asks for carry the task
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
-signs in. A run whose records the route can't read is `UNKNOWN_RUN`, which no website row or
-profile serves. API keys aren't bound.
+signs in, and a saved sign-in a connector uses is held to the pin on each request, a warm copy's too. A
+copy running for another run, a chat's included, holds that run's session: a request whose task and pin
+(`runsAs`) aren't the ones it was started for never reaches it. That copy stops, with what it still had
+running, and the request starts its own in the same agent session, as after any stop
+(`ensureProcess`), or gets the reason it may not have one. A
+connector has one session, so a run whose row names no profile is refused while new tabs open in another
+profile than Main, where the pin's check looked. A connector the person put with another account at the pin's service is refused
+(`connectorIsSomeoneElse`): sorted, not confirmed as the pinned row's now, and it or the account it was
+put with or set apart from (`services`) at a service that row opens. Removing or renaming the row it was
+put with frees nothing, and signed in again or given another key it is nobody's until the person says whose it
+is. The runtime asks it of the record the request goes out with (`refuses`). One nobody sorted, itself or by a row it uses,
+may be anyone's and stays usable; one that sends several keys is asked of each, since any may be another account's. A plugin's own server that sends a saved key is asked the same by that key's row
+(`registerPluginKeyHttp`'s `usesAccounts`), though it is in no inventory to sort. Every setting its headers take is
+held to the binding it had when the server was prepared, one the plugin no longer declares a key included; a server
+with a setting that had none then is not offered, and one prepared after a setting was bound anew is a registration of its own. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
+tools once a session (OMP) may keep the empty list of a refused run until its session starts again. A run whose records
+the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 
 Pinning checks the task where it lives: it must be this project's and not webhook-run, since a
 skipped delivery can't be replayed. The scheduler refuses an edit that makes a pinned task
@@ -2069,8 +2177,9 @@ pin it read already carried the claim, so that earlier run never takes the sign-
 Any other refusal waits for the next sign-in. The gate writes its verdict only onto the pin it decided on, and
 the renewal look returns the settled state, so a sign-in it made counts. Every resume pass drops the
 pins whose task is gone, waiting or not, and with them their task entries, and a stored pin that
-can't be read once the task it names is gone (`dropUnreadable`); it reads the pins before listing
-the tasks, so a pin written for a task just made is never taken for a deleted one. The phone's Needs you card has
+can't be read once the task it names is gone (`dropUnreadable`); it lists the
+tasks again in that task's edit lane, so a pin written just before its new task is never taken for a
+deleted one's. The phone's Needs you card has
 **Sign in** for a sign-in entry: `signInAsPerson` beside the entry's chat, else on the phone's own
 thread id, so its hand-off (push number, codes, the computer's tab) shows on the phone's list.
 

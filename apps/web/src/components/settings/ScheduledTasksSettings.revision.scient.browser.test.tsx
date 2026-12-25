@@ -1,4 +1,10 @@
 import * as Effect from "effect/Effect";
+import {
+  ACCOUNTS_PROTOCOL_14,
+  AccountId,
+  type AccountsSnapshot,
+} from "@t3tools/contracts/scient/accounts";
+import { choiceMark } from "@t3tools/shared/scientAccountIdentity";
 import { RegistryContext } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -14,6 +20,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { accountsState } from "~/scient/accounts/accountsState";
 import { toastManager } from "../ui/toast";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
 
@@ -57,6 +64,9 @@ const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
+  accounts: undefined as AccountsSnapshot | undefined,
+  saveAs: vi.fn(),
+  canWrite: true,
 }));
 const permitted = Atom.make(true);
 const taskList = Atom.make<AsyncResult.AsyncResult<{ readonly tasks: ScheduledTask[] }>>(
@@ -81,6 +91,11 @@ function setup() {
     },
   ]);
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ task: opened }));
+  state.accounts = undefined;
+  state.canWrite = true;
+  state.saveAs.mockReset().mockReturnValue(Effect.succeed({ task: opened }));
+  vi.spyOn(accountsState.saveTask, "run").mockImplementation(state.saveAs);
+  vi.spyOn(accountsState.saveTask, "permissionAtom").mockReturnValue(permitted);
 }
 
 function environment() {
@@ -93,6 +108,10 @@ function environment() {
   };
 }
 
+vi.mock(import("~/scient/accounts/useAccounts"), async (original) => ({
+  ...(await original()),
+  useAccounts: (() => ({ data: state.accounts, canWrite: state.canWrite })) as never,
+}));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
@@ -209,5 +228,138 @@ describe("ScheduledTasksSettings: edits of a task changed elsewhere", () => {
       .element(page.getByRole("textbox", { name: "Name" }))
       .toHaveValue("Review issues daily");
     toasts.mockRestore();
+  });
+});
+
+describe("ScheduledTasksSettings: the account a task runs as", () => {
+  const accountId = AccountId.make("acc_journal0");
+  const setupAccount = (pinned: boolean) => {
+    setup();
+    state.accounts = {
+      accountsProtocol: ACCOUNTS_PROTOCOL_14,
+      accounts: [
+        {
+          accountId,
+          name: "Journal",
+          details: { kind: "website", sites: ["https://journal.example.com"], username: "ada" },
+        },
+      ],
+      taskPins: pinned
+        ? [{ scheduledTaskId: opened.id, accountId, anyWay: true, mark: "ada" }]
+        : [],
+    } as unknown as AccountsSnapshot;
+  };
+  const save = () => page.getByRole("button", { name: "Save task" }).click();
+
+  it("saves the account that was chosen with the task, in one step, and says if it can't", async () => {
+    setupAccount(false);
+    state.saveAs.mockReturnValueOnce(
+      Effect.fail(new ScheduledTaskError({ message: "Refused.", taskId: opened.id })),
+    );
+    await using _screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    await page.getByLabelText("Runs as").click();
+    // Enter takes what was searched for, never "Any account".
+    await userEvent.fill(page.getByRole("combobox", { name: "Search accounts" }), "ada");
+    await userEvent.keyboard("{Enter}");
+    await save();
+    await vi.waitFor(() => expect(state.saveAs).toHaveBeenCalledOnce());
+    // The form stays open on it, as the person filled it in.
+    await expect.element(page.getByLabelText("Runs as")).toHaveTextContent("ada · Journal");
+    await save();
+    await expect.element(page.getByRole("button", { name: "Save task" })).not.toBeInTheDocument();
+    expect(state.saveAs.mock.lastCall?.[1]?.input).toMatchObject({
+      task: { id: opened.id, enabled: true, expectedRevision: opened.revision },
+      accountId,
+      only: false,
+      was: null,
+      as: choiceMark(state.accounts!.accounts[0]!),
+    });
+    expect(state.upsert).not.toHaveBeenCalled();
+  });
+
+  it("lets go of the account when asked, and says nothing of one left as it was", async () => {
+    setupAccount(true);
+    const taskOnly = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    await save();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    expect(state.saveAs).not.toHaveBeenCalled();
+    await taskOnly.unmount();
+    await using _screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    await page.getByLabelText("Runs as").click();
+    await page.getByRole("option", { name: "Any account" }).click();
+    await save();
+    await vi.waitFor(() => expect(state.saveAs).toHaveBeenCalledOnce());
+    expect(state.saveAs.mock.lastCall?.[1]?.input).toMatchObject({ accountId: null, was: "ada" });
+    expect(state.upsert).toHaveBeenCalledOnce();
+  });
+
+  it("saves nothing over an account chosen elsewhere, or with one that is gone", async () => {
+    setupAccount(false);
+    const toasts = vi.spyOn(toastManager, "add");
+    await using screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    const change = async (next: Partial<AccountsSnapshot>) => {
+      state.accounts = { ...state.accounts!, ...next };
+      await screen.rerender(<ScheduledTasksSettings taskId={opened.id} />);
+    };
+    const choose = async () => {
+      await page.getByLabelText("Runs as").click();
+      await page.getByRole("option", { name: "ada · Journal" }).click();
+    };
+    const { accounts } = state.accounts!;
+    await choose();
+    await change({ accounts: [] });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues daily");
+    await expect.element(page.getByLabelText("Runs as")).toHaveTextContent("Sign-in unavailable");
+    await save();
+    expect(toasts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Could not save scheduled task" }),
+    );
+
+    await change({
+      accounts,
+      taskPins: [{ scheduledTaskId: opened.id, accountId, anyWay: false, mark: "noa" }],
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues weekly");
+    await save();
+    expect(toasts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "This task changed elsewhere" }),
+    );
+    await expect
+      .element(page.getByLabelText("Runs as"))
+      .toHaveTextContent("ada · Only Journal · Main");
+
+    // Found by its profile, one sign-in alone still says whose it is.
+    await page.getByLabelText("Runs as").click();
+    await userEvent.fill(page.getByRole("combobox", { name: "Search accounts" }), "main");
+    await expect
+      .element(page.getByRole("option", { name: "ada · Only Journal · Main" }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    // The same sign-in, someone else's by the time it is saved.
+    await choose();
+    const [row] = accounts;
+    const details = { ...row!.details, username: "noa" } as (typeof row & {})["details"];
+    await change({ accounts: [{ ...row!, details }] });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues again");
+    toasts.mockClear();
+    await save();
+    expect(toasts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "This task changed elsewhere" }),
+    );
+
+    // Accounts that can't be saved to: said, never a task saved without its account.
+    await change({ accounts });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues");
+    await choose();
+    state.canWrite = false;
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review all issues");
+    await save();
+    expect(toasts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Could not save scheduled task" }),
+    );
+    toasts.mockRestore();
+    expect(state.saveAs).not.toHaveBeenCalled();
+    expect(state.upsert).not.toHaveBeenCalled();
   });
 });

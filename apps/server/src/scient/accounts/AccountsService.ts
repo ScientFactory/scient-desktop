@@ -176,6 +176,8 @@ import type {
   AccountPendingInput,
   AccountPendingResult,
   AccountSetControlsInput,
+  AccountSetControlsResult,
+  AccountsSortInput,
   AccountsExternalIdentitiesResult,
   AccountsSnapshot,
   AccountStoresStatus,
@@ -207,6 +209,7 @@ import { AccountId, AccountsError } from "@t3tools/contracts/scient/accounts";
 import * as NodeCrypto from "node:crypto";
 import type { AccountAuthorization } from "@t3tools/shared/scientAccountAuthorization";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type * as Stream from "effect/Stream";
@@ -292,6 +295,12 @@ export const privateKeyId = (use: Pick<AccountPrivateUse, "kind" | "id">) =>
         .digest("hex")
         .slice(0, 40),
   );
+
+/** A row's `updatedAt` only moves forward, so two edits in one millisecond still differ. */
+export const laterThan = (previous: string, at: string) =>
+  Date.parse(at) > Date.parse(previous)
+    ? at
+    : DateTime.formatIso(DateTime.makeUnsafe(Date.parse(previous) + 1));
 
 /** A digest of a typed value, as Accounts records it for a kept row. */
 export const typedDigest = (value: string) =>
@@ -391,10 +400,11 @@ export interface AccountsServiceShape {
    * Pins, updates or (answering `undefined`) unpins one scheduled task, from its pin as it is at
    * the write, so two writers never lose each other's change. A stored pin that can't be read is
    * `undefined` here and stays unless replaced, or `dropUnreadable` (its task is known gone).
+   * `held` leaves one that says no account: whatever happens next, its task waits to be pinned.
    */
   readonly updateTaskPin: (
     scheduledTaskId: string,
-    update: (current: TaskPin | undefined) => TaskPin | undefined,
+    update: (current: TaskPin | undefined) => TaskPin | "held" | undefined,
     options?: { readonly dropUnreadable?: boolean },
   ) => Effect.Effect<void, AccountsError>;
   /**
@@ -531,7 +541,9 @@ export interface AccountsServiceShape {
     by: AccountChangeBy,
   ) => Effect.Effect<void, AccountsError>;
   readonly test: (accountId: AccountId) => Effect.Effect<void, AccountsError>;
-  readonly setControls: (input: AccountSetControlsInput) => Effect.Effect<void, AccountsError>;
+  readonly setControls: (
+    input: AccountSetControlsInput,
+  ) => Effect.Effect<AccountSetControlsResult, AccountsError>;
   /**
    * An agent's typed edit of an account (AMENDMENTS 56), at the version it read. An edit that
    * would widen where a value goes is refused. Recorded in `changes` with the agent's chat.
@@ -567,6 +579,8 @@ export interface AccountsServiceShape {
   readonly setAgentAccess: (enabled: boolean) => Effect.Effect<void, AccountsError>;
   /** "Renew sign-ins automatically": off, renewal only looks. */
   readonly setRenewAutomatically: (enabled: boolean) => Effect.Effect<void, AccountsError>;
+  /** What the person says about which ways in are one account (`scientAccountIdentity`). */
+  readonly sort: (input: AccountsSortInput) => Effect.Effect<void, AccountsError>;
   readonly renewAutomatically: Effect.Effect<boolean>;
   readonly updateProfile: (
     input: BrowserProfileRecordUpdateInput,

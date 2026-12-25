@@ -102,6 +102,8 @@ export interface LocalStart {
  * session and sends the call once more.
  */
 export interface LocalSignInHandler {
+  /** Who a scheduled run is set to be. A program started for another never serves this one. */
+  readonly runsAs?: string | undefined;
   readonly expired: (
     generation: number | undefined,
   ) => Effect.Effect<
@@ -1305,9 +1307,18 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     signIn: LocalSignInHandler | undefined,
     single: boolean,
   ) {
-    if (agent.opening) return yield* Deferred.await(agent.opening);
-    const running = copies.get(agent.id);
-    if (running) return running;
+    // A program started for another run holds that run's session. It ends, with what it still
+    // had running, and this run starts its own as a stopped program's agent does.
+    for (;;) {
+      const awaited = agent.opening;
+      const current = awaited ? yield* Deferred.await(awaited) : copies.get(agent.id);
+      if (current === undefined) {
+        if (awaited) return undefined;
+        break;
+      }
+      if (current.signIn?.runsAs === signIn?.runsAs) return current;
+      yield* stopProcess(current, `${agent.identity.displayName} was closed for another run.`);
+    }
     const opening = Deferred.makeUnsafe<Session | undefined, StartFailure>();
     agent.opening = opening;
     const launch = Effect.gen(function* () {
@@ -1439,8 +1450,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
           return jsonResponse(200, Array.isArray(parsed.value) ? [answer] : answer);
         }
       }
-      if (requests.length === 0 && !copies.has(agent.id)) {
-        // Stale replies and cancellations belong to the old process. Remember only the handshake.
+      const copy = copies.get(agent.id);
+      if (requests.length === 0 && (!copy || copy.signIn?.runsAs !== signIn?.runsAs)) {
+        // Stale replies and cancellations belong to the old process, and another run's program
+        // takes none of this one's. Remember only the handshake.
         const note = messages.find((message) => message.method === "notifications/initialized");
         if (note) agent.initializedNote = note;
         return new Response(null, { status: 202 });

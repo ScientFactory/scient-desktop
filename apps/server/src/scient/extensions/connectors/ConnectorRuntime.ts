@@ -9,7 +9,7 @@ import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import { type AccountSummary, accountName, AccountId } from "@t3tools/contracts/scient/accounts";
 import {
   type ConnectorAddInput,
   type ConnectorHeaderInput,
@@ -46,10 +46,9 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { AccountsService, typedDigest } from "../../accounts/AccountsService.ts";
+import { AccountsService, laterThan, typedDigest } from "../../accounts/AccountsService.ts";
 import { connectorKeyAuth, keepTypedConnectorKeys } from "./connectorKeyMigration.ts";
 import { accountTokenRef, boundAccountId } from "../../accounts/AccountBoundRef.ts";
-import { accountName, type AccountId } from "@t3tools/contracts/scient/accounts";
 import {
   type ConnectorSessionsShape,
   makeConnectorSessions,
@@ -200,7 +199,7 @@ import {
   makeLocalConnectorHost,
 } from "./LocalConnectorProcesses.ts";
 import { hostedAccessOf } from "./LocalConnectorImport.ts";
-import { makeLocalConnectors } from "./LocalConnectors.ts";
+import { makeLocalConnectors, signInAccountOf } from "./LocalConnectors.ts";
 import { makeRunTool, type RunTool } from "./PackageSource.ts";
 
 const MAX_CONNECTORS = 30;
@@ -422,6 +421,22 @@ const authSummary = (auth: ConnectorAuthRecord): ConnectorAuthSummary => {
   }
 };
 
+const isAccountId = Schema.is(AccountId);
+
+/** The Accounts row behind each of a connector's keys and its sign-in, by its record alone. */
+const usesAccounts = ({ auth, local }: ConnectorRecord) => {
+  const keys = [
+    ...(auth.type === "credential" ? [auth.accountRef ?? auth.credentialRef] : []),
+    // By the setting each is for: two that trade places may be two other accounts.
+    ...Object.entries(local?.keys ?? {})
+      .toSorted(([a], [b]) => (a < b ? -1 : 1))
+      .map(([, ref]) => ref),
+  ].flatMap((ref) => Option.toArray(boundAccountId(ref)));
+  const signIn = local && signInAccountOf(local);
+  const rows = [...keys, ...(isAccountId(signIn) ? [signIn] : [])];
+  return rows.length ? { usesAccounts: rows } : {};
+};
+
 const toSummary = (record: ConnectorRecord, view?: ConnectorChoiceView): ConnectorSummary => ({
   connectorId: record.connectorId,
   serverName: record.serverName,
@@ -435,6 +450,8 @@ const toSummary = (record: ConnectorRecord, view?: ConnectorChoiceView): Connect
   status: record.status,
   enabled: record.enabled,
   authRevision: record.authRevision,
+  ...(record.toolsRevision === undefined ? {} : { toolsRevision: record.toolsRevision }),
+  ...usesAccounts(record),
   availability: record.availability,
   ...(record.agents === undefined ? {} : { agents: record.agents }),
   ...(view === undefined ? {} : choiceFieldsOf(record, view)),
@@ -955,6 +972,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly authorize: Parameters<
         NonNullable<ConnectorRuntimeShape["registerPluginKeyHttp"]>
       >[0]["authorize"];
+      readonly usesAccounts: ReadonlyArray<AccountId>;
     }
   >();
   const eligibility = yield* PluginConnectorEligibility;
@@ -1298,7 +1316,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     connectorId: string,
     change: (record: ConnectorRecord, updatedAt: string) => ConnectorRecord,
   ) {
-    const updatedAt = yield* isoNow;
+    const at = yield* isoNow;
     const changed = yield* store.update((current) => {
       const index = current.connectors.findIndex((record) => record.connectorId === connectorId);
       if (index === -1 || !isLive(connectorId)) {
@@ -1307,7 +1325,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         );
       }
       const previous = current.connectors[index]!;
-      const next = change(previous, updatedAt);
+      const next = change(previous, laterThan(previous.updatedAt, at));
       if (next === previous) return Effect.succeed([false, current] as const);
       const connectors = [...current.connectors];
       connectors[index] = next;
@@ -1329,7 +1347,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     projectId: ProjectId,
     chosen: boolean,
   ) {
-    const updatedAt = yield* isoNow;
+    const now = yield* isoNow;
     const changed = yield* store.update((current) => {
       const index = current.connectors.findIndex((record) => record.connectorId === connectorId);
       if (index === -1 || !isLive(connectorId)) {
@@ -1352,7 +1370,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                     type: "projects" as const,
                     projectIds: [...entry.availability.projectIds, projectId],
                   },
-                  updatedAt,
+                  updatedAt: laterThan(entry.updatedAt, now),
                 }
               : entry,
           )
@@ -1400,10 +1418,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         case "stopped":
           return publishChange;
         case "tools-changed":
-          // All providers already compare this revision before reusing their MCP setup.
+          // All providers already compare this revision before reusing their MCP setup. Counted
+          // apart, so whose account it is stays as the person said (`connectorMark`).
           return updateRecord(event.connectorId, (current, updatedAt) => ({
             ...current,
             authRevision: current.authRevision + 1,
+            toolsRevision: (current.toolsRevision ?? 0) + 1,
             updatedAt,
           })).pipe(Effect.ignore);
         case "ready":
@@ -1513,6 +1533,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     record: ConnectorRecord,
     location: ConnectorForwardRequest["location"],
   ): LocalSignInHandler => ({
+    runsAs: location?.runsAs,
     expired: (generation) =>
       observed("connectors.session.refresh")(
         Effect.gen(function* () {
@@ -2867,7 +2888,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             existing.auth.type === "source-control" && existing.auth.account === auth.account
               ? existing.authRevision
               : existing.authRevision + 1,
-          updatedAt,
+          updatedAt: laterThan(existing.updatedAt, updatedAt),
         };
         return Effect.succeed([
           repointed,
@@ -3601,7 +3622,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         removed.delete(connectorId);
         const committed = yield* Effect.gen(function* () {
           const status = yield* restoredStatus(record);
-          const updatedAt = yield* isoNow;
+          const updatedAt = laterThan(record.updatedAt, yield* isoNow);
           // A newer connection to the same service and account stays; this one is not brought
           // back over it. Another account's connection to the address does not stop it.
           yield* store.update((state) =>
@@ -4628,6 +4649,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           record !== undefined && speaksModern(record),
         );
       }
+      // A plugin's keys are in its registration, not its record.
+      const pluginKeys = pluginHttp.get(record.connectorId)?.usesAccounts;
+      const notFor = request.refuses?.({
+        ...toSummary(record),
+        ...(pluginKeys?.length ? { usesAccounts: pluginKeys } : {}),
+      });
+      if (notFor !== undefined) {
+        yield* recordToolUse("denied");
+        yield* recordToolCall("denied", { failureClass: "unavailable" });
+        return connectorUnavailableResponse(request, notFor, speaksModern(record));
+      }
       const reportEra = eraReport(record);
       const providerSessionId = request.scope.thread?.providerSessionId;
       if (providerSessionId === undefined) {
@@ -5123,7 +5155,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         createdAt,
         updatedAt: createdAt,
       };
-      pluginHttp.set(input.connectorId, { record, authorize: input.authorize });
+      pluginHttp.set(input.connectorId, {
+        record,
+        authorize: input.authorize,
+        usesAccounts: input.usesAccounts ?? [],
+      });
       return eligibleOf(record);
     }),
     listStored: Effect.fn("ConnectorRuntime.listStored")(function* () {
@@ -5280,8 +5316,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           );
         const { projectId, chosen } = input.projectChoice;
         yield* checkAvailability({ type: "projects", projectIds: [projectId] });
-        return yield* chooseForProject(input.connectorId, projectId, chosen);
+        yield* chooseForProject(input.connectorId, projectId, chosen);
+        return undefined;
       }
+      // An Undo puts back only On or Off: anything else here is written before its version is read.
+      if (
+        input.ifUpdatedAt !== undefined &&
+        Object.keys(input).some((key) => !["connectorId", "enabled", "ifUpdatedAt"].includes(key))
+      )
+        return yield* extensionsError("invalid-input", "Undo only turns this service on or off.");
       if (input.headers !== undefined) {
         if (
           Object.entries(input).some(
@@ -5292,7 +5335,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             "invalid-input",
             "Save request headers separately from other changes.",
           );
-        return yield* setHeaders(input.connectorId, input.headers);
+        yield* setHeaders(input.connectorId, input.headers);
+        return undefined;
       }
       if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {
@@ -5413,7 +5457,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }
           local = yield* localConnectors.setup(record, input.localSetup);
         }
+        let changedSince = false;
+        let version: string | undefined;
         yield* updateRecord(input.connectorId, (current, updatedAt) => {
+          changedSince = input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== current.updatedAt;
+          if (changedSince) return current;
+          version = updatedAt;
           const nextLocal = local ?? current.local;
           // null gives it to every agent again; a list keeps each agent once.
           const { agents: _previous, ...base } = current;
@@ -5458,9 +5507,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             updatedAt,
           };
         });
+        if (changedSince)
+          return yield* extensionsError(
+            "invalid-input",
+            "This service changed since. It was left as it is.",
+          );
+        return version;
       });
       // New setup is one more change to the connector's folder record: never inside a save.
-      yield* input.localSetup === undefined
+      const version = yield* input.localSetup === undefined
         ? commit
         : authoring.exclusive(input.connectorId)(commit);
       if (rebind !== undefined) {
@@ -5506,6 +5561,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
         if (restarts) yield* localHost.stop(input.connectorId, "Restarting.");
       }
+      return version;
     }),
     remove: Effect.fn("ConnectorRuntime.remove")(function* (input) {
       yield* authoring.exclusive(input.connectorId)(

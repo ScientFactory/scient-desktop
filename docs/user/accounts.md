@@ -103,6 +103,22 @@ When you remove several copies together or change their access, Scient reports h
 succeeded if some failed. **Retry** tries only the failed copies. **Undo** restores only the
 copies that were removed. If a copy changed, review it before trying again.
 
+## Services
+
+**Services** shows everything Scient can use at one service in one place: each account there, and
+every way into it (a saved sign-in, a browser session, a key, a connector, Source Control's GitHub
+login), wherever it is kept. Search finds a service, an account or a website.
+
+Scient puts ways with the same username at one service together. That is a guess, for you to look at:
+it never signs in as someone on the strength of it. When it's wrong, a way's menu has **Same account
+as…** and **Not the same account**. Both move nothing, and the note they show has **Undo**. Once you
+have sorted an account, a sign-in you save later joins it only when you say so.
+
+**Turn off for agents**, beside an account with several ways in, turns off every way listed under it
+except Source Control's GitHub login, which keeps its own settings, and **Undo** puts each back as
+it was. Each way also keeps its own setting. A browser profile where you are signed in stays open to
+agents that may use the profile; the way says so.
+
 ## What agents may use
 
 Open a saved login to see agent access for its browser profiles. Turning off a saved password
@@ -307,9 +323,22 @@ A row that's signed out, or whose last sign-in didn't go through, shows **Sign i
 Scient won't sign it back in by itself; point at its status to see why, such as "Scient waits for
 a password that works" or when it tries again.
 
-A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
-computer. Before each run Scient checks the sign-in still works there, signing back in by itself
-when it can. For Google sessions it uses Google's report for that address. On other sites it
+A scheduled task can run as one account. Choose it under **Runs as** when you edit the task, or ask
+an agent to pin the task. **Any account** leaves the choice to the task. Before each run Scient
+checks that the sign-in you chose still works in its profile on this computer, signing back in by
+itself when it can. When it doesn't work, the run uses another saved sign-in into the same account,
+if one is signed in and you allow agents to use it and its profile. That is the same username at the
+same site saved in another profile, or a sign-in you marked **Same account as…**, never a guess. A Google
+session kept without a password isn't switched to: only Google can say who it is. If you also keep another account with
+that username at the same site, such as one for each organization, only the sign-in you chose is used, until you say they are one account.
+**Only** one sign-in keeps the task to that one. A sign-in or profile set to **Ask me** isn't used,
+because nobody is there to answer: allow it for the task's project, or everywhere. No run ever uses
+someone else's session: when the profile you chose is signed in as another person, the task stops
+and tells you. The run also can't use a connector you said is another account there, or one you sorted
+and then signed in again or gave another key: choose **Same account as…** for it once more. **Services** lists the tasks under
+the account they run as.
+
+For Google sessions it uses Google's report for that address. On other sites it
 checks which user the site shows. If the site doesn't show a username, Scient can recognize
 an unchanged session it started with the pinned username and password. Otherwise the task
 waits for you. An existing pin may need a fresh sign-in with the saved login in that profile.

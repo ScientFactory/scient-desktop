@@ -253,6 +253,13 @@ export const ConnectorSummary = Schema.Struct({
    * derived evidence bind that revision, not merely connected status.
    */
   authRevision: NonNegativeInt,
+  /**
+   * How many of `authRevision`'s steps only said a local program's tools changed: a restart, a
+   * new tool list. They say nothing about whose account it is.
+   */
+  toolsRevision: Schema.optional(NonNegativeInt),
+  /** The Accounts rows it signs in with: its key, or a local one's keys and site sign-in. */
+  usesAccounts: Schema.optional(Schema.Array(AccountId)),
   /** Projects whose sessions receive this connector. Shared model with Secrets. */
   availability: GrantScope,
   /** Agents whose sessions receive it; absent means every agent that takes connectors. */
@@ -705,6 +712,8 @@ export const ConnectorUpdateInput = Schema.Struct({
   connectorId: ConnectorId,
   displayName: Schema.optional(ConnectorNameInput),
   enabled: Schema.optional(Schema.Boolean),
+  /** Only while nothing changed it since this version, from an earlier `ConnectorUpdateResult`. */
+  ifUpdatedAt: Schema.optional(IsoDateTime),
   availability: Schema.optional(GrantScope),
   /** Only these agents get it; null gives it to every agent again. */
   agents: Schema.optional(Schema.NullOr(ConnectorAgents)),
@@ -736,6 +745,12 @@ export const ConnectorUpdateInput = Schema.Struct({
   ),
 });
 export type ConnectorUpdateInput = typeof ConnectorUpdateInput.Type;
+
+export const ConnectorUpdateResult = Schema.Struct({
+  ...ExtensionsInventory.fields,
+  /** The version this update wrote. */
+  updatedAt: Schema.optional(IsoDateTime),
+});
 
 /** Undoes the last change to a local connector's folder, or brings a removed one back. */
 export const ConnectorUndoInput = Schema.Struct({ connectorId: ConnectorId });

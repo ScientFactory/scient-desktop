@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { TOTP } from "otpauth";
+import { rowMark } from "@t3tools/shared/scientAccountIdentity";
 import { universityPeer } from "@t3tools/shared/scientLoginIdentity";
 import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
 import {
@@ -408,6 +409,24 @@ describe("AccountsService persistence", () => {
         const account = (yield* service.snapshot).accounts[0]!;
         expect(Object.keys(account.secrets)).toEqual(["token"]);
         expect(account.secrets.token?.hint === value.slice(-4)).toBe(true);
+        // Saved again it is the key it was. Another in its place may be anyone's, same ending or not.
+        const keep = (token: string) =>
+          TestClock.adjust("1 second").pipe(
+            Effect.andThen(
+              service.save({
+                accountId,
+                name: account.name,
+                details: account.details,
+                secrets: { token: { type: "scient", value: token } },
+              }),
+            ),
+            Effect.andThen(service.snapshot),
+            Effect.map(({ accounts }) => accounts[0]!),
+          );
+        expect(rowMark(yield* keep(value))).toBe(rowMark(account));
+        const other = yield* keep(`another-${value}`);
+        expect(other.secrets.token?.hint).toBe(account.secrets.token?.hint);
+        expect(rowMark(other)).not.toBe(rowMark(account));
         yield* service.save({
           accountId,
           name: account.name,
@@ -6342,11 +6361,42 @@ describe("AccountsService grants and approvals", () => {
           reason: "out-of-scope",
         });
         yield* service.setControls({ target, scope: { type: "all-projects" } });
+        expect(yield* service.authorize(scope, target, "request")).toEqual({ decision: "allowed" });
+        // Off ends it: Ask asks this conversation again.
+        yield* service.setControls({ target, access: "off" });
+        yield* service.setControls({ target, access: "ask" });
+        expect(yield* service.authorize({ ...scope, unattended: true }, target, "request")).toEqual(
+          { decision: "denied", reason: "declined" },
+        );
         const restarted = yield* makeHarness({ storage });
         expect(
           yield* restarted.service.authorize({ ...scope, unattended: true }, target, "request"),
         ).toEqual({ decision: "denied", reason: "declined" });
       }),
+  );
+  it.effect("puts a login's access back as it was, its project approvals too", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const allowedProjects = [ProjectId.make("project-a")];
+      const { accountId } = yield* service.save({
+        ...website(),
+        controls: { ...defaultAccountControls("website"), access: "ask", allowedProjects },
+      });
+      const target = { type: "account" as const, accountId };
+      const controls = Effect.map(service.snapshot, ({ accounts }) => accounts[0]!);
+      const before = yield* controls;
+      yield* service.setControls({ target, access: "off", updatedAt: before.updatedAt });
+      const off = yield* controls;
+      expect(off.controls).toMatchObject({ access: "off", allowedProjects: [] });
+      const undo = { target, access: "ask" as const, allowedProjects };
+      // Changed since the Off this undoes: it stays as the person left it.
+      expect(
+        (yield* service.setControls({ ...undo, updatedAt: before.updatedAt }).pipe(Effect.flip))
+          .reason,
+      ).toBe("conflict");
+      yield* service.setControls({ ...undo, updatedAt: off.updatedAt });
+      expect((yield* controls).controls).toEqual(before.controls);
+    }),
   );
   it.effect("revokes pending approvals and cleans up cancelled requests", () =>
     Effect.gen(function* () {

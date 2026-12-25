@@ -1,3 +1,10 @@
+import { pinTask, saveTaskAs } from "./pinTask.ts";
+import type { AccountsSaveTaskInput } from "@t3tools/contracts/scient/accountRpcs";
+import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import type {
+  ScheduledTaskError,
+  ScheduledTaskMutationResult,
+} from "@t3tools/contracts/scheduledTask";
 import {
   AccountsError,
   type AccountId,
@@ -22,6 +29,7 @@ import {
   type AccountPlainKey,
   type AccountPlainKeyInput,
   type AccountsCheckInput,
+  type AccountsPinTaskInput,
 } from "@t3tools/contracts/scient/accounts";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
@@ -173,6 +181,8 @@ export const makeAccountsRpcHandlers = ({
   paperForSource,
   papers,
   pageSealKey,
+  pinTask,
+  saveTask,
   plainKeys,
   restoreKeptKeys,
   speechConsumers,
@@ -199,6 +209,14 @@ export const makeAccountsRpcHandlers = ({
   ) => Effect.Effect<
     { checked: number; skipped?: number; alreadyRunning?: boolean },
     AccountsError
+  >;
+  /** Sets or clears the account a scheduled task runs as. */
+  readonly pinTask: (input: AccountsPinTaskInput) => Effect.Effect<object, AccountsError>;
+  readonly saveTask: (
+    input: AccountsSaveTaskInput,
+  ) => Effect.Effect<
+    ScheduledTaskMutationResult,
+    AccountsError | ScheduledTaskError | EnvironmentAuthorizationError
   >;
   readonly linkKey: (input: AccountLinkKeyInput) => Effect.Effect<void, AccountsError>;
   readonly restoreKeptKeys: (
@@ -578,7 +596,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsUnlinkKey]: (input) =>
       observeEmpty(WS_METHODS.accountsUnlinkKey, accounts.setKeyLink(input)),
     [WS_METHODS.accountsSetControls]: (input) =>
-      observeEmpty(WS_METHODS.accountsSetControls, accounts.setControls(input)),
+      observe(WS_METHODS.accountsSetControls, accounts.setControls(input)),
     [WS_METHODS.accountsMoveVaultToKeychain]: () =>
       observeEmpty(
         WS_METHODS.accountsMoveVaultToKeychain,
@@ -598,6 +616,11 @@ export const makeAccountsRpcHandlers = ({
         WS_METHODS.accountsSetRenewAutomatically,
         accounts.setRenewAutomatically(input.enabled),
       ),
+    [WS_METHODS.accountsSort]: (input) =>
+      observeEmpty(WS_METHODS.accountsSort, accounts.sort(input)),
+    [WS_METHODS.accountsPinTask]: (input) =>
+      observeEmpty(WS_METHODS.accountsPinTask, pinTask(input)),
+    [WS_METHODS.accountsSaveTask]: (input) => observe(WS_METHODS.accountsSaveTask, saveTask(input)),
     [WS_METHODS.accountsProfileUpdate]: (input) =>
       observeEmpty(WS_METHODS.accountsProfileUpdate, accounts.updateProfile(input)),
     [WS_METHODS.accountsProfileRemove]: (input) =>
@@ -885,6 +908,25 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
   const environment = yield* ServerEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  /** The account a person chose for a task, as saved now. */
+  const taskAccount = Effect.fnUntraced(function* ({
+    accountId,
+    only,
+  }: Pick<AccountsPinTaskInput, "accountId" | "only">) {
+    const { accounts: rows } = yield* accounts.snapshot;
+    const account =
+      accountId === null ? undefined : rows.find((row) => row.accountId === accountId);
+    if (accountId !== null && account === undefined)
+      return yield* new AccountsError({
+        reason: "not-found",
+        message: "This account no longer exists.",
+      });
+    return {
+      account,
+      environmentId: yield* environment.getEnvironmentId,
+      only: only === true,
+    };
+  });
   const run = <
     A,
     E,
@@ -944,6 +986,18 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
           Effect.map(({ verified: _, restored: _restored, ...result }) => result),
         ),
       ),
+    pinTask: Effect.fn("AccountsRpc.pinTask")(
+      function* ({ scheduledTaskId, was, as, undo, ...runsAs }: AccountsPinTaskInput) {
+        return yield* pinTask({ scheduledTaskId, was, as, undo, ...(yield* taskAccount(runsAs)) });
+      },
+      Effect.provideService(AccountsService, accounts),
+    ),
+    saveTask: Effect.fn("AccountsRpc.saveTask")(
+      function* ({ task, was, as, ...runsAs }: AccountsSaveTaskInput) {
+        return yield* saveTaskAs({ task, was, as, ...(yield* taskAccount(runsAs)) });
+      },
+      Effect.provideService(AccountsService, accounts),
+    ),
     paperForSource: (input: AccountPaperForSourceInput) =>
       run((environmentId) =>
         getPaperForSource(input, environmentId).pipe(
@@ -1036,6 +1090,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         moveVaultToKeychain: unavailable(),
         setAgentAccess: unavailable,
         setRenewAutomatically: unavailable,
+        sort: unavailable,
         renewAutomatically: Effect.succeed(false),
         updateProfile: unavailable,
         removeProfile: unavailable,

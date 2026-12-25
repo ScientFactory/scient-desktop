@@ -6,6 +6,7 @@ import {
   ACCOUNTS_PROTOCOL_9,
   ACCOUNTS_PROTOCOL_10,
   ACCOUNTS_PROTOCOL_1,
+  ACCOUNTS_PROTOCOL_14,
   ACCOUNTS_PROTOCOL_2,
   GOOGLE_SITE,
   AccountId,
@@ -32,6 +33,7 @@ import {
   GraduationCapIcon,
   SmartphoneIcon,
   KeyRoundIcon,
+  LayoutGridIcon,
   LinkIcon,
   MessageSquareIcon,
   PlusIcon,
@@ -105,6 +107,8 @@ import { ProviderSignInButton } from "../providerConnection/ProviderSignInButton
 import { keyUseLabel } from "./keyUses";
 import { AccessChip, ControlsMenu, ScopeSubmenu } from "./AccountControls";
 import { SavedLoginDetails } from "./SavedLoginDetails";
+import { matchingServices, serviceViews, signedInConnectors } from "./accountServicesView";
+import { ServicesDialog } from "./ServicesDialog";
 import { AccountDialog } from "./AccountDialog";
 import { AccountLogo, SiteFavicon } from "./AccountLogo";
 import { accountsState } from "./accountsState";
@@ -161,7 +165,7 @@ import {
 import { copySignInIntoMain } from "./mainFill";
 import { CHROME_WINDOW_ACTION, useChromeSignIn } from "./ChromeSignIn";
 import { RemoteComputers } from "./RemoteComputers";
-import { clickableAccountRow } from "./clickableAccountRow";
+import { clickableAccountRow, INLINE_ROW } from "./clickableAccountRow";
 import { OnePasswordDialog, PasswordFileInput, PasswordStores } from "./PasswordStores";
 import { useAccountBrowser } from "./useAccountBrowser";
 import { wantPasswordFix } from "./newPasswords";
@@ -200,6 +204,7 @@ function AccountRow({
   aside,
   menu,
   detail,
+  icon,
   onRemove,
   uses,
   login,
@@ -207,6 +212,8 @@ function AccountRow({
   expanded,
 }: {
   account: AccountSummary;
+  /** In place of the site's logo, where the rows around it already show it. */
+  icon?: ReactNode;
   /** A row click opens this instead of the editor, such as details in place. */
   onOpen?: () => void;
   /** With `onOpen`: whether what it opens is showing. */
@@ -337,13 +344,16 @@ function AccountRow({
   return (
     <SettingsRow
       {...clickableAccountRow(onOpen ?? onEdit)}
+      {...(icon ? { className: INLINE_ROW } : {})}
       {...(onOpen ? { "aria-expanded": expanded ?? false } : {})}
       aria-label={
         onOpen ? gt`Details for ${{ name: account.name }}` : gt`Edit ${{ name: account.name }}`
       }
       title={
         <span className="flex min-w-0 items-center gap-3">
-          {iconUrl ? (
+          {icon ? (
+            icon
+          ) : iconUrl ? (
             <AccountLogo src={iconUrl} className="size-10 self-center rounded-[25%]" />
           ) : university ? (
             <UniversityIcon site={site ?? ""} className="size-10" />
@@ -1173,7 +1183,7 @@ function ListRow({
       id={id}
       {...clickableAccountRow(onOpen)}
       aria-label={openLabel}
-      className="accounts-inline cursor-pointer hover:bg-accent/40"
+      className={INLINE_ROW}
       title={
         <span className="flex min-w-0 items-center gap-3">
           <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
@@ -1799,6 +1809,7 @@ function AccountsContent({
         ? ("passwords" as const)
         : null;
   const [dialog, setDialog] = useState<
+    | "services"
     | "university"
     | "verification"
     | "add"
@@ -1957,6 +1968,19 @@ function AccountsContent({
     managedElsewhereWithExternal,
     inventory.data?.connectors ?? [],
   );
+  const accountConnectors = signedInConnectors(inventory.data?.connectors ?? []);
+  const services =
+    (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_14
+      ? serviceViews({
+          accounts: snapshot.accounts,
+          connectors: accountConnectors,
+          sets: snapshot.accountSets ?? [],
+          sameKeys: snapshot.sameKeys,
+          pins: snapshot.taskPins ?? [],
+          github: githubRows,
+        })
+      : [];
+  const servicesFound = matchingServices(services, query);
   const overleaf = useOverleafTokenSaved(environmentId);
   const chatGpt = useChatGptDictation(environmentId).connection;
   // Connections you sign in to or give a key. GitHub's are its identities above. A broken one
@@ -2020,6 +2044,12 @@ function AccountsContent({
         ]
       : []),
   ];
+  const codesMatch =
+    supportsCodes &&
+    canWrite &&
+    (!query ||
+      gt`Verification codes`.toLowerCase().includes(query) ||
+      codeAccounts.some((account) => matchesAccount(account, query)));
   const appsMatch =
     Boolean(managedRows.length || githubRows.length || signedOut.length) &&
     (!query ||
@@ -2151,10 +2181,22 @@ function AccountsContent({
         !listedAccounts.length &&
         !matchingLogins.length &&
         !matchingKeys.length &&
+        !servicesFound.length &&
+        !codesMatch &&
         !appsMatch ? (
           <EmptySearch>
             <T>No matching saved accounts, keys or secrets</T>
           </EmptySearch>
+        ) : null}
+        {servicesFound.length ? (
+          <ListRow
+            id="accounts-services"
+            icon={<LayoutGridIcon />}
+            title={gt`Services`}
+            openLabel={gt`Show services`}
+            detail={String(servicesFound.length)}
+            onOpen={() => setDialog("services")}
+          />
         ) : null}
         {!query && canWrite && !universities.length && (
           <SettingsRow
@@ -2276,7 +2318,7 @@ function AccountsContent({
             onOpen={() => setDialog("api-keys")}
           />
         ) : null}
-        {!query && supportsCodes && canWrite && (
+        {codesMatch && (
           <ListRow
             icon={<SmartphoneIcon />}
             title={gt`Verification codes`}
@@ -2469,7 +2511,8 @@ function AccountsContent({
           onClose={() => {
             setEditing(null);
             // Editing from a list returns to it.
-            if (dialog !== "passwords" && dialog !== "api-keys") setDialog(null);
+            if (dialog !== "services" && dialog !== "passwords" && dialog !== "api-keys")
+              setDialog(null);
           }}
         />
       ) : null}
@@ -2479,6 +2522,30 @@ function AccountsContent({
           environmentId={environmentId}
           canWrite={canWrite}
           snapshot={snapshot}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+      {dialog === "services" ? (
+        <ServicesDialog
+          environmentId={environmentId}
+          services={services}
+          snapshot={snapshot}
+          connectors={accountConnectors}
+          profileName={(id) => profiles.find((profile) => profile.id === id)?.name}
+          canWrite={canWrite}
+          initialQuery={search}
+          renderAccount={(account, detail, icon, menu) => (
+            <AccountRow
+              account={account}
+              icon={icon}
+              environmentId={environmentId}
+              canWrite={canWrite}
+              onEdit={() => setEditing(account)}
+              onActivity={setActivity}
+              detail={detail}
+              menu={menu}
+            />
+          )}
           onClose={() => setDialog(null)}
         />
       ) : null}

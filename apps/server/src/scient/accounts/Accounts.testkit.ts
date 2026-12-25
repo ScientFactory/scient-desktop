@@ -494,6 +494,7 @@ export function fakeAccounts(
     moveVaultToKeychain: unsupported,
     setAgentAccess: () => unsupported,
     setRenewAutomatically: () => unsupported,
+    sort: () => unsupported,
     renewAutomatically: Effect.succeed(true),
     updateProfile: () => unsupported,
     removeProfile: () => unsupported,

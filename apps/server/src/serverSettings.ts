@@ -687,6 +687,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const scient = ScientServerSettings.of({
     ...customModelsTestMethods,
     committedCustomModels: () => Ref.getUnsafe(currentSettingsRef).customModels,
+    readLibraryKeys: getSettings.pipe(Effect.map(({ scientSources }) => scientSources.keys)),
     removeProjectSettingsOverrides: Effect.fn("serverSettings.removeProjectSettingsOverrides")(
       (projectIds: ReadonlyArray<ProjectId>) =>
         updateTestSettings((currentSettings) =>
@@ -2638,21 +2639,23 @@ const make = Effect.gen(function* () {
   });
 
   // SCIENT-FORK:START — Scient's settings capabilities share the cache, writer and committed catalog.
+  // `getSettings` answers defaults for a file that does not read; these say it did not.
+  const readableSettings = Cache.get(settingsCache, cacheKey).pipe(
+    Effect.flatMap(({ settings, parseFailure }) =>
+      Option.match(parseFailure, {
+        onNone: () => Effect.succeed(settings),
+        onSome: (cause) =>
+          Effect.fail(new ServerSettingsError({ settingsPath, operation: "read-file", cause })),
+      }),
+    ),
+  );
   const scient = ScientServerSettings.of({
     ...makeCustomModelSettingsMethods({
       secretStore: customModelSecrets,
       modelReasoning,
       writeSemaphore,
       getSettingsFromCache,
-      readCustomModels: Cache.get(settingsCache, cacheKey).pipe(
-        Effect.flatMap(({ settings, parseFailure }) =>
-          Option.match(parseFailure, {
-            onNone: () => Effect.succeed(settings.customModels),
-            onSome: (cause) =>
-              Effect.fail(new ServerSettingsError({ settingsPath, operation: "read-file", cause })),
-          }),
-        ),
-      ),
+      readCustomModels: readableSettings.pipe(Effect.map(({ customModels }) => customModels)),
       normalizeServerSettings,
       writeSettingsAtomically: writeCachedSettings,
       cacheSettings,
@@ -2664,6 +2667,9 @@ const make = Effect.gen(function* () {
         ),
       committedCustomModels,
     }),
+    readLibraryKeys: readableSettings.pipe(
+      Effect.map((settings) => toEffective(settings).scientSources.keys),
+    ),
     removeProjectSettingsOverrides: Effect.fn("serverSettings.removeProjectSettingsOverrides")(
       function* (projectIds: ReadonlyArray<ProjectId>) {
         return yield* updateAndPersistSettings({}, (current) =>

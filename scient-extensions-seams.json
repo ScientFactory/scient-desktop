@@ -732,6 +732,36 @@
       "path": "apps/web/src/scient/accounts/AccountDialog.tsx",
       "anchor": "import { extensionsInventory } from \"~/scient/extensions/extensionsState\";",
       "purpose": "The key editor names the connectors bound to the key it edits."
+    },
+    {
+      "path": "apps/server/src/scient/accounts/taskPinRules.ts",
+      "anchor": "connectorIsSomeoneElse",
+      "purpose": "Refuse a pinned scheduled task a connector the person put with another account."
+    },
+    {
+      "path": "packages/shared/src/scientAccountIdentity.ts",
+      "anchor": "IdentityConnector",
+      "purpose": "Read which account a connector signs in to, from its public summary."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/ServicesDialog.tsx",
+      "anchor": "updateConnector",
+      "purpose": "Show each account's connectors, with their switch, linked to their Extensions page."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/accountServicesView.ts",
+      "anchor": "ConnectorSummary",
+      "purpose": "List connectors as ways into the account they sign in to."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/accountSorting.ts",
+      "anchor": "ConnectorSummary",
+      "purpose": "Let the person say which account a connector is."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/useAgentsAccess.ts",
+      "anchor": "updateConnector",
+      "purpose": "Turn an account's connectors off for agents with its other ways, and back on Undo."
     }
   ]
 }
