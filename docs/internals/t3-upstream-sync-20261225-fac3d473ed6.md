@@ -8,7 +8,7 @@
 - Range: 205 official commits, 937 incoming paths, 443 same-path overlaps with Scient, 153 initially unmerged paths.
 - Literal integration merge: `8bd5db4fb1bc7cbd7e08bd9c1d649c7d0f7cf1db`, tree `54fa3b8ad8b117234a455b0c9018b501ed106184`; parents are the owned base and the frozen official target.
 
-Branch `codex/t3-sync-fac3d473ed6-20261225`, Scient PR #PRNUM. Only origin receives pushes.
+Branch `codex/t3-sync-fac3d473ed6-20261225`, Scient PR #1658. Only origin receives pushes.
 The upstream push URL is `DISABLED`. The upstream pointer stays fixed at the target.
 
 ## User changes
@@ -92,7 +92,7 @@ for this merge.
   formatting passed. The web unit projects and the package, mobile and desktop suites
   passed. Windows, Linux, physical mobile devices and live Copilot accounts were not
   exercised locally.
-- See PR #PRNUM for review evidence, the running-app check and hosted results.
+- See PR #1658 for review evidence, the running-app check and hosted results.
 - No release, signing, manual deployment, telemetry change or mobile publication is
   authorized by this record. Main pushes trigger the existing Scient Connect workflow.
   Check the deployment and service health after landing.
