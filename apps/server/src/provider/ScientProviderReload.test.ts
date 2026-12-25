@@ -43,7 +43,7 @@ const makeReload = Effect.fn("ScientProviderReload.test.makeReload")(function* (
         return [];
       }),
     readRefreshedSource: () => Effect.die("Reload does not verify accounts."),
-    syncProvider: () => Effect.die("Reload does not publish verified providers."),
+    synchronizeInstanceSnapshot: () => Effect.die("Reload does not publish verified providers."),
     authenticationFailuresRef: yield* Ref.make<
       ReadonlyMap<ProviderInstanceId, ProviderAuthenticationFailure>
     >(new Map()),

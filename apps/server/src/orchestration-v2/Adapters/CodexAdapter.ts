@@ -76,6 +76,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
+  makeCodexPluginSkillsReady,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
 import {
@@ -118,6 +119,7 @@ import {
   dynamicToolTitle,
 } from "@t3tools/shared/toolActivity";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
+import { generatedMediaEmbed } from "@t3tools/shared/generatedImageMarkdown";
 import { parseSemver } from "@t3tools/shared/semver";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -192,6 +194,14 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import {
+  codexSoundDeliveryFailure,
+  codexSoundResult,
+  codexSoundText,
+  isCodexSoundTool,
+  saveCodexSound,
+  type CodexSoundClip,
+} from "../../provider/CodexSound.ts";
 import {
   codexAudioExtensions,
   codexDecodedAudioBudget,
@@ -635,9 +645,11 @@ function codexMcpToolOutput(
   item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>,
 ): unknown | undefined {
   const resultOutput =
-    item.result === null || item.result === undefined
+    item.result == null
       ? undefined
-      : mcpToolResultOutput(item.result);
+      : isCodexSoundTool(item)
+        ? codexSoundText(item.result)
+        : mcpToolResultOutput(item.result);
 
   if (item.error === null || item.error === undefined) {
     return resultOutput;
@@ -1348,6 +1360,7 @@ function providerGoalFromCodex(goal: CodexThreadGoal): OrchestrationV2ProviderGo
   return {
     objective,
     status: CODEX_GOAL_STATUSES[goal.status],
+    startedAt: DateTime.formatIso(DateTime.makeUnsafe(goal.createdAt * 1_000)),
     tokensUsed: Math.max(0, goal.tokensUsed),
     tokenBudget: goal.tokenBudget ?? null,
     timeUsedSeconds: Math.max(0, goal.timeUsedSeconds),
@@ -1962,6 +1975,13 @@ export const CODEX_THREAD_CONFIG = {
   "features.concurrent_reasoning_summaries": true,
 } as const;
 
+// Without this feature Codex ignores tools/list_changed, so a thread keeps the MCP tools it started
+// with. It is under development, so Codex would warn about it on every thread.
+const CODEX_MCP_TOOL_REFRESH_CONFIG = {
+  "features.mcp_tool_list_changed": true,
+  suppress_unstable_features_warning: true,
+} as const;
+
 // Codex compacts beside the turn and swaps the result in at a step boundary, keeping what came
 // after its cut. It decides when to start and drops a result the thread has moved past. The
 // feature is under development, so Codex would warn about it on every thread.
@@ -2088,6 +2108,7 @@ export function codexThreadRuntimeParams(input: {
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
   readonly lateBackgroundCompaction: boolean;
+  readonly mcpToolRefresh: boolean;
 }): {
   readonly cwd?: string;
   readonly model?: string;
@@ -2115,7 +2136,7 @@ export function codexThreadRuntimeParams(input: {
       : {
           // Override only T3's servers so launch-argument MCP servers survive;
           // the user's servers go in the same way, one key each.
-          ...codexUserMcpServers(tools.servers, threadId),
+          ...codexUserMcpServers(tools.servers, threadId, input.mcpServerNames),
           [`mcp_servers.${CODEX_T3_MCP_SERVER}`]: {
             ...t3Server,
             disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
@@ -2134,7 +2155,7 @@ export function codexThreadRuntimeParams(input: {
           // SCIENT-FORK:START Scient Extensions connectors (same session bearer, Scient proxy URL).
           // Each connector is its own `mcp_servers.<name>` override, like the owned server
           // above, so the user's MCP configuration stays in place beside them.
-          ...codexUserMcpServers(connectorServers, input.threadId),
+          ...codexUserMcpServers(connectorServers, threadId, input.mcpServerNames),
           // A local connector still starting is announced once ready (LocalConnectorProcesses).
           ...(connectorServers.length === 0 ? {} : { "features.mcp_tool_list_changed": true }),
           ...Object.fromEntries(
@@ -2150,6 +2171,7 @@ export function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...(input.mcpToolRefresh ? CODEX_MCP_TOOL_REFRESH_CONFIG : {}),
       ...(!input.backgroundCompaction
         ? {}
         : input.lateBackgroundCompaction && input.mcpServerNames?.defaultCompactLimit === true
@@ -2228,9 +2250,16 @@ const codexMcpServerEnvironment = (environment: NodeJS.ProcessEnv): NodeJS.Proce
 function codexUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
   threadId: ThreadId | null,
+  codexServers: CodexMcpServerNames | undefined,
 ): Record<string, Schema.Json> {
+  // Codex refuses a command and a URL merged under one name, so its own entry wins there.
+  const mergeable = servers.filter(
+    ({ name, transport }) =>
+      !codexServers?.all.includes(name) ||
+      codexServers.stdio.includes(name) === (transport.type === "stdio"),
+  );
   return Object.fromEntries(
-    servers.map((server) => [
+    mergeable.map((server) => [
       `mcp_servers.${server.name}`,
       server.transport.type === "stdio"
         ? {
@@ -2479,6 +2508,7 @@ function isVariableMap(key: string, value: unknown): value is Record<string, unk
 function isSensitiveCodexProtocolKey(key: string): boolean {
   const normalized = key.replace(/[^a-z0-9]/gi, "").toLowerCase();
   return (
+    key === "openai/downloadUrl" ||
     normalized.endsWith("authorization") ||
     normalized.endsWith("apikey") ||
     normalized.endsWith("token") ||
@@ -2913,6 +2943,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           environment,
           launch,
         });
+        const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
@@ -2923,6 +2954,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         let compactionKeepsAdditionalContext = false;
         let supportsRestartSteerReceipts = false;
         let supportsCompactionThreshold = false;
+        let supportsMcpToolRefresh = false;
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapter.restoreAdditionalContext")(
@@ -3024,6 +3056,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 parsedVersion.major > 0 ||
                 parsedVersion.minor > 163 ||
                 (parsedVersion.minor === 163 && parsedVersion.prerelease.length === 0);
+              // Older Codex warns about the unknown feature, or fails the thread under --strict-config.
+              supportsMcpToolRefresh =
+                parsedVersion.major > 0 ||
+                parsedVersion.minor > 164 ||
+                (parsedVersion.minor === 164 && parsedVersion.prerelease.length === 0);
             }
             const advisory =
               version && adapterOptions.compatibility
@@ -3116,21 +3153,37 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const readThreadMcpSession = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
           cwd: string | null | undefined,
+          codexServers: CodexMcpServerNames,
         ) {
           if (threadId === null || input.configureMcp === false) return undefined; // SCIENT-FORK
           const session = yield* mcpSessions.read(threadId);
-          const hasCommands = session?.tools?.servers.some(
+          // Codex merges our entry into its own of that name, and one with both a command and a URL
+          // fails the thread. Without its config, any name could clash.
+          const clashes = (name: string) =>
+            codexServers === NO_CODEX_MCP_SERVER_NAMES || codexServers.all.includes(name);
+          const servers = session?.tools?.servers.map((server) =>
+            clashes(server.name) ? { ...server, eager: true } : server,
+          );
+          const hasCommands = servers?.some(
             ({ transport, eager }) => transport.type === "stdio" && !eager,
           );
-          if (!session?.relayCommands || !hasCommands || !(yield* unmanaged)) return session;
-          return yield* McpProviderSession.withCommandsOnFirstUse(session, {
+          if (!session?.tools || !servers || !session.relayCommands || !hasCommands) return session;
+          if (!(yield* unmanaged)) return session;
+          const relayed = { ...session, tools: { ...session.tools, servers } };
+          return yield* McpProviderSession.withCommandsOnFirstUse(relayed, {
             agent: "codex",
             cwd: cwd ?? process.cwd(),
             environment: codexMcpServerEnvironment(adapterOptions.environment),
           });
         });
+        const waitForMentionedPlugin = (text: string) =>
+          text.includes(":") &&
+          text.matchAll(SKILL_MENTION_PATTERN).some((match) => match[2]?.includes(":"))
+            ? pluginSkillsReady
+            : Effect.void;
         const readSkillNames = Effect.fn("CodexAdapter.readSkillNames")(
-          function* (cwd: string | null) {
+          function* (cwd: string | null, text: string) {
+            yield* waitForMentionedPlugin(text);
             const response = yield* client
               .request("skills/list", { cwds: cwd === null ? [] : [cwd] })
               .pipe(Effect.timeout("5 seconds"));
@@ -4197,22 +4250,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return [remaining.size === 0, updated] as const;
           });
 
-        interface PendingMcpAppCapture {
+        interface PendingMcpCapture {
           readonly item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>;
           readonly fiber: Fiber.Fiber<void>;
         }
-        const pendingMcpAppCaptures = yield* Ref.make(
-          new Map<string, ReadonlyMap<string, PendingMcpAppCapture>>(),
+        const pendingMcpCaptures = yield* Ref.make(
+          new Map<string, ReadonlyMap<string, PendingMcpCapture>>(),
         );
-        const takePendingMcpAppCapture = (
+        const takePendingMcpCapture = (
           nativeTurnId: string,
           nativeItemId: string,
           completion?: ToolCompletion,
+          clip?: Effect.Success<ReturnType<typeof buildAgentMessageArtifacts>>,
         ) =>
-          Ref.modify(pendingMcpAppCaptures, (current) => {
+          Ref.modify(pendingMcpCaptures, (current) => {
             const captures = current.get(nativeTurnId);
             if (captures === undefined || !captures.has(nativeItemId)) {
               return [false, current] as const;
+            }
+            if (clip) {
+              Queue.offerAllUnsafe(events, [
+                { type: "node.updated", driver: CODEX_PROVIDER, node: clip.node },
+                { type: "message.updated", driver: CODEX_PROVIDER, message: clip.message },
+                { type: "turn_item.updated", driver: CODEX_PROVIDER, turnItem: clip.turnItem },
+              ]);
             }
             if (completion) queueToolCompletion(completion);
             const remaining = new Map(captures);
@@ -4262,7 +4323,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return true;
             }
             const tools = (yield* Ref.get(runningDynamicToolsByTurn)).get(nativeTurnId);
-            if ((yield* Ref.get(pendingMcpAppCaptures)).has(nativeTurnId)) {
+            if ((yield* Ref.get(pendingMcpCaptures)).has(nativeTurnId)) {
               return true;
             }
             const images = imageTurns.get(nativeTurnId);
@@ -5517,6 +5578,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
         ) {
+          yield* waitForMentionedPlugin(message.text);
           const inputItems: Array<CodexSchema.V2UserInput> = [];
           // SCIENT-FORK:START Scient trusted suffix and captured native input
           // SCIENT-FORK: preserve the structural trusted suffix after captured data.
@@ -5597,6 +5659,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           item: {
             readonly id: string;
             readonly text: string;
+            readonly attachments?: ReadonlyArray<ChatAttachment>;
             readonly interrupted?: boolean;
             readonly discarded?: boolean;
           },
@@ -5657,7 +5720,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             role: "assistant",
             ...(citationPresentation === undefined ? {} : { citationPresentation }),
             text,
-            attachments: [],
+            // The stored message owns the file for cleanup. The feed renders the turn item's embed.
+            attachments: item.attachments ?? [],
             streaming: !completed,
             createdAt: startedAt,
             updatedAt,
@@ -6266,20 +6330,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
          * ingestion open past turn/completed; it runs off the notification
          * reader so a slow server cannot stall other events.
          */
-        const captureMcpApp = Effect.fn("CodexAdapter.captureMcpApp")(function* (
+        const captureMcpResult = Effect.fn("CodexAdapter.captureMcpResult")(function* (
           context: ActiveCodexTurnContext,
           nativeTurnId: string,
           item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>,
-          resourceUri: string,
+          resource: string | CodexSoundClip,
         ) {
           // Registered before it can run, so a turn ending right away sees it.
           const started = yield* Deferred.make<void>();
           const fiber = yield* Deferred.await(started).pipe(
-            Effect.andThen(captureMcpAppItem(context, nativeTurnId, item, resourceUri)),
-            Effect.onError(() => takePendingMcpAppCapture(nativeTurnId, item.id)),
+            Effect.andThen(captureMcpResultItem(context, nativeTurnId, item, resource)),
+            Effect.onError(() => takePendingMcpCapture(nativeTurnId, item.id)),
             Effect.forkIn(scope, { startImmediately: true }),
           );
-          yield* Ref.update(pendingMcpAppCaptures, (current) => {
+          yield* Ref.update(pendingMcpCaptures, (current) => {
             const updated = new Map(current);
             updated.set(
               nativeTurnId,
@@ -6291,24 +6355,37 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           yield* Deferred.succeed(started, undefined);
         });
 
-        const captureMcpAppItem = (
+        const captureMcpResultItem = (
           context: ActiveCodexTurnContext,
           nativeTurnId: string,
           item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>,
-          resourceUri: string,
+          resource: string | CodexSoundClip,
         ) =>
-          // Only reads and storage are cancellable; remove partial writes. Once stored, attach the app or delete it if the item settled.
+          // Only reads and storage are cancellable; remove partial writes. Once stored, attach the file or delete it if the item settled.
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
+              const audio =
+                typeof resource === "string"
+                  ? undefined
+                  : yield* restore(
+                      saveCodexSound(
+                        resource,
+                        serverConfig.attachmentsDir,
+                        context.projectionThreadId,
+                      ).pipe(
+                        Effect.provideService(FileSystem.FileSystem, fileSystem),
+                        Effect.provide(FetchHttpClient.layer),
+                      ),
+                    );
               const reference =
-                item.result != null && item.error == null
+                typeof resource === "string" && item.result != null && item.error == null
                   ? yield* restore(
                       getNativeThreadId(context.providerThread).pipe(
                         Effect.flatMap((threadId) =>
                           client.request("mcpServer/resource/read", {
                             threadId,
                             server: item.server,
-                            uri: resourceUri,
+                            uri: resource,
                           }),
                         ),
                         Effect.timeout(MCP_APP_CAPTURE_TIMEOUT),
@@ -6318,7 +6395,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                             threadId: context.projectionThreadId,
                             server: item.server,
                             tool: item.tool,
-                            resourceUri,
+                            resourceUri: resource,
                             contents: response.contents,
                           }),
                         ),
@@ -6329,14 +6406,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           (cause) =>
                             Effect.logWarning(
                               "Failed to capture an MCP app; showing a plain tool row.",
-                              { server: item.server, tool: item.tool, resourceUri, cause },
+                              {
+                                server: item.server,
+                                tool: item.tool,
+                                resourceUri: resource,
+                                cause,
+                              },
                             ).pipe(Effect.as(undefined)),
                         ),
                         Effect.orDie,
                       ),
                     )
                   : undefined;
-              const artifacts = yield* buildDynamicToolArtifacts(context, item);
+              const artifacts = yield* buildDynamicToolArtifacts(
+                context,
+                typeof resource !== "string" && !audio
+                  ? codexSoundDeliveryFailure(item, "save")
+                  : item,
+              );
               const turnItem =
                 reference === undefined || artifacts.turnItem.type !== "dynamic_tool"
                   ? artifacts.turnItem
@@ -6350,16 +6437,33 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                             : item.result,
                       },
                     };
+              const clip =
+                audio &&
+                (yield* buildAgentMessageArtifacts(
+                  context,
+                  {
+                    id: `generated-audio-message:${item.id}`,
+                    text: generatedMediaEmbed(audio.path, audio.attachment.name),
+                    attachments: [audio.attachment],
+                  },
+                  true,
+                ));
               if (
-                !(yield* takePendingMcpAppCapture(nativeTurnId, item.id, {
-                  node: artifacts.node,
-                  turnItem,
-                }))
+                !(yield* takePendingMcpCapture(
+                  nativeTurnId,
+                  item.id,
+                  {
+                    node: artifacts.node,
+                    turnItem,
+                  },
+                  clip,
+                ))
               ) {
-                if (reference !== undefined) {
+                const attachmentId = audio?.attachment.id ?? reference?.attachmentId;
+                if (attachmentId !== undefined) {
                   const filePath = resolveAttachmentPathById({
                     attachmentsDir: serverConfig.attachmentsDir,
-                    attachmentId: reference.attachmentId,
+                    attachmentId,
                   });
                   if (filePath !== null) {
                     yield* fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore);
@@ -6373,18 +6477,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
           );
 
-        const terminalizeMcpAppCaptures = Effect.fn("CodexAdapter.terminalizeMcpAppCaptures")(
-          function* (context: ActiveCodexTurnContext, nativeTurnId: string) {
-            const captures = (yield* Ref.get(pendingMcpAppCaptures)).get(nativeTurnId);
-            if (captures === undefined) return;
-            for (const { item, fiber } of captures.values()) {
-              const artifacts = yield* buildDynamicToolArtifacts(context, item);
-              if (yield* takePendingMcpAppCapture(nativeTurnId, item.id, artifacts)) {
-                yield* Fiber.interrupt(fiber);
-              }
+        const terminalizeMcpCaptures = Effect.fn("CodexAdapter.terminalizeMcpCaptures")(function* (
+          context: ActiveCodexTurnContext,
+          nativeTurnId: string,
+        ) {
+          const captures = (yield* Ref.get(pendingMcpCaptures)).get(nativeTurnId);
+          if (captures === undefined) return;
+          for (const { item, fiber } of captures.values()) {
+            const artifacts = yield* buildDynamicToolArtifacts(
+              context,
+              isCodexSoundTool(item) ? codexSoundDeliveryFailure(item, "turn-ended") : item,
+            );
+            if (yield* takePendingMcpCapture(nativeTurnId, item.id, artifacts)) {
+              yield* Fiber.interrupt(fiber);
             }
-          },
-        );
+          }
+        });
 
         // The plan coalescer builds these artifacts on every streamed update.
         const buildProposedPlanArtifacts = Effect.fnUntraced(function* (input: {
@@ -7813,13 +7921,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
 
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
-              const item = payload.item;
               // SCIENT-FORK:START — an elicitation the call asked ends with it.
-              yield* retireRuntimeRequestsOfToolCall(payload.turnId, item.id);
+              yield* retireRuntimeRequestsOfToolCall(payload.turnId, payload.item.id);
               // SCIENT-FORK:END
-              const appResourceUri = codexMcpAppResourceUri(item);
-              if (appResourceUri !== undefined && item.type === "mcpToolCall") {
-                yield* captureMcpApp(context, payload.turnId, item, appResourceUri).pipe(
+              const { item, resource } =
+                payload.item.type === "mcpToolCall" && isCodexSoundTool(payload.item)
+                  ? codexSoundResult(payload.item)
+                  : { item: payload.item, resource: codexMcpAppResourceUri(payload.item) };
+              if (resource !== undefined && item.type === "mcpToolCall") {
+                yield* captureMcpResult(context, payload.turnId, item, resource).pipe(
                   Effect.uninterruptible,
                 );
                 return;
@@ -8982,7 +9092,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 completedTurn: input.goalHoldTurn,
                 next: yield* Deferred.make<ActiveCodexTurnContext | undefined>(),
               });
-              // A continuation turn would only report that the delegated task is still running.
+              // A continuation turn would only report that the awaited work is still running.
               const claimed = waitsForWake ? claimGoalHold(nativeThreadId, event) : undefined;
               if (claimed !== undefined) {
                 yield* pauseClaimedGoal(nativeThreadId, claimed, true).pipe(Effect.forkIn(scope));
@@ -9411,7 +9521,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   input.status,
                   input.completedAt,
                 );
-                yield* terminalizeMcpAppCaptures(input.context, input.nativeTurnId);
+                yield* terminalizeMcpCaptures(input.context, input.nativeTurnId);
               }
               const unfinishedToolStatus: "cancelled" | "interrupted" | "failed" =
                 input.status === "interrupted" || input.status === "failed"
@@ -10172,10 +10282,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
+                  mcpToolRefresh: supportsMcpToolRefresh,
                   threadId: turnInput.threadId,
                   mcpSession: yield* readThreadMcpSession(
                     turnInput.threadId,
                     turnInput.runtimePolicy.cwd,
+                    mcpServerNames,
                   ),
                   mcpServerNames,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
@@ -10645,10 +10757,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   Effect.orElseSucceed(() => undefined),
                   withAppServerDeadline("thread/read"),
                   Effect.flatMap((cwd) =>
-                    Effect.all([
-                      readThreadMcpSession(providerThread.appThreadId, cwd),
-                      readMcpServerNames(cwd),
-                    ]),
+                    readMcpServerNames(cwd).pipe(
+                      Effect.flatMap((names) =>
+                        Effect.all([
+                          readThreadMcpSession(providerThread.appThreadId, cwd, names),
+                          Effect.succeed(names),
+                        ]),
+                      ),
+                    ),
                   ),
                 ),
                 backgroundCompactionEnabled,
@@ -10663,6 +10779,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       ...codexThreadRuntimeParams({
                         backgroundCompaction,
                         lateBackgroundCompaction: supportsCompactionThreshold,
+                        mcpToolRefresh: supportsMcpToolRefresh,
                         threadId: providerThread.appThreadId,
                         mcpSession,
                         mcpServerNames,
@@ -10828,7 +10945,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return true;
               }
             }
-            if ((yield* Ref.get(pendingMcpAppCaptures)).size > 0) {
+            if ((yield* Ref.get(pendingMcpCaptures)).size > 0) {
               return true;
             }
             for (const state of imageTurns.values()) {
@@ -10877,18 +10994,29 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.andThen(ensureInitialized),
               Effect.andThen(
                 Effect.all([
-                  readThreadMcpSession(threadInput.threadId, threadInput.runtimePolicy.cwd),
-                  readMcpServerNames(threadInput.runtimePolicy.cwd),
+                  readMcpServerNames(threadInput.runtimePolicy.cwd).pipe(
+                    Effect.flatMap((names) =>
+                      Effect.all([
+                        readThreadMcpSession(
+                          threadInput.threadId,
+                          threadInput.runtimePolicy.cwd,
+                          names,
+                        ),
+                        Effect.succeed(names),
+                      ]),
+                    ),
+                  ),
                   adapterOptions.models ?? Effect.succeed([]),
                   backgroundCompactionEnabled,
                 ]),
               ),
-              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
+              Effect.flatMap(([[mcpSession, mcpServerNames], models, backgroundCompaction]) =>
                 client
                   .request("thread/start", {
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,
+                      mcpToolRefresh: supportsMcpToolRefresh,
                       threadId: threadInput.threadId,
                       mcpSession,
                       mcpServerNames,
@@ -10945,17 +11073,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* rejectIfRetired;
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
+              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const mcpSession = yield* readThreadMcpSession(
                 appThreadId,
                 threadInput.runtimePolicy?.cwd,
+                mcpServerNames,
               );
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const asyncCompaction = yield* backgroundCompactionEnabled;
               const nativeResume = resumeNativeThread(nativeThreadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
+                  mcpToolRefresh: supportsMcpToolRefresh,
                   threadId: appThreadId,
                   mcpSession,
                   mcpServerNames,
@@ -11212,7 +11342,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
                 mentionsCodexSkill(
                   turnInput.message.text,
-                  yield* readSkillNames(activeTurn.input.runtimePolicy.cwd),
+                  yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, turnInput.message.text),
                 )
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
@@ -11709,7 +11839,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         completedAt,
                         true,
                       );
-                      yield* terminalizeMcpAppCaptures(context, context.nativeTurnId);
+                      yield* terminalizeMcpCaptures(context, context.nativeTurnId);
                       yield* Ref.update(runningCommandItemsByTurn, (current) => {
                         const updated = new Map(current);
                         updated.delete(context.nativeTurnId);
@@ -12327,11 +12457,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
               // Like withLoadedThread, resume with the thread's saved model and cwd, not the session's.
               if (!loaded) {
+                const mcpServerNames = yield* readMcpServerNames(cwd);
                 const mcpSession = yield* readThreadMcpSession(
                   threadInput.providerThread.appThreadId,
                   cwd,
+                  mcpServerNames,
                 );
-                const mcpServerNames = yield* readMcpServerNames(cwd);
                 const asyncCompaction = yield* backgroundCompactionEnabled;
                 yield* resumeWithMcpStatus(
                   threadId,
@@ -12342,6 +12473,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ...codexThreadRuntimeParams({
                       backgroundCompaction: asyncCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,
+                      mcpToolRefresh: supportsMcpToolRefresh,
                       threadId: threadInput.providerThread.appThreadId,
                       mcpSession,
                       mcpServerNames,
@@ -12394,11 +12526,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 threadInput.sourceProviderThread.providerInstanceId === adapterOptions.instanceId;
               // SCIENT-FORK:END
               const boundary = yield* resolveCodexForkBoundary(threadInput);
+              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const forkMcpSession = yield* readThreadMcpSession(
                 threadInput.targetThreadId,
                 threadInput.runtimePolicy?.cwd,
+                mcpServerNames,
               );
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
               const fork = client.request("thread/fork", {
                 threadId,
@@ -12407,6 +12540,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: forkBackgroundCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
+                  mcpToolRefresh: supportsMcpToolRefresh,
                   threadId: threadInput.targetThreadId,
                   // SCIENT-FORK:START — a session without host MCP injection forks without a credential.
                   mcpSession: forkMcpSession,

@@ -243,6 +243,7 @@ You can still use an installation administered directly on the server when that 
 - [Droid](./providers-droid.md)
 - [Pi](./providers-pi.md)
 - [Oh My Pi](./providers-omp.md)
+- [GitHub Copilot](./providers-copilot.md)
 
 Pi uses its own multi-provider model and credential configuration. Scient can manage its runtime
 on a qualified target, but does not offer a universal Pi account sign-in or sign-out action. Model

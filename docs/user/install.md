@@ -161,7 +161,8 @@ computer.
 | Pi                  | Use Scient's managed **Install** action or [set up Pi](./providers-pi.md#setup) with Node.js 22.19 or newer, then run `pi` and `/login`.                                                                |
 | Muse Code           | Install [Muse Code](https://dev.meta.ai/docs/muse-code) on the server, run `muse login`, then enable it in Settings → Providers.                                                                        |
 | fx                  | Install [fx](https://fx.sh) with `curl -fsSL https://fx.sh/setup.sh \| bash`, then run `fx login`.                                                                                                      |
-| ACP Registry agents | Add GitHub Copilot and other [ACP agents](./providers-acp.md#add-an-agent) from **Settings → Providers → Add provider → Show more**.                                                                    |
+| GitHub Copilot      | Run `npm install -g @github/copilot`, turn GitHub Copilot on in **Settings → Providers**, then sign in there. See [GitHub Copilot](./providers-copilot.md).                                             |
+| ACP Registry agents | Add other [ACP agents](./providers-acp.md#add-an-agent) from **Settings → Providers → Add provider → Show more**.                                                                                       |
 
 Provider CLIs must be on the server's `PATH`. If Scient cannot find one, set its
 **Binary path** in provider settings, especially when using a version manager.
@@ -199,7 +200,8 @@ For provider-specific setup and accounts, see [Codex](./providers-codex.md),
 [Droid](./providers-droid.md),
 [OpenCode](./providers-opencode.md), [Antigravity](./providers-antigravity.md),
 [Kiro](./providers-kiro.md), [Muse Code](./providers-muse.md), [Pi](./providers-pi.md),
-[Oh My Pi](./providers-omp.md), [fx](./providers-fx.md), and
+[Oh My Pi](./providers-omp.md), [fx](./providers-fx.md),
+[GitHub Copilot](./providers-copilot.md), and
 [ACP Registry agents](./providers-acp.md).
 
 ### Provider check timeouts

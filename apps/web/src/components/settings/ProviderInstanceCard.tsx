@@ -49,8 +49,6 @@ import {
   LockIcon,
   LockOpenIcon,
 } from "lucide-react";
-import * as Arr from "effect/Array";
-import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
@@ -63,15 +61,16 @@ import {
   type ProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { ProviderManagedRuntimeAction } from "@t3tools/contracts/providerLifecycle";
 
 import {
-  type CustomModelDefinition,
-  readCustomModelEntries,
-  toCustomModelSetting,
-} from "@t3tools/shared/model";
+  readInstanceCustomModels,
+  withCustomModels,
+} from "@t3tools/client-runtime/custom-model-editor";
+import { providerModelsForDisplay } from "@t3tools/client-runtime/provider-models";
+import type { CustomModelDefinition } from "@t3tools/shared/model";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -136,45 +135,6 @@ function ProviderStatusDiagnostic({
 }) {
   if (!detail) return children;
   return <SharedTooltipTrigger render={children} label={detail} />;
-}
-
-/** Preserve explicit empty arrays/objects; clearing a custom list differs from selecting driver defaults. */
-function nextConfigBlobWithValue(
-  config: unknown,
-  key: string,
-  value: unknown,
-): Record<string, unknown> {
-  const base: Record<string, unknown> =
-    config !== null && typeof config === "object" ? { ...(config as Record<string, unknown>) } : {};
-  base[key] = value;
-  return base;
-}
-
-// SCIENT-FORK: exported for Scient's provider model display tests.
-export function deriveProviderModelsForDisplay(input: {
-  readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
-  readonly customModels: ReadonlyArray<CustomModelDefinition>;
-}): ReadonlyArray<ServerProviderModel> {
-  const liveCustomModelsBySlug = new Map(
-    Arr.filterMap(input.liveModels ?? [], (model) =>
-      model.isCustom ? Result.succeed([model.slug, model] as const) : Result.failVoid,
-    ),
-  );
-  const serverModels = input.liveModels?.filter((model) => !model.isCustom) ?? [];
-  const serverSlugs = new Set(serverModels.map((model) => model.slug));
-  const customModels = input.customModels
-    .filter((entry) => !serverSlugs.has(entry.slug))
-    .map((entry) => ({
-      slug: entry.slug,
-      name: entry.name,
-      isCustom: true,
-      capabilities:
-        entry.capabilities ?? liveCustomModelsBySlug.get(entry.slug)?.capabilities ?? null,
-      ...(liveCustomModelsBySlug.get(entry.slug)?.unavailableReason
-        ? { unavailableReason: liveCustomModelsBySlug.get(entry.slug)!.unavailableReason }
-        : {}),
-    }));
-  return [...serverModels, ...customModels];
 }
 
 function ProviderAuthEmail(props: {
@@ -682,7 +642,6 @@ interface ProviderInstanceCardProps {
 
 const EMPTY_ACP_PROJECTS: NonNullable<ProviderInstanceCardProps["acpProjects"]> = [];
 const NO_SECRET_SOURCES: ReadonlyArray<SecretSource> = [];
-const NO_CUSTOM_MODELS: ReadonlyArray<CustomModelDefinition> = [];
 
 /**
  * Every custom model save writes the whole list, so the next edit starts from the last list sent
@@ -827,28 +786,11 @@ export function ProviderInstanceCard({
   const driverKind: ProviderDriverKind | null = isProviderDriverKind(instance.driver)
     ? instance.driver
     : null;
-  const storedCustomModels =
-    instance.config !== null && typeof instance.config === "object"
-      ? (instance.config as Record<string, unknown>).customModels
-      : undefined;
   const [customModels, updateCustomModels] = useCustomModelSaves(
-    driverOption?.supportsCustomModels === false || instance.driver === "antigravity"
-      ? NO_CUSTOM_MODELS
-      : readCustomModelEntries(storedCustomModels),
-    (next) => {
-      const nextConfig = nextConfigBlobWithValue(
-        instance.config,
-        "customModels",
-        next.map(toCustomModelSetting),
-      );
-      const { config: _omit, ...rest } = instance;
-      return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);
-    },
+    readInstanceCustomModels(instance),
+    (next) => onUpdate(withCustomModels(instance, next)),
   );
-  const modelsForDisplay = deriveProviderModelsForDisplay({
-    liveModels: liveProvider?.models,
-    customModels,
-  });
+  const modelsForDisplay = providerModelsForDisplay(liveProvider?.models, customModels);
   const updateDisplayName = (value: string) => onUpdate(withProviderDisplayName(instance, value));
 
   const updateEnabled = (value: boolean) => {
@@ -1577,7 +1519,6 @@ export function ProviderInstanceCard({
                 canWritePreferences={canWriteSettings}
                 instanceId={instanceId}
                 driverKind={driverKind}
-                supportsCustomModels={driverOption.supportsCustomModels !== false}
                 models={modelsForDisplay}
                 customModels={customModels}
                 hiddenModels={hiddenModels}

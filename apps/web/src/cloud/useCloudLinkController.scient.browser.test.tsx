@@ -96,7 +96,9 @@ vi.mock(import("./publicConfig"), async (original) => ({
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
-import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
+import type { CloudLinkDesiredState } from "@t3tools/client-runtime/cloud-link";
+
+import { useCloudLinkController } from "./useCloudLinkController";
 
 const target = { environmentId: EnvironmentId.make("service") };
 const linkedState: EnvironmentCloudLinkStateResult = {

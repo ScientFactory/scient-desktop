@@ -97,6 +97,13 @@ Launch arguments apply to Codex sessions started after you save them. Start a ne
 thread with the same Codex provider and ask it to generate an image. The completed
 image appears in the thread.
 
+## Generate audio
+
+Type `$sound` in a Codex conversation, choose **Sound**, and describe the clip, such as “Make a
+five-second stereo loop of rain falling on a tent.” Scient saves the WAV file in the conversation,
+where you can play or download it. The Sound plugin must be installed and turned on for that Codex
+account on the computer running Scient.
+
 ## Why Use More Than One Account?
 
 Common reasons:

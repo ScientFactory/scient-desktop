@@ -490,7 +490,6 @@ export const ACPRegistryIcon: Icon = ({ className, ...props }) => (
 export {
   DroidIcon,
   Gemini,
-  GithubCopilotIcon,
   OhMyPiIcon,
   OpenRouterIcon,
   PiIcon,

@@ -141,6 +141,7 @@ import type { MarkdownCiteHandler } from "~/scient/markdownEditor/markdownCitati
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
+import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -157,6 +158,7 @@ import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 // SCIENT-FORK:END
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -176,7 +178,11 @@ import { isHostPath } from "@t3tools/shared/path";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewComment,
+  fileLineRange,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
@@ -345,7 +351,6 @@ import {
   templateEdits,
 } from "~/scient/documents/newDocuments";
 import { getProjectFileQueryAtom, setProjectFileQueryData } from "./projectFilesQueryState";
-import { fileReviewCommentMatches } from "~/reviewCommentContext";
 import { restoreFileCommentAnnotations } from "./fileCommentAnnotations";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
@@ -383,6 +388,7 @@ interface FilePreviewPanelProps {
   latexPresentationRequest: LatexFilePresentationRequest | null;
   latexRootRelativePath: string | null;
   latexSourceReveal?: { readonly id: number; readonly revision: string } | undefined;
+  onSettleReveal?: ((relativePath: string, revealRequestId: number) => void) | undefined;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   /** The open file was renamed: its tab follows it to the new path, keeping its state. */
   onFileMoved: (fromPath: string, toPath: string) => void;
@@ -1296,6 +1302,7 @@ export function EditableFileEditor({
   editingBlocked?: boolean;
 }) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
+  const view = useOwnerWindow();
   const gt = useGT();
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
@@ -1405,14 +1412,18 @@ export function EditableFileEditor({
     setEditedContents(null);
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.
-    // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
-    const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    // The view can open on cached contents, so restored comments are checked again here.
+    const lastLine = Math.max(0, ...lineAnnotations.map((annotation) => annotation.lineNumber));
+    const linesBefore = fileLineRange(editedContents ?? externalFile.contents, 1, lastLine);
+    const linesAfter = fileLineRange(contents, 1, lastLine);
+    // The next edit requotes a comment from its lines, so one whose lines the reload changed is
+    // dropped. The composer is no guide here: it lacks the comment while a send is in flight.
     const isStale = (entry: FileCommentAnnotationEntry) => {
-      if (entry.kind === "draft") return entry.endLine > lineCount;
-      if (!entry.restored) return false;
-      const comment = reviewComments.find((candidate) => candidate.id === entry.id);
-      return !comment || !fileReviewCommentMatches(comment, contents);
+      if (entry.endLine > linesAfter.length) return true;
+      if (entry.kind === "draft") return false;
+      const start = entry.startLine - 1;
+      return linesBefore
+        .slice(start, entry.endLine)
+        .some((line, index) => line !== linesAfter[start + index]);
     };
     if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
       setLineAnnotations(
@@ -1767,6 +1778,9 @@ export function EditableFileEditor({
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       }),
     );
+    if (entry) {
+      dismissChatOverlaysIn(view);
+    }
   };
 
   const beginComment = (range: SelectedLineRange) => {
@@ -2241,6 +2255,7 @@ function FilePreviewPanelContent({
   latexPresentationRequest,
   latexRootRelativePath,
   latexSourceReveal,
+  onSettleReveal,
   onOpenFile,
   onFileMoved,
   onFileRenamed,
@@ -2802,8 +2817,12 @@ function FilePreviewPanelContent({
   };
   const handleRenderedChange = (pressed: boolean) => {
     // The local flag resets on remount; settle the stored reveal so the choice sticks.
-    if (pressed && !dialog && requestedPath !== null && attachment === undefined) {
-      useRightPanelStore.getState().settleFileReveal(threadRef, requestedPath, revealRequestId);
+    if (pressed && requestedPath !== null && attachment === undefined) {
+      if (onSettleReveal) {
+        onSettleReveal(requestedPath, revealRequestId);
+      } else if (!dialog) {
+        useRightPanelStore.getState().settleFileReveal(threadRef, requestedPath, revealRequestId);
+      }
     }
     if (isMermaid) {
       const apply = () => {

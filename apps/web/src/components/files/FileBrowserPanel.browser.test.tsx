@@ -45,7 +45,8 @@ vi.mock("~/hooks/useTheme", async (importOriginal) => ({
   useTheme: () => ({ resolvedTheme: "dark" }),
 }));
 vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: vi.fn() }));
-vi.mock("~/composerHandleContext", () => ({ useComposerHandleContext: () => null }));
+const composer = vi.hoisted(() => ({ current: null as { insertTextAtEnd: unknown } | null }));
+vi.mock("~/composerHandleContext", () => ({ useComposerHandleContext: () => composer }));
 vi.mock("~/fileContextMenu", () => ({
   useFileContextMenu: () => ({ buildItems: () => [], activate: () => Promise.resolve() }),
 }));
@@ -222,19 +223,41 @@ describe("FileBrowserPanel", () => {
     );
   }
 
-  it("opens a file under a folder literally named ~ as a workspace-relative path", async () => {
+  it("opens and mentions a file under a folder literally named ~ as a workspace-relative path", async () => {
     setup();
     files.directories = { "": [entry("~", "directory")], "~": [entry("~/notes.txt")] };
+    const insertTextAtEnd = vi.fn(() => true);
+    composer.current = { insertTextAtEnd };
+    files.localApi = { contextMenu: { show: async () => "add-to-chat" } };
+    using _composer = {
+      [Symbol.dispose]() {
+        composer.current = null;
+        files.localApi = undefined;
+      },
+    };
     await using screen = await renderPanel({ cwd: "/repo-tilde" });
     await expect.poll(screen.visiblePaths).toContain("~/");
     files.searchEntries = [{ path: "~/notes.txt", kind: "file" }];
     await screen.search("notes");
     await vi.waitFor(() => expect(treeRow(screen.container, "~/notes.txt")).not.toBeNull());
-    treeRow(screen.container, "~/notes.txt")!.click();
-
+    const row = treeRow(screen.container, "~/notes.txt")!;
+    row.click();
     await vi.waitFor(() =>
       expect(props.onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"),
     );
+
+    openContextMenu(row);
+    await vi.waitFor(() =>
+      expect(insertTextAtEnd).toHaveBeenCalledWith("[notes.txt](./~/notes.txt) ", {
+        ensureLeadingBoundary: true,
+      }),
+    );
+
+    const dataTransfer = new DataTransfer();
+    row.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
+    );
+    expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[notes.txt](./~/notes.txt)");
   });
 
   it("Cmd/Ctrl+F focuses the file search on a non-Latin keyboard layout", async () => {

@@ -3785,6 +3785,7 @@ function ChatViewContent(props: ChatViewProps) {
     activeThread,
     activeThreadId,
     activeThreadRef,
+    threadDetailRef: routeThreadDetailRef,
     activeThreadKey,
     activeThreadShell,
     threadDriver: lockedProvider,
@@ -4492,7 +4493,7 @@ function ChatViewContent(props: ChatViewProps) {
   const citeAssistantTextStable = useStableCallback(
     (
       citation: AssistantCitation,
-      sourceAnchor: AssistantCitationSourceAnchor,
+      sourceAnchor: AssistantCitationSourceAnchor | undefined,
       destination: CitationDestination,
     ) => {
       if (destination === "chat") return citeAssistantText(citation, sourceAnchor);
@@ -6288,7 +6289,6 @@ function ChatViewContent(props: ChatViewProps) {
       (parentPanel && scopedThreadKey(parentPanel.hostRef) !== activeThreadKey) ? null : (
         <ThreadFilePreviewDialogHost
           threadRef={activeThreadRef}
-          panelOnThreadPage={embedded}
           workspaceRoot={activeWorkspaceRoot}
           projectName={activeProject?.title ?? null}
           projectId={activeProject?.id}

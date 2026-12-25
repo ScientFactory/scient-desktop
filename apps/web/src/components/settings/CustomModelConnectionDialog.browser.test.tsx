@@ -10,7 +10,6 @@ import { act, render as _fixtureRender, type Screen } from "../../../test/render
 
 import { CustomModelConnectionDialog } from "./CustomModelConnectionDialog";
 import { CustomModelRowActions } from "./CustomModelRowActions";
-import { getDriverOption } from "./providerDriverMeta";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 
 describe("connection management", () => {
@@ -246,7 +245,6 @@ describe("provider-native model catalogs", () => {
             instanceId={ProviderInstanceId.make(driver)}
             driverKind={kind}
             canManageCustomModels
-            supportsCustomModels={getDriverOption(kind)?.supportsCustomModels !== false}
             models={[
               {
                 slug: "local/model",
@@ -270,7 +268,7 @@ describe("provider-native model catalogs", () => {
     );
     return { onChange, onFavoriteModelsChange, onToggleFavorite };
   }
-  // pi and antigravity share the supportsCustomModels: false branch.
+  // pi and antigravity share the branch without custom models.
   it("keeps pi catalog curation without offering invented models", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

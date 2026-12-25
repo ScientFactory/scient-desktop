@@ -178,10 +178,20 @@ Environments use their machine's name. To rename one on every device, choose **R
 
 ### Review connected devices
 
-With several environments connected, open **Settings → Sharing & access → Clients**.
-Each device appears once. Open it to see when it last connected to each
-environment. Revoking it applies to the connected environments you can manage.
-Check the result for any environment that still needs attention.
+**Settings → Sharing & access** covers every connected environment. Each device
+appears once, with when it last connected to each environment, followed by the
+pairing links still open. Pick one environment at the top to see only that one,
+and what belongs to that computer, such as network access, its MCP address and
+its cloud copy.
+
+Open a device to revoke it on the connected environments you can manage. Check
+the result for any environment that still needs attention. **Sign out all other
+clients** signs out every client except this one, ends unused pairing links, and
+breaks the links other machines have to these environments.
+
+The switches below the list, such as **Require approval for new devices**,
+change every environment shown that allows it. While environments differ, a
+switch says **Mixed**; turning it on turns it on everywhere.
 
 ### Approve new devices
 
@@ -200,11 +210,11 @@ headless host, run `scient auth connect-device list` and then
 and the device asks again when it retries. Deny keeps that device out until its
 request expires.
 
-Each device is approved once. Revoke it from **Scient Connect devices** in the same
-settings page, or with `scient auth connect-device revoke <code>`. With approval on,
+Each device is approved once. Revoke it from **Clients** on the same settings
+page, or with `scient auth connect-device revoke <code>`. With approval on,
 it has to ask again. With approval off, it can connect again on its own, so
 revoking in the app offers to turn approval on first. Devices that connected through
-Scient Connect while approval was off stay approved and appear in that list for you to
+Scient Connect while approval was off stay approved and appear in **Clients** for you to
 review. A device that has not connected since you updated Scient asks for approval like
 a new one. Older apps cannot show the code, so update them before you turn approval on.
 
@@ -761,8 +771,8 @@ this device only. A computer linked through Scient Connect stays on your
 account until you turn Scient Connect off on it, or remove it from your account
 in **Settings → Sharing & access**; that also deletes its tunnel.
 
-When the app connects to more than one environment, choose one at the top of the
-page. A desktop app with **Local environment** off can manage a background
+When the app connects to more than one environment, choose one at the top of
+**Settings → Sharing & access**. A desktop app with **Local environment** off can manage a background
 service on the same machine this way.
 
 A session with an open connection stays listed after its access credential

@@ -27,6 +27,7 @@ import {
 import {
   rightPanelHostRef,
   selectSelectedRightPanelSurface,
+  startPanelOpen,
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { useHtmlPdfSourceStore } from "~/scient/documentExport/htmlPdfSourceStore";
@@ -109,9 +110,12 @@ export async function openUrlInPreview<E>(input: {
   // SCIENT-FORK:START — preserve an originating file-link intent across Browser awaits.
   readonly isCurrent?: () => boolean;
   // SCIENT-FORK:END
+  /** From `startPanelOpen`, when the open began before this call. */
+  readonly openPanel?: ReturnType<typeof startPanelOpen>;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
   const threadRef = rightPanelHostRef(input.threadRef);
+  const openPanel = input.openPanel ?? startPanelOpen();
   // SCIENT-FORK:START — stale opens must not navigate or trigger a fallback.
   if (input.isCurrent?.() === false) return AsyncResult.success(undefined);
   const defaults = await resolveBrowserDefaults().catch(
@@ -163,7 +167,7 @@ export async function openUrlInPreview<E>(input: {
       return;
     }
     applyPreviewServerSnapshot(threadRef, snapshot);
-    useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId);
+    openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId));
     input.onOpened?.(snapshot);
   });
 }
@@ -202,6 +206,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     );
   }
   const hostRef = rightPanelHostRef(input.threadRef);
+  const openPanel = startPanelOpen();
   const workspaceRelativePath =
     input.workspaceRoot === undefined
       ? undefined
@@ -238,6 +243,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     threadRef: hostRef,
     url: assetUrl,
     openPreview: input.openPreview,
+    openPanel,
     // SCIENT-FORK:START — pass the same predicate, never claim a second intent.
     ...(input.isCurrent ? { isCurrent: input.isCurrent } : {}),
     // SCIENT-FORK:END

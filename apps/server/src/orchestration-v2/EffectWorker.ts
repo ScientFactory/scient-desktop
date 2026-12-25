@@ -460,6 +460,9 @@ export const layerExecutor: Layer.Layer<
                       threadId: effect.threadId,
                       providerThreadId: request.providerThreadId,
                       providerTurnId: request.providerTurnId,
+                      ...(request.keepDelegatedTasks === undefined
+                        ? {}
+                        : { keepDelegatedTasks: request.keepDelegatedTasks }),
                       // SCIENT-FORK:START — only a confirmed interruption can settle ahead of a receipt.
                       ...(request.subagent === undefined &&
                       (outcome === "adapter-stopped" || outcome === "session-absent")

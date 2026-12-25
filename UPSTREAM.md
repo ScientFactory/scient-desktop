@@ -2159,9 +2159,10 @@ in `docs/internals/scient-product-analytics.md`.
 onboarding, skills, analysis and LaTeX seams in the upstream-provenance workflow.
 Keep this RPC client separate from Pi's RPC client.
 
-Single-child Stop eligibility is shared by the lineage UI and server admission in
-`packages/contracts/src/scient/nativeSubagentControl.ts`. Claude, Oh My Pi and Scient Agent
-support this operation; Claude workflow stopping remains separate. The native adapter validates
+Single-child Stop eligibility is T3's `canStopNativeSubagent` in
+`packages/contracts/src/orchestrationV2.ts`, shared by the lineage UI and server admission.
+Scient adds Oh My Pi and Scient Agent to its `NATIVE_SUBAGENT_STOP_DRIVERS`; Claude workflow
+stopping remains separate. The native adapter validates
 the owning session and sends Oh My Pi's `cancel_subagent` with the task's protocol ID, leaving
 the parent turn intact. Native lifecycle events own the resulting child state.
 

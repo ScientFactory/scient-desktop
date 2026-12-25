@@ -304,6 +304,24 @@ export T3CODE_BITBUCKET_API_TOKEN="your-token"
 If both are set, the access token wins. Restart the Scient environment and verify the connection in **Source
 Control settings**.
 
+### For Bitbucket Data Center
+
+Use this for a Bitbucket your organization runs itself, version 8 or later. Bitbucket Cloud
+(`bitbucket.org`) keeps its own settings, and you can use both.
+
+Open **Settings → Source Control & Issues**, expand **Bitbucket Data Center**, and enter:
+
+- **Server URL**: the address you open Bitbucket at, such as `https://git.example.com` or
+  `https://example.com/bitbucket`. SSH remotes are recognized too, even when SSH uses another host
+  name.
+- **HTTP access token**: in Bitbucket, open **Manage account → HTTP access tokens** and create one
+  with write access to repositories. What you do from Scient is done as that account. Creating a
+  repository in a project also needs admin access to the project.
+
+Name repositories as `PROJECT/repository`, or `~user/repository` for a personal one. Tasks show as
+unresolved comments, and resolving one completes the task. Scient connects to one Data Center server
+at a time. Git push and clone still use the Git credentials set up on the server.
+
 ### For Azure DevOps
 
 1. Install Azure CLI:
