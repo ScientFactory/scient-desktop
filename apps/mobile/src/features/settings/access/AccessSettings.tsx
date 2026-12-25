@@ -21,6 +21,12 @@ import {
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+// SCIENT-FORK:START
+import {
+  createScientConnectHost,
+  createScientConnectReconcile,
+} from "@t3tools/client-runtime/scient-connect-host";
+// SCIENT-FORK:END
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import * as Effect from "effect/Effect";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
@@ -44,6 +50,8 @@ import { SettingsSection } from "../components/SettingsSection";
 import { accessEnvironmentsAtom } from "./accessClients";
 
 const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
+// SCIENT-FORK: a computer that manages itself keeps its own switch, which phones show and turn off.
+const scientConnectHost = createScientConnectHost(connectionAtomRuntime);
 
 const settingsAtom = createAccessSettingsAtom({
   accessEnvironmentsAtom,
@@ -52,6 +60,10 @@ const settingsAtom = createAccessSettingsAtom({
   linkStateAtom,
   relayDiscoveryAtom: relayEnvironmentDiscovery.stateValueAtom,
   cloudConfigured: hasCloudPublicConfig,
+  // SCIENT-FORK:START
+  switchedOnAtom: scientConnectHost.switchedOnAtom,
+  hostTurnsOn: true,
+  // SCIENT-FORK:END
 });
 
 const {
@@ -74,6 +86,7 @@ const {
       }),
     ),
   ),
+  reconcile: createScientConnectReconcile(appAtomRegistry, scientConnectHost), // SCIENT-FORK
   updateSettings: serverEnvironment.updateSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
   onTunnelsChanged: refreshManagedRelayEnvironments,

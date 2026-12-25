@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useAuth } from "@clerk/react";
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { type CloudLinkDesiredState, reconcileCloudLink } from "@t3tools/client-runtime/cloud-link";
+import type { CloudLinkDesiredState } from "@t3tools/client-runtime/cloud-link"; // SCIENT-FORK
 import { useState } from "react";
 import { useMessages, msg } from "gt-react";
 
@@ -32,14 +32,11 @@ import {
   isManagedTunnelActive,
 } from "@t3tools/client-runtime/t3-connect-state";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
-// SCIENT-FORK:START — scient/connect: the desktop's own computer is set up by its server.
-import { AuthRelayReadScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
-import {
-  authorizeScientConnect,
-  reconcileScientConnectHost,
-  turnOffScientConnect,
-  useScientConnectHost,
-} from "../scient/connect/connectHost";
+// SCIENT-FORK:START — scient/connect: a computer that manages itself is changed by its server.
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { createScientConnectReconcile } from "../scient/connect/connectHost";
+
+const reconcileCloudLink = createScientConnectReconcile(appAtomRegistry);
 // SCIENT-FORK:END
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
@@ -71,11 +68,6 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     : undefined;
   const [operationError, setOperationError] = useState<string | null>(null);
   const [tunnelLimit, setTunnelLimit] = useState<number | null>(null);
-  // SCIENT-FORK:START — scient/connect: the desktop's own computer is set up by its server.
-  const connectHost = useScientConnectHost(environmentId);
-  const authorizeHost = useAtomCommand(authorizeScientConnect, { reportFailure: false });
-  const turnOffHost = useAtomCommand(turnOffScientConnect, { reportFailure: false });
-  // SCIENT-FORK:END
 
   const reportUpdateFailure = (cause: unknown, reason?: string) => {
     const message =
@@ -128,51 +120,25 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       reportUpdateFailure(new Error(m(msg("Choose an environment first."))));
       return false;
     }
-    const readClerkToken = () => getToken(resolveRelayClerkTokenOptions());
-    const change =
-      // SCIENT-FORK:START — scient/connect: its server owns the switch on the desktop's computer.
-      connectHost !== null
-        ? await reconcileScientConnectHost(
-            {
-              environmentId: target.environmentId,
-              host: connectHost,
-              desired,
-              accountId: userId,
-            },
-            {
-              resolve: m,
-              canManageLink: () =>
-                readEnvironmentScope(target.environmentId, AuthRelayReadScope) &&
-                readEnvironmentScope(target.environmentId, AuthRelayWriteScope),
-              readClerkToken,
-              authorize: authorizeHost,
-              turnOff: turnOffHost,
-              updatePreferences: updateEnvironmentPreferences,
-              refreshState: cloudLinkState.refresh,
-              refreshRelayEnvironments,
-              onTunnelsChanged: refreshManagedTunnelUsage,
-            },
-          )
-        : // SCIENT-FORK:END
-          await reconcileCloudLink(
-            { environmentId: target.environmentId, desired, relayProviderKind, throughTunnel },
-            {
-              resolve: m,
-              hasScope: (scope) => readEnvironmentScope(target.environmentId, scope),
-              canConfigureRelay: () => readEnvironmentCanConfigureRelay(target.environmentId),
-              readState: () => readCachedCloudLinkState(target),
-              refreshState: cloudLinkState.refresh,
-              readClerkToken,
-              link: linkEnvironment,
-              // SCIENT-FORK:START account-switch
-              accountSwitch: { accountId: userId, run: switchEnvironmentAccount },
-              // SCIENT-FORK:END account-switch
-              unlink: unlinkEnvironment,
-              updatePreferences: updateEnvironmentPreferences,
-              refreshRelayEnvironments,
-              onTunnelsChanged: refreshManagedTunnelUsage,
-            },
-          );
+    const change = await reconcileCloudLink(
+      { environmentId: target.environmentId, desired, relayProviderKind, throughTunnel },
+      {
+        resolve: m,
+        hasScope: (scope) => readEnvironmentScope(target.environmentId, scope),
+        canConfigureRelay: () => readEnvironmentCanConfigureRelay(target.environmentId),
+        readState: () => readCachedCloudLinkState(target),
+        refreshState: cloudLinkState.refresh,
+        readClerkToken: () => getToken(resolveRelayClerkTokenOptions()),
+        link: linkEnvironment,
+        // SCIENT-FORK:START account-switch
+        accountSwitch: { accountId: userId, run: switchEnvironmentAccount },
+        // SCIENT-FORK:END account-switch
+        unlink: unlinkEnvironment,
+        updatePreferences: updateEnvironmentPreferences,
+        refreshRelayEnvironments,
+        onTunnelsChanged: refreshManagedTunnelUsage,
+      },
+    );
     // The caller shows an upgrade prompt instead of an error.
     if (change.kind === "tunnel-limit") setTunnelLimit(change.maxTunnels);
     else if (change.kind === "failed") {

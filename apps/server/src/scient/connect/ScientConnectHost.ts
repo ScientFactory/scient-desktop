@@ -249,7 +249,10 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
     const linked = yield* linkedAccount;
     const isOff = yield* Ref.get(off);
     const blocked = yield* Ref.get(block);
-    if (isOff) return yield* publish({ phase: "idle", off: true, linkedAccountId: null });
+    // Off with an account is a link that could not be removed.
+    if (isOff) {
+      return yield* publish({ phase: "idle", off: true, linkedAccountId: linked.accountId });
+    }
     // Policy first, then a stored block, then a revoked link.
     const blockedBy: ScientConnectHostBlock | null =
       connectDenial !== undefined
@@ -508,10 +511,10 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
     ),
   );
 
-  const turnOff = Effect.fn("ScientConnectHost.turnOff")(function* (input: {
+  const applyOff = Effect.fn("ScientConnectHost.applyOff")(function* (input: {
     readonly token?: string;
   }) {
-    const saved = yield* lock.withPermits(1)(
+    const { saved, disconnected } = yield* lock.withPermits(1)(
       Effect.gen(function* () {
         // Off takes effect now even if it cannot be saved; the caller hears that it won't last.
         const saved = yield* secrets.set(SCIENT_CONNECT_OFF_SECRET, OFF_BYTES).pipe(
@@ -521,24 +524,35 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
         yield* Ref.set(off, true);
         yield* Ref.set(block, null);
         yield* stopAttempt;
-        const state = yield* cloudLink.linkState().pipe(Effect.option);
-        if (Option.isSome(state) && state.value.linked) {
-          if (input.token !== undefined && state.value.relayUrl !== null) {
-            yield* removeFromAccount(input.token, state.value.relayUrl);
+        // Said before the tunnel closes, so a client that asked through it hears that Off holds.
+        if (saved) yield* publish({ phase: "idle", off: true });
+        const disconnected = yield* Effect.gen(function* () {
+          const state = yield* cloudLink.linkState();
+          if (!state.linked) return true;
+          if (input.token !== undefined && state.relayUrl !== null) {
+            yield* removeFromAccount(input.token, state.relayUrl);
           }
-          yield* cloudLink.unlink().pipe(
-            Effect.andThen(stopCloudCopy),
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not unlink Scient Connect after it was turned off", {
-                cause,
-              }),
-            ),
-          );
-        }
+          yield* cloudLink.unlink();
+          yield* stopCloudCopy;
+          return true;
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not unlink Scient Connect after it was turned off", {
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        );
         yield* settle;
-        return saved;
+        return { saved, disconnected };
       }),
     );
+    if (!disconnected) {
+      return yield* new ScientConnectHostSaveError({
+        message: saved
+          ? "Scient Connect is set to off, but the computer couldn't be disconnected and may still be reachable. Restart Scient on it to finish."
+          : "Scient couldn't disconnect the computer or save that Scient Connect is off. Try again.",
+      });
+    }
     if (!saved) {
       return yield* new ScientConnectHostSaveError({
         message:
@@ -546,6 +560,18 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
       });
     }
     return yield* SubscriptionRef.get(statusRef);
+  });
+
+  /**
+   * Off closes the tunnel a phone may have asked through, so it finishes apart from the request.
+   * It takes its turn at once, ahead of a Turn on asked right after.
+   */
+  const turnOff = Effect.fn("ScientConnectHost.turnOff")(function* (input: {
+    readonly token?: string;
+  }) {
+    return yield* Fiber.join(
+      yield* Effect.forkIn(applyOff(input), scope, { startImmediately: true }),
+    );
   });
 
   const whileOn = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

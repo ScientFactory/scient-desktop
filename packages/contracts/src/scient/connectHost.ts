@@ -75,7 +75,10 @@ export const ScientConnectHostAuthorizeInput = Schema.Struct({
 });
 export type ScientConnectHostAuthorizeInput = typeof ScientConnectHostAuthorizeInput.Type;
 
-/** The person's choice could not be saved on this computer, so a restart would not keep it. */
+/**
+ * The person's choice did not fully take effect on this computer: it could not be saved, or the
+ * link is still there after Off. The message says which.
+ */
 export class ScientConnectHostSaveError extends Schema.TaggedError<ScientConnectHostSaveError>()(
   "ScientConnectHostSaveError",
   { message: Schema.String },
@@ -85,6 +88,7 @@ export const ScientConnectHostTurnOffInput = Schema.Struct({
   /** A relay token, when signed in, to remove this computer from the account too. Not stored. */
   token: Schema.optionalKey(Schema.String),
 });
+export type ScientConnectHostTurnOffInput = typeof ScientConnectHostTurnOffInput.Type;
 
 /** Spread into rpc.ts WS_METHODS. */
 export const SCIENT_CONNECT_HOST_WS_METHODS = {

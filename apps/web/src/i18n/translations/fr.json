@@ -3084,6 +3084,8 @@
   "f50a26a4952fd458": "Cette connexion a besoin de l’autorisation d’afficher et de gérer les paramètres de Scient Connect.",
   "df217a65e9e3e1ca": "Patientez jusqu’à ce que les paramètres actuels de Scient Connect puissent être lus.",
   "f8176e3c904d9b56": "Scient Connect n’est pas encore activé.",
+  "0df13b79dd150712": "L’ordinateur n’a pas confirmé que Scient Connect est désactivé. Vérifiez-le sur l’ordinateur.",
+  "beae1d3651727810": "L’ordinateur est associé à un autre compte Scient Connect. Changez de compte sur l’ordinateur.",
   "f16e160efde78f96": "Déconnecté ici, mais Scient Connect le liste encore. Supprimez-le dans Compte.",
   "a480ebfa17235328": "Connectez-vous à Scient Connect avant d’activer cette option.",
   "911f0783d79bdadb": "Cette connexion nécessite l’autorisation de configurer le relais pour configurer Scient Connect.",

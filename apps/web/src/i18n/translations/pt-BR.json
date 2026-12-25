@@ -3038,6 +3038,8 @@
   "f50a26a4952fd458": "Esta conexão precisa de permissão para ver e gerenciar as configurações do Scient Connect.",
   "df217a65e9e3e1ca": "Aguarde até que as configurações atuais do Scient Connect possam ser lidas.",
   "f8176e3c904d9b56": "O Scient Connect ainda não está ativado.",
+  "0df13b79dd150712": "O computador não confirmou que o Scient Connect está desativado. Verifique no computador.",
+  "beae1d3651727810": "O computador está vinculado a outra conta do Scient Connect. Altere a conta no computador.",
   "f16e160efde78f96": "Desconectado aqui, mas o Scient Connect ainda o lista. Remova-o em Conta.",
   "a480ebfa17235328": "Entre no Scient Connect antes de ativar isto.",
   "911f0783d79bdadb": "Esta conexão precisa da permissão para configurar o relay antes de configurar o Scient Connect.",

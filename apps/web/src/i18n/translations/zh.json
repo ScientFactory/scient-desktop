@@ -2184,6 +2184,8 @@
   "f50a26a4952fd458": "此连接需要查看和管理 Scient Connect 设置的权限。",
   "df217a65e9e3e1ca": "请等待当前 Scient Connect 设置可以读取。",
   "f8176e3c904d9b56": "Scient Connect 尚未开启。",
+  "0df13b79dd150712": "该电脑未确认 Scient Connect 已关闭。请在该电脑上检查。",
+  "beae1d3651727810": "该电脑已关联到另一个 Scient Connect 账户。请在该电脑上更改账户。",
   "f16e160efde78f96": "已在此处断开连接，但 Scient Connect 仍列出了它。请在“账户”中移除。",
   "a480ebfa17235328": "启用此功能前，请先登录 Scient Connect。",
   "911f0783d79bdadb": "此连接需要中继配置权限才能设置 Scient Connect。",
