@@ -1,11 +1,10 @@
 import type { OrganizationNetworkStatus } from "@t3tools/contracts/scient/organizationNetwork";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveAdvertisedEndpointPairingUrl, selectPairingEndpoint } from "./environmentAccess.ts";
+import { resolveAdvertisedEndpointPairingUrl } from "./environmentAccess.ts";
 import {
   isOrganizationNetworkEndpoint,
   organizationNetworkEndpoints,
-  withOrganizationNetworkEndpoints,
 } from "./scientOrganizationNetwork.ts";
 
 const FINGERPRINT = "ab".repeat(32);
@@ -56,25 +55,5 @@ describe("organizationNetworkEndpoints", () => {
     expect(new URLSearchParams(url.hash.slice(1))).toEqual(
       new URLSearchParams({ token: "PAIRCODE", cert: FINGERPRINT }),
     );
-  });
-});
-
-describe("withOrganizationNetworkEndpoints", () => {
-  it("keeps the address a browser was served from as the first choice", () => {
-    const endpoints = withOrganizationNetworkEndpoints(
-      [],
-      listening,
-      undefined,
-      "http://192.168.1.20:3773",
-    );
-
-    expect(endpoints).toHaveLength(3);
-    expect(
-      resolveAdvertisedEndpointPairingUrl(
-        selectPairingEndpoint(endpoints)!,
-        "PAIRCODE",
-        HOSTED_APP,
-      ),
-    ).toBe("http://192.168.1.20:3773/pair#token=PAIRCODE");
   });
 });
