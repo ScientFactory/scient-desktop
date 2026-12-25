@@ -352,6 +352,7 @@ import {
 } from "~/scient/documents/newDocuments";
 import { getProjectFileQueryAtom, setProjectFileQueryData } from "./projectFilesQueryState";
 import { restoreFileCommentAnnotations } from "./fileCommentAnnotations";
+import { dropChangedFileComments } from "../../scient/fileSurfaces/dropChangedFileComments";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
@@ -1618,7 +1619,12 @@ export function EditableFileEditor({
       onContentsChange?.(nextContents);
     // SCIENT-FORK:END
     if (nextLineAnnotations) {
-      const remapped = remapFileCommentAnnotations(nextLineAnnotations);
+      const moved = remapFileCommentAnnotations(nextLineAnnotations);
+      // SCIENT-FORK: an outside version taken in place drops the comments whose code it changed, as
+      // the reload above does.
+      const remapped = applyingExternal.current
+        ? dropChangedFileComments(moved, lineAnnotations, previousSource, nextContents)
+        : moved;
       setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
       for (const annotation of remapped) {
         for (const entry of annotation.metadata.entries) {

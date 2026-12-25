@@ -43,6 +43,9 @@ The upstream push URL is `DISABLED`. The upstream pointer stays fixed at the tar
   T3's mini player layout is taken. Its control bar measuring is not wired because
   Scient's control chip overlays the page.
 - **Chat.** Take T3's thread lifecycle handling and drop `useActiveRunStop`.
+- **File comments.** T3 now drops a comment when a reload changes the code it quotes. Scient
+  applies a reload to the open editor in place, so the same rule runs there too, in
+  `dropChangedFileComments.ts`.
 - **Storage cleanup.** Scient frees only installed packages in a kept worktree. Tagged
   build caches stay, inside Scient's guarded removal.
 - **Pull request tools.** Take T3's branch target, including its default to the latest

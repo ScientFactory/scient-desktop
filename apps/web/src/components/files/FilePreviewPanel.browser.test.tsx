@@ -1576,17 +1576,18 @@ describe("source file highlight quoting", () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const thread = { environmentId, threadId: ThreadId.make(`stale-comment ${when}`) };
+    // SCIENT-FORK: a runnable file selects the line for its run controls instead of commenting.
     const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
     const show = (contents: string) => {
       state.file = {
-        relativePath: "src/stale.ts",
+        relativePath: "src/stale.txt",
         contents,
         byteLength: contents.length,
         truncated: false,
       };
       return (
         <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
-          {filePreview("src/stale.ts", null, null, thread)}
+          {filePreview("src/stale.txt", null, null, thread)}
         </div>
       );
     };
@@ -1596,7 +1597,7 @@ describe("source file highlight quoting", () => {
         thread,
         buildFileReviewComment({
           id: "stale-comment",
-          filePath: "src/stale.ts",
+          filePath: "src/stale.txt",
           startLine: 2,
           endLine: 2,
           text: "Rename this",
