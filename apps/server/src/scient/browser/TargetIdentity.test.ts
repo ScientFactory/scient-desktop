@@ -212,6 +212,19 @@ describe("a click whose target changes while it waits", () => {
         ago.textContent = "${ago}"; name.textContent = "${name}"; }`);
       expect(await clickWhile(ref!, "")).toMatch(/is now selected, so the click was not sent/);
     }
+    // The first row of one list, then of another, begin alike.
+    await show(
+      ["Ada", "Bob"]
+        .map(
+          (name, index) =>
+            `<table role="grid"><tr role="row" aria-selected="${index === 0}"><td>Draft</td><td>${name}</td></tr></table>`,
+        )
+        .join("") + `<button id="mark">Save</button>`,
+    );
+    const [ref] = await refsOf("Save");
+    await page.evaluate(`{ const [a, b] = document.querySelectorAll("tr");
+      a.ariaSelected = "false"; b.ariaSelected = "true"; }`);
+    expect(await clickWhile(ref!, "")).toMatch(/Bob" is now selected, so the click was not sent/);
     expect(await sent()).toEqual([]);
   });
 
@@ -324,6 +337,33 @@ describe("a click whose target changes while it waits", () => {
     }`);
     const added = ServerBrowserPage.select(page, { locator: "#owner", values: ["Cy"] });
     expect(await refusal(added)).toMatch(/"Owner of B.*, so the choice was not sent/);
+    // It is hidden as its option loads, then comes back as another item's.
+    await page.evaluate(`{
+      const owner = document.getElementById("owner");
+      owner.labels[0].firstChild.data = "Owner of A";
+      setTimeout(() => { owner.style.visibility = "hidden"; owner.add(new Option("Di")); }, 200);
+      setTimeout(rename, 700, "owner");
+    }`);
+    const hidden = ServerBrowserPage.select(page, { locator: "#owner", values: ["Di"] });
+    expect(await refusal(hidden)).toMatch(/"Owner of B.*, so the choice was not sent/);
+    // The same while the option itself can't be chosen yet.
+    await page.evaluate(`{
+      const owner = document.getElementById("owner");
+      owner.labels[0].firstChild.data = "Owner of A";
+      owner.lastChild.disabled = true;
+      setTimeout(() => { owner.lastChild.disabled = false; rename("owner"); }, 400);
+    }`);
+    const barred = ServerBrowserPage.select(page, { locator: "#owner", values: ["Di"] });
+    expect(await refusal(barred)).toMatch(/"Owner of B.*, so the choice was not sent/);
+    // A disabled fieldset leaves the fields in its legend usable, and at once.
+    await page.evaluate(`document.body.insertAdjacentHTML("beforeend",
+      '<fieldset disabled><legend><select id="legend"><option>Ada<option>Bo</select></legend></fieldset>')`);
+    const legend = { locator: "#legend", values: ["Bo"], timeoutMs: 5_000 };
+    await page.evaluate(
+      `globalThis.closing = setTimeout(() => document.querySelector("fieldset").remove(), 3_000)`,
+    );
+    expect(await refusal(ServerBrowserPage.select(page, legend))).toBe("sent");
+    await page.evaluate(`clearTimeout(closing); document.querySelector("fieldset").remove()`);
     await later("date");
     const dated = ServerBrowserPage.type(page, { locator: date!, text: "2026-01-31", clear: true });
     expect(await refusal(dated)).toMatch(/"Date for B.*, so the text was not sent/);
@@ -370,26 +410,30 @@ describe("a click whose target changes while it waits", () => {
         const lane = (key) => {
           const next = document.createElement("section");
           next.dataset.key = key;
-          next.innerHTML = '<ul data-key="list-' + key + '" style="height:60px"></ul>';
+          const list = '<ul data-key="list-' + key + '" style="height:60px"></ul>';
+          next.innerHTML = key === "doing" ? "<div>" + list + "</div>" : list;
           next.ondragover = (event) => { event.preventDefault(); globalThis.over?.(); };
           next.ondrop = () => sent.push("on " + key);
           return next;
         };
         let both = [lane("doing"), lane("done")];
-        board.append(...both);
+        const lanes = document.createElement("div");
+        board.append(lanes);
+        const holder = "${change}".includes("shadow") ? lanes.attachShadow({ mode: "open" }) : lanes;
+        holder.append(...both);
         const swap = { redraw: () => [lane("done"), lane("doing")], move: () => both.toReversed(), same: () => [lane("doing"), lane("done")] };
         const change = () => {
           globalThis.over = undefined;
           const next = swap["${change}".split(" ")[0]]();
           for (const each of both) each.remove();
-          board.append(...next);
+          holder.append(...next);
         };
         if ("${change}".endsWith("over")) globalThis.over = change;
         else document.getElementById("dragged").ondragstart = () => setTimeout(change);
       }`);
     const onDone = (target: string) =>
       refusal(ServerBrowserPage.drag(page, { source: "#dragged", target }));
-    for (const change of ["redraw", "move", "redraw over", "move over"])
+    for (const change of ["redraw", "move", "redraw over", "move over", "redraw shadow"])
       for (const target of ["[data-key=done]", "[data-key=list-done]"]) {
         await lanes(change);
         expect(await onDone(target), `${change} ${target}`).toMatch(
@@ -415,6 +459,25 @@ describe("a click whose target changes while it waits", () => {
       ),
     ).toBe("sent");
     expect(await sent()).toContain("sorted");
+    // The same for a row held by its handle and moved by pointer events.
+    await page.evaluate(`{
+      const board = document.getElementById("board");
+      board.ondrop = null;
+      board.innerHTML = ["one", "two", "three"].map((key) =>
+        '<li style="height:60px" data-key="' + key + '"><button aria-label="Move ' + key + '">=</button></li>').join("");
+      const [one, two, three] = board.children;
+      two.onpointermove = () => three.after(one);
+      board.onpointerup = () => sent.push("released");
+    }`);
+    expect(
+      await refusal(
+        ServerBrowserPage.drag(page, {
+          source: "[aria-label='Move one']",
+          target: "[data-key=three]",
+        }),
+      ),
+    ).toBe("sent");
+    expect(await sent()).toContain("released");
     expect(
       await page.evaluate(`["owner", "date"].map((id) => document.getElementById(id).value)`),
     ).toEqual(["Ada", ""]);

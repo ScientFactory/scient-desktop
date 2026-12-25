@@ -1895,23 +1895,38 @@ export const hover = async (
 };
 
 // SCIENT-FORK:START
-/** Waits until a <select> is enabled and offers `values`, `waitMs` passed or it left. Serialized. */
+/** Waits until a <select> can take `values`, `waitMs` passed or it left. Serialized. */
 const optionsShown = async (
   node: unknown,
   { values, waitMs }: { readonly values: ReadonlyArray<string>; readonly waitMs: number },
 ) => {
   const element = node as {
     readonly isConnected: boolean;
+    matches(selector: string): boolean;
     closest(selector: string): unknown;
-    readonly options: ArrayLike<{ readonly value: string; readonly label: string }>;
+    checkVisibility(options: object): boolean;
+    getBoundingClientRect(): { readonly width: number; readonly height: number };
+    readonly options: ArrayLike<{
+      readonly value: string;
+      readonly label: string;
+      matches(selector: string): boolean;
+    }>;
   };
   const until = performance.now() + waitMs;
-  // Together: a page may disable it while its options load, or empty it as it enables it.
+  const visible = () => {
+    const { width, height } = element.getBoundingClientRect();
+    return width > 0 && height > 0 && element.checkVisibility({ visibilityProperty: true });
+  };
+  // Together: a page may disable or hide it while its options load, or empty it as it enables it.
   const shown = () =>
-    element.closest(":disabled, [aria-disabled=true]") === null &&
+    visible() &&
+    !element.matches(":disabled") &&
+    element.closest("[aria-disabled=true]") === null &&
     values.every((value) =>
       Array.from(element.options).some(
-        (option) => option.value === value || option.label.trim() === value.trim(),
+        (option) =>
+          (option.value === value || option.label.trim() === value.trim()) &&
+          !option.matches(":disabled"),
       ),
     );
   while (element.isConnected && !shown() && performance.now() < until)

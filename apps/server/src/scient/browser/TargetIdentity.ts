@@ -23,7 +23,7 @@ export interface TargetIdentity {
   readonly selected: ReadonlyArray<{
     readonly name: string;
     readonly text: string;
-    readonly at: number;
+    readonly at: string;
   }>;
   readonly path: string;
   readonly heading: string;
@@ -248,10 +248,15 @@ const pageTargets = (
     const marked = rows
       .filter((row) => row.matches("[aria-selected=true],[aria-current]:not([aria-current=false])"))
       .slice(0, 50);
-    // Among every row of its list, as some lists mark only the selected one.
+    // Among every row of its list, as some lists mark only the selected one, and which such list.
     const placeOf = (row: PageElement) => {
       const list = nearest(up(row), LIST) ?? up(row);
-      return list ? Array.from(list.querySelectorAll(ROWS)).indexOf(row) : -1;
+      if (!list) return "";
+      const lists = Array.from(document.querySelectorAll(LIST)).filter(
+        (each) =>
+          each.tagName === list.tagName && each.getAttribute("role") === list.getAttribute("role"),
+      );
+      return `${lists.indexOf(list)}:${Array.from(list.querySelectorAll(ROWS)).indexOf(row)}`;
     };
     const chosen = marked.map((row) => ({
       row,
@@ -277,7 +282,7 @@ const pageTargets = (
         .map(({ name, text, at }) => ({ name, text, at })),
       ...radios
         .filter((radio) => form?.contains(radio))
-        .map((radio) => ({ name: labelOf(radio), text: "", at: -1 })),
+        .map((radio) => ({ name: labelOf(radio), text: "", at: "" })),
     ];
   };
   /** The control an element belongs to: the button around its icon, the field of its label. */
@@ -429,7 +434,16 @@ const pageTargets = (
     const drawn = path.find((each) => each.nodeType === 1 && each.getAttribute("id") === id);
     return drawn && controlOf(drawn);
   };
-  let pressed: PageElement | undefined;
+  const itemText = (of: PageElement) => JSON.stringify(itemOf(of, ""));
+  /** What a press picks up: what can be dragged, or else the item or row its handle is in. */
+  const pickedUp = (pressed: PageElement) => {
+    const draggable = nearest(pressed, "[draggable=true]");
+    if (draggable) return [draggable];
+    let item: PageElement | null = pressed;
+    while (item && itemText(item) === "{}") item = up(item);
+    return [pressed, item, nearest(pressed, ROW)].filter((each) => each !== null);
+  };
+  let dragged: ReadonlyArray<PageElement> = [];
   /**
    * What a drop lands on when the page has moved its target from under the pointer: the lane or
    * row in its place. None when something drawn above only covers the target, or when a list made
@@ -445,21 +459,29 @@ const pageTargets = (
     const own = Object.entries(id ? { id } : itemOf(element, ""))
       .map(([name, value]) => `[${name}=${JSON.stringify(value)}]`)
       .join("");
-    const home = element.isConnected ? element : own ? document.querySelector(own) : null;
+    const drawn = () =>
+      Array.from(new Set(path.map((each) => each.getRootNode())), (root) =>
+        root.querySelector(own),
+      ).find((each) => each !== null);
+    const home = element.isConnected ? element : own ? drawn() : undefined;
     const { clientX, clientY } = event as unknown as { clientX: number; clientY: number };
     if (!home || home.getRootNode().elementsFromPoint(clientX, clientY).includes(home))
       return undefined;
-    const card = pressed && (nearest(pressed, "[draggable=true]") ?? pressed);
-    const itemText = (of: PageElement) => JSON.stringify(itemOf(of, ""));
-    const dragged = card ? itemText(card) : "{}";
     // It may be drawn afresh there.
-    if (path.some((each) => each === card || (dragged !== "{}" && itemText(each) === dragged)))
-      return undefined;
+    const items = new Set(dragged.map(itemText));
+    items.delete("{}");
+    if (path.some((each) => dragged.includes(each) || items.has(itemText(each)))) return undefined;
     let shared: PageElement | null = home;
     let depth = 0;
     for (; shared && !path.includes(shared); shared = up(shared)) depth += 1;
-    const place = shared ? path[path.indexOf(shared) - depth] : undefined;
-    return place?.tagName === home.tagName ? place : undefined;
+    if (!shared) return undefined;
+    // The element like it nearest its depth, as one lane may wrap its list and another not.
+    const at = path.indexOf(shared);
+    const off = (each: PageElement) => Math.abs(at - path.indexOf(each) - depth);
+    return path
+      .slice(0, at)
+      .filter((each) => each.tagName === home.tagName)
+      .toSorted((a, b) => off(a) - off(b))[0];
   };
   const check = (event: Event) => {
     if (!event.isTrusted) return;
@@ -502,7 +524,7 @@ const pageTargets = (
   document.defaultView?.addEventListener(
     "pointerdown",
     (event) => {
-      pressed = event.composedPath()[0] as unknown as PageElement;
+      dragged = pickedUp(event.composedPath()[0] as unknown as PageElement);
     },
     { capture: true, signal },
   );
