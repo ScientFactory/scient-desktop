@@ -27,6 +27,7 @@ import { keepSessionCookies } from "../scient/accounts/keepSessionCookies.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — requests have one owner per session.
 import { rewriteRequestHeaders } from "./sessionWebRequest.ts";
+import { clearSiteStorage } from "../scient/browserExtensions/clearSiteStorage.ts";
 // SCIENT-FORK:END
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 
@@ -1022,16 +1023,9 @@ ${{ url: truncateForPrompt(url) }}`),
         ([partition, browserSession]) =>
           Effect.gen(function* () {
             const cleared = yield* Effect.tryPromise({
-              try: () =>
-                browserSession.clearStorageData({
-                  storages: [
-                    "cookies",
-                    "localstorage",
-                    "indexdb",
-                    "serviceworkers",
-                    "cachestorage",
-                  ],
-                }),
+              // SCIENT-FORK:START — clearing sites leaves a running extension and its settings.
+              try: () => clearSiteStorage(browserSession),
+              // SCIENT-FORK:END
               catch: (cause) =>
                 new BrowserSessionStorageClearError({
                   partition,

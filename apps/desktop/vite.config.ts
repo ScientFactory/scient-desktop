@@ -231,6 +231,17 @@ export default defineConfig({
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pip-preload.ts"],
     },
+    // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+    {
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/browser-extension-preload.ts"],
+      clean: false,
+      deps: { alwaysBundle: (id) => id.startsWith("electron-chrome-extensions") },
+    },
+    // SCIENT-FORK:END
     {
       // Sandboxed preloads must be self-contained, without shared runtime chunks.
       format: "cjs",

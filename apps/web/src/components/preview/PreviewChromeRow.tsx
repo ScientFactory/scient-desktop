@@ -77,6 +77,9 @@ interface Props {
   pickActive?: boolean | undefined;
   pickDisabled?: boolean | undefined;
   pickDisabledReason?: string | undefined;
+  // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+  extensionActions?: ReactNode;
+  // SCIENT-FORK:END
   trailingActions?: ReactNode;
   leadingActions?: ReactNode;
 }
@@ -115,6 +118,9 @@ export function PreviewChromeRow({
   pickActive,
   pickDisabled,
   pickDisabledReason,
+  // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+  extensionActions,
+  // SCIENT-FORK:END
   trailingActions,
   leadingActions,
 }: Props) {
@@ -368,6 +374,9 @@ export function PreviewChromeRow({
             <PictureInPicture2 />
           </SharedTooltipTrigger>
         ) : null}
+        {/* SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md). */}
+        {extensionActions}
+        {/* SCIENT-FORK:END */}
         {trailingActions}
       </form>
       <div

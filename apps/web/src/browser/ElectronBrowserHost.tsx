@@ -116,7 +116,14 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
   };
 }
 
-function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEvent): void {
+function openLinkInPreview({
+  tabId,
+  url,
+  background,
+  // SCIENT-FORK:START — an extension's link opens in the profile the extension runs in.
+  profileId,
+  // SCIENT-FORK:END
+}: DesktopPreviewOpenLinkEvent): void {
   // SCIENT-FORK:START — every app window hears the page's request; the window hosting it opens it.
   if (!hostsPreviewTab(tabId)) return;
   // SCIENT-FORK:END
@@ -129,7 +136,9 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
     threadRef: source.threadRef,
     url,
     openPreview: (input) => runAtomCommand(appAtomRegistry, previewEnvironment.open, input),
-    profileId: source.snapshot.profileId,
+    // SCIENT-FORK:START — an extension's link opens in the profile the extension runs in.
+    profileId: profileId ?? source.snapshot.profileId,
+    // SCIENT-FORK:END
     background,
   });
 }

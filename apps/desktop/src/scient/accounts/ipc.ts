@@ -94,6 +94,7 @@ import {
 } from "./chromeSignIn.ts";
 import { forgetSignInWindow, WINDOW_SIZE } from "./chromeWindow.ts";
 import { accountsSessionIdentity } from "./sessionIdentity.ts";
+import { browserExtensions } from "../browserExtensions/current.ts";
 import {
   copyProfileCookies,
   undoProfileCopy,
@@ -584,6 +585,7 @@ const purgeProfileData = Effect.fn("DesktopAccounts.purgeProfileData")(function*
     Effect.flatMap((session) =>
       Effect.tryPromise({
         try: async () => {
+          await browserExtensions()?.release(session);
           await session.clearStorageData();
           await session.clearCache();
           return true;

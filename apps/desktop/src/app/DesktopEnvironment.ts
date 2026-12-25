@@ -66,6 +66,9 @@ export class DesktopEnvironment extends Context.Service<
     readonly backendCwd: string;
     readonly preloadPath: string;
     readonly previewPickPreloadPath: string;
+    // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+    readonly browserExtensionPreloadPath: string;
+    // SCIENT-FORK:END
     readonly compileCachePath: string;
     readonly appUpdateYmlPath: string;
     readonly devServerUrl: Option.Option<URL>;
@@ -271,6 +274,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     backendCwd: input.isPackaged ? homeDirectory : appRoot,
     preloadPath: path.join(input.dirname, "preload.cjs"),
     previewPickPreloadPath: path.join(input.dirname, "preview-pick-preload.cjs"),
+    // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+    browserExtensionPreloadPath: path.join(input.dirname, "browser-extension-preload.cjs"),
+    // SCIENT-FORK:END
     compileCachePath: path.join(input.dirname, "compileCache.cjs"),
     appUpdateYmlPath: input.isPackaged
       ? path.join(resourcesPath, "app-update.yml")

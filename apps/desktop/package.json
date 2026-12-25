@@ -31,6 +31,7 @@
     "dbus-next": "0.10.2",
     "effect": "catalog:",
     "electron": "44.13.3",
+    "electron-chrome-extensions": "4.10.0",
     "electron-store": "^8.2.0",
     "electron-updater": "6.8.9",
     "electron-webauthn": "catalog:",

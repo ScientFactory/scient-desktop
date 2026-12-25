@@ -1,0 +1,199 @@
+import type { DesktopBrowserExtension } from "@t3tools/contracts/scient/desktopBrowserExtensions";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { PuzzleIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { Button } from "~/components/ui/button";
+import {
+  MenuCheckboxItem,
+  MenuItem,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+} from "~/components/ui/menu";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { toastManager } from "~/components/ui/toast";
+
+const NONE: ReadonlyArray<DesktopBrowserExtension> = [];
+
+/** The profile's extensions as this tab sees them, kept current with the desktop app. */
+export function useBrowserExtensions(options: {
+  readonly environmentId: string;
+  readonly profileId: string;
+  readonly tabId: string | null;
+  /** Off for private browsing, and for pages another computer draws. */
+  readonly available: boolean;
+}) {
+  const { environmentId, profileId, tabId, available } = options;
+  const bridge = available ? window.desktopBridge?.browserExtensions : undefined;
+  const [found, setFound] = useState<{
+    readonly key: string;
+    readonly extensions: ReadonlyArray<DesktopBrowserExtension>;
+  }>();
+  const key = JSON.stringify([environmentId, profileId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the desktop app, which owns which extensions run and their badges
+  useEffect(() => {
+    if (!bridge) return;
+    let latest = 0;
+    const read = () => {
+      const request = ++latest;
+      bridge.list({ environmentId, profileId, ...(tabId ? { tabId } : {}) }).then(
+        (extensions) => {
+          if (request === latest) setFound({ key, extensions: extensions ?? NONE });
+        },
+        () => {},
+      );
+    };
+    read();
+    const stop = bridge.onChange(read);
+    return () => {
+      latest = -1;
+      stop();
+    };
+  }, [bridge, environmentId, key, profileId, tabId]);
+
+  return bridge && found?.key === key ? found.extensions : NONE;
+}
+
+interface Props {
+  readonly environmentId: string;
+  readonly profileId: string;
+  readonly extensions: ReadonlyArray<DesktopBrowserExtension>;
+}
+
+/** Turns extensions on, off, or away, for the tab's own profile. */
+export function BrowserExtensionsMenu({ environmentId, profileId, extensions }: Props) {
+  const messages = useMessages();
+  const gt = useGT();
+  const [changing, setChanging] = useState<string>();
+  if (extensions.length === 0) return null;
+  const profile = { environmentId, profileId };
+
+  const change = async ({ id, name }: DesktopBrowserExtension, status: "absent" | "off" | "on") => {
+    const bridge = window.desktopBridge?.browserExtensions;
+    if (!bridge) return;
+    setChanging(id);
+    const changed = await bridge.set({ ...profile, id, status }).catch(() => false);
+    setChanging(undefined);
+    if (!changed) {
+      toastManager.add({
+        type: "error",
+        title:
+          status === "on"
+            ? messages(msg`Could not turn on ${{ name }}`)
+            : status === "off"
+              ? messages(msg`Could not turn off ${{ name }}`)
+              : messages(msg`Could not remove ${{ name }}`),
+      });
+      return;
+    }
+    const toastId = toastManager.add({
+      type: "success",
+      title:
+        status === "on"
+          ? messages(msg`${{ name }} is on`)
+          : status === "off"
+            ? messages(msg`${{ name }} is off`)
+            : messages(msg`${{ name }} removed`),
+      data: { compact: true },
+      actionProps: {
+        children: messages(msg("Reload open pages")),
+        onClick: () => {
+          toastManager.close(toastId);
+          void bridge.reloadPages(profile);
+        },
+      },
+    });
+  };
+
+  return (
+    <MenuSub>
+      <MenuSubTrigger>
+        <T>Extensions</T>
+      </MenuSubTrigger>
+      <MenuSubPopup>
+        {extensions.map((extension) => (
+          <MenuCheckboxItem
+            key={extension.id}
+            checked={extension.status === "on" && !extension.failed}
+            disabled={changing !== undefined}
+            onCheckedChange={(checked) => void change(extension, checked ? "on" : "off")}
+          >
+            {extension.name}
+            {extension.failed ? (
+              <span className="ms-2 text-muted-foreground">{gt`Did not start`}</span>
+            ) : null}
+          </MenuCheckboxItem>
+        ))}
+        {extensions.some(({ status }) => status !== "absent") ? <MenuSeparator /> : null}
+        {extensions
+          .filter(({ status }) => status !== "absent")
+          .map((extension) => (
+            <MenuItem
+              key={extension.id}
+              inset
+              disabled={changing !== undefined}
+              onClick={() => void change(extension, "absent")}
+            >
+              <T>
+                Remove <Var>{extension.name}</Var>
+              </T>
+            </MenuItem>
+          ))}
+      </MenuSubPopup>
+    </MenuSub>
+  );
+}
+
+/** The toolbar buttons of the profile's running extensions. */
+export function BrowserExtensionButtons({
+  tabId,
+  extensions,
+}: {
+  readonly tabId: string | null;
+  readonly extensions: ReadonlyArray<DesktopBrowserExtension>;
+}) {
+  return extensions.map(({ id, name, action }) =>
+    action ? (
+      <SharedTooltipTrigger
+        key={id}
+        label={action.title ?? name}
+        render={
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            type="button"
+            className="relative"
+            aria-label={action.title ?? name}
+            disabled={tabId === null}
+            onClick={(event) => {
+              const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
+              if (tabId)
+                void window.desktopBridge?.browserExtensions?.press({
+                  tabId,
+                  id,
+                  anchor: { x, y, width, height },
+                });
+            }}
+          />
+        }
+      >
+        {action.icon ? (
+          <img src={action.icon} alt="" className="size-4" draggable={false} />
+        ) : (
+          <PuzzleIcon />
+        )}
+        {action.badge ? (
+          <span
+            className="absolute -end-0.5 -bottom-0.5 rounded-sm bg-primary px-0.5 text-[8px] leading-3 font-medium text-primary-foreground"
+            style={action.badgeColor ? { backgroundColor: action.badgeColor } : undefined}
+          >
+            {action.badge}
+          </span>
+        ) : null}
+      </SharedTooltipTrigger>
+    ) : null,
+  );
+}
