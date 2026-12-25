@@ -253,6 +253,24 @@ it.effect(
       );
       const extra = { agent, pluginId: "native-plugin-id", envName: "EXTRA" };
       yield* bindings.bind({ ...extra, accountRef: accountTokenRef(another.accountId) });
+      // Bound just after it was read as unbound, the server is left out: nothing says whose it is.
+      const readBefore: typeof bindings = {
+        ...bindings,
+        list: (target, keys, origins) =>
+          bindings.list(target, keys, origins).pipe(
+            Effect.map((listed) => ({
+              ...listed,
+              keys: listed.keys.map((key) =>
+                key.envName === "EXTRA"
+                  ? { envName: key.envName, origins: key.origins, available: key.available }
+                  : key,
+              ),
+            })),
+          ),
+      };
+      const before = registrations.length;
+      yield* preparePluginKeyHttpDelivery(providers, runtime, readBefore, input);
+      expect(registrations).toHaveLength(before);
       yield* preparePluginKeyHttpDelivery(providers, runtime, bindings, input);
       const both = registrations.at(-1)!;
       expect(both.usesAccounts).toEqual([another.accountId, accountId]);

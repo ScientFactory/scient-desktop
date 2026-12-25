@@ -82,6 +82,8 @@ export const preparePluginKeyHttpDelivery = Effect.fn("PluginKeyHttpDelivery.pre
     );
     for (const server of servers) {
       if (provider.driver === "codex" && isReservedConnectorServerName(server.name)) continue;
+      // One bound only after it was read here would be sent as whatever it is bound to by then.
+      if (server.envNames.some((envName) => expectedRefs.get(envName) === undefined)) continue;
       const origin = new URL(server.url).origin;
       const originAllowed = yield* Effect.forEach(server.envNames, (envName) =>
         bindings.resolveKey({
