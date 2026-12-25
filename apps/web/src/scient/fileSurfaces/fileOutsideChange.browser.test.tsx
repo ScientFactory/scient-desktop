@@ -12,6 +12,8 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { isMacPlatform } from "~/lib/utils";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 
+import { RetainedSourceUndoContext } from "./retainedSourceUndo";
+
 const threadRef = {
   environmentId: EnvironmentId.make("outside-change"),
   threadId: ThreadId.make("outside-change"),
@@ -130,7 +132,8 @@ describe("an open file", () => {
   it.each([
     { change: "replaced", after: ["BRAVO", "charlie"], reopens: false },
     { change: "removed", after: ["charlie"], reopens: false },
-    { change: "replaced", after: ["BRAVO", "charlie"], reopens: true },
+    { change: "replaced", after: ["BRAVO", "charlie"], reopens: "after the change" },
+    { change: "replaced", after: ["BRAVO", "charlie"], reopens: "with the change" },
   ])(
     "keeps a comment away once its code is $change, also after undo and redo (reopened: $reopens)",
     async ({ change, after, reopens }) => {
@@ -174,9 +177,11 @@ describe("an open file", () => {
         await expect.poll(rows).toEqual(["#", "alpha", "bravo", "charlie", ""]);
         expect(annotation()).not.toBeNull();
 
-        await screen.rerender(show(changed.join("\n")));
-        await expect.poll(rows).toEqual(changed);
-        await expect.poll(annotation).toBeNull();
+        if (reopens !== "with the change") {
+          await screen.rerender(show(changed.join("\n")));
+          await expect.poll(rows).toEqual(changed);
+          await expect.poll(annotation).toBeNull();
+        }
         if (reopens) {
           await screen[Symbol.asyncDispose]();
           screen = await render(show(changed.join("\n")), { router: false });
@@ -196,4 +201,53 @@ describe("an open file", () => {
       }
     },
   );
+
+  // regression: the panel behind a file dialog takes the dialog's typing as an outside change
+  it("follows the code of a comment typed at in a second view", async () => {
+    const relativePath = fileName("second-view");
+    const target = {
+      environmentId: threadRef.environmentId,
+      threadId: ThreadId.make(relativePath),
+    };
+    useComposerDraftStore.getState().addReviewComment(
+      target,
+      buildFileReviewComment({
+        id: relativePath,
+        filePath: relativePath,
+        startLine: 1,
+        endLine: 1,
+        text: "Rename this",
+        contents: ORIGINAL,
+      }),
+    );
+    function TwoViews() {
+      const [contents, setContents] = useState(ORIGINAL);
+      const view = (
+        <Editor
+          relativePath={relativePath}
+          contents={contents}
+          onContentsChange={setContents}
+          threadRef={target}
+        />
+      );
+      return (
+        <>
+          {view}
+          <RetainedSourceUndoContext value={false}>{view}</RetainedSourceUndoContext>
+        </>
+      );
+    }
+    await using _screen = await render(<TwoViews />, { router: false });
+    await expect.poll(() => page.getByRole("textbox").all().length).toBe(2);
+    await userEvent.click(textbox());
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}{ArrowUp}{/${mod}}{Home}x`);
+    await expect.poll(rows).toContain("xone = 1");
+    await userEvent.keyboard("y");
+    await expect
+      .poll(
+        () => useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments[0]?.diff,
+      )
+      .toBe("xyone = 1");
+  });
 });
