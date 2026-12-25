@@ -583,6 +583,7 @@ export const migrationEntries = [
     () => import("./Migrations/190_ScopedMessageSearchThreadTriggers.ts"),
   ],
   [191, "RefreshEscapeSearchText", () => import("./Migrations/191_RefreshEscapeSearchText.ts")],
+  [192, "WorkflowStepMessage", () => import("./Migrations/192_WorkflowStepMessage.ts")],
   // SCIENT-FORK:END
 ] as const;
 

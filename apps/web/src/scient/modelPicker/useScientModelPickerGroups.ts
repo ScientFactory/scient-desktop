@@ -9,7 +9,7 @@ import { useState } from "react";
 import type { ModelPickerItem } from "~/components/chat/ModelPickerContent";
 import { modelPickerModelKey } from "~/components/chat/modelPickerKeys";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { providerModelKey } from "~/modelOrdering";
+import { providerModelKey } from "@t3tools/client-runtime/model-ordering";
 import type { ProviderInstanceEntry } from "~/providerInstances";
 
 import {

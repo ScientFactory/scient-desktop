@@ -264,22 +264,33 @@ const startLocalBackend = Effect.gen(function* () {
   // SCIENT-FORK:END
 
   yield* DesktopBackendPool.recoverLocalBackend;
-  // SCIENT-FORK: only treat WSL-only as active when this build and host can actually run WSL.
-  const wslOnlyPrimaryActive =
-    settings.wslOnly === true &&
-    settings.wslBackendEnabled === true &&
+  // The backend configuration falls back to Windows, and so to this home, when WSL is unavailable.
+  const wslOwnsHome =
+    settings.wslOnly &&
+    settings.wslBackendEnabled &&
     (yield* (yield* DesktopWslEnvironment.DesktopWslEnvironment).isAvailable);
   // A backend started while another server holds this home's lock can only exit with code 78.
-  if (!wslOnlyPrimaryActive && !(yield* DesktopHomeOwner.awaitHomeAvailable())) {
+  if (!wslOwnsHome && !(yield* DesktopHomeOwner.awaitHomeAvailable())) {
     const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
     yield* logBootstrapWarning("bootstrap found another server owning the Scient home", {
       owner: Option.getOrNull(owner),
     });
-    yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
-      // SCIENT-FORK: Scient branding.
-      m(DesktopHomeOwner.HOME_OWNED_TITLE),
-      DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
-    );
+    yield* (yield* DesktopApplicationMenu.DesktopApplicationMenu).applySavedLanguage;
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    if (Option.isSome(owner) && owner.value.serviceManaged) {
+      const { response } = yield* dialog.showMessageBox(DesktopHomeOwner.serviceOwnedHomePrompt());
+      if (response === DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
+        // bootstrap reads the setting again and opens the window without a local backend.
+        yield* desktopSettings.setLocalEnvironmentEnabled(false);
+        yield* logBootstrapInfo("bootstrap turned off local environment for the running service");
+        return false;
+      }
+    } else {
+      yield* dialog.showErrorBox(
+        m(DesktopHomeOwner.HOME_OWNED_TITLE), // SCIENT-FORK
+        DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
+      );
+    }
     yield* (yield* ElectronApp.ElectronApp).quit;
     return false;
   }
@@ -315,7 +326,7 @@ const startLocalBackend = Effect.gen(function* () {
   if (yield* Ref.get(state.quitting)) {
     return false;
   }
-  if (wslOnlyPrimaryActive) {
+  if (wslOwnsHome) {
     yield* desktopWindow.showConnectingSplash;
   }
   yield* primaryBackend.start;

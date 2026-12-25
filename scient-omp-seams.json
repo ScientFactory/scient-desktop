@@ -12,7 +12,6 @@
     "apps/web/src/scient/providerConnection/ComposerModelSetupNote.tsx",
     "apps/web/src/scient/providerConnection/modelSetupState.ts",
     "apps/web/src/scient/providerConnection/providerStatusMessageCopy.ts",
-    "packages/contracts/src/scient/nativeSubagentControl.ts",
     "apps/server/src/orchestration-v2/Adapters/OmpAdapterV2.subagent-stop.scient.test.ts",
     "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/pureUnitFiles.json",
@@ -68,18 +67,18 @@
       "purpose": "Present a wrapped MCP result on ACP conversation and child tool cards."
     },
     {
-      "path": "packages/contracts/package.json",
-      "anchor": "./src/scient/nativeSubagentControl.ts",
-      "purpose": "Share native child Stop eligibility between server admission and clients."
+      "path": "packages/contracts/src/orchestrationV2.ts",
+      "anchor": "NATIVE_SUBAGENT_STOP_DRIVERS",
+      "purpose": "Add Oh My Pi and Scient Agent to upstream's individual native child Stop."
     },
     {
       "path": "apps/web/src/components/chat/ThreadRelationshipsControl.tsx",
-      "anchor": "supportsNativeSubagentStop(agent.driver)",
+      "anchor": "canStopNativeSubagent(agent)",
       "purpose": "Expose individual native child Stop for Claude, Oh My Pi and Scient Agent."
     },
     {
       "path": "apps/server/src/orchestration-v2/Orchestrator.ts",
-      "anchor": "!supportsNativeSubagentStop(subagent.driver)",
+      "anchor": "!canStopNativeSubagent(subagent)",
       "purpose": "Admit native child Stop, and settle one whose session was released, through the shared capability while retaining task and session ownership checks."
     },
     {
@@ -141,6 +140,11 @@
       "path": "packages/provider-core/src/server/maintenanceResolver.ts",
       "anchor": "export function formatProviderUpdateCommand",
       "purpose": "Share the copyable update command formatting with Oh My Pi's manual update advisory."
+    },
+    {
+      "path": "packages/client-runtime/src/customModelEditor.ts",
+      "anchor": "these take models from their own account",
+      "purpose": "Name the agents, Oh My Pi among them, that take no custom models from the shared editor."
     },
     {
       "path": "apps/server/src/server.ts",

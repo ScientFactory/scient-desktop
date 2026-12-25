@@ -5058,7 +5058,7 @@ describe("ClaudeAdapter custom API endpoint failures", () => {
       if (terminal.status !== "failed") return;
       // The provider's own text stays as it was; the app names the endpoint beside it.
       if (setupFailure !== true) {
-        assert.equal(terminal.failure.message, "API Error: 404 model not found");
+        assert.equal(terminal.failure.message, "Claude Code: API Error: 404 model not found");
       }
       assert.deepEqual(terminal.failure.customEndpoint, expected);
     }).pipe(Effect.provide(adapterServices)),

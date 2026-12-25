@@ -302,6 +302,12 @@ if that checkout has a detached HEAD, the worktree is kept. Only Scient-managed 
 eligible. Active sessions, shared worktrees, uncommitted changes, and ignored files other than
 `node_modules` prevent removal. Branches and thread history stay; starting another turn recreates
 the checkout.
+
+When a worktree is due but stays because of its local changes, cleanup still removes its Git-ignored
+`node_modules` folders, which you can install again. Every other file stays. An install that would
+free less than 50 MB stays too. The thread shows a notice; your setup script does not run again, so
+reinstall before you continue there.
+
 Merge cleanup requires a merged pull request whose commits are included in the remote default
 branch. A squash or rebase merge on GitHub also counts when the pull request targeted the default
 branch and the worktree is still at the pull request's last commit.

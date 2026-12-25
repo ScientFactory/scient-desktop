@@ -1,6 +1,7 @@
 // SCIENT-FORK: device-local permission assistance.
 import { DesktopPermissions } from "~/scient/permissions/DesktopPermissions";
 import { AutomaticThreadPlacementSettings } from "../../scient/sections/AutomaticThreadPlacementSettings";
+import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { NotificationSettings } from "./NotificationSettings";
@@ -86,7 +87,6 @@ import {
   shouldShowDesktopUpdateChannelSelector,
 } from "./SettingsPanels.logic";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
-import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";

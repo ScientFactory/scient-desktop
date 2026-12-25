@@ -1,7 +1,8 @@
+import { usageSourceKindLabel } from "@t3tools/client-runtime/usage-sources";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import type { ResetActivity } from "@t3tools/contracts/server";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -23,7 +24,6 @@ import { AddUsageAccountingSourceDialog } from "./AddUsageAccountingSourceDialog
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-const CLI_PROXY_NAME = "CLI Proxy";
 // SCIENT-FORK: the provider billing source.
 const OPENROUTER_NAME = "OpenRouter";
 
@@ -45,6 +45,7 @@ export function UsageProviderSettings({
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const searchableSetting = useSearchableSetting();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [adding, setAdding] = useState<"cliproxy" | "http" | null>(null);
@@ -115,7 +116,7 @@ export function UsageProviderSettings({
           <SettingsRow title={gt`No usage sources configured.`} />
         ) : (
           entries.map(([id, source]) => {
-            const kindLabel = source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME;
+            const kindLabel = usageSourceKindLabel(source.kind, m);
             const label = source.label?.trim() || source.url;
             return (
               <SettingsRow

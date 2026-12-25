@@ -282,6 +282,11 @@
       "purpose": "Deliver connectors to Cursor as additional mcpServers entries."
     },
     {
+      "path": "packages/provider-copilot/src/server/adapter.ts",
+      "anchor": "mcp?.connectors, // SCIENT-FORK",
+      "purpose": "Deliver connectors to GitHub Copilot as additional MCP servers."
+    },
+    {
       "path": "packages/provider-muse/src/server/adapter.ts",
       "anchor": "mcpSession.connectors",
       "purpose": "Deliver connectors to Muse through Scient's connector proxy."

@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts/baseSchemas";
 import {
   GoogleAccountVerificationUrl,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,
   type OrchestrationV2ProviderRetry,
@@ -79,13 +80,14 @@ const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
 
 /**
  * What to do after a provider CLI exits on its own. Only recognises the
- * output; the output itself stays out of the message.
+ * output; the output itself stays out of the message. `reason` is what the CLI
+ * said through its protocol, if anything.
  */
-export function providerProcessExitGuidance(output: unknown): string {
+export function providerProcessExitGuidance(output: unknown, reason?: string): string {
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? // SCIENT-FORK: Scient is the app macOS asks about.
       "It was denied access to a file or folder (EPERM). On macOS, allow Scient under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
-    : "Check the server logs for the provider's output, then retry the turn.";
+    : (reason ?? "Check the server logs for the provider's output, then retry the turn.");
 }
 
 // codex_protocol::protocol::validate_thread_goal_objective
@@ -132,7 +134,7 @@ export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
 function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
-  readonly processExited?: true;
+  readonly code?: string;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -183,9 +185,15 @@ function curatedCauseMessages(cause: unknown): {
           return {
             known: new ContextHandoffBackgroundWorkError().message,
             category: categoryMessage(),
+            code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+          };
+        case "ClaudeBackgroundWorkBlocksQueryReplacementError":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
           };
         case "AcpModelSelectionError":
-        case "ClaudeBackgroundWorkBlocksQueryReplacementError":
         case "ClaudeAppendSystemPromptFileError":
         case "ClaudeAppendSystemPromptMissingValueError":
         case "ClaudeSettingsLaunchArgError":
@@ -195,6 +203,7 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
         case "CursorSandboxUnavailableError":
+        case "CopilotSdkError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
@@ -256,7 +265,7 @@ function curatedCauseMessages(cause: unknown): {
           return {
             known: `${stage}. ${guidance}`,
             category: categoryMessage(),
-            processExited: true,
+            code: "process_exited",
           };
         }
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
@@ -426,6 +435,8 @@ const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificati
 export function makeProviderFailure(input: {
   readonly cause?: unknown;
   readonly message?: string | undefined;
+  /** Names the CLI that wrote `message`, so its words don't read as T3's. */
+  readonly quotedFrom?: string | undefined;
   readonly code?: string | null | undefined;
   readonly class?: OrchestrationV2ProviderFailureClass;
   readonly retryable?: boolean | null;
@@ -438,16 +449,21 @@ export function makeProviderFailure(input: {
   const requestTooLarge =
     input.message !== undefined &&
     (REQUEST_TOO_LARGE_STATUS.test(input.message) || REQUEST_TOO_LARGE_REASON.test(input.message));
+  const quoted =
+    input.quotedFrom !== undefined && input.message?.trim()
+      ? `${input.quotedFrom}: ${input.message.trim()}`
+      : input.message;
   const rawMessage = requestTooLarge
     ? REQUEST_TOO_LARGE_MESSAGE
-    : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
+    : (quoted ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode =
     input.code ??
     stringField(input.cause, "code") ??
     // SCIENT-FORK: a native adapter's code beneath its wrappers.
     nativeOperationCode(input.cause) ??
-    (curated.processExited ? "process_exited" : null);
+    curated.code ??
+    null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));

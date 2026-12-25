@@ -302,6 +302,8 @@ export class DesktopBrowserHost extends Context.Service<
     /** The guest saw a trusted key or press; the agent's input waits while it is the person's. */
     readonly personInput: (source: Electron.WebContents) => void;
     // SCIENT-FORK:END
+    /** A person used this window's own controls, such as the address bar, on the page. */
+    readonly personTookPage: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
@@ -1514,6 +1516,12 @@ export const make = Effect.gen(function* () {
   };
   // SCIENT-FORK:END
 
+  const personTookPage = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    // SCIENT-FORK: Scient records who acted last instead of T3's page owner.
+    if (tab) personActed(tab, now());
+  };
+
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
@@ -1581,6 +1589,7 @@ export const make = Effect.gen(function* () {
     // SCIENT-FORK:START
     personInput,
     // SCIENT-FORK:END
+    personTookPage,
     agentLedPage,
     // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
     offerPopup,

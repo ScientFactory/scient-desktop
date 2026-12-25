@@ -36,7 +36,8 @@ thread also settles when its pull request closes. An open pull request blocks in
 Active work, pending input, and live background work keep the thread active. Scient settles from a
 closed or merged pull request only when its timestamp is not older than the user's latest activity.
 If that timestamp is not available, the inactivity rule still applies. A manual un-settle also keeps
-the thread active.
+the thread active. An agent that merges a pull request, or is woken by its merge or close, can keep
+the thread open while work or a question for you is left.
 
 **Settled** lists threads by when their work finished, newest first. A thread you settle yourself
 sorts by the moment you settled it. A thread that settled on its own sorts by its last message or
@@ -793,7 +794,7 @@ chat opens as a tab there, with its own composer. Side chats do not show in the
 sidebar. Find one again under **Side chats** in thread details, where it opens
 [like a subagent does](#open-a-thread-beside-the-one-you-are-in).
 
-To ask about a passage, select text in an assistant message and choose **Ask in side chat**.
+To ask about a passage, select text in an assistant message or a visual reply and choose **Ask in side chat**.
 The quote joins the open side chat's composer, or a new side chat's when none is open; see
 [Quote an assistant response](./composer.md#quote-an-assistant-response). Nothing is sent
 until you send it, and the thread's own draft stays as it is.

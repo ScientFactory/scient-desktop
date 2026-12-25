@@ -40,6 +40,7 @@ require a cosmetic folder migration.
   - [fx](./user/providers-fx.md)
   - [Kiro](./user/providers-kiro.md)
   - [Pi](./user/providers-pi.md)
+  - [GitHub Copilot](./user/providers-copilot.md)
   - [Oh My Pi](./user/providers-omp.md)
   - [ACP registry](./user/providers-acp.md)
   - [Scient Agent](./user/providers-scient-agent.md)

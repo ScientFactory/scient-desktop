@@ -115,6 +115,8 @@ import {
   checkoutPullRequestUrlToLink,
   composerDraftHasUserContent,
   composerTargetKey,
+  isFollowUpDraft,
+  markFollowUpDraft,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
@@ -878,6 +880,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
+      const wasFollowUpDraft = sendsDraft && isFollowUpDraft(composerDraftTarget);
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
       if (sendsDraft) {
         clearComposerDraftContent(composerDraftTarget, { sent: true }); // SCIENT-FORK: side chat send.
@@ -928,8 +931,13 @@ export function useComposerSend(input: ComposerSendInput) {
           releaseDraftAttachments(snapshot.attachments);
         }
         // A restore clones the images first, so the sent previews can go either way.
-        if (!startedOk)
+        if (!startedOk) {
+          const hadNewDraft = composerDraftHasUserContent(
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+          );
           restoreComposerDraft(composerDraftTarget, { ...snapshot, draftText: promptAtSend });
+          if (wasFollowUpDraft && !hadNewDraft) markFollowUpDraft(composerDraftTarget);
+        }
         for (const image of snapshot.images) {
           if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
         }
@@ -1267,9 +1275,11 @@ export function useComposerSend(input: ComposerSendInput) {
                   createdAt: new Date().toISOString(),
                 },
                 clearDraft: () => {
+                  const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
                   clearComposerDraftContent(composerDraftTarget);
                   if (replyTo)
                     useComposerDraftStore.getState().setReplyTo(composerDraftTarget, replyTo);
+                  if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
                   writeToEditor("");
                 },
                 onUpdate: (submission) => {
@@ -1854,6 +1864,7 @@ export function useComposerSend(input: ComposerSendInput) {
           // SCIENT-FORK:START — the draft clears as the message shows, like upstream.
           if (directPrompt === null) {
             optimisticBlobPreviews.track(optimisticMessage);
+            const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
             clearComposerDraftContent(composerDraftTarget, {
               sent: true,
               keepSavedUntil: messageSent.promise,
@@ -1866,6 +1877,7 @@ export function useComposerSend(input: ComposerSendInput) {
               );
             const putDraftBack = () => {
               restoreComposerDraft(composerDraftTarget, sendSnapshot);
+              if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
               const cursor = collapseExpandedComposerCursor(
                 messageTextForSend,
                 messageTextForSend.length,

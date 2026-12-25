@@ -331,6 +331,8 @@ An attachment still in the message you are writing cannot be quoted yet.
 
 ## Quote an assistant response
 
+This also works for text in a [visual reply](./html-renders.md).
+
 On web and desktop, select text in an assistant response or an expanded proposed plan, then choose
 **Ask in chat** from the menu that appears when you release the selection. The menu sits below the
 selection, starting where you released the mouse, or above it when there is no room below. A

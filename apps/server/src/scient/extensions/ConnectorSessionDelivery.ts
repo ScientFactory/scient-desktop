@@ -160,6 +160,7 @@ const SETTINGS_SERVER_DELIVERY: Partial<Record<string, "literal" | "prefixed" | 
   claudeAgent: "literal",
   codex: "literal",
   cursor: "literal",
+  githubCopilot: "literal",
   opencode: "prefixed",
   acpRegistry: "negotiated",
   antigravity: "negotiated",

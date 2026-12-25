@@ -157,8 +157,8 @@ over 200,000 tokens. Each Claude provider's settings can override it:
 - **Never** skips idle compaction and Claude's resume prompt. **Auto-compact after**
   still applies, and you can still compact by hand.
 
-A scheduled task that continues the same thread compacts it right after its run when its next
-run comes after the cache expires. **Never** turns this off.
+A scheduled task that continues the same thread compacts it right after its run, unless that task
+or another one continues the thread before the cache expires. **Never** turns this off.
 
 **Background compaction** in **Settings → Labs** lets Scient prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction. While a server the agent started is running, such as a dev server or a database, Claude compacts the conversation in place, because switching to the copy would stop that server.
 

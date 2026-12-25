@@ -436,9 +436,6 @@ export const CodexDriver: ScientProviderDriver<
 
     const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
-      // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-      mcpSessionInjection: true,
-      // SCIENT-FORK:END
       instanceId,
       driver: DRIVER_KIND,
       checksVersionAtHandshake: true,

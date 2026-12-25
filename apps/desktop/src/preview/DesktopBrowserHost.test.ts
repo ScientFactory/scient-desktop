@@ -1152,6 +1152,15 @@ describe("DesktopBrowserHost", () => {
         expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
         // regression: the agent's navigation still claimed the person's later export.
         expect(host.humanStartedDownload(debuggee.tab.webContents, exportDownload)).toBe(true);
+
+        // So does using the window's own controls, such as the address bar.
+        yield* TestClock.adjust("1 second");
+        yield* agentCommand(host, 2, "Page.navigate", { url: exportUrl });
+        yield* settle;
+        expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
+        yield* TestClock.adjust("1 second");
+        host.personTookPage(debuggee.tab.webContents);
+        expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
       }),
   );
 
