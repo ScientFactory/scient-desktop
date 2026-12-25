@@ -1319,8 +1319,8 @@ Local pages and a local test agent only. No model, sign-in, real site or account
 ### Result
 
 - **No press was lost or doubled.** In all 32 counted starts, 384 presses went through and the page received 384 clicks. In the second series each press was also matched to its own click, and no refused call reached the page.
-- **Slow calls happen on both builds, and nothing in either series points to the PR.** Every slow call in the counted starts met one of two waits that main has too: the server standing still while Scient installs its agent runtime (about 60 to 106 s after the server answers, in a new profile), or a wait of up to 1 s for the project's Git host lookup before the press begins.
-- **The PR's normal press is about 50 ms slower** (median 430 against 376 ms, then 415 against 367 ms).
+- **Every call over one second overlapped a server stall or a delay consistent with a Git host lookup.** Both occur on main. The first series measured the stalls directly. In the second we inferred most of them from gaps in the app trace during runtime installation. The Windows tester also saw an 11-second stall in the app log during the longest call. The original three slow presses had no traces.
+- **Successful presses took about 50 ms longer on the PR.** The medians were 376 ms on main and 430 ms on the PR in the first series, then 367 ms and 415 ms in the second. These figures include slow presses and exclude refused attempts. The [first timing report](timing/README.md) also compares calls outside stalls, including refusals, and found medians of 374 ms and 422 ms.
 - The PR refused the first press of each row once, in every start, because the label had ticked; the next try went through. Main refused none.
 
 ### Side by side
@@ -1353,7 +1353,7 @@ Times in ms. Bold is over 1 s. Brackets are refused calls. A row holds the start
 | Highest, ms | 2867 | 7115 | 4084 | 10368 |
 
 The number of slow starts is not a measure of either build. It depends on whether a press lands in the install, and the two series swap order: 7 against 3 in the first, 4 against 6 in the second.
-The PR also makes one more call in the first seconds, because of the refusal. In the second series 14 PR calls and 11 main calls began before the install had ended, and 7 and 4 of them were slow.
+The PR also makes one extra call per ticking control because of the initial refusal. In the second series 14 PR calls and 11 main calls began before the install had ended, and 7 and 4 of them were slow.
 
 ### First series: every slow call
 
@@ -1401,7 +1401,7 @@ Two further starts of each build, not counted, checked the cause. With process s
 | pr-08, Resend, press 3, at 96.9 s | 1438 | 1016 | 1014 | none | ended 14 s before | 424 |
 | warm-pr, Resend, press 1 (again, 1), at 91.5 s | 1430 | 1008 | 1005 | 10-1007 | ended 7 s before | 425 |
 
-- The lookup wait (authentication about 1,000 ms, usually after the install) is in 3 of 8 starts on each build: main-03, 05, 07 and pr-03, 06, 08.
+- The delay consistent with the Git host lookup (about 1,000 ms in request authentication, usually after the install) occurred in three of eight starts on each build. main-03, 05, 07 and pr-03, 06, 08.
 - The highest, pr-05's 10,368 ms: the app's own stall log has a stall of 10,999 ms ending in this call. The window then connected again, which is part of the 1,298 ms rest. The press arrived once. The first series had stalls of 8,597 and 8,587 ms on main and 10,226 ms on the PR.
 - Other slow calls in counted starts: a snapshot of 1,272 ms in main-08; in pr-09 a page opening of 11,502 ms and a snapshot of 4,761 ms. All three lie over silent stretches of the trace. The two in pr-09 fell in the install; the one in main-08 came 5 s after it ended.
 
@@ -1424,4 +1424,8 @@ The new head was restored and checked clean before the second series. Full outpu
 - Eight starts per build show whether something happens, not how often. A small difference in frequency would not show.
 - One PC, Windows only, tab in the app's hidden host.
 - **Void starts, replaced:** pr-01, main-01 and main-02 in the first series; pr-02 in the second. No press was made in them. The app window had not yet connected its tabs, so the server opened the page in its own downloaded browser. The code that decides this is the same in both builds.
-- The first start of each build after a change is not counted (`warm-pr`: one lookup wait, 1,430 ms; `warm-main`: none).
+- The first start of each build after a change is excluded from the totals (`warm-pr`: one lookup wait, 1,430 ms; `warm-main`: none).
+
+## Reporting limit on `ddf5b791898`
+
+If several checks go unanswered and use up the shared second, the action stops waiting for the page’s final report. If the page recovers and its guard blocks the input, the agent can be told the action succeeded even though nothing happened. In that case the wrong item receives no input. The guard’s listeners expire on their own if cleanup never reaches them.
