@@ -450,6 +450,7 @@ const toSummary = (record: ConnectorRecord, view?: ConnectorChoiceView): Connect
   status: record.status,
   enabled: record.enabled,
   authRevision: record.authRevision,
+  ...(record.toolsRevision === undefined ? {} : { toolsRevision: record.toolsRevision }),
   ...usesAccounts(record),
   availability: record.availability,
   ...(record.agents === undefined ? {} : { agents: record.agents }),
@@ -1416,10 +1417,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         case "stopped":
           return publishChange;
         case "tools-changed":
-          // All providers already compare this revision before reusing their MCP setup.
+          // All providers already compare this revision before reusing their MCP setup. Counted
+          // apart, so whose account it is stays as the person said (`connectorMark`).
           return updateRecord(event.connectorId, (current, updatedAt) => ({
             ...current,
             authRevision: current.authRevision + 1,
+            toolsRevision: (current.toolsRevision ?? 0) + 1,
             updatedAt,
           })).pipe(Effect.ignore);
         case "ready":

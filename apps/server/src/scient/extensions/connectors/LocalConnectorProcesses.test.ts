@@ -789,37 +789,6 @@ describe("agents that list their tools again when told they changed", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.live("a program started for another run never serves this one", () =>
-    Effect.gen(function* () {
-      const { exchange, open, initialize, answers, listen, launched, asked } =
-        yield* gated("opencode");
-      const run = "a task's run";
-      const call = { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "echo" } };
-      yield* open("init-open");
-      yield* open("list-open-1");
-      const opened = yield* initialize;
-      const sessionId = opened.headers.get("mcp-session-id")!;
-      yield* readEvents(opened);
-      // The run's notification is not the chat's program's to act on: it asks Scient nothing.
-      yield* exchange("POST", sessionId, { jsonrpc: "2.0", method: "notifications/ask" }, run);
-      const chat = yield* exchange("POST", sessionId, call).pipe(Effect.flatMap(answers));
-      expect(textOf(chat[0])).toBe("echoed");
-      expect(asked).toEqual([]);
-      expect(launched()).toBe(1);
-      // regression: the run's call went to the chat's program, which holds the chat's session.
-      const ran = yield* exchange("POST", sessionId, { ...call, id: 6 }, run).pipe(
-        Effect.flatMap(answers),
-      );
-      expect(textOf(ran.find(({ id }) => id === 6))).toBe("echoed");
-      expect(launched()).toBe(2);
-      // What the run's own program asks for is read as the run.
-      const told = yield* listen(sessionId);
-      yield* exchange("POST", sessionId, { jsonrpc: "2.0", method: "notifications/ask" }, run);
-      expect(yield* told).toMatchObject({ method: "notifications/told" });
-      expect(asked).toEqual([run]);
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.live("a program's late refusal to start is recorded with its key hidden", () =>
     Effect.gen(function* () {
       const key = "sk-synthetic-7e1f";
@@ -1272,6 +1241,39 @@ describe("remembered tools", () => {
       later(31 * 60_000);
       yield* host.sweepIdle;
       expect(host.running("con_named")).toBe(1);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("a scheduled run's own program", () => {
+  it.live("a program started for another run never serves this one", () =>
+    Effect.gen(function* () {
+      // No time decides here: this agent's discovery is never answered for the program.
+      const { exchange, open, initialize, answers, listen, launched, asked } = yield* gated("pi");
+      const run = "a task's run";
+      const call = { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "echo" } };
+      yield* open("init-open");
+      yield* open("list-open-1");
+      const opened = yield* initialize;
+      const sessionId = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      // The run's notification is not the chat's program's to act on: it asks Scient nothing.
+      yield* exchange("POST", sessionId, { jsonrpc: "2.0", method: "notifications/ask" }, run);
+      const chat = yield* exchange("POST", sessionId, call).pipe(Effect.flatMap(answers));
+      expect(textOf(chat.find(({ id }) => id === 5))).toBe("echoed");
+      expect(asked).toEqual([]);
+      expect(launched()).toBe(1);
+      // regression: the run's call went to the chat's program, which holds the chat's session.
+      const ran = yield* exchange("POST", sessionId, { ...call, id: 6 }, run).pipe(
+        Effect.flatMap(answers),
+      );
+      expect(textOf(ran.find(({ id }) => id === 6))).toBe("echoed");
+      expect(launched()).toBe(2);
+      // What the run's own program asks for is read as the run.
+      const told = yield* listen(sessionId);
+      yield* exchange("POST", sessionId, { jsonrpc: "2.0", method: "notifications/ask" }, run);
+      expect(yield* told).toMatchObject({ method: "notifications/told" });
+      expect(asked).toEqual([run]);
     }).pipe(Effect.provide(layer)),
   );
 });

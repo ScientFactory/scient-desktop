@@ -253,6 +253,11 @@ export const ConnectorSummary = Schema.Struct({
    * derived evidence bind that revision, not merely connected status.
    */
   authRevision: NonNegativeInt,
+  /**
+   * How many of `authRevision`'s steps only said a local program's tools changed: a restart, a
+   * new tool list. They say nothing about whose account it is.
+   */
+  toolsRevision: Schema.optional(NonNegativeInt),
   /** The Accounts rows it signs in with: its key, or a local one's keys and site sign-in. */
   usesAccounts: Schema.optional(Schema.Array(AccountId)),
   /** Projects whose sessions receive this connector. Shared model with Secrets. */

@@ -26,6 +26,7 @@ import {
   serviceAccountName,
   serviceNames,
   serviceViews,
+  signedInConnectors,
   wayName,
 } from "./accountServicesView";
 import type { GitHubIdentity } from "./accountsView";
@@ -138,6 +139,25 @@ describe("services", () => {
     const views = viewOf([secret, key]);
     expect(views.map(({ service }) => service)).toEqual(["openai.com"]);
     expect(controllableWays(views[0]!.accounts[0]!.ways)).toEqual([]);
+  });
+});
+
+describe("connectors that are a way in", () => {
+  it("counts a sign-in, a key or a secret header, never a public server", () => {
+    const open = { ...connector("Open", "https://open.example.com/mcp"), auth: { type: "none" } };
+    const named = { ...open, headers: [{ name: "X-Region", secret: false }] };
+    // regression: a service that takes its key in a request header was left out of Services.
+    const keyed = { ...open, headers: [{ name: "X-Tenant-Key", secret: true }] };
+    const local = (field: { sensitive: boolean }) => ({ ...open, local: { setup: [{ field }] } });
+    const ways = [
+      connector("Drive", "https://drive.example.com/mcp"),
+      keyed,
+      local({ sensitive: true }),
+    ];
+    const all = [open, named, local({ sensitive: false }), ...ways] as ConnectorSummary[];
+    expect(signedInConnectors(all)).toEqual(ways);
+    const [service] = viewOf([], { connectors: signedInConnectors([keyed] as ConnectorSummary[]) });
+    expect(controllableWays(service!.accounts[0]!.ways)).toHaveLength(1);
   });
 });
 

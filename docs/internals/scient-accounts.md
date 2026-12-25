@@ -337,7 +337,8 @@ have been put somewhere. A way left
 alone when the rest of its set is taken away stays an account of its own (`withSorting`). A set also keeps
 the `services` its rows, and the sets they came from, were at, since a connector names none of them. Each member keeps what it was
 (`as`: username and tenant; for a key, which key it holds, by the hint Scient shows; for a connector, its
-`authRevision` and the rows it uses). Once that differs the way is confirmed no
+`authRevision` and the rows it uses; the steps of it that only said a local program restarted or lists
+other tools are counted apart, `toolsRevision`, and change nothing). Once that differs the way is confirmed no
 longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
 says no name, is still shown there. "Same account as…" lists confirmed accounts (`accountTargets`), never
 the guesses shown with them, so two tenants with one username are two choices, told apart by name, site,

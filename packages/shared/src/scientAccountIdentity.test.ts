@@ -166,6 +166,11 @@ describe("confirmedWays", () => {
     expect(connectorMark(using("one", site, site, token), [])).not.toBe(
       connectorMark(using("one", site, token, token), []),
     );
+    // regression: a restart or a new tool list moved the grant, and with it whose it was.
+    const grant = (authRevision: number, toolsRevision?: number) =>
+      connectorMark({ ...byKey, authRevision, toolsRevision }, [token]);
+    expect(grant(5, 2)).toBe(grant(3));
+    expect(grant(5, 1)).not.toBe(grant(3));
     // Another key put in its place may be anyone's, wherever the connector was put.
     const other = key("token", undefined, "2222");
     for (const uses of [byKey, both]) {

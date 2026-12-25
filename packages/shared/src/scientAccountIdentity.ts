@@ -24,6 +24,7 @@ export type IdentityConnector = Pick<
   | "url"
   | "auth"
   | "authRevision"
+  | "toolsRevision"
   | "usesAccounts"
   | "enabled"
 > & {
@@ -98,13 +99,20 @@ export const choiceMark = (row: Pick<IdentityRow, "details" | "secrets">): strin
     ? JSON.stringify([rowMark(row), row.details.profileId ?? "", row.details.sites])
     : rowMark(row);
 
-/** Signed in again, or given another key, a connector may be anyone's: its grant and rows say so. */
+/**
+ * Signed in again, or given another key, a connector may be anyone's: its grant and rows say so.
+ * A restart or a new tool list moves the grant too, and says nothing of whose it is.
+ */
 export const connectorMark = (
-  { authRevision, usesAccounts = [] }: Pick<IdentityConnector, "authRevision" | "usesAccounts">,
+  {
+    authRevision,
+    toolsRevision = 0,
+    usesAccounts = [],
+  }: Pick<IdentityConnector, "authRevision" | "toolsRevision" | "usesAccounts">,
   accounts: ReadonlyArray<IdentityRow>,
 ) =>
   JSON.stringify([
-    authRevision,
+    authRevision - toolsRevision,
     ...usesAccounts.map((id) => {
       const row = accounts.find(({ accountId }) => accountId === id);
       return [id, row ? rowMark(row) : ""];

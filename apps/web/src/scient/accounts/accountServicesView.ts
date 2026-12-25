@@ -58,6 +58,19 @@ export const canBeApart = (way: ServiceWay, ways: ReadonlyArray<ServiceWay>) => 
   return ways.some((other) => other !== way && (row === undefined || rowOf(other) !== row));
 };
 
+/**
+ * The connectors that are a way in. One to a public server is nobody's: only a sign-in, a key, or
+ * a secret request header makes it someone's.
+ */
+export const signedInConnectors = (connectors: ReadonlyArray<ConnectorSummary>) =>
+  connectors.filter(
+    ({ auth, headers, local }) =>
+      auth.type !== "none" ||
+      headers?.some(({ secret }) => secret) === true ||
+      local?.signIn !== undefined ||
+      local?.setup.some(({ field }) => field.sensitive) === true,
+  );
+
 /** Every way in by service and account, joined with the rows that show them. */
 export function serviceViews(input: {
   readonly accounts: ReadonlyArray<AccountSummary>;

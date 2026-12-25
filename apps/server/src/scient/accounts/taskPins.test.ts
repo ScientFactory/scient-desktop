@@ -148,6 +148,7 @@ describe("connectorIsSomeoneElse", () => {
     authRevision = 3,
     of: TaskPin | "unreadable" = pin,
     chosen: ReadonlyArray<AccountSummary> = [row()],
+    toolsRevision?: number,
   ) =>
     connectorIsSomeoneElse(
       of,
@@ -166,7 +167,7 @@ describe("connectorIsSomeoneElse", () => {
           },
         ],
       },
-      { ...drive, authRevision },
+      { ...drive, authRevision, toolsRevision },
     );
 
   it("refuses only what the person said is another account of that service, as it is now", () => {
@@ -178,6 +179,11 @@ describe("connectorIsSomeoneElse", () => {
     expect(refused(elsewhere)).toBe(false);
     // Signed in again, it may be anyone, so not even who it was. Its sign-in gone frees it neither.
     expect([refused(noa, 4), refused(row(), 4)]).toEqual([true, true]);
+    // regression: restarted, or listing other tools, it was taken for signed in again.
+    expect([refused(noa, 4, pin, [row()], 1), refused(row(), 4, pin, [row()], 1)]).toEqual([
+      true,
+      false,
+    ]);
     const gone = { accountId: "acc_gone00001" };
     expect(refused(row(gone, { username: "noa@example.test" }))).toBe(true);
     expect(refused(row(gone, { username: "noa@other.test", sites: ["other.test"] }))).toBe(false);

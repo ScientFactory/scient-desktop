@@ -25,6 +25,7 @@ import {
   type LocalKeysInput,
 } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { connectorMark } from "@t3tools/shared/scientAccountIdentity";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
@@ -4112,6 +4113,24 @@ describe("local connectors", () => {
           (yield* harness.proxy(connectorId, toolCall(3), { session: first.session })).status,
         ).toBe(404);
       }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("a restart counts as new tools, never as another account", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId } = yield* rawLocal();
+      const summary = harness.runtime
+        .list()
+        .pipe(
+          Effect.map(({ connectors }) => connectors.find((c) => c.connectorId === connectorId)!),
+        );
+      const before = yield* summary;
+      yield* harness.runtime.update({ connectorId, restart: true });
+      const after = yield* summary;
+      // Agents list its tools again.
+      expect(after.authRevision).toBeGreaterThan(before.authRevision);
+      // regression: that also unconfirmed the account the person had said it is.
+      expect(connectorMark(after, [])).toBe(connectorMark(before, []));
+    }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("keeps the raw agent session across Restart and setup but ends it on Turn off", () =>

@@ -107,7 +107,7 @@ import { ProviderSignInButton } from "../providerConnection/ProviderSignInButton
 import { keyUseLabel } from "./keyUses";
 import { AccessChip, ControlsMenu, ScopeSubmenu } from "./AccountControls";
 import { SavedLoginDetails } from "./SavedLoginDetails";
-import { matchingServices, serviceViews } from "./accountServicesView";
+import { matchingServices, serviceViews, signedInConnectors } from "./accountServicesView";
 import { ServicesDialog } from "./ServicesDialog";
 import { AccountDialog } from "./AccountDialog";
 import { AccountLogo, SiteFavicon } from "./AccountLogo";
@@ -1968,13 +1968,7 @@ function AccountsContent({
     managedElsewhereWithExternal,
     inventory.data?.connectors ?? [],
   );
-  // A connector to a public server is nobody's: only one with a sign-in or key is a way in.
-  const accountConnectors = (inventory.data?.connectors ?? []).filter(
-    ({ auth, local }) =>
-      auth.type !== "none" ||
-      local?.signIn !== undefined ||
-      local?.setup.some(({ field }) => field.sensitive) === true,
-  );
+  const accountConnectors = signedInConnectors(inventory.data?.connectors ?? []);
   const services =
     (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_14
       ? serviceViews({
