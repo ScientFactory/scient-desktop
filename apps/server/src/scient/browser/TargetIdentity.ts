@@ -83,6 +83,7 @@ interface PageElement extends PageNode {
   querySelectorAll(selector: string): ArrayLike<PageElement>;
 }
 interface PageRoot {
+  elementsFromPoint(x: number, y: number): ReadonlyArray<PageElement>;
   querySelector(selector: string): PageElement | null;
   querySelectorAll(selector: string): ArrayLike<PageElement>;
 }
@@ -428,9 +429,41 @@ const pageTargets = (
     const drawn = path.find((each) => each.nodeType === 1 && each.getAttribute("id") === id);
     return drawn && controlOf(drawn);
   };
+  let pressed: PageElement | undefined;
+  /**
+   * What a drop lands on when the page has moved its target from under the pointer: the lane or
+   * row in its place. None when something drawn above only covers the target, or when a list made
+   * room for what is dragged, which then lies there itself.
+   */
+  const displaced = (event: Event) => {
+    if (task.at !== "drop" || !["pointerup", "mouseup", "drop"].includes(event.type))
+      return undefined;
+    const path = (event.composedPath() as unknown as ReadonlyArray<PageElement>).filter(
+      (each) => each.nodeType === 1,
+    );
+    const id = element.getAttribute("id");
+    const own = Object.entries(id ? { id } : itemOf(element, ""))
+      .map(([name, value]) => `[${name}=${JSON.stringify(value)}]`)
+      .join("");
+    const home = element.isConnected ? element : own ? document.querySelector(own) : null;
+    const { clientX, clientY } = event as unknown as { clientX: number; clientY: number };
+    if (!home || home.getRootNode().elementsFromPoint(clientX, clientY).includes(home))
+      return undefined;
+    const card = pressed && (nearest(pressed, "[draggable=true]") ?? pressed);
+    const itemText = (of: PageElement) => JSON.stringify(itemOf(of, ""));
+    const dragged = card ? itemText(card) : "{}";
+    // It may be drawn afresh there.
+    if (path.some((each) => each === card || (dragged !== "{}" && itemText(each) === dragged)))
+      return undefined;
+    let shared: PageElement | null = home;
+    let depth = 0;
+    for (; shared && !path.includes(shared); shared = up(shared)) depth += 1;
+    const place = shared ? path[path.indexOf(shared) - depth] : undefined;
+    return place?.tagName === home.tagName ? place : undefined;
+  };
   const check = (event: Event) => {
     if (!event.isTrusted) return;
-    const instead = redrawn(event);
+    const instead = redrawn(event) ?? displaced(event);
     if (!instead && !reaches(event)) return;
     if (state === "waiting") {
       change = changed(instead);
@@ -446,10 +479,11 @@ const pageTargets = (
     ) {
       // The first press or key may rename the control or what holds it, as a dialog titled by the
       // name typed in it, but the next is still for the same item.
-      const row = nearest(up(control), ROW);
+      const of = instead ?? control;
+      const row = nearest(up(of), ROW);
       change = itemDiffers(identity, {
-        ...(row ? rowItem(row, control) : {}),
-        ...itemOf(control, ""),
+        ...(row ? rowItem(row, of) : {}),
+        ...itemOf(of, ""),
       });
       if (change) state = "part";
     }
@@ -465,6 +499,13 @@ const pageTargets = (
   }[task.at ?? "press"];
   for (const type of inputs.split(" "))
     document.defaultView?.addEventListener(type, check, { capture: true, signal });
+  document.defaultView?.addEventListener(
+    "pointerdown",
+    (event) => {
+      pressed = event.composedPath()[0] as unknown as PageElement;
+    },
+    { capture: true, signal },
+  );
   return {
     identity,
     changed: () => {

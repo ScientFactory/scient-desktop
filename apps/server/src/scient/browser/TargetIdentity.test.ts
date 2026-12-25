@@ -361,6 +361,60 @@ describe("a click whose target changes while it waits", () => {
     }`);
     expect(await drop()).toBe("sent");
     expect(await sent()).toContain("dropped");
+    // Two lanes that change places: drawn afresh, or moved, before the drop or once over it.
+    const lanes = (change: string) =>
+      page.evaluate(`{
+        document.getElementById("board")?.remove();
+        document.body.insertAdjacentHTML("beforeend", '<div id="board"><p id="dragged" draggable="true">Card</p></div>');
+        const board = document.getElementById("board");
+        const lane = (key) => {
+          const next = document.createElement("section");
+          next.dataset.key = key;
+          next.innerHTML = '<ul data-key="list-' + key + '" style="height:60px"></ul>';
+          next.ondragover = (event) => { event.preventDefault(); globalThis.over?.(); };
+          next.ondrop = () => sent.push("on " + key);
+          return next;
+        };
+        let both = [lane("doing"), lane("done")];
+        board.append(...both);
+        const swap = { redraw: () => [lane("done"), lane("doing")], move: () => both.toReversed(), same: () => [lane("doing"), lane("done")] };
+        const change = () => {
+          globalThis.over = undefined;
+          const next = swap["${change}".split(" ")[0]]();
+          for (const each of both) each.remove();
+          board.append(...next);
+        };
+        if ("${change}".endsWith("over")) globalThis.over = change;
+        else document.getElementById("dragged").ondragstart = () => setTimeout(change);
+      }`);
+    const onDone = (target: string) =>
+      refusal(ServerBrowserPage.drag(page, { source: "#dragged", target }));
+    for (const change of ["redraw", "move", "redraw over", "move over"])
+      for (const target of ["[data-key=done]", "[data-key=list-done]"]) {
+        await lanes(change);
+        expect(await onDone(target), `${change} ${target}`).toMatch(
+          /doing"?\), after part of the drag was sent/,
+        );
+      }
+    expect((await sent()).filter((each) => each.startsWith("on "))).toEqual([]);
+    await lanes("same");
+    expect(await onDone("[data-key=done]")).toBe("sent");
+    expect(await sent()).toContain("on done");
+    // A list that makes room moves the target aside, leaving the dragged row under the pointer.
+    await page.evaluate(`{
+      document.getElementById("board").innerHTML =
+        ["one", "two", "three"].map((key) => '<p style="height:60px;margin:0" draggable="true" data-key="' + key + '">' + key + "</p>").join("");
+      const [one, two, three] = document.querySelectorAll("#board p");
+      two.ondragover = () => { one.remove(); three.after(one.cloneNode(true)); };
+      document.getElementById("board").addEventListener("dragover", (event) => event.preventDefault());
+      document.getElementById("board").ondrop = () => sent.push("sorted");
+    }`);
+    expect(
+      await refusal(
+        ServerBrowserPage.drag(page, { source: "[data-key=one]", target: "[data-key=three]" }),
+      ),
+    ).toBe("sent");
+    expect(await sent()).toContain("sorted");
     expect(
       await page.evaluate(`["owner", "date"].map((id) => document.getElementById(id).value)`),
     ).toEqual(["Ada", ""]);
