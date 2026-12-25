@@ -64,5 +64,9 @@ export const AdvertisedEndpoint = Schema.Struct({
   status: AdvertisedEndpointStatus,
   isDefault: Schema.optional(Schema.Boolean),
   description: Schema.optional(TrimmedNonEmptyString),
+  // SCIENT-FORK:START — an organization network address serves the server's own certificate.
+  /** SHA-256 of that certificate, 64 hex digits; pairing links to this address carry it. */
+  certificateFingerprint: Schema.optional(Schema.String),
+  // SCIENT-FORK:END
 });
 export type AdvertisedEndpoint = typeof AdvertisedEndpoint.Type;

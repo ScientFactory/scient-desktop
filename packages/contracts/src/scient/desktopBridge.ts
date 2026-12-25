@@ -84,6 +84,14 @@ export interface ScientDesktopBridge {
   }) => Promise<boolean>;
   /** Scient: reads the keep-awake state, after applying a thread's choice when one is given. */
   keepAwake?: (choice?: KeepAwakeChoice) => Promise<KeepAwakeState>;
+  /**
+   * Scient: accepts the server's own certificate at an organization network address, by its
+   * SHA-256 fingerprint, until the app quits. False when the address or fingerprint is not valid.
+   */
+  trustServerCertificate?: (input: {
+    readonly httpBaseUrl: string;
+    readonly fingerprint: string;
+  }) => Promise<boolean>;
   getAutomaticUpdates?: () => boolean;
   setAutomaticUpdates?: (enabled: boolean) => Promise<void>;
   onUpdateNotice?: (listener: (visible: boolean) => void) => () => void;

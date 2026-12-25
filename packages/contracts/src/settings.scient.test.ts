@@ -2,7 +2,7 @@ import { LegacyVoiceLanguagePreference } from "./voice.ts";
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { AuthProvidersManageScope, AuthSettingsWriteScope } from "./auth.ts";
+import { AuthAccessWriteScope, AuthProvidersManageScope, AuthSettingsWriteScope } from "./auth.ts";
 import {
   applyClientSettingsResets,
   CLIENT_SETTINGS_RESET_REVISION,
@@ -225,5 +225,25 @@ describe("ClientSettings sidebar favorites", () => {
     ];
     const encoded = encodeClientSettings(decodeClientSettings({ sidebarFavoriteThreads: starred }));
     expect(decodeClientSettings(encoded).sidebarFavoriteThreads).toEqual(starred);
+  });
+});
+
+describe("organization network setting", () => {
+  it("is off by default, on its own port", () => {
+    expect(decodeServerSettings({}).organizationNetwork).toEqual({ enabled: false, port: 3443 });
+    expect(
+      decodeServerSettings({ organizationNetwork: { enabled: true } }).organizationNetwork,
+    ).toEqual({ enabled: true, port: 3443 });
+  });
+
+  it("refuses a port no listener can bind", () => {
+    expect(() => decodeServerSettingsPatch({ organizationNetwork: { port: 0 } })).toThrow();
+    expect(() => decodeServerSettingsPatch({ organizationNetwork: { port: 70_000 } })).toThrow();
+  });
+
+  it("is changed only by a session that may change who gets in", () => {
+    const patch = decodeServerSettingsPatch({ organizationNetwork: { enabled: true } });
+
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthAccessWriteScope]);
   });
 });

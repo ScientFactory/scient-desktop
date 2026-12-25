@@ -823,6 +823,12 @@ import {
   WsScientConnectTurnOffRpc,
 } from "./scient/connectHost.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — the organization network listener's status.
+import {
+  SCIENT_ORGANIZATION_NETWORK_WS_METHODS,
+  WsOrganizationNetworkStatusRpc,
+} from "./scient/organizationNetwork.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Agent voice RPCs: live calls and ChatGPT dictation.
 import {
   SCIENT_LIVE_VOICE_WS_METHODS,
@@ -943,6 +949,9 @@ export const WS_METHODS = {
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient Connect on the desktop's own computer.
   ...SCIENT_CONNECT_HOST_WS_METHODS,
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — the organization network listener's status.
+  ...SCIENT_ORGANIZATION_NETWORK_WS_METHODS,
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient editor flush methods.
   ...SCIENT_EDITOR_FLUSH_WS_METHODS,
@@ -3534,6 +3543,9 @@ export const WsServerManagementRpcGroup = RpcGroup.make(
   WsScientConnectStatusRpc,
   WsScientConnectAuthorizeRpc,
   WsScientConnectTurnOffRpc,
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — the organization network listener's status.
+  WsOrganizationNetworkStatusRpc,
   // SCIENT-FORK:END
 );
 

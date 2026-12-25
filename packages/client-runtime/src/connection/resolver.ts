@@ -23,6 +23,9 @@ import {
   SshConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+// SCIENT-FORK:START — organization network routes.
+import { PinnedCertificateTrust, trustPinnedCertificate } from "./scientPinnedCertificate.ts";
+// SCIENT-FORK:END
 import {
   credentialMissingError,
   environmentMismatchError,
@@ -113,6 +116,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")(function* () {
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const pinnedCertificateTrust = yield* PinnedCertificateTrust; // SCIENT-FORK
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
@@ -135,6 +139,9 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         actual: profile.environmentId,
       });
     }
+    // SCIENT-FORK:START — trusted before the first request, so the session only reaches that server.
+    yield* trustPinnedCertificate(pinnedCertificateTrust, profile);
+    // SCIENT-FORK:END
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,

@@ -35,6 +35,10 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      * holds it for the signed-in account, so signing out or switching accounts removes it.
      */
     pairedOver: Schema.optionalKey(Schema.Literal("t3-connect")),
+    // SCIENT-FORK:START — an organization network route trusts this certificate and no other.
+    /** SHA-256 of the server's own certificate, 64 hex digits. */
+    certificateFingerprint: Schema.optionalKey(Schema.String),
+    // SCIENT-FORK:END
   },
 ) {}
 

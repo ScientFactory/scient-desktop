@@ -101,6 +101,7 @@
     "./scient/feedback": "./src/scient/feedback.ts",
     "./scient/idleCompaction": "./src/scient/idleCompaction.ts",
     "./scient/liveVoice": "./src/scient/liveVoice.ts",
+    "./scient/organizationNetwork": "./src/scient/organizationNetwork.ts",
     "./scient/phononVoiceCatalogue": "./src/scient/phononVoiceCatalogue.ts",
     "./scient/pluginSignIn": "./src/scient/pluginSignIn.ts",
     "./scient/scheduledTaskRevision": "./src/scient/scheduledTaskRevision.ts",

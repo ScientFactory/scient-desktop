@@ -3,6 +3,9 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
 
 import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
+// SCIENT-FORK:START — an organization network link names the server's certificate.
+import { readPairingCertificateFingerprint } from "@t3tools/shared/scientPinnedCertificate";
+// SCIENT-FORK:END
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
@@ -185,9 +188,11 @@ export function parseManualDesktopSshTarget(
   };
 }
 
-export function parsePairingUrlFields(
-  input: string,
-): { readonly host: string; readonly pairingCode: string } | null {
+export function parsePairingUrlFields(input: string): {
+  readonly host: string;
+  readonly pairingCode: string;
+  readonly certificateFingerprint?: string; // SCIENT-FORK
+} | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
@@ -207,9 +212,13 @@ export function parsePairingUrlFields(
 
     const pairingCode = getPairingTokenFromUrl(url);
     if (!pairingCode) return null;
+    // SCIENT-FORK:START — the fields have no place for the certificate, so it rides along.
+    const certificateFingerprint = readPairingCertificateFingerprint(url.toString());
+    // SCIENT-FORK:END
     return {
       host: url.origin,
       pairingCode,
+      ...(certificateFingerprint === null ? {} : { certificateFingerprint }), // SCIENT-FORK
     };
   } catch {
     return null;
@@ -225,6 +234,7 @@ export function parseRemotePairingFields(
 ): {
   readonly host: string;
   readonly pairingCode: string;
+  readonly certificateFingerprint?: string; // SCIENT-FORK
 } {
   const parsedPairingUrl = parsePairingUrlFields(input.host);
   if (parsedPairingUrl) return parsedPairingUrl;

@@ -18,6 +18,9 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import * as ConnectionPlatform from "./platform";
+// SCIENT-FORK:START — organization network routes trust the server's own certificate.
+import { layerPinnedCertificateTrust } from "../scient/organizationNetwork/pinnedCertificateTrust";
+// SCIENT-FORK:END
 
 /** Only the local machine's environment feeds theme palettes; skip remote theme streams unless local is off and host lookup runs asynchronously. */
 export function shouldSubscribeEnvironmentThemes(target: ConnectionTarget): boolean {
@@ -56,6 +59,7 @@ type ConnectionLayerSource =
   | typeof Runtime.layer
   | typeof ConnectionPlatform.layer
   | typeof BackgroundActivityReporter.layerObserver
+  | typeof layerPinnedCertificateTrust // SCIENT-FORK
   | typeof BackgroundActivityReporter.layer;
 
 const layerProvidedClientConnection = layerClientState.pipe(
@@ -71,6 +75,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
       Runtime.layer,
       layerProvidedConnectionPlatform,
       BackgroundActivityReporter.layerObserver,
+      layerPinnedCertificateTrust, // SCIENT-FORK
     ),
   ),
 );

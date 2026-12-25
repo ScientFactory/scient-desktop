@@ -165,6 +165,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.scientConnectAuthorize]: "cloud",
   [WS_METHODS.scientConnectTurnOff]: "cloud",
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — the organization network listener's status.
+  [WS_METHODS.organizationNetworkStatus]: "auth",
+  // SCIENT-FORK:END
   [WS_METHODS.pullRequestsList]: "pull-requests",
   [WS_METHODS.pullRequestsListStats]: "pull-requests",
   [WS_METHODS.pullRequestsFilterOptions]: "pull-requests",

@@ -8,6 +8,9 @@ export const UPDATE_NOTICE = "scient:automatic-updates:notice";
 export const GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:get";
 export const SET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:set";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — organization network routes (scient/pinnedCertificates).
+export const TRUST_SERVER_CERTIFICATE_CHANNEL = "scient:pinned-certificates:trust";
+// SCIENT-FORK:END
 export const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
 export const TO_LOCAL_BACKEND_PATH_CHANNEL = "desktop:to-local-backend-path";
 export const SET_NOTIFICATION_BADGE_CHANNEL = "desktop:set-notification-badge";

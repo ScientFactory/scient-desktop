@@ -352,6 +352,50 @@ This is an endpoint option, not a separate kind of Scient environment. LAN,
 custom HTTPS, Tailscale, and SSH connections all use the same environment and
 pairing model.
 
+### Organization network
+
+Use this to reach a machine from another computer on the same organization's network, or through
+its VPN, when you cannot or would rather not use Scient Connect or Tailscale. A university or
+company network is the usual case: the VPN already lets your laptop reach your workstation, and
+Scient connects straight across it. Nothing passes through Scient's servers.
+
+On the machine you want to reach:
+
+1. Open **Settings → Sharing & access** and turn on **Organization network** under **This
+   machine**. The row shows **Listening on port 3443** when it is ready. Change the port there if
+   another program uses it or your organization only allows certain ports.
+2. If Windows or macOS asks whether Scient may accept incoming connections, allow it. On a
+   machine with its own firewall rules, allow incoming TCP on that port.
+3. Under **Authorized clients**, create a link, select **Share**, and choose an **Organization
+   network** address. A machine with several network connections lists one address for each;
+   choose the one the other computer can reach, which for a VPN is usually the machine's address
+   on the organization's network.
+4. Copy the link and send it to the other computer by a private channel.
+
+On the other computer, connect to the organization's network or VPN first. Then, in the Scient
+desktop app, open **Settings → Environments**, choose **Add environment**, and paste the link.
+
+The connection is encrypted with a certificate the machine makes for itself, so no certificate
+has to be requested from your organization. The link names that certificate, and the desktop app
+connects only to a server that shows it. Sign-in, permissions and revocation work as on every
+other route.
+
+Limits to know about:
+
+- Only the Scient desktop app can use these links. A browser or the mobile app cannot be told to
+  trust the machine's certificate, so these addresses have no QR code.
+- The route works while the other computer is on the organization's network or VPN. Off it,
+  Scient uses the machine's other routes, if it has any.
+- A link works for the address it names. If the machine's address changes, create a new link
+  from a device that still reaches the machine, or at the machine itself.
+- The machine keeps its certificate across restarts and updates. If its Scient data is reset, it
+  makes a new one, and each device must be paired again with a new link.
+- While it is on, the machine accepts connections on that port from every network it is attached
+  to. A pairing link is still needed to get in. Follow your organization's rules for services on
+  its network, and turn the setting off when you no longer need it.
+
+An administrator can turn this off or fix its port with a [managed policy](./managed-policy.md).
+
 ### Headless server
 
 For a separately managed server, use the exact Scient release archive and

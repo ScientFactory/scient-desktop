@@ -110,6 +110,7 @@ export type EnvironmentSubscriptionRpcTag =
   // SCIENT-FORK:START — Scient Connect on the desktop's own computer.
   | typeof WS_METHODS.scientConnectStatus
   // SCIENT-FORK:END
+  | typeof WS_METHODS.organizationNetworkStatus // SCIENT-FORK
   // SCIENT-FORK: who has a thread's room open.
   | typeof WS_METHODS.threadRoomPresence
   | typeof WS_METHODS.filesystemSubscribeFileChanges

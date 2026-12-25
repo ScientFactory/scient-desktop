@@ -171,6 +171,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   // SCIENT-FORK:START — keep the computer awake while threads work.
   keepAwake: (choice) => ipcRenderer.invoke(IpcChannels.KEEP_AWAKE_CHANNEL, choice),
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — organization network routes.
+  trustServerCertificate: (input) =>
+    ipcRenderer.invoke(IpcChannels.TRUST_SERVER_CERTIFICATE_CHANNEL, input),
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient keeps running in the background.
   getAutomaticUpdates: () => ipcRenderer.sendSync(IpcChannels.GET_AUTOMATIC_UPDATES) === true,
   setAutomaticUpdates: (enabled) => ipcRenderer.invoke(IpcChannels.SET_AUTOMATIC_UPDATES, enabled),

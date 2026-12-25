@@ -179,6 +179,34 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 
 <!-- SCIENT-FORK:END -->
 
+<!-- SCIENT-FORK:START — Scient's organization network listener. -->
+
+## Scient organization network
+
+- **A TLS listener on every address.** With the `organizationNetwork` setting on, the server
+  accepts TLS connections on its own port on every IPv4 address of the machine, public ones
+  included, and hands each decrypted connection to the same HTTP server as every other route.
+  The setting is off by default, needs `access:write` to change, and stays closed under a
+  managed policy without `remote` clients. Reaching the port is not access: a pairing credential
+  and the session's scopes still decide that. It is a finding when a request on this port is
+  treated as local or private, skips a check another route applies, or is served while the
+  setting is off or the policy forbids remote clients.
+- **A certificate trusted by fingerprint.** The server signs its own certificate, and a pairing
+  link carries the certificate's SHA-256 fingerprint in its fragment beside the code. The desktop
+  app accepts that one certificate at that one address, in its own windows only, and registers
+  it before the first request. Whoever can read or alter a pairing link in transit already holds
+  its code, so the link is the trust anchor by design. It is a finding when the app accepts
+  another certificate at a pinned address, that certificate at another address, any refused
+  certificate in the built-in browser's sessions, or sends a pairing code or session token to a
+  pinned address before the certificate is registered; or when the private key leaves the
+  server's secret store.
+
+Enforcement: [`OrganizationNetworkListener.ts`](apps/server/src/scient/organizationNetwork/OrganizationNetworkListener.ts),
+[`DesktopPinnedCertificates.ts`](apps/desktop/src/scient/pinnedCertificates/DesktopPinnedCertificates.ts),
+[`scientPinnedCertificate.ts`](packages/client-runtime/src/connection/scientPinnedCertificate.ts).
+
+<!-- SCIENT-FORK:END -->
+
 ## Where enforcement lives
 
 - Session issuance, pairing, token exchange: [`auth/http.ts`](apps/server/src/auth/http.ts), [`auth/EnvironmentAuth.ts`](apps/server/src/auth/EnvironmentAuth.ts), [`auth/dpop.ts`](apps/server/src/auth/dpop.ts)

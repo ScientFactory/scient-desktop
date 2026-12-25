@@ -182,6 +182,9 @@ A few settings need care:
   field inside an instance. A whole-instance lock covers only that instance; to cover every
   instance of a provider, use `providers.instances`.
 - A locked object also locks the fields you leave out, at their defaults. This includes fields a later version adds.
+- `organizationNetwork` is the [organization network](./remote-access.md#organization-network)
+  listener. Lock it with `{ "enabled": false, "port": 3443 }` to keep it off, or with
+  `"enabled": true` and your approved port to keep it on at that port.
 
 ## Limits
 
@@ -260,7 +263,9 @@ address or `localhost`. A [background service](./background-service.md) installe
 `T3CODE_LAN` existed keeps private-network access, so without `remote` it refuses to start.
 Run `scient up --no-lan` when its `service.env` sets no `T3CODE_HOST`, or set
 `T3CODE_HOST=127.0.0.1` in `service.env`, then run `scient service restart`. The desktop app
-starts with network access and Tailscale Serve off, whatever the user chose. That also turns off
+starts with network access and Tailscale Serve off, whatever the user chose. The
+[organization network](./remote-access.md#organization-network) listener stays closed, whatever
+its setting. That also turns off
 the cloud connection. To keep other remote access but turn off the cloud connection alone, set
 `"connect": false`.
 

@@ -30,6 +30,9 @@ import * as Effect from "effect/Effect";
 // SCIENT-FORK:START — keep the computer awake while threads work.
 import { keepAwake } from "../scient/keepAwake/DesktopKeepAwake.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — organization network routes trust the server's own certificate.
+import { trustServerCertificate } from "../scient/pinnedCertificates/DesktopPinnedCertificates.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient keeps running in the background.
 import {
   getKeepRunningInBackground,
@@ -175,6 +178,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   const ipc = yield* DesktopIpc.DesktopIpc;
   // SCIENT-FORK:START — keep the computer awake while threads work.
   yield* ipc.handle(keepAwake);
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — organization network routes.
+  yield* ipc.handle(trustServerCertificate);
   // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient keeps running in the background.
   yield* ipc.handleSync(getKeepRunningInBackground);

@@ -318,6 +318,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.scientConnectAuthorize]: AuthRelayWriteScope,
   [WS_METHODS.scientConnectTurnOff]: AuthRelayWriteScope,
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — its fingerprint and addresses go into pairing links.
+  [WS_METHODS.organizationNetworkStatus]: AuthAccessReadScope,
+  // SCIENT-FORK:END
   [WS_METHODS.pullRequestsList]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsListStats]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsFilterOptions]: AuthOrchestrationReadScope,

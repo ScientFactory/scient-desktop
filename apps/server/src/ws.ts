@@ -448,6 +448,9 @@ import { makePluginSignInRpcHandlers } from "./scient/antigravity/PluginSignInRp
 // SCIENT-FORK:START — Scient Connect on the desktop's own computer.
 import { makeScientConnectRpcHandlers } from "./scient/connect/ScientConnectRpcHandlers.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — the organization network listener's status.
+import { makeOrganizationNetworkRpcHandlers } from "./scient/organizationNetwork/OrganizationNetworkRpcHandlers.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — the Files panel's moves, copies, new folders and Trash.
 import { makeWorkspaceEntryRpcHandlers } from "./scient/workspace/WorkspaceEntryRpcHandlers.ts";
 // SCIENT-FORK:END
@@ -5199,6 +5202,9 @@ export const layerWsRpc = (
             observeRpcStream,
             sessionSubject: currentSession.subject,
           }),
+          // SCIENT-FORK:END
+          // SCIENT-FORK:START — the organization network listener's status.
+          ...makeOrganizationNetworkRpcHandlers({ observeRpcStream }),
           // SCIENT-FORK:END
           [WS_METHODS.cloudInstallRelayClient]: (_input) =>
             Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>(

@@ -46,6 +46,10 @@ export interface ConnectionDiagnosisInput {
   > | null;
   readonly clientVersion?: string | undefined;
   readonly serverVersion?: string | null | undefined;
+  // SCIENT-FORK:START
+  /** One of the environment's routes is an organization network address, which needs that network. */
+  readonly organizationNetwork?: boolean | undefined;
+  // SCIENT-FORK:END
 }
 
 interface Located {
@@ -502,7 +506,18 @@ export function presentConnectionDiagnosis(
     retryAttempt:
       presentConnectionState(input.state).phase === "reconnecting" ? input.state.attempt : null,
     hops,
-    steps: steps(host, located, failure, relayPath, resolve),
+    // SCIENT-FORK:START — an address inside an organization answers only on its network or VPN.
+    steps: [
+      ...(input.organizationNetwork === true &&
+      !relayPath &&
+      (failure?.reason === "network" ||
+        failure?.reason === "transport" ||
+        failure?.reason === "timeout")
+        ? [resolve(msg("Connect this device to your organization's network or VPN, then retry."))]
+        : []),
+      ...steps(host, located, failure, relayPath, resolve),
+    ],
+    // SCIENT-FORK:END
     facts,
     moreInfoUrl:
       relayPath || located.cause === "session_pending" || located.cause === "sign_in_missing"

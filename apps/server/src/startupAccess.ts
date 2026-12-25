@@ -24,6 +24,9 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { hostShellWord } from "./cli/invocation.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import { resolveBaseDir } from "./os-jank.ts";
+// SCIENT-FORK:START — the organization network listener answers any address, over TLS.
+import { isOrganizationNetworkConnection } from "./scient/organizationNetwork/secureSocket.ts";
+// SCIENT-FORK:END
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -106,6 +109,9 @@ export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
   let nextLogAt: bigint | undefined;
   let closedSinceLastLog = 0;
   server.on("connection", (socket) => {
+    // SCIENT-FORK:START — the organization network listener answers any address, over TLS.
+    if (isOrganizationNetworkConnection(socket)) return;
+    // SCIENT-FORK:END
     if (acceptsPrivateNetworkConnection(socket)) return;
     // Read before destroy: Node forgets localAddress once the handle closes.
     const addresses = { localAddress: socket.localAddress, remoteAddress: socket.remoteAddress };
