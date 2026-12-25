@@ -325,7 +325,9 @@ export const createScientConnectReconcile =
         environmentId,
         host,
         desired,
-        accountId: registry.get(managedRelaySessionAtom)?.accountId,
+        // The relay session is absent for a moment while the signed-in account is being set up.
+        accountId:
+          client.accountSwitch?.accountId ?? registry.get(managedRelaySessionAtom)?.accountId,
       },
       {
         ...client,
