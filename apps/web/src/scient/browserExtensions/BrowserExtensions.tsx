@@ -38,7 +38,8 @@ export function useBrowserExtensions(options: {
     if (!bridge) return;
     let latest = 0;
     const read = () => {
-      const request = ++latest;
+      latest += 1;
+      const request = latest;
       bridge.list({ environmentId, profileId, ...(tabId ? { tabId } : {}) }).then(
         (extensions) => {
           if (request === latest) setFound({ key, extensions: extensions ?? NONE });
