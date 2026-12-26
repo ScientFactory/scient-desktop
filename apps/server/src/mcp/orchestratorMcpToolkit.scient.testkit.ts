@@ -21,7 +21,7 @@ import {
   OrchestratorMcpCreateThreadsResult,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpThreadInterruptResult,
-  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadReadPage,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts/orchestratorMcp";
@@ -162,7 +162,7 @@ export const decodeThreadInterruptResult = Schema.decodeUnknownEffect(
 );
 export const decodeThreadSendResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
 export const decodeThreadWaitResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadWaitResult);
-export const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
+export const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadPage);
 const decodeDelegateTaskResult = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTaskResult);
 /** Delegation in these scenarios always runs its child locally. */
 export const decodeLocalDelegateTaskResult = (input: unknown) =>

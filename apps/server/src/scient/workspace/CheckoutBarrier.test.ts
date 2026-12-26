@@ -565,6 +565,7 @@ describe("CheckoutBarrier consumers", () => {
             saveIndex: () => Effect.succeed(Effect.void),
             captureCheckpoint: () => Effect.succeed(null),
             deleteCheckpointRefs: () => Effect.void,
+            prepareRestore: () => Effect.undefined,
             restoreCheckpoint: (input) =>
               Effect.sync(() => {
                 restored.push(input.cwd);
@@ -660,6 +661,7 @@ describe("CheckoutBarrier consumers", () => {
                 log.push(`capture ${input.cwd}`);
                 return null;
               }),
+            prepareRestore: () => Effect.undefined,
             restoreCheckpoint: (input) =>
               Effect.sync(() => log.push(`restore ${input.cwd} ${name(input.checkpointRef)}`)).pipe(
                 Effect.andThen(

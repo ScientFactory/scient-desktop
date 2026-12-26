@@ -621,6 +621,14 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               .exitCode(ChildProcess.make("prlimit", [`--pid=${process.pid}`, `--fsize=${soft}:`]))
               .pipe(Effect.orDie);
 
+          // SCIENT-FORK: Linux also signals the writer on exceeding RLIMIT_FSIZE.
+          // Let the write report EFBIG instead of terminating the test worker.
+          const onFileSizeLimit = () => {};
+          yield* Effect.acquireRelease(
+            Effect.sync(() => process.on("SIGXFSZ", onFileSizeLimit)),
+            () => Effect.sync(() => process.off("SIGXFSZ", onFileSizeLimit)),
+          );
+
           // An autosave names the text it replaces; "Save" over a changed file names none.
           for (const ifRevisions of [[fileContentRevision(before)], undefined]) {
             yield* writeTextFile(cwd, "a.ts", `\uFEFF${before}`);

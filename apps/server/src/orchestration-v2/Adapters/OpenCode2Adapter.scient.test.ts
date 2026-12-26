@@ -51,7 +51,8 @@ const PROMPT_ID = "msg_0eb735d41001NJee1EvVePJAK5";
 const instanceId = ProviderInstanceId.make("opencode");
 const threadId = ThreadId.make("thread:opencode2-adapter");
 const providerSessionId = ProviderSessionId.make("provider-session:opencode2-adapter");
-const turnNativeId = (n: number) => `msg_t3_turn_${SESSION}:attempt:${threadId}:${n}`;
+const turnNativeId = (n: number, sentAt: DateTime.Utc) =>
+  `msg_t3_turn_${SESSION}:attempt:${threadId}:${n}:${DateTime.toEpochMillis(sentAt)}`;
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
 const testLayer = AdapterHarness.testLayer();
@@ -94,6 +95,7 @@ const mcpRules = [
   rule("t3-code-*", "*", "deny"),
   rule("t3-code-c26f2f1fb6fbbcc2_*", "*", "allow"),
   rule("t3u-*", "*", "deny"),
+  rule("browser", "*", "deny"),
   // OpenCode's own scheduler stays out of every session.
   rule("automation_create", "*", "deny"),
   rule("automation_update", "*", "deny"),
@@ -355,6 +357,7 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
           Effect.tap(() => Effect.sync(() => releaseTerminal?.())),
           Effect.forkScoped,
         );
+      const sentAt = yield* DateTime.now;
       const started = yield* thread.startTurn("hi").pipe(Effect.exit);
       assert.equal(Exit.isSuccess(started), proof !== "missing-id");
       yield* Fiber.join(release);
@@ -372,7 +375,7 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
       assert.equal(latest.nativeTurnRef?.strength, expectedStrong ? "strong" : "weak");
       assert.equal(latest.status, proof === "missing-id" ? "failed" : "completed");
       assert.equal(latest.providerThreadId, thread.currentProviderThread().id);
-      if (expectedStrong) assert.equal(latest.nativeTurnRef?.nativeId, turnNativeId(1));
+      if (expectedStrong) assert.equal(latest.nativeTurnRef?.nativeId, turnNativeId(1, sentAt));
       if (expectedStrong || proof === "native-start-foreign-id") {
         assert.equal(latest.nativeAcceptance, "accepted");
         assert.ok(latest.acceptedAt);
@@ -767,11 +770,8 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
             [connector("github", "GitHub"), connector("linear", "Linear")],
             receipt.begin,
           );
-          const registration = [
-            add(server, "http://127.0.0.1:3773/mcp"),
-            reply("mcp.add", null),
-            add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github"),
-          ];
+          const addHost = [add(server, "http://127.0.0.1:3773/mcp"), reply("mcp.add", null)];
+          const addGithub = add(github, "http://127.0.0.1:3773/mcp/connectors/connector-github");
           const addLinear = req(
             "mcp.add",
             {
@@ -791,12 +791,22 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
               sessionID: SESSION,
               permissions: [...t3Rules, allowed(github), allowed(linear)],
             }),
-            ...registration,
+            ...addHost,
+            ...req(
+              "mcp.list",
+              { "location[directory]": WORK },
+              {
+                location: { directory: WORK },
+                data: [{ name: server, status: { status: "connected" } }],
+              },
+            ),
+            addGithub,
             reply("mcp.add", { status: 500, body: { message: "connector unreachable" } }),
             ...addLinear,
             ...turnEntries,
             // Every turn adds each connector again, so the rejected one gets another try.
-            ...registration,
+            ...addHost,
+            addGithub,
             reply("mcp.add", null),
             ...addLinear,
             ...turnEntries,
@@ -805,8 +815,8 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
             ...req("mcp.remove", { server: github, "location[directory]": WORK }),
           ]);
           const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
-          // OpenCode before 2.2.6 loads a newly added server's tools after a debounce.
-          yield* TestClock.adjust("250 millis");
+          // OpenCode before 2.2.6 settles the host and then the new connectors.
+          yield* TestClock.adjust("500 millis");
           const first = yield* Fiber.join(started);
           // The turn goes on without the connector OpenCode would not take.
           assert.equal((yield* first.awaitTerminal()).status, "completed");
@@ -815,7 +825,10 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
             skipped: [["github", "registration-failed"]],
           });
 
-          assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+          const retry = yield* thread.turn("hi").pipe(Effect.forkScoped);
+          // Only the newly accepted connector needs to settle this time.
+          yield* TestClock.adjust("250 millis");
+          assert.equal((yield* Fiber.join(retry)).terminal.status, "completed");
           assert.deepEqual(yield* receipt.current, {
             delivered: ["github", "linear"],
             skipped: [],

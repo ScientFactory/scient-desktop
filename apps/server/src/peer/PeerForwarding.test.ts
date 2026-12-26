@@ -994,12 +994,12 @@ it.effect("runs any tool that takes a linked environment there", () =>
         threadId: boxThread,
         itemId: "turn-item:box",
       };
-      const itemRead = yield* a.call("thread:laptop-full", "t3_thread_read", item);
+      const itemRead = yield* a.call("thread:laptop-full", "scient_thread_inspect", item);
       expect(itemRead.structuredContent).toMatchObject({
         thread: { threadId: boxThread, title: expect.any(String), link: expect.any(String) },
       });
       expect(JSON.stringify(itemRead.structuredContent)).not.toContain('"runtimeMode"');
-      const clientItemRead = yield* a.callAsClient("t3_thread_read", item);
+      const clientItemRead = yield* a.callAsClient("scient_thread_inspect", item);
       expect(clientItemRead.structuredContent).toMatchObject({ thread: { runtimeMode: "auto" } });
 
       // This environment's own id keeps the call here.

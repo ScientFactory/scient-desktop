@@ -910,7 +910,7 @@ it.effect("start --local asks for the project folder and rejects worktree flags"
         baseDir,
       ]).pipe(
         provideToolSession((tool, args) => {
-          if (tool === "t3_project_list") {
+          if (tool === "scient_project_list") {
             return Effect.succeed({
               structuredContent: {
                 projects: [{ id: projectId, title: "Sample", workspaceRoot: baseDir }],
@@ -918,7 +918,7 @@ it.effect("start --local asks for the project folder and rejects worktree flags"
               },
             });
           }
-          if (tool !== "t3_thread_launch") return Effect.die(`unexpected ${tool} call`);
+          if (tool !== "scient_thread_launch") return Effect.die(`unexpected ${tool} call`);
           strategies.push(args.workspaceStrategy);
           return Effect.succeed({ structuredContent: { threadId, projectId, runId } });
         }),

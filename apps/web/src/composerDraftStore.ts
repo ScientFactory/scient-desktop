@@ -124,7 +124,12 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
-import { createComposerDraftImageStorage } from "./lib/composerDraftImageStorage";
+import {
+  createComposerDraftImageStorage,
+  // SCIENT-FORK:START
+  isComposerDraftImageKey,
+  // SCIENT-FORK:END
+} from "./lib/composerDraftImageStorage";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
 import {
@@ -281,12 +286,14 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
       return null;
     }
     const parsed = JSON.parse(raw) as StorageValue<PersistedComposerDraftStoreState>;
-    composerDraftImages.restore(parsed);
+    // SCIENT-FORK:START — remember exactly the pictures this window could read.
+    const missing = composerCrossWindowSync.restoreHydration(raw, parsed);
     try {
-      composerDraftImages.removeUnused();
+      composerDraftImages.removeUnused(missing);
     } catch {
       // Unused pictures only take space; the next load tries again.
     }
+    // SCIENT-FORK:END
     return parsed;
   },
   setItem: (name, value) => composerDebouncedStorage.setItem(name, value),
@@ -1584,6 +1591,9 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
     typeof sizeBytes !== "number" ||
     !Number.isFinite(sizeBytes) ||
     typeof dataUrl !== "string" ||
+    // SCIENT-FORK:START — hide pictures until their bytes arrive.
+    isComposerDraftImageKey(dataUrl) ||
+    // SCIENT-FORK:END
     id.length === 0 ||
     dataUrl.length === 0
   ) {

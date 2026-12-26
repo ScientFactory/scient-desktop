@@ -68,6 +68,7 @@ it.effect(
                 refs.set(`${input.cwd} ${input.checkpointRef}`, folders.get(input.cwd)!);
                 return null;
               }),
+            prepareRestore: () => Effect.undefined,
             restoreCheckpoint: (input) => {
               if (input.cwd === "/repo/second" && isTarget(input.checkpointRef)) {
                 return Effect.fail(failure);

@@ -62,7 +62,6 @@ describe("OMP update presentation", () => {
         environmentId: EnvironmentId.make("local"),
         provider,
         onManage: () => undefined,
-        onRunExternalUpdate: () => undefined,
       }),
     );
 

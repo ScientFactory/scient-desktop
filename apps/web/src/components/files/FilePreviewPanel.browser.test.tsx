@@ -1813,6 +1813,9 @@ it("saves every file selected in the explorer and carries on past one that fails
     .toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Select three files" }));
   const save = screen.getByRole("button", { name: "Save 3 files" });
+  await expect
+    .element(screen.getByRole("button", { name: "Save a copy to this device" }))
+    .not.toBeInTheDocument();
   await userEvent.dblClick(save);
   await vi.waitFor(() => expect(saved).toContain("c.txt"));
   await expect.element(save).not.toHaveAttribute("aria-disabled");

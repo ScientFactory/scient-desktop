@@ -3,6 +3,14 @@ import { randomUUID } from "./utils";
 
 const IMAGE_KEY_PREFIX = "t3code:composer-draft-image:v1:";
 
+// SCIENT-FORK:START — recognize pictures still on their way to another window.
+export function isComposerDraftImageKey(
+  value: unknown,
+): value is `${typeof IMAGE_KEY_PREFIX}${string}` {
+  return typeof value === "string" && value.startsWith(IMAGE_KEY_PREFIX);
+}
+// SCIENT-FORK:END
+
 interface DraftWithImages {
   readonly attachments: ReadonlyArray<{ readonly dataUrl: string }>;
 }
@@ -26,26 +34,30 @@ export function createComposerDraftImageStorage(storage: StateStorage) {
   };
 
   return {
+    // SCIENT-FORK:START — retain pending references across saves until the image event arrives.
     /** Puts the pictures back into freshly parsed drafts. Throws when storage cannot be read. */
-    restore: (parsed: { state?: Partial<DraftsWithImages> | null } | null): void => {
+    restore: (parsed: { state?: Partial<DraftsWithImages> | null } | null): ReadonlySet<string> => {
+      const missing = new Set<string>();
       const images = new Map<string, string>();
       for (const draft of Object.values(parsed?.state?.draftsByThreadKey ?? {})) {
         if (!Array.isArray(draft?.attachments)) continue;
         const mutable = draft as { attachments: Array<{ dataUrl?: unknown } | null> };
-        mutable.attachments = mutable.attachments.filter((attachment) => {
+        for (const attachment of mutable.attachments) {
           const key = attachment?.dataUrl;
-          if (!attachment || typeof key !== "string" || !key.startsWith(IMAGE_KEY_PREFIX)) {
-            return true;
-          }
+          if (!attachment || !isComposerDraftImageKey(key)) continue;
           const dataUrl = images.get(key) ?? saved.get(key) ?? storage.getItem(key);
-          if (typeof dataUrl !== "string") return false;
+          if (typeof dataUrl !== "string") {
+            missing.add(key);
+            continue;
+          }
           images.set(key, dataUrl);
           attachment.dataUrl = dataUrl;
-          return true;
-        });
+        }
       }
       saved = images;
+      return missing;
     },
+    // SCIENT-FORK:END
     /** Swaps each picture for its key, reusing the entries storage already has. */
     extract: <S extends DraftsWithImages>(state: S): { state: S; images: ImagesByKey } => {
       const images = new Map<string, string>();
@@ -59,6 +71,9 @@ export function createComposerDraftImageStorage(storage: StateStorage) {
         Object.entries(state.draftsByThreadKey).map(([threadKey, draft]) => {
           if (!draft.attachments?.length) return [threadKey, draft];
           const attachments = draft.attachments.map((attachment) => {
+            // SCIENT-FORK:START — never store a pending key as picture bytes.
+            if (isComposerDraftImageKey(attachment.dataUrl)) return attachment;
+            // SCIENT-FORK:END
             const key = keyOf(attachment.dataUrl);
             images.set(key, attachment.dataUrl);
             return { ...attachment, dataUrl: key };
@@ -94,11 +109,15 @@ export function createComposerDraftImageStorage(storage: StateStorage) {
       saved = images;
     },
     /** Drops entries the drafts just read do not name, such as those an older version left behind. */
-    removeUnused: (): void => {
+    // SCIENT-FORK:START — a pending picture can arrive between reading and cleanup.
+    removeUnused: (missing: ReadonlySet<string>): void => {
       for (const key of Object.keys(storage)) {
-        if (key.startsWith(IMAGE_KEY_PREFIX) && !saved.has(key)) storage.removeItem(key);
+        if (isComposerDraftImageKey(key) && !saved.has(key) && !missing.has(key)) {
+          storage.removeItem(key);
+        }
       }
     },
+    // SCIENT-FORK:END
     clear: (): void => {
       for (const key of saved.keys()) storage.removeItem(key);
       saved = new Map();

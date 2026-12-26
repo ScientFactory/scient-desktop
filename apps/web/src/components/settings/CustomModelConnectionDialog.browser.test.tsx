@@ -307,29 +307,15 @@ describe("provider-native model catalogs", () => {
     await _setupFixture0(_fixture);
 
     const callbacks = await render(_fixture, "opencode");
-    const add = [..._fixture.container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.includes("Add custom model"),
-    );
-    expect(add).toBeDefined();
-    await act(() => add!.click());
-    const input = _fixture.container.querySelector<HTMLInputElement>('input[id$="-custom-model"]')!;
-    expect(input).not.toBeNull();
-    await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-        input,
-        "custom/model",
-      );
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(() =>
-      input.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      ),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Add custom model" }));
+    const input = page.getByRole("textbox", { name: "Model ID" });
+    await expect.element(input).toBeVisible();
+    await input.fill("custom/model");
+    await userEvent.keyboard("{Enter}");
     expect(callbacks.onChange).toHaveBeenCalledWith([
       { slug: "custom/model", name: "custom/model", capabilities: null },
     ]);
-    expect(_fixture.container.querySelector('input[id$="-custom-model"]')).toBeNull();
+    await expect.element(input).not.toBeInTheDocument();
   });
 
   function _createFixture() {

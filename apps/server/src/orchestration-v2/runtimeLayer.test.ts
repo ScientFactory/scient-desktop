@@ -10980,11 +10980,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
         const threadId = ThreadId.make(`restart-preparing-${kind}`);
+        // SCIENT-FORK:START — Runtime policy requires a persisted project.
+        const projectId = ProjectId.make(`${threadId}:project`);
+        yield* seedProject({
+          projectId,
+          title: "Project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        // SCIENT-FORK:END
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make(`${threadId}:create`),
           threadId,
-          projectId: ProjectId.make(`${threadId}:project`),
+          projectId,
           title: "First message",
           createdBy: "agent",
           creationSource: "mcp",

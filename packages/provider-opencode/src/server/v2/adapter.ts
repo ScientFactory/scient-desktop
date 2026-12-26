@@ -2964,6 +2964,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     const startHistoryAt = (turn: ActiveTurn, messageId: string) => {
       if (!turn.awaitingFirstMessage || turn.missedEvents) return;
       turn.awaitingFirstMessage = false;
+      // SCIENT-FORK: Delivery of the prompt itself preserves its confirmed fork boundary.
+      if (turn.providerTurn.nativeTurnRef?.nativeId === messageId) return;
       turn.providerTurn = { ...turn.providerTurn, nativeTurnRef: ref(messageId, "weak") };
     };
 

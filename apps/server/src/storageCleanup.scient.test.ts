@@ -1297,13 +1297,10 @@ describe("storage cleanup reports and local file policies (Scient)", () => {
             Effect.provideService(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make((command) => {
-                if (
-                  command._tag !== "StandardCommand" ||
-                  command.args.at(-2) !== "__remove-worktree-contents"
-                ) {
-                  return spawner.spawn(command);
-                }
-                const isolated = command.args.at(-1);
+                if (command._tag !== "StandardCommand") return spawner.spawn(command);
+                const worker = command.args.indexOf("__remove-worktree-contents");
+                if (worker === -1) return spawner.spawn(command);
+                const isolated = command.args[worker + 1];
                 if (typeof isolated !== "string") return spawner.spawn(command);
                 expect(isolated).toContain(".scient-cleanup-");
                 expect(path.basename(isolated)).toBe("checkout");

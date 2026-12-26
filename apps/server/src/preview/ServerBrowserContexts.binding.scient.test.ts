@@ -19,6 +19,7 @@ const makeContext = () => {
   let closed = false;
   return {
     on: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
+    addInitScript: vi.fn(async () => {}),
     pages: vi.fn(() => []),
     close: vi.fn(async () => {
       if (!closed) {

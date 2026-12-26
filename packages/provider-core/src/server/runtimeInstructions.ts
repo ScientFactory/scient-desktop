@@ -12,13 +12,12 @@ export const AGENT_FEEDBACK_INSTRUCTIONS = {
 // SCIENT-FORK:START — prefer integrated PR tools without blocking alternatives.
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-If the user wants no PR links or this thread open after merges, unlink_pull_request each PR you open, even via CLI. Never link it. Watch only if asked. To keep the thread open, call scient_thread_organize unsettle before merging.
-Otherwise follow these rules.
-Immediately after creating, taking over or pushing a PR, call link_pull_request (link_pull_requests for several) with full URLs for every stack layer. Only pull_request_create links automatically. Report linking failures. Skip review-only and background PRs. Prefer Scient PR/CI tools.
-When asked to monitor or blocked on PR checks or reviews (including merges), even after an earlier unwatch, finish updates and pushes, then call watch_pull_request last unless already watching. Otherwise act or hand back. Links and watches survive pushes. End monitoring with unwatch_pull_request.
-For standalone GitHub Actions use watch_workflow_run per URL. Approval waits stay watched. Completion stops it. Stop early with unwatch_workflow_run.
-End your turn after watching. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. Delegated children never watch, even if asked. Last line after child PR work: PR <full URL>, head <SHA>, checks and reviews <state>.
-If available, link_issue each issue you take on or file, even via CLI. Skip read-only issues.
+User wants no PR links or thread open after merges? Never link. unlink_pull_request each PR you open, even via CLI. Watch only if asked. To keep open, scient_thread_organize unsettle before merge.
+Else immediately link PRs you create, take over or push to via link_pull_request or link_pull_requests, full URLs, all layers. pull_request_create links for you. Report failures. Skip review-only and background PRs. Prefer Scient PR/CI tools.
+Asked to monitor or awaiting checks or reviews? Update and push first, then watch_pull_request last unless watching, even after unwatch. Else act or hand back. Links and watches survive pushes. End via unwatch_pull_request.
+Standalone Actions use watch_workflow_run per URL through approvals until done. Stop via unwatch_workflow_run.
+End turn after watching. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. Children never watch, even if asked. Child PR work ends with PR <full URL>, head <SHA>, checks and reviews <state>.
+If available, link_issue each issue you take on or file, even via CLI.
 </pull_request_linking>`;
 // SCIENT-FORK:END
 

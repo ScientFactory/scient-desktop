@@ -2734,7 +2734,7 @@ describe("UsageService", () => {
               const persisted = decodeUnknownJsonString(
                 await NodeFSP.readFile(cachePath, "utf8"),
               ) as { version: number };
-              assert.strictEqual(persisted.version, 22);
+              assert.strictEqual(persisted.version, 23);
               assert.strictEqual(await NodeFSP.readFile(legacyPath, "utf8"), legacy);
             }),
           );
@@ -3429,6 +3429,8 @@ describe("UsageService", () => {
             "usage-scan-cache-v20.json.changes",
             "usage-scan-cache-v21.json",
             "usage-scan-cache-v21.json.changes",
+            "usage-scan-cache-v22.json",
+            "usage-scan-cache-v22.json.changes",
           ]);
           // SCIENT-FORK:END
           const restarted = yield* UsageService.make;

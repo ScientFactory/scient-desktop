@@ -1812,9 +1812,9 @@ it.effect.each(["tail-error", "middle-error", "reply-fallback", "cancel-refill"]
 
 const refusals = {
   "older-peer":
-    "Invalid parameters for tool 't3_thread_read': Unknown argument \"beforePosition\". Accepted arguments: threadId, afterPosition.",
+    "Invalid parameters for tool 'scient_thread_inspect': Unknown argument \"beforePosition\". Accepted arguments: threadId, afterPosition.",
   "oldest-peer":
-    "Invalid parameters for tool 't3_thread_read': Expected no excess property\n  at [\"beforePosition\"]",
+    "Invalid parameters for tool 'scient_thread_inspect': Expected no excess property\n  at [\"beforePosition\"]",
 };
 
 it.effect.each([
