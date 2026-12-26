@@ -46,6 +46,15 @@ function Preview({ text, setup }: { text: string; setup: string }) {
     return <pre>{text}</pre>;
   if (text.startsWith("\\[") && text.endsWith("\\]"))
     return <LatexProsePreview source={"$" + text.slice(2, -2).trim() + "$"} rootSource={setup} />;
+  // A numbered equation previews as its formula; its label is not part of the picture.
+  const equation = /^\\begin\{(equation\*?|displaymath)\}([\s\S]*)\\end\{\1\}$/u.exec(text);
+  if (equation)
+    return (
+      <LatexProsePreview
+        source={"$" + equation[2]!.replace(/\\label\{[^{}]*\}/gu, "").trim() + "$"}
+        rootSource={setup}
+      />
+    );
   if (/^\\[A-Za-z]+\{[^{}%\\]+\}$/u.test(text)) {
     const call = projectLatexVisualDocument(text, 0, setup).blocks[0]?.node.content?.[0];
     if (call?.attrs?.name === "proseMacro" && call.attrs.raw === text)
