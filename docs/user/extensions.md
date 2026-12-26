@@ -69,7 +69,8 @@ organization ID, choose **Add header**. Tick **Key** on a header that holds a ke
 hides it wherever the service repeats it. To change headers later, open the service's page and
 use **Edit** beside **Request headers**, or **⋯ → Request headers…** when it has none. Saving
 them checks the service again, so one that was refused for a wrong header is connected once it
-answers.
+answers. A typed key leaves the form when it is sent. If the save fails, the field asks for the
+key again, and **Save** waits until you type it.
 
 With **API key**, choose **Use an existing account** in the key picker when a
 matching API-key account is saved in **Settings → Accounts & secrets**, or paste a key, which

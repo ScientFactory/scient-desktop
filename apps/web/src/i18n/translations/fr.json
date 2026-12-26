@@ -15419,6 +15419,7 @@
   "e1dfd4688f142ffb": ["Valeur de ", ["name"]],
   "c8b048b057492312": "Valeur de l’en-tête",
   "3273214e16e284f5": "Valeur de la variable",
+  "d2ebd1ae010ff872": "Saisissez de nouveau la clé",
   "381acdb6c5b66420": "Clé",
   "60ec6f0dfdf38712": "Par défaut, le nom du programme",
   "eb994c05de57c10b": "Pour les développeurs : créez un connecteur à partir de la commande qui l’exécute, comme uvx my-server.",

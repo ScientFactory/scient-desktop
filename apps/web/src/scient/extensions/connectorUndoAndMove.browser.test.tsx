@@ -1,12 +1,17 @@
 import "~/index.css";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ConnectorId,
   type ConnectorSummary,
   type ConnectorTestResult,
+  ExtensionsError,
 } from "@t3tools/contracts/scient/extensions";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { EditHeadersDialog } from "./ConnectorHeaders";
 import { ConnectorToolsSection } from "./ExtensionDetailPages";
 import { useConnectorActions } from "./extensionActions";
 import { removeConnector, testConnector, undoConnector, updateConnector } from "./extensionsState";
@@ -53,6 +58,10 @@ vi.mock("../../state/use-atom-command", () => ({
 }));
 vi.mock("../../components/ui/toast", () => ({ toastManager: { add: state.toast } }));
 
+const ENVIRONMENT = EnvironmentId.make("synthetic");
+const refusal = (message: string) =>
+  AsyncResult.failure(Cause.fail(new ExtensionsError({ reason: "invalid-input", message })));
+
 const linear = {
   connectorId: ConnectorId.make("con_linear0001"),
   displayName: "Linear",
@@ -91,4 +100,53 @@ it("leaves the stored address alone after Test finds a move, until Save new addr
   expect(state.update.mock.calls[0]?.[0]).toMatchObject({
     input: { connectorId: linear.connectorId, url: movedTo },
   });
+});
+
+it("asks for a header key again after a refused save, and checks names before sending", async () => {
+  reset();
+  const onClose = vi.fn();
+  const tenant = {
+    ...linear,
+    headers: [{ name: "x-tenant-key", secret: true }],
+  } as unknown as ConnectorSummary;
+  await using _screen = await render(
+    <EditHeadersDialog environmentId={ENVIRONMENT} connector={tenant} onClose={onClose} />,
+  );
+  const key = page.getByLabelText("x-tenant-key value");
+  const save = page.getByRole("button", { name: "Save" });
+  await userEvent.fill(key, "new-tenant-key");
+  await userEvent.click(page.getByRole("button", { name: "Add header" }));
+  await userEvent.fill(page.getByLabelText("Header name").last(), "X Org");
+  await userEvent.fill(page.getByLabelText("X Org value"), "acme");
+
+  // A name the server would refuse stops here, so the typed key is still in the form.
+  await userEvent.click(save);
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Header names use letters, digits and dashes.");
+  expect(state.update).not.toHaveBeenCalled();
+  await expect.element(key).toHaveValue("new-tenant-key");
+
+  state.update.mockResolvedValueOnce(refusal("Host can't be set here."));
+  await userEvent.fill(page.getByLabelText("Header name").last(), "Host");
+  await userEvent.click(save);
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Host can't be set here.");
+  // The key left the form with the refused save. Saving now would keep the old one.
+  await expect.element(key).toHaveValue("");
+  await expect.element(key).toHaveAttribute("placeholder", "Enter the key again");
+  await expect.element(save).toBeDisabled();
+
+  state.update.mockResolvedValueOnce({ _tag: "Success", value: undefined });
+  await userEvent.click(page.getByRole("button", { name: "Remove Host" }));
+  await expect.element(save).toBeDisabled();
+  await userEvent.fill(key, "new-tenant-key");
+  await userEvent.click(save);
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(state.update.mock.calls.map(([call]) => call.input.headers)).toEqual([
+    [
+      { name: "x-tenant-key", secret: true, value: "new-tenant-key" },
+      { name: "Host", secret: false, value: "acme" },
+    ],
+    [{ name: "x-tenant-key", secret: true, value: "new-tenant-key" }],
+  ]);
 });

@@ -14,6 +14,8 @@ export interface NamedValue {
   readonly secret: boolean;
   /** Its value is saved and stays unless another is typed. */
   readonly saved?: boolean;
+  /** Its typed key left the form with a save that failed, so it has to be typed again. */
+  readonly retype?: boolean;
 }
 
 let lastId = 0;
@@ -54,6 +56,7 @@ export function NamedValueRows({
       </div>
       {values.map((item) => {
         const ValueInput = item.secret ? SecretInput : Input;
+        const retype = item.retype === true && item.value === "";
         return (
           <div key={item.id} className="flex items-center gap-2">
             <Input
@@ -74,7 +77,8 @@ export function NamedValueRows({
                     : gt`Variable value`
               }
               className="min-w-0 flex-1"
-              placeholder={item.saved ? gt`Saved` : undefined}
+              aria-invalid={retype || undefined}
+              placeholder={retype ? gt`Enter the key again` : item.saved ? gt`Saved` : undefined}
               value={item.value}
               onChange={(event) => patch(item.id, { value: event.target.value })}
             />

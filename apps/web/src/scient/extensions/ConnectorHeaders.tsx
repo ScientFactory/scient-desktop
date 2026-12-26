@@ -16,6 +16,7 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ActionError, commandFailureMessage } from "./ExtensionsFeedback";
 import { updateConnector } from "./extensionsState";
+import { validateHeaderName } from "./extensionsView";
 import { type NamedValue, NamedValueRows, newNamedValue } from "./NamedValueRows";
 
 /** Whether a connector can send extra request headers: hosted ones with a sign-in of their own. */
@@ -43,13 +44,24 @@ export function EditHeadersDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
-    const input = headers
-      .filter((header) => header.name.trim() || header.value.trim())
-      .map(({ name, value, secret }) => ({
-        name: name.trim(),
-        secret,
-        ...(value.trim() ? { value: value.trim() } : {}),
-      }));
+    const filled = headers.filter((header) => header.name.trim() || header.value.trim());
+    // Checked before anything is sent: a refused save costs the keys that were typed.
+    for (const header of filled) {
+      const problem =
+        validateHeaderName(header.name, messages) ??
+        (header.value.trim() || header.saved
+          ? null
+          : gt`Enter a value for ${{ name: header.name.trim() }}.`);
+      if (problem !== null) return setError(problem);
+    }
+    const input = filled.map(({ name, value, secret }) => ({
+      name: name.trim(),
+      secret,
+      ...(value.trim() ? { value: value.trim() } : {}),
+    }));
+    const sentKeys = new Set(
+      filled.filter((header) => header.secret && header.value.trim()).map((header) => header.id),
+    );
     setSaving(true);
     setError(null);
     // Keys leave the form as soon as they are sent, whatever the outcome.
@@ -59,8 +71,15 @@ export function EditHeadersDialog({
       input: { connectorId: connector.connectorId, headers: input },
     });
     setSaving(false);
-    if (result._tag === "Success") onClose();
-    else setError(commandFailureMessage(result, messages));
+    if (result._tag === "Success") return onClose();
+    setError(commandFailureMessage(result, messages));
+    // Sent again without its value, a header keeps its saved one: the new key would be lost
+    // silently. Each key that was sent has to be typed again first.
+    setHeaders((current) =>
+      current.map((header) =>
+        sentKeys.has(header.id) && header.value === "" ? { ...header, retype: true } : header,
+      ),
+    );
   };
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
@@ -81,7 +100,12 @@ export function EditHeadersDialog({
           <Button variant="outline" onClick={onClose}>
             <T>Cancel</T>
           </Button>
-          <Button disabled={saving} onClick={() => void save()}>
+          <Button
+            disabled={
+              saving || headers.some((header) => header.retype === true && !header.value.trim())
+            }
+            onClick={() => void save()}
+          >
             <T>Save</T>
           </Button>
         </DialogFooter>

@@ -15619,6 +15619,7 @@
   "e1dfd4688f142ffb": ["Wert von ", ["name"]],
   "c8b048b057492312": "Header-Wert",
   "3273214e16e284f5": "Variablenwert",
+  "d2ebd1ae010ff872": "Gib den Schlüssel erneut ein",
   "381acdb6c5b66420": "Schlüssel",
   "60ec6f0dfdf38712": "Standardmäßig der Name des Programms",
   "eb994c05de57c10b": "Für Entwickler: Starte einen Connector über den Befehl, der ihn ausführt, zum Beispiel uvx my-server.",

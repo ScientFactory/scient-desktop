@@ -15082,6 +15082,7 @@
   "e1dfd4688f142ffb": ["Värde för ", ["name"]],
   "c8b048b057492312": "Headervärde",
   "3273214e16e284f5": "Variabelvärde",
+  "d2ebd1ae010ff872": "Ange nyckeln igen",
   "381acdb6c5b66420": "Nyckel",
   "60ec6f0dfdf38712": "Använder programmets namn som standard",
   "eb994c05de57c10b": "För utvecklare: starta en connector från kommandot som kör den, till exempel uvx my-server.",

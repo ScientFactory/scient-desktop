@@ -15363,6 +15363,7 @@
   "e1dfd4688f142ffb": ["Valor de ", ["name"]],
   "c8b048b057492312": "Valor del encabezado",
   "3273214e16e284f5": "Valor de la variable",
+  "d2ebd1ae010ff872": "Vuelve a introducir la clave",
   "381acdb6c5b66420": "Clave",
   "60ec6f0dfdf38712": "De forma predeterminada, el nombre del programa",
   "eb994c05de57c10b": "Para desarrolladores: crea un conector a partir del comando que lo ejecuta, como uvx my-server.",

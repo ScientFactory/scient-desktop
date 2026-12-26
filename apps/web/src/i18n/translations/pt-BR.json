@@ -15330,6 +15330,7 @@
   "e1dfd4688f142ffb": ["Valor de ", ["name"]],
   "c8b048b057492312": "Valor do cabeçalho",
   "3273214e16e284f5": "Valor da variável",
+  "d2ebd1ae010ff872": "Digite a chave novamente",
   "381acdb6c5b66420": "Chave",
   "60ec6f0dfdf38712": "Usa o nome do programa por padrão",
   "eb994c05de57c10b": "Para desenvolvedores: crie um conector a partir do comando que o executa, como uvx my-server.",

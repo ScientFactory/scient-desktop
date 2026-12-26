@@ -14829,6 +14829,7 @@
   "e1dfd4688f142ffb": [["name"], " value"],
   "c8b048b057492312": "Header value",
   "3273214e16e284f5": "Variable value",
+  "d2ebd1ae010ff872": "Enter the key again",
   "381acdb6c5b66420": "Key",
   "60ec6f0dfdf38712": "Defaults to the program's name",
   "eb994c05de57c10b": "For developers: start a connector from the command that runs it, such as uvx my-server.",
