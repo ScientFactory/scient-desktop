@@ -2,6 +2,7 @@ import { MathfieldElement } from "mathlive";
 import { expect, it } from "vite-plus/test";
 import { editableMathMacros, installMathMacroEditing } from "./mathMacroEditing";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
+import { captureMathField, restoreMathField } from "./mathFieldSnapshot";
 import { mathTextFormattingInput } from "./mathTextFormatting";
 
 it.each([
@@ -117,6 +118,20 @@ it.each([
     math.position = slot;
     math.insert("7");
     expect(math.value).toBe(expected);
+  });
+});
+
+// A formula left and opened again gets a new field with the old one's state.
+it("saves a later edit to a coordinate call in a restored field", () => {
+  withPair("({#1, #2})", "\\boks{i}{j}", (first) => {
+    first.position = 4;
+    first.insert("7");
+    const state = captureMathField(first)!;
+    withPair("({#1, #2})", first.value, (math) => {
+      expect(restoreMathField(math, state)).toBe(true);
+      math.insert("8");
+      expect(math.value).toBe("\\boks{i78}{j}");
+    });
   });
 });
 
