@@ -66,6 +66,7 @@ import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBack
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import {
   clearAwaitingFirstReveal,
+  isAwaitingFirstReveal,
   markAwaitingFirstReveal,
 } from "../scient/backgroundRunning/firstReveal.ts";
 // SCIENT-FORK:END
@@ -1227,7 +1228,15 @@ export const make = Effect.gen(function* () {
       for (const popout of ownThreadPopouts) popout.destroy();
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
-    window.webContents.on("did-navigate", closeThreadPopouts);
+    // SCIENT-FORK:START — Electron finishes and paints error pages too. Only a committed
+    // main-frame navigation proves that a failed first load has been replaced.
+    let firstLoadFailed = false;
+    window.webContents.on("did-navigate", () => {
+      closeThreadPopouts();
+      firstLoadFailed = false;
+      failedLoads.delete(window);
+    });
+    // SCIENT-FORK:END
     const altMenuTap =
       environment.platform === "darwin"
         ? undefined
@@ -1464,6 +1473,8 @@ export const make = Effect.gen(function* () {
     };
 
     window.webContents.on("did-finish-load", () => {
+      // SCIENT-FORK: keep the retry through the error page's load events.
+      if (firstLoadFailed) return;
       if (
         environment.isDevelopment &&
         !isSameOriginRendererNavigation({
@@ -1474,10 +1485,8 @@ export const make = Effect.gen(function* () {
         return;
       }
       clearDevelopmentLoadRetry();
-      // SCIENT-FORK:START — a page that loaded (crash recovery included) needs no retry.
-      failedLoads.delete(window);
+      // SCIENT-FORK: Clerk can show a recovered foreground window directly.
       if (!createdInBackground) clearAwaitingFirstReveal(window);
-      // SCIENT-FORK:END
       developmentLoadRetryIndex = 0;
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(window);
@@ -1522,7 +1531,8 @@ export const make = Effect.gen(function* () {
         );
         // SCIENT-FORK:START — background running: a window asked for that will not show. The next
         // request loads it again instead of reusing a window whose page never loaded.
-        if (retryInMs === undefined && !firstRevealComplete) {
+        if (retryInMs === undefined && (!firstRevealComplete || firstLoadFailed)) {
+          firstLoadFailed = true;
           failedLoads.set(window, loadApplication);
           if (runSync(Ref.get(desktopState.background))) markAwaitingFirstReveal(window);
           if (Option.isSome(backgroundFacts)) void runPromise(backgroundFacts.value.windowNotShown);
@@ -1613,7 +1623,6 @@ export const make = Effect.gen(function* () {
       pendingMainReveals.delete(window);
       // SCIENT-FORK: background running.
       clearAwaitingFirstReveal(window);
-      failedLoads.delete(window);
       // SCIENT-FORK:START — keep a taskbar entry without requesting foreground activation.
       if (!quietWindow) window.webContents.setBackgroundThrottling(true);
       if (quietLaunch && quietWindow) {
@@ -1636,7 +1645,19 @@ export const make = Effect.gen(function* () {
       yield* dismissConnectingSplash;
     });
     pendingMainReveals.set(window, revealWhenReady);
-    bindFirstRevealTrigger(revealSubscribers, () => {
+    // SCIENT-FORK:START — leave a normal foreground launch alone. A hidden window
+    // must wait for the app, even when Electron paints its error page first.
+    const waitForApp =
+      (subscribe: RevealSubscription): RevealSubscription =>
+      (fire) => {
+        const ready = () => {
+          if (firstLoadFailed && isAwaitingFirstReveal(window)) subscribe(ready);
+          else fire();
+        };
+        subscribe(ready);
+      };
+    bindFirstRevealTrigger(revealSubscribers.map(waitForApp), () => {
+      // SCIENT-FORK:END
       rendererReady = true;
       // SCIENT-FORK: on macOS even showInactive orders the window above the
       // user's work. Leave it painted and unthrottled until a Dock click or reveal.
@@ -1901,10 +1922,10 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK:END
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow)) {
-        // SCIENT-FORK:START — a window whose page is still in its failed load is loaded again,
-        // then shown; one that recovered or was shown is never reloaded here.
+        // SCIENT-FORK:START — a foreground window may already have shown the error page.
+        // Retry until the app itself loads.
         const reload = failedLoads.get(existingWindow.value);
-        if (reload !== undefined && pendingMainReveals.has(existingWindow.value)) {
+        if (reload !== undefined) {
           failedLoads.delete(existingWindow.value);
           reload();
         }

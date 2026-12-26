@@ -769,7 +769,9 @@ describe("DesktopWindow", () => {
               "",
               true,
             );
+            fake.webContentsListeners.get("did-finish-load")!();
             assert.isTrue(isAwaitingFirstReveal(fake.window));
+            fake.webContentsListeners.get("did-navigate")!();
             fake.webContentsListeners.get("did-finish-load")!();
           }
           assert.isFalse(isAwaitingFirstReveal(fake.window));
@@ -781,9 +783,13 @@ describe("DesktopWindow", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect.each(["background", "foreground"] as const)(
-    "a second launch retries a failed %s first load but leaves a hidden loaded window to Clerk",
-    (start) =>
+  it.effect.each([
+    { start: "background", platform: "win32" },
+    { start: "foreground", platform: "win32" },
+    { start: "background", platform: "linux" },
+  ] as const)(
+    "a second launch retries a failed $start first load on $platform but leaves a hidden loaded window to Clerk",
+    ({ start, platform }) =>
       Effect.gen(function* () {
         const fake = makeFakeBrowserWindow();
         const createCount = yield* Ref.make(0);
@@ -814,6 +820,20 @@ describe("DesktopWindow", () => {
             assert.equal(fake.hide.mock.calls.length, 1);
             assert.isTrue(yield* Ref.get(state.background));
           }
+          // Electron finishes and paints the error page without committing a navigation.
+          const finish = () => {
+            fake.webContentsListeners.get("did-finish-load")!();
+            if (platform === "linux") {
+              fake.webContentsOnce.mock.calls.findLast(
+                ([name]) => name === "did-finish-load",
+              )![1]();
+            }
+          };
+          finish();
+          fake.windowListeners.get("ready-to-show")!();
+          yield* Effect.yieldNow;
+          assert.equal(reveal.mock.calls.length, 0);
+          assert.isTrue(isAwaitingFirstReveal(fake.window));
           const loads = fake.loadURL.mock.calls.length;
           const launch = listeners.get("second-instance")!;
           launch({}, ["Scient"]);
@@ -821,7 +841,10 @@ describe("DesktopWindow", () => {
           assert.equal(fake.loadURL.mock.calls.length, loads + 1);
           assert.equal(yield* Ref.get(createCount), 1);
           assert.equal(reveal.mock.calls.length, 0);
-          yield* paint(fake, revealed);
+          fake.webContentsListeners.get("did-navigate")!();
+          finish();
+          if (platform === "linux") yield* Effect.promise(() => revealed.promise);
+          else yield* paint(fake, revealed);
           assert.isFalse(yield* Ref.get(state.background));
           assert.deepInclude(recorded.at(-1), { kind: "window-returned", via: "second-launch" });
           // Now the same window is hidden, but already loaded. Clerk owns this reveal.
@@ -837,12 +860,12 @@ describe("DesktopWindow", () => {
             Layer.mergeAll(
               layerTest({
                 window: fake.window,
-                platform: "win32",
+                platform,
                 createCount,
                 mainWindow,
                 onReveal: reveal,
               }),
-              layerDesktopEnvironmentFor("win32"),
+              layerDesktopEnvironmentFor(platform),
               layerDesktopAssets,
               DesktopBackgroundDefault.layerTest(true),
               DesktopAppSettings.layerTest(),
@@ -862,6 +885,43 @@ describe("DesktopWindow", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("tray Open retries even if the foreground window already showed the error page", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const revealed = Promise.withResolvers<void>();
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* Ref.set(state.closeToTray, true);
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        fake.webContentsListeners.get("did-fail-load")!({}, -2, "ERR_FAILED", "", true);
+        fake.webContentsListeners.get("did-finish-load")!();
+        yield* paint(fake, revealed);
+        fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+        assert.isTrue(isAwaitingFirstReveal(fake.window));
+        yield* windows.activate;
+        assert.equal(fake.loadURL.mock.calls.length, 2);
+        fake.webContentsListeners.get("did-navigate")!();
+        fake.webContentsListeners.get("did-finish-load")!();
+        assert.isFalse(isAwaitingFirstReveal(fake.window));
+        yield* windows.activate;
+        assert.equal(fake.loadURL.mock.calls.length, 2);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            platform: "win32",
+            createCount,
+            mainWindow,
+            onReveal: () => revealed.resolve(),
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("a window that recovered from a failed load is never reloaded by activation", () =>
     Effect.gen(function* () {
       const fake = makeFakeBrowserWindow();
@@ -873,6 +933,7 @@ describe("DesktopWindow", () => {
         yield* windows.activate;
         fake.webContentsListeners.get("did-fail-load")?.({}, -105, "NAME_NOT_RESOLVED", "", true);
         // Crash recovery or a later load finished the page before anyone asked again.
+        fake.webContentsListeners.get("did-navigate")!();
         fake.webContentsListeners.get("did-finish-load")?.();
         const loads = fake.loadURL.mock.calls.length;
         yield* windows.activate;
