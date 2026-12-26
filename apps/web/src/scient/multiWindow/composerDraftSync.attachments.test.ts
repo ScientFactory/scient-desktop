@@ -3,8 +3,6 @@ import {
   inlineContextReferenceReplacement,
   insertInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   formatComposerContextReference,
@@ -20,6 +18,7 @@ import {
 } from "../../../test/scientAppWindows";
 import {
   ENVIRONMENT_ID,
+  draftSessionFixtures,
   openDraftWindow,
   threadRef,
   threadKey,
@@ -32,7 +31,6 @@ import {
 } from "../../../test/scientDraftWindows";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
-  DraftId,
   composerTargetKey,
   type ComposerFileAttachment,
 } from "../../composerDraftStore";
@@ -513,7 +511,7 @@ describe("composer drafts across app windows", () => {
     {
       source: "project",
       edit: "retype elsewhere",
-      sent: true,
+      finalize: true,
       settle: "after save",
       expected: "Sent",
     },
@@ -541,16 +539,18 @@ describe("composer drafts across app windows", () => {
     { edit: "clear and retype here", settle: "after save", expected: "Reply" },
   ])(
     "merges concurrent edits to an adopted picture reply (%j)",
-    async ({ source, edit, settle, expected, modeOnly, sent }) => {
+    async ({ source, edit, settle, expected, modeOnly, finalize }) => {
       const storage = sharedLocalStorage();
       using sender = await openDraftWindow(storage);
       const state = sender.store.getState();
-      const ref = source === "project" ? DraftId.make("draft") : threadRef("shared");
-      if (typeof ref === "string") {
-        state.setProjectDraftThreadId(
-          scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("project")),
-          ref,
-        );
+      const { scratch, draftId, reserved, startDraft } = draftSessionFixtures();
+      const ref = source === "project" ? draftId : threadRef("shared");
+      if (finalize) {
+        startDraft(sender);
+        state.clearComposerContent(draftId, { sent: true });
+        state.markDraftThreadPromoting(draftId, reserved);
+      } else if (source === "project") {
+        state.setProjectDraftThreadId(scratch, draftId);
       }
       state.setPrompt(ref, "Sent");
       if (source === "sent file") {
@@ -580,8 +580,10 @@ describe("composer drafts across app windows", () => {
       sender.receiveStorageEvent();
       expect(state.getComposerDraft(ref)?.images).toMatchObject([{ id: image.id }]);
       if (settle === "before removal") await finishUpload();
-      if (edit === "retype elsewhere") {
-        state.clearComposerContent(ref, { sent: !!sent });
+      if (finalize) {
+        sender.finalizePromotion(reserved);
+      } else if (edit === "retype elsewhere") {
+        state.clearComposerContent(ref);
       } else if (edit === "clear and retype here") {
         state.clearComposerContent(ref);
         state.setPrompt(ref, "Reply");
@@ -612,6 +614,12 @@ describe("composer drafts across app windows", () => {
       editor.receiveStorageEvent();
       using reopened = await openDraftWindow(storage);
       for (const app of [sender, editor, reopened]) {
+        if (finalize) {
+          expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
+            prompt: reply + " " + reference,
+            images: [{ id: image.id }],
+          });
+        }
         const draft = app.store.getState().getComposerDraft(ref);
         if (expected === null) expect(draft).toBeNull();
         else

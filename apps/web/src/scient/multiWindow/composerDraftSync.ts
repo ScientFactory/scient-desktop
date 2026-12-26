@@ -460,8 +460,12 @@ export function createComposerDraftCrossWindowSync<
   // their workspace and settings on the first edit in case another window refills one.
   const idleSessions = new Map<string, { session: DraftThreadState; settings: Entries }>();
   // A reply can be visible before its sent attachments are removed from storage.
-  // Keep the raw reply for the first local edit, and the sent version for cleanup.
-  const adoptedReplies = new Map<string, { reply: Entries; sent: Entries; active: boolean }>();
+  // Keep the raw reply for the first local edit. Only thread replies need the sent
+  // version for cleanup. Promotion can remove a draft session before upload release.
+  const adoptedReplies = new Map<
+    string,
+    { reply: Entries; sent: Entries | null; active: boolean }
+  >();
   // Partialize can drop an entry without its memory reference changing (an open preview closed).
   let lastOurs: P | null = null;
   // Until the editor adopts the cleaned draft, another keystroke or a failed
@@ -686,7 +690,7 @@ export function createComposerDraftCrossWindowSync<
     // Undo in a thread can restore the sent text after we adopted its replacement.
     // In a project draft the same text can be a new edit to that replacement.
     const adopted = adoptedReplies.get(key);
-    if (!session && adopted && saved && sameMessage(adopted.sent, saved)) return null;
+    if (adopted?.sent && saved && sameMessage(adopted.sent, saved)) return null;
     const previous = entriesOf(baseline);
     // A recovered draft may still have the pending file in memory. A cleared
     // reply has already given it to the sender. Its saved stub is unusable.
@@ -761,7 +765,7 @@ export function createComposerDraftCrossWindowSync<
     const cleared = options.clearedKeys.has(key) && !adopted?.active;
     // A recovered project draft keeps its uploads. For a thread reply, compare
     // both saved versions without the sent attachments hidden from the editor.
-    const sent = adopted?.active && !synced.draftThreadsByThreadKey.has(key) ? adopted.sent : null;
+    const sent = adopted?.active ? adopted.sent : null;
     function visibleDraft(value: unknown): Entries {
       if (!sent || (!draftFiles(sent).length && !draftImages(sent).length)) return entriesOf(value);
       return savedEdit(key, value, sent) ?? draftSettings(value);
@@ -1464,8 +1468,10 @@ export function createComposerDraftCrossWindowSync<
           ) {
             // The earlier send still needs its clear for release, but edits belong to the
             // reply. Advance the baseline now unless sent attachments still need cleanup.
-            const sent =
-              adoptedReplies.get(key)?.sent ?? entriesOf(sendBaseline(key, remote[key], current));
+            const sent = synced.draftThreadsByThreadKey.has(key)
+              ? null
+              : (adoptedReplies.get(key)?.sent ??
+                entriesOf(sendBaseline(key, remote[key], current)));
             if (!cleanup) recordSync(section, key, remote, lastOurs);
             adoptedReplies.set(key, { reply: entriesOf(remote[key]), sent, active: true });
             continue;
