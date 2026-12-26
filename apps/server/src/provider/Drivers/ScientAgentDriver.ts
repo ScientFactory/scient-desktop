@@ -341,6 +341,7 @@ export const ScientAgentDriver: ScientProviderDriver<
     // What this build last reported it can do, so one failed runtime-info read changes nothing.
     // After a restart that is what the saved status says: without it, a first read that fails
     // would report no Agent Plugins support and take plugin hooks from sessions that have them.
+    // Only a known version says which build reported it: two unknown versions are not one build.
     const saved = yield* resolveProviderStatusCachePath({
       cacheDir: serverConfig.providerStatusCacheDir,
       instanceId,
@@ -350,10 +351,9 @@ export const ScientAgentDriver: ScientProviderDriver<
       Effect.provideService(Path.Path, path),
     );
     const lastCapabilities = yield* Ref.make<
-      | { readonly version: string | null; readonly capabilities: ScientAgentCapabilities }
-      | undefined
+      { readonly version: string; readonly capabilities: ScientAgentCapabilities } | undefined
     >(
-      saved?.instanceId === instanceId && saved.driver === DRIVER_KIND
+      saved?.instanceId === instanceId && saved.driver === DRIVER_KIND && saved.version !== null
         ? {
             version: saved.version,
             capabilities: {
@@ -412,13 +412,17 @@ export const ScientAgentDriver: ScientProviderDriver<
                 Effect.flatMap(([skills, usageLimits, read]) =>
                   // A failed read keeps what this same build last reported.
                   Ref.modify(lastCapabilities, (last) => {
+                    const { version } = snapshot;
                     const known =
-                      read ?? (last?.version === snapshot.version ? last.capabilities : undefined);
+                      read ??
+                      (version !== null && last?.version === version
+                        ? last.capabilities
+                        : undefined);
                     return [
                       known,
-                      known === undefined
+                      known === undefined || version === null
                         ? last
-                        : { version: snapshot.version, capabilities: known },
+                        : { version, capabilities: known },
                     ];
                   }).pipe(
                     Effect.map((capabilities) =>

@@ -48,6 +48,13 @@ it.layer(NodeServices.layer)("providerStatusCache (Scient)", (it) => {
     });
     assert.strictEqual(hydrated.version, "0.1.2");
     assert.deepStrictEqual(hydrated.agentPlugins, agentPlugins);
+    // Saved while the version was unknown, it cannot be said to be this build's.
+    assert.isUndefined(
+      hydrateCachedProvider({
+        cachedProvider: makeProvider(scient, { version: null, agentPlugins }),
+        fallbackProvider: makeProvider(scient, { installed: false, version: null }),
+      }).agentPlugins,
+    );
   });
   it.effect("does not persist process-local provider operations", () =>
     Effect.gen(function* () {
