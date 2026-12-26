@@ -691,10 +691,12 @@ describe("local connectors", () => {
     await page.getByLabelText("Name (optional)").click();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("Ready: 1 tool")).toBeVisible();
-    // The package's own form stays mounted for its entry, so the check must not leave it usable.
+    // The package's own form stays mounted for its entry, so the check must not leave it usable:
+    // no field is left to press Enter in, and the form itself takes no second submission.
     await userEvent.keyboard("{Enter}");
-    expect(state.add).toHaveBeenCalledOnce();
     expect(document.getElementById("local-name")).toBeNull();
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(state.add).toHaveBeenCalledOnce();
   });
 
   it("starts the next item without the project chosen for the one left with Back", async () => {
