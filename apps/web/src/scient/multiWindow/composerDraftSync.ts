@@ -1324,7 +1324,7 @@ export function createComposerDraftCrossWindowSync<
           const settings = emptyDraft ? settingsAfterClear(key, remote[key]) : null;
           // Removing a picture leaves the sent caption in storage. Only adopt it on failure.
           const draft = emptyDraft && !settings && savedDraftAfterClear(key, stored);
-          if (draft && !recovering && !savedEdit(key, draft)) continue;
+          if (draft && !recovering && hasContent(remote[key]) && !savedEdit(key, draft)) continue;
           // Show the reply before the upload settles so typing appends to it.
           // Keep the cleanup pending if storage still lists the sent attachments.
           let value = remote[key];
@@ -1470,10 +1470,11 @@ export function createComposerDraftCrossWindowSync<
             adoptedReplies.set(key, { reply: entriesOf(remote[key]), sent, active: true });
             continue;
           }
-          // The upload fallback still includes the sent pictures. When recovering into
-          // an empty draft, count pictures put back by the sender as new attachments.
-          const emptyRecovery = recovering && !hasContent(remote[key]);
-          recordSync(section, key, remote, emptyRecovery ? stored : lastOurs);
+          // An empty draft can arrive before recovery. Use its saved picture list so
+          // restoring the upload fallback counts as adding those pictures again.
+          const emptyAfterClear =
+            (recovering || options.clearedKeys.has(key)) && !hasContent(remote[key]);
+          recordSync(section, key, remote, emptyAfterClear ? stored : lastOurs);
         }
       }
       for (const section of changedWhole) syncedWhole.set(section, stored[section]);
