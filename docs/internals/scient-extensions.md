@@ -1617,6 +1617,10 @@ hosted HTTPS connectors. Their records omit `format` and refer to
   hooks only. Desktop never passes the package as `--plugin-dir`.
 - Before reusing an idle owner, the adapter compares its launch snapshot with
   current roots, digests and data paths, including an initially empty set.
+  Each comparison reads the agent's `agentPlugins` again. After a restart a
+  session can start before the first check of the agent; the provider status
+  cache restores `agentPlugins` with the version it was read from, and a session
+  that started without it is replaced once the check reports hook support.
   The existing replacement path waits for active and background work to finish.
   Independent native installations remain under the provider's control.
 - Hook events are kept by format. A provider row's `hookEvents` are those in Claude

@@ -139,6 +139,11 @@ export const hydrateCachedProvider = (input: {
     checkedAt: input.cachedProvider.checkedAt,
     slashCommands: input.cachedProvider.slashCommands,
     skills: input.cachedProvider.skills,
+    // SCIENT-FORK: what `version` loads of Agent Plugins, so a session that starts before the first
+    // check still gets plugin hooks.
+    ...(input.cachedProvider.agentPlugins === undefined
+      ? {}
+      : { agentPlugins: input.cachedProvider.agentPlugins }),
     // Not from a probe of this run. An older build can have saved it without an endpoint marker,
     // so analytics does not trust its model names. The first probe replaces it.
     modelsIncomplete: true,

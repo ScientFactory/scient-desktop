@@ -27,7 +27,13 @@ export interface AgentPluginRoutingShape {
   readonly active: Effect.Effect<ReadonlyArray<ActiveAgentPlugin>>;
   /** Called only by the plugin registry, after every commit. */
   readonly publish: (plugins: ReadonlyArray<ActiveAgentPlugin>) => Effect.Effect<void>;
-  readonly plan: (provider: ServerProvider | undefined) => Effect.Effect<HookPlan | undefined>;
+  /**
+   * A Scient Agent session's hook roots, and whether they have changed since. `provider` is read
+   * again by each check: what the agent supports can be unknown when the session starts.
+   */
+  readonly plan: (
+    provider: Effect.Effect<ServerProvider | undefined>,
+  ) => Effect.Effect<HookPlan | undefined>;
 }
 
 export class AgentPluginRouting extends Context.Service<
@@ -43,17 +49,17 @@ const make = Effect.gen(function* () {
       yield* Ref.set(active, plugins);
     }),
     plan: Effect.fn("AgentPluginRouting.plan")(function* (provider) {
-      const support = provider?.agentPlugins;
-      if (provider?.driver !== "scient" || !support?.components.includes("hooks")) return undefined;
-      // Keep a check even for an empty launch. The first install changes it too.
-      const current = Ref.get(active).pipe(
-        Effect.map((plugins) =>
-          plugins.filter(
-            (plugin) =>
-              plugin.hookEvents.length && support.versions.includes(plugin.identity.specVersion),
-          ),
-        ),
-      );
+      if ((yield* provider)?.driver !== "scient") return undefined;
+      // Keep a check even for an empty launch. The first install changes it too, and so does the
+      // first check of the agent after a restart, which a session can start ahead of.
+      const current = Effect.gen(function* () {
+        const support = (yield* provider)?.agentPlugins;
+        if (!support?.components.includes("hooks")) return [];
+        return (yield* Ref.get(active)).filter(
+          (plugin) =>
+            plugin.hookEvents.length && support.versions.includes(plugin.identity.specVersion),
+        );
+      });
       const launched = yield* current;
       return {
         dataDirs: Object.fromEntries(launched.map((plugin) => [plugin.root, plugin.data])),
