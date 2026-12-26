@@ -1422,7 +1422,9 @@ function LatexMathView({
     if (sourceError || numberingProtected) return;
     const source = flushEquationSource();
     if (source === null) return;
-    const next = withMathNumbering(source, !numbered);
+    // An equation without a number has nothing to refer to: its label goes with the number.
+    const plain = numbered && referenceLabel ? withMathReferenceLabel(source, "") : source;
+    const next = plain === null ? null : withMathNumbering(plain, !numbered);
     const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
     if (parsed) {
       updateAttributes({ numbering: null, numberingSource: null, environment: null, ...parsed });
@@ -12956,7 +12958,12 @@ function LatexVisualEditorReady(
       const hit = event.target;
       if (!(hit instanceof Element) || hit.closest(".scient-local-action,.scient-local-panel"))
         return;
-      if (!dom.contains(hit)) return selectTarget(null);
+      // A press on the editor's own tools acts on the selected object. Clearing
+      // it there would move the tools under the pointer before the click lands.
+      if (!dom.contains(hit)) {
+        if (!workspaceRef.current?.contains(hit)) selectTarget(null);
+        return;
+      }
       const object = hit.closest<HTMLElement>(
         ".node-latexInlineMath,.node-latexDisplayMath,[data-local-drawing],[data-table-cell]," +
           "[data-source-piece-chip],.scient-latex-tikz,[data-latex-preview-state],.scient-latex-visual-raw pre," +
