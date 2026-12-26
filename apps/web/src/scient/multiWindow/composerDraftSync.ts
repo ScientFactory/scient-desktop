@@ -228,6 +228,20 @@ type PersistedDraft = ReturnType<
   typeof partializeComposerDraftStoreState
 >["draftsByThreadKey"][string];
 
+function withoutPictures<T extends Entries>(draft: T, removed: unknown[]) {
+  const ids = new Set(removed.map((image) => entriesOf(image).id));
+  let prompt = typeof draft.prompt === "string" ? draft.prompt : "";
+  for (const id of ids) {
+    if (typeof id !== "string") continue;
+    prompt = removeInlineContextReference(
+      prompt,
+      toKindScopedComposerContextId("image", id),
+    ).prompt;
+  }
+  const attachments = draftImages(draft).filter((image) => !ids.has(entriesOf(image).id));
+  return { ...draft, prompt, attachments };
+}
+
 function pendingImages(live: ComposerThreadDraftState | undefined) {
   return new Set(
     live?.images
@@ -511,7 +525,7 @@ export function createComposerDraftCrossWindowSync<
     }
   }
 
-  function hasUnseenImages(
+  function shouldKeepDraftSession(
     key: string,
     stored = hydrationState,
     appliedDraftKeys?: ReadonlySet<string>,
@@ -533,9 +547,19 @@ export function createComposerDraftCrossWindowSync<
     // An edit to a refilled session needs both rows for the merge, even for text alone.
     if (idleSessions.has(key) && stored?.draftThreadsByThreadKey?.[key]) return true;
     const seen = syncedImages.get(key) ?? [];
+    const previous = entriesOf(synced.draftsByThreadKey.get(key));
+    if (!retainsIds(seen, incoming) || !retainsIds(seen, draftImages(previous))) return true;
+
+    // Removing the last picture can empty this editor while another window
+    // adds text or a file. Keep both rows for the normal three-way merge.
+    const session = stored?.draftThreadsByThreadKey?.[key];
+    const saved = entriesOf(stored?.draftsByThreadKey?.[key]);
     return (
-      !retainsIds(seen, incoming) ||
-      !retainsIds(seen, draftImages(entriesOf(synced.draftsByThreadKey.get(key))))
+      seen.length > 0 &&
+      !!session &&
+      !entriesOf(session).promotedTo &&
+      !hasContent(withoutPictures(previous, seen)) &&
+      hasContent(withoutPictures(saved, seen))
     );
   }
 
@@ -669,17 +693,23 @@ export function createComposerDraftCrossWindowSync<
       stored || hasSession || !synced.draftThreadsByThreadKey.has(key)
         ? mergeDraftSettings(draft, previous, saved)
         : undefined;
-    // Compare only with pictures the editor held. A picture-only draft waiting
-    // for bytes or a released model pick can leave no local row at all.
+    // A picture removal alone must also respect a clear or completed send elsewhere.
+    // Erasing a caption or adding a still-encoding picture is also a local edit.
+    const local = draftImages(draft);
+    const visible = { ...previous, attachments: images };
+    const removed =
+      cleared || (!hasContent(saved) && pendingImages(live).size)
+        ? []
+        : images.filter((image) => !retainsIds(local, [image]));
     if (
       settings &&
       (!cleared || !!draft.prompt) &&
-      sameMessage({ ...previous, attachments: images }, draft)
+      sameMessage(removed.length ? withoutPictures(visible, removed) : visible, draft)
     ) {
-      if (!saved.prompt && !hasContent(saved) && !hasSettings(settings)) return undefined;
-      return { prompt: "", attachments: [], ...saved, ...settings };
+      const message = removed.length ? withoutPictures(saved, removed) : saved;
+      if (!message.prompt && !hasContent(message) && !hasSettings(settings)) return undefined;
+      return { prompt: "", attachments: [], ...message, ...settings };
     }
-    const local = draftImages(draft);
     const savedImages = draftImages(saved);
     // Clearing removes unseen pictures too. Undo can put the old pictures back
     // before the write, in which case they are still subject to remote edits.
@@ -1012,7 +1042,7 @@ export function createComposerDraftCrossWindowSync<
           section === "draftsByThreadKey" &&
           refresh[section]?.has(key) &&
           write.ours.draftThreadsByThreadKey[key] &&
-          hasUnseenImages(key, write.merged);
+          shouldKeepDraftSession(key, write.merged);
         recordSync(section, key, baseline, write.ours);
         if (keepSession) refreshingSessions.add(key);
       }
@@ -1392,7 +1422,7 @@ export function createComposerDraftCrossWindowSync<
     attach,
     readStored,
     restoreHydration,
-    hasUnseenImages,
+    shouldKeepDraftSession,
     markCleared,
     releaseFallback,
     refreshDraft,

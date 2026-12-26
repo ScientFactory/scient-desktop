@@ -92,24 +92,20 @@ describe("composer drafts across app windows", () => {
     },
   );
 
+  const uploadedFile = {
+    type: "file",
+    id: "file-1",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+    file: null,
+    uploadedAttachmentId: "discarded",
+    uploadEnvironmentId: ENVIRONMENT_ID,
+  } as const;
+
   function startWithUpload(first: Awaited<ReturnType<typeof openDraftWindow>>) {
     startDraft(first);
-    first.store.getState().addFiles(
-      draftId,
-      [
-        {
-          type: "file",
-          id: "file-1",
-          name: "notes.txt",
-          mimeType: "text/plain",
-          sizeBytes: 4,
-          file: null,
-          uploadedAttachmentId: "discarded",
-          uploadEnvironmentId: ENVIRONMENT_ID,
-        },
-      ],
-      { appendReference: true },
-    );
+    first.store.getState().addFiles(draftId, [uploadedFile], { appendReference: true });
     first.flush();
   }
 
@@ -1181,6 +1177,125 @@ describe("composer drafts across app windows", () => {
           runtimeMode: action === "change access" ? "auto-accept-edits" : "full-access",
           persistedAttachments: [saved],
         });
+      }
+    },
+  );
+
+  it.each([
+    { delivery: "before", originalPrompt: reference, newPrompt: "Newer text " + reference },
+    { delivery: "after", originalPrompt: "", newPrompt: "Newer text" },
+    { delivery: "before", originalPrompt: "", newPrompt: null },
+  ])(
+    "keeps concurrent edits when removing the last picture %j",
+    async ({ delivery, originalPrompt, newPrompt }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const state = startOlderDraft(first);
+      state.setPrompt(draftId, originalPrompt);
+      attachPhoto(first);
+      await state.syncPersistedAttachments(draftId, [original]);
+      first.flush();
+
+      using second = await openDraftWindow(storage);
+      state.removeImage(draftId, photo.id);
+      const editor = delivery === "after" ? state : second.store.getState();
+      editor.setRuntimeMode(draftId, "approval-required");
+      editor.setDraftThreadContext(draftId, { branch: "analysis" });
+      if (newPrompt === null) second.store.getState().addFiles(draftId, [uploadedFile]);
+      else second.store.getState().setPrompt(draftId, newPrompt);
+      second.flush();
+      if (delivery === "after") first.receiveStorageEvent();
+      first.flush();
+
+      const expected =
+        newPrompt === null ? { files: [{ id: uploadedFile.id }] } : { prompt: "Newer text" };
+      expect(readStored(storage).state.draftsByThreadKey[draftId]).toMatchObject({
+        ...expected,
+        attachments: [],
+      });
+      await Promise.resolve();
+      second.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const { store } of [first, second, reopened]) {
+        expect(store.getState().getDraftSession(draftId)?.branch).toBe("analysis");
+        expect(store.getState().getDraftIdByRef(reserved)).toBe(draftId);
+        expect(store.getState().getComposerDraft(draftId)).toMatchObject({
+          ...expected,
+          images: [],
+          runtimeMode: "approval-required",
+        });
+      }
+    },
+  );
+
+  it.each([
+    { action: "last picture", caption: "", expected: "new text" },
+    { action: "extend caption", caption: "Original ", expected: "Original new text" },
+    { action: "two pictures", caption: "", expected: "new text" },
+    { action: "change access", caption: "", expected: "new text" },
+    { action: "erase here", caption: "Original ", expected: null },
+    { action: "erase elsewhere", caption: "Original ", expected: null },
+    { action: "clear", caption: "", expected: null },
+    { action: "clear elsewhere", caption: "Original ", expected: null },
+    { action: "pending replacement", caption: "Original ", expected: "Original" },
+    { action: "clear then retype", caption: "Original ", expected: "Original" },
+  ])(
+    "merges a picture removal with a concurrent project draft edit ($action)",
+    async ({ action, caption, expected }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startDraft(first);
+      const state = first.store.getState();
+      state.setPrompt(draftId, caption ? caption + reference : "");
+      attachPhoto(first);
+      const keep = action === "two pictures" ? [saved] : [];
+      if (keep.length) attachPhoto(first, incoming);
+      await state.syncPersistedAttachments(draftId, [original, ...keep]);
+      first.flush();
+
+      using second = await openDraftWindow(storage);
+      if (action === "clear" || action === "clear then retype") {
+        state.clearComposerContent(draftId);
+        if (action === "clear then retype") state.setPrompt(draftId, "Original");
+      } else {
+        state.removeImage(draftId, photo.id);
+      }
+      const replacing = action === "pending replacement";
+      if (replacing) attachPhoto(first, incoming);
+      if (action === "erase here") state.setPrompt(draftId, "");
+      if (action === "change access") state.setRuntimeMode(draftId, "approval-required");
+      const remote = second.store.getState();
+      if (action === "clear elsewhere" || replacing) remote.clearComposerContent(draftId);
+      else if (action === "erase elsewhere") remote.setPrompt(draftId, "");
+      else remote.setPrompt(draftId, caption + "new text " + reference);
+      second.flush();
+      first.flush();
+
+      if (replacing) {
+        // Let the post-save refresh run before the replacement finishes encoding.
+        await Promise.resolve();
+        expect(state.getComposerDraft(draftId)).toMatchObject({
+          prompt: expected,
+          images: [{ id: incoming.id }],
+          persistedAttachments: [],
+        });
+        await state.syncPersistedAttachments(draftId, [saved]);
+        first.flush();
+      }
+      const pictures = replacing ? [saved] : keep;
+      using reopened = await openDraftWindow(storage);
+      for (const { store } of [first, reopened]) {
+        const draft = store.getState().getComposerDraft(draftId);
+        if (expected === null) {
+          expect(draft).toBeNull();
+        } else {
+          expect(draft).toMatchObject({
+            prompt: expected,
+            images: pictures.map(({ id }) => ({ id })),
+            persistedAttachments: pictures,
+            runtimeMode: action === "change access" ? "approval-required" : null,
+          });
+        }
       }
     },
   );

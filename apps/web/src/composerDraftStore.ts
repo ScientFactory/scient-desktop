@@ -2630,8 +2630,8 @@ export function partializeComposerDraftStoreState(
           composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
           state.sendingDraftsByThreadKey[threadKey] !== undefined ||
           draftThreadHasOpenPreview(draftThread) ||
-          // SCIENT-FORK: Dropping the session would bypass the merge for pictures still arriving.
-          composerCrossWindowSync.hasUnseenImages(threadKey, stored, appliedDraftKeys),
+          // SCIENT-FORK: Keep the session until edits from other windows have been merged.
+          composerCrossWindowSync.shouldKeepDraftSession(threadKey, stored, appliedDraftKeys),
       )
       .map(([threadKey]) => threadKey),
   );
