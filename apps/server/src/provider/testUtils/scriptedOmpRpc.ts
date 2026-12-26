@@ -116,6 +116,8 @@ export const scriptedOmpRpc = (input: {
     frames: [] as Array<Frame>,
     shutdowns: 0,
     sessionFile: undefined as string | undefined,
+    /** `get_state.loop`; left out of the answer while undefined, as an agent without loop mode does. */
+    loop: undefined as unknown,
   };
   const find = (provider: string, id: string) =>
     state.models.find((model) => model.provider === provider && model.id === id);
@@ -214,6 +216,7 @@ export const scriptedOmpRpc = (input: {
             hasPendingAsyncWork: state.pendingAsyncWork,
             ...(state.awaitedJobs.length === 0 ? {} : { awaitedJobs: state.awaitedJobs }),
             isSettled: !state.pendingAsyncWork,
+            ...(state.loop === undefined ? {} : { loop: state.loop }),
           });
         }
         case "switch_session": {

@@ -36,6 +36,7 @@ import * as ServerConfig from "../../config.ts";
 import { nativeOmpOrchestration } from "../../provider/testUtils/nativeOmpOrchestration.ts";
 import { scriptedOmpRpc } from "../../provider/testUtils/scriptedOmpRpc.ts";
 import { ompTarget, type OmpTarget } from "../../provider/omp/OmpTarget.ts";
+import { OMP_LOOP_NEEDS_PROMPT, OMP_LOOP_OFF_COMMAND } from "../../provider/omp/OmpLoop.ts";
 import { OmpModelRefreshError } from "../../provider/omp/OmpModel.ts";
 import { scientAgentTarget } from "../../provider/scient/ScientAgentTarget.ts";
 import { makeOmpAdapterV2 } from "./OmpAdapterV2.ts";
@@ -1366,3 +1367,242 @@ it.live.each([{ joined: false }, { joined: true }])(
       }),
     ).pipe(Effect.provide(TestLayer)),
 );
+
+it.layer(TestLayer)("Scient Agent loop mode", (it) => {
+  const notices = (events: ReadonlyArray<ProviderAdapterEvent>) =>
+    events.flatMap((event) =>
+      event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+        ? [event.turnItem.message]
+        : [],
+    );
+  const loopShown = (shown: boolean) => (event: ProviderAdapterEvent) =>
+    event.type === "provider_thread.updated" && (event.providerThread.loop != null) === shown;
+  it.effect("follows the loop on the thread and says when the prompt was sent again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness({}, scientAgentTarget);
+        const running = (remaining: number) => ({
+          type: "loop_updated",
+          loop: { state: "running", limit: { kind: "iterations", initial: 2, remaining } },
+        });
+        yield* h.peer.emit([{ type: "command_output", text: "Loop mode enabled." }, running(2)]);
+        const started = yield* h.until(loopShown(true));
+        assert.deepEqual(
+          started.type === "provider_thread.updated" && started.providerThread.loop,
+          { remaining: 2 },
+        );
+        // The agent is idle and unsettled while it decides the next repeat: the turn stays open.
+        h.peer.state.pendingAsyncWork = true;
+        yield* h.peer.emit([
+          { type: "agent_end", messages: [], isTerminal: true, yielded: true },
+          {
+            type: "prompt_result",
+            id: h.peer.state.frames.find((frame) => frame.type === "prompt")?.id,
+            agentInvoked: true,
+            status: "completed",
+            sessionSettled: false,
+          },
+          { type: "agent_start" },
+        ]);
+        yield* h.peer.emit([
+          running(1),
+          running(0),
+          {
+            type: "notice",
+            source: "loop",
+            level: "info",
+            message: "Loop limit reached. Loop mode disabled.",
+          },
+          { type: "loop_updated", loop: null },
+        ]);
+        yield* h.until(loopShown(false));
+        assert.deepEqual(notices(h.recorded), [
+          "Loop: sent the prompt again, 1 more to go.",
+          "Loop: sent the prompt again, for the last time.",
+          "Loop ended: it reached its limit.",
+        ]);
+        // Scient's own notices say it, so the agent's "enabled" line stays out.
+        assert.notInclude(JSON.stringify(h.recorded), "Loop mode enabled.");
+        // The agent ended this loop itself, so Scient sends nothing.
+        assert.lengthOf(h.peer.state.prompts, 1);
+        h.peer.state.pendingAsyncWork = false;
+        yield* h.peer.emit([
+          { type: "agent_end", messages: [], isTerminal: true, yielded: true },
+          { type: "session_settled" },
+        ]);
+        yield* h.until((event) => event.type === "turn.terminal");
+        // One turn for the whole loop, ended after its last repeat.
+        assert.lengthOf(
+          h.recorded.filter((event) => event.type === "turn.terminal"),
+          1,
+        );
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "the agent paused", state: "paused", notice: [] },
+    { name: "a turn left without a prompt", state: "waiting", notice: [OMP_LOOP_NEEDS_PROMPT] },
+  ])("ends a loop $name", ({ state, notice }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ended = yield* Deferred.make<void>();
+        const h = yield* harness(
+          {
+            holdReply: (frame) =>
+              frame.message === OMP_LOOP_OFF_COMMAND
+                ? Deferred.succeed(ended, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+          scientAgentTarget,
+        );
+        if (state === "paused") {
+          yield* h.peer.emit([{ type: "loop_updated", loop: { state: "running" } }]);
+          yield* h.until(loopShown(true));
+          yield* h.peer.emit([{ type: "loop_updated", loop: { state } }]);
+          yield* h.until(loopShown(false));
+        } else {
+          yield* h.peer.emit([{ type: "loop_updated", loop: { state } }]);
+          yield* h.peer.finish();
+          yield* h.until((event) => event.type === "turn.terminal");
+        }
+        yield* Deferred.await(ended);
+        assert.lengthOf(h.peer.state.prompts, 2);
+        assert.deepEqual(notices(h.recorded), notice);
+      }),
+    ),
+  );
+
+  it.effect("shows a loop's stop command without a credential in it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const secret = "opaque-fixture-credential-abcdefghijk";
+        const h = yield* harness({ environment: { SYNTHETIC_API_KEY: secret } }, scientAgentTarget);
+        yield* h.peer.emit([
+          {
+            type: "loop_updated",
+            loop: { state: "running", condition: { command: `probe ${secret}`, until: true } },
+          },
+        ]);
+        const shown = yield* h.until(loopShown(true));
+        assert.deepEqual(shown.type === "provider_thread.updated" && shown.providerThread.loop, {
+          condition: { command: "probe [REDACTED]", until: true },
+        });
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "ends the loop before the next message", cleanup: "ends" },
+    { name: "retires the agent, message unsent, when the agent refuses", cleanup: "refused" },
+    { name: "retires the agent, message unsent, when the loop is still on", cleanup: "ignored" },
+    { name: "retires the agent on a Stop while the agent does not answer", cleanup: "silent" },
+    { name: "retires the agent, message unsent, when the agent never answers", cleanup: "late" },
+  ] as const)("after a failed cleanup $name", ({ cleanup }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let ends = 0;
+        let greetings = 0;
+        let stopped = false;
+        const greetedAgain = yield* Deferred.make<void>();
+        const asked = yield* Deferred.make<void>();
+        const isEnd = (frame: { readonly message?: unknown }) =>
+          frame.message === OMP_LOOP_OFF_COMMAND;
+        const h = yield* harness(
+          {
+            // The first `/loop off` is the cleanup that fails; the second is the guard's.
+            commandError: (frame) =>
+              isEnd(frame) && (++ends === 1 || cleanup === "refused")
+                ? "The agent is busy."
+                : undefined,
+            silentReply: (frame) =>
+              isEnd(frame) && ends === 2 && (cleanup === "silent" || cleanup === "late"),
+            holdReply: (frame) =>
+              Effect.gen(function* () {
+                if (isEnd(frame) && ends === 2) {
+                  if (cleanup === "ends") h.peer.state.loop = null;
+                  if (cleanup === "silent") stopped = true;
+                  yield* Deferred.succeed(asked, undefined);
+                }
+                if (frame.type === "prompt" && frame.message === "Hello" && ++greetings === 2)
+                  yield* Deferred.succeed(greetedAgain, undefined);
+              }),
+          },
+          scientAgentTarget,
+        );
+        h.peer.state.loop = { state: "paused" };
+        yield* h.peer.emit([
+          { type: "loop_updated", loop: { state: "running" } },
+          { type: "loop_updated", loop: { state: "paused" } },
+        ]);
+        yield* h.peer.finish();
+        yield* h.until((event) => event.type === "turn.terminal");
+        const starting = yield* h
+          .start(2, false, () => Effect.succeed(!stopped))
+          .pipe(Effect.exit, Effect.forkChild);
+        yield* Deferred.await(asked);
+        // A recorded Stop is looked for once a second while the agent leaves the request open.
+        if (cleanup === "silent") yield* TestClock.adjust("1 second");
+        // Without a Stop the wait for the agent's answer runs out.
+        if (cleanup === "late") yield* TestClock.adjust("10 seconds");
+        const second = yield* Fiber.join(starting);
+        const sent = () =>
+          h.peer.state.frames.flatMap((frame) => (frame.type === "prompt" ? [frame.message] : []));
+        if (cleanup === "ends") {
+          assert.isTrue(Exit.isSuccess(second));
+          yield* Deferred.await(greetedAgain);
+          // The paused loop would have taken "Hello" as its prompt and repeated it.
+          assert.deepEqual(sent(), ["Hello", OMP_LOOP_OFF_COMMAND, OMP_LOOP_OFF_COMMAND, "Hello"]);
+          return;
+        }
+        assert.equal(Exit.isFailure(second), cleanup !== "silent");
+        assert.deepEqual(sent(), ["Hello", OMP_LOOP_OFF_COMMAND, OMP_LOOP_OFF_COMMAND]);
+        const ended = yield* h.until(
+          (event) => event.type === "turn.terminal" && event.runOrdinal === 2,
+        );
+        assert.deepInclude(ended, {
+          status: cleanup === "silent" ? "interrupted" : "failed",
+          threadDisposition: "broken",
+        });
+      }),
+    ),
+  );
+
+  it.effect("ends a loop that a refused /loop left waiting, before the next message", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let greetings = 0;
+        const greetedAgain = yield* Deferred.make<void>();
+        const h = yield* harness(
+          {
+            // The agent turns the loop on, then refuses the prompt that came with it.
+            commandError: (frame) =>
+              frame.message === "Hello" && greetings === 1
+                ? "The skill could not be read."
+                : undefined,
+            holdReply: (frame) =>
+              Effect.gen(function* () {
+                if (frame.message === OMP_LOOP_OFF_COMMAND) h.peer.state.loop = null;
+                if (frame.message !== "Hello") return;
+                greetings++;
+                if (greetings === 2) h.peer.state.loop = { state: "waiting" };
+                if (greetings === 3) yield* Deferred.succeed(greetedAgain, undefined);
+              }),
+          },
+          scientAgentTarget,
+        );
+        yield* h.peer.finish();
+        yield* h.until((event) => event.type === "turn.terminal");
+        yield* h.start(2).pipe(Effect.exit);
+        yield* h.until((event) => event.type === "turn.terminal" && event.runOrdinal === 2);
+        yield* h.start(3);
+        yield* Deferred.await(greetedAgain);
+        assert.deepEqual(
+          h.peer.state.frames.flatMap((frame) => (frame.type === "prompt" ? [frame.message] : [])),
+          ["Hello", "Hello", OMP_LOOP_OFF_COMMAND, "Hello"],
+        );
+        assert.isNull(h.peer.state.loop);
+      }),
+    ),
+  );
+});

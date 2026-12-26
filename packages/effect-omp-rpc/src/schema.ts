@@ -149,6 +149,8 @@ export const OmpRpcState = Schema.Struct({
   todoPhases: Schema.optional(Schema.Unknown),
   fastModeEnabled: Schema.optional(Schema.Boolean),
   usageLimit: Schema.optional(Schema.Unknown),
+  // Loop mode (Oh My Pi 19.8.14): null while off, absent from an agent without it.
+  loop: Schema.optional(Schema.Unknown),
 });
 export type OmpRpcState = typeof OmpRpcState.Type;
 
