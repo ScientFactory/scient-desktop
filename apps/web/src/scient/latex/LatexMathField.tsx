@@ -49,7 +49,7 @@ import { createLatexFieldJournal } from "./latexFieldJournal";
 import "mathlive/fonts.css";
 import { installMathEditingGuides } from "./mathEditingGuides";
 import { installMathMatrixSpacing } from "./mathMatrixSpacing";
-import { editableMathMacros, installMathMacroEditing } from "./mathMacroEditing";
+import { editableMathMacros, installMathMacroEditing, lockedMathMacros } from "./mathMacroEditing";
 import { mathSymbolMacros } from "./mathSymbolPresentation";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { LatexCommandContext } from "./LatexCompletionContext";
@@ -535,7 +535,7 @@ export const LatexMathField = forwardRef<
         formattingState = next;
         formatChange.current?.(next);
       };
-      baseMacros.current = { ...math.macros, ...mathSymbolMacros() };
+      baseMacros.current = { ...lockedMathMacros(math.macros), ...mathSymbolMacros() };
       math.macros = { ...baseMacros.current, ...editableMathMacros(initialMacros.current) };
       appliedMacroSignature.current = JSON.stringify({
         macros: initialMacros.current,

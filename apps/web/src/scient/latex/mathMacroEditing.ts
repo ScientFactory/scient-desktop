@@ -139,6 +139,7 @@ function optionalCall(atom: MacroAtom, macros: MacroDictionary) {
     const suffix = option.value + "\\rvert";
     const argument = latexSourceArgument(arg, 0);
     if (!argument || (atom.bodyToLatex({}) !== argument.value + suffix && atom.captureSelection)) {
+      atom.captureSelection = true;
       atom._serialize = () => call + arg;
       return true;
     }
@@ -207,6 +208,27 @@ function editablePair(atom: MacroAtom, macro: unknown) {
   return true;
 }
 
+/**
+ * MathLive writes a macro call from the arguments it was created with. A macro
+ * the caret can enter therefore saves nothing that is typed into it unless an
+ * adapter below reads its live body. Delimiter wrappers have one from the
+ * start; every other built-in starts as one unit, as document macros do.
+ */
+export function lockedMathMacros(macros: Readonly<MacroDictionary>): MacroDictionary {
+  return Object.fromEntries(
+    Object.entries(macros).map(([name, macro]) => [
+      name,
+      macro &&
+      typeof macro === "object" &&
+      "captureSelection" in macro &&
+      macro.captureSelection === false &&
+      !delimiterMacro(macro)
+        ? { ...macro, captureSelection: true }
+        : macro,
+    ]),
+  );
+}
+
 export function editableMathMacros(
   macros: Readonly<Record<string, DocumentMathMacro>>,
 ): MacroDictionary {
@@ -256,7 +278,11 @@ export function installMathMacroEditing(math: MathfieldElement) {
       }
       if (atom.captureSelection) continue;
       const definition = delimiterMacro(macro);
-      if (!definition) continue;
+      if (!definition) {
+        // A restored atom no adapter accepts would show edits it cannot write.
+        atom.captureSelection = true;
+        continue;
+      }
       atom._serialize = (options) => {
         const body = atom.body?.filter((child) => child.type !== "first") ?? [];
         const fence = body[0];
