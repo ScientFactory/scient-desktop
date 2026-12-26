@@ -470,7 +470,7 @@ import { latexCounterStepAttributes } from "./latexListCounters";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { mathFieldKeptInside, narrowMathFieldEdit } from "./latexMathFieldEdit";
-import { latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
+import { latexLexicalFacts, latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
 import { LatexTableToolbar } from "./LatexTableToolbar";
 import { LatexFigureToolbar } from "./LatexFigureToolbar";
@@ -8973,8 +8973,16 @@ function LatexVisualEditorReady(
           (selection.node.type.name === "latexRawBlock" || isLatexSmallPiece(selection.node))
         ) {
           event.preventDefault();
-          if (!event.repeat)
-            removeRawBlock.current(selection.from, String(selection.node.attrs.raw));
+          if (event.repeat) return true;
+          const raw = String(selection.node.attrs.raw);
+          // Arrow navigation can select an entire literal environment. Require
+          // an explicit source action to remove the example it contains.
+          if (
+            selection.node.type.name === "latexRawBlock" &&
+            latexLexicalFacts(raw, false, []).literals.some(({ from }) => from === 0)
+          )
+            return true;
+          removeRawBlock.current(selection.from, raw);
           return true;
         }
         if (

@@ -90,6 +90,28 @@ it.each(["Backspace", "Delete"])(
   },
 );
 
+it("keeps a saved verbatim block read-only under keyboard deletion", async () => {
+  const original = doc(
+    "Before.\n\n\\begin{SaveVerbatim}{sample}\nAlpha\n\\end{SaveVerbatim}\n\nAfter.",
+  );
+  await using visual = await mount(original);
+  const { editor } = visual;
+  caretAfter(editor, "Before.");
+  await userEvent.keyboard("{ArrowDown}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  expect(editor.state.selection).toMatchObject({
+    node: {
+      type: { name: "latexRawBlock" },
+      attrs: { raw: expect.stringContaining("\\begin{SaveVerbatim}") },
+    },
+  });
+  for (const key of ["{Backspace}", "{Delete}"]) {
+    await userEvent.keyboard(key);
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+    expect(visual.source).toBe(original);
+  }
+});
+
 it("Escape cancels an open source box's draft from its field or from the text", async () => {
   const original = doc("Before the box.\n\n\\mystery{*}\n\nAfter the box.");
   await using visual = await mount(original);
