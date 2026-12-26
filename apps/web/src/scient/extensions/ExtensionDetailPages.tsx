@@ -1428,7 +1428,7 @@ function ServerDetail({
  * it only while "All agents" is set. The last chosen agent stays on; "Use with agents" turns the
  * connector off for everyone.
  */
-function AgentRows({
+export function AgentRows({
   connector,
   name,
   locked,

@@ -4,19 +4,41 @@ import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import { AvailabilityRows } from "./ExtensionDetailPages";
+import { AgentRows, AvailabilityRows } from "./ExtensionDetailPages";
 import { updateConnector } from "./extensionsState";
 
 const lab = ProjectId.make("project-lab");
 const thesis = ProjectId.make("project-thesis");
 
-const state = vi.hoisted(() => ({ update: vi.fn(), setAvailability: vi.fn() }));
+const state = vi.hoisted(() => ({ update: vi.fn(), setAvailability: vi.fn(), setAgents: vi.fn() }));
 vi.mock("./ExtensionsPage", async (importOriginal) => {
+  const agent = (instanceId: string, displayName: string, status: string) => ({
+    provider: {
+      instanceId,
+      driver: instanceId,
+      displayName,
+      enabled: true,
+      installed: true,
+      status,
+    },
+    support: {
+      providerInstanceId: instanceId,
+      driver: instanceId,
+      displayName,
+      status: "supported",
+    },
+  });
+  const agents = [
+    agent("claudeAgent", "Claude", "ready"),
+    agent("codex", "Codex", "error"),
+    agent("scient", "Scient Agent", "ready"),
+  ];
   const environment = {
     environmentId: "synthetic",
     canWrite: true,
     callbackOrigin: null,
-    inventory: { removed: [] },
+    inventory: { removed: [], providerSupport: agents.map(({ support }) => support) },
+    providers: agents.map(({ provider }) => provider),
     projects: [
       { id: "project-lab", title: "Lab" },
       { id: "project-thesis", title: "Thesis" },
@@ -141,4 +163,19 @@ it("lets two shared accounts be restricted to one per project and clears the cho
       input: { connectorId: work.connectorId, projectChoice: { projectId: thesis, chosen: true } },
     }),
   );
+});
+
+it("keeps and lists an agent that is failing right now when agents are chosen", async () => {
+  state.setAgents.mockReset().mockResolvedValue(undefined);
+  const agentRows = (connector: ConnectorSummary) => (
+    <AgentRows connector={connector} name="Gmail" locked={false} setAgents={state.setAgents} />
+  );
+  await using screen = await render(agentRows(personal));
+  await userEvent.selectOptions(
+    screen.getByRole("combobox", { name: "Which agents get Gmail" }),
+    "Selected agents",
+  );
+  expect(state.setAgents).toHaveBeenCalledExactlyOnceWith(["claudeAgent", "codex", "scient"]);
+  await screen.rerender(agentRows({ ...personal, agents: ["claudeAgent"] } as ConnectorSummary));
+  await expect.element(screen.getByRole("switch", { name: "Turn on for Codex" })).not.toBeChecked();
 });
