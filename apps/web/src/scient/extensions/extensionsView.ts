@@ -1,5 +1,6 @@
 import { matchesExtensionAddressTemplate } from "@t3tools/contracts/scient/extensions";
 import {
+  CONNECTOR_HEADER_NAME,
   type ConnectorAddInput,
   type ConnectorProviderSupport,
   type ConnectorStatus,
@@ -418,12 +419,10 @@ export function validateConnectorUrl(raw: string, resolve: MessageResolver): str
   return resolve(msg("Use an https:// URL, or http:// for a server on this computer or network."));
 }
 
-const HTTP_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-
 export function validateHeaderName(raw: string, resolve: MessageResolver): string | null {
   const value = raw.trim();
   if (value.length === 0) return resolve(msg("Enter the header name."));
-  if (!HTTP_HEADER_NAME.test(value))
+  if (!CONNECTOR_HEADER_NAME.test(value))
     return resolve(msg("Header names use letters, digits and dashes."));
   return null;
 }

@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
+  CONNECTOR_HEADER_NAME,
   type ConnectorAddInput,
   type ConnectorHeaderInput,
   type ConnectorAddResult,
@@ -537,7 +538,7 @@ const sendsOwnHeaders = (record: Pick<ConnectorRecord, "auth" | "headers">) =>
   (record.auth.type === "credential" && record.auth.strategy === "header");
 
 const isCredentialHeader = (name: string) =>
-  /^[a-z0-9-]{1,64}$/.test(name) &&
+  CONNECTOR_HEADER_NAME.test(name) &&
   FORBIDDEN_CREDENTIAL_HEADERS[name] !== true &&
   !name.startsWith("mcp-param-");
 

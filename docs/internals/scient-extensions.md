@@ -557,7 +557,10 @@ address, its probe and its test, never to a sign-in server. The record keeps the
 values are one connector-owned vault entry (`kind: "header"`), deleted with the connector.
 Those marked as keys join the redaction set. `credentialFor` merges them under the sign-in
 or key, so an extra header never replaces it, and a refreshed sign-in's retry sends them again.
-`Authorization` is always the key: Add moves it there. No redirect carries them. Changing them
+`Authorization` is always the key: Add moves it there. A name is an HTTP token of at most 64
+characters (`CONNECTOR_HEADER_NAME` in the contract): the forms, the contract and the runtime
+apply that one rule, so a form refuses a name before it sends anything. No redirect carries
+them. Changing them
 cuts running calls and sessions, since they can name another tenant; it is saved on its own,
 never with other changes. Saved values are read only for a header sent without a value, so
 unreadable ones can still be replaced. After the save a connector that is not connected is

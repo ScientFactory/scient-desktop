@@ -1997,7 +1997,14 @@ describe("connector extra headers", () => {
           value: "tenant-secret-value",
         }),
       ).toContain("set twice");
+      expect(yield* add("X Org")).toContain("can't be set");
       expect((yield* harness.runtime.list()).connectors).toEqual([]);
+      // Any HTTP token names a header, as the form allows: `_` and `.` too.
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/open/mcp` },
+        headers: [{ name: "X_Api.Key", value: "x", secret: false }],
+      });
+      expect(connector.headers).toEqual([{ name: "x_api.key", secret: false }]);
     }).pipe(Effect.provide(testLayer)),
   );
 
