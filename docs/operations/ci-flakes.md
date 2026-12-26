@@ -124,10 +124,6 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   and [50006972674](https://github.com/ScientFactory/scient-desktop/actions/runs/50006972674/job/154147461181).
   The latter [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50006972674/job/154173050639).
   Files owns tracing the refusal, the missing and binary reads and the notice shown.
-- Test Web 4 › Test › `LatexVisualEditor.openingTyping.browser.test.tsx` › types where a click placed the caret, though blocks load above it.
-  The source lacked `Line0146 XYZalpha` in [one PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/50122116371/job/154547374871).
-  [Web 4 passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50122116371/job/154560935925).
-  Visual owns tracing click position and selection while loading. The separate Web 10 failure persisted.
 
 ### December 16, 2026
 
