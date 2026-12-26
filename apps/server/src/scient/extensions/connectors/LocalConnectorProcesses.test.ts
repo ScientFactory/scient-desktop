@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { processExists } from "../../execution/LocalProcessTestSupport.ts";
 import { makeLocalCatalogs } from "./LocalConnectorCatalogs.ts";
+import { MAX_BINDINGS } from "./ConnectorSessionBindings.ts";
 import { credentialSet } from "./ConnectorRedaction.ts";
 import {
   answeredByHost,
@@ -1146,7 +1147,11 @@ describe("remembered tools", () => {
     const chat = Effect.fn("chat")(function* (
       environment: Record<string, string> = {},
       startWithEveryChat = false,
-      agent: { readonly client?: string; readonly providerSessionId?: string } = {},
+      agent: {
+        readonly client?: string;
+        readonly providerSessionId?: string;
+        readonly keysCurrent?: Effect.Effect<boolean>;
+      } = {},
     ) {
       let id = 0;
       let session: string | undefined;
@@ -1166,6 +1171,7 @@ describe("remembered tools", () => {
         credentials: credentialSet([]),
         catalogInputs: [environment],
         startWithEveryChat,
+        ...(agent.keysCurrent === undefined ? {} : { keysCurrent: agent.keysCurrent }),
       });
       /** Sends a request; yields a read of its answer once the program has the request. */
       const begin = (method: string, params: object = {}) => {
@@ -1349,6 +1355,49 @@ describe("remembered tools", () => {
       // regression: a program slow to stop held up the next, and with it the chat's new credential.
       const ended = yield* host.endProviderSession("ended").pipe(Effect.timeoutOption("2 seconds"));
       expect(Option.isSome(ended)).toBe(true);
+      expect(host.running("con_named")).toBe(0);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("starts nothing for a chat whose session ended while its request was waiting", () =>
+    Effect.gen(function* () {
+      const { chat, host, whenStopped } = yield* remembering;
+      yield* chat();
+      // A request that finds its keys changed, which Scient is still checking when the chat ends.
+      const checking = yield* Deferred.make<void>();
+      const checked = yield* Deferred.make<boolean>();
+      let keys: Effect.Effect<boolean> = Effect.succeed(true);
+      const reader = yield* chat({}, false, {
+        providerSessionId: "reader",
+        keysCurrent: Effect.suspend(() => keys),
+      });
+      keys = Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(checked)));
+      const listing = yield* reader.send("tools/list").pipe(Effect.forkChild);
+      yield* Deferred.await(checking);
+      yield* host.endProviderSession("reader");
+      yield* Deferred.succeed(checked, false);
+      // regression: the request went on to start a copy for a session nothing could reach or stop.
+      expect(yield* Fiber.join(listing)).toMatchObject({
+        error: { message: expect.stringContaining("was closed") },
+      });
+      expect(host.running("con_named")).toBe(1);
+
+      // A new chat, kept waiting while the oldest of 4,096 sessions stops to make room for it.
+      yield* Effect.forEach(Array.from({ length: MAX_BINDINGS - 1 }), () => chat(), {
+        discard: true,
+      });
+      const stopping = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      whenStopped(
+        Deferred.succeed(stopping, undefined).pipe(Effect.andThen(Deferred.await(stopped))),
+      );
+      const opening = yield* chat({}, true, { providerSessionId: "newcomer" }).pipe(
+        Effect.forkChild,
+      );
+      yield* Deferred.await(stopping);
+      yield* host.endProviderSession("newcomer");
+      yield* Deferred.succeed(stopped, undefined);
+      expect((yield* Fiber.join(opening)).tools).toBeUndefined();
       expect(host.running("con_named")).toBe(0);
     }).pipe(Effect.provide(layer)),
   );

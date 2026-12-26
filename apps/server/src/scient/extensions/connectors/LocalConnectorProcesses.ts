@@ -1320,6 +1320,9 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     if (agent.opening) return yield* Deferred.await(agent.opening);
     const running = copies.get(agent.id);
     if (running) return running;
+    // Its session was closed while this request waited: a copy started now could not be reached.
+    if (agents.get(agent.id) !== agent)
+      return yield* Effect.fail({ message: `${agent.identity.displayName} was closed.` });
     const opening = Deferred.makeUnsafe<Session | undefined, StartFailure>();
     agent.opening = opening;
     const launch = Effect.gen(function* () {
