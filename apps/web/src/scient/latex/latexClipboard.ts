@@ -314,6 +314,20 @@ function holdsProtectedSource(node: JSONContent): boolean {
   );
 }
 
+/** The tokens between a block's edge and its first (or last) character. */
+function edgeDepth(node: ProseMirrorNode, last: boolean): number {
+  let depth = 0;
+  for (
+    let at: ProseMirrorNode | null = node;
+    at && !at.isLeaf && !at.isAtom;
+    at = last ? at.lastChild : at.firstChild
+  ) {
+    depth++;
+    if (at.isTextblock) break;
+  }
+  return depth;
+}
+
 /**
  * Whole top-level blocks copy as the exact source they were read from, with their comments,
  * spacing, line endings and the source between them. Null when the selection cuts into a
@@ -335,11 +349,11 @@ export function latexSelectedBlocksSource(
   doc.forEach((node, position, index) => {
     const end = position + node.nodeSize;
     if (to <= position || from >= end) return;
-    // A paragraph or heading is whole from its first to its last character.
-    const inside = node.isTextblock ? 1 : 0;
     const block = projection.blocks[index];
     const signature = latexVisualNodeSignature(node.toJSON());
-    if (from > position + inside || to < end - inside) whole = false;
+    // A block is whole from its first to its last character: a list too, selected to the
+    // end of its last item.
+    if (from > position + edgeDepth(node, false) || to < end - edgeDepth(node, true)) whole = false;
     if (
       !block ||
       latexVisualNodeSignature(block.node) !== signature ||
