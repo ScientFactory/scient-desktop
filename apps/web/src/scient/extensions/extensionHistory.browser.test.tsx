@@ -44,6 +44,7 @@ vi.mock("../../state/query", async (orig) => ({
   }),
 }));
 vi.mock("./ExtensionItems", () => ({
+  EntrySetupHost: ({ children }: { children: ReactNode }) => children,
   EntryItem: ({ entry }: { entry: { name: string } }) => (
     <li style={{ height: 56 }} data-extension-row={entry.name}>
       <Link to="/settings/extensions/item/server/$" params={{ _splat: entry.name }}>

@@ -17,7 +17,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { EllipsisIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -356,31 +356,34 @@ export function ConnectorItem({
   );
 }
 
+/** Opens the add form for an entry and the agents chosen for it; undefined is every agent. */
+type OpenEntrySetup = (
+  entry: DiscoverEntry,
+  agents: ReadonlyArray<ProviderInstanceId> | undefined,
+) => void;
+
+const EntrySetupContext = createContext<OpenEntrySetup | null>(null);
+
+function useEntrySetup(): OpenEntrySetup {
+  const open = useContext(EntrySetupContext);
+  if (open === null) throw new Error("Render entries inside EntrySetupHost.");
+  return open;
+}
+
 /**
- * A registry or curated server. Once added it is its connector; until then
- * Connect adds it, or opens its page when it cannot be added here. Its setup
- * form stays open across that switch, for its check or sign-in step.
+ * Holds the add form of a list's entries above the list. Adding an entry turns its row into its
+ * connector's row, and a search then drops the entry for that connector's own row. The form
+ * outlives both, for its check or sign-in step.
  */
-export function EntryItem({ entry }: { readonly entry: DiscoverEntry }) {
-  const { environmentId, callbackOrigin, inventory } = useExtensionsEnvironment();
-  // The add form, with the agents chosen for it (none chosen: every agent).
+export function EntrySetupHost({ children }: { readonly children: ReactNode }) {
+  const { environmentId, callbackOrigin } = useExtensionsEnvironment();
   const [setup, setSetup] = useState<{
-    readonly agents?: ReadonlyArray<ProviderInstanceId>;
+    readonly entry: DiscoverEntry;
+    readonly agents: ReadonlyArray<ProviderInstanceId> | undefined;
   } | null>(null);
-  const connector =
-    entry.installedConnectorId === undefined
-      ? undefined
-      : inventory?.connectors.find((item) => item.connectorId === entry.installedConnectorId);
   return (
-    <>
-      {connector ? (
-        <ConnectorItem connector={connector} entry={entry} />
-      ) : (
-        <NewEntryItem
-          entry={entry}
-          onSetup={(agents) => setSetup(agents === undefined ? {} : { agents })}
-        />
-      )}
+    <EntrySetupContext value={(entry, agents) => setSetup({ entry, agents })}>
+      {children}
       {setup ? (
         <AddConnectorDialog
           open
@@ -389,23 +392,31 @@ export function EntryItem({ entry }: { readonly entry: DiscoverEntry }) {
           }}
           environmentId={environmentId}
           callbackOrigin={callbackOrigin}
-          entry={entry}
+          entry={setup.entry}
           agents={setup.agents}
         />
       ) : null}
-    </>
+    </EntrySetupContext>
   );
 }
 
-function NewEntryItem({
-  entry,
-  onSetup,
-}: {
-  readonly entry: DiscoverEntry;
-  /** Opens the add form for the chosen agents; undefined when every agent was chosen. */
-  readonly onSetup: (agents: ReadonlyArray<ProviderInstanceId> | undefined) => void;
-}) {
+/**
+ * A registry or curated server. Once added it is its connector; until then
+ * Connect adds it, or opens its page when it cannot be added here.
+ */
+export function EntryItem({ entry }: { readonly entry: DiscoverEntry }) {
+  const { inventory } = useExtensionsEnvironment();
+  const connector =
+    entry.installedConnectorId === undefined
+      ? undefined
+      : inventory?.connectors.find((item) => item.connectorId === entry.installedConnectorId);
+  if (connector) return <ConnectorItem connector={connector} entry={entry} />;
+  return <NewEntryItem entry={entry} />;
+}
+
+function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
   const gt = useGT();
+  const openSetup = useEntrySetup();
   const actions = useAddEntry(entry);
   const open = useOpenExtension();
   const target: ExtensionTarget = { kind: "server", name: entry.name };
@@ -424,7 +435,7 @@ function NewEntryItem({
               name={name}
               disabled={actions.locked}
               onAdd={(agents) =>
-                entryNeedsSetup(entry) ? onSetup(agents) : void actions.add(agents)
+                entryNeedsSetup(entry) ? openSetup(entry, agents) : void actions.add(agents)
               }
               trigger={
                 <Button size="sm" variant="outline" aria-label={gt`Connect ${{ name }}`}>

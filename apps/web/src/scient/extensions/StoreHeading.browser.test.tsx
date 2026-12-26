@@ -39,7 +39,29 @@ const initial = {
   search: false,
   emptyRegistryPage: false,
   telegram: false,
+  /** A registry package that asks for a variable, and what adding it leaves behind. */
+  setup: false,
+  connectors: [] as ReadonlyArray<unknown>,
 };
+/** The connector a later search answer names on that package. */
+const installedAs = Atom.make<string | undefined>(undefined);
+/** A search for that package: rows follow the atom as they follow a real answer. */
+function useSetupAnswer(scope: string | undefined) {
+  const installedConnectorId = useAtomValue(installedAs);
+  return scope === "registry"
+    ? [
+        {
+          name: "io.example/notes",
+          title: "Notes",
+          categories: [],
+          remotes: [],
+          installable: true,
+          localPackage: { environment: [{ name: "NOTES_TOKEN" }] },
+          installedConnectorId,
+        },
+      ]
+    : [];
+}
 let state = { ...initial };
 function storeFixture() {
   const previous = state;
@@ -59,6 +81,7 @@ vi.mock("./ExtensionsPage", async (original) => ({
   useExtensionsEnvironment: () => ({
     environmentId: "local",
     canWrite: true,
+    inventory: state.setup ? { connectors: state.connectors, plugins: [] } : undefined,
     catalogError: state.catalogError,
     catalog: useAtomValue(loading)
       ? null
@@ -94,8 +117,9 @@ vi.mock("../../state/query", async (original) => ({
     data: {
       ...(state.emptyRegistryPage && input?.scope === "registry" ? { nextCursor: "next" } : {}),
       icons: {},
-      entries:
-        state.telegram && input?.scope === "curated"
+      entries: state.setup
+        ? useSetupAnswer(input?.scope)
+        : state.telegram && input?.scope === "curated"
           ? ["scient.curated/telegram", "example.com/telegram"].map((name) => ({
               name,
               title: "Telegram",
@@ -120,6 +144,14 @@ vi.mock("../../state/query", async (original) => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn().mockResolvedValue({ _tag: "Success" }),
+}));
+// The form's own steps are its tests'. Here its field stands for the step it has reached.
+vi.mock("./AddConnectorDialog", () => ({
+  AddConnectorDialog: ({ entry }: { entry: { title: string } }) => (
+    <div role="dialog" aria-label={`Add ${entry.title}`}>
+      <input aria-label="Step reached" />
+    </div>
+  ),
 }));
 vi.mock("./AccountServicePages", async (original) => {
   const real = await original<typeof import("./AccountServicePages")>();
@@ -339,6 +371,47 @@ it("still opens the registry when only its first page has nothing to show", asyn
     .poll(() => screen.container.textContent)
     .toContain("Open the registry for more matches.");
   expect(screen.container.querySelector('a[href*="/settings/extensions/all"]')).toBeTruthy();
+});
+
+it("keeps a found package's setup form at its step while its row becomes its connector's", async () => {
+  using fixture = storeFixture();
+  state.setup = true;
+  state.empty = true;
+  const page = (
+    <RegistryContext value={fixture.registry}>
+      <DiscoverPage kind="plugins" />
+    </RegistryContext>
+  );
+  await using screen = await render(page);
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "notes");
+  await screen.getByRole("button", { name: "Connect Notes" }).click();
+  const step = screen.getByRole("dialog", { name: "Add Notes" }).getByRole("textbox");
+  await userEvent.fill(step, "checking");
+  const rows = () => screen.container.querySelectorAll('[data-extension-row="Notes"]');
+  // The list shows the new connector first, beside the package it came from.
+  state.connectors = [
+    {
+      connectorId: "con_notes0001",
+      displayName: "Notes",
+      serverName: "notes",
+      url: "local:notes",
+      auth: { type: "none" },
+      status: "connected",
+      enabled: true,
+    },
+  ];
+  await screen.rerender(
+    <RegistryContext value={fixture.registry}>
+      <DiscoverPage kind="plugins" />
+    </RegistryContext>,
+  );
+  await expect.poll(() => rows().length).toBe(2);
+  // Then the search names that connector on the package, and only the connector's row is left.
+  await act(() => fixture.registry.set(installedAs, "con_notes0001"));
+  await expect.poll(() => rows().length).toBe(1);
+  expect(
+    screen.container.querySelector<HTMLInputElement>('[aria-label="Step reached"]')?.value,
+  ).toBe("checking");
 });
 
 it("shows Telegram once with both options and keeps an unrelated namesake", async () => {

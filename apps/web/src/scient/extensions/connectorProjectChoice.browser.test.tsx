@@ -1,27 +1,17 @@
 import "~/index.css";
-import {
-  ConnectorId,
-  type ConnectorSummary,
-  type DiscoverEntry,
-} from "@t3tools/contracts/scient/extensions";
+import { ConnectorId, type ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { AgentRows, AvailabilityRows } from "./ExtensionDetailPages";
-import { EntryItem } from "./ExtensionItems";
 import { updateConnector } from "./extensionsState";
 
 const lab = ProjectId.make("project-lab");
 const thesis = ProjectId.make("project-thesis");
 
-const state = vi.hoisted(() => ({
-  update: vi.fn(),
-  setAvailability: vi.fn(),
-  setAgents: vi.fn(),
-  connectors: [] as ConnectorSummary[],
-}));
+const state = vi.hoisted(() => ({ update: vi.fn(), setAvailability: vi.fn(), setAgents: vi.fn() }));
 vi.mock("./ExtensionsPage", async (importOriginal) => {
   const agent = (instanceId: string, displayName: string, status: string) => ({
     provider: {
@@ -48,11 +38,7 @@ vi.mock("./ExtensionsPage", async (importOriginal) => {
     environmentId: "synthetic",
     canWrite: true,
     callbackOrigin: null,
-    inventory: {
-      removed: [],
-      providerSupport: agents.map(({ support }) => support),
-      connectors: state.connectors,
-    },
+    inventory: { removed: [], providerSupport: agents.map(({ support }) => support) },
     providers: agents.map(({ provider }) => provider),
     projects: [
       { id: "project-lab", title: "Lab" },
@@ -76,9 +62,6 @@ vi.mock("./extensionsState", async (importOriginal) => {
 });
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => (command === updateConnector ? state.update : vi.fn()),
-}));
-vi.mock("./AddConnectorDialog", () => ({
-  AddConnectorDialog: () => <div role="dialog" aria-label="Setup form" />,
 }));
 
 const personal = {
@@ -198,26 +181,4 @@ it("keeps and lists an agent that is failing right now when agents are chosen", 
     agentRows({ ...personal, agents: [ProviderInstanceId.make("claudeAgent")] }),
   );
   await expect.element(screen.getByRole("switch", { name: "Turn on for Codex" })).not.toBeChecked();
-});
-
-it("keeps a Discover row's setup form open when adding turns the row into its connector", async () => {
-  state.connectors.length = 0;
-  const entry = {
-    name: "io.example/notes",
-    title: "Notes",
-    remotes: [],
-    installable: true,
-    localPackage: { environment: [{ name: "NOTES_TOKEN" }] },
-  } as unknown as DiscoverEntry;
-  await using screen = await render(<EntryItem entry={entry} />);
-  await screen.getByRole("button", { name: "Connect Notes" }).click();
-  await page.getByRole("dialog", { name: "Connect Notes for" }).getByRole("button").click();
-  const form = page.getByRole("dialog", { name: "Setup form" });
-  await expect.element(form).toBeInTheDocument();
-  // The form added it: the catalog now names its connector, and the row shows that instead.
-  const connectorId = ConnectorId.make("con_notes0001");
-  state.connectors.push({ ...personal, connectorId, displayName: "Notes", auth: {} } as never);
-  await screen.rerender(<EntryItem entry={{ ...entry, installedConnectorId: connectorId }} />);
-  await expect.element(screen.getByRole("button", { name: "More for Notes" })).toBeInTheDocument();
-  expect(form.query()).not.toBeNull();
 });

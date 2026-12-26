@@ -40,7 +40,7 @@ import { AddYourOwn } from "./AddYourOwn";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
 import { ProviderStoreShelves, StoreEntryRow } from "./ProviderStorePages";
 import { storeProviders } from "./StoreInstall";
-import { ConnectorItem, EntryItem, PluginItem } from "./ExtensionItems";
+import { ConnectorItem, EntryItem, EntrySetupHost, PluginItem } from "./ExtensionItems";
 import {
   BackLink,
   ExtensionsPage,
@@ -621,7 +621,9 @@ function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
 export function DiscoverPage({ kind }: { readonly kind?: ExtensionKind | undefined }) {
   return (
     <ExtensionsPage>
-      <Discover kind={kind} />
+      <EntrySetupHost>
+        <Discover kind={kind} />
+      </EntrySetupHost>
     </ExtensionsPage>
   );
 }
@@ -992,7 +994,9 @@ function Category({ category }: { readonly category: string }) {
 export function CategoryPage({ category }: { readonly category: string }) {
   return (
     <ExtensionsPage>
-      <Category category={category} />
+      <EntrySetupHost>
+        <Category category={category} />
+      </EntrySetupHost>
     </ExtensionsPage>
   );
 }
@@ -1026,7 +1030,9 @@ function AllServers({ initialQuery }: { readonly initialQuery: string }) {
 export function AllServersPage({ query = "" }: { readonly query?: string | undefined }) {
   return (
     <ExtensionsPage>
-      <AllServers initialQuery={query} />
+      <EntrySetupHost>
+        <AllServers initialQuery={query} />
+      </EntrySetupHost>
     </ExtensionsPage>
   );
 }
