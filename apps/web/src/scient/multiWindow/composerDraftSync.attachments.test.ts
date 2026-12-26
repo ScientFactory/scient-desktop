@@ -1,3 +1,4 @@
+import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   formatComposerContextReference,
@@ -25,6 +26,7 @@ import {
 } from "../../../test/scientDraftWindows";
 import { COMPOSER_DRAFT_STORAGE_KEY, type ComposerFileAttachment } from "../../composerDraftStore";
 import { serializeComposerImages } from "../../components/chat/composerImagePersistence";
+import { fileContextReference } from "../../lib/composerContextRecords";
 
 describe("composer drafts across app windows", () => {
   it.each([
@@ -596,22 +598,66 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it("keeps both files and the newer text when each window attaches a file", async () => {
+  it.each([false, true])(
+    "keeps all files and the newer text when each window attaches a file (existing file: %s)",
+    async (existing) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const ref = threadRef("shared");
+      if (existing) {
+        first.store.getState().addFiles(ref, [draftFile("original")], { appendReference: true });
+        first.flush();
+      }
+      using second = await openDraftWindow(storage);
+      const local = draftFile("local");
+      first.store.getState().addFiles(ref, [local], { appendReference: true });
+      second.setPrompt("shared", "newer");
+      second.store.getState().addFiles(ref, [draftFile("remote")], { appendReference: true });
+      second.flush();
+      first.flush();
+      await Promise.resolve();
+      const draft = first.store.getState().getComposerDraft(ref);
+      expect(draft?.prompt).toMatch(/^newer /);
+      expect(draft?.files.map(({ id }) => id)).toEqual(
+        existing ? ["original", "remote", "local"] : ["remote", "local"],
+      );
+      expect(draft?.files.at(-1)?.file).toBe(local.file);
+    },
+  );
+
+  it.each([
+    { original: "one\n", local: "one\n", expected: "two " },
+    { original: "one  two", local: "one  two", caret: 3, expected: "two " },
+    { original: "one", local: "one\n", expected: "one\n" },
+    { original: "one", local: "one", removeLast: true, expected: "two " },
+  ])("distinguishes a file insertion from a text edit %j", async (row) => {
+    const { original, local, caret, removeLast, expected } = row;
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);
     const ref = threadRef("shared");
+    first.setPrompt("shared", original);
+    first.flush();
     using second = await openDraftWindow(storage);
-    const local = draftFile("local");
-    first.store.getState().addFiles(ref, [local], { appendReference: true });
-    second.setPrompt("shared", "newer");
-    second.store.getState().addFiles(ref, [draftFile("remote")], { appendReference: true });
+    if (local !== original) first.setPrompt("shared", local);
+    const file = draftFile("local");
+    const state = first.store.getState();
+    state.addFiles(ref, removeLast ? [file, draftFile("extra")] : [file], {
+      appendReference: true,
+    });
+    if (caret !== undefined) {
+      first.setPrompt(
+        "shared",
+        insertInlineContextReference(local, caret, fileContextReference(file)).prompt,
+      );
+    }
+    if (removeLast) state.removeFile(ref, "extra");
+    second.setPrompt("shared", "two");
     second.flush();
     first.flush();
-    await Promise.resolve();
-    const draft = first.store.getState().getComposerDraft(ref);
-    expect(draft?.prompt).toMatch(/^newer /);
-    expect(draft?.files.map(({ id }) => id)).toEqual(["remote", "local"]);
-    expect(draft?.files[1]?.file).toBe(local.file);
+    using reopened = await openDraftWindow(storage);
+    const draft = reopened.store.getState().getComposerDraft(ref);
+    expect(draft?.prompt).toBe(expected + "[local.txt](t3-context://v1/file/file_local) ");
+    expect(draft?.files).toMatchObject([{ id: "local" }]);
   });
 
   it("does not undo a removal when another file upload completes", async () => {

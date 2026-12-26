@@ -1,5 +1,9 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  formatInlineContextReference,
+  inlineContextReferenceReplacement,
+  removeInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import type { StoreApi } from "zustand";
 
@@ -7,8 +11,10 @@ import type {
   ComposerImageAttachment,
   ComposerThreadDraftState,
   DraftThreadState,
+  PersistedComposerDraftFileAttachment,
   partializeComposerDraftStoreState,
 } from "../../composerDraftStore";
+import { fileContextReference } from "../../lib/composerContextRecords";
 import { isComposerDraftImageKey } from "../../lib/composerDraftImageStorage";
 import { newThreadId } from "../../lib/utils";
 import { resolveStorage, type StateStorage } from "../../lib/storage";
@@ -159,6 +165,50 @@ function withoutRemovedFiles(draft: Entries, files: unknown[]) {
     }
   }
   return prompt;
+}
+
+// Replay insertions in prompt order, since the caret can move between attachments.
+// Removing references instead would trim whitespace, including typed newlines.
+function promptBeforeFileAppend(draft: Entries, previous: Entries) {
+  const prompt = typeof draft.prompt === "string" ? draft.prompt : "";
+  const original = typeof previous.prompt === "string" ? previous.prompt : "";
+  if (prompt === original) return original;
+  const files = draftFiles(draft) as PersistedComposerDraftFileAttachment[];
+  const seen = draftFiles(previous);
+  const added = files.filter((file) => !seen.some((item) => entriesOf(item).id === file.id));
+  if (!added.length) return prompt;
+  const insertions = added
+    .map((file) => {
+      const reference = fileContextReference({ ...file, type: "file", file: null });
+      const text = formatInlineContextReference(reference);
+      const start = prompt.indexOf(text);
+      return { reference, start, end: start + text.length };
+    })
+    .filter(({ start }) => start >= 0)
+    .sort((a, b) => a.start - b.start);
+  let replay = original;
+  let first = 0;
+  for (const [index, { end }] of insertions.entries()) {
+    // A batch replaces at most one space at the caret, regardless of file count.
+    const next = insertions[index + 1];
+    if (next?.start === end + 1) continue;
+    const start = insertions[first]!.start;
+    const batch = insertions.slice(first, index + 1).map(({ reference }) => reference);
+    first = index + 1;
+    const insert = (caret: number) => {
+      const edit = inlineContextReferenceReplacement(replay, { start: caret, end: caret }, batch);
+      return replay.slice(0, edit.start) + edit.text + replay.slice(edit.end);
+    };
+    // The editor can add one leading separator. Check the text up to the
+    // next possible caret to distinguish insertion before a space from after it.
+    const at = insert(start);
+    replay = at.startsWith(next ? prompt.slice(0, next.start - 1) : prompt)
+      ? at
+      : insert(start - 1);
+    // Removing a later file also drops the final reference's separator.
+    if (end === prompt.length && replay === prompt + " ") return original;
+  }
+  return replay === prompt ? original : prompt;
 }
 
 function retainsIds(current: unknown, previous: unknown): boolean {
@@ -652,9 +702,7 @@ export function createComposerDraftCrossWindowSync<
         ...draft,
         // Attaching a file can append a reference without editing the text.
         prompt:
-          saved.prompt === previous.prompt
-            ? draft.prompt
-            : withoutRemovedFiles(draft, previousFiles),
+          saved.prompt === previous.prompt ? draft.prompt : promptBeforeFileAppend(draft, previous),
         attachments: previous.attachments ?? [],
         files: previous.files,
       });
