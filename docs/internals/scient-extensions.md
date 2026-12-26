@@ -1589,17 +1589,13 @@ server whose definition changed keeps its connector by name, as an edit of the
 installed copy does: the id, on/off state, agents, projects and the name agents
 know stay, and `followPlugin` gives it the new launch. A hosted server is its
 address, so one that moves under the same name (or a server that changes type)
-gets a new connector, and that connector starts off (`moved` in the record).
-Nothing the person chose for the old one is copied: those choices can change
-until the old connector is retired, a project's choice of account for the old
-address does not cover the new one, and two servers of one name cannot be told
-apart. The plugin's page says the server moved until the connector is turned on,
-and turning the plugin off and on leaves it off. Carrying the choices over exactly
-needs one write in `ConnectorRuntime` that reads the old record, applies
-`choicesAfterMove` and makes the new one. Dropped connectors are passed as
-`replacing`, so they count neither against the connector limit nor as holders of a
-server name, and moved servers are added before new ones, so a new server cannot
-take the place a moved one needs.
+gets a new connector. Known limit: that connector has a new connector's settings
+(on, for every agent and project), whatever the person chose for the old one, and
+a project's choice of account for the old address does not cover the new one.
+Carrying those over exactly needs one write in `ConnectorRuntime.addFromPlugin`
+that reads the old record, applies `choicesAfterMove` and makes the new one.
+Dropped connectors are passed as `replacing`, so they count neither against the
+connector limit nor as holders of a server name while the new ones are made.
 
 ### Earlier `scient.plugin.json` bundles
 
@@ -1635,7 +1631,9 @@ hosted HTTPS connectors. Their records omit `format` and refer to
   cache restores `agentPlugins` with the version it was read from, and a session
   that started without it is replaced once the check reports hook support. The
   driver starts from the same saved status, so a first runtime-info read that fails
-  keeps what that version reported, and working hooks are not taken away.
+  keeps what that version reported, and working hooks are not taken away. Support
+  is tied to a known version: saved or read while the version was unknown, it is
+  neither restored nor remembered, because two unknown versions need not be one build.
   The existing replacement path waits for active and background work to finish.
   Independent native installations remain under the provider's control.
 - Hook events are kept by format. A provider row's `hookEvents` are those in Claude
@@ -1734,8 +1732,9 @@ text generation keeps refusing to run while global hooks or MCP config exist
   New connectors are added before commit. Dropped ones lose their grant at
   commit and reconciliation removes them afterwards. That removal, and the one a
   failed install makes of what it added, is the plugin's (`removedBy: "plugin"`):
-  nothing is kept for Undo, which could not bring back a connector the plugin no
-  longer owns. A server Scient cannot add
+  nothing is kept for Undo, neither a `removed` entry nor a local connector's
+  history record, since Undo could only bring back a connector the plugin no longer
+  owns. Removing the plugin keeps none either. A server Scient cannot add
   becomes a diagnostic and the rest installs. If a step fails, added connectors
   are rolled back and the new folder is removed. Revoking (disabling a
   plugin, or reinstalling a disabled one) happens before the record commits;
