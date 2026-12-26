@@ -304,14 +304,14 @@ export function extensionItemOperationKey(environmentId: EnvironmentId, item: st
 }
 
 /**
- * The agents of one environment whose check of their own plugins and servers failed, or gave no
- * answer in time. Discover reads no inventory of its own, so every row there waits on that one
- * check, and a later visit starts from what the last one learned.
+ * Per agent of one environment, when the wait for its own plugins and servers ends (epoch ms), or
+ * 0 once it ended: its check failed or the time passed. One wait covers both fields, since
+ * whatever is still missing at its end is unavailable. For pages that scan no inventory.
  */
-export const failedAgentChecks = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+export const agentCheckWaits = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<ReadonlyMap<string, number>>(new Map<string, number>()).pipe(
     Atom.keepAlive,
-    Atom.withLabel(`extensions:failed-agent-checks:${environmentId}`),
+    Atom.withLabel(`extensions:agent-check-waits:${environmentId}`),
   ),
 );
 

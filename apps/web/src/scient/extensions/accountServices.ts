@@ -737,12 +737,12 @@ function codexApp(provider: ServerProvider, service: AccountService): "on" | "of
 
 /**
  * A completed project scan says nothing about a missing machine or account field. A page that
- * scans nothing stays `unknown`: there an agent is waited for until its own check is in
- * `failedChecks`, having failed or given no answer in time.
+ * scans nothing stays `unknown`: there an agent is waited for until its wait in `waits`
+ * (`agentCheckWaits`) has ended, its check having failed or given no answer in time.
  */
 export function serviceInventoryRead(
   phase: ProviderInventoryView["phase"],
-  failedChecks: ReadonlySet<string>,
+  waits: ReadonlyMap<string, number>,
 ) {
   return (provider: ServerProvider, route: AccountServiceRoute) => {
     const received = isAccountRoute(route)
@@ -751,7 +751,7 @@ export function serviceInventoryRead(
       : provider.plugins !== undefined;
     if (received && phase !== "error") return true;
     if (phase === "checking") return false;
-    if (phase === "unknown" && !failedChecks.has(provider.instanceId)) return false;
+    if (phase === "unknown" && waits.get(provider.instanceId) !== 0) return false;
     return "unavailable" as const;
   };
 }

@@ -68,14 +68,19 @@ Account app routes are `connected` or a step away (`connect`, `sign-in`).
 Store routes are `add`, `added` or `off`, never `connected`: a plugin's own
 sign-in, if any, happens in chat and is not visible here. A route without an
 inventory yet is `checking`, and `unavailable` once nothing more is waited for.
-A page that scans the inventory waits for its scan. Discover and category pages
-scan nothing: the server reads each agent when the change feed is subscribed and
-reports only what it read, so a failed read is silent. There an agent still
-silent 40 seconds after the page opened (`AGENT_CHECK_WAIT_MS`, above the
-server's longest read), or whose **Check again** failed, is recorded in
-`failedAgentChecks` and shown as `unavailable` until it reports. The page does not
-run a check of its own on opening: that would repeat the server's read on every
-first visit. "Works with" lists the agents that have the service
+A page that scans the inventory waits for its scan. Pages opened without
+`loadProviderInventory` (Discover, categories, a store's full list) scan nothing:
+the server reads each agent when the change feed is subscribed and reports only
+what it read, so a failed read is silent. There `useAgentCheckWaits` gives each
+agent that lacks its plugins or its servers one wait in `agentCheckWaits`, from
+when it first shows up that way, for 40 seconds (`AGENT_CHECK_WAIT_MS`, above the
+server's longest read). **Check again** starts a new wait, which its own failure
+ends at once; a check that answers without the missing field leaves it to end at
+its time. A wait that ended shows `unavailable` until the agent reports, and an
+agent that reported is forgotten. An account route that is `unavailable` keeps a
+link to its ChatGPT or claude.ai page: the account's apps are unknown, not absent.
+The page does not run a check of its own on opening: that would repeat the
+server's read on every first visit. "Works with" lists the agents that have the service
 (connected or added), with the step each other agent still needs.
 The Discover row's **Connect**, the same whether or not an agent has the service, opens
 these routes in a card (`ConnectService.tsx`), the same list as the service's page,

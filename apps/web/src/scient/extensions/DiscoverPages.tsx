@@ -20,7 +20,7 @@ import { extensionCategoryDescription, extensionCategoryTitle } from "./extensio
 import { Link, Navigate } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useContext, useEffect, useEffectEvent, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import {
   SettingsSearchTarget,
@@ -52,12 +52,7 @@ import {
   useExtensionsEnvironment,
 } from "./ExtensionsPage";
 import { ExtensionGrid } from "./ExtensionRow";
-import {
-  AGENT_CHECK_WAIT_MS,
-  extensionsDiscoverPage,
-  extensionsProviderStorePage,
-  failedAgentChecks,
-} from "./extensionsState";
+import { extensionsDiscoverPage, extensionsProviderStorePage } from "./extensionsState";
 import {
   catalogEntries,
   codexStoreReady,
@@ -548,38 +543,8 @@ function SkillSections({ query = "" }: { readonly query?: string }) {
   );
 }
 
-/**
- * Ends the wait for the agents' own checks. The server reads each agent when Extensions opens and
- * reports only what it could read, and these pages scan nothing themselves: an agent still silent
- * after the wait is recorded as failed, so its rows say Unavailable instead of Checking….
- */
-function useAgentCheckDeadline() {
-  const { environmentId, providers } = useExtensionsEnvironment();
-  const registry = useContext(RegistryContext);
-  const expire = useEffectEvent(() => {
-    const checks = failedAgentChecks(environmentId);
-    const silent = providers.filter(
-      (provider) =>
-        provider.enabled &&
-        provider.installed &&
-        (provider.plugins === undefined || provider.mcpServers === undefined),
-    );
-    if (silent.length > 0)
-      registry.set(
-        checks,
-        new Set([...registry.get(checks), ...silent.map((provider) => provider.instanceId)]),
-      );
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer, held while the page is open, that ends the wait for the agents' checks
-  useEffect(() => {
-    const timer = window.setTimeout(expire, AGENT_CHECK_WAIT_MS);
-    return () => window.clearTimeout(timer);
-  }, []);
-}
-
 function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
   const gt = useGT();
-  useAgentCheckDeadline();
   useRememberListPage(gt`Discover`);
   const searchTargetId = useSettingsSearchTargetId();
   const [search, setSearch] = useListState("search", "");
@@ -940,7 +905,6 @@ function CategoryContents({
 function Category({ category }: { readonly category: string }) {
   const gt = useGT();
   const messages = useMessages();
-  useAgentCheckDeadline();
   const { catalog, catalogError } = useExtensionsEnvironment();
   const [search, setSearch] = useListState("search", "");
   const query = useDebouncedValue(search.trim(), 300);
