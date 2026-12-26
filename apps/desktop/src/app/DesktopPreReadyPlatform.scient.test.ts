@@ -81,11 +81,17 @@ describe("Scient DesktopPreReadyPlatform", () => {
 
   // regression: 1b852f634d fix(desktop): stop the soft-navigation CHECK crashing renderers
   it.effect("turns off soft-navigation detection outside Linux", () => {
-    getSwitchValueMock.mockReturnValue("");
+    hasSwitchMock.mockImplementation(
+      (name) => name === "disable-features" && appendSwitchMock.mock.calls.length > 0,
+    );
+    getSwitchValueMock.mockImplementation((name: string) =>
+      name === "disable-features" ? (appendSwitchMock.mock.calls.at(-1)?.[1] ?? "") : "",
+    );
     return Effect.gen(function* () {
       yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
       assert.deepEqual(appendSwitchMock.mock.calls, [
-        ["disable-features", "SoftNavigationDetection"],
+        ["disable-features", "WebRtcAllowInputVolumeAdjustment"],
+        ["disable-features", "WebRtcAllowInputVolumeAdjustment,SoftNavigationDetection"],
       ]);
     }).pipe(
       Effect.provide(

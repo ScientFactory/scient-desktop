@@ -159,6 +159,8 @@ import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { FILE_PREVIEW_DIALOG_ID } from "~/lib/previewFocus";
+import { useFileDownload } from "./useFileDownload";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -295,9 +297,7 @@ import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-// SCIENT-FORK:START — a file with footnotes renders whole so they resolve
-import { splitScientFileMarkdown } from "~/scient/markdown/scientMarkdownPieces";
-// SCIENT-FORK:END
+import { markdownPieces } from "./markdownPieces";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import {
   type FileCommentAnnotationEntry,
@@ -875,7 +875,10 @@ interface FileRevealState {
   revealedScrollTop: number | null;
 }
 
-const codeScrollPositions = createPositionMemory<number>();
+const codeScrollPositions = createPositionMemory<{
+  scrollTop: number;
+  handledRequestId: number | null;
+}>();
 
 export function useFileLineReveal(
   relativePath: string | null,
@@ -910,12 +913,13 @@ export function useFileLineReveal(
       const positionKey = positionKeyFor?.(relativePath) ?? null;
       const stateKey = positionKey ?? relativePath;
       const existingState = revealStatesByPath.get(stateKey);
+      const saved = existingState ? undefined : codeScrollPositions.get(positionKey);
       const state: FileRevealState = existingState ?? {
         frameId: null,
         cancelGuard: null,
-        handledRequestId: null,
-        latestRequestId: null,
-        scrollTop: codeScrollPositions.get(positionKey) ?? 0,
+        handledRequestId: saved?.handledRequestId ?? null,
+        latestRequestId: saved?.handledRequestId ?? null,
+        scrollTop: saved?.scrollTop ?? 0,
         scrollContainer: null,
         restoreFrameId: null,
         revealedScrollTop: null,
@@ -941,12 +945,15 @@ export function useFileLineReveal(
         const restorePending = state.restoreFrameId !== null;
         cancelPendingReveal();
         if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-        codeScrollPositions.set(positionKey, state.scrollTop);
-        // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
+        // A rebuilt view estimates its line heights again, so a saved offset no longer points at
         // the line. Starting the worker pool rebuilds the viewer right after its first render.
         if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
           state.handledRequestId = null;
         }
+        codeScrollPositions.set(positionKey, {
+          scrollTop: state.scrollTop,
+          handledRequestId: state.handledRequestId,
+        });
         state.revealedScrollTop = null;
         state.scrollContainer = null;
         return;
@@ -1092,7 +1099,7 @@ export function useFileLineReveal(
           ) {
             scrollContainer.scrollTop = targetTop;
           }
-          if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
+          state.revealedScrollTop = scrollContainer.scrollTop;
           guardFrameId = requestAnimationFrame(holdTarget);
         };
         guardFrameId = requestAnimationFrame(holdTarget);
@@ -1133,6 +1140,7 @@ export function useFileLineReveal(
             return;
           }
           scrollContainer.scrollTop = targetTop;
+          state.revealedScrollTop = scrollContainer.scrollTop;
           guardScrollTarget(line);
         });
       };
@@ -1812,6 +1820,12 @@ export function EditableFileEditor({
       submitAnnotationEntry(entryId, text);
       return;
     }
+    // Base UI pulls focus back into a dialog whose focused element is removed, after the message
+    // box took it. Blur before the first state update, which queues the removal.
+    const focused = view.document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest(`#${FILE_PREVIEW_DIALOG_ID}`)) {
+      focused.blur();
+    }
     setSelectedRange(null);
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
@@ -2201,7 +2215,6 @@ function RenderedMarkdownSurface({
   workspaceMutationId: string | null;
   initialSource: string;
 }) {
-  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const saveCoordinator = useFileSaveCoordinator({
     enabled: !readOnly && !truncated,
     environmentId,
@@ -2239,9 +2252,9 @@ function RenderedMarkdownSurface({
 
   return (
     <ChunkedMarkdown
-      // SCIENT-FORK:START
-      {...splitScientFileMarkdown(contents, { math, mathHtmlBlocks: true })}
-      // SCIENT-FORK:END
+      text={contents}
+      // SCIENT-FORK: Scient always renders formulas, as in ChatMarkdown.
+      pieces={markdownPieces(contents, true)}
       cwd={cwd}
       relativePath={relativePath}
       threadRef={threadRef}
@@ -2491,6 +2504,16 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
+  const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
+  const [savingFiles, setSavingFiles] = useState<readonly string[] | null>(null);
+  const downloadFile = useFileDownload(environmentId);
+  const count = selectedFiles.length;
+  // SCIENT-FORK:START — single files still save through their document or source editor.
+  const saveSelection =
+    downloadFile && count > (previewPath === null ? 0 : 1)
+      ? () => downloadFile(hostFolderPath ?? cwd, selectedFiles)
+      : null;
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — a workspace file's crumbs are Scient's picker; see the subheader
   const scientCrumbPath =
     !isHostFile && folderTrail === undefined && breadcrumbPath ? breadcrumbPath : null;
@@ -3589,7 +3612,21 @@ function FilePreviewPanelContent({
               }
             />
           ) : null}
-          {canSaveCopy && !isHostFile && isRichMarkdown && markdownLease && relativePath ? (
+          {saveSelection ? (
+            <FileSurfaceAction
+              label={gt`${plural({ count }, { one: part`Save ${{ count }} file`, other: part`Save ${{ count }} files` })}`}
+              disabled={savingFiles === selectedFiles}
+              focusableWhenDisabled
+              onPress={() => {
+                setSavingFiles(selectedFiles);
+                void saveSelection().finally(() =>
+                  setSavingFiles((files) => (files === selectedFiles ? null : files)),
+                );
+              }}
+            >
+              <Download className="size-3.5" />
+            </FileSurfaceAction>
+          ) : canSaveCopy && !isHostFile && isRichMarkdown && markdownLease && relativePath ? (
             // A Markdown file downloads as itself, or as a PDF or Word document.
             <MarkdownDownloadMenu
               environmentId={environmentId}
@@ -4256,6 +4293,7 @@ function FilePreviewPanelContent({
                   else runAfterPendingSave([relativePath], open);
                   // SCIENT-FORK:END
                 }}
+                onSelectedFilesChange={setSelectedFiles}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
                 // SCIENT-FORK:START — the Files tab's Back and Forward sit in its toolbar

@@ -22,7 +22,7 @@ export function ProviderUsageAccess(props: {
   return (
     <SettingsSection footer={reads}>
       <SettingsSwitchRow
-        label={gt`Usage access`}
+        label={gt`Show in Usage`}
         value={instance.usageAccess !== "denied"} // SCIENT-FORK: unanswered counts as allowed
         disabled={props.disabled}
         onValueChange={(allowed) =>

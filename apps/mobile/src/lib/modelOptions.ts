@@ -20,6 +20,7 @@ import {
   resolveHiddenModels,
   resolveInstanceAutomaticModel,
 } from "@t3tools/shared/model";
+import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 // SCIENT-FORK:START — Scient provider names and order
@@ -57,6 +58,7 @@ export type ModelOption = {
   };
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
+  readonly notice?: string;
   readonly isUnavailable?: boolean;
   readonly isRetired?: boolean;
   readonly isHidden?: boolean;
@@ -349,14 +351,11 @@ export function withStoredThreadModelOptions(
   option: ModelOption,
   stored: ModelSelection,
 ): ModelSelection {
-  const { selection } = option;
-  const pick =
-    !selection.options?.length &&
-    selection.instanceId === stored.instanceId &&
-    selection.model === stored.model
-      ? stored
-      : selection;
-  return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
+  return normalizeSelectionOptions(
+    withStoredModelOptions(option.selection, stored),
+    option.providerDriver,
+    option.capabilities,
+  );
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
@@ -541,6 +540,7 @@ function computeModelOptions(
         isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
         ...(model.unavailableReason ? { isUnavailable: true } : {}), // SCIENT-FORK
+        ...(model.notice ? { notice: model.notice } : {}),
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
@@ -609,6 +609,7 @@ function computeModelOptions(
         providerBadge,
         isDefault: false,
         isLegacy: model?.isLegacy === true,
+        ...(model?.notice ? { notice: model.notice } : {}),
         isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         model?.unavailableReason !== undefined || // SCIENT-FORK

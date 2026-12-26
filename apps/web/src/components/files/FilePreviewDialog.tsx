@@ -12,7 +12,11 @@ import type { DraftId } from "../../composerDraftStore";
 import { getClientSettings } from "../../hooks/useSettings";
 import { lazyPanel } from "../../lib/lazyPanel";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import {
+  nextFileRevealRequestId,
+  rightPanelHostRef,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 // SCIENT-FORK:START
 import {
@@ -51,7 +55,6 @@ const filePreviewDialogAtom = makeThreadOverlayAtom<{
   readonly line: number | undefined;
   readonly revealRequestId: number;
 }>("file-preview-dialog");
-let lastRevealRequestId = 0;
 
 // SCIENT-FORK:START — the dialog holds no presentation requests, so there are none to clear.
 const NO_REQUEST_HANDLED = () => undefined;
@@ -88,7 +91,7 @@ function refocusOpener({ element, focusVisible }: Opener): false {
 function showFileInDialog(threadKey: string, relativePath: string, line: number | undefined) {
   appAtomRegistry.set(filePreviewDialogAtom, {
     threadKey,
-    value: { relativePath, line, revealRequestId: ++lastRevealRequestId },
+    value: { relativePath, line, revealRequestId: nextFileRevealRequestId() },
   });
 }
 

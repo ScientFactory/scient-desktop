@@ -446,6 +446,7 @@ describe("server browser pages in Chromium", () => {
     await page.setContent("<title>Ready</title>");
     // The page's own clock runs the script, so its delay is real; the wait outlasts the limit.
     const pending = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "new Promise((resolve) => setTimeout(() => resolve(document.title), 900))" },
       600,
@@ -457,25 +458,28 @@ describe("server browser pages in Chromium", () => {
     const jobId = /jobId: "([^"]+)"/.exec(reason)?.[1];
     expect(jobId).toBeDefined();
 
-    expect(await ServerBrowserPage.evaluate(cdp, { jobId: jobId! }, 5_000)).toBe("Ready");
+    expect(await ServerBrowserPage.evaluate(page, cdp, { jobId: jobId! }, 5_000)).toBe("Ready");
     // The result is given once.
-    await expect(ServerBrowserPage.evaluate(cdp, { jobId: jobId! }, 1_000)).rejects.toMatchObject({
+    await expect(
+      ServerBrowserPage.evaluate(page, cdp, { jobId: jobId! }, 1_000),
+    ).rejects.toMatchObject({
       tag: "PreviewAutomationExecutionError",
     });
   });
 
   it("stops a script that keeps the page busy, and the page answers again", async () => {
     await expect(
-      ServerBrowserPage.evaluate(cdp, { expression: "for (;;) {}" }, 1_000),
+      ServerBrowserPage.evaluate(page, cdp, { expression: "for (;;) {}" }, 1_000),
     ).rejects.toMatchObject({
       tag: "PreviewAutomationTimeoutError",
       detail: { reason: expect.stringContaining("was stopped") },
     });
-    expect(await ServerBrowserPage.evaluate(cdp, { expression: "1 + 1" }, 5_000)).toBe(2);
+    expect(await ServerBrowserPage.evaluate(page, cdp, { expression: "1 + 1" }, 5_000)).toBe(2);
   });
 
   it("returns a result larger than a tool answer whole", async () => {
     const value = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "'x'.repeat(200_000)" },
       5_000,

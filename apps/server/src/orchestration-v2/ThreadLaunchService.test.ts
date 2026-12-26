@@ -240,6 +240,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       }).pipe(Layer.provide(layerGit), Layer.orDie),
     Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
       scratchRoot: Effect.succeedNone,
+      relocateScratchProject: Effect.void,
       settledScratchRoot: Effect.succeedNone,
       ensureScratchProject: Effect.die("unused"),
       isScratchProject: () => Effect.succeed(false),

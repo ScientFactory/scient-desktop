@@ -2987,10 +2987,19 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       ...(existingContents === undefined ? {} : { existingContents }),
     };
   });
+  const decodeBase64 = Schema.decodeUnknownEffect(Schema.Uint8ArrayFromBase64);
+  const writeBytes = (input: ProjectWriteFileInput) =>
+    input.encoding === "base64"
+      ? decodeBase64(input.contents).pipe(
+          Effect.mapError((cause) =>
+            errorFor(input, deps.path.resolve(input.cwd, input.relativePath), cause),
+          ),
+        )
+      : Effect.succeed(new TextEncoder().encode(input.contents));
   const writeFile: WorkspaceFileMutationMethods["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
-    const bytes = new TextEncoder().encode(input.contents),
+    const bytes = yield* writeBytes(input),
       id = input.mutationId ?? NodeCrypto.randomUUID();
     const intent = {
       id,
@@ -4673,7 +4682,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         const id = input.mutationId ?? NodeCrypto.randomUUID();
         const { relativePath, result } = yield* publishBytes(input, {
           id,
-          bytes: new TextEncoder().encode(input.contents),
+          bytes: yield* writeBytes(input),
           expectedRevision: input.expectedRevision ?? null,
           kind: input.createOnly ? "create" : "write",
           condition: input.createOnly

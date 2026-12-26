@@ -125,6 +125,8 @@ export const ServerProviderModel = Schema.Struct({
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
   /** Provider-formatted cost labels are opaque; clients render them verbatim without server reinterpretation. */
   providerCostLabel: Schema.optional(TrimmedNonEmptyString),
+  /** What the provider wants users to know before they pick this model, in plain text. */
+  notice: Schema.optional(TrimmedNonEmptyString),
   // False when the provider can run this model in sessions but not for
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),

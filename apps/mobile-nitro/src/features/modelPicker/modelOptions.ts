@@ -27,6 +27,7 @@ export type ModelOption = {
   readonly isLegacy: boolean;
   /** SCIENT-FORK: the thread's own model, kept listed though it is known not to run. */
   readonly isUnavailable?: boolean;
+  readonly notice?: string;
   readonly supportsAudioInput?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
@@ -211,6 +212,7 @@ function computeModelOptions(
         isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
         ...(model.unavailableReason ? { isUnavailable: true } : {}), // SCIENT-FORK
+        ...(model.notice ? { notice: model.notice } : {}),
         supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,

@@ -144,6 +144,12 @@ A computer is reachable only while Scient runs on it: the desktop app,
 app open. `scient up` (or `scient connect`) on that computer sets up Scient
 Connect and the service together, on macOS, Windows and Linux.
 
+To keep agents and remote connections running when you close the last window, turn on
+**Settings → General → Keep Scient running in the background** and restart Scient.
+On Windows and Linux, use the tray icon to reopen or quit. If your Linux desktop has
+no tray, closing the last window quits Scient. Choose **Turn on notifications** beside
+the setting if you want alerts while the window is hidden.
+
 - **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
 ### Add a machine without signing in on it
@@ -460,6 +466,10 @@ the app still treats it as this computer: **Open in** and file reveal for its pr
 whichever connection you reach it through.
 
 ## Browser on a remote environment
+
+A streamed tab cannot use passkeys on the device you are viewing it from. If no key
+answers, sign-in or registration times out after about 30 seconds. Choose a different
+sign-in method or open the site in your own browser.
 
 Browser tabs belong to the environment, so you and your agents see the same
 tabs from any device. The desktop app shows its own environment's tabs

@@ -368,6 +368,7 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
     readonly initialTurnAllowsPromptSuggestions?: boolean;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
+    readonly requireExistingSession?: boolean;
     readonly initialProviderItemIdentityVersion?: 2;
     // SCIENT-FORK:START provider-enabled-at-open
     /** A deferred turn start refuses a provider turned off since its message was admitted. */
@@ -470,6 +471,8 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
     readonly throughRunOrdinal: number;
     /** Keeps the session when it succeeds with true, checked atomically with the removal. */
     readonly keepIf?: Effect.Effect<boolean>;
+    /** Also ends a process the provider would keep for its next session. */
+    readonly retireProcess?: boolean;
     readonly reason: ProviderSessionReleaseReason;
     readonly detail?: string;
   }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
@@ -566,6 +569,7 @@ interface ClosingSessionEntry {
 }
 
 interface ReleaseEntryInput {
+  readonly retireProcess?: boolean;
   readonly providerSessionId: ProviderSessionId;
   readonly reason: ProviderSessionReleaseReason;
   readonly detail?: string;
@@ -2249,7 +2253,17 @@ export const layerWithOptions = (
       // to a replacement session.
       const writeReleasedSubagentEvents = Effect.fn(
         "ProviderSessionManager.writeReleasedSubagentEvents",
-      )(function* (released: ReleasedProviderThread, releasedAt: DateTime.Utc) {
+      )(function* (
+        released: Pick<
+          ReleasedProviderThread,
+          "threadId" | "providerSessionId" | "providerThreadId" | "driver"
+        >,
+        releasedAt: DateTime.Utc,
+        ended?: {
+          readonly subagentId: string;
+          readonly outcome: ProviderAdapter.ProviderAdapterSubagentOutcome;
+        },
+      ) {
         const { threadId, providerSessionId, providerThreadId, driver } = released;
         const readCutOff = Effect.gen(function* () {
           const { subagents, turnItems } = yield* projectionStore.getThreadRecords(
@@ -2263,6 +2277,7 @@ export const layerWithOptions = (
           );
           const cutOff = subagents.filter((subagent) => {
             if (
+              (ended !== undefined && subagent.id !== ended.subagentId) ||
               subagent.origin !== "provider_native" ||
               subagent.driver !== driver ||
               (subagent.parked !== true && !isOrchestrationV2WorkActive(subagent.status)) ||
@@ -2303,6 +2318,7 @@ export const layerWithOptions = (
               projection: pending,
               subagentId: subagent.id,
               status: "interrupted",
+              ...ended?.outcome,
               now,
               emitted: [],
               allocateEventId,
@@ -2323,8 +2339,20 @@ export const layerWithOptions = (
                   ...(yield* endRunlessRootTurns({
                     threadId: subagent.childThreadId,
                     providerInstanceId: subagent.providerInstanceId,
-                    projection: child,
-                    status: "interrupted",
+                    // A root started later belongs to the subagent's next run.
+                    projection:
+                      ended === undefined
+                        ? child
+                        : {
+                            ...child,
+                            nodes: child.nodes.filter(
+                              ({ startedAt }) =>
+                                startedAt === null ||
+                                DateTime.isLessThanOrEqualTo(startedAt, ended.outcome.completedAt),
+                            ),
+                          },
+                    status: ended?.outcome.status ?? "interrupted",
+                    ...(ended === undefined ? {} : { completedAt: ended.outcome.completedAt }),
                     now,
                     emitted: events,
                     allocateEventId,
@@ -2344,6 +2372,65 @@ export const layerWithOptions = (
           openSubagents: pending.subagents.length,
         });
       });
+
+      // A subagent can outlive the session that watched it. Its end is asked for once its thread
+      // is loaded again.
+      const settleLeftoverSubagents = Effect.fn("ProviderSessionManager.settleLeftoverSubagents")(
+        function* (
+          runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+          threadId: ThreadId,
+          providerThread: OrchestrationV2ProviderThread,
+          loadedAt: DateTime.Utc,
+        ) {
+          const { subagentOutcome, driver, providerSessionId } = runtime;
+          if (subagentOutcome === undefined) return;
+          const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+            subagentStatuses: ACTIVE_SUBAGENT_STATUSES,
+          });
+          const settle = Effect.fnUntraced(function* (subagent: OrchestrationV2Subagent) {
+            const { childThreadId, startedAt } = subagent;
+            if (
+              subagent.origin !== "provider_native" ||
+              subagent.providerInstanceId !== runtime.instanceId ||
+              childThreadId === null ||
+              startedAt === null ||
+              DateTime.isGreaterThan(startedAt, loadedAt)
+            )
+              return;
+            const child = (yield* projectionStore.getThreadRecords(childThreadId, [
+              "providerThreads",
+            ])).providerThreads.find((thread) => thread.id === subagent.providerThreadId);
+            const nativeThreadId = child?.nativeThreadRef?.nativeId;
+            if (nativeThreadId == null) return;
+            const outcome = yield* subagentOutcome({
+              providerThread,
+              subagentId: subagent.id,
+              nativeThreadId,
+              startedAt,
+            });
+            if (outcome === undefined) return;
+            yield* writeReleasedSubagentEvents(
+              { threadId, providerSessionId, providerThreadId: providerThread.id, driver },
+              loadedAt,
+              { subagentId: subagent.id, outcome },
+            );
+          });
+          yield* Effect.forEach(
+            subagents,
+            (subagent) =>
+              settle(subagent).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("orchestration-v2.leftover-subagent-settle-failed", {
+                    threadId,
+                    subagentId: subagent.id,
+                    cause,
+                  }),
+                ),
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        },
+      );
 
       // Like restart recovery: an unexpected exit records the work it cancelled on the run that
       // started it and wakes that run, so the agent restarts awaited work instead of waiting on it.
@@ -2723,6 +2810,8 @@ export const layerWithOptions = (
             }
             if (keepIf === undefined)
               yield* candidate.requestEventPermit.withPermits(1)(removeReserved);
+            // A new session must not reuse a process that Force stop is retiring.
+            if (input.retireProcess === true) yield* captured.runtime.retireProcess ?? Effect.void;
             // Physical cleanup starts only after the generation permit is released.
             yield* Deferred.succeed(begin, undefined);
             if (Exit.isFailure(invalidation))
@@ -2771,9 +2860,14 @@ export const layerWithOptions = (
               ? false
               : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           // SCIENT-FORK:END
+          const holdsSkillHooks =
+            probedRuntime.holdsSkillHooks !== undefined &&
+            (yield* probedRuntime.holdsSkillHooks) &&
+            !(yield* isReplacementRequested(probedRuntime));
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
+            holdsSkillHooks ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
             (yield* Ref.get(entry.readyCompactions)).size > 0 ||
@@ -2789,7 +2883,7 @@ export const layerWithOptions = (
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound = runtimeProcessBound || hasListeningAgentServer;
+            const processBound = runtimeProcessBound || hasListeningAgentServer || holdsSkillHooks;
             if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
@@ -2812,6 +2906,7 @@ export const layerWithOptions = (
                 providerSessionId: input.providerSessionId,
                 pinnedForMs: now - pinnedSinceMs,
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
+                ...(holdsSkillHooks ? { skillHooks: true } : {}),
               });
               return "retry";
             }
@@ -3990,7 +4085,20 @@ export const layerWithOptions = (
                 isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
               ),
               Effect.flatMap((loaded) =>
-                loaded ? Effect.succeed(input.providerThread) : runtime.resumeThread(input),
+                loaded
+                  ? Effect.succeed(input.providerThread)
+                  : Effect.gen(function* () {
+                      const loadedAt = yield* DateTime.now;
+                      const resumed = yield* runtime.resumeThread(input);
+                      const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
+                      if (entry?.runtime === runtime) {
+                        yield* settleLeftoverSubagents(runtime, threadId, resumed, loadedAt).pipe(
+                          Effect.ignore({ log: true }),
+                          Effect.forkIn(entry.scope),
+                        );
+                      }
+                      return resumed;
+                    }),
               ),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
@@ -5351,6 +5459,9 @@ export const layerWithOptions = (
                               ...(input.initialNativeThreadId === undefined
                                 ? {}
                                 : { initialNativeThreadId: input.initialNativeThreadId }),
+                              ...(input.requireExistingSession === true
+                                ? { requireExistingSession: true }
+                                : {}),
                               ...(input.initialProviderItemIdentityVersion === undefined
                                 ? {}
                                 : {
@@ -5368,9 +5479,7 @@ export const layerWithOptions = (
                               attributes: { provider: adapter.driver, operation: "open" },
                             }),
                             Effect.provideService(Scope.Scope, sessionScope),
-                            Effect.onExit((exit) =>
-                              Exit.isFailure(exit) ? cleanupOpening : Effect.void,
-                            ),
+                            Effect.onError(() => cleanupOpening),
                             Effect.mapError(
                               (cause) =>
                                 new ProviderSessionOpenError({
@@ -5536,22 +5645,20 @@ export const layerWithOptions = (
                 }),
               )
               .pipe(
-                Effect.onExit((exit) =>
-                  Exit.isSuccess(exit)
-                    ? Effect.void
-                    : Effect.gen(function* () {
-                        const current = (yield* Ref.get(sessions)).get(
-                          sessionKey(input.providerSessionId),
-                        );
-                        if (openedRuntime !== undefined && current?.runtime === openedRuntime) {
-                          yield* releaseEntry({
-                            providerSessionId: input.providerSessionId,
-                            expectedRuntime: openedRuntime,
-                            reason: "manual_shutdown",
-                          }).pipe(Effect.ignoreCause({ log: true }));
-                        }
-                        yield* cleanupOpening;
-                      }),
+                Effect.onError(() =>
+                  Effect.gen(function* () {
+                    const current = (yield* Ref.get(sessions)).get(
+                      sessionKey(input.providerSessionId),
+                    );
+                    if (openedRuntime !== undefined && current?.runtime === openedRuntime) {
+                      yield* releaseEntry({
+                        providerSessionId: input.providerSessionId,
+                        expectedRuntime: openedRuntime,
+                        reason: "manual_shutdown",
+                      }).pipe(Effect.ignoreCause({ log: true }));
+                    }
+                    yield* cleanupOpening;
+                  }),
                 ),
               );
           }),
@@ -5747,6 +5854,7 @@ export const layerWithOptions = (
               throughRunOrdinal: input.throughRunOrdinal,
             },
             ...(input.keepIf === undefined ? {} : { keepIf: input.keepIf }),
+            ...(input.retireProcess === undefined ? {} : { retireProcess: input.retireProcess }),
           });
           // Scope, not presence: open can install a replacement under the same id meanwhile, and
           // a kept entry is rewritten with the same scope.

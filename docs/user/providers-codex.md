@@ -30,8 +30,8 @@ Choose **Set up** next to Codex on the Welcome page, or choose Codex in **Settin
 
 - **Same computer**: OpenAI's sign-in page opens in your browser. Sign in with your ChatGPT account and Scient updates.
 - **Another device**: Scient shows a code. Open the link, enter the code, and sign in. The first time, turn on device code sign-in in your ChatGPT security settings.
-- **API key**: Choose **API key** as the sign-in method and paste your key.
-- **Your own login**: You can also run `codex login` on the environment's machine. To use a custom binary or `CODEX_HOME`, add a Codex instance with **Configure manually**. See [provider setup](./install.md#providers).
+- **API key**: Choose **Use API key** and paste your key.
+- **Your own login**: You can also run `codex login` on the environment's machine. To use a custom binary or `CODEX_HOME`, set **Command** or **Config folder** on the Codex instance. See [provider setup](./install.md#providers).
 
 Scient never asks for or receives the provider password. Codex continues to own its credentials,
 refresh, expiry, and revocation.
@@ -47,7 +47,7 @@ another app using those same account files; Scient explains that scope beside th
 
 ## Computers And Installations
 
-Configure multiple CLI logins with a **shadow home** so work and personal accounts can continue the same threads.
+Configure multiple CLI logins with an **Account folder** (a separate home for credentials) so work and personal accounts can continue the same threads.
 
 Scient never silently replaces a healthy custom or system installation. A Scient-managed copy is
 kept in the app's private data, and removing it does not remove a system or custom Codex install.
@@ -121,8 +121,8 @@ In Settings, your Codex provider can stay like this:
 
 ```text
 Display name: Codex
-CODEX_HOME path: ~/.codex
-Shadow home path: empty
+Config folder: ~/.codex
+Account folder: empty
 ```
 
 Use the guided action in the composer or in **Settings > Providers**. If you deliberately use a
@@ -132,12 +132,12 @@ custom or externally managed Codex runtime, the advanced terminal flow remains a
 
 Add a second Codex instance in **Settings > Providers**:
 
-| Instance       | CODEX_HOME path | Shadow home path    |
-| -------------- | --------------- | ------------------- |
-| Codex Work     | `~/.codex`      | Leave empty         |
-| Codex Personal | `~/.codex`      | `~/.codex_personal` |
+| Instance       | Config folder | Account folder      |
+| -------------- | ------------- | ------------------- |
+| Codex Work     | `~/.codex`    | Leave empty         |
+| Codex Personal | `~/.codex`    | `~/.codex_personal` |
 
-Both instances must use the same **CODEX_HOME path**. Scient prepares the shared
+Both instances must use the same **Config folder**. Scient prepares the shared
 state in the shadow directory; do not populate it by copying your whole Codex
 home.
 
@@ -145,7 +145,7 @@ The shadow account needs its own `auth.json` file. If Codex uses an OS credentia
 store, configure file storage for this setup. See
 [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
 
-Use a completely separate **CODEX_HOME path**, with no shadow home, when you want
+Use a completely separate **Config folder**, with no shadow home, when you want
 separate Codex sessions and configuration. That instance cannot continue threads
 from the other home.
 
@@ -162,7 +162,7 @@ Scient can also run its own Codex runtime on a ChatGPT account connection. Open 
 ## Switch accounts in an existing thread
 
 Choose the other account from the thread's model picker. Scient offers compatible
-Codex instances that share the thread's **CODEX_HOME path**. Changing accounts does
+Codex instances that share the thread's **Config folder**. Changing accounts does
 not move the conversation into a separate Codex home.
 
 If the account is missing from the picker, compare the home paths in provider
@@ -292,8 +292,8 @@ In Scient Settings, name it something obvious:
 
 ```text
 Display name: Codex Work
-CODEX_HOME path: ~/.codex
-Shadow home path: empty
+Config folder: ~/.codex
+Account folder: empty
 ```
 
 ### Set Up The Second Account
@@ -303,8 +303,8 @@ Configure it with a separate shadow home:
 
 ```text
 Display name: Codex Personal
-CODEX_HOME path: ~/.codex
-Shadow home path: ~/.codex_p
+Config folder: ~/.codex
+Account folder: ~/.codex_p
 ```
 
 The equivalent terminal login remains available as an advanced recovery path:
@@ -314,8 +314,8 @@ mkdir -p ~/.codex_p
 CODEX_HOME=~/.codex_p codex login
 ```
 
-The important part is that both providers use the same `CODEX_HOME path`, but only the second one
-has a `Shadow home path`.
+The important part is that both providers use the same `Config folder`, but only the second one
+has a `Account folder`.
 
 ## Which Account Am I Using?
 
@@ -336,19 +336,19 @@ values are stored as server secrets and are not sent back to the app after savin
 
 ## Can I Switch Accounts In An Existing Thread?
 
-Yes, when both Codex providers share the same `CODEX_HOME path`.
+Yes, when both Codex providers share the same `Config folder`.
 
 For example:
 
 ```text
-Codex Work      CODEX_HOME path: ~/.codex
-Codex Personal  CODEX_HOME path: ~/.codex, Shadow home path: ~/.codex_p
+Codex Work      Config folder: ~/.codex
+Codex Personal  Config folder: ~/.codex, Account folder: ~/.codex_p
 ```
 
 Those two providers are considered compatible for continuation, so the locked model picker can show
 both.
 
-If you add a third Codex provider with a completely different `CODEX_HOME path`, Scient treats it
+If you add a third Codex provider with a completely different `Config folder`, Scient treats it
 as a different workspace. It will not be offered for existing threads created under `~/.codex`.
 
 ## If Both Accounts Look The Same
@@ -357,7 +357,7 @@ If two Codex providers show the same account or the same unexpected model list:
 
 1. Check the email in Settings.
 2. Refresh provider status.
-3. Confirm the second provider has `Shadow home path` set.
+3. Confirm the second provider has `Account folder` set.
 4. Confirm the shadow directory has its own `auth.json`.
 5. If you copied `~/.codex` into the shadow directory, first confirm that this really is the
    secondary shadow home and make a backup. Then move its non-`auth.json` entries out of that
@@ -366,7 +366,7 @@ If two Codex providers show the same account or the same unexpected model list:
 
 ## When To Use A Separate CODEX_HOME
 
-Use a totally separate `CODEX_HOME path` only when you want a separate Codex workspace.
+Use a totally separate `Config folder` only when you want a separate Codex workspace.
 
 That means separate sessions and less account switching inside old threads. Most dual-account users
 should use the shared-home plus shadow-home setup instead.

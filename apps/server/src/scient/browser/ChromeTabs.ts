@@ -220,7 +220,13 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
       return status(request.tabId!, loan);
     }
     case "evaluate":
-      return Page.evaluate(cdp, input as Preview.PreviewAutomationEvaluateInput, timeout, check);
+      return Page.evaluate(
+        page,
+        cdp,
+        input as Preview.PreviewAutomationEvaluateInput,
+        timeout,
+        check,
+      );
     case "click":
       await Page.click(
         page,

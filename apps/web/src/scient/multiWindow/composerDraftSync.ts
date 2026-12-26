@@ -89,6 +89,9 @@ export function createComposerDraftCrossWindowSync<
   readonly storage: Partial<StateStorage> | null | undefined;
   readonly key: string;
   readonly version: number;
+  /** Restore image references before comparing drafts, and commit image bytes with the main key. */
+  readonly restore: (state: P) => void;
+  readonly write: (name: string, text: string) => void;
 }) {
   // Unwrapped, unlike resolveStorage: a failed read must reach mergeForWrite, and the
   // caller's storage adapter handles failed writes.
@@ -128,6 +131,7 @@ export function createComposerDraftCrossWindowSync<
     if (typeof raw !== "string") return null;
     if (lastSeen?.raw === raw) return lastSeen.state;
     const state = parseStoredState(raw, options.version) as P | null;
+    if (state) options.restore(state);
     lastSeen = { raw, state };
     return state;
   }
@@ -318,7 +322,7 @@ export function createComposerDraftCrossWindowSync<
       // Writing back only what this window read can undo another window's newer save, which
       // reaches this window's localStorage a moment after it lands.
       if (write && !hasOwnChanges(write)) return;
-      baseStorage.setItem(name, value);
+      options.write(name, value);
       if (write) commitWrite(write, value);
     },
     removeItem: (name) => {
@@ -458,5 +462,5 @@ export function createComposerDraftCrossWindowSync<
     takeBaseline(partialize(store.getState()));
   }
 
-  return { storage, mergeForWrite, attach };
+  return { storage, mergeForWrite, attach, readStored };
 }

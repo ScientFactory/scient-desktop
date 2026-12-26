@@ -242,7 +242,7 @@ export const makeProviderTextSnapshots = Effect.fn(
           duration: "12 seconds",
           orElse: () => new ProviderTextSnapshotError({ reason: "timed-out" }),
         }),
-        Effect.onExit((exit) => (Exit.isFailure(exit) ? releaseTextSnapshot(token) : Effect.void)),
+        Effect.onError(() => releaseTextSnapshot(token)),
       );
     },
   );
@@ -385,6 +385,8 @@ export const makeProviderTextSnapshots = Effect.fn(
 });
 
 type CodexSnapshotTurnContext = {
+  readonly finalAnswerItemIds: ReadonlySet<string>;
+  readonly completedFinalAnswerTexts: ReadonlySet<string>;
   readonly subagent: unknown;
   readonly input: {
     readonly threadId: ThreadId;
@@ -439,8 +441,6 @@ export const makeCodexTextSnapshots = <Context extends CodexSnapshotTurnContext>
   readonly isGenerationEnded: () => boolean;
   readonly activeTurns: Ref.Ref<Map<string, Context>>;
   readonly interruptingNativeTurns: Ref.Ref<Set<string>>;
-  readonly finalAnswerItemIdsByTurn: Ref.Ref<Map<string, Set<string>>>;
-  readonly completedFinalAnswerTextsByTurn: Ref.Ref<Map<string, Set<string>>>;
   readonly turnTerminalizationPermit: Semaphore.Semaphore;
   readonly agentMessageDeltas: Pick<ProviderTextDeltaCoalescer, "withSnapshot" | "withWatermark">;
   readonly buildAgentMessageArtifacts: (
@@ -457,9 +457,7 @@ export const makeCodexTextSnapshots = <Context extends CodexSnapshotTurnContext>
     activeTurns,
     agentMessageDeltas,
     buildAgentMessageArtifacts,
-    completedFinalAnswerTextsByTurn,
     events,
-    finalAnswerItemIdsByTurn,
     interruptingNativeTurns,
     turnTerminalizationPermit,
   } = input;
@@ -504,15 +502,12 @@ export const makeCodexTextSnapshots = <Context extends CodexSnapshotTurnContext>
           yield* agentMessageDeltas.withSnapshot(owner.nativeTurnId, (snapshot) =>
             Effect.gen(function* () {
               const artifacts: ProviderAdapterEvent[] = [];
-              const finalItems = (yield* Ref.get(finalAnswerItemIdsByTurn)).get(owner.nativeTurnId);
-              const completedTexts = (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(
-                owner.nativeTurnId,
-              );
+              const { finalAnswerItemIds: finalItems, completedFinalAnswerTexts: completedTexts } =
+                context;
               for (const item of snapshot.items) {
                 if (
-                  finalItems?.has(item.itemId) &&
-                  ((completedTexts?.size ?? 0) > 0 ||
-                    finalItems.values().next().value !== item.itemId)
+                  finalItems.has(item.itemId) &&
+                  (completedTexts.size > 0 || finalItems.values().next().value !== item.itemId)
                 )
                   return yield* new ProviderTextSnapshotError({
                     reason: "not-native-ready",

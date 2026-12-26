@@ -1,3 +1,4 @@
+import type { ProviderVersionAdvisory } from "@t3tools/client-runtime/provider-update";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderRuntimeOperation } from "@t3tools/contracts/providerLifecycle";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -7,7 +8,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   providerSettingsLifecyclePresentation as presentLifecycle,
   managedVersionAdvisory,
-  type ProviderSettingsVersionAdvisory,
 } from "./providerSettingsLifecyclePresentation";
 
 const providerSettingsLifecyclePresentation = (
@@ -17,7 +17,7 @@ const providerSettingsLifecyclePresentation = (
 ) => presentLifecycle(snapshot, displayName, { ...options, resolve: mSource });
 
 describe("provider settings version action ownership", () => {
-  const advisory: ProviderSettingsVersionAdvisory = {
+  const advisory: ProviderVersionAdvisory = {
     title: "Compatibility warning",
     detail: "Use the supported version.",
     updateCommand: "synthetic-provider update",

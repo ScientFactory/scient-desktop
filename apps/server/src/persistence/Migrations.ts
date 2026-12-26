@@ -584,6 +584,17 @@ export const migrationEntries = [
   ],
   [191, "RefreshEscapeSearchText", () => import("./Migrations/191_RefreshEscapeSearchText.ts")],
   [192, "WorkflowStepMessage", () => import("./Migrations/192_WorkflowStepMessage.ts")],
+  [
+    193,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/193_DeletedThreadCleanupClaims.ts"),
+  ],
+  [
+    194,
+    "LatestAuthoredMessageIndex",
+    () => import("./Migrations/194_LatestAuthoredMessageIndex.ts"),
+  ],
+  [195, "FewerEventIndexWrites", () => import("./Migrations/195_FewerEventIndexWrites.ts")],
   // SCIENT-FORK:END
 ] as const;
 
@@ -593,7 +604,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // SCIENT-FORK:START — T3's long migrations at their ids in Scient's immutable ledger.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   64, 66, 68, 70, 72, 73, 76, 77, 85, 86, 89, 90, 92, 96, 98, 99, 103, 135, 138, 139, 145, 158, 162,
-  170, 171, 173, 175, 178, 191,
+  170, 171, 173, 175, 178, 191, 194, 195,
 ]);
 // SCIENT-FORK:END
 
@@ -780,7 +791,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   yield* Effect.gen(function* () {
     // SCIENT-FORK:START — T3's 139, 149 and 153 at their ids in Scient's immutable ledger.
     const prefetch =
-      latestRecordedId > 0 && pending.some(([id]) => id === 145 || id === 158 || id === 162)
+      latestRecordedId > 0 &&
+      pending.some(([id]) => id === 145 || id === 158 || id === 162 || id === 195)
         ? yield* migrationPrefetch()
         : undefined;
     // SCIENT-FORK:END

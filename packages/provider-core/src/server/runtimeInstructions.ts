@@ -12,6 +12,8 @@ export const AGENT_FEEDBACK_INSTRUCTIONS = {
 // SCIENT-FORK:START — prefer integrated PR tools without blocking alternatives.
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
+If the user wants no PR links or this thread open after merges, unlink_pull_request each PR you open, even via CLI. Never link it. Watch only if asked. To keep the thread open, call scient_thread_organize unsettle before merging.
+Otherwise follow these rules.
 Immediately after creating, taking over or pushing a PR, call link_pull_request (link_pull_requests for several) with full URLs for every stack layer. Only pull_request_create links automatically. Report linking failures. Skip review-only and background PRs. Prefer Scient PR/CI tools.
 When asked to monitor or blocked on PR checks or reviews (including merges), even after an earlier unwatch, finish updates and pushes, then call watch_pull_request last unless already watching. Otherwise act or hand back. Links and watches survive pushes. End monitoring with unwatch_pull_request.
 For standalone GitHub Actions use watch_workflow_run per URL. Approval waits stay watched. Completion stops it. Stop early with unwatch_workflow_run.

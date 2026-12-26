@@ -118,6 +118,7 @@ export type ModelPickerItem = {
   isLegacy?: boolean | undefined;
   /** Provider-reported compact cost label (e.g. `"0.5×"`); absent when unknown. */
   providerCostLabel?: string | undefined;
+  notice?: string;
   isUnavailable?: boolean | undefined;
 };
 
@@ -602,6 +603,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           ...(model.badge ? { badge: model.badge } : {}),
           ...(model.isLegacy ? { isLegacy: true } : {}),
           ...(model.providerCostLabel ? { providerCostLabel: model.providerCostLabel } : {}),
+          ...(model.notice ? { notice: model.notice } : {}),
           ...(model.isUnavailable ? { isUnavailable: true } : {}),
           instanceId,
           driverKind: entry.driverKind,
@@ -1456,6 +1458,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         providerBadgeText={badgeTextByInstanceId.get(model.instanceId)}
                         showNewBadge={model.badge === "new"}
                         unavailable={model.isUnavailable === true}
+                        notice={model.notice}
                         jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                         disabledReason={disabledReason}
                         onToggleFavorite={toggleFavorite}

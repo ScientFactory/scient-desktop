@@ -10,10 +10,9 @@ import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
-import { resolveStorage } from "./lib/storage";
 import {
   normalizeScientRightPanelSurface,
   type ScientRightPanelSurface,
@@ -1206,12 +1205,15 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
 const rightPanelWindowSync = createRightPanelWindowSync({
   key: RIGHT_PANEL_STORAGE_KEY,
   version: RIGHT_PANEL_STORAGE_VERSION,
-  storage: resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
 });
 // SCIENT-FORK:END
 
-// One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
+// One counter for file tabs and the file dialog: viewers remember handled requests across remounts.
 let lastFileRevealRequestId = 0;
+
+export function nextFileRevealRequestId(): number {
+  return ++lastFileRevealRequestId;
+}
 
 function subagentsKeyIds(key: string | undefined): string[] {
   if (!key) return [];
@@ -1621,12 +1623,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               lastFileRevealRequestId,
               existing?.revealRequestId ?? 0,
             );
-            const revealRequestId = ++lastFileRevealRequestId;
             const preview = tabMode === "preview" && (!existing || isPreviewFileSurface(existing));
             const surface = fileSurface(
               relativePath,
               normalizeRevealLine(line),
-              revealRequestId,
+              nextFileRevealRequestId(),
               preview ? "preview" : "kept",
               options,
             );
@@ -2040,9 +2041,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 : { ...visibility, popoverOpen: !visibility.popoverOpen },
           ),
         })),
-      removeThread: (ref) =>
+      removeThread: (ref) => {
+        const threadKey = scopedThreadKey(ref);
+        rightPanelWindowSync.forget(threadKey);
         set((state) => {
-          const threadKey = scopedThreadKey(ref);
           if (
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
@@ -2068,13 +2070,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             closeRevisionByThreadKey,
             terminalObservationsByThreadKey,
           };
-        }),
+        });
+      },
     }),
     {
       name: RIGHT_PANEL_STORAGE_KEY,
       version: RIGHT_PANEL_STORAGE_VERSION,
       // SCIENT-FORK:START — app windows share the persisted side panel state; saves merge per thread.
-      storage: createJSONStorage(() => rightPanelWindowSync.storage),
+      storage: rightPanelWindowSync.storage,
       // SCIENT-FORK:END
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
