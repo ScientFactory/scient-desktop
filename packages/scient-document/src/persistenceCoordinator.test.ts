@@ -212,6 +212,43 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
     },
   );
 
+  it.each([
+    { read: "came back cut short", disk: { truncated: true } },
+    { read: "found the file read-only", disk: { readOnly: true } },
+    { read: "worked", disk: {} },
+  ])("writes nothing over the file after a background read that $read", async ({ disk }) => {
+    installSaveClock();
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      reconcile: () => null,
+      trackSourceChanges: false,
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "disconnected"),
+    });
+    h.coordinator.change("a=mine\nb=1\n");
+    h.setDisk("a=theirs\nb=1\n");
+    h.read.mockRejectedValueOnce("offline");
+    expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+    h.read.mockImplementationOnce(async () => ({ ...h.disk(), ...disk }));
+    h.coordinator.setConnected(true);
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(60_000);
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.disk().source).toBe("a=theirs\nb=1\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: true, savePaused: true });
+    expect(h.coordinator.getSnapshot().error).not.toBeNull();
+
+    void h.coordinator.flushNow();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe("a=mine\nb=1\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      pending: false,
+      savePaused: false,
+      error: null,
+      recoverySource: "a=theirs\nb=1\n",
+    });
+  });
+
   it("verifies the failed intent before publishing a later edit", async () => {
     installSaveClock();
     const h = fixture();
@@ -230,7 +267,13 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
     const h = fixture({ keepLocalOverConflicts: true });
     h.coordinator.change("a=mine\nb=1\n");
     h.setDisk("a=theirs\nb=1\n");
+    const paused: boolean[] = [];
+    h.coordinator.subscribe(() => {
+      const { conflict, savePaused } = h.coordinator.getSnapshot();
+      if (conflict !== null) paused.push(savePaused);
+    });
     expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+    expect(paused[0]).toBe(true);
     expect(h.disk().source).toBe("a=theirs\nb=1\n");
     expect(h.write).toHaveBeenCalledTimes(1);
     // The review's step (M3): nothing is written once the flush has ended.
@@ -641,6 +684,34 @@ describe("DocumentPersistenceCoordinator.replaceIo", () => {
     expect(io.write).toHaveBeenCalledOnce();
     expect(h.write).not.toHaveBeenCalled();
   });
+
+  it("forgets a save sent to the old path", async () => {
+    installSaveClock();
+    const h = fixture({ keepLocalOverConflicts: true });
+    h.write.mockRejectedValueOnce("lost");
+    h.coordinator.change("a=2\nb=1\n");
+    await vi.advanceTimersByTimeAsync(debounceMs);
+    h.coordinator.change("a=1\nb=1\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const release = h.coordinator.holdForRename()!;
+    const { write, read } = h;
+    expect(h.coordinator.replaceIo(release, { write, read, classifyFailure })).toBe(true);
+    release();
+    // The same text at the new path is someone else's.
+    h.setDisk("a=2\nb=1\n");
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.coordinator.getSnapshot().draftSource).toBe("a=2\nb=1\n");
+    // So a change there merges with typing that goes on past the save it refuses.
+    h.write.mockImplementationOnce(async () => {
+      h.setDisk("a=2\nb=9\n");
+      h.coordinator.change("a=4\nb=1\n");
+      throw "conflict";
+    });
+    h.coordinator.change("a=3\nb=1\n");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(h.disk().source).toBe("a=4\nb=9\n");
+  });
 });
 
 describe("DocumentPersistenceCoordinator mutation outcomes", () => {
@@ -699,6 +770,47 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
+  it("goes on saving when another editor takes a draft whose conflict could not be replaced", async () => {
+    installSaveClock();
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      draftSource: "a=2\nb=1\n",
+      initialConflict: { externalSource: "a=9\nb=1\n", externalRevision: "earlier" },
+    });
+    h.setDisk("a=8\nb=1\n");
+    h.coordinator.change("a=2\nb=3\n");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.coordinator.getSnapshot().error).not.toBeNull();
+    h.coordinator.yieldToOtherEditor();
+    await vi.advanceTimersByTimeAsync(60_000);
+    // The other editor's "a" stands; only what was typed here is added.
+    expect(h.disk().source).toBe("a=8\nb=3\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
+  });
+
+  it("asks, rather than bring back undone text, when an earlier session's save had landed", async () => {
+    const landed: DocumentSaveIntent = {
+      mutationId: "landed-before-restart",
+      source: "a=2\nb=1\n",
+      expectedRevision: "r0",
+      editVersion: 1,
+    };
+    // The person undid a=2 before the app closed, and another program then set b=9.
+    const h = fixture({
+      initialPublication: landed,
+      draftSource: "a=1\nb=1\n",
+      keepLocalOverConflicts: true,
+    });
+    h.setDisk("a=2\nb=9\n");
+    expect(await h.coordinator.flushNow()).toBe(false);
+    expect(h.disk().source).toBe("a=2\nb=9\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      draftSource: "a=1\nb=1\n",
+      restoredDraft: true,
+      conflict: { externalSource: "a=2\nb=9\n" },
+    });
+  });
+
   it.each(["target_changed", "operation"] as const)(
     "goes on saving after %s, showing the failure only once it lasts",
     async (kind) => {
@@ -728,6 +840,61 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     },
   );
 
+  it("backs off and shows a lasting failure once while the person goes on typing", async () => {
+    installSaveClock();
+    let full = true;
+    const h = fixture({ classifyFailure: () => "transient" });
+    const save = h.write.getMockImplementation()!;
+    h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+    const shown: unknown[] = [];
+    h.coordinator.subscribe(() => {
+      const { error } = h.coordinator.getSnapshot();
+      if (error !== (shown.at(-1) ?? null)) shown.push(error);
+    });
+    const typeFor = async (seconds: number) => {
+      for (let second = 0; second < seconds; second += 1) {
+        h.coordinator.change(`${h.coordinator.getSnapshot().draftSource}k${second}=1\n`);
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+    };
+    await typeFor(4);
+    expect(shown).toEqual([]);
+    await typeFor(56);
+    expect(h.write).toHaveBeenCalledTimes(6);
+    expect(shown).toEqual(["full"]);
+    full = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(shown).toEqual(["full", null]);
+    expect(h.disk().source).toBe(h.coordinator.getSnapshot().draftSource);
+    // The next save that fails is a new one: quiet and quick again.
+    full = true;
+    h.write.mockClear();
+    await typeFor(4);
+    expect(h.write).toHaveBeenCalledTimes(3);
+    expect(shown).toEqual(["full", null]);
+    // So does text whose check fails before any save of it, asked for before or after typing.
+    full = false;
+    const read = h.read.getMockImplementation()!;
+    for (const check of [
+      () => h.coordinator.noteFreshnessHint(),
+      () => h.coordinator.noteMutationFailure("unknown"),
+    ]) {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
+      h.write.mockClear();
+      h.read.mockImplementation(() => Promise.reject("closed"));
+      check();
+      h.coordinator.change("a=2\n");
+      check();
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(h.write).not.toHaveBeenCalled();
+      h.read.mockImplementation(read);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(h.disk().source).toBe("a=2\n");
+      h.coordinator.change("a=3\n");
+    }
+  });
+
   it("goes on after a conflict meets a save already failing", async () => {
     installSaveClock();
     let attempts = 0;
@@ -750,6 +917,137 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       error: null,
       pending: false,
       baselineRevision: "saved",
+    });
+  });
+
+  // The save of a=2 fails, the person goes on, and the file meanwhile holds `theirs`.
+  it.each([
+    [
+      "changed nothing, so typing on merges",
+      ["unchanged"],
+      "a=1\nb=9\n",
+      "a=5\nb=1\n",
+      "a=5\nb=9\n",
+    ],
+    [
+      "changed nothing, so an undo takes the same text from elsewhere",
+      ["unchanged"],
+      "a=2\nb=1\n",
+      "a=1\nb=1\n",
+      "a=2\nb=1\n",
+    ],
+    ["changed nothing, so an undo merges", ["unchanged"], "a=1\nb=9\n", "a=1\nb=1\n", "a=1\nb=9\n"],
+    [
+      "may have landed, before another that changed nothing",
+      ["lost", "unchanged"],
+      "a=2\nb=9\n",
+      "a=1\nb=1\n",
+      "a=1\nb=1\n",
+    ],
+  ])("after a failed save that %s", async (_, failures, theirs, next, saved) => {
+    installSaveClock();
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "transient"),
+      describeOutcome: (error) => (error === "unchanged" ? "unchanged" : null),
+    });
+    for (const failure of failures) h.write.mockRejectedValueOnce(failure);
+    h.coordinator.change("a=2\nb=1\n");
+    await vi.advanceTimersByTimeAsync(debounceMs);
+    if (failures.length > 1) {
+      h.coordinator.change("a=3\nb=1\n");
+      await vi.advanceTimersByTimeAsync(400);
+    }
+    expect(h.write).toHaveBeenCalledTimes(failures.length);
+    h.setDisk(theirs);
+    h.coordinator.change(next);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.disk().source).toBe(saved);
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      draftSource: saved,
+      pending: false,
+      // What a save replaced is offered back.
+      recoverySource: saved === next ? theirs : null,
+    });
+  });
+
+  it.each([
+    { since: "" },
+    { since: " and the app reconnected", reconnects: true },
+    { since: " and a check failed", checkFails: true },
+    { since: " and the edit was undone", next: "a=1\n" },
+  ])(
+    "settles once a merge the view put off twice is taken, after a save failed for long$since",
+    async ({ next = "a=3\n", reconnects = false, checkFails = false }) => {
+      installSaveClock();
+      let full = true;
+      let composing = true;
+      const h = fixture({
+        classifyFailure: () => "transient",
+        describeOutcome: () => "unchanged",
+        prepareExternalUpdate: () => (composing ? "defer" : () => {}),
+      });
+      const save = h.write.getMockImplementation()!;
+      h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+      h.coordinator.change("a=2\nb=1\n");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.coordinator.getSnapshot().error).toBe("full");
+      h.coordinator.change(`${next}b=1\n`);
+      h.setDisk("a=1\nb=9\n");
+      full = false;
+      if (checkFails) h.read.mockRejectedValueOnce("unreadable");
+      if (reconnects) {
+        h.coordinator.setConnected(false);
+        h.coordinator.setConnected(true);
+      }
+      await vi.advanceTimersByTimeAsync(60_000);
+      h.coordinator.resumeExternalUpdates();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.write).toHaveBeenCalledTimes(4);
+      composing = false;
+      h.coordinator.resumeExternalUpdates();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.disk().source).toBe(`${next}b=9\n`);
+      expect(h.coordinator.getSnapshot()).toMatchObject({
+        draftSource: `${next}b=9\n`,
+        pending: false,
+        error: null,
+      });
+    },
+  );
+
+  it.each([
+    ["the version", false],
+    ["the newest of two versions", true],
+  ])("offers back %s that a save replaced after failing for long", async (_, again) => {
+    installSaveClock();
+    let full = false;
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      reconcile: () => null,
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "transient"),
+    });
+    const save = h.write.getMockImplementation()!;
+    h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+    h.setDisk("b=8\n");
+    h.read.mockImplementationOnce(async () => {
+      full = true;
+      return h.disk();
+    });
+    h.coordinator.change("a=2\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    if (again) {
+      h.setDisk("b=9\n");
+      h.coordinator.change("a=3\n");
+    }
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.coordinator.getSnapshot()).toMatchObject({ error: "full", recoverySource: null });
+    full = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.disk().source).toBe(again ? "a=3\n" : "a=2\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      pending: false,
+      recoverySource: again ? "b=9\n" : "b=8\n",
     });
   });
 

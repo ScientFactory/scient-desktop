@@ -1,18 +1,19 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   MarkdownPersistenceRegistry,
   documentKeepsCheckpoint,
   documentReconcileStrategy,
   type MarkdownPersistenceLease,
 } from "./markdownPersistenceRegistry";
-import type {
-  DocumentRenameIntent,
-  MetadataFileRenameIntent,
-  MetadataFileRenameCheckpoint,
-  MarkdownDraftCheckpoint,
-  MarkdownDraftCheckpointStore,
+import {
+  MarkdownDraftCheckpointWriter,
+  type DocumentRenameIntent,
+  type MetadataFileRenameIntent,
+  type MetadataFileRenameCheckpoint,
+  type MarkdownDraftCheckpoint,
+  type MarkdownDraftCheckpointStore,
 } from "./markdownDraftCheckpoint";
 import type {
   MarkdownPersistenceTarget,
@@ -39,6 +40,8 @@ function fixture(extension = "md") {
   const records = new Map<string, MarkdownDraftCheckpoint>();
   const controls = {
     failure: null as "quota" | "cas" | "destination" | null,
+    /** Runs when the landed rename's receipt is being cleared from the new path's copy. */
+    clearing: null as null | (() => void),
     lostReply: false,
     connected: true,
     beforeDispatch: null as null | ((intent: DocumentRenameIntent) => void),
@@ -54,6 +57,8 @@ function fixture(extension = "md") {
       if (controls.failure === "cas") return false;
       if (controls.failure === "destination" && key === projectFileOperationKey(destination))
         return false;
+      if (key === projectFileOperationKey(destination) && !next?.renameIntent)
+        controls.clearing?.();
       if (records.get(key)?.token !== token) return false;
       if (next) records.set(key, next);
       else records.delete(key);
@@ -74,7 +79,8 @@ function fixture(extension = "md") {
       disk.set(target.relativePath, { source: intent.source, revision });
       return { revision };
     },
-    classifyFailure: () => "terminal",
+    classifyFailure: (error) =>
+      error instanceof Error && error.message === "revision conflict" ? "conflict" : "terminal",
     project: () => {},
     subscribe: ({ connected }) => {
       connections.add(connected);
@@ -84,8 +90,9 @@ function fixture(extension = "md") {
       };
     },
   });
-  const registry = () =>
+  const registry = (options: { readonly cleanLimit?: number } = {}) =>
     new MarkdownPersistenceRegistry({
+      ...options,
       checkpointStore: store,
       createTransport,
       keepsCheckpoint: documentKeepsCheckpoint,
@@ -297,6 +304,167 @@ describe("durable open-document rename", () => {
     expect(h.disk.get(h.destination.relativePath)?.source).toBe("unpublished native source");
     expect(h.records.get(projectFileOperationKey(h.destination))?.renameIntent).toBeNull();
     reconstructed.release();
+  });
+
+  /** Counts tries to clear a receipt. The cap ends a loop that never waits, which would hang. */
+  function countClears(): () => number {
+    const clear = MarkdownDraftCheckpointWriter.prototype.clearRename;
+    const spy = vi.spyOn(MarkdownDraftCheckpointWriter.prototype, "clearRename");
+    spy.mockImplementation(function (this: MarkdownDraftCheckpointWriter, ...args) {
+      return spy.mock.calls.length > 1_000 ? new Promise(() => {}) : clear.apply(this, args);
+    });
+    onTestFinished(() => spy.mockRestore());
+    return () => spy.mock.calls.length;
+  }
+
+  it.each([
+    ["storage fails", true],
+    ["another window holds the copy", false],
+  ])(
+    "clears a landed rename's receipt at a bounded pace while %s, then renames again",
+    async (_, savesMeanwhile) => {
+      const h = fixture();
+      const lease = await h.registry().open(h.from, {});
+      const key = projectFileOperationKey(h.destination);
+      const clears = countClears();
+      h.controls.clearing = () => {
+        if (savesMeanwhile) throw new Error("storage unavailable");
+        h.records.set(key, { ...h.records.get(key)!, token: "other window" });
+      };
+      expect((await h.run(lease)).kind).toBe("repair");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(clears()).toBeGreaterThan(3);
+      expect(clears()).toBeLessThan(12);
+      expect(lease.change("typed meanwhile", lease.getSnapshot().editVersion)).toBe(true);
+      expect(await lease.flushNow()).toBe(savesMeanwhile);
+      h.controls.clearing = null;
+      if (!savesMeanwhile) h.records.delete(key);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.disk.get("b.md")?.source).toBe("typed meanwhile");
+      expect(h.records.get(key)?.renameIntent ?? null).toBeNull();
+      const again = await h.run(lease, { destination: { ...h.destination, relativePath: "c.md" } });
+      expect(again.kind).toBe("moved");
+      lease.release();
+    },
+  );
+
+  it("goes on clearing a landed rename's receipt after the document closes", async () => {
+    const h = fixture();
+    const registry = h.registry({ cleanLimit: 0 });
+    const lease = await registry.open(h.from, {});
+    h.controls.clearing = () => {
+      throw new Error("storage unavailable");
+    };
+    expect((await h.run(lease)).kind).toBe("repair");
+    lease.release();
+    h.disk.set("other.md", { source: "other", revision: "other-revision" });
+    (await registry.open({ ...h.from, relativePath: "other.md" }, {})).release();
+    h.controls.clearing = null;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.records.size).toBe(0);
+  });
+
+  interface Interruption {
+    readonly interruption: string;
+    readonly interrupt: (
+      controls: ReturnType<typeof fixture>["controls"],
+      lease: MarkdownPersistenceLease,
+    ) => void;
+    readonly closes: boolean;
+    readonly cleanLimit?: number;
+    readonly outcome: "attention" | "failed";
+  }
+  it.each<Interruption>([
+    {
+      interruption: "the document closed while its intent was stored, and others opened",
+      interrupt: (controls, lease) => (controls.beforeReplace = async () => lease.release()),
+      closes: true,
+      cleanLimit: 0,
+      outcome: "failed",
+    },
+    {
+      interruption: "the document closed while the server moved the file",
+      interrupt: (controls, lease) => (controls.beforeDispatch = () => lease.release()),
+      closes: true,
+      outcome: "attention",
+    },
+    {
+      interruption: "its reply was lost and the person typed on",
+      interrupt: (controls) => (controls.lostReply = true),
+      closes: false,
+      outcome: "attention",
+    },
+    {
+      interruption: "its receipt could not be stored",
+      interrupt: (controls) => (controls.beforeDispatch = () => (controls.failure = "quota")),
+      closes: false,
+      outcome: "attention",
+    },
+  ])(
+    "finishes a rename, and saves again, after $interruption",
+    async ({ interrupt, closes, cleanLimit, outcome }) => {
+      const h = fixture();
+      const registry = h.registry(cleanLimit === undefined ? {} : { cleanLimit });
+      let lease = await registry.open(h.from, {});
+      interrupt(h.controls, lease);
+      expect((await h.run(lease)).kind).toBe(outcome);
+      Object.assign(h.controls, {
+        beforeReplace: null,
+        beforeDispatch: null,
+        failure: null,
+        lostReply: false,
+      });
+      if (closes) {
+        h.disk.set("other.md", { source: "other", revision: "other-revision" });
+        (await registry.open({ ...h.from, relativePath: "other.md" }, {})).release();
+        await vi.advanceTimersByTimeAsync(90_000);
+        lease = await registry.open(h.from, {});
+      } else {
+        expect(lease.change("typed on", lease.getSnapshot().editVersion)).toBe(true);
+      }
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await h.run(lease)).kind).toBe("moved");
+      expect(lease.change("typed after", lease.getSnapshot().editVersion)).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.disk.get("b.md")?.source).toBe("typed after");
+      lease.release();
+    },
+  );
+
+  it("saves text typed on after a lost reply over a changed destination, and offers that back", async () => {
+    const h = fixture();
+    const lease = await h.registry().open(h.from, {});
+    h.controls.lostReply = true;
+    expect((await h.run(lease)).kind).toBe("attention");
+    h.controls.lostReply = false;
+    expect(lease.change("typed on", lease.getSnapshot().editVersion)).toBe(true);
+    h.disk.set("b.md", { source: "changed there", revision: "changed-revision" });
+    expect((await h.run(lease)).kind).toBe("moved");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.disk.get("b.md")?.source).toBe("typed on");
+    expect(lease.getSnapshot()).toMatchObject({ pending: false, recoverySource: "changed there" });
+    lease.release();
+  });
+
+  it("forgets a rename refused because another window holds the copy", async () => {
+    const h = fixture();
+    const lease = await h.registry().open(h.from, {});
+    const key = projectFileOperationKey(h.from);
+    h.records.set(key, {
+      token: "other window",
+      baselineSource: "original source",
+      baselineRevision: "original-revision",
+      draftSource: "typed there",
+    });
+    expect((await h.run(lease)).kind).toBe("failed");
+    expect(h.receipts.size).toBe(0);
+    h.records.delete(key);
+    expect(lease.change("typed here", lease.getSnapshot().editVersion)).toBe(true);
+    expect(await lease.flushNow()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.records.size).toBe(0);
+    expect((await h.run(lease)).kind).toBe("moved");
+    lease.release();
   });
 
   it("does not adopt another destination after a lost response", async () => {

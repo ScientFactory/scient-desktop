@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import type { MarkdownPersistenceTransport } from "./markdownPersistenceTransport";
 import {
+  asRecoveryCopyFailure,
   RecoveryCopyFailure,
   recoveryCopyFailureKind,
   type MarkdownDraftCheckpoint,
@@ -16,6 +17,7 @@ vi.mock("./markdownPersistenceTransport", () => ({ createMarkdownPersistenceTran
 import {
   adoptRendererRegistry,
   documentKeepsCheckpoint,
+  documentReconcileStrategy,
   MarkdownPersistenceRegistry,
   type MarkdownPersistenceTarget,
 } from "./markdownPersistenceRegistry";
@@ -807,16 +809,19 @@ describe("the registry a renderer keeps across hot reloads", () => {
 
 describe("Markdown checkpoint admission", () => {
   it.each([
-    ["A", "B", "B", false],
-    ["B", "B", "B", false],
-    ["C", "B", "B", true],
-    ["C", "A", "A", true],
-  ])("recovers draft against fresh disk %s", async (disk, draft, expected, conflict) => {
+    ["A", "B", "B", false, null],
+    ["B", "B", "B", false, null],
+    ["C", "B", "B", true, null],
+    ["C", "A", "A", true, null],
+    // An older build's stuck state changes nothing: a newer file is still asked about.
+    ["C", "B", "B", true, "outcome_unknown" as const],
+  ])("recovers draft against fresh disk %s", async (disk, draft, expected, conflict, attention) => {
     const checkpoint = {
       token: "checkpoint",
       baselineSource: "A",
       baselineRevision: "rA",
       draftSource: draft,
+      attention,
     };
     const store = { read: vi.fn(async () => checkpoint), replace: vi.fn(async () => true) };
     const write = vi.fn(async () => ({ revision: "written" }));
@@ -1657,6 +1662,389 @@ describe("durable publication admission", () => {
       reopened.release();
     },
   );
+
+  /** Registries that share a disk and recovery storage, as an app's windows do. */
+  function windows() {
+    const { store, values } = durableStore();
+    let session = 0;
+    const world = {
+      disk: { source: "one\n\ntwo\n", revision: "r1" },
+      full: false,
+      /** What of the file never answers. */
+      hangs: null as "read" | "write" | null,
+      /** How many of the next looks at the recovery copy fail. */
+      copyFailures: 0,
+      values,
+      open: () => registry(),
+      /** Every window so far is gone, with whatever it had not stored. */
+      crash: () => void (session += 1),
+    };
+    const registry = () => {
+      const started = session;
+      const alive = <T>(run: () => Promise<T>) =>
+        started === session ? run() : new Promise<never>(() => {});
+      return new MarkdownPersistenceRegistry({
+        checkpointStore: {
+          read: (key) =>
+            alive(async () => {
+              if (world.copyFailures-- > 0) throw asRecoveryCopyFailure(new Error("closed"));
+              return store.read(key);
+            }),
+          replace: (...args) => alive(() => store.replace(...args)),
+        },
+        keepsCheckpoint: documentKeepsCheckpoint,
+        reconcile: documentReconcileStrategy,
+        createTransport: () => ({
+          ...transport(
+            (intent) =>
+              alive(async () => {
+                if (world.full) throw new Error("disk full");
+                if (world.hangs === "write") await new Promise(() => {});
+                if (intent.expectedRevision !== world.disk.revision)
+                  throw new Error("revision conflict");
+                world.disk = { source: intent.source, revision: `r:${intent.source}` };
+                return { revision: world.disk.revision };
+              }),
+            () =>
+              alive(() =>
+                world.hangs === "read" ? new Promise(() => {}) : Promise.resolve(world.disk),
+              ),
+          ),
+          classifyFailure: () => (world.full ? "transient" : "conflict"),
+          describeOutcome: () => "unchanged",
+        }),
+      });
+    };
+    return world;
+  }
+
+  it.each([
+    { order: "neither had unsaved text", unsaved: false },
+    { order: "the first had unsaved text", unsaved: true },
+  ])(
+    "saves both windows' edits, one after the other, when $order as the second opened",
+    async ({ unsaved }) => {
+      const world = windows();
+      const a = await world.open().open(target);
+      if (!unsaved) {
+        const b = await world.open().open(target);
+        a.change("one A\n\ntwo\n", 0);
+        b.change("one\n\ntwo B\n", 0);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(b.getSnapshot()).toMatchObject({ pending: false, error: null });
+        expect(b.getRecoveryCopyStatus?.()).toBeNull();
+      } else {
+        a.change("one A\n\ntwo\n", 0);
+        await vi.advanceTimersByTimeAsync(210);
+        expect(world.values.size).toBe(1);
+        await world.open().open(target);
+        await vi.advanceTimersByTimeAsync(60_000);
+        a.change("one A\n\ntwo B\n", a.getSnapshot().editVersion);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(a.getSnapshot()).toMatchObject({ pending: false, error: null });
+      }
+      expect(world.disk.source).toBe("one A\n\ntwo B\n");
+      expect(world.values.size).toBe(0);
+    },
+  );
+
+  it.each([
+    ["notes.md", "one A\n\ntwo\n"],
+    ["paper.tex", "one\n\ntwo B\n"],
+  ])(
+    "takes the other window's save of %s after undoing one that had to wait for it",
+    async (relativePath, undone) => {
+      const world = windows();
+      const a = await world.open().open({ ...target, relativePath });
+      const b = await world.open().open({ ...target, relativePath });
+      world.full = true;
+      a.change("one A\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(600);
+      b.change(undone, 0);
+      expect(await b.flushNow()).toBe(false);
+      world.full = false;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(world.disk.source).toBe("one A\n\ntwo\n");
+      b.change("one\n\ntwo\n", b.getSnapshot().editVersion);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe("one A\n\ntwo\n");
+      expect(b.getSnapshot()).toMatchObject({ draftSource: "one A\n\ntwo\n", pending: false });
+    },
+  );
+
+  it.each([
+    { next: "saves newer text", text: "one New\n\ntwo\n", flush: true, closes: true },
+    { next: "undoes it", text: "one\n\ntwo\n", flush: false, closes: true },
+    { next: "types on", text: "one New\n\ntwo\n", flush: false, closes: true },
+    { next: "types on beside it", text: "one New\n\ntwo\n", flush: false, closes: false },
+  ])(
+    "leaves the file alone in a window that only inherited the draft when its writer $next",
+    async ({ text, flush, closes }) => {
+      const world = windows();
+      const a = await world.open().open(target);
+      a.change("one Old\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(220);
+      const b = await world.open().open(target);
+      expect(b.getSnapshot().draftSource).toBe("one Old\n\ntwo\n");
+      if (closes) b.release();
+      a.change(text, a.getSnapshot().editVersion);
+      if (flush) expect(await a.flushNow()).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      b.noteFreshnessHint();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe(text);
+      expect(world.values.size).toBe(0);
+      expect(b.getSnapshot()).toMatchObject({ pending: false, error: null });
+      if (!closes) expect(b.getSnapshot().draftSource).toBe(text);
+    },
+  );
+
+  it("saves only what was typed in a window that inherited a draft its writer then undid", async () => {
+    const world = windows();
+    const a = await world.open().open(target);
+    a.change("one Old\n\ntwo\n", 0);
+    await vi.advanceTimersByTimeAsync(220);
+    const b = await world.open().open(target);
+    a.change("one\n\ntwo\n", a.getSnapshot().editVersion);
+    await vi.advanceTimersByTimeAsync(100);
+    b.change("one Old\n\ntwo B\n", b.getSnapshot().editVersion);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(world.disk.source).toBe("one\n\ntwo B\n");
+    expect(b.getSnapshot()).toMatchObject({ pending: false, error: null });
+    expect(world.values.size).toBe(0);
+  });
+
+  it("takes back a change from elsewhere that was undone while a draft was reopened twice", async () => {
+    const world = windows();
+    const outside = (first: string, revision: string) => {
+      world.crash();
+      world.disk = { source: `${first}\n\nspacer\n\ntwo\n`, revision };
+    };
+    outside("one", "r1");
+    const written = await world.open().open(target);
+    written.change("one A\n\nspacer\n\ntwo B\n", 0);
+    await vi.advanceTimersByTimeAsync(300);
+    outside("one A", "r2");
+    // The draft stays the same text; only what it is based on has changed.
+    await world.open().open(target);
+    await vi.advanceTimersByTimeAsync(300);
+    outside("one", "r3");
+    await world.open().open(target);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(world.disk.source).toBe("one\n\nspacer\n\ntwo B\n");
+  });
+
+  it.each([
+    { path: "notes.md", later: "one Later\n\ntwo\n", choice: "keep" as const },
+    { path: "notes.md", later: "one Later\n\ntwo\n", choice: "file" as const },
+    // LaTeX never merges, so an edit elsewhere in the file is a conflict too.
+    { path: "paper.tex", later: "one\n\ntwo Later\n", choice: "keep" as const },
+  ])(
+    "asks before text that waited for another window replaces its newer save of $path ($choice)",
+    async ({ path, later, choice }) => {
+      const world = windows();
+      const other = world.open();
+      const a = await world.open().open({ ...target, relativePath: path });
+      const b = await other.open({ ...target, relativePath: path });
+      world.full = true;
+      a.change("one A\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(600);
+      b.change("one B\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(300);
+      b.change("one B1\n\ntwo\n", b.getSnapshot().editVersion);
+      await vi.advanceTimersByTimeAsync(300);
+      b.release();
+      a.change(later, a.getSnapshot().editVersion);
+      world.full = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe(later);
+      expect(a.getSnapshot()).toMatchObject({ pending: false, error: null });
+
+      // Typing on neither settles it nor leaves the text out of the copy.
+      const again = await other.open({ ...target, relativePath: path });
+      expect(again.getSnapshot()).toMatchObject({ restoredDraft: true, error: null });
+      again.change("one B2\n\ntwo\n", again.getSnapshot().editVersion);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe(later);
+      expect(again.getSnapshot()).toMatchObject({ restoredDraft: true });
+
+      world.crash();
+      const reopened = await world.open().open({ ...target, relativePath: path });
+      expect(reopened.getSnapshot()).toMatchObject({
+        draftSource: "one B2\n\ntwo\n",
+        restoredDraft: true,
+      });
+      expect(await reopened.resolveRestoredDraft(choice)).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe(choice === "keep" ? "one B2\n\ntwo\n" : later);
+      expect(reopened.getSnapshot()).toMatchObject({
+        draftSource: world.disk.source,
+        restoredDraft: false,
+        pending: false,
+      });
+      expect(world.values.size).toBe(0);
+    },
+  );
+
+  it("still asks when a file reopened on an open choice is back to what the draft began from", async () => {
+    const world = windows();
+    world.values.set(projectFileOperationKey(target), {
+      token: "earlier",
+      baselineSource: world.disk.source,
+      baselineRevision: "r0",
+      draftSource: "one B\n\ntwo\n",
+      conflict: true,
+    });
+    const lease = await world.open().open(target);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(world.disk.source).toBe("one\n\ntwo\n");
+    expect(lease.getSnapshot()).toMatchObject({
+      draftSource: "one B\n\ntwo\n",
+      restoredDraft: true,
+    });
+  });
+
+  it.each(["paper.tex", "refs.bib", "notes.md"])(
+    "keeps the copy of a draft chosen over %s until it is saved",
+    async (relativePath) => {
+      const world = windows();
+      const file = { ...target, relativePath };
+      world.values.set(projectFileOperationKey(file), {
+        token: "earlier",
+        baselineSource: "one\n\ntwo\n",
+        baselineRevision: "r0",
+        draftSource: "one B\n\ntwo\n",
+        conflict: true,
+      });
+      world.disk = { source: "one A\n\ntwo\n", revision: "r1" };
+      const lease = await world.open().open(file);
+      world.hangs = "read";
+      void lease.resolveRestoredDraft("keep");
+      await vi.advanceTimersByTimeAsync(1_000);
+      world.crash();
+      world.hangs = "write";
+      const reopened = await world.open().open(file);
+      expect(reopened.getSnapshot()).toMatchObject({
+        draftSource: "one B\n\ntwo\n",
+        restoredDraft: true,
+      });
+      void reopened.resolveRestoredDraft("keep");
+      await vi.advanceTimersByTimeAsync(1_000);
+      reopened.change("one C\n\ntwo\n", reopened.getSnapshot().editVersion);
+      for (let restarts = 0; restarts < 2; restarts++) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        world.crash();
+        const next = await world.open().open(file);
+        expect(next.getSnapshot().draftSource).toBe("one C\n\ntwo\n");
+      }
+      world.crash();
+      world.hangs = null;
+      await world.open().open(file);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe("one C\n\ntwo\n");
+      expect(world.values.size).toBe(0);
+    },
+  );
+
+  it.each(["paper.tex", "refs.bib", "notes.md"])(
+    "asks about a conflict in %s instead of showing the older failure that stopped saving",
+    async (relativePath) => {
+      const world = windows();
+      const a = await world.open().open({ ...target, relativePath });
+      const b = await world.open().open({ ...target, relativePath });
+      world.full = true;
+      a.change("one A\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(600);
+      b.change("one B\n\ntwo\n", 0);
+      expect(await b.flushNow({ stopOnConflict: true })).toBe(false);
+      expect(b.getSnapshot()).toMatchObject({ savePaused: true, error: expect.anything() });
+      world.full = false;
+      expect(await a.flushNow()).toBe(true);
+      await b.refresh();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(b.getSnapshot()).toMatchObject({
+        restoredDraft: true,
+        savePaused: true,
+        error: null,
+      });
+      expect(world.disk.source).toBe("one A\n\ntwo\n");
+      expect(await b.resolveRestoredDraft("keep")).toBe(true);
+      expect(world.disk.source).toBe("one B\n\ntwo\n");
+      expect(b.getSnapshot()).toMatchObject({ pending: false, savePaused: false, error: null });
+    },
+  );
+
+  it.each(["notes.md", "paper.tex"])(
+    "asks again when the text chosen in %s waited once more and a newer save came first",
+    async (relativePath) => {
+      const world = windows();
+      const file = { ...target, relativePath };
+      const other = world.open();
+      const a = await world.open().open(file);
+      const b = await other.open(file);
+      const type = (lease: typeof a, first: string) =>
+        lease.change(`${first}\n\ntwo\n`, lease.getSnapshot().editVersion);
+      type(a, "one A1");
+      expect(await a.flushNow()).toBe(true);
+      world.full = true;
+      type(a, "one A2");
+      await vi.advanceTimersByTimeAsync(600);
+      type(b, "one B1");
+      await vi.advanceTimersByTimeAsync(600);
+      type(b, "one B2");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(b.getSnapshot()).toMatchObject({ restoredDraft: true });
+      expect(await b.resolveRestoredDraft("keep")).toBe(false);
+      b.release();
+      type(a, "one A3");
+      world.full = false;
+      expect(await a.flushNow()).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe("one A3\n\ntwo\n");
+      expect((await other.open(file)).getSnapshot()).toMatchObject({
+        draftSource: "one B2\n\ntwo\n",
+        restoredDraft: true,
+      });
+    },
+  );
+
+  it.each([
+    { when: "types on after a save that failed", undoes: false },
+    { when: "undoes everything and types again", undoes: true },
+  ])("asks a window that $when about what the one that took its copy saved", async ({ undoes }) => {
+    const world = windows();
+    const type = (lease: typeof a, first: string) =>
+      lease.change(`${first}\n\ntwo\n`, lease.getSnapshot().editVersion);
+    const a = await world.open().open(target);
+    world.full = !undoes;
+    type(a, "one A");
+    if (!undoes) {
+      // Typed on since the save that failed, so what reached the file is read first.
+      await vi.advanceTimersByTimeAsync(20_000);
+      type(a, "one A1");
+    }
+    await vi.advanceTimersByTimeAsync(250);
+    const b = await world.open().open(target);
+    world.full = true;
+    type(b, "one B");
+    await vi.advanceTimersByTimeAsync(125);
+    if (undoes) {
+      type(a, "one");
+      await vi.advanceTimersByTimeAsync(450);
+      type(a, "one A1");
+    }
+    await vi.advanceTimersByTimeAsync(1_000);
+    world.full = false;
+    await vi.waitFor(() => expect(world.disk.source).toBe("one B\n\ntwo\n"));
+    // Who has the copy is looked up again when that fails, never guessed.
+    world.copyFailures = 1;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(world.disk.source).toBe("one B\n\ntwo\n");
+    expect(a.getSnapshot()).toMatchObject({
+      draftSource: "one A1\n\ntwo\n",
+      restoredDraft: true,
+    });
+  });
 
   it("rejects a competing writer's CAS before it can mutate the backend", async () => {
     const { store, values } = durableStore();

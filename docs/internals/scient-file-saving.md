@@ -59,24 +59,42 @@ A rename takes the file's history along. A delete keeps a copy.
 `packages/scient-document/src/persistenceCoordinator.ts` owns this. Ordinary
 save failures retry instead of entering the former unknown/review workflow.
 Pending renames and older-record recovery still have attention and reviewed
-confirmation paths; they can prevent an immediate flush.
+confirmation paths; they can prevent an immediate flush. A rename whose outcome is unknown
+holds saves until it is replayed. Closing the document or typing on doesn't stop the replay.
 
 - A failed save goes again after 0.25, 1, 3, 10, then every 30 seconds, for as long
-  as it takes. Saving by hand doesn't wait out the delay. Before going again over
-  newer typing or an undo it reads what landed, so undone text is never sent.
+  as it takes. Typing on doesn't shorten the delay or hide a failure that lasts; a
+  save that lands, a reconnect or `retry` starts over. Saving by hand doesn't wait out
+  the delay. Before going again over newer typing or an undo it reads what landed, so
+  undone text is never sent. A read that fails while text waits for its first save counts
+  as a failed save too. That a save is due is one fact (`saveDue`), never worked out
+  from the shown error: with unsaved text, a connection, and nothing put off or waiting for
+  the person, a write, a read or a timer is always outstanding.
 - Brief holds stay out of sight. A failure that lasts, or isn't transient, shows one
   notice (`ScientMarkdownPersistenceNotice`, shared by Markdown and LaTeX) with the
   real reason and **Save a copy**.
 - A clean document adopts a change from elsewhere. With unsaved local edits,
   changes merge if they can. Otherwise the person's text is saved, the other
   version goes to history, and a small line offers **Use the other version**.
+  After a save whose outcome is unknown, its text may be on disk, and a merge could take the
+  person's undo for someone else's change. So once they have typed on from it nothing merges
+  until a later save lands. A failure reported as `"unchanged"` leaves no such doubt.
   `flushNow({ stopOnConflict: true })` is the exception for a caller that must not
-  overwrite, such as LaTeX build preparation. A conflict waits for the next
-  edit or ordinary save. A failed write retains its intent and sets `savePaused`.
-  The shared notice offers **Retry**. A timer or reconnect cannot resume it.
+  overwrite, such as LaTeX build preparation. Once it ends on a conflict or a failed
+  write, nothing is written until an edit or an ordinary save. `retry` also goes on after a
+  failed write, but does nothing while a conflict is open. A timer, a
+  reconnect or a read of the file, whatever it finds, cannot resume it. A failed write
+  retains its intent and stays shown, with **Retry** in the shared notice (`savePaused`),
+  until a read finds a conflict the person must choose about: then the choice is shown.
 - A draft restored from an earlier session that conflicts with the file writes
   nothing. A small line offers **Keep my draft** and **Use the file**, and typing on
-  counts as keeping it. This restored-draft choice is distinct from the
+  counts as keeping it. Text that had to wait for another window (below) gets the same
+  choice, but there typing on leaves it open. This is not remembered across a restart: a
+  waiting draft reopened from its recovery copy is asked about again, but typing on then
+  counts as keeping it, like any restored draft. The draft, LaTeX and bibliography included,
+  stays in the recovery copy, across restarts too, until it is saved or the file is chosen.
+  Keeping it counts for the version shown (`keptOver`): any other version found before the
+  draft is saved is asked about again. This restored-draft choice is distinct from the
   format-specific recovery and pending-input states below.
 
 Before a document-session write reaches the server, the registry commits the
@@ -84,7 +102,18 @@ exact publication intent to its recovery journal. This applies to Markdown,
 LaTeX and bibliography files. Ordinary draft-copy failures are diagnostic, but
 `MarkdownDraftCheckpointWriter.flushPublication` is strict: unavailable storage,
 quota/capacity failures or lost checkpoint ownership can refuse transport
-admission. Retrying a save does not bypass that requirement. LaTeX Visual also
+admission. Retrying a save does not bypass that requirement. Two windows on one
+file share its copy: while one holds unsaved text there, the other's saves wait,
+and each retry looks again until the copy is gone or holds nothing. What the first window
+saved meanwhile may be newer, so text that waited saves by itself only if it merges;
+otherwise it takes the copy, LaTeX and bibliography drafts included, and the person chooses.
+Until they do, the other window's saves wait in turn. Text counts as having waited until a
+save of it lands or nothing is left to save (`waited`). A window whose copy was taken learns
+of it at the latest when it next reads the file (`noticeTaken`), before it compares the two
+texts. If the copy can't be looked up then, the read is tried again. A window that opens another's unsaved text from the copy leaves the copy as it is.
+Once the other window writes there again, that text is the other's to save: this window follows the
+file and keeps only what was typed in it (`yieldToOtherEditor`). If the other window
+is gone, its text is saved from here as before. LaTeX Visual also
 has a separate recovery workflow that pauses editing while an offer that could
 not be parked awaits comparison and a choice. This includes stored live-slot
 offers and copies that could not be stored; see
