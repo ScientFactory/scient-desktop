@@ -345,7 +345,8 @@ const readServers = (
   }
   const servers: AgentPluginServer[] = [];
   for (const [name, definition] of Object.entries(value.mcpServers)) {
-    const server = readServer(name, definition, version);
+    // A connector, and what agents call it, needs a name.
+    const server = name.trim() === "" ? "name" : readServer(name, definition, version);
     if (typeof server === "string")
       problems.push({ kind: "server-skipped", server: name.slice(0, 200), reason: server });
     else servers.push(server);

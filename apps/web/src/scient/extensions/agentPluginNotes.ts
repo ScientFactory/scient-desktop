@@ -47,6 +47,8 @@ export function agentPluginNoteText(gt: Gt, note: AgentPluginNote): string {
     case "server-skipped": {
       const server = note.server;
       switch (note.reason) {
+        case "name":
+          return gt`An MCP server in mcp.json has no name; it is skipped.`;
         case "not-an-object":
           return gt`MCP server “${{ server }}” is not an object; it is skipped.`;
         case "extensions":

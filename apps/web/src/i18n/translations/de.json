@@ -15809,6 +15809,7 @@
   "efa4076a545e35e4": "Hooks are off: hooks.json names no Agent Plugins $schema.",
   "ca2e7a7ef2fc9c09": ["Hooks are off: hooks.json targets Agent Plugins ", ["version"], ", not the version plugin.json targets."],
   "d12ac39b6b86c344": "Hooks are off: hooks.json holds fields the format does not define.",
+  "7afa496a1843feff": "An MCP server in mcp.json has no name; it is skipped.",
   "9e236e933c292c1d": ["MCP server “", ["server"], "” is not an object; it is skipped."],
   "df59b92b55c43cb5": ["MCP server “", ["server"], "” has an invalid “extensions” field; it is skipped."],
   "181ec9f357fce8aa": ["MCP server “", ["server"], "” has a field its type does not take; it is skipped."],

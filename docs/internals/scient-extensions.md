@@ -1489,7 +1489,9 @@ characters, no `--` or `..`), a wrongly typed field, or (from 1.1.0) a malformed
 Unknown fields, and 1.1.0 fields in a 1.0.0 manifest, are reported and ignored.
 A component file whose `$schema` names another version than `plugin.json`'s
 (§10.1), or that is malformed, turns off only that component. A bad server, hook
-event or handler is skipped. Every non-fatal problem is shown on the plugin's
+event or handler is skipped. So is a server whose name is blank: the spec does not
+rule it out, but a connector and the name agents call it by need one. Every
+non-fatal problem is shown on the plugin's
 page as a note, sent as `AgentPluginNote` data that the page words in the reader's
 language. The spec limits neither the size of `plugin.json` nor the number of
 servers, so only the package limits below apply. Servers follow the spec's rules:

@@ -1493,6 +1493,28 @@ describe("Scient plugin registry", () => {
     }),
   );
 
+  it.effect("skips a server without a name with a note and installs the rest", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const source = yield* writeBundle({
+        ...bundleFiles({ id: "ct-blank-server", connectors: [] }),
+        "mcp.json": stdioServers({ "": [], fine: [] }),
+      });
+      yield* Effect.gen(function* () {
+        yield* (yield* ScientPluginRegistry).install({ path: source });
+        expect(runtime.connectors().map((connector) => connector.displayName)).toEqual(["fine"]);
+        const plugin = bundlePlugin((yield* sentPlugins).plugins, "ct-blank-server")!;
+        expect(plugin.components.filter((item) => item.type === "connector")).toEqual([
+          { type: "connector", name: "fine", detail: "node" },
+        ]);
+        expect(plugin.agentPlugin?.notes).toEqual([
+          { kind: "server-skipped", server: "", reason: "name" },
+        ]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
   it.effect(
     "an interrupted install still commits atomically, and a later change waits for it",
     () =>
