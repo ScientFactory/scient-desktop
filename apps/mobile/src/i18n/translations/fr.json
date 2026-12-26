@@ -7998,6 +7998,7 @@
   "c6cf79ecdf45c8d7": "Compte par projet",
   "344b0d2d40965711": "Utiliser uniquement ce compte pour les projets sélectionnés.",
   "bb337428c35a1097": "Utiliser uniquement ce compte ici",
+  "8dd5937898c6e139": ["Utiliser uniquement ce compte dans ", ["project"]],
   "ebc91ff0756f0e11": "Tous les agents",
   "0540ab66f72eb4c3": "Échec. Vérifiez la connexion et mettez Scient à jour sur l’ordinateur.",
   "2c355baa068364bf": ["Annuler la suppression de ", ["name"]],

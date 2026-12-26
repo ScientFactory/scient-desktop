@@ -7477,6 +7477,7 @@
   "c6cf79ecdf45c8d7": "Account by project",
   "344b0d2d40965711": "Use only this account for the selected projects.",
   "bb337428c35a1097": "Use only this account here",
+  "8dd5937898c6e139": ["Use only this account in ", ["project"]],
   "ebc91ff0756f0e11": "All agents",
   "0540ab66f72eb4c3": "Couldn't finish. Check the connection and update Scient on the computer.",
   "2c355baa068364bf": ["Undo removal of ", ["name"]],

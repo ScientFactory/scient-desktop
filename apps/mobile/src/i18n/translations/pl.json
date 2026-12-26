@@ -8584,6 +8584,7 @@
   "c6cf79ecdf45c8d7": "Konto dla projektu",
   "344b0d2d40965711": "Używaj tylko tego konta w wybranych projektach.",
   "bb337428c35a1097": "Używaj tutaj tylko tego konta",
+  "8dd5937898c6e139": ["Używaj tylko tego konta w ", ["project"]],
   "ebc91ff0756f0e11": "Wszyscy agenci",
   "0540ab66f72eb4c3": "Nie udało się zakończyć. Sprawdź połączenie i zaktualizuj Scient na komputerze.",
   "2c355baa068364bf": ["Cofnij usunięcie ", ["name"]],

@@ -7956,6 +7956,7 @@
   "c6cf79ecdf45c8d7": "Conta por projeto",
   "344b0d2d40965711": "Usar apenas esta conta nos projetos selecionados.",
   "bb337428c35a1097": "Usar apenas esta conta aqui",
+  "8dd5937898c6e139": ["Usar apenas esta conta em ", ["project"]],
   "ebc91ff0756f0e11": "Todos os agentes",
   "0540ab66f72eb4c3": "Não foi possível concluir. Verifique a conexão e atualize o Scient no computador.",
   "2c355baa068364bf": ["Desfazer remoção de ", ["name"]],

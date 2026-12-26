@@ -10,6 +10,7 @@ import { useGT } from "gt-react-native";
 
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { ListToggleRow } from "../../../components/ui/ListToggleRow";
+import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { useProjects } from "../../../state/entities";
 import { serverEnvironment } from "../../../state/server";
 import { useEnvironmentShellReadiness } from "../../../state/shell";
@@ -95,14 +96,22 @@ export function ConnectorAccess({
           problem={problem("accounts")}
         >
           {projects.map((project) => (
-            <ListToggleRow
+            // Projects above has a switch with this project's name too: this one says what it does.
+            <ListRowLayout
               key={project.id}
               label={project.title}
               description={gt`Use only this account here`}
               disabled={locked}
-              value={connector.chosenIn?.includes(project.id) ?? false}
-              onValueChange={(chosen) =>
-                update({ projectChoice: { projectId: project.id, chosen } }, "accounts")
+              accessory={
+                <ThemedSwitch
+                  accessibilityLabel={gt`Use only this account in ${{ project: project.title }}`}
+                  disabled={locked}
+                  style={{ alignSelf: "center" }}
+                  value={connector.chosenIn?.includes(project.id) ?? false}
+                  onValueChange={(chosen) =>
+                    update({ projectChoice: { projectId: project.id, chosen } }, "accounts")
+                  }
+                />
               }
             />
           ))}

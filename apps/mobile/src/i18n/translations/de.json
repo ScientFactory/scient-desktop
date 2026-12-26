@@ -8147,6 +8147,7 @@
   "c6cf79ecdf45c8d7": "Konto pro Projekt",
   "344b0d2d40965711": "Nur dieses Konto für die ausgewählten Projekte verwenden.",
   "bb337428c35a1097": "Hier nur dieses Konto verwenden",
+  "8dd5937898c6e139": ["Nur dieses Konto in ", ["project"], " verwenden"],
   "ebc91ff0756f0e11": "Alle Agenten",
   "0540ab66f72eb4c3": "Fehlgeschlagen. Prüfe die Verbindung und aktualisiere Scient auf dem Computer.",
   "2c355baa068364bf": ["Entfernen von ", ["name"], " rückgängig machen"],
