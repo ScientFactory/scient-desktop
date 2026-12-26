@@ -745,6 +745,14 @@ it.effect(
               },
             }),
           );
+          await NodeFSP.writeFile(
+            NodePath.join(root, "plugin.json"),
+            JSON.stringify({
+              $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+              name: "lab-tools",
+              version: "2.0.0",
+            }),
+          );
         });
         const fixture = clientFixture([]);
         fixture.state.localPlugins = [plugin("local")];
@@ -760,6 +768,12 @@ it.effect(
         expect((yield* store.contents("local")).skills).toMatchObject([
           { name: "search", documentAvailable: true, enabled: true },
         ]);
+        // What the plugin's page needs to offer Add to Scient, as for any other agent's copy.
+        expect((yield* store.contents("local")).agentPlugin).toEqual({
+          name: "lab-tools",
+          specVersion: "1.1.0",
+          version: "2.0.0",
+        });
         expect(yield* store.skillDocument("local", "search")).toEqual({
           instructions: "# Search locally",
         });

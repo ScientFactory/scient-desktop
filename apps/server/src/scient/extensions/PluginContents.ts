@@ -43,8 +43,13 @@ export function makePluginContents(
     const listing = yield* actions.listPlugins({ cwd: input.cwd });
     const plugin = listing.plugins.find((item) => item.id === input.pluginId);
     const parsed = decodePath(plugin);
-    if (parsed._tag === "None") return yield* unavailable("This plugin has no local contents.");
-    return parsed.value.path;
+    if (parsed._tag === "Some") return parsed.value.path;
+    // Codex lists its plugins without their folders, which it keeps from that same listing.
+    const root = (yield* actions.listPluginRoots?.({ cwd: input.cwd }) ?? Effect.succeed([])).find(
+      (item) => item.id === input.pluginId,
+    )?.root;
+    if (root === undefined) return yield* unavailable("This plugin has no local contents.");
+    return root;
   });
   const read = Effect.fn("PluginContents.read")(
     function* (input: ExtensionPluginContentsInput) {
