@@ -55,16 +55,22 @@ export const OMP_LOOP_NEEDS_PROMPT =
 export const isOmpLoopSwitchOutput = (output: string): boolean =>
   /^Loop mode (?:enabled|disabled)\.$/u.test(output.trim());
 
-/** The agent's answer to `/loop off`, whether or not a loop was on. */
-export const isOmpLoopOffAnswer = (output: string): boolean =>
-  /^Loop mode (?:disabled|is off)\.$/u.test(output.trim());
+/**
+ * Whether the agent's own state (`get_state.loop`) has a loop on without a prompt. Any loop that is
+ * not running counts, so a state Scient does not know cannot take a message either.
+ */
+export const ompLoopNeedsPrompt = (loop: unknown): boolean =>
+  typeof loop === "object" && loop !== null && (loop as { state?: unknown }).state !== "running";
+
+/** How long the agent has to end a loop and confirm it before a message is held back. */
+export const OMP_LOOP_END_WAIT = "10 seconds";
 
 /** Whether a `loop_updated` frame leaves a loop running: its prompt will be sent again. */
 export const ompLoopRuns = (event: unknown): boolean =>
   Option.getOrUndefined(decodeLoopUpdated(event))?.raw.loop?.state === "running";
 
 /** What to show when the agent sends the loop prompt again. */
-export const ompLoopRepeatNotice = (loop: OrchestrationV2ProviderLoop): string => {
+const ompLoopRepeatNotice = (loop: OrchestrationV2ProviderLoop): string => {
   if (loop.remaining === undefined) return "Loop: sent the prompt again.";
   if (loop.remaining === 0) return "Loop: sent the prompt again, for the last time.";
   return `Loop: sent the prompt again, ${loop.remaining} more to go.`;

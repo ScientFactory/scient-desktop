@@ -1493,49 +1493,111 @@ it.layer(TestLayer)("Scient Agent loop mode", (it) => {
   );
 
   it.effect.each([
-    { name: "ends the loop before the next message", refusals: 1 },
-    { name: "retires the agent, message unsent, when the loop cannot be ended", refusals: 2 },
-  ])("after a failed cleanup $name", ({ refusals }) =>
+    { name: "ends the loop before the next message", cleanup: "ends" },
+    { name: "retires the agent, message unsent, when the agent refuses", cleanup: "refused" },
+    { name: "retires the agent, message unsent, when the loop is still on", cleanup: "ignored" },
+    { name: "retires the agent on a Stop while the agent does not answer", cleanup: "silent" },
+  ] as const)("after a failed cleanup $name", ({ cleanup }) =>
     Effect.scoped(
       Effect.gen(function* () {
-        let refused = 0;
+        let ends = 0;
         let greetings = 0;
+        let stopped = false;
         const greetedAgain = yield* Deferred.make<void>();
+        const asked = yield* Deferred.make<void>();
+        const isEnd = (frame: { readonly message?: unknown }) =>
+          frame.message === OMP_LOOP_OFF_COMMAND;
         const h = yield* harness(
           {
+            // The first `/loop off` is the cleanup that fails; the second is the guard's.
             commandError: (frame) =>
-              frame.message === OMP_LOOP_OFF_COMMAND && refused++ < refusals
+              isEnd(frame) && (++ends === 1 || cleanup === "refused")
                 ? "The agent is busy."
                 : undefined,
+            silentReply: (frame) => isEnd(frame) && ends === 2 && cleanup === "silent",
             holdReply: (frame) =>
-              frame.type === "prompt" && frame.message === "Hello" && ++greetings === 2
-                ? Deferred.succeed(greetedAgain, undefined).pipe(Effect.asVoid)
-                : Effect.void,
+              Effect.gen(function* () {
+                if (isEnd(frame) && ends === 2) {
+                  if (cleanup === "ends") h.peer.state.loop = null;
+                  if (cleanup === "silent") stopped = true;
+                  yield* Deferred.succeed(asked, undefined);
+                }
+                if (frame.type === "prompt" && frame.message === "Hello" && ++greetings === 2)
+                  yield* Deferred.succeed(greetedAgain, undefined);
+              }),
           },
           scientAgentTarget,
         );
+        h.peer.state.loop = { state: "paused" };
         yield* h.peer.emit([
           { type: "loop_updated", loop: { state: "running" } },
           { type: "loop_updated", loop: { state: "paused" } },
         ]);
         yield* h.peer.finish();
         yield* h.until((event) => event.type === "turn.terminal");
-        const second = yield* h.start(2).pipe(Effect.exit);
+        const starting = yield* h
+          .start(2, false, () => Effect.succeed(!stopped))
+          .pipe(Effect.exit, Effect.forkChild);
+        yield* Deferred.await(asked);
+        // A recorded Stop is looked for once a second while the agent leaves the request open.
+        if (cleanup === "silent") yield* TestClock.adjust("1 second");
+        const second = yield* Fiber.join(starting);
         const sent = () =>
           h.peer.state.frames.flatMap((frame) => (frame.type === "prompt" ? [frame.message] : []));
-        if (refusals === 1) {
+        if (cleanup === "ends") {
           assert.isTrue(Exit.isSuccess(second));
           yield* Deferred.await(greetedAgain);
           // The paused loop would have taken "Hello" as its prompt and repeated it.
           assert.deepEqual(sent(), ["Hello", OMP_LOOP_OFF_COMMAND, OMP_LOOP_OFF_COMMAND, "Hello"]);
           return;
         }
-        assert.isTrue(Exit.isFailure(second));
+        assert.equal(Exit.isFailure(second), cleanup !== "silent");
         assert.deepEqual(sent(), ["Hello", OMP_LOOP_OFF_COMMAND, OMP_LOOP_OFF_COMMAND]);
-        const failed = yield* h.until(
+        const ended = yield* h.until(
           (event) => event.type === "turn.terminal" && event.runOrdinal === 2,
         );
-        assert.deepInclude(failed, { status: "failed", threadDisposition: "broken" });
+        assert.deepInclude(ended, {
+          status: cleanup === "silent" ? "interrupted" : "failed",
+          threadDisposition: "broken",
+        });
+      }),
+    ),
+  );
+
+  it.effect("ends a loop that a refused /loop left waiting, before the next message", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let greetings = 0;
+        const greetedAgain = yield* Deferred.make<void>();
+        const h = yield* harness(
+          {
+            // The agent turns the loop on, then refuses the prompt that came with it.
+            commandError: (frame) =>
+              frame.message === "Hello" && greetings === 1
+                ? "The skill could not be read."
+                : undefined,
+            holdReply: (frame) =>
+              Effect.gen(function* () {
+                if (frame.message === OMP_LOOP_OFF_COMMAND) h.peer.state.loop = null;
+                if (frame.message !== "Hello") return;
+                greetings++;
+                if (greetings === 2) h.peer.state.loop = { state: "waiting" };
+                if (greetings === 3) yield* Deferred.succeed(greetedAgain, undefined);
+              }),
+          },
+          scientAgentTarget,
+        );
+        yield* h.peer.finish();
+        yield* h.until((event) => event.type === "turn.terminal");
+        yield* h.start(2).pipe(Effect.exit);
+        yield* h.until((event) => event.type === "turn.terminal" && event.runOrdinal === 2);
+        yield* h.start(3);
+        yield* Deferred.await(greetedAgain);
+        assert.deepEqual(
+          h.peer.state.frames.flatMap((frame) => (frame.type === "prompt" ? [frame.message] : [])),
+          ["Hello", "Hello", OMP_LOOP_OFF_COMMAND, "Hello"],
+        );
+        assert.isNull(h.peer.state.loop);
       }),
     ),
   );

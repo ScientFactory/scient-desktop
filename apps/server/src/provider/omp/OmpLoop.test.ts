@@ -4,8 +4,8 @@ import { compileOmpCommandCatalog, ompCommandDecision } from "./OmpCommandPolicy
 import {
   OMP_LOOP_NEEDS_PROMPT,
   OmpLoopTracker,
-  isOmpLoopOffAnswer,
   isOmpLoopSwitchOutput,
+  ompLoopNeedsPrompt,
   ompLoopNotice,
   ompLoopRuns,
 } from "./OmpLoop.ts";
@@ -92,6 +92,17 @@ describe("Scient Agent loop mode", () => {
     expect(loop.shown).toBeNull();
   });
 
+  it("reads from the agent's state whether a loop is on without a prompt", () => {
+    expect(ompLoopNeedsPrompt({ state: "waiting" })).toBe(true);
+    expect(ompLoopNeedsPrompt({ state: "paused" })).toBe(true);
+    // A state Scient does not know must not take a message either.
+    expect(ompLoopNeedsPrompt({ state: "resting" })).toBe(true);
+    expect(ompLoopNeedsPrompt({ state: "running" })).toBe(false);
+    expect(ompLoopNeedsPrompt(null)).toBe(false);
+    // An agent without loop mode reports no loop at all.
+    expect(ompLoopNeedsPrompt(undefined)).toBe(false);
+  });
+
   it("tells a running loop from one that is off, paused or waiting", () => {
     expect(ompLoopRuns(frame({ state: "running" }))).toBe(true);
     expect(ompLoopRuns(frame({ state: "paused" }))).toBe(false);
@@ -125,10 +136,6 @@ describe("Scient Agent loop mode", () => {
     expect(isOmpLoopSwitchOutput("Loop mode disabled.\n")).toBe(true);
     // The answer to `/loop off` when no loop runs.
     expect(isOmpLoopSwitchOutput("Loop mode is off.")).toBe(false);
-    // Hidden only as the answer to Scient's own `/loop off`.
-    expect(isOmpLoopOffAnswer("Loop mode is off.")).toBe(true);
-    expect(isOmpLoopOffAnswer("Loop mode disabled.")).toBe(true);
-    expect(isOmpLoopOffAnswer("Loop mode enabled.")).toBe(false);
     expect(isOmpLoopSwitchOutput("Loop count must be a positive integer.")).toBe(false);
   });
 
