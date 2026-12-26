@@ -608,12 +608,16 @@ describe("composer drafts across app windows", () => {
     { reply: "", failed: true },
     { reply: "Next", failed: true },
     { reply: "", failed: false },
+    { reply: "Next", failed: true, beforeSave: "send" },
+    { reply: "Next", failed: false, beforeSave: "send" },
+    { reply: "Next", failed: true, beforeSave: "replace photo" },
+    { reply: "Next", failed: false, beforeSave: "attach while typing" },
   ])(
     "keeps the sender's access choice across a remote edit during upload %j",
-    async ({ reply, failed }) => {
+    async ({ reply, failed, beforeSave }) => {
       const storage = sharedLocalStorage();
       using sender = await openDraftWindow(storage);
-      const { ref, image, saved } = await savePhoto(sender, "Original");
+      const { ref, image, saved, changed, other, addOther } = await savePhoto(sender, "Original");
       const state = sender.store.getState();
       const snapshot = state.getComposerDraft(ref)!;
       using editor = await openDraftWindow(storage);
@@ -624,7 +628,7 @@ describe("composer drafts across app windows", () => {
       editor.setPrompt("shared", reply);
       editor.flush();
 
-      if (!failed) sender.receiveStorageEvent();
+      if (!failed && !beforeSave) sender.receiveStorageEvent();
       state.setRuntimeMode(ref, "approval-required");
       const restore = failed && !reply;
       if (failed) {
@@ -634,22 +638,52 @@ describe("composer drafts across app windows", () => {
           state.setPrompt(ref, snapshot.prompt);
           state.addImages(ref, snapshot.images);
         }
-      } else {
+      } else if (!beforeSave) {
         sender.flush();
         expect(storedPrompts(storage)[threadKey("shared")]).toBe("");
       }
       upload.resolve();
       await upload.promise;
       if (restore) await state.syncPersistedAttachments(ref, [saved]);
-      if (failed) sender.receiveStorageEvent();
+      if (failed || beforeSave) sender.receiveStorageEvent();
+      if (beforeSave) {
+        expect(state.getComposerDraft(ref)).toMatchObject({
+          prompt: reply,
+          images: [],
+          runtimeMode: "approval-required",
+        });
+      }
+      let prompt = restore ? snapshot.prompt : reply;
+      const photos = restore ? [saved] : [];
+      if (beforeSave === "replace photo") {
+        await editor.store.getState().syncPersistedAttachments(ref, [changed]);
+        editor.flush();
+        photos.push(changed);
+      } else if (beforeSave === "attach while typing") {
+        prompt += " with edits";
+        editor.setPrompt("shared", prompt);
+        editor.flush();
+        addOther();
+        photos.push({ ...other, dataUrl: changed.dataUrl });
+        await state.syncPersistedAttachments(ref, photos);
+      } else if (beforeSave === "send") {
+        prompt = "";
+        // Send the adopted reply before the pending permissions save.
+        const next = Promise.withResolvers<void>();
+        state.clearComposerContent(ref, { sent: true, keepSavedUntil: next.promise });
+        sender.flush();
+        await Promise.resolve();
+        next.resolve();
+        await next.promise;
+      }
       sender.flush();
       await Promise.resolve();
       editor.receiveStorageEvent();
       using reopened = await openDraftWindow(storage);
       for (const app of [sender, editor, reopened]) {
         expect(app.store.getState().getComposerDraft(ref)).toMatchObject({
-          prompt: restore ? snapshot.prompt : reply,
-          persistedAttachments: restore ? [saved] : [],
+          prompt,
+          persistedAttachments: photos,
           runtimeMode: "approval-required",
         });
       }

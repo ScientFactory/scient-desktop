@@ -571,6 +571,14 @@ export function createComposerDraftCrossWindowSync<
     }
   }
 
+  function recordAdoptedReply(key: string, reply: Entries) {
+    synced.draftsByThreadKey.set(key, reply);
+    syncedImages.set(
+      key,
+      draftImages(reply).filter((image) => !missingImage(image)),
+    );
+  }
+
   function shouldKeepDraftSession(
     key: string,
     stored = hydrationState,
@@ -1617,12 +1625,7 @@ export function createComposerDraftCrossWindowSync<
         }
         const adopted = adoptedReplies.get(key);
         if (adopted && deleteIfUnchanged.draftsByThreadKey.has(key)) {
-          const { reply } = adopted;
-          synced.draftsByThreadKey.set(key, reply);
-          syncedImages.set(
-            key,
-            draftImages(reply).filter((image) => !missingImage(image)),
-          );
+          recordAdoptedReply(key, adopted.reply);
         }
         markEdit(key);
       });
@@ -1668,7 +1671,12 @@ export function createComposerDraftCrossWindowSync<
     // Erasing while retyping still edits the same reply. Only an explicit
     // clear starts a new message before cleanup has finished.
     const adopted = adoptedReplies.get(key);
-    if (adopted) adopted.active = false;
+    if (adopted?.active) {
+      // Include hidden pictures only when clearing the reply. During editing
+      // they would look like pictures the user chose to remove.
+      if (!deleteIfUnchanged.draftsByThreadKey.has(key)) recordAdoptedReply(key, adopted.reply);
+      adopted.active = false;
+    }
   }
 
   function releaseFallback(key: string) {
