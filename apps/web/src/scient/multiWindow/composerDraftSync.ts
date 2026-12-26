@@ -15,8 +15,9 @@ import type {
 } from "../../composerDraftStore";
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
 import { isComposerDraftImageKey } from "../../lib/composerDraftImageStorage";
-import { newThreadId } from "../../lib/utils";
+import { newThreadId, randomUUID } from "../../lib/utils";
 import { resolveStorage, type StateStorage } from "../../lib/storage";
+import { mergeDraftText, unsentText } from "./composerDraftText";
 import { mergeWindowValue, parseStoredState, sameJson } from "./crossWindowMerge";
 
 const KEYED_SECTIONS = [
@@ -34,7 +35,7 @@ type WholeSection = (typeof WHOLE_SECTIONS)[number];
 
 type ComposerDraftPersistedSections = {
   readonly [Section in KeyedSection]: Readonly<Record<string, unknown>>;
-} & { readonly [Section in WholeSection]?: unknown };
+} & { readonly [Section in WholeSection]?: unknown } & { recentSends?: Record<string, string> };
 
 interface ComposerDraftMemorySections extends ComposerDraftPersistedSections {
   readonly draftsByThreadKey: Readonly<Record<string, ComposerThreadDraftState>>;
@@ -299,8 +300,15 @@ function editAfterDiscard(
   draft: PersistedDraft,
   previous: Entries,
   pending: ReadonlySet<string>,
-  explicit: boolean,
-  keepPendingFiles = true,
+  {
+    explicit = false,
+    keepPendingFiles = true,
+    sent = false,
+  }: {
+    explicit?: boolean;
+    keepPendingFiles?: boolean;
+    sent?: boolean;
+  },
 ): PersistedDraft | null {
   let prompt = draft.prompt;
   let original = typeof previous.prompt === "string" ? previous.prompt : "";
@@ -358,6 +366,7 @@ function editAfterDiscard(
   const changedText = prompt.trim().length > 0 && prompt !== original;
   const addedAttachment = addedFile || attachments.length || pending.size;
   if (!explicit && !changedText && !changedContext && !addedAttachment) return null;
+  if (sent && addedAttachment && !explicit) prompt = unsentText(original, prompt);
   return { ...rest, prompt, attachments, ...(addedFiles?.length ? { files: addedFiles } : {}) };
 }
 
@@ -439,6 +448,15 @@ export function createComposerDraftCrossWindowSync<
     typeof options.storage.removeItem === "function"
       ? (options.storage as StateStorage)
       : resolveStorage(options.storage);
+  // A send and an erase both leave an empty row. Carry a bounded history of
+  // opaque send IDs in the same write so a delayed editor can tell them apart.
+  const sends = new Map<string, string>();
+  const seenSends = new Map<string, string>();
+  function sentElsewhere(key: string, stored: P) {
+    const id = stored.recentSends?.[key];
+    if (typeof id !== "string" || seenSends.get(key) === id) return false;
+    return id.startsWith("upload:") ? ("upload" as const) : ("sent" as const);
+  }
   const dirty = Object.fromEntries(
     KEYED_SECTIONS.map((section) => [section, new Set<string>()]),
   ) as Record<KeyedSection, Set<string>>;
@@ -622,6 +640,9 @@ export function createComposerDraftCrossWindowSync<
   function takeBaseline(ours: P): void {
     clearSyncState();
     const stored = hydrationState;
+    seenSends.clear();
+    sends.clear();
+    for (const [key, id] of Object.entries(stored?.recentSends ?? {})) seenSends.set(key, id);
     hydrationState = null;
     for (const section of KEYED_SECTIONS) {
       const own = entriesOf(ours[section]);
@@ -660,7 +681,9 @@ export function createComposerDraftCrossWindowSync<
     return [...keys];
   }
 
-  function hasContent(value: unknown): value is Entries & { attachments: unknown[] } {
+  function hasContent(
+    value: unknown,
+  ): value is Entries & { prompt: string; attachments: unknown[] } {
     const draft = entriesOf(value);
     return (
       typeof draft.prompt === "string" &&
@@ -707,7 +730,12 @@ export function createComposerDraftCrossWindowSync<
     }
   }
 
-  function savedEdit(key: string, value: unknown, baseline = synced.draftsByThreadKey.get(key)) {
+  function savedEdit(
+    key: string,
+    value: unknown,
+    baseline = synced.draftsByThreadKey.get(key),
+    trimSent = sends.has(key),
+  ) {
     const saved = value as PersistedDraft | undefined;
     const session = synced.draftThreadsByThreadKey.has(key);
     // Undo in a thread can restore the sent text after we adopted its replacement.
@@ -717,7 +745,9 @@ export function createComposerDraftCrossWindowSync<
     const previous = entriesOf(baseline);
     // A recovered draft may still have the pending file in memory. A cleared
     // reply has already given it to the sender. Its saved stub is unusable.
-    return hasContent(saved) ? editAfterDiscard(saved, previous, new Set(), false, session) : null;
+    return hasContent(saved)
+      ? editAfterDiscard(saved, previous, new Set(), { keepPendingFiles: session, sent: trimSent })
+      : null;
   }
 
   // Erasing the last caption can leave only settings or no row at all. While the
@@ -819,6 +849,7 @@ export function createComposerDraftCrossWindowSync<
     stored: unknown,
     hasSession: boolean,
     live: ComposerThreadDraftState | undefined,
+    remoteSend: ReturnType<typeof sentElsewhere>,
   ) {
     const draft = entriesOf(own);
     const adopted = adoptedReplies.get(key);
@@ -828,7 +859,15 @@ export function createComposerDraftCrossWindowSync<
     const sent = adopted?.active ? adopted.sent : null;
     function visibleDraft(value: unknown): Entries {
       if (!sent || (!draftFiles(sent).length && !draftImages(sent).length)) return entriesOf(value);
-      return savedEdit(key, value, sent) ?? draftSettings(value);
+      // A picture added to an already adopted reply does not make that reply
+      // a second send. Only repeat the cleanup applied on initial adoption.
+      const trim =
+        sends.has(key) &&
+        (draftFiles(adopted?.reply ?? {}).length > 0 ||
+          draftImages(adopted?.reply ?? {}).some(
+            (image) => !retainsIds(draftImages(sent), [image]),
+          ));
+      return savedEdit(key, value, sent, trim) ?? draftSettings(value);
     }
     const previous = visibleDraft(baseline);
     const saved = visibleDraft(stored);
@@ -855,6 +894,45 @@ export function createComposerDraftCrossWindowSync<
       const message = removed.length ? withoutPictures(saved, removed) : saved;
       if (!message.prompt && !hasContent(message) && !hasSettings(settings)) return undefined;
       return { prompt: "", attachments: [], ...message, ...settings };
+    }
+    const pending = pendingImages(live);
+    // The first writer may already be composing the next message. Put the
+    // unsent portion beside it, whichever window writes second.
+    function followUp(first: Entries, second: Entries) {
+      const files = mergeAttachments("file", draftFiles(second), [], draftFiles(first));
+      return {
+        ...first,
+        ...second,
+        ...settings,
+        prompt: mergeDraftText(
+          "",
+          typeof first.prompt === "string" ? first.prompt : "",
+          typeof second.prompt === "string" ? second.prompt : "",
+        ),
+        attachments: mergeAttachments("image", draftImages(second), [], draftImages(first)),
+        files: files.length ? files : undefined,
+      };
+    }
+    if (remoteSend === "sent" && !cleared && own) {
+      const remainder = editAfterDiscard(own as PersistedDraft, previous, pending, {
+        keepPendingFiles: false,
+        sent: true,
+      });
+      if (remainder) return followUp(saved, remainder);
+    }
+    // An unsaved erase can only retire the old text, never a concurrent rewrite.
+    if (
+      !cleared &&
+      !draft.prompt &&
+      previous.prompt !== saved.prompt &&
+      saved.prompt &&
+      !hasContent(draft)
+    ) {
+      return { ...withoutPictures(saved, removed), ...settings };
+    }
+    if (cleared && sends.has(key) && hasContent(draft) && hasContent(saved)) {
+      const extra = savedEdit(key, stored, previous);
+      if (extra && (extra.attachments.length || extra.files?.length)) return followUp(extra, draft);
     }
     const savedImages = draftImages(saved);
     // Clearing removes unseen pictures too. Undo can put the old pictures back
@@ -900,10 +978,16 @@ export function createComposerDraftCrossWindowSync<
       return hasSettings(settings) ? { prompt: "", attachments: [], ...settings } : undefined;
     }
     const message = useSaved ? saved : draft;
+    const localPrompt = withoutRemovedFiles(message, files);
+    const clean = (value: Entries) => withoutRemovedFiles(withoutPictures(value, removed), files);
+    const prompt =
+      useSaved || cleared || remoteSend || !saved.prompt || !localPrompt
+        ? localPrompt
+        : mergeDraftText(clean(previous), clean(saved), localPrompt);
     return {
       ...message,
       ...settings,
-      prompt: withoutRemovedFiles(message, files),
+      prompt,
       attachments,
       files: files.length ? files : undefined,
     };
@@ -923,6 +1007,13 @@ export function createComposerDraftCrossWindowSync<
       for (const key of uploads.keys()) observeUploadErase(key, stored);
     }
     const ours = partialize(lastOurs, stored);
+
+    const recent = new Map(Object.entries(stored?.recentSends ?? {}));
+    for (const [key, id] of sends) {
+      recent.delete(key);
+      recent.set(key, (savingFallback(key) ? "upload:" : "") + id);
+    }
+    if (recent.size) ours.recentSends = Object.fromEntries([...recent].slice(-128));
     if (!pullFromStorage) return ours;
     const snapshot = {
       dirty: Object.fromEntries(
@@ -986,7 +1077,11 @@ export function createComposerDraftCrossWindowSync<
           const edit = reply || draft ? savedEdit(key, next[key], previous) : null;
           if (draft && edit) {
             // Keep the other editor's full draft, including its uploads.
-            next[key] = withLiveDraftSettings(key, state.draftsByThreadKey[key], draft);
+            next[key] = withLiveDraftSettings(
+              key,
+              state.draftsByThreadKey[key],
+              sends.has(key) ? edit : draft,
+            );
             continue;
           }
           const settings =
@@ -1026,6 +1121,7 @@ export function createComposerDraftCrossWindowSync<
                 savingFallback(key)
                   ? state.sendingDraftsByThreadKey[key]
                   : state.draftsByThreadKey[key],
+                sentElsewhere(key, stored),
               )
             : local;
         if (value === undefined) delete next[key];
@@ -1163,7 +1259,11 @@ export function createComposerDraftCrossWindowSync<
           ? keepFollowUp || !sameMessage(previous, draft)
             ? draft
             : null
-          : draft && editAfterDiscard(draft, previous, pending, explicit);
+          : draft &&
+            editAfterDiscard(draft, previous, pending, {
+              explicit,
+              sent: !!sentElsewhere(key, stored),
+            });
       if (edit && (snapshot.sending[key] || !sameJson(edit, draft))) discarded.set(key, previous);
       const content = edit ?? saved;
       if (promoting && removed && (saved || !edit)) {
@@ -1309,6 +1409,13 @@ export function createComposerDraftCrossWindowSync<
         recordSync(section, key, baseline, write.ours);
         if (keepSession) refreshingSessions.add(key);
       }
+    }
+    for (const key of write.dirty.draftsByThreadKey) {
+      const id = write.merged.recentSends?.[key];
+      // A pending replacement only exists in memory. Let the queued refresh
+      // see the remote send before it reconciles that picture with the empty row.
+      if (id && (sends.has(key) || !refresh.draftsByThreadKey?.has(key))) seenSends.set(key, id);
+      if (!write.savingFallback(key)) sends.delete(key);
     }
     // An erased follow-up exposes the send snapshot again until the upload settles.
     for (const key of discarded.keys()) {
@@ -1476,6 +1583,7 @@ export function createComposerDraftCrossWindowSync<
                   // The reference arrives before the bytes. A replacement follows its
                   // saved id, while a new local picture can survive a remote text edit.
                   (image) =>
+                    !!sentElsewhere(key, stored) ||
                     listsImage(draftsToHydrate[key], image) ||
                     (discarded.has(key) && Object.hasOwn(remoteDrafts, key)) ||
                     (hasContent(draftsToHydrate[key]) &&
@@ -1534,6 +1642,8 @@ export function createComposerDraftCrossWindowSync<
       // the version just pulled, without changing the baseline for unrelated edits.
       const drafts = { ...before.draftsByThreadKey };
       for (const key of changed.draftsByThreadKey) {
+        const id = stored.recentSends?.[key];
+        if (id) seenSends.set(key, id);
         if (!current.sendingDraftsByThreadKey[key]) discarded.delete(key);
         if (Object.hasOwn(remoteDrafts, key)) drafts[key] = remoteDrafts[key];
         else delete drafts[key];
@@ -1666,7 +1776,8 @@ export function createComposerDraftCrossWindowSync<
     takeBaseline(partialize(store.getState()));
   }
 
-  function markCleared(key: string) {
+  function markCleared(key: string, sent = false) {
+    if (sent) sends.set(key, randomUUID());
     options.clearedKeys.add(key);
     // Erasing while retyping still edits the same reply. Only an explicit
     // clear starts a new message before cleanup has finished.
