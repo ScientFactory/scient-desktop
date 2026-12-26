@@ -3652,7 +3652,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             "invalid-input",
             `${record.displayName} takes no extra headers.`,
           );
-        const saved = yield* extraHeadersOf(record);
+        // Saved values that can't be read can still be replaced, each by a typed one.
+        const saved = input.some((entry) => entry.value === undefined)
+          ? yield* extraHeadersOf(record)
+          : [];
         const next = yield* checkExtraHeaders(
           input,
           record.auth.type === "credential" ? record.auth.headerName?.toLowerCase() : undefined,

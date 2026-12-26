@@ -1643,6 +1643,35 @@ describe("connector extra headers", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("replaces headers whose saved values can't be read, unless one is kept", () =>
+    Effect.gen(function* () {
+      let unreadable = false;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          readOwned: (...input) => (unreadable ? Effect.succeedNone : store.readOwned(...input)),
+        }),
+      });
+      const connectorId = yield* tenant(harness);
+      unreadable = true;
+      const kept = yield* Effect.flip(
+        harness.runtime.update({ connectorId, headers: toOrg("globex") }),
+      );
+      expect(kept.message).toBe("Scient couldn't read its headers.");
+      yield* harness.runtime.update({
+        connectorId,
+        headers: [
+          { name: "X-Org", value: "globex", secret: false },
+          { name: "X-Tenant-Key", value: "tenant-secret-value", secret: true },
+        ],
+      });
+      unreadable = false;
+      expect(
+        echoTenant(yield* readText(yield* harness.proxy(connectorId, toolCall(1, "echo-tenant")))),
+      ).toEqual(sent("globex"));
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("leaves no key behind when its headers can't be saved", () =>
     Effect.gen(function* () {
       const kept = new Set<string>();
