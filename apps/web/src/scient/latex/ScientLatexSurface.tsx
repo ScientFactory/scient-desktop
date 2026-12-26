@@ -182,6 +182,8 @@ export interface LatexFileProtection {
   readonly key: string;
   readonly label: string;
   readonly detail: string;
+  /** Writing on its way to the file: shown without a warning. */
+  readonly quiet: boolean;
 }
 
 type LatexPdfDescriptor = ScientLatexBuildSnapshot["descriptor"];
@@ -766,15 +768,15 @@ function LatexFileStatus({
             : protection === "failure"
               ? [gt`Not saved`, gt`Review the document's save notice before retrying.`]
               : protection === "pending"
-                ? [
-                    gt`Pending`,
-                    gt`The project still has unsaved changes. Check the included files for save notices.`,
-                  ]
+                ? [gt`Saving…`, gt`Your changes are being saved to the project file.`]
                 : [gt`Draft`, gt`Visual has input that has not reached the project file.`];
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish the file protection notice to the shared header before paint
   useLayoutEffect(() => {
-    onFileProtection?.(protection ? { key: visualDraftKey, label, detail } : null);
-  }, [onFileProtection, visualDraftKey, protection, label, detail]);
+    // Writing on its way to the file is the ordinary state, not a warning.
+    onFileProtection?.(
+      protection ? { key: visualDraftKey, label, detail, quiet: issue === null } : null,
+    );
+  }, [onFileProtection, visualDraftKey, protection, label, detail, issue]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear the shared header notice when this file detaches
   useLayoutEffect(() => () => onFileProtection?.(null), [onFileProtection]);
   const renameIncludedBy = rename.includedBy;
