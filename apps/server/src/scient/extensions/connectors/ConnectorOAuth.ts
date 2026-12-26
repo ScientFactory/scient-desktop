@@ -319,11 +319,13 @@ const issuerOf = (state: OAuthDiscoveryState) =>
 /**
  * RFC 8414 §3.3: metadata speaks for the server it was asked of only when it names that server
  * as its issuer. The service chooses which server is asked, so a claimed issuer alone would hand
- * a client registered with one server, and its secret, to another server's token endpoint.
+ * a client registered with one server, and its secret, to another server's token endpoint. With
+ * no metadata nothing names the server, and the token endpoint is only guessed from its origin.
  */
 const namesItsServer = (state: OAuthDiscoveryState) => {
   const address = (url: string) => (URL.canParse(url) ? new URL(url).href : url).replace(/\/$/, "");
-  return address(issuerOf(state)) === address(state.authorizationServerUrl);
+  const issuer = state.authorizationServerMetadata?.issuer;
+  return issuer !== undefined && address(issuer) === address(state.authorizationServerUrl);
 };
 
 /**

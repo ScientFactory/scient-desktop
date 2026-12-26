@@ -616,7 +616,13 @@ const handleVendor = async (
       }
       return json(response, 200, authServerMetadata(vendor.base));
     case "/as/register":
-    case "/as2/register": {
+    case "/as2/register":
+    // Where a client is registered when no metadata says where, by a server that issues secrets.
+    case "/register": {
+      if (url.pathname === "/register" && !vendor.clientSecrets) {
+        response.writeHead(404);
+        return response.end();
+      }
       const metadata = JSON.parse(await readBody(request)) as Record<string, unknown>;
       vendor.registrations.push(metadata);
       return json(response, 201, {
@@ -1447,6 +1453,12 @@ describe("connector OAuth sign-in", () => {
       expect(yield* client).toEqual(["client-2", "client-secret-2"]);
       // Nor is what that server registered kept as the first one's.
       vendor.impostorServer = false;
+      expect(yield* client).toEqual(["client-1", "client-secret-1"]);
+      // With no metadata at all no server names itself, and the endpoints are only guessed.
+      vendor.discovery = "none";
+      const guessed = yield* harness.authorize(connectorId);
+      expect(guessed.authorizationUrl.searchParams.get("client_id")).toBe("client-3");
+      delete vendor.discovery;
       expect(yield* client).toEqual(["client-1", "client-secret-1"]);
     }).pipe(Effect.provide(testLayer)),
   );

@@ -419,7 +419,10 @@ only when the metadata names as issuer the server it was fetched for (RFC 8414
 §3.3, ignoring a trailing slash). The service chooses that server, and the SDK
 does not compare the two, so a claimed issuer alone would send one server's
 client secret to another server's token endpoint. A server whose metadata
-names another issuer still signs in, with a new registration each time.
+names another issuer, or that publishes none (its token endpoint is then only
+guessed from its origin), still signs in, with a new registration each time.
+Both are compatibility exceptions: RFC 8414 asks for exact equality and for
+mismatched metadata to be rejected.
 
 ### Outbound safety
 
