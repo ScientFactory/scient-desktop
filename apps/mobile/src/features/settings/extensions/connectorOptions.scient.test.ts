@@ -1,8 +1,15 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "vite-plus/test";
 
-import { needsComputerSignIn, phoneCallbackOrigin, projectChange } from "./connectorOptions";
+import {
+  connectorAgents,
+  needsComputerSignIn,
+  phoneCallbackOrigin,
+  projectChange,
+} from "./connectorOptions";
 
 it("uses the connected HTTPS tunnel or direct origin, never a desktop-only or path-scoped callback", () => {
   expect(phoneCallbackOrigin("RelayConnectionTarget", "https://host.example/")).toBe(
@@ -65,4 +72,43 @@ it("sends the person to the computer only for a sign-in the connector is waiting
   expect(needs({ auth: github, status: "needs-credential" }, "https://host.example")).toBe(true);
   expect(needs({ auth: github, status: "connected" })).toBe(false);
   expect(needs({ auth: { type: "none" }, status: "connected", local })).toBe(true);
+});
+
+it("offers a connector only to agents that are ready and can receive connectors", () => {
+  const agent = (id: string, patch: Partial<ServerProvider> = {}) =>
+    ({
+      instanceId: ProviderInstanceId.make(id),
+      driver: ProviderDriverKind.make(id),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      ...patch,
+    }) as ServerProvider;
+  const providers = [
+    agent("ready"),
+    agent("warning", { status: "warning" }),
+    agent("off", { enabled: false }),
+    agent("not-installed", { installed: false }),
+    agent("unavailable", { availability: "unavailable" }),
+    agent("unsupported"),
+    agent("unreported"),
+  ];
+  const support = providers
+    .filter((provider) => provider.instanceId !== "unreported")
+    .map((provider) => ({
+      providerInstanceId: provider.instanceId,
+      driver: provider.driver,
+      displayName: provider.instanceId,
+      status:
+        provider.instanceId === "unsupported"
+          ? ("unsupported" as const)
+          : provider.instanceId === "warning"
+            ? ("conditional" as const)
+            : ("supported" as const),
+    }));
+
+  expect(connectorAgents(providers, support).map((provider) => provider.instanceId)).toEqual([
+    "ready",
+    "warning",
+  ]);
 });
