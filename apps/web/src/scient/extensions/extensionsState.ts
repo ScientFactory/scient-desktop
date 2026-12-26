@@ -1,7 +1,6 @@
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { request } from "@t3tools/client-runtime/rpc";
 import {
-  awaitAtomResult,
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -69,19 +68,10 @@ export function createExtensionsAtoms<R, E>(
     ...liveQuery,
   });
 
-  /**
-   * A change resolves once the list shows it, so its item stays locked until then. A second
-   * switch of agents or projects is worked out from the list on screen: from the old one it
-   * would send back what the first switch took away.
-   */
   const refreshInventory = (
     { environmentId }: { readonly environmentId: EnvironmentId },
     registry: AtomRegistry.AtomRegistry,
-  ) =>
-    awaitAtomResult(registry, inventory({ environmentId, input: {} }), { refresh: true }).pipe(
-      // The change itself succeeded; a failed read shows on the page that reads the list.
-      Effect.ignore,
-    );
+  ) => Effect.sync(() => registry.refresh(inventory({ environmentId, input: {} })));
 
   /**
    * Every change to connectors and Scient plugins of one
