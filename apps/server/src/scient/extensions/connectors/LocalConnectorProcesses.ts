@@ -68,6 +68,8 @@ export interface LocalConnectorIdentity {
   readonly displayName: string;
   readonly projectId?: string | undefined;
   readonly providerInstanceId?: string | undefined;
+  /** The Scient provider session whose agent opened it; none for Scient's own checks. */
+  readonly providerSessionId?: string | undefined;
   readonly test?: boolean;
 }
 
@@ -1690,6 +1692,19 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     if (!matches) yield* invalidate(connectorId);
   });
 
+  /**
+   * The provider session is gone, so nothing can reach the programs its agent opened: they stop,
+   * also one asked to keep running, which the idle sweep leaves alone.
+   */
+  const endProviderSession = Effect.fn("LocalConnectorHost.endProviderSession")(function* (
+    providerSessionId: string,
+  ) {
+    for (const agent of agents.values()) {
+      if (agent.identity.providerSessionId === providerSessionId)
+        yield* stopAgent(agent, `${agent.identity.displayName} was closed.`, true);
+    }
+  });
+
   /** Stops processes with no request in flight and no traffic for the idle period. */
   const sweepIdle = Effect.gen(function* () {
     const cutoff = now() - LOCAL_SESSION_IDLE_MS;
@@ -1713,7 +1728,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     ),
   );
 
-  return { exchange, stop, close, sweepIdle, running: countFor };
+  return { exchange, stop, close, endProviderSession, sweepIdle, running: countFor };
 });
 
 export type LocalConnectorHost = Effect.Success<ReturnType<typeof makeLocalConnectorHost>>;

@@ -1096,7 +1096,8 @@ describe("local sessions across process stops", () => {
 
 /**
  * Its tools are named by the text of TOOL_FILE, with commas between them; RESOURCES makes it offer
- * more than tools. Calling `crash` ends it without an answer.
+ * more than tools. Calling `crash` ends it without an answer; `hang` is never answered. Another
+ * call answers with its process id.
  */
 const NAMED_TOOL_SERVER = `
 import { readFileSync } from "node:fs";
@@ -1111,6 +1112,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     send(id, { tools: readFileSync(process.env.TOOL_FILE, "utf8").split(",").map((name) =>
       ({ name, inputSchema: { type: "object" } })) });
   else if (method === "tools/call" && params.name === "crash") process.exit(1);
+  else if (method === "tools/call" && params.name === "hang") return;
   else if (method === "tools/call") send(id, { content: [{ type: "text", text: String(process.pid) }] });
 });
 `;
@@ -1138,14 +1140,14 @@ describe("remembered tools", () => {
     const chat = Effect.fn("chat")(function* (
       environment: Record<string, string> = {},
       startWithEveryChat = false,
-      agent: { readonly client?: string; readonly agentSessionId?: string } = {},
+      agent: { readonly client?: string; readonly providerSessionId?: string } = {},
     ) {
       let id = 0;
       let session: string | undefined;
       const identity = {
         connectorId: "con_named",
         displayName: "Named",
-        ...(agent.agentSessionId === undefined ? {} : { agentSessionId: agent.agentSessionId }),
+        providerSessionId: agent.providerSessionId,
       };
       const start = Effect.succeed({
         launch: {
@@ -1159,14 +1161,16 @@ describe("remembered tools", () => {
         catalogInputs: [environment],
         startWithEveryChat,
       });
-      const send = (method: string, params: object = {}) =>
-        host
+      /** Sends a request; yields a read of its answer once the program has the request. */
+      const begin = (method: string, params: object = {}) => {
+        const sent = ++id;
+        return host
           .exchange(
             identity,
             {
               method: "POST",
               sessionId: session,
-              body: encode({ jsonrpc: "2.0", id: ++id, method, params }),
+              body: encode({ jsonrpc: "2.0", id: sent, method, params }),
               signal: openSignal(),
             },
             start,
@@ -1176,12 +1180,14 @@ describe("remembered tools", () => {
             Effect.tap((response) =>
               Effect.sync(() => void (session ??= response.headers.get("mcp-session-id")!)),
             ),
-            Effect.flatMap((response) =>
+            Effect.map((response) =>
               response.headers.get("content-type")?.startsWith("application/json")
                 ? Effect.promise(async () => (await response.json()) as Record<string, unknown>)
-                : readEvents(response).pipe(Effect.map((all) => all.find((m) => m.id === id))),
+                : readEvents(response).pipe(Effect.map((all) => all.find((m) => m.id === sent))),
             ),
           );
+      };
+      const send = (method: string, params: object = {}) => Effect.flatten(begin(method, params));
       yield* send("initialize", {
         protocolVersion: "2025-11-25",
         capabilities: {},
@@ -1200,7 +1206,7 @@ describe("remembered tools", () => {
         yield* Scope.close(listening, Exit.void);
         return yield* readEvents(stream);
       });
-      return { tools, send, notices, call: send("tools/call", { name: "first" }) };
+      return { tools, begin, send, notices, call: send("tools/call", { name: "first" }) };
     });
     return {
       host,
@@ -1259,6 +1265,30 @@ describe("remembered tools", () => {
       // which started a copy that nothing ever called.
       expect(yield* idle.notices).toEqual([]);
       expect(host.running("con_named")).toBe(0);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("stops the programs of a chat whose provider session ended, also one kept running", () =>
+    Effect.gen(function* () {
+      const { chat, host, later } = yield* remembering;
+      const ended = yield* chat({}, true, { providerSessionId: "ended" });
+      const open = yield* chat({}, true, { providerSessionId: "open" });
+      const check = yield* chat({}, true);
+      const pid = Number(textOf(yield* ended.call));
+      const [openPid, checkPid] = [textOf(yield* open.call), textOf(yield* check.call)];
+      // regression: the idle sweep leaves these alone, and nothing else stopped them.
+      later(31 * 60_000);
+      yield* host.sweepIdle;
+      expect(processExists(pid)).toBe(true);
+      const waiting = yield* ended.begin("tools/call", { name: "hang" });
+      yield* host.endProviderSession("ended");
+      expect(processExists(pid)).toBe(false);
+      expect(yield* waiting).toMatchObject({
+        error: { message: expect.stringContaining("was closed. The call's outcome is unknown") },
+      });
+      // Another chat's copy and one with no provider session (a check) run on.
+      expect([textOf(yield* open.call), textOf(yield* check.call)]).toEqual([openPid, checkPid]);
+      expect(host.running("con_named")).toBe(2);
     }).pipe(Effect.provide(layer)),
   );
 
