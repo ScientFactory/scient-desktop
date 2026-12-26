@@ -516,9 +516,15 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     else agent.changed = true;
   };
 
+  /**
+   * Forgets what was remembered of a connector. `failed`: its program stopped or could not start,
+   * which says nothing about its tools. Chats answered from memory are not told then: an agent
+   * told so lists again, and that would start a copy for every such chat at once.
+   */
   const invalidate = Effect.fn("LocalConnectorHost.invalidate")(function* (
     connectorId: string,
     keep?: string,
+    failed = false,
   ) {
     if (!catalogs || connectorId.startsWith("check_")) return;
     yield* catalogs.clear(connectorId, keep);
@@ -529,7 +535,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         !agent.discovery.entry.current()
       ) {
         delete agent.discovery;
-        announce(agent);
+        if (!failed) announce(agent);
       }
     }
   });
@@ -705,7 +711,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       ? `${session.identity.displayName} stopped${reason}.`
       : `${session.identity.displayName} could not start${reason}.`;
     if (!session.identity.test && !session.agent.opening)
-      yield* invalidate(session.identity.connectorId);
+      yield* invalidate(session.identity.connectorId, undefined, true);
     // Recorded first, so the failure is visible by the time a waiting agent hears of it.
     yield* options.onEvent({ type: "failed", connectorId: session.identity.connectorId, message });
     if (session.process === process) yield* stopProcess(session, message);
@@ -738,7 +744,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     message: string,
   ) {
     if (session.stopping || session.process !== process || session.initialized) return;
-    if (!session.identity.test) yield* invalidate(session.identity.connectorId);
+    if (!session.identity.test) yield* invalidate(session.identity.connectorId, undefined, true);
     if (session.stopping || session.process !== process || session.initialized) return;
     yield* options.onEvent({ type: "failed", connectorId: session.identity.connectorId, message });
     if (session.process === process) yield* stopProcess(session, message);
@@ -1351,7 +1357,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       Effect.tapError(({ message }) =>
         Effect.gen(function* () {
           if (agent.opening !== opening) return;
-          if (!agent.identity.test) yield* invalidate(agent.identity.connectorId);
+          if (!agent.identity.test) yield* invalidate(agent.identity.connectorId, undefined, true);
           if (agent.opening !== opening) return;
           const current = copies.get(agent.id);
           if (current) yield* stopProcess(current, message);

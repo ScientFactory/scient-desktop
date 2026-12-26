@@ -1138,31 +1138,38 @@ describe("remembered tools", () => {
     const chat = Effect.fn("chat")(function* (
       environment: Record<string, string> = {},
       startWithEveryChat = false,
+      agent: { readonly client?: string; readonly agentSessionId?: string } = {},
     ) {
       let id = 0;
       let session: string | undefined;
+      const identity = {
+        connectorId: "con_named",
+        displayName: "Named",
+        ...(agent.agentSessionId === undefined ? {} : { agentSessionId: agent.agentSessionId }),
+      };
+      const start = Effect.succeed({
+        launch: {
+          executable: process.execPath,
+          args: [NodePath.join(root, "named.mjs")],
+          shell: false,
+          cwd: root,
+          environment: { TOOL_FILE: toolFile, ...environment },
+        },
+        credentials: credentialSet([]),
+        catalogInputs: [environment],
+        startWithEveryChat,
+      });
       const send = (method: string, params: object = {}) =>
         host
           .exchange(
-            { connectorId: "con_named", displayName: "Named" },
+            identity,
             {
               method: "POST",
               sessionId: session,
               body: encode({ jsonrpc: "2.0", id: ++id, method, params }),
               signal: openSignal(),
             },
-            Effect.succeed({
-              launch: {
-                executable: process.execPath,
-                args: [NodePath.join(root, "named.mjs")],
-                shell: false,
-                cwd: root,
-                environment: { TOOL_FILE: toolFile, ...environment },
-              },
-              credentials: credentialSet([]),
-              catalogInputs: [environment],
-              startWithEveryChat,
-            }),
+            start,
           )
           .pipe(
             Effect.provideService(Clock.Clock, movable),
@@ -1175,9 +1182,25 @@ describe("remembered tools", () => {
                 : readEvents(response).pipe(Effect.map((all) => all.find((m) => m.id === id))),
             ),
           );
-      yield* send("initialize", { protocolVersion: "2025-11-25", capabilities: {} });
+      yield* send("initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        ...(agent.client === undefined ? {} : { clientInfo: { name: agent.client } }),
+      });
       const tools = toolNames(yield* send("tools/list"));
-      return { tools, call: send("tools/call", { name: "first" }) };
+      /** Everything Scient sent on the chat's stream for notices, from opening it to closing it. */
+      const notices = Effect.gen(function* () {
+        const listening = yield* Scope.make();
+        const signal = yield* Effect.abortSignal.pipe(Scope.provide(listening));
+        const stream = yield* host.exchange(
+          identity,
+          { method: "GET", sessionId: session, body: undefined, signal },
+          start,
+        );
+        yield* Scope.close(listening, Exit.void);
+        return yield* readEvents(stream);
+      });
+      return { tools, send, notices, call: send("tools/call", { name: "first" }) };
     });
     return {
       host,
@@ -1219,6 +1242,23 @@ describe("remembered tools", () => {
       expect((yield* chat()).tools).toEqual(["second", "first"]);
       // regression: each such start counted as a change and reissued every chat's agent setup.
       expect(changes()).toBe(0);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("starts no copy for a chat that never used the program when another chat's crashes", () =>
+    Effect.gen(function* () {
+      const { chat, host } = yield* remembering;
+      const crashing = yield* chat();
+      // Answered from what was remembered: this chat has no copy of its own.
+      const idle = yield* chat({}, false, { client: "claude-code" });
+      expect(host.running("con_named")).toBe(1);
+      expect(yield* crashing.send("tools/call", { name: "crash" })).toMatchObject({
+        error: { message: expect.stringContaining("outcome is unknown") },
+      });
+      // regression: the idle chat was told its tools changed, so its agent listed them again,
+      // which started a copy that nothing ever called.
+      expect(yield* idle.notices).toEqual([]);
+      expect(host.running("con_named")).toBe(0);
     }).pipe(Effect.provide(layer)),
   );
 
