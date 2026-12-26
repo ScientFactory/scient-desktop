@@ -1355,6 +1355,14 @@ export function EditableFileEditor({
     onSelectionChange?.(range);
   };
   const surfaceRef = useRef<HTMLDivElement>(null);
+  // SCIENT-FORK:START — a new native history remounts the editor under the writer's hands.
+  // Its carets and its focus are carried to the replacement, or the next keys go to the page.
+  const historyRemount = useRef<{
+    generation: number;
+    focused: boolean;
+    view: ReturnType<Editor<"file", FileCommentAnnotationGroup, undefined>["getViewState"]> | null;
+  }>({ generation: nativeHistoryGeneration, focused: false, view: null });
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — the shown file's virtualizer, for a paired Source view to scroll with.
   const virtualFileRef = useRef<Pick<VirtualizedFile, "scrollToLine" | "cancelScroll"> | null>(
     null,
@@ -1602,10 +1610,23 @@ export function EditableFileEditor({
           if (view !== null) attachedEditor.setViewState(view);
         }
       } else if (projected) projectionAppliedRef.current?.(projected.contents);
+      const remount = historyRemount.current;
+      if (remount.generation !== nativeHistoryGeneration) {
+        remount.generation = nativeHistoryGeneration;
+        if (remount.view) attachedEditor.setViewState(remount.view);
+        const page = surfaceRef.current?.ownerDocument;
+        // Focus that moved to another control stays there.
+        if (remount.focused && page && (page.activeElement ?? page.body) === page.body)
+          attachedEditor.focus({ preventScroll: true });
+      }
+      remount.view = null;
       queueMicrotask(() => externalBindings.current.externalPersistence?.resumeExternalUpdates());
     },
     // SCIENT-FORK:END
     onComplete: ({ editor: completed }) => {
+      // SCIENT-FORK:START — kept for the editor a new native history mounts in its place.
+      if (completed === editorRef.current) historyRemount.current.view = completed.getViewState();
+      // SCIENT-FORK:END
       // SCIENT-FORK:START — a paired Source keeps where its carets were, not its text.
       const persistence = externalBindings.current.externalPersistence;
       if (viewBinding && persistence && completed === editorRef.current)
@@ -2033,6 +2054,15 @@ export function EditableFileEditor({
       <div
         ref={attachSurface}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        // SCIENT-FORK:START — a removed editor loses focus without being left; see historyRemount.
+        onFocusCapture={() => {
+          historyRemount.current.focused = true;
+        }}
+        onBlurCapture={(event) => {
+          if (event.relatedTarget !== null || event.target.isConnected)
+            historyRemount.current.focused = false;
+        }}
+        // SCIENT-FORK:END
         onCompositionEnd={onCompositionEnd}
         onKeyDownCapture={onKeyDownCapture}
       >
