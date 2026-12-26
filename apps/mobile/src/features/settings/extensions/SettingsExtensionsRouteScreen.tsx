@@ -64,7 +64,6 @@ function ExtensionsPage({
     connector?.displayName ??
     removed?.displayName ??
     (connectorId ? gt`Connector` : gt`Extensions`);
-  const disabled = !canWrite || query.isPending;
   return (
     <SettingsScreen
       title={title}
@@ -114,7 +113,6 @@ function ExtensionsPage({
                 environmentId={environmentId}
                 connector={connector}
                 data={data}
-                disabled={disabled}
                 canWrite={canWrite}
               />
             ) : removed ? (
@@ -122,13 +120,13 @@ function ExtensionsPage({
                 <RemovedConnector
                   environmentId={environmentId}
                   item={removed}
-                  disabled={disabled}
+                  disabled={!canWrite}
                 />
               </SettingsSection>
             ) : connectorId ? (
               <Text className="px-2 text-foreground-muted">{gt`This connector is no longer available.`}</Text>
             ) : (
-              <ExtensionList environmentId={environmentId} data={data} disabled={disabled} />
+              <ExtensionList environmentId={environmentId} data={data} disabled={!canWrite} />
             )}
           </>
         )}

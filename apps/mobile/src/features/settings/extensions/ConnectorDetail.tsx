@@ -107,13 +107,11 @@ export function ConnectorDetail({
   environmentId,
   connector,
   data,
-  disabled,
   canWrite,
 }: {
   readonly environmentId: EnvironmentId;
   readonly connector: ConnectorSummary;
   readonly data: ExtensionsInventory;
-  readonly disabled: boolean;
   readonly canWrite: boolean;
 }) {
   const gt = useGT();
@@ -132,7 +130,7 @@ export function ConnectorDetail({
   const canTest = useAtomValue(extensions.test.permissionAtom(environmentId));
   const canRemove = useAtomValue(extensions.remove.permissionAtom(environmentId));
   const canSignIn = useAtomValue(extensions.signIn.permissionAtom(environmentId));
-  const { run, pending, locked, error, setError } = useAction(disabled);
+  const { run, pending, locked, error, setError } = useAction(!canWrite);
   const [tested, setTested] = useState<{ revision: number; result: ConnectorTestResult }>();
   const [opening, setOpening] = useState<string>();
   const [key, setKey] = useState("");
