@@ -26,6 +26,7 @@ import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListInputRow } from "../../../components/ui/ListInputRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { ListToggleRow } from "../../../components/ui/ListToggleRow";
+import { useDeadlinePassed } from "../../../lib/clock";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { usePreparedConnection } from "../../../state/session";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -132,7 +133,9 @@ export function ConnectorDetail({
   const canSignIn = useAtomValue(extensions.signIn.permissionAtom(environmentId));
   const { run, pending, locked, error, setError } = useAction(!canWrite);
   const [tested, setTested] = useState<{ revision: number; result: ConnectorTestResult }>();
-  const [opening, setOpening] = useState<string>();
+  // `at` is the connector's `updatedAt`: the server reports a change once the sign-in finishes.
+  const [opening, setOpening] = useState<{ readonly at: string; readonly until: number }>();
+  const signInExpired = useDeadlinePassed(opening?.until ?? null);
   const [key, setKey] = useState("");
   const [savedRevision, setSavedRevision] = useState<number>();
   const result = tested?.revision === authRevision ? tested.result : undefined;
@@ -177,13 +180,14 @@ export function ConnectorDetail({
       /^https:\/\//i.test(answer.authorizationUrl) &&
       (await tryOpenExternalUrl(answer.authorizationUrl, "provider-auth"))
     )
-      setOpening(connector.updatedAt);
+      setOpening({ at: connector.updatedAt, until: Date.parse(answer.expiresAt) });
     else
       setError({
         at: "connection",
         message: gt`Couldn't open sign-in. Sign in on the computer.`,
       });
   };
+  const waitingForSignIn = opening?.at === connector.updatedAt && !signInExpired;
   const cannotStart = local?.problem ?? local?.missingProgram;
   return (
     <>
@@ -221,7 +225,7 @@ export function ConnectorDetail({
             disabled={locked}
             loading={pending === "sign-in"}
             onPress={() => void open(origin)}
-            {...(opening === connector.updatedAt
+            {...(waitingForSignIn
               ? { description: gt`Finish sign-in in your browser.` }
               : auth.usesOwnClient
                 ? {
