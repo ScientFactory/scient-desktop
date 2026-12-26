@@ -600,26 +600,151 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it("keeps another window's settings when saving an edited prompt", async () => {
+  it.each([
+    { change: "edit", original: "original", prompt: "edited" },
+    { change: "erase", original: "original", prompt: "" },
+    { change: "release", original: "original", prompt: "edited" },
+    { change: "release after pick", original: "original", prompt: "edited" },
+    { change: "default", original: "", prompt: "edited" },
+    { change: "default", original: "", prompt: " " },
+  ])(
+    "keeps another window's settings on $change with prompt '$prompt'",
+    async ({ change, original, prompt }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const ref = threadRef("shared");
+      const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+      const newer = createModelSelection(model.instanceId, "gpt-5.1");
+      const store = first.store.getState();
+      const release = change === "release" || change === "release after pick";
+      if (original) first.setPrompt("shared", original);
+      if (release) store.setModelSelection(ref, model, { explicit: true });
+      first.flush();
+      using second = await openDraftWindow(storage);
+      first.setPrompt("shared", prompt);
+      if (release) {
+        store.releaseModelSelection(
+          ref,
+          store.getComposerDraft(ref)!.modelSelectionByProvider[model.instanceId]!,
+        );
+      }
+      if (change === "default") store.setModelSelection(ref, model);
+      if (change === "release after pick")
+        second.store.getState().setModelSelection(ref, newer, { explicit: true });
+      second.store.getState().setRuntimeMode(ref, "approval-required");
+      second.flush();
+      first.receiveStorageEvent();
+      first.flush();
+      await Promise.resolve();
+      using reopened = await openDraftWindow(storage);
+      const expected =
+        change === "release after pick" ? newer : change === "default" ? model : null;
+      for (const app of [first, reopened]) {
+        const draft = app.store.getState().getComposerDraft(ref);
+        expect(draft).toMatchObject({
+          prompt,
+          runtimeMode: "approval-required",
+          activeProvider: expected?.instanceId ?? null,
+        });
+        expect(draft?.modelSelectionByProvider).toEqual(expected ? { codex: expected } : {});
+      }
+    },
+  );
+
+  it.each([
+    { change: "access mode", initial: "" },
+    { change: "inherited model default", initial: "original" },
+    { change: "model release", initial: "" },
+    { change: "release after a new pick", initial: "original" },
+  ])("keeps a newer message when saving a late $change", async ({ change, initial }) => {
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);
     const ref = threadRef("shared");
-    first.setPrompt("shared", "original");
+    const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+    const store = first.store.getState();
+    if (initial) first.setPrompt("shared", initial);
+    const release = change === "model release" || change === "release after a new pick";
+    if (release) store.setModelSelection(ref, model, { explicit: true });
     first.flush();
     using second = await openDraftWindow(storage);
-    first.setPrompt("shared", "edited");
-    second.store.getState().setRuntimeMode(ref, "approval-required");
-    second.flush();
+    second.setPrompt("shared", "newer");
+    const newer = createModelSelection(model.instanceId, "gpt-5.1");
+    const remote = second.store.getState();
+    remote.setInteractionMode(ref, "plan");
+    if (change !== "access mode") remote.setRuntimeMode(ref, "approval-required");
+    if (change !== "model release") {
+      remote.setModelSelection(ref, newer, { explicit: true });
+    }
+    if (change === "inherited model default") {
+      store.setModelSelection(ref, model);
+    } else if (release) {
+      const pick = store.getComposerDraft(ref)!.modelSelectionByProvider[model.instanceId]!;
+      store.releaseModelSelection(ref, pick);
+    } else {
+      store.setRuntimeMode(ref, "approval-required");
+    }
+    const { saved } = await savePhoto(second, "newer");
     first.receiveStorageEvent();
     first.flush();
     await Promise.resolve();
+    second.receiveStorageEvent();
+
     using reopened = await openDraftWindow(storage);
-    for (const app of [first, reopened]) {
-      expect(app.store.getState().getComposerDraft(ref)).toMatchObject({
-        prompt: "edited",
-        runtimeMode: "approval-required",
-      });
+    const windows = [first, second, reopened];
+    expectPhoto(storage, windows, "newer", saved);
+    for (const app of windows) {
+      const draft = app.store.getState().getComposerDraft(ref);
+      const expected = change === "model release" ? null : newer;
+      expect(draft?.runtimeMode).toBe("approval-required");
+      expect(draft?.interactionMode).toBe("plan");
+      expect(draft?.activeProvider).toBe(expected?.instanceId ?? null);
+      expect(draft?.modelSelectionByProvider).toEqual(expected ? { codex: expected } : {});
     }
+  });
+
+  it("does not leave an unreachable message after removing a project draft with a model pick", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    const state = first.store.getState();
+    state.setProjectDraftThreadId(scratch, draftId, { threadId: reserved.threadId });
+    state.setModelSelection(
+      draftId,
+      createModelSelection(ProviderInstanceId.make("codex"), "gpt-5"),
+    );
+    first.flush();
+    using second = await openDraftWindow(storage);
+    second.store.getState().setPrompt(draftId, "newer");
+    second.flush();
+    state.clearProjectDraftThreadId(scratch);
+    first.flush();
+    using reopened = await openDraftWindow(storage);
+    expect(reopened.store.getState().getDraftSession(draftId)).toBeNull();
+    expect(readStored(storage).state.draftsByThreadKey[draftId]).toBeUndefined();
+  });
+
+  it("keeps a local picture during a mode change while another picture is arriving", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    using second = await openDraftWindow(storage);
+    const ref = threadRef("shared");
+    const state = first.store.getState();
+    const file = new File(["x"], photo.name, { type: photo.mimeType });
+    state.addImage(ref, { ...photo, type: "image", file, previewUrl: "blob:local" });
+    state.setRuntimeMode(ref, "approval-required");
+    const { saved } = await savePhoto(second, "");
+    const key =
+      readStored(storage).state.draftsByThreadKey[threadKey("shared")]!.attachments![0]!.dataUrl;
+    storage.removeItem(key);
+    first.receiveStorageEvent();
+    first.flush();
+    await Promise.resolve();
+    expect(state.getComposerDraft(ref)?.images[0]?.file).toBe(file);
+    storage.setItem(key, saved.dataUrl);
+    first.receiveStorageEvent(key);
+    expect(state.getComposerDraft(ref)).toMatchObject({
+      images: [{ id: saved.id }, { id: photo.id }],
+      runtimeMode: "approval-required",
+    });
   });
 
   it("catches up after a clear is undone before saving", async () => {
@@ -968,7 +1093,9 @@ describe("composer drafts across app windows", () => {
     { event: true, text: true },
     { event: false, text: true },
     { event: true, text: false },
-  ])("keeps remote edits when encoding finishes before flush %j", async ({ event, text }) => {
+    { event: true, text: true, localMode: true },
+  ])("keeps remote edits when encoding finishes before flush %j", async (test) => {
+    const { event, text, localMode } = test;
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);
     const { ref, image, changed } = await savePhoto(first);
@@ -977,13 +1104,16 @@ describe("composer drafts across app windows", () => {
       .getState()
       .replaceImageFile(ref, image.id, new File(["y"], image.name, { type: image.mimeType }));
     if (text) second.setPrompt("shared", "newer");
-    second.store.getState().setRuntimeMode(ref, "approval-required");
+    (localMode ? first : second).store.getState().setRuntimeMode(ref, "approval-required");
+    if (localMode) second.store.getState().setInteractionMode(ref, "plan");
     second.flush();
     if (event) first.receiveStorageEvent();
     await first.store.getState().syncPersistedAttachments(ref, [changed]);
     first.flush();
     second.receiveStorageEvent();
     expectPhoto(storage, [first, second], text ? "newer" : "initial", changed);
+    if (localMode)
+      expect(first.store.getState().getComposerDraft(ref)?.interactionMode).toBe("plan");
     expect(first.store.getState().getComposerDraft(ref)?.runtimeMode).toBe("approval-required");
   });
 

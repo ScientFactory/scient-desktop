@@ -70,6 +70,39 @@ function draftSettings(value: unknown) {
   };
 }
 
+// A model release can remove a settings-only row. Compare the actual content,
+// including whitespace, with the same defaults as an empty composer.
+function sameMessage(previous: Entries, draft: Entries) {
+  const empty = { prompt: "", attachments: [] };
+  return sameJson({ ...empty, ...previous, ...draftSettings(draft) }, { ...empty, ...draft });
+}
+
+// Modes and model picks change independently. A late release or inherited
+// default must not undo a newer pick made in another window.
+function mergeDraftSettings(own: unknown, previous: unknown, saved: unknown) {
+  const { runtimeMode, interactionMode, ...model } = draftSettings(own);
+  const {
+    runtimeMode: oldRuntime,
+    interactionMode: oldInteraction,
+    ...oldModel
+  } = draftSettings(previous);
+  const {
+    runtimeMode: savedRuntime,
+    interactionMode: savedInteraction,
+    ...savedModel
+  } = draftSettings(saved);
+  const keepPick =
+    sameJson(model, oldModel) ||
+    (!sameJson(savedModel, oldModel) &&
+      (!model.activeProvider ||
+        (!model.modelSelectionExplicit && savedModel.modelSelectionExplicit)));
+  return {
+    ...(keepPick ? savedModel : model),
+    runtimeMode: runtimeMode === oldRuntime ? savedRuntime : runtimeMode,
+    interactionMode: interactionMode === oldInteraction ? savedInteraction : interactionMode,
+  };
+}
+
 function missingImage(attachment: unknown): boolean {
   return isComposerDraftImageKey(entriesOf(attachment).dataUrl);
 }
@@ -429,19 +462,37 @@ export function createComposerDraftCrossWindowSync<
     const draft = entriesOf(own);
     const previous = entriesOf(baseline);
     const saved = entriesOf(stored);
-    if (!hasContent(draft)) return own;
-    const useSavedSettings =
-      onlySettingsChanged(previous, saved) &&
-      sameJson(draftSettings(draft), draftSettings(previous));
+    const cleared = options.clearedKeys.has(key);
+    const settings = draftSettings(draft);
+    const previousSettings = draftSettings(previous);
+    const settingsChanged = !sameJson(settings, previousSettings);
+    // Preserve a newer message when only the local settings changed.
+    if (!cleared && settingsChanged && stored && sameMessage(previous, draft)) {
+      const merged = mergeDraftSettings(draft, previous, saved);
+      if (
+        !saved.prompt &&
+        !hasContent(saved) &&
+        Object.values(merged).every((value) => value === undefined)
+      )
+        return undefined;
+      return { ...saved, ...merged };
+    }
+    const useSavedSettings = onlySettingsChanged(previous, saved);
+    if (!hasContent(draft)) {
+      if (!useSavedSettings) return own;
+      const merged = mergeDraftSettings(draft, previous, saved);
+      if (!draft.prompt && Object.values(merged).every((value) => value === undefined))
+        return undefined;
+      return { prompt: "", attachments: [], ...draft, ...merged };
+    }
     if (!hasContent(previous))
-      return useSavedSettings ? { ...draft, ...draftSettings(saved) } : own;
+      return useSavedSettings ? { ...draft, ...mergeDraftSettings(draft, previous, saved) } : own;
     const images = visibleAttachments(previous.attachments);
     // A window may have hydrated only the available images. Compare the whole
     // local list so removing one of several pending replacements counts as an edit.
     const unchangedImages =
       sameJson(draft.attachments, images) ||
       (images !== previous.attachments && sameJson(draft.attachments, previous.attachments));
-    const cleared = options.clearedKeys.has(key);
     // An encoder or upload finished while another window edited the draft. Only
     // carry those records over when both versions still describe the same draft.
     // Removing an attachment could leave an inline reference in the newer text.
@@ -450,12 +501,16 @@ export function createComposerDraftCrossWindowSync<
       hasContent(saved) &&
       sameJson(saved.attachments, previous.attachments) &&
       sameJson(saved.files, previous.files) &&
-      sameJson({ ...draft, attachments: previous.attachments, files: previous.files }, previous) &&
+      sameJson(
+        { ...draft, ...previousSettings, attachments: previous.attachments, files: previous.files },
+        previous,
+      ) &&
       retainsIds(draft.attachments, images) &&
       retainsIds(draft.files, previous.files)
     ) {
       return {
         ...saved,
+        ...mergeDraftSettings(draft, previous, saved),
         attachments: unchangedImages ? saved.attachments : draft.attachments,
         files: draft.files,
       };
@@ -466,7 +521,7 @@ export function createComposerDraftCrossWindowSync<
         ? (saved.attachments ?? [])
         : resolvePendingImages(draft.attachments, saved.attachments);
     const next = attachments === draft.attachments ? draft : { ...draft, attachments };
-    return useSavedSettings ? { ...next, ...draftSettings(saved) } : next;
+    return useSavedSettings ? { ...next, ...mergeDraftSettings(draft, previous, saved) } : next;
   }
 
   /** Throws when storage cannot be read: a full write then could drop other windows' drafts. */
@@ -519,22 +574,24 @@ export function createComposerDraftCrossWindowSync<
           }
           continue;
         }
-        if (!Object.hasOwn(own, key)) {
-          // A project move unlinks the old session only, never its replacement.
-          if (
-            section === "logicalProjectDraftThreadKeyByLogicalProjectKey" &&
-            next[key] !== previous
-          ) {
-            continue;
-          }
-          delete next[key];
+        const local = Object.hasOwn(own, key) ? own[key] : undefined;
+        // A project move unlinks the old session only, never its replacement.
+        if (
+          section === "logicalProjectDraftThreadKeyByLogicalProjectKey" &&
+          local === undefined &&
+          next[key] !== previous
+        )
           continue;
-        }
-        if (section === "draftsByThreadKey") {
-          next[key] = mergeDraft(key, own[key], previous, next[key]);
-          continue;
-        }
-        next[key] = own[key];
+        // Removing a session also retires its draft, unlike releasing a model pick.
+        const sessionRemoved =
+          synced.draftThreadsByThreadKey.has(key) &&
+          !Object.hasOwn(ours.draftThreadsByThreadKey, key);
+        const value =
+          section === "draftsByThreadKey" && (local !== undefined || !sessionRemoved)
+            ? mergeDraft(key, local, previous, next[key])
+            : local;
+        if (value === undefined) delete next[key];
+        else next[key] = value;
       }
       merged[section] = next;
     }
@@ -824,7 +881,7 @@ export function createComposerDraftCrossWindowSync<
                   (image) =>
                     listsImage(draftsToHydrate[key], image) ||
                     (discarded.has(key) && Object.hasOwn(remoteDrafts, key)) ||
-                    (options.hasLiveContent(hydrated.draftsByThreadKey[key]) &&
+                    (hasContent(draftsToHydrate[key]) &&
                       !listsImage(synced.draftsByThreadKey.get(key), image)),
                   options.emptyDraft,
                 )
