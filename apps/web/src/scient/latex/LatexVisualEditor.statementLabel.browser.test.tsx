@@ -50,41 +50,45 @@ async function typeAfter(editor: Editor, anchor: string, keys: string) {
   await userEvent.keyboard(keys);
 }
 
+/** The editor over `source`, reporting the source after every accepted edit. */
+function Harness({ source, onSource }: { source: string; onSource: (source: string) => void }) {
+  const [value, setValue] = useState(source);
+  const owner = useLatexVisualTestOwner(value);
+  return (
+    <LatexVisualEditor
+      draftKey={KEY}
+      fileRevision="r1"
+      source={value}
+      sourceSnapshot={owner.snapshot}
+      disabled={false}
+      onEditingChange={() => {}}
+      onOpenSource={() => {}}
+      onEdit={(request) => {
+        const outcome = owner.edit(request);
+        if (outcome.accepted) {
+          onSource(outcome.snapshot.source);
+          setValue(outcome.snapshot.source);
+        }
+        return outcome;
+      }}
+    />
+  );
+}
+
 // The statement view no longer renders for edits that keep its labels'
 // offsets, so a label field must find its label in the live document.
 it.each(["Second", "Group $C_n$"])(
   "edits the body and label after moving a theorem titled %s",
   async (title) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-    const source = SOURCE.replace("[Second]", "[" + title + "]");
-    const shown = { source };
-    function Harness() {
-      const [value, setValue] = useState(source);
-      const owner = useLatexVisualTestOwner(value);
-      return (
-        <LatexVisualEditor
-          draftKey={KEY}
-          fileRevision="r1"
-          source={value}
-          sourceSnapshot={owner.snapshot}
-          disabled={false}
-          onEditingChange={() => {}}
-          onOpenSource={() => {}}
-          onEdit={(request) => {
-            const outcome = owner.edit(request);
-            if (outcome.accepted) {
-              shown.source = outcome.snapshot.source;
-              setValue(outcome.snapshot.source);
-            }
-            return outcome;
-          }}
-        />
-      );
-    }
+    const shown = { source: SOURCE.replace("[Second]", "[" + title + "]") };
     const container = document.createElement("div");
     container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
     document.body.append(container);
-    await using screen = await render(<Harness />, { container, router: false });
+    await using screen = await render(
+      <Harness source={shown.source} onSource={(next) => (shown.source = next)} />,
+      { container, router: false },
+    );
     using _drafts = {
       [Symbol.dispose]: () => {
         clearVisualDraft(KEY);
@@ -141,3 +145,50 @@ it.each(["Second", "Group $C_n$"])(
     ).toEqual([]);
   },
 );
+
+// Undo shortens the document one render before a label's view goes away.
+it("undoes a new bold paragraph above a labelled theorem", async () => {
+  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+  const source = String.raw`\documentclass{article}
+\newtheorem{theorem}{Theorem}
+\begin{document}
+Para alpha.
+\begin{itemize}
+\item One
+\item Two
+\end{itemize}
+\renewcommand{\arraystretch}{1.3}
+\begin{theorem}\label{thm:a}
+Statement.
+\end{theorem}
+\end{document}
+`;
+  const shown = { source };
+  const container = document.createElement("div");
+  container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
+  document.body.append(container);
+  await using screen = await render(
+    <Harness source={shown.source} onSource={(next) => (shown.source = next)} />,
+    { container, router: false },
+  );
+  using _drafts = {
+    [Symbol.dispose]: () => {
+      clearVisualDraft(KEY);
+      clearTypingDraft(KEY);
+    },
+  };
+  let editor: Editor | null = null;
+  await expect
+    .poll(() => (editor = readMountedLatexVisualTestEditor(screen.container)))
+    .not.toBeNull();
+
+  await typeAfter(editor!, "Para alpha.", "{Enter}new");
+  await userEvent.keyboard(
+    "{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}{ControlOrMeta>}b{/ControlOrMeta}",
+  );
+  await expect.poll(() => shown.source).toContain(String.raw`\textbf{new}`);
+  for (let undo = 0; undo < 4 && shown.source !== source; undo++)
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await expect.poll(() => shown.source).toBe(source);
+  expect(readMountedLatexVisualTestEditor(screen.container)).not.toBeNull();
+});
