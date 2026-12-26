@@ -1,6 +1,6 @@
 import { MathfieldElement } from "mathlive";
 import { expect, it } from "vite-plus/test";
-import { editableMathMacros, installMathMacroEditing } from "./mathMacroEditing";
+import { editableMathMacros, installMathMacroEditing, lockedMathMacros } from "./mathMacroEditing";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { captureMathField, restoreMathField } from "./mathFieldSnapshot";
 import { mathTextFormattingInput } from "./mathTextFormatting";
@@ -151,4 +151,41 @@ it.each([
     expect(model.atoms.find((atom) => atom.type === "macro")?.captureSelection).toBe(true);
     expect(math.value).toBe(source);
   });
+});
+
+// MathLive writes a call from the arguments it was created with, so a built-in
+// macro is either one unit or has an adapter that reads what is on screen.
+it("writes what is typed into every built-in macro the caret can enter", () => {
+  const names = Object.entries(new MathfieldElement().macros)
+    .filter(([, macro]) => typeof macro === "object" && "args" in macro && macro.args === 1)
+    .map(([name]) => name);
+  const editable: string[] = [];
+  for (const name of names) {
+    const math = new MathfieldElement();
+    document.body.append(math);
+    const editing = installMathMacroEditing(math);
+    try {
+      math.macros = lockedMathMacros(math.macros);
+      math.value = `\\${name}{x}`;
+      editing.refresh();
+      const { atoms } = (
+        math as unknown as {
+          _mathfield: {
+            model: { atoms: { type?: string; command?: string; captureSelection: boolean }[] };
+          };
+        }
+      )._mathfield.model;
+      if (atoms.find((atom) => atom.type === "macro")?.captureSelection !== false) continue;
+      editable.push(name);
+      math.position = atoms.findIndex((atom) => atom.command === "x");
+      math.insert("7");
+      expect(math.value).toBe(`\\${name}{x7}`);
+    } finally {
+      editing.dispose();
+      math.remove();
+    }
+  }
+  expect(names).toContain("ket");
+  expect(editable).toContain("Ket");
+  expect(editable).not.toContain("ket");
 });
