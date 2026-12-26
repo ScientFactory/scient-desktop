@@ -1306,10 +1306,15 @@ export const LatexMathField = forwardRef<
         if (math.readOnly) return;
         event.preventDefault();
         event.stopPropagation();
-        if (publish())
-          exit.current(
-            event.detail.direction === "backward" || event.detail.direction === "upward" ? -1 : 1,
-          );
+        const { direction } = event.detail;
+        // In right-to-left text the formula's left side is what follows it.
+        const line = math.closest(".node-latexInlineMath")?.parentElement;
+        const reversed =
+          (direction === "backward" || direction === "forward") &&
+          !!line &&
+          getComputedStyle(line).direction === "rtl";
+        const before = direction === "backward" || direction === "upward";
+        if (publish()) exit.current(before !== reversed ? -1 : 1);
       };
       let lastTap: { x: number; y: number; time: number; count: number } | null = null;
       let lastEnvironment: MathCellSelection["environment"] | null = null;
