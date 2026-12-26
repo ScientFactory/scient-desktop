@@ -102,14 +102,14 @@ export interface ConnectorActions {
 }
 
 /**
- * A missing credential cannot be repaired by sign-in: the entered key is gone
- * and the connector must be added again.
+ * A refused or missing key cannot be repaired by sign-in. Test sends the key once more, so it
+ * reconnects a connector whose key works again, for example after its headers were corrected.
  */
 export function connectorActions(connector: Pick<ConnectorSummary, "status">) {
   const actions: Readonly<Record<ConnectorStatus, ConnectorActions>> = {
     connected: { signIn: null, canTest: true },
     "needs-auth": { signIn: "sign-in", canTest: false },
-    "needs-credential": { signIn: null, canTest: false },
+    "needs-credential": { signIn: null, canTest: true },
   };
   return actions[connector.status];
 }

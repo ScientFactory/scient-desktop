@@ -126,6 +126,8 @@ interface FakeVendor {
   allowAnonymous?: boolean;
   /** With `allowAnonymous`: only the handshake and listing are open; a tool call needs the sign-in. */
   callsNeedSignIn?: boolean;
+  /** The `x-tenant-key` a key service at `/gh/mcp` also asks for. */
+  tenantKey?: string;
   validTokens: Set<string>;
   accessTokenTtlSeconds: number;
   refreshMode: "ok" | "invalid_grant" | "unavailable";
@@ -544,7 +546,13 @@ const handleVendor = async (
     response.end();
     return;
   }
-  if (url.pathname.startsWith("/gh/mcp")) return handleMcp(request, response, "Bearer");
+  if (url.pathname.startsWith("/gh/mcp")) {
+    if (vendor.tenantKey !== undefined && request.headers["x-tenant-key"] !== vendor.tenantKey) {
+      response.writeHead(401);
+      return response.end();
+    }
+    return handleMcp(request, response, "Bearer");
+  }
   if (url.pathname.startsWith("/secure/mcp")) {
     if (vendor.allowAnonymous) return handleMcp(request, response, undefined);
     return handleMcp(request, response, secureChallenge());
@@ -1425,6 +1433,14 @@ describe("connector OAuth sign-in", () => {
       expect(failed.message).toBe(
         "This service has no sign-in that Scient can find. If it needs a key, add it as a request header, or add the service again with an API key.",
       );
+      // The route it names: once the header is saved the service answers, so it is connected.
+      yield* harness.runtime.update({
+        connectorId: added.connector.connectorId,
+        headers: [{ name: "X-Tenant-Key", value: "tenant-secret-value", secret: true }],
+      });
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "none" }, status: "connected" },
+      ]);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -1731,6 +1747,44 @@ describe("connector extra headers", () => {
       expect(
         echoTenant(yield* readText(yield* harness.proxy(connectorId, toolCall(1, "echo-tenant")))),
       ).toEqual(sent("globex"));
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("reconnects a key connector when a corrected header is saved", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      vendor.validTokens.add("entered-secret-value");
+      vendor.tenantKey = "first-tenant-key";
+      const tenantKey = (value: string) => [{ name: "X-Tenant-Key", value, secret: true }];
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/gh/mcp` },
+        credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
+        headers: tenantKey("first-tenant-key"),
+      });
+      const { connectorId } = connector;
+      harness.delivered.add(connectorId);
+      const listed = harness.runtime.list().pipe(
+        Effect.map(({ connectors }) => ({
+          status: connectors[0]?.status,
+          lastError: connectors[0]?.lastError,
+        })),
+      );
+      // The service rotates the header: the next call is refused, as a wrong key would be.
+      vendor.tenantKey = "rotated-tenant-key";
+      yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+      expect((yield* listed).status).toBe("needs-credential");
+      // A value that is still wrong leaves it refused, and says so.
+      yield* harness.runtime.update({ connectorId, headers: tenantKey("mistyped-tenant-key") });
+      expect(yield* listed).toEqual({
+        status: "needs-credential",
+        lastError: "The service rejected the stored credential.",
+      });
+      yield* harness.runtime.update({ connectorId, headers: tenantKey("rotated-tenant-key") });
+      expect(yield* listed).toEqual({ status: "connected", lastError: undefined });
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
+        id: 2,
+        result: { content: [{ text: "found" }] },
+      });
     }).pipe(Effect.provide(testLayer)),
   );
 

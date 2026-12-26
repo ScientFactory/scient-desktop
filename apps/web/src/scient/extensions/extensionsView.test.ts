@@ -195,9 +195,10 @@ it("offers sign-in only when the grant is needed and keeps account connector ide
     signIn: "sign-in",
     canTest: false,
   });
+  // A refused key is sent once more by Test, which reconnects it when the service answers.
   expect(connectorActions({ ...connector, status: "needs-credential" })).toEqual({
     signIn: null,
-    canTest: false,
+    canTest: true,
   });
   const server = { name: "claude.ai Gmail", scope: "claudeai" };
   expect(providerServerDisplayName(server)).toBe("Gmail");

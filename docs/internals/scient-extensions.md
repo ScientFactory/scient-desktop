@@ -559,7 +559,12 @@ Those marked as keys join the redaction set. `credentialFor` merges them under t
 or key, so an extra header never replaces it, and a refreshed sign-in's retry sends them again.
 `Authorization` is always the key: Add moves it there. No redirect carries them. Changing them
 cuts running calls and sessions, since they can name another tenant; it is saved on its own,
-never with other changes. A connector that has them is never taken for a duplicate of another
+never with other changes. Saved values are read only for a header sent without a value, so
+unreadable ones can still be replaced. After the save a connector that is not connected is
+checked once with the new headers: a key connector as Test does, which connects it when the
+service answers or records the refusal again, and one that never signed in by its handshake,
+which connects it without a sign-in if the headers open it. The save stands either way.
+A connector that has them is never taken for a duplicate of another
 connection to its address. State with headers has format 5, which older builds refuse to load
 or write, so none drops them.
 

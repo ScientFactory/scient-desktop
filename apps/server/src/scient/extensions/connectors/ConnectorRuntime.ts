@@ -3270,6 +3270,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     );
   });
 
+  /** Its handshake was answered without a sign-in: it needs none, and is connected. */
+  const connectWithoutSignIn = (connectorId: ConnectorId) =>
+    updateRecord(connectorId, (current, updatedAt) => ({
+      ...current,
+      auth: { type: "none" },
+      authRevision: current.authRevision + 1,
+      status: "connected",
+      lastError: undefined,
+      updatedAt,
+    }));
+
   const startSignInSteps: ConnectorRuntimeShape["startSignIn"] = Effect.fn(
     "ConnectorRuntime.startSignIn",
   )(function* (input) {
@@ -3297,14 +3308,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     // A handshake that asks for no sign-in can't say where one is; a request it refused did.
     const challenge = probe.type === "open" ? record.auth.challenge : undefined;
     if (probe.type === "open" && challenge === undefined) {
-      yield* updateRecord(record.connectorId, (current, updatedAt) => ({
-        ...current,
-        auth: { type: "none" },
-        authRevision: current.authRevision + 1,
-        status: "connected",
-        lastError: undefined,
-        updatedAt,
-      }));
+      yield* connectWithoutSignIn(record.connectorId);
       return yield* extensionsError(
         "invalid-input",
         `${record.displayName} does not require sign-in; it is now connected.`,
@@ -4025,6 +4029,36 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }),
     };
   });
+  /**
+   * New headers may be all a refused connector lacked, so it is checked once with them: a key
+   * connector as Test does, and one that never signed in by its handshake, which they may open.
+   */
+  const recheckWithHeaders = Effect.fn("ConnectorRuntime.recheckWithHeaders")(function* (
+    connectorId: ConnectorId,
+  ) {
+    const record = yield* requireRecord(connectorId);
+    if (record.status === "needs-credential" && record.auth.type === "credential") {
+      yield* runTest({ connectorId });
+      return;
+    }
+    if (
+      record.status !== "needs-auth" ||
+      record.auth.type !== "oauth" ||
+      record.auth.credentialRef !== undefined
+    )
+      return;
+    const extra = yield* extraHeadersOf(record);
+    const probe = yield* Effect.promise((signal) =>
+      probeConnector({
+        url: record.url,
+        fetch: controlFetch(policyOf(record), lifetimeOf(connectorId)),
+        signal,
+        headers: { ...sentHeadersOf(record), ...headerFields(extra) },
+      }),
+    );
+    if (probe.type === "open") yield* connectWithoutSignIn(connectorId);
+  });
+
   const test: ConnectorRuntimeShape["test"] = (input) => runTest(input);
   const callForCodes: NonNullable<ConnectorRuntimeShape["callForCodes"]> = (input) =>
     runTest(
@@ -4922,7 +4956,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             "invalid-input",
             "Save request headers separately from other changes.",
           );
-        return yield* setHeaders(input.connectorId, input.headers);
+        yield* setHeaders(input.connectorId, input.headers);
+        // The headers are saved whatever the service says of them now.
+        return yield* recheckWithHeaders(input.connectorId).pipe(Effect.ignore);
       }
       if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {

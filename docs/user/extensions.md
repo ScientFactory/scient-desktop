@@ -67,7 +67,9 @@ sign-in, **Advanced** lets you use an OAuth client that you registered with the
 service yourself. If the service needs anything else with each request, such as an
 organization ID, choose **Add header**. Tick **Key** on a header that holds a key: Scient
 hides it wherever the service repeats it. To change headers later, open the service's page and
-use **Edit** beside **Request headers**, or **⋯ → Request headers…** when it has none.
+use **Edit** beside **Request headers**, or **⋯ → Request headers…** when it has none. Saving
+them checks the service again, so one that was refused for a wrong header is connected once it
+answers.
 
 With **API key**, choose **Use an existing account** in the key picker when a
 matching API-key account is saved in **Settings → Accounts & secrets**, or paste a key, which
@@ -181,7 +183,8 @@ A service's page has three cards.
 its key. **Sign in** or **Reconnect** appears when signing in is possible; use
 **Reconnect** to switch accounts or after the service revoked access. A service with a key has a
 **Key** row: choose another saved key or **Add new…** there when the key is gone or refused. The
-**⋯** menu offers **Test**, which checks that the service answers. A service that loses its sign-in
+**⋯** menu offers **Test**, which checks that the service answers and connects a service with a
+refused key again when it does. A service that loses its sign-in
 or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in
 Accounts & secrets, with **Sign in** or **Manage**, until it works again.
 
