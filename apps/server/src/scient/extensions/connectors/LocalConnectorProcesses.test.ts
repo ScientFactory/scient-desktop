@@ -1097,17 +1097,19 @@ describe("local sessions across process stops", () => {
 
 /**
  * Its tools are named by the text of TOOL_FILE, with commas between them; RESOURCES makes it offer
- * more than tools, FAIL makes it exit at once. Calling `crash` ends it without an answer; `hang`
- * is never answered. Another call answers with its process id.
+ * more than tools; FAIL makes it exit at once (`exit`) or refuse the handshake. Calling `crash`
+ * ends it without an answer; `hang` is never answered. Another call answers with its process id.
  */
 const NAMED_TOOL_SERVER = `
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-if (process.env.FAIL) process.exit(1);
+if (process.env.FAIL === "exit") process.exit(1);
 const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
-  if (method === "initialize")
+  if (method === "initialize" && process.env.FAIL)
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message: "refused" } }) + "\\n");
+  else if (method === "initialize")
     send(id, { protocolVersion: "2025-11-25", serverInfo: { name: "named", version: "1" },
       capabilities: process.env.RESOURCES ? { tools: {}, resources: {} } : { tools: {} } });
   else if (method === "tools/list")
@@ -1288,19 +1290,21 @@ describe("remembered tools", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.live("still sees other tools after a crash when a chat in between could not start it", () =>
-    Effect.gen(function* () {
-      const { chat, name, changes } = yield* remembering;
-      const crashing = yield* chat();
-      const idle = yield* chat({}, false, { client: "claude-code" });
-      yield* crashing.send("tools/call", { name: "crash" });
-      yield* name("second");
-      expect((yield* chat({ FAIL: "1" })).tools).toBeUndefined();
-      expect((yield* chat()).tools).toEqual(["second"]);
-      // regression: the start that failed used up what the next list is compared with.
-      expect(changes()).toBe(1);
-      expect(yield* idle.notices).toMatchObject([{ method: "notifications/tools/list_changed" }]);
-    }).pipe(Effect.provide(layer)),
+  it.live.each(["exit", "refuse"])(
+    "still sees other tools after a crash when a chat in between could not start it (%s)",
+    (failure) =>
+      Effect.gen(function* () {
+        const { chat, name, changes } = yield* remembering;
+        const crashing = yield* chat();
+        const idle = yield* chat({}, false, { client: "claude-code" });
+        yield* crashing.send("tools/call", { name: "crash" });
+        yield* name("second");
+        expect((yield* chat({ FAIL: failure })).tools).toBeUndefined();
+        expect((yield* chat()).tools).toEqual(["second"]);
+        // regression: the start that failed used up what the next list is compared with.
+        expect(changes()).toBe(1);
+        expect(yield* idle.notices).toMatchObject([{ method: "notifications/tools/list_changed" }]);
+      }).pipe(Effect.provide(layer)),
   );
 
   it.live("tells a chat answered from memory of a Restart after another chat's copy crashed", () =>

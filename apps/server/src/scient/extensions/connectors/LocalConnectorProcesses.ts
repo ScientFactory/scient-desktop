@@ -596,8 +596,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     const key = idKey(message.id);
     const request = session.inFlight.get(key);
     if (request?.method === "initialize" || session.internal.has(key)) {
-      if (startError(session, message) === undefined && isMessage(message.result))
-        session.handshake = message.result;
+      // A refused handshake is a failed start, not an answer: it says nothing about what the
+      // program offers, and what was remembered stays for the next start to be compared with.
+      if (startError(session, message) !== undefined) return false;
+      if (isMessage(message.result)) session.handshake = message.result;
       if (!toolsOnly(session.handshake)) {
         session.eager = true;
         if (session.entry?.saved && session.handshake) yield* changed(session.agent);
