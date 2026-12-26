@@ -152,6 +152,12 @@ Where Scient differs from the T3 text above:
   support lives in `*.testkit.ts` modules, outside product brand checks. Before concurrent desktop
   suites, run `pnpm --filter @t3tools/desktop exec install-electron` so workers do not race
   Electron's lazy installer.
+- **Windows worktree tests.** The server verifies folder identity before removing a worktree.
+  Without the native helper, cancellation tests in `ThreadLaunchService.test.ts` can time out
+  waiting for cleanup. From the repository root in a Visual Studio Native Tools prompt, run
+  `node scripts/stage-file-exchange.ts --destination=apps/server/dist/file-exchange`.
+  To use a compatible production helper for these tests, set `SCIENT_FILE_PUBLICATION_HELPER`
+  for the test process to its absolute executable path. Keep `publication-artifact.json` beside it.
 - **Checks.** What to run locally is in [AGENTS.md](../../AGENTS.md#verification); hosted CI
   lanes, shards and selectors are in [CI gates](../internals/ci.md). Release signing
   and WSL payloads follow the [Scient release runbook](./scient-release.md). `vp run check`
