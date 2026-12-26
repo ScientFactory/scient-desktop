@@ -660,6 +660,13 @@ it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   await expect.poll(() => fixture.source).toBe(original.replace("AB.", "A \\textbf{word} B."));
   paste(" $x$ ");
   await expect.poll(() => fixture.source).toBe(original.replace("AB.", "A $x$  \\textbf{word} B."));
+  // An equation pasted at the paragraph's end stayed selected, so the next keys went into it.
+  editor.commands.setTextSelection(editor.state.doc.firstChild!.nodeSize - 1);
+  const equation = new DataTransfer();
+  equation.setData("text/plain", "\\begin{equation}\nz = 1\n\\end{equation}");
+  clipboard(editor, "paste", equation);
+  await expect.poll(() => fixture.source).toContain("z = 1");
+  expect(editor.state.selection instanceof NodeSelection).toBe(false);
 });
 
 it("pastes text from elsewhere as typed and LaTeX it would respell as written", async () => {
