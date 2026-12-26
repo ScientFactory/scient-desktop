@@ -31,7 +31,7 @@ import { usePreparedConnection } from "../../../state/session";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { SettingsSection } from "../components/SettingsSection";
 import { ConnectorAccess } from "./ConnectorAccess";
-import { phoneCallbackOrigin } from "./connectorOptions";
+import { needsComputerSignIn, phoneCallbackOrigin } from "./connectorOptions";
 import { extensions } from "./extensionsState";
 
 // Never log command failures. A failed request can contain a typed key.
@@ -184,10 +184,6 @@ export function ConnectorDetail({
         message: gt`Couldn't open sign-in. Sign in on the computer.`,
       });
   };
-  const signInOnComputer =
-    (auth.type === "oauth" && !origin) ||
-    (auth.type === "source-control" && connector.status === "needs-credential") ||
-    local?.signIn?.state === "needs-user";
   const cannotStart = local?.problem ?? local?.missingProgram;
   return (
     <>
@@ -234,7 +230,9 @@ export function ConnectorDetail({
                 : {})}
           />
         )}
-        {signInOnComputer && <ListRowLayout label={gt`Sign in on the computer.`} />}
+        {needsComputerSignIn(connector, origin) && (
+          <ListRowLayout label={gt`Sign in on the computer.`} />
+        )}
         {!!local?.missing.length && (
           <ListRowLayout
             label={gt`Finish setup on the computer.`}

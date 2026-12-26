@@ -36,6 +36,21 @@ export function phoneCallbackOrigin(
   }
 }
 
+/**
+ * The phone can't finish the sign-in this connector is waiting for. A signed-in connector
+ * needs none, even where this connection could not start one.
+ */
+export function needsComputerSignIn(
+  { auth, status, local }: Pick<ConnectorSummary, "auth" | "status" | "local">,
+  callbackOrigin: string | null,
+): boolean {
+  return (
+    (auth.type === "oauth" && status === "needs-auth" && callbackOrigin === null) ||
+    (auth.type === "source-control" && status === "needs-credential") ||
+    local?.signIn?.state === "needs-user"
+  );
+}
+
 export function connectorAgents(
   providers: readonly ServerProvider[],
   support: readonly ConnectorProviderSupport[],
