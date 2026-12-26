@@ -7,6 +7,7 @@ import {
   isProjectDraft,
   type ProjectDraft,
   type VisualCheckpoint,
+  readStartupVisualDraft,
   readPersistedVisualDraft,
   releasePersistedVisualDraft,
   removePersistedVisualDraft,
@@ -236,19 +237,34 @@ function offered(
   };
 }
 
-function readParked(key: string): { entry: ParkedEntry; identity: string }[] {
+function readQueue(key: string) {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(parkedKey(key)) ?? "[]");
-    if (!Array.isArray(stored)) return [];
-    return stored.filter(isParkedEntry).map((entry) => ({ entry, identity: serialize(entry) }));
+    const raw = localStorage.getItem(parkedKey(key));
+    const stored: unknown = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(stored)) return null;
+    const entries = stored
+      .filter(isParkedEntry)
+      .map((entry) => ({ entry, identity: serialize(entry) }));
+    // Valid neighbors are still readable. Rewriting a partial decode would
+    // destroy the only copy of the entries we did not understand.
+    return { entries, expected: entries.length === stored.length ? raw : undefined };
   } catch {
-    return [];
+    return null;
   }
 }
 
-function writeParked(key: string, identities: readonly string[]): boolean {
+function readParked(key: string) {
+  return readQueue(key)?.entries ?? [];
+}
+
+function writeParked(
+  key: string,
+  expected: string | null | undefined,
+  identities: readonly string[],
+): boolean {
   try {
     const value = identities.length === 0 ? null : `[${identities.join(",")}]`;
+    if (expected === undefined || localStorage.getItem(parkedKey(key)) !== expected) return false;
     if (value === null) localStorage.removeItem(parkedKey(key));
     else localStorage.setItem(parkedKey(key), value);
     return localStorage.getItem(parkedKey(key)) === value;
@@ -260,7 +276,9 @@ function writeParked(key: string, identities: readonly string[]): boolean {
 /** Newest first. False when the entry could not be stored, so its original must be kept. */
 function park(key: string, entry: ParkedEntry): boolean {
   const identity = serialize(entry);
-  const existing = readParked(key);
+  const queue = readQueue(key);
+  if (!queue) return false;
+  const existing = queue.entries;
   // The same recovered source is offered once, whatever revision each copy was based on.
   if (
     existing.some(
@@ -269,7 +287,7 @@ function park(key: string, entry: ParkedEntry): boolean {
     )
   )
     return true;
-  return writeParked(key, [identity, ...existing.map((item) => item.identity)]);
+  return writeParked(key, queue.expected, [identity, ...existing.map((item) => item.identity)]);
 }
 
 /** A typing snapshot holds editor content over an older source; recover it as source when possible. */
@@ -335,7 +353,7 @@ export function readStartupRecovery(
       else unparkedTyping = offered(entry, LIVE_TYPING + identity, false);
     }
   }
-  const draft = readPersistedVisualDraft(key);
+  const draft = readStartupVisualDraft(key, current.source);
   const accepted =
     draft?.source === null ? current.project?.matches(draft) : draft?.source === current.source;
   if (draft && accepted) adoptPersistedVisualDraft(key, draft);
@@ -510,10 +528,11 @@ export function parkUnconvertedInput(
 ): LatexVisualRecovery {
   const entry: ParkedEntry = { origin: "typing", source: null, text, baseRevision: null, snapshot };
   const identity = serialize(entry);
-  const remaining = readParked(key)
+  const queue = readQueue(key);
+  const remaining = (queue?.entries ?? [])
     .map((item) => item.identity)
     .filter((item) => item !== identity && item !== previous?.identity);
-  if (!writeParked(key, [identity, ...remaining])) {
+  if (!writeParked(key, queue?.expected, [identity, ...remaining])) {
     window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
     return offered(entry, UNSTORED + serialize(entry), false);
   }
@@ -567,10 +586,13 @@ export function removeRecovery(key: string, recovery: LatexVisualRecovery): bool
     }
   }
   if (recovery.parked) {
-    const identities = readParked(key).map((item) => item.identity);
+    const queue = readQueue(key);
+    if (!queue) return false;
+    const identities = queue.entries.map((item) => item.identity);
     if (!identities.includes(recovery.identity)) return true;
     return writeParked(
       key,
+      queue.expected,
       identities.filter((identity) => identity !== recovery.identity),
     );
   }
