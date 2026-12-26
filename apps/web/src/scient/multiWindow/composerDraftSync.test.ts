@@ -1625,20 +1625,43 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it("does not restore a sent message when its last file finishes uploading", async () => {
-    const storage = sharedLocalStorage();
-    using first = await openDraftWindow(storage);
-    const ref = threadRef("shared");
-    first.setPrompt("shared", "sent");
-    first.store.getState().addFiles(ref, [draftFile("late")], { appendReference: true });
-    first.flush();
-    using second = await openDraftWindow(storage);
-    second.store.getState().clearComposerContent(ref, { sent: true });
-    second.flush();
-    first.store.getState().setFileUpload(ref, "late", ENVIRONMENT_ID, "done");
-    first.flush();
-    expect(readStored(storage).state.draftsByThreadKey[threadKey("shared")]).toBeUndefined();
-  });
+  it.each(["send", "send with choices", "remove with choices"])(
+    "keeps only local choices when the last file finishes uploading after %s",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const ref = threadRef("shared");
+      if (action !== "remove with choices") first.setPrompt("shared", "sent");
+      first.store.getState().addFiles(ref, [draftFile("late")], { appendReference: true });
+      first.flush();
+      using second = await openDraftWindow(storage);
+      const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+      if (action !== "send") {
+        first.store.getState().setRuntimeMode(ref, "approval-required");
+        first.store.getState().setModelSelection(ref, model, { explicit: true });
+      }
+      if (action === "remove with choices") second.store.getState().removeFile(ref, "late");
+      else second.store.getState().clearComposerContent(ref, { sent: true });
+      second.flush();
+      first.store.getState().setFileUpload(ref, "late", ENVIRONMENT_ID, "done");
+      first.flush();
+      if (action === "send") {
+        expect(readStored(storage).state.draftsByThreadKey[threadKey("shared")]).toBeUndefined();
+        return;
+      }
+      await Promise.resolve();
+      second.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [first, second, reopened]) {
+        expect(app.store.getState().getComposerDraft(ref)).toMatchObject({
+          prompt: "",
+          files: [],
+          runtimeMode: "approval-required",
+          modelSelectionByProvider: { codex: model },
+        });
+      }
+    },
+  );
 
   it("keeps both files and the newer text when each window attaches a file", async () => {
     const storage = sharedLocalStorage();

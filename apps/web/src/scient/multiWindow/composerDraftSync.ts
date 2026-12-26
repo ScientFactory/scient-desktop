@@ -105,6 +105,10 @@ function mergeDraftSettings(own: unknown, previous: unknown, saved: unknown) {
   };
 }
 
+function hasSettings(settings: Entries | undefined) {
+  return settings !== undefined && Object.values(settings).some((value) => value !== undefined);
+}
+
 function missingImage(attachment: unknown): boolean {
   return isComposerDraftImageKey(entriesOf(attachment).dataUrl);
 }
@@ -611,12 +615,7 @@ export function createComposerDraftCrossWindowSync<
       (!cleared || !!draft.prompt) &&
       sameMessage({ ...previous, attachments: images }, draft)
     ) {
-      if (
-        !saved.prompt &&
-        !hasContent(saved) &&
-        Object.values(settings).every((value) => value === undefined)
-      )
-        return undefined;
+      if (!saved.prompt && !hasContent(saved) && !hasSettings(settings)) return undefined;
       return { prompt: "", attachments: [], ...saved, ...settings };
     }
     const local = draftImages(draft);
@@ -638,12 +637,7 @@ export function createComposerDraftCrossWindowSync<
       ? localFiles
       : mergeAttachments("file", localFiles, previousFiles, draftFiles(saved));
     if (!hasContent(draft) && !files.length) {
-      if (
-        !attachments.length &&
-        !draft.prompt &&
-        (!settings || Object.values(settings).every((value) => value === undefined))
-      )
-        return own;
+      if (!attachments.length && !draft.prompt && !hasSettings(settings)) return own;
       return { prompt: "", ...draft, ...settings, attachments };
     }
     // An encoder or upload can finish while another window edits the message.
@@ -664,7 +658,9 @@ export function createComposerDraftCrossWindowSync<
         attachments: previous.attachments ?? [],
         files: previous.files,
       });
-    if (useSaved && !stored) return undefined;
+    if (useSaved && !stored) {
+      return hasSettings(settings) ? { prompt: "", attachments: [], ...settings } : undefined;
+    }
     const message = useSaved ? saved : draft;
     return {
       ...message,
@@ -730,7 +726,7 @@ export function createComposerDraftCrossWindowSync<
           if (!settings) continue;
           if (edit) {
             next[key] = { ...edit, ...settings };
-          } else if (Object.values(settings).some((value) => value !== undefined)) {
+          } else if (hasSettings(settings)) {
             next[key] = { prompt: "", attachments: [], ...settings };
           } else {
             delete next[key];
