@@ -113,16 +113,22 @@ function draftImages(draft: Entries): unknown[] {
   return Array.isArray(draft.attachments) ? draft.attachments : [];
 }
 
-// Pending replacements can still hold storage keys after their bytes arrived.
-// A write must include the saved bytes or image cleanup will delete them.
-function resolvePendingImages(attachments: unknown[], saved: unknown) {
-  if (!attachments.some(missingImage)) return attachments;
-  const byId = new Map(
-    (Array.isArray(saved) ? saved : []).map((item) => [entriesOf(item).id, item]),
-  );
-  return attachments.flatMap((item) =>
-    missingImage(item) ? (byId.get(entriesOf(item).id) ?? []) : [item],
-  );
+// Apply only local edits to the saved list. An unseen picture keeps its place,
+// and a pending replacement uses the saved bytes if they have arrived.
+function mergeDraftImages(local: unknown[], seen: unknown[], saved: unknown[]) {
+  if (sameJson(local, seen)) return saved;
+  const byId = (items: unknown[]) => new Map(items.map((item) => [entriesOf(item).id, item]));
+  const merged = byId(saved);
+  const edits = byId(local);
+  for (const image of seen) {
+    const id = entriesOf(image).id;
+    if (!edits.has(id)) merged.delete(id);
+    else if (sameJson(edits.get(id), image)) edits.delete(id);
+  }
+  for (const [id, image] of edits) {
+    if (!missingImage(image)) merged.set(id, image);
+  }
+  return [...merged.values()];
 }
 
 function retainsIds(current: unknown, previous: unknown): boolean {
@@ -536,61 +542,71 @@ export function createComposerDraftCrossWindowSync<
     const previous = entriesOf(baseline);
     const saved = entriesOf(stored);
     const cleared = options.clearedKeys.has(key) && !adoptedReplies.has(key);
-    const settings = draftSettings(draft);
-    const previousSettings = draftSettings(previous);
-    const settingsChanged = !sameJson(settings, previousSettings);
-    // Preserve a newer message when only the local settings changed.
-    if (!cleared && settingsChanged && (stored || hasSession) && sameMessage(previous, draft)) {
-      const merged = mergeDraftSettings(draft, previous, saved);
+    const images = syncedImages.get(key) ?? [];
+    // An empty thread has no row after a send. A vanished draft session,
+    // however, is resolved separately by the discard and promotion paths.
+    const settings =
+      stored || hasSession || !synced.draftThreadsByThreadKey.has(key)
+        ? mergeDraftSettings(draft, previous, saved)
+        : undefined;
+    // Compare only with pictures the editor held. A picture-only draft waiting
+    // for bytes or a released model pick can leave no local row at all.
+    if (
+      settings &&
+      (!cleared || !!draft.prompt) &&
+      sameMessage({ ...previous, attachments: images }, draft)
+    ) {
       if (
         !saved.prompt &&
         !hasContent(saved) &&
-        Object.values(merged).every((value) => value === undefined)
+        Object.values(settings).every((value) => value === undefined)
       )
         return undefined;
-      return { prompt: "", attachments: [], ...saved, ...merged };
+      return { prompt: "", attachments: [], ...saved, ...settings };
     }
-    const useSavedSettings = onlySettingsChanged(previous, saved);
+    const local = draftImages(draft);
+    const savedImages = draftImages(saved);
+    // Clearing removes unseen pictures too. Undo can put the old pictures back
+    // before the write, in which case they are still subject to remote edits.
+    const restored =
+      cleared &&
+      local.some((image) => images.some((seen) => entriesOf(seen).id === entriesOf(image).id));
+    const attachments = mergeDraftImages(
+      local,
+      cleared && !restored ? savedImages : images,
+      savedImages,
+    );
     if (!hasContent(draft)) {
-      if (!useSavedSettings) return own;
-      const merged = mergeDraftSettings(draft, previous, saved);
-      if (!draft.prompt && Object.values(merged).every((value) => value === undefined))
-        return undefined;
-      return { prompt: "", attachments: [], ...draft, ...merged };
+      if (
+        !attachments.length &&
+        !draft.prompt &&
+        (!settings || Object.values(settings).every((value) => value === undefined))
+      )
+        return own;
+      return { prompt: "", ...draft, ...settings, attachments };
     }
-    if (!hasContent(previous))
-      return useSavedSettings ? { ...draft, ...mergeDraftSettings(draft, previous, saved) } : own;
-    const images = syncedImages.get(key) ?? [];
-    const unchangedImages = sameJson(draft.attachments, images);
     // An encoder or upload finished while another window edited the draft. Only
     // carry those records over when both versions still describe the same draft.
     // Removing an attachment could leave an inline reference in the newer text.
     if (
       !cleared &&
       hasContent(saved) &&
-      sameJson(saved.attachments, previous.attachments) &&
       sameJson(saved.files, previous.files) &&
-      sameJson(
-        { ...draft, ...previousSettings, attachments: previous.attachments, files: previous.files },
-        previous,
+      sameMessage(
+        { ...previous, attachments: [], files: undefined },
+        { ...draft, attachments: [], files: undefined },
       ) &&
       retainsIds(draft.attachments, images) &&
       retainsIds(draft.files, previous.files)
     ) {
       return {
         ...saved,
-        ...mergeDraftSettings(draft, previous, saved),
-        attachments: unchangedImages ? saved.attachments : draft.attachments,
+        ...settings,
+        attachments,
         files: draft.files,
       };
     }
-    // A prompt edit must not restore a picture another window removed or replaced.
-    const attachments =
-      unchangedImages && (images.length > 0 || !cleared)
-        ? (saved.attachments ?? [])
-        : resolvePendingImages(draft.attachments, saved.attachments);
-    const next = attachments === draft.attachments ? draft : { ...draft, attachments };
-    return useSavedSettings ? { ...next, ...mergeDraftSettings(draft, previous, saved) } : next;
+    return { ...draft, ...settings, attachments };
   }
 
   /** Throws when storage cannot be read: a full write then could drop other windows' drafts. */
