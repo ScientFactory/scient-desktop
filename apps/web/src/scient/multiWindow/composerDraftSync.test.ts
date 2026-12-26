@@ -4,7 +4,11 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { sharedLocalStorage, type SharedLocalStorage } from "../../../test/scientAppWindows";
+import {
+  sharedLocalStorage,
+  stubGlobals,
+  type SharedLocalStorage,
+} from "../../../test/scientAppWindows";
 import {
   ENVIRONMENT_ID,
   openDraftWindow,
@@ -38,6 +42,32 @@ function saveAsPreviousBuild(storage: SharedLocalStorage, thread: string, prompt
     JSON.stringify({ version: PREVIOUS_BUILD_VERSION, state }),
   );
 }
+
+it("queues scheduled saves across windows and skips superseded writes", async () => {
+  const storage = sharedLocalStorage();
+  using app = await openDraftWindow(storage);
+  const release = Promise.withResolvers<void>();
+  const request = vi.fn(async (_name: string, commit: () => boolean) => {
+    await release.promise;
+    return commit();
+  });
+  using _globals = stubGlobals({ navigator: { locks: { request } } });
+  vi.useFakeTimers();
+  try {
+    app.setPrompt("shared", "first");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(request).toHaveBeenCalledOnce();
+    expect(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBeNull();
+    app.setPrompt("shared", "second");
+    release.resolve();
+    await Promise.resolve();
+    expect(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBeNull();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(storedPrompts(storage)).toEqual({ [threadKey("shared")]: "second" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe("composer drafts across app builds", () => {
   it("keeps drafts the previous build saves around this build's staggered writes", async () => {
@@ -124,10 +154,10 @@ describe("composer drafts across app windows", () => {
 
     second.flush();
     first.receiveStorageEvent();
-    expect(first.prompt("shared")).toBe("unsaved in the second window");
+    expect(first.prompt("shared")).toBe("from the first window\nunsaved in the second window");
     expect(storedPrompts(storage)).toEqual({
       [threadKey("other")]: "from the first window",
-      [threadKey("shared")]: "unsaved in the second window",
+      [threadKey("shared")]: "from the first window\nunsaved in the second window",
     });
   });
 
@@ -526,13 +556,12 @@ describe("composer drafts across app windows", () => {
       for (const app of [sender, editor, reopened]) {
         const draft = app.store.getState().getComposerDraft(ref);
         if (action.startsWith("undo")) expect(draft).toBeNull();
-        else if (action === "erase and type")
+        else
           expect(draft).toMatchObject({
             prompt: "Next",
             images: [{ id: other.id }],
             persistedAttachments: [{ id: other.id, dataUrl: changed.dataUrl }],
           });
-        else expect(draft).toMatchObject({ prompt: "Next", images: [], persistedAttachments: [] });
       }
     },
   );
@@ -813,7 +842,7 @@ describe("composer drafts across app windows", () => {
       for (const app of [first, reopened]) {
         const draft = app.store.getState().getComposerDraft(ref);
         expect(draft).toMatchObject({
-          prompt,
+          prompt: change === "erase while typing" ? "other" : prompt,
           runtimeMode: "approval-required",
           activeProvider: expected?.instanceId ?? null,
         });
@@ -1069,5 +1098,34 @@ describe("composer drafts across app windows", () => {
       [threadKey("thread-a")]: "saved before the clear",
       [threadKey("thread-b")]: "written after the clear",
     });
+  });
+
+  it.each([
+    [
+      "Check the results",
+      "Please check the results",
+      "Check the results today",
+      "Please check the results today",
+    ],
+    ["Original", "New reply", "", "New reply"],
+    ["Original", "", "New reply", "New reply"],
+    ["Original", "One", "Two", "One\nTwo"],
+    ["Original", "Same", "Same", "Same"],
+    ["בדוק תוצאות", "בדוק תוצאות היום", "נא לבדוק תוצאות", "נא לבדוק תוצאות היום"],
+  ])("merges unsaved edits to %j (%j then %j)", async (original, first, second, expected) => {
+    const storage = sharedLocalStorage();
+    using a = await openDraftWindow(storage);
+    a.setPrompt("shared", original);
+    a.flush();
+    using b = await openDraftWindow(storage);
+    a.setPrompt("shared", first);
+    b.setPrompt("shared", second);
+    a.flush();
+    b.receiveStorageEvent();
+    b.flush();
+    await Promise.resolve();
+    a.receiveStorageEvent();
+    using reopened = await openDraftWindow(storage);
+    for (const app of [a, b, reopened]) expect(app.prompt("shared")).toBe(expected);
   });
 });
