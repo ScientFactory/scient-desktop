@@ -1173,7 +1173,6 @@
   "src/workflows/WorkflowForge.test.ts",
   "src/workspace/IgnorePatterns.test.ts",
   "src/workspace/WorkspaceEntries.test.ts",
-  "src/workspace/WorkspaceFileSystem.test.ts",
   "src/workspace/WorkspaceFolders.test.ts",
   "src/workspace/WorkspacePaths.test.ts",
   "src/workspace/WorkspaceSearchIndex.scient.test.ts",

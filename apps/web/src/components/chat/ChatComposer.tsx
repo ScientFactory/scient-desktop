@@ -5962,9 +5962,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         modelPickerOpen: isComposerModelPickerOpen,
                         ...(backgroundThread ? { targetRef: composerFormRef } : {}),
                       }}
-                      attachAudio={async (wav) => {
+                      attachAudio={async (wav, addition) => {
                         const file = recordingFile(wav);
-                        const { staged } = await stageComposerAttachments([file]);
+                        const { staged } = await stageComposerAttachments([file], { addition });
                         if (!staged) throw new Error(gt`Could not finish voice recording.`);
                         saveVoiceRecording(file);
                       }}

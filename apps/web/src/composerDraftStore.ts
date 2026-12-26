@@ -2890,6 +2890,9 @@ function verifyPersistedAttachments(
       persistedAttachments,
       nonPersistedImageIds,
     };
+    // SCIENT-FORK:START — verification alone must not mark a remote draft as edited.
+    if (Equal.equals(current, nextDraft)) return state;
+    // SCIENT-FORK:END
     const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
     if (shouldRemoveDraft(nextDraft)) {
       delete nextDraftsByThreadKey[threadKey];
@@ -4833,6 +4836,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               persistedAttachments: [],
               nonPersistedImageIds: [],
             };
+            // SCIENT-FORK:START — an empty image list can arrive before the pictures.
+            if (Equal.equals(current, nextDraft)) return state;
+            // SCIENT-FORK:END
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -4860,6 +4866,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 (id) => !attachmentIdSet.has(id),
               ),
             };
+            // SCIENT-FORK:START — keep the draft clean when the composer serializes the same pictures.
+            if (Equal.equals(current, nextDraft)) return state;
+            // SCIENT-FORK:END
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];

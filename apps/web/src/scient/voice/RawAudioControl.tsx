@@ -16,7 +16,7 @@ export function RawAudioControl(props: {
   presented: boolean;
   shortcut: NonNullable<ScientVoiceComposerControlProps["shortcut"]>;
   onBusyChange: (busy: boolean) => void;
-  attachAudio: (wav: Uint8Array<ArrayBuffer>) => Promise<void>;
+  attachAudio: NonNullable<Parameters<typeof useEnvironmentSpeechInput>[0]["attachAudio"]>;
 }) {
   const audio = useEnvironmentSpeechInput({
     // This control draws the microphone level while recording.

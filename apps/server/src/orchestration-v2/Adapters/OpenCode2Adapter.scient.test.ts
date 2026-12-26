@@ -32,7 +32,9 @@ import type {
 } from "@t3tools/provider-core/server/mcpSession";
 import { OPENCODE_PROVIDER } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -77,7 +79,10 @@ const reply = (operation: string, data: unknown): ProviderReplayEntry => ({
 });
 const req = (op: string, input?: unknown, res: unknown = null) => [out(op, input), reply(op, res)];
 const reqData = (op: string, input: unknown, data: unknown) => req(op, input, { data });
-const ev = (type: string, data: Record<string, unknown>): ProviderReplayEntry => ({
+const ev = (
+  type: string,
+  data: Record<string, unknown>,
+): Extract<ProviderReplayEntry, { type: "emit_inbound" }> => ({
   type: "emit_inbound",
   frame: {
     type: "sdk.event",
@@ -401,6 +406,95 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
         assert.ok(latest.completedAt);
       }
     }),
+  );
+
+  it.effect.each(["report first", "response first"] as const)(
+    "keeps the first delivered report as the rollback boundary of a joined prompt (%s)",
+    (order) =>
+      Effect.gen(function* () {
+        const reportId = "msg_script_report";
+        const gate = makeProviderReplayGate(["report", "finish"]);
+        const delivered = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            {
+              ...ev("session.inbox.enqueued", {
+                sessionID: SESSION,
+                inboxID: reportId,
+                item: {
+                  type: "synthetic",
+                  delivery: "steer",
+                  payload: {
+                    text: "Script done",
+                    metadata: { source: "codemode", jobID: "job_script", state: "completed" },
+                  },
+                },
+              }),
+              label: "report",
+            },
+            ev("session.inbox.delivered", { sessionID: SESSION, inboxID: reportId }),
+            ev("session.inbox.delivered", { sessionID: SESSION, inboxID: PROMPT_ID }),
+            { ...execOk(), label: "finish" },
+            ...reqData(
+              "session.message.get",
+              { sessionID: SESSION, messageID: reportId },
+              {
+                id: reportId,
+                time: { created: 1 },
+                type: "synthetic",
+                text: "Script done",
+              },
+            ),
+            ...reqData(
+              "session.revert.stage",
+              { sessionID: SESSION, messageID: reportId, files: false },
+              { messageID: reportId, files: [] },
+            ),
+            ...req("session.revert.commit", { sessionID: SESSION }),
+            ...req(
+              "message.list",
+              { sessionID: SESSION, order: "desc", limit: "1", type: "user" },
+              { data: [], cursor: {} },
+            ),
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) =>
+              order === "report first" && path.endsWith("/prompt")
+                ? Deferred.await(delivered)
+                : Effect.void,
+          },
+        );
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        if (order === "response first")
+          yield* harness.awaitEventOf(
+            "provider_turn.updated",
+            (event) => event.providerTurn.nativeTurnRef?.strength === "strong",
+          );
+        gate.release("report");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "notification",
+        );
+        yield* Deferred.succeed(delivered, undefined);
+        const turn = yield* Fiber.join(started);
+        gate.release("finish");
+        yield* turn.awaitTerminal();
+        const [joined] = harness.providerTurns();
+        assert.ok(joined);
+        assert.equal(joined.nativeAcceptance, "accepted");
+        assert.deepEqual(joined.nativeTurnRef, {
+          driver: OPENCODE_PROVIDER,
+          nativeId: reportId,
+          strength: "weak",
+        });
+        // A confirmed prompt inside the turn cannot establish a native fork cut for the whole turn.
+        const failure = yield* thread.fork({ providerTurnId: joined.id }).pipe(Effect.flip);
+        assert.equal(failure._tag, "ProviderAdapterProtocolError");
+        const snapshot = yield* thread.rollback();
+        assert.isNull(snapshot.providerThread.nativeConversationHeadRef);
+      }),
   );
 
   it.effect.each([

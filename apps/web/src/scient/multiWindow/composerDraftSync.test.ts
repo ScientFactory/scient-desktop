@@ -5,6 +5,10 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  formatComposerContextReference,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -18,6 +22,7 @@ import {
   DraftId,
   type ComposerFileAttachment,
 } from "../../composerDraftStore";
+import { serializeComposerImages } from "../../components/chat/composerImagePersistence";
 import { parseStoredState } from "./crossWindowMerge";
 
 // Reuse immutable schemas to keep store reloads fast. The shared window helper
@@ -310,6 +315,73 @@ describe("composer drafts across app windows", () => {
       expect(reopened.store.getState().getComposerDraft(ref)?.images[0]?.previewUrl).toBe(
         saved.dataUrl,
       );
+    },
+  );
+
+  it.each(["reattach", "add another"])(
+    "keeps a late picture when the open composer persists the visible images (%s)",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const { ref, image, saved, changed } = await savePhoto(first);
+      using second = await openDraftWindow(storage);
+      const draft = () => second.store.getState().getComposerDraft(ref)!;
+      // ChatComposer runs this effect when the images array changes, including remote patches.
+      async function persistVisibleImages() {
+        const { images, persistedAttachments } = draft();
+        if (!images.length) {
+          second.store.getState().clearPersistedAttachments(ref);
+        } else {
+          const serialized = await serializeComposerImages(images, persistedAttachments);
+          await second.store.getState().syncPersistedAttachments(ref, serialized);
+        }
+      }
+      const again = action === "reattach";
+      if (again) {
+        first.store.getState().removeImage(ref, image.id);
+        first.flush();
+        second.receiveStorageEvent();
+        expect(draft().images).toHaveLength(0);
+        await persistVisibleImages();
+      }
+      const next = {
+        ...(again ? saved : changed),
+        id: "new-photo",
+        name: again ? image.name : "other.png",
+      };
+      const prompt =
+        "initial " +
+        formatComposerContextReference({
+          kind: "image",
+          contextId: toKindScopedComposerContextId("image", next.id),
+          label: next.name,
+        });
+      const writes = vi.spyOn(storage, "setItem");
+      first.setPrompt("shared", prompt);
+      first.store.getState().addImage(ref, {
+        ...image,
+        id: next.id,
+        name: next.name,
+        type: "image",
+        previewUrl: "blob:added",
+        file: new File(["y"], next.name, { type: next.mimeType }),
+      });
+      const expected = again ? [next] : [saved, next];
+      await first.store.getState().syncPersistedAttachments(ref, expected);
+      first.flush();
+      const [key, value] = writes.mock.calls.find(([, value]) => value === next.dataUrl)!;
+      storage.removeItem(key);
+      writes.mockClear();
+      second.receiveStorageEvent();
+      await persistVisibleImages();
+      storage.setItem(key, value);
+      second.receiveStorageEvent(key);
+      expect(draft().images.map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+      expect(draft().prompt).toBe(prompt);
+      await persistVisibleImages();
+      second.flush();
+      expect(writes).toHaveBeenCalledExactlyOnceWith(key, value);
+      expect(storedPrompts(storage)[threadKey("shared")]).toBe(prompt);
     },
   );
 
