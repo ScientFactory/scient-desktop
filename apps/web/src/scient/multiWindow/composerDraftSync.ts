@@ -579,14 +579,16 @@ export function createComposerDraftCrossWindowSync<
     const previous = entriesOf(synced.draftsByThreadKey.get(key));
     if (!retainsIds(seen, incoming) || !retainsIds(seen, draftImages(previous))) return true;
 
+    // A settings-only save can retire the last missing picture before we adopt the promotion.
+    const session = stored?.draftThreadsByThreadKey?.[key];
+    if (entriesOf(session).promotedTo) return !!lastOurs?.draftThreadsByThreadKey[key];
+
     // Removing the last picture can empty this editor while another window
     // adds text or a file. Keep both rows for the normal three-way merge.
-    const session = stored?.draftThreadsByThreadKey?.[key];
     const saved = entriesOf(stored?.draftsByThreadKey?.[key]);
     return (
       seen.length > 0 &&
       !!session &&
-      !entriesOf(session).promotedTo &&
       !hasContent(withoutPictures(previous, seen)) &&
       hasContent(withoutPictures(saved, seen))
     );
@@ -1011,15 +1013,28 @@ export function createComposerDraftCrossWindowSync<
       ) {
         const edit = options.clearedKeys.has(key) ? savedEdit(key, stored) : saved;
         const destination = redirect && scopedThreadKey(redirect);
+        const moved = destination ? drafts[destination] : undefined;
         if (
           edit &&
-          !(
-            destination &&
-            alreadyMoved(edit, drafts[destination], state.draftsByThreadKey[destination])
-          )
+          !(destination && alreadyMoved(edit, moved, state.draftsByThreadKey[destination]))
         ) {
           drafts[key] = edit;
           sessions[key] = remote;
+          // Until the editor moves the follow-up, keep both windows' choices on it.
+          // A settings-only copy on the thread would mask later draft edits.
+          if (
+            destination &&
+            moved &&
+            sameMessage({}, moved) &&
+            sameJson(previousTarget, redirect) &&
+            sameJson(entriesOf(remote).promotedTo, redirect) &&
+            !stored.draftsByThreadKey?.[destination] &&
+            !synced.draftsByThreadKey.has(destination)
+          ) {
+            const settings = mergeDraftSettings(moved, synced.draftsByThreadKey.get(key), edit);
+            drafts[key] = { ...edit, ...settings } as PersistedDraft;
+            delete drafts[destination];
+          }
         } else if (destination) {
           delete drafts[key];
         }
@@ -1051,11 +1066,19 @@ export function createComposerDraftCrossWindowSync<
             ? draft
             : null
           : draft && editAfterDiscard(draft, previous, pending, explicit);
-      if (edit) {
-        drafts[key] = edit;
-        if (snapshot.sending[key] || !sameJson(edit, draft)) discarded.set(key, previous);
-      } else if (saved) {
-        drafts[key] = saved;
+      if (edit && (snapshot.sending[key] || !sameJson(edit, draft))) discarded.set(key, previous);
+      const content = edit ?? saved;
+      if (promoting && removed && (saved || !edit)) {
+        // The sender may have saved new settings before the editor saw the send.
+        const settings = mergeDraftSettings(draft, previous, saved);
+        if (content || hasSettings(settings)) {
+          drafts[key] = {
+            ...(content ?? { prompt: "", attachments: [] }),
+            ...settings,
+          } as PersistedDraft;
+        } else delete drafts[key];
+      } else if (content) {
+        drafts[key] = content;
       } else {
         delete drafts[key];
       }

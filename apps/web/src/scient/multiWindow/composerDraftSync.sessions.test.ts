@@ -1368,7 +1368,7 @@ describe("composer drafts across app windows", () => {
         else expect(session?.branch).toBe("new-branch");
         expect(store.getState().getComposerDraft(draftId)).toMatchObject({
           prompt: action === "send" ? "" : "important",
-          runtimeMode: action === "access" ? "auto-accept-edits" : "approval-required",
+          runtimeMode: action === "type and erase" ? "approval-required" : "auto-accept-edits",
           images: [],
         });
       }
@@ -2195,33 +2195,96 @@ describe("composer drafts across app windows", () => {
     }
   });
 
-  it.each([false, true])(
-    "keeps a promotion in progress when another window changes access (model: %s)",
-    async (model) => {
+  it.each([
+    { initial: "model", notifySender: true },
+    { initial: "full-access" },
+    { initial: "full-access", prompt: "Original more" },
+    { initial: "full-access", prompt: "Original more", savedPick: "access" },
+    {
+      initial: "full-access",
+      prompt: "Original more",
+      savedPick: "access",
+      firstToFinalize: "editor",
+    },
+    { initial: "full-access", prompt: "Original more", savedPick: "plan" },
+    { initial: "plan", prompt: "Original more" },
+    { initial: "approval-required", prompt: "Original more", editorEvent: "early" },
+    { initial: "approval-required", prompt: "Original more", editorEvent: "delayed" },
+    { initial: "full-access", prompt: "Original more", editorEvent: "early" },
+    { initial: "full-access", prompt: "Original more", editorEvent: "delayed", senderPlan: true },
+    { initial: "full-access", firstToFinalize: "editor" },
+    { initial: "none" },
+    { initial: "none", firstToFinalize: "editor" },
+  ])(
+    "keeps a promotion in progress and both windows' settings (%j)",
+    async ({
+      initial,
+      firstToFinalize = "sender",
+      notifySender,
+      prompt = "",
+      editorEvent,
+      senderPlan,
+      savedPick,
+    }) => {
       const storage = sharedLocalStorage();
-      using first = await openDraftWindow(storage);
-      startDraft(first);
-      if (model) {
-        first.store
-          .getState()
-          .setModelSelection(
-            draftId,
-            createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4"),
-          );
-        first.flush();
+      using sender = await openDraftWindow(storage);
+      startDraft(sender);
+      const state = sender.store.getState();
+      if (initial === "model") {
+        state.setModelSelection(
+          draftId,
+          createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4"),
+        );
       }
+      const initialAccess =
+        initial === "full-access" || initial === "approval-required" ? initial : undefined;
+      if (initialAccess) changeAccess(sender, initialAccess);
+      if (initial === "plan") state.setInteractionMode(draftId, "plan");
+      sender.flush();
       using editor = await openDraftWindow(storage);
-      first.store.getState().clearComposerContent(draftId);
-      first.store.getState().markDraftThreadPromoting(draftId, reserved);
-      first.flush();
-      if (model) expect(storedPrompts(storage)[draftId]).toBe("");
-      changeAccess(editor);
+      state.clearComposerContent(draftId, { sent: true });
+      state.markDraftThreadPromoting(draftId, reserved);
+      const firstPick = initial === "approval-required" ? "full-access" : "approval-required";
+      if (savedPick === "access") changeAccess(sender, firstPick);
+      if (savedPick === "plan") state.setInteractionMode(draftId, "plan");
+      sender.flush();
+      if (initial !== "none") expect(storedPrompts(storage)[draftId]).toBe("");
+      if (savedPick !== "access") changeAccess(editor, firstPick);
+      if (prompt) editor.store.getState().setPrompt(draftId, prompt);
       editor.flush();
-      first.receiveStorageEvent();
-      expect(first.store.getState().getDraftSession(draftId)?.promotedTo).toEqual(reserved);
-      first.finalizePromotion(reserved);
-      first.flush();
-      expect(storedPrompts(storage)).toEqual(model ? { [threadKey("reserved")]: "" } : {});
+      await Promise.resolve();
+      if (notifySender) sender.receiveStorageEvent();
+      expect(editor.store.getState().getDraftSession(draftId)?.promotedTo).toEqual(reserved);
+      expect(state.getDraftSession(draftId)?.promotedTo).toEqual(reserved);
+      if (senderPlan) state.setInteractionMode(draftId, "plan");
+      const lastPick = editorEvent && initialAccess ? initialAccess : firstPick;
+      for (const app of firstToFinalize === "editor" ? [editor, sender] : [sender, editor]) {
+        app.finalizePromotion(reserved);
+        app.flush();
+        await Promise.resolve();
+        if (app === sender && editorEvent) {
+          expect(state.getComposerDraft(reserved)?.runtimeMode).toBe(firstPick);
+          if (editorEvent === "early") editor.receiveStorageEvent();
+          changeAccess(editor, lastPick);
+          editor.flush();
+          await Promise.resolve();
+          expect(editor.store.getState().getComposerDraft(reserved)).toMatchObject({
+            prompt,
+            runtimeMode: lastPick,
+          });
+        }
+      }
+      expect(storedPrompts(storage)).toEqual({ [threadKey("reserved")]: prompt });
+      sender.receiveStorageEvent();
+      editor.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [sender, editor, reopened]) {
+        expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
+          prompt,
+          runtimeMode: lastPick,
+          ...(senderPlan || savedPick === "plan" ? { interactionMode: "plan" } : {}),
+        });
+      }
     },
   );
 
