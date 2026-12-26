@@ -172,6 +172,7 @@ import {
   type RemovedConnectorRecord,
 } from "./ConnectorStateStore.ts";
 import type { McpInvocationScope } from "../../../mcp/McpInvocationContext.ts";
+import { McpSessionRegistry } from "../../../mcp/McpSessionRegistry.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { makeConnectorLogs } from "./ConnectorLogs.ts";
 import {
@@ -1061,6 +1062,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     },
   });
   yield* localHost.sweepIdle.pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.forkScoped);
+  // A revoked provider session cannot reach its local programs again; an expired one can revive.
+  const providerSessions = yield* Effect.serviceOption(McpSessionRegistry);
+  if (Option.isSome(providerSessions) && providerSessions.value.onRevoke)
+    yield* providerSessions.value.onRevoke((id, reason) =>
+      reason === "revoked" ? localHost.endProviderSession(id) : Effect.void,
+    );
   const localConnectors = yield* makeLocalConnectors({
     stateDir: options.stateDir,
     accounts,
@@ -1196,7 +1203,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly signal: AbortSignal;
     },
     location: ConnectorForwardRequest["location"],
-    agent?: { providerInstanceId: ProviderInstanceId | undefined },
+    agent?: { providerInstanceId: ProviderInstanceId | undefined; providerSessionId?: string },
   ) {
     if (
       request.sessionId !== undefined &&
@@ -1216,6 +1223,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         displayName: record.displayName,
         projectId: location?.projectId,
         providerInstanceId: agent?.providerInstanceId,
+        providerSessionId: agent?.providerSessionId,
         test: agent === undefined,
       },
       request,
@@ -4315,7 +4323,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 signal: exchange.signal,
               },
               request.location,
-              { providerInstanceId: request.scope.thread?.providerInstanceId },
+              { providerInstanceId: request.scope.thread?.providerInstanceId, providerSessionId },
             ).pipe(Effect.onInterrupt(() => release));
       if (access?.aborted) {
         yield* release;

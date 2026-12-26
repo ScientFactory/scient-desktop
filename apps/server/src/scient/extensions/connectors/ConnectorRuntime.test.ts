@@ -3886,6 +3886,37 @@ describe("local connectors", () => {
       expect(JSON.parse(first!.text).greeting).toBe("edited in place");
     }).pipe(Effect.provide(testLayer)),
   );
+  it.live("stops a local program when the provider session that opened it is revoked", () =>
+    Effect.gen(function* () {
+      const handlers: Array<(id: string, reason: "expired" | "revoked") => Effect.Effect<void>> =
+        [];
+      const end = (reason: "expired" | "revoked") =>
+        Effect.forEach(handlers, (handler) => handler("provider-session-a", reason), {
+          discard: true,
+        });
+      const { harness, connectorId } = yield* pluginProgram(false).pipe(
+        Effect.provideService(McpSessionRegistry.McpSessionRegistry, {
+          onRevoke: (handler: (typeof handlers)[number]) =>
+            Effect.sync(() => void handlers.push(handler)),
+        } as unknown as McpSessionRegistry.McpSessionRegistryShape),
+      );
+      yield* harness.runtime.update({
+        connectorId,
+        localSetup: { settings: {}, keys: {}, startWithEveryChat: true },
+      });
+      yield* readEvents(yield* harness.proxy(connectorId, initialize(1)));
+      const running = Effect.map(
+        harness.runtime.list(),
+        ({ connectors }) => connectors[0]!.local?.running,
+      );
+      // An idle session's credential can come back; the program it started stays.
+      yield* end("expired");
+      expect(yield* running).toBe(1);
+      // regression: nothing told the local host, so a program kept running ran on to app exit.
+      yield* end("revoked");
+      expect(yield* running).toBe(0);
+    }).pipe(Effect.provide(testLayer)),
+  );
   it.live("rejects a plugin program cwd redirected outside its data folder after install", () =>
     Effect.gen(function* () {
       const { harness, connectorId } = yield* pluginProgram(true);
