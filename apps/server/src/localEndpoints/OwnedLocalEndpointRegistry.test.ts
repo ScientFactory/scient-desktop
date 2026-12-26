@@ -36,6 +36,28 @@ describe("OwnedLocalEndpointRegistry", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("never reserves a port another lease was handed and has not bound yet", () =>
+    Effect.gen(function* () {
+      const offered = [43_001, 43_001, 43_002, 43_001];
+      const registry = yield* make({ reservedPort: () => offered.shift()! });
+      const reserve = registry.reserveProtectedLoopbackTcpPorts({
+        owner: "compute/session",
+        purpose: "jupyter-kernel-channels",
+        count: 1,
+      });
+      const first = yield* reserve;
+      expect(first.ports).toEqual([43_001]);
+      yield* first.handoff;
+      const second = yield* reserve;
+      expect(second.ports).toEqual([43_002]);
+      yield* second.release;
+      yield* first.release;
+      const third = yield* reserve;
+      expect(third.ports).toEqual([43_001]);
+      yield* third.release;
+    }),
+  );
+
   it.effect("drains an admitted probe before registration and blocks probes after handoff", () =>
     Effect.gen(function* () {
       const reservationsOpened = yield* Deferred.make<ReadonlyArray<number>>();

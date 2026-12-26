@@ -67,6 +67,8 @@ interface FakeBridge {
   readonly endStdout: Effect.Effect<void>;
   readonly exitWith: (code: number) => Effect.Effect<void>;
   readonly cancels: () => number;
+  /** The code the bridge exits with once cancelled. */
+  readonly exitOnCancel: (code: number) => void;
   readonly failCancellation: () => void;
   readonly stallCancellation: () => void;
   readonly cancellationStarted: Effect.Effect<void>;
@@ -171,6 +173,7 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
   let outboundSequence = 0;
   let cancels = 0;
   let cancellationFails = false;
+  let cancellationExitCode = 0;
   let cancellationStalled = false;
   let responder: Responder = healthyResponder(
     (command) => (command.payload as { ownerToken: string }).ownerToken,
@@ -225,6 +228,7 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
           message: "simulated cleanup failure",
         });
       }
+      yield* Deferred.succeed(exited, cancellationExitCode);
     }),
   };
 
@@ -237,6 +241,9 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
     endStdout: Queue.end(stdout).pipe(Effect.asVoid),
     exitWith: (code) => Deferred.succeed(exited, code).pipe(Effect.asVoid),
     cancels: () => cancels,
+    exitOnCancel: (code) => {
+      cancellationExitCode = code;
+    },
     failCancellation: () => {
       cancellationFails = true;
     },
@@ -254,8 +261,8 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
 });
 
 const openChannel = Effect.fn("openChannel")(function* (
-  bridge: FakeBridge,
-  options: Omit<ComputeBridgeTransportOptions, "startupTimeoutMs"> = {},
+  bridge: Pick<FakeBridge, "port">,
+  options: ComputeBridgeTransportOptions = {},
 ) {
   const transport = makeComputeBridgeTransport(bridge.port, {
     startupTimeoutMs: 2_000,
@@ -510,6 +517,259 @@ describe("jupyter bridge handshake", () => {
       const failure = yield* Fiber.join(opening);
       expect(failure.message).toContain("Kernel died before replying");
       expect(failure.message).toContain("DLL load failed while importing _zmq");
+    }),
+  );
+
+  const portTaken = (port: number) =>
+    `zmq.error.ZMQError: Address already in use (addr='tcp://127.0.0.1:${port}')\n`;
+
+  /** Opens a session whose first `takenAttempts` kernels find a port taken, and die or hang. */
+  const startWithTakenPorts = Effect.fn("startWithTakenPorts")(function* (
+    takenAttempts: number,
+    options: {
+      readonly hangs?: boolean;
+      readonly platform?: string;
+      readonly startupTimeoutMs?: number;
+      readonly prepare?: (bridge: FakeBridge) => Effect.Effect<void>;
+      readonly report?: (port: number) => string;
+      readonly onReserve?: (lease: number) => Effect.Effect<void>;
+      readonly onHandoff?: (bridge: FakeBridge) => Effect.Effect<void>;
+    } = {},
+  ) {
+    const healthy = healthyResponder(
+      (command) => (command.payload as { ownerToken: string }).ownerToken,
+    );
+    const bridges: FakeBridge[] = [];
+    const events: string[] = [];
+    let leases = 0;
+    const exit = yield* Effect.exit(
+      Effect.scoped(
+        openChannel(
+          {
+            port: {
+              start: () =>
+                Effect.gen(function* () {
+                  const bridge = yield* makeFakeBridge();
+                  bridges.push(bridge);
+                  if (options.prepare) yield* options.prepare(bridge);
+                  const loses = bridges.length <= takenAttempts;
+                  bridge.respond((command) =>
+                    loses && command.type === "start-kernel"
+                      ? []
+                      : healthy(command).map((reply) =>
+                          reply.type === "hello-ack" && options.platform !== undefined
+                            ? {
+                                ...reply,
+                                payload: {
+                                  ...(reply.payload as object),
+                                  platform: options.platform,
+                                },
+                              }
+                            : reply,
+                        ),
+                  );
+                  if (loses) {
+                    const port = 43_000 + bridges.length * 10 + 2;
+                    yield* Effect.gen(function* () {
+                      yield* bridge.startKernelReceived;
+                      yield* bridge.writeStderr((options.report ?? portTaken)(port));
+                      if (options.hangs) return;
+                      // The stderr pump is a separate fibre; let it land before the failure.
+                      yield* Effect.yieldNow;
+                      yield* bridge.say({
+                        type: "fatal",
+                        payload: { reason: "Kernel died before replying to kernel_info" },
+                      });
+                      yield* bridge.exitWith(0);
+                    }).pipe(Effect.forkScoped);
+                  }
+                  return yield* bridge.port.start();
+                }),
+            },
+          },
+          {
+            startupTimeoutMs: options.startupTimeoutMs ?? 2_000,
+            prepareKernelEndpoints: () =>
+              Effect.gen(function* () {
+                const lease = ++leases;
+                const first = 43_000 + lease * 10;
+                events.push(`reserve ${lease}`);
+                if (options.onReserve) yield* options.onReserve(lease);
+                return {
+                  ports: {
+                    ip: "127.0.0.1" as const,
+                    shell: first,
+                    iopub: first + 1,
+                    stdin: first + 2,
+                    heartbeat: first + 3,
+                    control: first + 4,
+                  },
+                  handoff: Effect.suspend(
+                    () => options.onHandoff?.(bridges.at(-1)!) ?? Effect.void,
+                  ),
+                  release: Effect.sync(() => {
+                    events.push(`release ${lease}`);
+                  }),
+                };
+              }),
+          },
+        ),
+      ),
+    );
+    return { bridges, events, exit };
+  });
+
+  it.effect("starts again with new ports when another process took one", () =>
+    Effect.gen(function* () {
+      const { bridges, events, exit } = yield* startWithTakenPorts(1);
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(events).toEqual(["reserve 1", "release 1", "reserve 2", "release 2"]);
+      expect(bridges[0]!.cancels()).toBe(1);
+      const start = bridges[1]!.sent().find((message) => message.type === "start-kernel");
+      expect(start?.payload).toMatchObject({ kernelPorts: { shell: 43_020 } });
+    }),
+  );
+
+  it.effect("starts again at once when the kernel hangs instead of dying of a taken port", () =>
+    Effect.gen(function* () {
+      // The test clock never moves: waiting for the startup deadline would hang here.
+      const { bridges, exit } = yield* startWithTakenPorts(1, { hangs: true });
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(bridges).toHaveLength(2);
+      expect(bridges[0]!.cancels()).toBe(1);
+    }),
+  );
+
+  it.effect("reports the taken port when every attempt loses one", () =>
+    Effect.gen(function* () {
+      const { bridges, exit } = yield* startWithTakenPorts(Number.POSITIVE_INFINITY);
+      expect(bridges).toHaveLength(3);
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("Address already in use");
+    }),
+  );
+
+  it.effect("does not start another kernel when the bridge could not be stopped", () =>
+    Effect.gen(function* () {
+      const { bridges, events, exit } = yield* startWithTakenPorts(1, {
+        prepare: (bridge) => Effect.sync(() => bridge.failCancellation()),
+      });
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(bridges).toHaveLength(1);
+      expect(events).toEqual(["reserve 1"]);
+    }),
+  );
+
+  it.effect("does not start another kernel when the bridge was killed before it could report", () =>
+    Effect.gen(function* () {
+      const { bridges, events, exit } = yield* startWithTakenPorts(1, {
+        hangs: true,
+        prepare: (bridge) => Effect.sync(() => bridge.exitOnCancel(1)),
+      });
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(bridges).toHaveLength(1);
+      expect(events).toEqual(["reserve 1", "release 1"]);
+    }),
+  );
+
+  it.effect("lets a Windows bridge end by itself, so it can report on its kernel", () =>
+    Effect.gen(function* () {
+      const { bridges, exit } = yield* startWithTakenPorts(1, {
+        platform: "win32",
+        // What a bridge that was force-stopped first would exit with.
+        prepare: (bridge) => Effect.sync(() => bridge.exitOnCancel(1)),
+      });
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(bridges).toHaveLength(2);
+    }),
+  );
+
+  it.effect("does not start another kernel when a Windows bridge had to be killed", () =>
+    Effect.gen(function* () {
+      const opened = yield* Deferred.make<FakeBridge>();
+      const starting = yield* startWithTakenPorts(1, {
+        hangs: true,
+        platform: "win32",
+        startupTimeoutMs: 30_000,
+        prepare: (bridge) => {
+          bridge.exitOnCancel(1);
+          return Deferred.succeed(opened, bridge).pipe(Effect.asVoid);
+        },
+      }).pipe(Effect.forkChild);
+      const hung = yield* Deferred.await(opened);
+      yield* hung.startKernelReceived;
+      yield* TestClock.adjust("2 seconds");
+      expect(hung.cancels()).toBe(0);
+      yield* TestClock.adjust("1 second");
+      const { bridges, exit } = yield* Fiber.join(starting);
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(bridges).toHaveLength(1);
+    }),
+  );
+
+  it.effect("starts again when the kernel does not name the port it lost", () =>
+    Effect.gen(function* () {
+      const { bridges, exit } = yield* startWithTakenPorts(1, {
+        report: () => "bind: Address already in use\n",
+      });
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(bridges).toHaveLength(2);
+    }),
+  );
+
+  it.effect.each([
+    portTaken(443),
+    portTaken(8888),
+    "listen tcp :8888: bind: address already in use\n",
+  ])("does not start again over another program's port: %s", (report) =>
+    Effect.gen(function* () {
+      const { bridges, exit } = yield* startWithTakenPorts(1, { report: () => report });
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(bridges).toHaveLength(1);
+    }),
+  );
+
+  it.effect("does not blame the kernel for what the bridge said before it had its ports", () =>
+    Effect.gen(function* () {
+      const { bridges, exit } = yield* startWithTakenPorts(1, {
+        // The stderr pump is a separate fibre; let it land before the ports change hands.
+        onHandoff: (bridge) =>
+          bridge
+            .writeStderr("bind: Address already in use\n")
+            .pipe(Effect.andThen(Effect.yieldNow)),
+        report: () => "ImportError: DLL load failed while importing _zmq\n",
+      });
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(bridges).toHaveLength(1);
+    }),
+  );
+
+  it.effect("does not start again once the startup deadline has passed", () =>
+    Effect.gen(function* () {
+      const opened = yield* Deferred.make<FakeBridge>();
+      const starting = yield* startWithTakenPorts(1, {
+        prepare: (bridge) => {
+          bridge.stallCancellation();
+          return Deferred.succeed(opened, bridge).pipe(Effect.asVoid);
+        },
+      }).pipe(Effect.forkChild);
+      const stalled = yield* Deferred.await(opened);
+      yield* stalled.cancellationStarted;
+      yield* TestClock.adjust("2 seconds");
+      yield* stalled.allowCancellation;
+      const { bridges, exit } = yield* Fiber.join(starting);
+      expect(bridges).toHaveLength(1);
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("Address already in use");
+    }),
+  );
+
+  it.effect("does not start a bridge when reserving new ports used up the time", () =>
+    Effect.gen(function* () {
+      const { bridges, events, exit } = yield* startWithTakenPorts(1, {
+        onReserve: (lease) => (lease === 1 ? Effect.void : TestClock.adjust("2 seconds")),
+      });
+      expect(bridges).toHaveLength(1);
+      expect(events).toEqual(["reserve 1", "release 1", "reserve 2", "release 2"]);
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("Address already in use");
     }),
   );
 

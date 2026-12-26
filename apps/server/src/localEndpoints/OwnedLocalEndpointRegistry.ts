@@ -9,6 +9,7 @@ import * as Semaphore from "effect/Semaphore";
 
 const LOOPBACK_HOST = "127.0.0.1";
 const PROBE_PERMITS = 1_024;
+const MAX_RESERVATION_ATTEMPTS = 32;
 
 export class OwnedLocalEndpointError extends Schema.TaggedError<OwnedLocalEndpointError>()(
   "OwnedLocalEndpointError",
@@ -70,6 +71,8 @@ interface RegistryState {
 export interface OwnedLocalEndpointRegistryMakeOptions {
   /** Test seam for deterministically exercising the pre-registration race. */
   readonly afterReservationsOpened?: (ports: ReadonlyArray<number>) => Effect.Effect<void>;
+  /** Test seam for the port a reservation reports. Defaults to the one it listens on. */
+  readonly reservedPort?: (server: NodeNet.Server) => number;
 }
 
 const endpointError = (
@@ -82,6 +85,11 @@ const endpointError = (
     message,
     ...(cause === undefined ? {} : { cause }),
   });
+
+const listeningPort = (server: NodeNet.Server): number => {
+  const address = server.address();
+  return typeof address === "object" && address !== null ? address.port : 0;
+};
 
 const openReservation = (): Effect.Effect<NodeNet.Server, OwnedLocalEndpointError> =>
   Effect.callback<NodeNet.Server, OwnedLocalEndpointError>((resume) => {
@@ -144,6 +152,7 @@ export const make = Effect.fn("OwnedLocalEndpointRegistry.make")(function* (
   });
   const registryGate = yield* Semaphore.make(1);
   const probeGate = yield* Semaphore.make(PROBE_PERMITS);
+  const reservedPort = options.reservedPort ?? listeningPort;
   let nextLeaseId = 1;
 
   const snapshot = Ref.get(stateRef).pipe(
@@ -185,6 +194,24 @@ export const make = Effect.fn("OwnedLocalEndpointRegistry.make")(function* (
       ),
     );
 
+  /**
+   * A handed-off port is free until its protocol binds it, and again while a kernel restarts, so
+   * the system can offer it here. Leave it to the lease that owns it.
+   */
+  const openUnownedReservation = Effect.fn("OwnedLocalEndpointRegistry.openUnownedReservation")(
+    function* () {
+      for (let attempt = 1; ; attempt += 1) {
+        const server = yield* openReservation();
+        const port = reservedPort(server);
+        if (!(yield* snapshot).protectedLoopbackTcpPorts.has(port)) return { server, port };
+        yield* closeReservationsIgnoringErrors([server]);
+        if (attempt === MAX_RESERVATION_ATTEMPTS) {
+          return yield* endpointError("reserve", "Unable to find a free loopback endpoint.");
+        }
+      }
+    },
+  );
+
   const reserveProtectedLoopbackTcpPorts: OwnedLocalEndpointRegistry["Service"]["reserveProtectedLoopbackTcpPorts"] =
     Effect.fn("OwnedLocalEndpointRegistry.reserveProtectedLoopbackTcpPorts")((input) =>
       Effect.uninterruptible(
@@ -202,20 +229,17 @@ export const make = Effect.fn("OwnedLocalEndpointRegistry.make")(function* (
           let transferred = false;
 
           const acquire = Effect.gen(function* () {
-            for (let index = 0; index < input.count; index += 1) {
-              servers.push(yield* openReservation());
-            }
-
             const ports: number[] = [];
-            for (const server of servers) {
-              const address = server.address();
-              if (typeof address !== "object" || address === null || address.port <= 0) {
+            for (let index = 0; index < input.count; index += 1) {
+              const { server, port } = yield* openUnownedReservation();
+              servers.push(server);
+              if (port <= 0) {
                 return yield* endpointError(
                   "reserve",
                   "A loopback reservation did not report its port.",
                 );
               }
-              ports.push(address.port);
+              ports.push(port);
             }
             yield* options.afterReservationsOpened?.(ports) ?? Effect.void;
 
