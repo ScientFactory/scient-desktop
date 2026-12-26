@@ -13,15 +13,21 @@ it.effect(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped();
-        yield* fs.writeFileString(
-          path.join(root, "plugin.json"),
-          JSON.stringify({
-            $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
-            name: "lab-tools",
-            version: "2.0.0",
-          }),
-        );
+        const folder = Effect.fn(function* (version: string) {
+          const root = yield* fs.makeTempDirectoryScoped();
+          yield* fs.writeFileString(
+            path.join(root, "plugin.json"),
+            JSON.stringify({
+              $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+              name: "lab-tools",
+              version,
+            }),
+          );
+          return root;
+        });
+        const root = yield* folder("2.0.0");
+        // Codex answers from its last listing unless asked again: here from before an upgrade.
+        let remembered = yield* folder("1.0.0");
         const instanceId = ProviderInstanceId.make("codex");
         const workspace = "/projects/lab";
         const row = { id: "lab-tools@store", name: "lab-tools", enabled: true };
@@ -49,9 +55,15 @@ it.effect(
                       : Effect.fail({ message: "This plugin is no longer available." }),
                 },
                 listPlugins: ({ cwd }: { cwd?: string }) =>
-                  inWorkspace(cwd, [row]).pipe(Effect.map((plugins) => ({ plugins, sequence: 1 }))),
-                listPluginRoots: ({ cwd }: { cwd?: string }) =>
-                  inWorkspace(cwd, [{ ...row, root }]),
+                  Effect.suspend(() => {
+                    remembered = root;
+                    return inWorkspace(cwd, [row]);
+                  }).pipe(Effect.map((plugins) => ({ plugins, sequence: 1 }))),
+                listPluginRoots: ({ cwd, fresh }: { cwd?: string; fresh?: boolean }) =>
+                  Effect.suspend(() => {
+                    if (fresh) remembered = root;
+                    return inWorkspace(cwd, [{ ...row, root: remembered }]);
+                  }),
                 isRetired: Effect.succeed(false),
                 whenRetired: Effect.never,
               }),
@@ -60,7 +72,8 @@ it.effect(
         );
         const input = { instanceId, pluginId: row.id, cwd: workspace };
         const agentPlugin = { name: "lab-tools", specVersion: "1.1.0", version: "2.0.0" };
-        // A package Codex unpacked that has no skills: its store names no folder for it.
+        // A package Codex unpacked that has no skills: its store names no folder for it. The page
+        // compares this version with Scient's copy, so it is the installed one, not a remembered one.
         expect((yield* contents.read(input)).agentPlugin).toEqual(agentPlugin);
         // Installed for this workspace only, so the machine's store does not list it.
         storeLists = false;

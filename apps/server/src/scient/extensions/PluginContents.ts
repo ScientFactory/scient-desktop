@@ -38,9 +38,16 @@ export function makePluginContents(
       return yield* unavailable("This agent is no longer available.");
     return { provider, actions };
   });
-  /** The folder Codex keeps for this installed plugin in this workspace: it lists folders apart. */
-  const reportedRoot = (input: ExtensionPluginContentsInput, actions: ProviderPluginActions) =>
-    (actions.listPluginRoots?.({ cwd: input.cwd }) ?? Effect.succeed([])).pipe(
+  /**
+   * The folder Codex keeps for this installed plugin in this workspace: it lists folders apart.
+   * Unless `fresh`, the answer may be its last listing, from before an upgrade made outside Scient.
+   */
+  const reportedRoot = (
+    input: ExtensionPluginContentsInput,
+    actions: ProviderPluginActions,
+    fresh: boolean,
+  ) =>
+    (actions.listPluginRoots?.({ cwd: input.cwd, fresh }) ?? Effect.succeed([])).pipe(
       Effect.map((roots) => roots.find((item) => item.id === input.pluginId)?.root),
     );
   const localRoot = Effect.fn("PluginContents.localRoot")(function* (
@@ -51,7 +58,8 @@ export function makePluginContents(
     const plugin = listing.plugins.find((item) => item.id === input.pluginId);
     const parsed = decodePath(plugin);
     if (parsed._tag === "Some") return parsed.value.path;
-    const root = yield* reportedRoot(input, actions);
+    // The listing above has just renewed the folders.
+    const root = yield* reportedRoot(input, actions, false);
     if (root === undefined) return yield* unavailable("This plugin has no local contents.");
     return root;
   });
@@ -69,7 +77,7 @@ export function makePluginContents(
     Effect.all(
       [
         Effect.result(listed),
-        reportedRoot(input, actions).pipe(
+        reportedRoot(input, actions, true).pipe(
           Effect.flatMap((root) =>
             root === undefined
               ? Effect.undefined

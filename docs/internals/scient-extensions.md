@@ -1636,7 +1636,8 @@ A provider plugin with a local Agent Plugins package offers **Add to Scient**.
 The install RPC resolves `{ instanceId, pluginId, cwd? }` through the provider's
 listing and uses the same installer. Codex's listing rows carry no folder, so its
 folder comes from `listPluginRoots` for the same instance, workspace and id. The
-contents RPC reads `agentPlugin` for the page from that same folder
+contents RPC reads `agentPlugin` for the page from that same folder, listed fresh
+so a version upgraded outside Scient is the one compared
 (`PluginContents.ts`), not from Codex's store, which answers for the machine and
 finds no folder for a cached package without skills. When the store does not list
 the plugin, as for one installed in a workspace only, the folder's contents are
