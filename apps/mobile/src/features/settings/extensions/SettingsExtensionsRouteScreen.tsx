@@ -216,6 +216,21 @@ function ExtensionList({
           ))}
         </SettingsSection>
       ) : null}
+      {data.plugins.length > 0 && (
+        <SettingsSection
+          separated
+          title={gt`Scient plugins`}
+          footer={gt`Manage plugins in Extensions on the computer.`}
+        >
+          {data.plugins.map((plugin) => (
+            <ListRowLayout
+              key={plugin.pluginId}
+              label={plugin.displayName}
+              detail={plugin.enabled ? gt`On` : gt`Off`}
+            />
+          ))}
+        </SettingsSection>
+      )}
       {providers.map((provider) =>
         provider.plugins?.length ? (
           <SettingsSection
