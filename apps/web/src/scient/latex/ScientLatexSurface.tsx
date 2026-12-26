@@ -874,6 +874,7 @@ function LatexSurface(
     workspaceRoot: props.cwd,
     sourceRelativePath: props.relativePath,
     sourceRevision: props.revision,
+    lease: documentId,
     ...(moved?.to === props.relativePath ? { movedFrom: moved.from } : {}),
     ...(selectedRootRelativePath === undefined
       ? {}
@@ -881,6 +882,9 @@ function LatexSurface(
   });
   const resolvedRootRelativePath =
     resolution.result?._tag === "resolved" ? resolution.result.rootRelativePath : null;
+  // A failed refresh leaves nothing to build, but the open document and its
+  // unsaved input stay with the root they had.
+  const openRootRelativePath = resolvedRootRelativePath ?? resolution.establishedRootRelativePath;
   // The last subscriber leaving tears down both requests. Keep this identity
   // stable across status replies, including builds without compiler memoization.
   const nextTarget: LatexBuildTarget | null =
@@ -1706,7 +1710,7 @@ function LatexSurface(
           cwd: props.cwd,
           relativePath: props.relativePath,
         },
-        root: target?.relativePath ?? props.relativePath,
+        root: target?.relativePath ?? openRootRelativePath ?? props.relativePath,
         finish: () => finishVisualEditingRef.current?.("save") ?? !localVisualDraftRef.current,
         pending: () => localVisualDraftRef.current,
         // Without a mounted Visual editor, only its reported draft remains.
@@ -1717,7 +1721,13 @@ function LatexSurface(
           backgroundVisualCommitRef.current?.commit() ??
           (localVisualDraftRef.current ? "unconverted" : "clean"),
       }),
-    [props.environmentId, props.cwd, props.relativePath, target?.relativePath],
+    [
+      props.environmentId,
+      props.cwd,
+      props.relativePath,
+      target?.relativePath,
+      openRootRelativePath,
+    ],
   );
   // Builds and exports being prepared: their files are named by the old path.
   const preparing = useRef(0);
@@ -2341,15 +2351,24 @@ function LatexSurface(
   const statusStrip = (
     <div className="scient-latex-status">
       {target === null ? (
-        <span className="scient-latex-status-label">
-          {resolution.pending
-            ? gt`Finding document`
-            : resolution.result?._tag === "ambiguous" ||
-                (resolution.result?._tag === "unresolved" &&
-                  resolution.result.candidates.length > 0)
-              ? gt`Choose the document to compile`
-              : (resolution.error ?? gt`No compiling document found`)}
-        </span>
+        <>
+          <span className="scient-latex-status-label">
+            {resolution.pending
+              ? gt`Finding document`
+              : resolution.result?._tag === "ambiguous" ||
+                  (resolution.result?._tag === "unresolved" &&
+                    resolution.result.candidates.length > 0)
+                ? gt`Choose the document to compile`
+                : (resolution.error ?? gt`No compiling document found`)}
+          </span>
+          {resolution.error && !resolution.pending ? (
+            <button type="button" className="scient-latex-action" onClick={resolution.retry}>
+              <span className="scient-latex-chip-text">
+                <T>Retry</T>
+              </span>
+            </button>
+          ) : null}
+        </>
       ) : status.toolchainMissing ? (
         <ScientTooltip content={messages(LATEX_TOOLCHAIN_MISSING_HINT)}>
           <span
@@ -3081,7 +3100,7 @@ function LatexSurface(
                             onSaved={onVisualSaved}
                             onProjectStateChange={setVisualProjectState}
                             onOpenFileSource={openVisualFile}
-                            rootRelativePath={resolvedRootRelativePath}
+                            rootRelativePath={openRootRelativePath}
                             rootResolutionMessage={
                               resolution.pending
                                 ? gt`Finding the document…`
