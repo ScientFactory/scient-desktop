@@ -551,17 +551,25 @@ describe("composer drafts across app windows", () => {
     { saved: "Next" },
     { saved: "Nex", event: true },
     { saved: "Next", remote: "Updated" },
+    { saved: "Next", remote: "Updated", picture: "fast" },
+    { saved: "Next", remote: "Updated", picture: "slow" },
+    { saved: "Next", remote: "Updated", picture: "slow", undo: true },
+    { saved: "Next", remote: "Updated", picture: "fast", undo: true },
     { saved: "Next", reply: "New reply", event: true },
     { saved: "Next", noSettings: true },
     { saved: "Next", onDraft: true },
   ])(
     "clears a follow-up sent before the first thread save and keeps newer edits (%j)",
-    async ({ saved, event, remote, reply, noSettings, onDraft }) => {
+    async ({ saved, event, remote, reply, noSettings, onDraft, picture, undo }) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
       startPromotion(first, saved);
       const state = first.store.getState();
       if (!noSettings) state.setRuntimeMode(draftId, "full-access");
+      if (picture) {
+        attachPhoto(first);
+        await state.syncPersistedAttachments(draftId, [original]);
+      }
       first.flush();
       using second = await openDraftWindow(storage);
       const sender = second.store.getState();
@@ -572,8 +580,24 @@ describe("composer drafts across app windows", () => {
       first.flush();
       const upload = Promise.withResolvers<void>();
       sender.clearComposerContent(reserved, { sent: true, keepSavedUntil: upload.promise });
+      const undoEdit = () => {
+        first.setPrompt("reserved", saved);
+        first.flush();
+      };
+      if (picture === "slow") {
+        second.flush();
+        expect(second.prompt("reserved")).toBe("");
+        if (undo) undoEdit();
+      }
       upload.resolve();
       await upload.promise;
+      if (picture === "fast" && undo) {
+        second.receiveStorageEvent();
+        expect(second.prompt("reserved")).toBe(remote);
+        second.setPrompt("reserved", "");
+        undoEdit();
+        second.receiveStorageEvent();
+      }
       if (reply) {
         first.setPrompt("reserved", reply);
         first.flush();
@@ -583,7 +607,7 @@ describe("composer drafts across app windows", () => {
       await Promise.resolve();
       first.receiveStorageEvent();
       using reopened = await openDraftWindow(storage);
-      const expected = { prompt: reply ?? remote ?? "", runtimeMode: "full-access" };
+      const expected = { prompt: undo ? "" : (reply ?? remote ?? ""), runtimeMode: "full-access" };
       expect(readStored(storage).state.draftsByThreadKey).toEqual(
         noSettings ? {} : { [threadKey("reserved")]: expect.objectContaining(expected) },
       );
@@ -592,6 +616,7 @@ describe("composer drafts across app windows", () => {
         const draft = app.store.getState().getComposerDraft(reserved);
         if (noSettings) expect(draft).toBeNull();
         else expect(draft).toMatchObject(expected);
+        if (picture) expect(draft).toMatchObject({ images: [], persistedAttachments: [] });
       }
     },
   );

@@ -479,6 +479,7 @@ export function createComposerDraftCrossWindowSync<
     mode: "full" | "merge" | "unchanged";
     dirty: Record<KeyedSection, string[]>;
     dirtyWhole: WholeSection[];
+    promotedBaselines: Map<string, unknown>;
     savingFallback: (key: string) => boolean;
     sending: ComposerDraftMemorySections["sendingDraftsByThreadKey"];
   } | null = null;
@@ -859,6 +860,7 @@ export function createComposerDraftCrossWindowSync<
         KEYED_SECTIONS.map((section) => [section, locallyChangedKeys(ours, section)]),
       ) as Record<KeyedSection, string[]>,
       dirtyWhole: [...dirtyWhole],
+      promotedBaselines: new Map<string, unknown>(),
       savingFallback,
       sending: state.sendingDraftsByThreadKey,
     };
@@ -872,7 +874,11 @@ export function createComposerDraftCrossWindowSync<
       if (!savingFallback(key) || wasDiscarded(key, stored)) return true;
       const saved = entriesOf(stored.draftsByThreadKey)[key];
       const previous = sendBaseline(key, saved, state);
-      return sameJson(previous, saved) || onlySettingsChanged(previous, saved);
+      if (sameJson(previous, saved) || onlySettingsChanged(previous, saved)) return true;
+      // Committing the draft id retires its baseline even when we skip the thread.
+      if (previous && !synced.draftsByThreadKey.has(key))
+        snapshot.promotedBaselines.set(key, previous);
+      return false;
     });
     const merged: Record<string, unknown> = { ...ours };
     for (const section of KEYED_SECTIONS) {
@@ -1193,6 +1199,8 @@ export function createComposerDraftCrossWindowSync<
   function commitWrite(write: NonNullable<typeof pendingWrite>, raw: string): void {
     if (write.mode !== "unchanged") lastSeen = { raw, state: write.merged };
     lastOurs = write.ours;
+    for (const [key, previous] of write.promotedBaselines)
+      synced.draftsByThreadKey.set(key, previous);
     const refresh: RefreshKeys = {};
     for (const section of KEYED_SECTIONS) {
       const own = entriesOf(write.ours[section]);
@@ -1457,7 +1465,7 @@ export function createComposerDraftCrossWindowSync<
             // The earlier send still needs its clear for release, but edits belong to the
             // reply. Advance the baseline now unless sent attachments still need cleanup.
             const sent =
-              adoptedReplies.get(key)?.sent ?? entriesOf(synced.draftsByThreadKey.get(key));
+              adoptedReplies.get(key)?.sent ?? entriesOf(sendBaseline(key, remote[key], current));
             if (!cleanup) recordSync(section, key, remote, lastOurs);
             adoptedReplies.set(key, { reply: entriesOf(remote[key]), sent, active: true });
             continue;
