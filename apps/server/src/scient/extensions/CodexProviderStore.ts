@@ -28,7 +28,6 @@ import type * as CodexSchema from "effect-codex-app-server/schema";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
 import {
   codexSkillRoot,
-  readLocalPluginContents,
   readLocalPluginRequiredKeys,
   readContainedPluginText,
   readContainedPluginIcon,
@@ -842,17 +841,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
                 Effect.orElseSucceed(() => undefined),
               )
             : undefined;
-        // Codex's own reply says nothing of the folder's format, and Add to Scient needs it.
-        const agentPlugin =
-          installed && root
-            ? yield* tryLocalPluginRead(() => readLocalPluginContents(root)).pipe(
-                Effect.map((local) => local.agentPlugin),
-                Effect.orElseSucceed(() => undefined),
-              )
-            : undefined;
         return {
           ...(requiredKeys === undefined ? {} : { requiredKeys }),
-          ...(agentPlugin === undefined ? {} : { agentPlugin }),
           apps: yield* projectApps(client, detail.apps, true),
           mcpServers: detail.mcpServers.slice(0, 200).map((name) => ({ name })),
           skills: yield* Effect.forEach(

@@ -1,5 +1,6 @@
 import {
   ExtensionsError,
+  type ExtensionPluginContents,
   type ExtensionPluginContentsInput,
   type ExtensionSkillDocumentInput,
 } from "@t3tools/contracts/scient/extensions";
@@ -7,6 +8,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";
+import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
 import type { ScientPluginRegistryShape } from "./ExtensionsServices.ts";
 import { readLocalPluginContents, readLocalPluginSkill } from "./LocalPluginContents.ts";
 import { tryLocalPluginRead } from "./LocalPluginFiles.ts";
@@ -36,21 +38,63 @@ export function makePluginContents(
       return yield* unavailable("This agent is no longer available.");
     return { provider, actions };
   });
+  /** The folder Codex keeps for this installed plugin in this workspace: it lists folders apart. */
+  const reportedRoot = (input: ExtensionPluginContentsInput, actions: ProviderPluginActions) =>
+    (actions.listPluginRoots?.({ cwd: input.cwd }) ?? Effect.succeed([])).pipe(
+      Effect.map((roots) => roots.find((item) => item.id === input.pluginId)?.root),
+    );
   const localRoot = Effect.fn("PluginContents.localRoot")(function* (
     input: ExtensionPluginContentsInput,
-    actions: import("../../provider/ScientProviderInstanceSeams.ts").ProviderPluginActions,
+    actions: ProviderPluginActions,
   ) {
     const listing = yield* actions.listPlugins({ cwd: input.cwd });
     const plugin = listing.plugins.find((item) => item.id === input.pluginId);
     const parsed = decodePath(plugin);
     if (parsed._tag === "Some") return parsed.value.path;
-    // Codex lists its plugins without their folders, which it keeps from that same listing.
-    const root = (yield* actions.listPluginRoots?.({ cwd: input.cwd }) ?? Effect.succeed([])).find(
-      (item) => item.id === input.pluginId,
-    )?.root;
+    const root = yield* reportedRoot(input, actions);
     if (root === undefined) return yield* unavailable("This plugin has no local contents.");
     return root;
   });
+  /**
+   * Codex's store answers for the machine and says nothing of a folder's format. Its installed
+   * copy's folder does, found as Add to Scient finds it, and stands in for a plugin the store
+   * does not list, such as one installed for a workspace only. Codex's skill documents come from
+   * that store, so the folder's are not offered.
+   */
+  const withInstalledFolder = (
+    listed: Effect.Effect<ExtensionPluginContents, { readonly message: string }>,
+    input: ExtensionPluginContentsInput,
+    actions: ProviderPluginActions,
+  ) =>
+    Effect.all(
+      [
+        Effect.result(listed),
+        reportedRoot(input, actions).pipe(
+          Effect.flatMap((root) =>
+            root === undefined
+              ? Effect.undefined
+              : tryLocalPluginRead(() => readLocalPluginContents(root)),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.flatMap(([store, folder]) =>
+        store._tag === "Failure"
+          ? folder === undefined
+            ? Effect.fail(store.failure)
+            : Effect.succeed({
+                ...folder,
+                skills: folder.skills.map((skill) => ({ ...skill, documentAvailable: false })),
+              })
+          : Effect.succeed(
+              folder?.agentPlugin === undefined
+                ? store.success
+                : { ...store.success, agentPlugin: folder.agentPlugin },
+            ),
+      ),
+    );
   const read = Effect.fn("PluginContents.read")(
     function* (input: ExtensionPluginContentsInput) {
       const resolved = yield* target(input);
@@ -60,13 +104,17 @@ export function makePluginContents(
         return yield* plugins.contents(input.pluginId);
       }
       const { actions, provider } = resolved;
-      const operation =
+      const listed =
         input.entryId || provider.driver === "codex"
           ? actions.store?.contents?.(input.entryId ?? input.pluginId!)
           : localRoot(input, actions).pipe(
               Effect.flatMap((root) => tryLocalPluginRead(() => readLocalPluginContents(root))),
             );
-      if (!operation) return yield* unavailable("This agent does not expose plugin contents.");
+      if (!listed) return yield* unavailable("This agent does not expose plugin contents.");
+      const operation =
+        input.pluginId && provider.driver === "codex"
+          ? withInstalledFolder(listed, input, actions)
+          : listed;
       return yield* Effect.raceFirst(
         operation,
         actions.whenRetired.pipe(
