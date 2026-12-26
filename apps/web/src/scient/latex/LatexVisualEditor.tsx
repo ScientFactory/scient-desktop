@@ -16,6 +16,7 @@ import {
   latexMathNodeSource,
   latexPastedSliceWithSpaces,
   latexSelectedBlocksSource,
+  latexEquationPasteSource,
   latexSelectionClipboard,
   latexSelectionHoldsProtectedSource,
 } from "./latexClipboard";
@@ -8837,8 +8838,17 @@ function LatexVisualEditorReady(
         const payload =
           event.clipboardData?.getData("text/plain") ||
           event.clipboardData?.getData("application/x-latex");
-        const source = payload?.trim();
-        if (!payload || !source) return false;
+        const trimmed = payload?.trim();
+        if (!payload || !trimmed) return false;
+        const source = latexEquationPasteSource(
+          trimmed,
+          currentSource.current,
+          currentSetupSource.current,
+          () =>
+            view.state.selection.empty
+              ? ""
+              : latexSelectionClipboard(view.state.selection.content()),
+        );
         // Spaces around the pasted text are text: joining the caret's text, they stay.
         const spaces = [/^[\t ]*/u.exec(payload)![0], /[\t ]*$/u.exec(payload)![0]] as const;
         const edges = spaces.map((space) => (space ? [{ type: "text", text: space }] : []));
