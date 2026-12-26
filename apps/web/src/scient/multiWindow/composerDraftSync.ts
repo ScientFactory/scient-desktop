@@ -34,7 +34,9 @@ type ComposerDraftPersistedSections = {
 interface ComposerDraftMemorySections extends ComposerDraftPersistedSections {
   readonly draftsByThreadKey: Readonly<Record<string, ComposerThreadDraftState>>;
   readonly draftThreadsByThreadKey: Readonly<Record<string, DraftThreadState>>;
-  readonly promotedDraftRedirects: Entries;
+  readonly promotedDraftRedirects: Readonly<
+    Record<string, NonNullable<DraftThreadState["promotedTo"]>>
+  >;
   readonly sendingDraftsByThreadKey: Readonly<Record<string, ComposerThreadDraftState>>;
   readonly logicalProjectDraftThreadKeyByLogicalProjectKey: Readonly<Record<string, string>>;
 }
@@ -135,6 +137,31 @@ function listsImage(draft: unknown, image: ComposerImageAttachment): boolean {
 type PersistedDraft = ReturnType<
   typeof partializeComposerDraftStoreState
 >["draftsByThreadKey"][string];
+
+function pendingImages(live: ComposerThreadDraftState | undefined) {
+  return new Set(
+    live?.images
+      .filter(({ id }) => !live.persistedAttachments.some((image) => image.id === id))
+      .map(({ id }) => id),
+  );
+}
+
+// The destination can already hold this edit before the source session closes.
+// Compare a missing picture with its fallback only while that picture is encoding.
+function alreadyMoved(
+  edit: PersistedDraft,
+  moved: PersistedDraft | undefined,
+  live: ComposerThreadDraftState | undefined,
+) {
+  if (!moved) return false;
+  const pending = pendingImages(live);
+  const attachments = edit.attachments.map((image) =>
+    missingImage(image) && pending.has(image.id)
+      ? (moved.attachments.find(({ id }) => id === image.id) ?? image)
+      : image,
+  );
+  return sameMessage({ ...edit, attachments }, moved);
+}
 
 /** Discard releases the old uploads. Keep new attachments and remove references to the old ones. */
 function editAfterDiscard(
@@ -466,7 +493,13 @@ export function createComposerDraftCrossWindowSync<
     return restore;
   }
 
-  function mergeDraft(key: string, own: unknown, baseline: unknown, stored: unknown) {
+  function mergeDraft(
+    key: string,
+    own: unknown,
+    baseline: unknown,
+    stored: unknown,
+    hasSession: boolean,
+  ) {
     const draft = entriesOf(own);
     const previous = entriesOf(baseline);
     const saved = entriesOf(stored);
@@ -475,7 +508,7 @@ export function createComposerDraftCrossWindowSync<
     const previousSettings = draftSettings(previous);
     const settingsChanged = !sameJson(settings, previousSettings);
     // Preserve a newer message when only the local settings changed.
-    if (!cleared && settingsChanged && stored && sameMessage(previous, draft)) {
+    if (!cleared && settingsChanged && (stored || hasSession) && sameMessage(previous, draft)) {
       const merged = mergeDraftSettings(draft, previous, saved);
       if (
         !saved.prompt &&
@@ -483,7 +516,7 @@ export function createComposerDraftCrossWindowSync<
         Object.values(merged).every((value) => value === undefined)
       )
         return undefined;
-      return { ...saved, ...merged };
+      return { prompt: "", attachments: [], ...saved, ...merged };
     }
     const useSavedSettings = onlySettingsChanged(previous, saved);
     if (!hasContent(draft)) {
@@ -592,7 +625,7 @@ export function createComposerDraftCrossWindowSync<
           !Object.hasOwn(ours.draftThreadsByThreadKey, key);
         const value =
           section === "draftsByThreadKey" && (local !== undefined || !sessionRemoved)
-            ? mergeDraft(key, local, previous, next[key])
+            ? mergeDraft(key, local, previous, next[key], !!stored.draftThreadsByThreadKey?.[key])
             : local;
         if (value === undefined) delete next[key];
         else next[key] = value;
@@ -613,36 +646,42 @@ export function createComposerDraftCrossWindowSync<
         continue;
       const remote = stored.draftThreadsByThreadKey?.[key];
       const saved = stored.draftsByThreadKey?.[key] as PersistedDraft | undefined;
-      // The other editor may have flushed between the discard and its debounced write.
-      // Only an actual discard competes with that edit. Finalization retires the session.
+      const redirect = state.promotedDraftRedirects[key];
+      const wasPromoting = !!entriesOf(synced.draftThreadsByThreadKey.get(key)).promotedTo;
+      // The other editor may have flushed between discard or finalization and our write.
+      // A changed follow-up keeps its uploads. A model change alone cannot
+      // bring back a follow-up that was already sent.
       if (
         !local &&
-        options.clearedKeys.has(key) &&
-        !state.promotedDraftRedirects[key] &&
+        (options.clearedKeys.has(key) || redirect) &&
         remote &&
         hasContent(saved) &&
-        !sameJson(saved, synced.draftsByThreadKey.get(key))
+        !sameMessage(entriesOf(synced.draftsByThreadKey.get(key)), saved)
       ) {
-        const edit = editAfterDiscard(
-          saved,
-          entriesOf(synced.draftsByThreadKey.get(key)),
-          new Set(),
-          false,
-        );
-        if (edit) {
+        const edit = options.clearedKeys.has(key)
+          ? editAfterDiscard(saved, entriesOf(synced.draftsByThreadKey.get(key)), new Set(), false)
+          : saved;
+        const destination = redirect && scopedThreadKey(redirect);
+        if (
+          edit &&
+          !(
+            destination &&
+            alreadyMoved(edit, drafts[destination], state.draftsByThreadKey[destination])
+          )
+        ) {
           drafts[key] = edit;
           sessions[key] = remote;
+        } else if (destination) {
+          delete drafts[key];
         }
       }
       if (!session || !local) continue;
-      const promoting =
-        entriesOf(remote).promotedTo &&
-        !entriesOf(synced.draftThreadsByThreadKey.get(key)).promotedTo;
+      const promoting = entriesOf(remote).promotedTo && !wasPromoting;
       if (promoting) {
         sessions[key] = remote;
       }
       const removed =
-        (!remote || promoting) && !hasContent(saved) && !entriesOf(session).promotedTo;
+        (!remote || (promoting && !entriesOf(session).promotedTo)) && !hasContent(saved);
       // Once recovered, clean the merged draft so a completed encoding keeps remote edits.
       const draft = removed
         ? (ours.draftsByThreadKey[key] as PersistedDraft | undefined)
@@ -650,16 +689,19 @@ export function createComposerDraftCrossWindowSync<
       if (!removed && !(draft && discarded.has(key))) continue;
 
       const live = state.draftsByThreadKey[key];
-      const pending = new Set(
-        live?.images
-          .filter(({ id }) => !live.persistedAttachments.some((image) => image.id === id))
-          .map(({ id }) => id),
-      );
+      const pending = pendingImages(live);
       const previous = discarded.get(key) ?? entriesOf(synced.draftsByThreadKey.get(key));
       // A send (including a failed send put back before debounce) is intentional
       // even if its text is identical to the discarded draft.
       const explicit = !!snapshot.sending[key] || discarded.has(key);
-      const edit = draft && editAfterDiscard(draft, previous, pending, explicit);
+      const pendingFile = live?.files.some((file) => file.file && !file.uploadedAttachmentId);
+      const keepFollowUp = explicit || pending.size || pendingFile;
+      const edit =
+        wasPromoting && removed && hasContent(draft)
+          ? keepFollowUp || !sameMessage(previous, draft)
+            ? draft
+            : null
+          : draft && editAfterDiscard(draft, previous, pending, explicit);
       if (edit) {
         drafts[key] = edit;
         if (snapshot.sending[key] || !sameJson(edit, draft)) discarded.set(key, previous);
@@ -672,13 +714,20 @@ export function createComposerDraftCrossWindowSync<
       // A saved follow-up belongs to the server thread. Restoring its old session would
       // promote the late edit over that follow-up when the server shell arrives.
       if (!promoting) {
-        const reservedKey = scopedThreadKey(scopeThreadRef(local.environmentId, local.threadId));
-        const occupied = hasContent(drafts[reservedKey]);
-        if (edit || pending.size || savingFallback(key)) {
+        const target = local.promotedTo ?? scopeThreadRef(local.environmentId, local.threadId);
+        const followUp = drafts[scopedThreadKey(target)];
+        const occupied = hasContent(followUp);
+        // An editor still waiting for its shell can save the same follow-up again.
+        // Pending bytes are not represented by the persisted snapshot.
+        if (local.promotedTo && occupied && edit && !keepFollowUp && sameMessage(edit, followUp)) {
+          delete drafts[key];
+          delete sessions[key];
+        } else if (edit || pending.size || savingFallback(key)) {
           sessions[key] = occupied
             ? {
                 ...session,
                 threadId: newThreadId(),
+                promotedTo: null,
                 createdAt: new Date().toISOString(),
               }
             : session;
@@ -894,13 +943,15 @@ export function createComposerDraftCrossWindowSync<
         }
         patch[section] = next;
       }
-      // A recovered session is a live draft again, even in the window that sent it.
-      const restored = changed.draftThreadsByThreadKey.filter(
-        (key) => hydrated.draftThreadsByThreadKey[key] && current.promotedDraftRedirects[key],
-      );
-      if (restored.length) {
+      // Finalization may arrive before this window's server shell. A recovered
+      // session becomes a live draft again, even in the window that sent it.
+      if (changed.draftThreadsByThreadKey.length) {
         const redirects = { ...current.promotedDraftRedirects };
-        for (const key of restored) delete redirects[key];
+        for (const key of changed.draftThreadsByThreadKey) {
+          const target = current.draftThreadsByThreadKey[key]?.promotedTo;
+          if (hydrated.draftThreadsByThreadKey[key]) delete redirects[key];
+          else if (target) redirects[key] = target;
+        }
         patch.promotedDraftRedirects = redirects;
       }
       for (const section of changedWhole) patch[section] = hydrated[section];
@@ -1011,9 +1062,24 @@ export function createComposerDraftCrossWindowSync<
     return stored;
   }
 
+  function mergePromotedSettings(
+    key: string,
+    draft: ComposerThreadDraftState,
+    thread: ComposerThreadDraftState,
+  ) {
+    // Compare live settings with live defaults for fields omitted from storage.
+    const previous = { ...options.emptyDraft(), ...entriesOf(synced.draftsByThreadKey.get(key)) };
+    // The baseline only decides which of the two typed live values to keep.
+    return mergeDraftSettings(draft, previous, thread) as Pick<
+      ComposerThreadDraftState,
+      keyof ReturnType<typeof draftSettings>
+    >;
+  }
+
   return {
     storage,
     mergeForWrite,
+    mergePromotedSettings,
     attach,
     readStored,
     restoreHydration,

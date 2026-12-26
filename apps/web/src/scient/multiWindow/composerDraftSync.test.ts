@@ -1847,6 +1847,314 @@ describe("composer drafts across app windows", () => {
     return recovered.threadId;
   }
 
+  function startPromotion(first: Awaited<ReturnType<typeof openDraftWindow>>, prompt = "") {
+    startDraft(first);
+    const state = first.store.getState();
+    state.clearComposerContent(draftId);
+    state.markDraftThreadPromoting(draftId, reserved);
+    if (prompt) state.setPrompt(draftId, prompt);
+    first.flush();
+  }
+
+  it.each(["before", "after"])(
+    "does not restore a sent follow-up if only the model was saved %s sending",
+    async (order) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startPromotion(first, "Next");
+      using editor = await openDraftWindow(storage);
+      const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+      editor.store.getState().setModelSelection(draftId, model);
+      if (order === "before") editor.flush();
+      first.finalizePromotion(reserved);
+      if (order === "after") first.flush();
+      first.store.getState().clearComposerContent(reserved, { sent: true });
+      first.flush();
+      if (order === "after") editor.flush();
+      await Promise.resolve();
+      first.receiveStorageEvent();
+      first.finalizePromotion(reserved);
+      first.flush();
+      using reopened = await openDraftWindow(storage);
+      expect(reopened.store.getState().getDraftSession(draftId)).toBeNull();
+      expect(reopened.prompt("reserved") || "").toBe("");
+      expect(storedPrompts(storage)[draftId]).toBeUndefined();
+    },
+  );
+
+  it("keeps the thread's newer access and model when a second window moves the same follow-up", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    startPromotion(first, "Next");
+    const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+    const newer = createModelSelection(model.instanceId, "gpt-5.1");
+    first.store.getState().setRuntimeMode(draftId, "full-access");
+    first.store.getState().setModelSelection(draftId, model, { explicit: true });
+    first.flush();
+    using second = await openDraftWindow(storage);
+    second.finalizePromotion(reserved);
+    second.flush();
+    second.store.getState().setRuntimeMode(reserved, "approval-required");
+    second.store.getState().setModelSelection(reserved, newer, { explicit: true });
+    second.flush();
+    first.finalizePromotion(reserved);
+    first.flush();
+    await Promise.resolve();
+    second.receiveStorageEvent();
+    using reopened = await openDraftWindow(storage);
+    for (const app of [first, second, reopened]) {
+      expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
+        prompt: "Next",
+        runtimeMode: "approval-required",
+        modelSelectionByProvider: { codex: newer },
+      });
+    }
+  });
+
+  it.each([
+    { setting: "access", event: "before" },
+    { setting: "access", event: "after" },
+    { setting: "model", event: "before" },
+    { setting: "model", event: "after" },
+    { setting: "model without text", event: "before" },
+    { setting: "model without text", event: "after" },
+  ])(
+    "keeps the draft's unsaved $setting and the thread follow-up (storage event $event finalizing)",
+    async ({ setting, event }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const settingsOnly = setting === "model without text";
+      startPromotion(first, settingsOnly ? "" : "Next");
+      const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+      const newer = createModelSelection(model.instanceId, "gpt-5.1");
+      const state = first.store.getState();
+      state.setRuntimeMode(draftId, "full-access");
+      state.setModelSelection(draftId, model, { explicit: true });
+      first.flush();
+      using second = await openDraftWindow(storage);
+      if (setting === "access") state.setRuntimeMode(draftId, "approval-required");
+      else state.setModelSelection(draftId, newer, { explicit: true });
+      second.finalizePromotion(reserved);
+      if (settingsOnly) {
+        second.setPrompt("reserved", "Next");
+        second.store.getState().setRuntimeMode(reserved, "approval-required");
+        second.store.getState().setInteractionMode(reserved, "plan");
+      }
+      second.flush();
+      if (event === "before") first.receiveStorageEvent();
+      first.finalizePromotion(reserved);
+      if (event === "after") first.receiveStorageEvent();
+      first.flush();
+      await Promise.resolve();
+      second.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [first, second, reopened]) {
+        expect(app.store.getState().getDraftSession(draftId)).toBeNull();
+        expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
+          prompt: "Next",
+          runtimeMode: setting === "model" ? "full-access" : "approval-required",
+          interactionMode: settingsOnly ? "plan" : null,
+          modelSelectionByProvider: { codex: setting === "access" ? model : newer },
+          modelSelectionExplicit: true,
+        });
+      }
+      expect(storedPrompts(storage)[draftId]).toBeUndefined();
+    },
+  );
+
+  it.each([
+    { action: "finalize", event: null },
+    { action: "save settings", event: null },
+    { action: "finalize with unsaved access", event: "before" },
+    { action: "finalize with unsaved access", event: "after" },
+  ])(
+    "recognizes the same uploaded follow-up with local file bytes on $action (event: $event)",
+    async ({ action, event }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startPromotion(first, "Next");
+      const state = first.store.getState();
+      const file = new File(["text"], "notes.txt", { type: "text/plain" });
+      state.addFiles(
+        draftId,
+        [
+          {
+            type: "file",
+            id: "notes",
+            name: file.name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            file,
+          },
+        ],
+        { appendReference: true },
+      );
+      state.setFileUpload(draftId, "notes", ENVIRONMENT_ID, "upload-1");
+      first.flush();
+      using editor = await openDraftWindow(storage);
+      editor.finalizePromotion(reserved);
+      editor.flush();
+      if (action !== "finalize") state.setRuntimeMode(draftId, "approval-required");
+      if (event === "before") first.receiveStorageEvent();
+      if (action !== "save settings") first.finalizePromotion(reserved);
+      if (event === "after") first.receiveStorageEvent();
+      first.flush();
+      await Promise.resolve();
+      first.receiveStorageEvent();
+      if (event) editor.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      expect(state.getPromotedDraftRedirect(draftId)).toEqual(reserved);
+      if (action !== "save settings") {
+        expect(state.getComposerDraft(reserved)?.files[0]?.file).toBe(file);
+      }
+      for (const app of [first, editor, reopened]) {
+        expect(app.store.getState().getDraftSession(draftId)).toBeNull();
+        if (event) {
+          expect(app.store.getState().getComposerDraft(reserved)?.runtimeMode).toBe(
+            "approval-required",
+          );
+        }
+        expect(app.store.getState().getComposerDraft(reserved)?.files).toMatchObject([
+          { uploadedAttachmentId: "upload-1" },
+        ]);
+      }
+      expect(storedPrompts(storage)[draftId]).toBeUndefined();
+    },
+  );
+
+  it("keeps the sent message cleared when access changes before promotion", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    startDraft(first);
+    using editor = await openDraftWindow(storage);
+    first.store.getState().clearComposerContent(draftId);
+    first.flush();
+    changeAccess(editor);
+    editor.flush();
+    expect(storedPrompts(storage)[draftId] ?? "").toBe("");
+    first.finalizePromotion(reserved);
+    first.flush();
+    using reopened = await openDraftWindow(storage);
+    expect(reopened.store.getState().getDraftSession(draftId)).toBeNull();
+    expect(reopened.prompt("reserved") ?? "").toBe("");
+  });
+
+  it.each([
+    { order: "before", followUp: "" },
+    { order: "before marking", followUp: "Follow-up" },
+    { order: "after", followUp: "" },
+    { order: "before", followUp: "Follow-up" },
+    { order: "after", followUp: "Follow-up" },
+    { order: "after", followUp: "Late edit" },
+    { order: "before", followUp: "Late edit" },
+  ])(
+    "keeps a lagging editor's work saved $order the promotion flush (thread text: '$followUp')",
+    async ({ order, followUp }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      if (order === "before marking") {
+        startDraft(first);
+        first.store.getState().clearComposerContent(draftId);
+        first.flush();
+      } else startPromotion(first);
+      using editor = await openDraftWindow(storage);
+      if (order === "before marking")
+        first.store.getState().markDraftThreadPromoting(draftId, reserved);
+      first.finalizePromotion(reserved);
+      if (followUp) first.store.getState().setPrompt(reserved, followUp);
+      if (order === "after") first.flush();
+      editor.store.getState().setPrompt(draftId, "Late edit");
+      editor.flush();
+      first.receiveStorageEvent();
+      first.flush();
+      await Promise.resolve();
+
+      // Only the first window has the server shell, even after the editor saves.
+      first.finalizePromotion(reserved);
+      first.flush();
+      editor.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      if (followUp === "Follow-up") {
+        const recovered = expectSeparateDrafts(first);
+        expect(expectSeparateDrafts(editor)).toBe(recovered);
+        expect(expectSeparateDrafts(reopened)).toBe(recovered);
+        return;
+      }
+      expect(storedPrompts(storage)[draftId]).toBeUndefined();
+      expect(editor.store.getState().getPromotedDraftRedirect(draftId)).toEqual(reserved);
+      for (const app of [first, editor, reopened]) {
+        expect(app.store.getState().getDraftSession(draftId)).toBeNull();
+        expect(app.prompt("reserved")).toBe("Late edit");
+      }
+    },
+  );
+
+  it.each(["unchanged", "suffix", "agent only", "replacement", "missing bytes"])(
+    "finalizes a shared follow-up once and keeps distinct edits (%s)",
+    async (edit) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startPromotion(first, "Next");
+      attachPhoto(first);
+      const original = { ...photo, dataUrl: "data:image/png;base64,eA==" };
+      await first.store.getState().syncPersistedAttachments(draftId, [original]);
+      first.flush();
+      const imageKey =
+        readStored(storage).state.draftsByThreadKey[draftId]!.attachments![0]!.dataUrl;
+      if (edit === "missing bytes") storage.removeItem(imageKey);
+      using editor = await openDraftWindow(storage);
+      const state = editor.store.getState();
+      if (edit === "suffix") state.setPrompt(draftId, "Next more");
+      if (edit === "agent only") state.setAgentOnly(draftId, true);
+      if (edit === "replacement") {
+        state.replaceImageFile(
+          draftId,
+          photo.id,
+          new File(["y"], photo.name, { type: photo.mimeType }),
+        );
+      }
+      first.finalizePromotion(reserved);
+      first.flush();
+      editor.finalizePromotion(reserved);
+      editor.flush();
+      await Promise.resolve();
+      if (edit === "unchanged") {
+        expect(state.getPromotedDraftRedirect(draftId)).toEqual(reserved);
+        expect(state.getDraftSession(draftId)).toBeNull();
+        expect(storedPrompts(storage)).toEqual({ [threadKey("reserved")]: "Next" });
+        return;
+      }
+      const recovered = state.getDraftSession(draftId);
+      expect(recovered).toMatchObject({ promotedTo: null });
+      expect(recovered?.threadId).not.toBe(reserved.threadId);
+      let expected = [original];
+      if (edit === "replacement") {
+        expect(await state.getComposerDraft(draftId)?.images[0]?.file.text()).toBe("y");
+        expected = [{ ...photo, dataUrl: "data:image/png;base64,eQ==" }];
+        await state.syncPersistedAttachments(draftId, expected);
+        editor.flush();
+      }
+      if (edit === "missing bytes") {
+        storage.setItem(imageKey, original.dataUrl);
+        expected = [];
+      }
+      using reopened = await openDraftWindow(storage);
+      expect(reopened.store.getState().getDraftSession(draftId)?.threadId).toBe(
+        recovered?.threadId,
+      );
+      expect(reopened.store.getState().getComposerDraft(draftId)).toMatchObject({
+        prompt: edit === "suffix" ? "Next more" : "Next",
+        agentOnly: edit === "agent only",
+        persistedAttachments: expected,
+      });
+      expect(reopened.store.getState().getComposerDraft(reserved)).toMatchObject({
+        prompt: "Next",
+        agentOnly: false,
+        persistedAttachments: [original],
+      });
+    },
+  );
+
   it("keeps an unsaved follow-up when a late edit triggers automatic promotion again", async () => {
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);

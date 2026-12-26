@@ -1069,6 +1069,26 @@ function composerDraftContent({
   return content;
 }
 
+// SCIENT-FORK:START — a second window may be promoting the very same follow-up.
+function sameFollowUp(left: ComposerThreadDraftState, right: ComposerThreadDraftState) {
+  // File bytes are opaque. Compare encoded pictures, never a pending replacement
+  // or an unfinished upload. Completed uploads share an attachment ID.
+  const content = (draft: ComposerThreadDraftState) => ({
+    ...composerDraftContent(draft),
+    images: draft.images.map(({ file: _file, previewUrl: _url, ...image }) => image),
+    files: draft.files.map(({ file: _file, ...file }) => file),
+  });
+  return (
+    left.images.length === left.persistedAttachments.length &&
+    right.images.length === right.persistedAttachments.length &&
+    [left, right].every((draft) =>
+      draft.files.every((file) => !file.file || file.uploadedAttachmentId),
+    ) &&
+    Equal.equals(content(left), content(right))
+  );
+}
+// SCIENT-FORK:END
+
 export function composerFileDedupKey(
   file: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name">,
 ): string {
@@ -2041,8 +2061,26 @@ function removeDraftThreadReferences(
   if (composerDestination && removedComposerDraft) {
     const destinationKey = composerTargetKey(composerDestination);
     const existingDestination = restDraftsByThreadKey[destinationKey];
+    // SCIENT-FORK:START — distinct follow-ups have already been separated.
+    // Prefer local attachment bytes for the same message. A settings-only draft
+    // has no message to replace the thread's follow-up.
+    let moved = removedComposerDraft;
+    if (existingDestination && composerDraftHasUserContent(existingDestination)) {
+      const content = composerDraftHasUserContent(removedComposerDraft)
+        ? removedComposerDraft
+        : existingDestination;
+      moved = {
+        ...composerDraftContent(content),
+        ...composerCrossWindowSync.mergePromotedSettings(
+          threadKey,
+          removedComposerDraft,
+          existingDestination,
+        ),
+      };
+    }
+    // SCIENT-FORK:END
     if (existingDestination && existingDestination !== removedComposerDraft) {
-      const keptUrls = new Set(removedComposerDraft.images.map((image) => image.previewUrl));
+      const keptUrls = new Set(moved.images.map((image) => image.previewUrl));
       for (const image of existingDestination.images) {
         if (!keptUrls.has(image.previewUrl)) {
           revokeObjectPreviewUrl(image.previewUrl);
@@ -2050,7 +2088,7 @@ function removeDraftThreadReferences(
       }
     }
     restDraftsByThreadKey[destinationKey] = clearStaleFileUploadMetadata(
-      removedComposerDraft,
+      moved,
       composerDestination.environmentId,
     );
   } else {
@@ -3532,11 +3570,22 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const promotedTo = get().draftThreadsByThreadKey[threadKey]?.promotedTo ?? null;
           // SCIENT-FORK:START — a late edit may reach promotion after a separate follow-up.
           // Check the destination itself, even in a new window or before its storage event.
-          if (promotedTo && composerDraftHasUserContent(get().draftsByThreadKey[threadKey])) {
+          const followUp = get().draftsByThreadKey[threadKey];
+          if (promotedTo && followUp) {
             const destination = composerTargetKey(promotedTo);
-            composerCrossWindowSync.refreshDraft(destination);
+            const stored = composerCrossWindowSync.refreshDraft(destination);
+            // Hydration hides pictures until their separate storage entries arrive.
+            const missingPicture = stored?.draftsByThreadKey[destination]?.attachments.some(
+              ({ dataUrl }) => isComposerDraftImageKey(dataUrl),
+            );
             const session = get().draftThreadsByThreadKey[threadKey];
-            if (session && composerDraftHasUserContent(get().draftsByThreadKey[destination])) {
+            const saved = get().draftsByThreadKey[destination];
+            if (
+              session &&
+              composerDraftHasUserContent(followUp) &&
+              (missingPicture ||
+                (saved && composerDraftHasUserContent(saved) && !sameFollowUp(followUp, saved)))
+            ) {
               restoreFailedDraftThread(DraftId.make(threadKey), session, newThreadId());
               return;
             }
