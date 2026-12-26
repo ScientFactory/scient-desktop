@@ -793,7 +793,8 @@ export const make = Effect.gen(function* () {
     });
     // SCIENT-FORK: marked before any awaited setup, so the older second-instance reveal, which
     // can find this window by its native fallback, never shows it blank.
-    if (yield* Ref.get(desktopState.background)) markAwaitingFirstReveal(window);
+    const createdInBackground = yield* Ref.get(desktopState.background);
+    if (createdInBackground) markAwaitingFirstReveal(window);
     if (yield* Ref.get(desktopState.quitting)) {
       yield* electronWindow.destroyAll;
       return Option.none();
@@ -1330,10 +1331,10 @@ export const make = Effect.gen(function* () {
       if ((yield* electronWindow.appWindows).length > 1) return false;
       return yield* Ref.get(desktopState.closeToTray);
     });
-    // SCIENT-FORK:START — Clerk can show a loaded window directly. A window hidden before
-    // first paint still needs the tray activation path to retry a failed load.
+    // SCIENT-FORK:START — Clerk can show a loaded window directly, even if Electron skipped
+    // ready-to-show. Only a failed load needs the tray activation path for a retry.
     const hideToTray = () => {
-      if (pendingMainReveals.has(window)) markAwaitingFirstReveal(window);
+      if (failedLoads.has(window)) markAwaitingFirstReveal(window);
       window.hide();
       runSync(Ref.set(desktopState.background, true));
       if (Option.isSome(backgroundFacts)) runFork(backgroundFacts.value.windowlessStarted);
@@ -1473,8 +1474,10 @@ export const make = Effect.gen(function* () {
         return;
       }
       clearDevelopmentLoadRetry();
-      // SCIENT-FORK: a page that loaded (crash recovery included) needs no retry.
+      // SCIENT-FORK:START — a page that loaded (crash recovery included) needs no retry.
       failedLoads.delete(window);
+      if (!createdInBackground) clearAwaitingFirstReveal(window);
+      // SCIENT-FORK:END
       developmentLoadRetryIndex = 0;
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(window);
@@ -1521,6 +1524,7 @@ export const make = Effect.gen(function* () {
         // request loads it again instead of reusing a window whose page never loaded.
         if (retryInMs === undefined && !firstRevealComplete) {
           failedLoads.set(window, loadApplication);
+          if (runSync(Ref.get(desktopState.background))) markAwaitingFirstReveal(window);
           if (Option.isSome(backgroundFacts)) void runPromise(backgroundFacts.value.windowNotShown);
         }
         // SCIENT-FORK:END

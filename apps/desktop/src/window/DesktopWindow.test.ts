@@ -79,6 +79,7 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 // SCIENT-FORK:START — background-running analytics.
 import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
+import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.ts";
 import * as DesktopTray from "./DesktopTray.ts";
 // SCIENT-FORK:END
 
@@ -743,6 +744,43 @@ describe("DesktopWindow", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["loaded", "recovered"] as const)(
+    "Clerk can show a %s foreground window hidden without ready-to-show",
+    (status) =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        yield* Effect.gen(function* () {
+          const windows = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* Ref.set(state.closeToTray, true);
+          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          // Clerk may show the loading window early. Electron need not emit ready-to-show.
+          fake.windowListeners.get("show")!();
+          if (status === "loaded") fake.webContentsListeners.get("did-finish-load")!();
+          fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+          assert.isTrue(yield* Ref.get(state.background));
+          if (status === "recovered") {
+            fake.webContentsListeners.get("did-fail-load")!(
+              {},
+              -105,
+              "NAME_NOT_RESOLVED",
+              "",
+              true,
+            );
+            assert.isTrue(isAwaitingFirstReveal(fake.window));
+            fake.webContentsListeners.get("did-finish-load")!();
+          }
+          assert.isFalse(isAwaitingFirstReveal(fake.window));
+        }).pipe(
+          Effect.provide(
+            layerTest({ window: fake.window, platform: "win32", createCount, mainWindow }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.each(["background", "foreground"] as const)(
     "a second launch retries a failed %s first load but leaves a hidden loaded window to Clerk",
     (start) =>
@@ -771,7 +809,7 @@ describe("DesktopWindow", () => {
           if (background) {
             assert.deepInclude(recorded.at(-1), { kind: "window-not-shown" });
           } else {
-            // A failed foreground window can be closed to the tray before its first paint.
+            // A failed foreground window can be closed to the tray.
             fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
             assert.equal(fake.hide.mock.calls.length, 1);
             assert.isTrue(yield* Ref.get(state.background));
