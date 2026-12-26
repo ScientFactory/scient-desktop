@@ -2388,6 +2388,18 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   max-block-size: 18em;
   text-indent: 0;
 }
+/* Prose reads like the text around it: all of it, with no inner scrolling. */
+.scient-latex-visual-raw[data-reading-layout]:is(
+    [data-reading-layout="paragraph"],
+    [data-reading-layout="heading"],
+    [data-reading-layout="quote"],
+    [data-reading-layout="center"],
+    [data-reading-layout="abstract"]
+  )
+  pre {
+  max-block-size: none;
+  overflow: visible;
+}
 .scient-latex-visual-raw[data-reading-layout] pre:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
