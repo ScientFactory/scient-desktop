@@ -1335,9 +1335,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           }
           // One it replaces passes on nothing: not its data, sign-ins, settings or skill names.
           const previous = different ? undefined : installed;
-          const replacing = new Set(
-            different ? installed.record.connectors.map((entry) => entry.connectorId) : [],
-          );
           const updating = previous?.record.format === "agent-plugins";
           const dataDirectory =
             !legacy && !updating && (different || (yield* dataFolderTaken(pluginId)))
@@ -1435,10 +1432,15 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               } satisfies InstalledPlugin,
             ].sort((left, right) => compareStrings(left.record.pluginId, right.record.pluginId));
 
+          // A program whose launch the update changed keeps its connector, as one edited in the
+          // installed copy does: what the person chose for it stays, and it starts the new launch.
+          const owned =
+            previous === undefined
+              ? []
+              : withEditedPrograms({ ...previous, bundle: loaded }).record.connectors;
+          const wanted = loaded.servers;
           // Reconcile against a complete connector inventory before committing removals. A degraded
           // listing can make a retained connector appear dropped and erase its ownership/sign-in.
-          const owned = previous?.record.connectors ?? [];
-          const wanted = loaded.servers;
           // One listing answers both: is it complete, and which owned connectors are live.
           const inventory = yield* connectors.listStored();
           const liveIds = authoritativeIds(inventory);
@@ -1477,6 +1479,38 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             .map(rememberNames);
           const retainedKeys = new Set(retained.map((entry) => retentionKey(entry.url)));
           const toAdd = wanted.filter((server) => !retainedKeys.has(server.key));
+          // What the install drops is removed once it commits. Until then it takes no place among
+          // the connectors, so the limit and its name are free for the server that follows it.
+          const dropped = different
+            ? installed.record.connectors
+            : owned.filter(
+                (entry) => !retained.some((kept) => kept.connectorId === entry.connectorId),
+              );
+          const replacing = new Set(dropped.map((entry) => entry.connectorId));
+          /**
+           * What the person chose for the connector an update drops, for the server that now has
+           * its name at another address or as another type. A replaced plugin passes on nothing.
+           */
+          const choicesBefore = (server: PluginServerEntry) => {
+            const entry = dropped.find(
+              ({ url, serverNames }) =>
+                server.displayName ===
+                (stdioName(url)?.slice("stdio:".length) ??
+                  serverNames?.[0] ??
+                  previous?.bundle?.servers.find((old) => old.key === retentionKey(url))
+                    ?.displayName),
+            );
+            const connector = live.find((item) => item.connectorId === entry?.connectorId);
+            if (connector === undefined) return {};
+            return {
+              // Scient, not the person, turned off the connectors of a copy it could not verify.
+              ...(connector.enabled || entry?.held === true ? {} : { enabled: false as const }),
+              ...(connector.agents === undefined ? {} : { agents: connector.agents }),
+              ...(connector.availability.type === "projects"
+                ? { availability: connector.availability }
+                : {}),
+            };
+          };
 
           // Size the full candidate before creating/retiring anything. Count longest-ID
           // placeholders because they are not live yet; prune only other plugins as the eventual
@@ -1519,7 +1553,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 pluginId,
                 displayName: server.displayName,
                 description: server.description,
-                ...(different ? { replacing } : {}),
+                ...(replacing.size > 0 ? { replacing } : {}),
               };
               const connectorId = yield* connectors
                 .addFromPlugin(
@@ -1544,7 +1578,12 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 );
               if (connectorId === undefined) continue;
               added.push(rememberNames({ connectorId, url: server.key }));
-              if (!enabled) yield* connectors.update({ connectorId, enabled: false });
+              const choices = {
+                ...choicesBefore(server),
+                ...(enabled ? {} : { enabled: false as const }),
+              };
+              if (Object.keys(choices).length > 0)
+                yield* connectors.update({ connectorId, ...choices });
             }
             // Revoking retained connectors is safe before the commit; granting
             // waits until the verified replacement is durably committed.

@@ -1576,7 +1576,15 @@ plugin page.
 Each server is keyed by its normalized URL, or by `stdio:<name>:<sha256>` of its
 definition. An update keeps a connector whose key is unchanged, with its
 sign-in; this also carries a hosted connector across the move from a
-`scient.plugin.json` bundle to an Agent Plugins package of the same id.
+`scient.plugin.json` bundle to an Agent Plugins package of the same id. A stdio
+server whose definition changed keeps its connector by name, as an edit of the
+installed copy does: the id, on/off state, agents, projects and the name agents
+know stay, and `followPlugin` gives it the new launch. A hosted server is its
+address, so one that moves under the same name (or a server that changes type)
+gets a new connector. That connector takes over the on/off state, agents and
+projects the person chose for the dropped one, and dropped connectors are passed
+as `replacing`, so they count neither against the connector limit nor as holders
+of a server name while the new ones are made.
 
 ### Earlier `scient.plugin.json` bundles
 
@@ -1700,7 +1708,8 @@ text generation keeps refusing to run while global hooks or MCP config exist
   The `scient` name and `scient.` prefix are reserved.
 - **Lifecycle.** Every change is serialized and, once past read-only
   validation, runs uninterruptibly to completion. Reinstalling keeps owned
-  connectors whose key is unchanged, including their sign-in and enabled state.
+  connectors whose key is unchanged, and those of stdio servers whose definition
+  changed, including their sign-in and enabled state.
   New connectors are added before commit. Dropped ones lose their grant at
   commit and reconciliation removes them afterwards. A server Scient cannot add
   becomes a diagnostic and the rest installs. If a step fails, added connectors

@@ -10,6 +10,8 @@ import {
   ScientPluginSummary,
   type ConnectorSummary,
 } from "@t3tools/contracts/scient/extensions";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -268,8 +270,13 @@ const makeConnectorRuntime = () => {
           }
         }
         connectors = connectors.map((connector) =>
-          connector.connectorId === input.connectorId && input.enabled !== undefined
-            ? { ...connector, enabled: input.enabled }
+          connector.connectorId === input.connectorId
+            ? {
+                ...connector,
+                ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+                ...(input.agents == null ? {} : { agents: input.agents }),
+                ...(input.availability === undefined ? {} : { availability: input.availability }),
+              }
             : connector,
         );
       }),
@@ -292,7 +299,7 @@ const makeConnectorRuntime = () => {
     /** Simulate a completed sign-in or a user toggle outside the plugin registry. */
     patch: (
       connectorId: ConnectorId,
-      patch: Partial<Pick<ConnectorSummary, "status" | "enabled">>,
+      patch: Partial<Pick<ConnectorSummary, "status" | "enabled" | "agents" | "availability">>,
     ) => {
       connectors = connectors.map((connector) =>
         connector.connectorId === connectorId ? { ...connector, ...patch } : connector,
@@ -1419,6 +1426,69 @@ describe("Scient plugin registry", () => {
           "acme.lab",
           "stuck.plugin",
         ]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("an update keeps the connector of a program whose launch changed, as it was set", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const files = (version: string, args: ReadonlyArray<string>) => ({
+        ...bundleFiles({ id: "ct-good", version, connectors: [] }),
+        "mcp.json": stdioServers({ tools: args }),
+      });
+      const first = yield* writeBundle(files("1.0.0", ["./stdio-server.mjs"]));
+      const second = yield* writeBundle(files("1.0.3", ["./stdio-server.mjs", "--pin=2"]));
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: first });
+        // The person turned it off and gave it to one agent.
+        runtime.patch(runtime.connectors()[0]!.connectorId, {
+          enabled: false,
+          agents: [ProviderInstanceId.make("codex")],
+        });
+        const [before] = runtime.connectors();
+        yield* registry.install({ path: second });
+        // The same connector: off, for that agent, under the name agents know. Nothing was added,
+        // so the limit on connectors cannot refuse it.
+        expect(runtime.connectors()).toEqual([before]);
+        expect(runtime.addedInputs()).toHaveLength(1);
+        expect(runtime.movedTo().at(-1)?.args).toEqual(["./stdio-server.mjs", "--pin=2"]);
+        const plugin = bundlePlugin((yield* sentPlugins).plugins, "ct-good")!;
+        expect(plugin).toMatchObject({ version: "1.0.3", connectorIds: [before!.connectorId] });
+        expect(plugin.agentPlugin?.notes).toEqual([]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("an update gives a server that moved the choices made for its old connector", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const at = (url: string) => bundleFiles({ connectors: [{ url, displayName: "Acme" }] });
+      const first = yield* writeBundle(at("https://mcp.acme.example/mcp"));
+      const second = yield* writeBundle(at("https://mcp.acme.example/v2/mcp"));
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: first });
+        const old = runtime.connectors()[0]!.connectorId;
+        const choices = {
+          enabled: false,
+          agents: [ProviderInstanceId.make("codex")],
+          availability: { type: "projects" as const, projectIds: [ProjectId.make("project-a")] },
+        };
+        runtime.patch(old, choices);
+        yield* registry.install({ path: second });
+        // The old connector takes no place while the new one is made, then goes.
+        expect(runtime.addedInputs().at(-1)).toMatchObject({
+          url: "https://mcp.acme.example/v2/mcp",
+          replacing: new Set([old]),
+        });
+        expect(runtime.connectors()).toMatchObject([
+          { displayName: "Acme", url: "https://mcp.acme.example/v2/mcp", ...choices },
+        ]);
+        expect(runtime.connectors()[0]!.connectorId).not.toBe(old);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

@@ -212,7 +212,10 @@ export interface ConnectorRuntimeShape {
       readonly pluginId: string;
       readonly displayName: string;
       readonly description: string | undefined;
-      /** Connectors of the plugin this one takes the place of; they are removed afterwards. */
+      /**
+       * Connectors this one takes the place of, removed afterwards: those of a plugin it
+       * replaces, or those an update of its own plugin drops.
+       */
       readonly replacing?: ReadonlySet<ConnectorId>;
     } & (
       | {
