@@ -1182,6 +1182,196 @@ describe("composer drafts across app windows", () => {
   );
 
   it.each([
+    { failed: true, event: true },
+    { failed: false, event: true },
+    { failed: true, event: false },
+    { failed: false, event: false },
+    { failed: false, event: false, older: true },
+    { failed: false, event: true, eraseFirst: true },
+  ])(
+    "keeps newly chosen access when adopting text after picture removal %j",
+    async ({ failed, event, older, eraseFirst }) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      if (older) startOlderDraft(sender);
+      else startDraft(sender);
+      const state = sender.store.getState();
+      state.setPrompt(draftId, "Caption " + reference);
+      state.setInteractionMode(draftId, "default");
+      attachPhoto(sender);
+      await state.syncPersistedAttachments(draftId, [original]);
+      sender.flush();
+
+      using editor = await openDraftWindow(storage);
+      const upload = Promise.withResolvers<void>();
+      state.clearComposerContent(draftId, { sent: true, keepSavedUntil: upload.promise });
+      sender.flush();
+      const remote = editor.store.getState();
+      remote.removeImage(draftId, photo.id);
+      remote.setInteractionMode(draftId, "plan");
+      editor.flush();
+      if (event) sender.receiveStorageEvent();
+      expect(state.getComposerDraft(draftId)?.prompt).toBe("");
+      changeAccess(sender);
+      sender.flush();
+      if (event) editor.receiveStorageEvent();
+
+      if (eraseFirst) {
+        remote.setPrompt(draftId, "");
+        editor.flush();
+        sender.receiveStorageEvent();
+      }
+      if (failed) expect(sender.canRestore(draftId)).toBe(false);
+      else {
+        remote.setPrompt(draftId, "Reply");
+        editor.flush();
+        if (event) sender.receiveStorageEvent();
+      }
+      upload.resolve();
+      await upload.promise;
+      sender.flush();
+      await Promise.resolve();
+
+      const expected = {
+        prompt: failed ? "Caption" : "Reply",
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      };
+      expect(state.getComposerDraft(draftId)).toMatchObject({ ...expected, images: [] });
+      expect(readStored(storage).state.draftsByThreadKey[draftId]).toMatchObject({
+        ...expected,
+        attachments: [],
+      });
+      expect(state.getDraftSession(draftId)?.runtimeMode).toBe("approval-required");
+    },
+  );
+
+  it.each([
+    { full: true, outcome: "sent" },
+    { full: true, outcome: "restore" },
+    { full: false, outcome: "sent" },
+    { full: false, outcome: "restore" },
+    { full: false, outcome: "check recovery" },
+  ])(
+    "keeps the sender's access after the caption is erased during upload %j",
+    async ({ full, outcome }) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      startDraft(sender);
+      const state = sender.store.getState();
+      if (full) state.setRuntimeMode(draftId, "full-access");
+      const caption = "Caption " + reference;
+      state.setPrompt(draftId, caption);
+      attachPhoto(sender);
+      await state.syncPersistedAttachments(draftId, [original]);
+      sender.flush();
+      // Load recovery against the sender's store before opening a fresh module graph.
+      const { restoreComposerDraft } = await import("../../components/chat/chatViewSend");
+      const { snapshotComposerSend } = await import("../../components/ChatView.logic");
+      const snapshot = snapshotComposerSend({
+        ...state.getComposerDraft(draftId)!,
+        sendableTerminalContexts: [],
+      });
+
+      using editor = await openDraftWindow(storage);
+      const upload = Promise.withResolvers<void>();
+      state.clearComposerContent(draftId, { sent: true, keepSavedUntil: upload.promise });
+      sender.flush();
+      editor.receiveStorageEvent();
+      const remote = editor.store.getState();
+      remote.removeImage(draftId, photo.id);
+      editor.flush();
+      sender.receiveStorageEvent();
+      changeAccess(sender);
+      sender.flush();
+      editor.receiveStorageEvent();
+      remote.setPrompt(draftId, "");
+      editor.flush();
+      sender.receiveStorageEvent();
+
+      const sent = outcome === "sent";
+      const restore = outcome === "restore";
+      if (sent) state.markDraftThreadPromoting(draftId, reserved);
+      else {
+        expect(sender.canRestore(draftId)).toBe(true);
+        expect(state.getComposerDraft(draftId)?.runtimeMode).toBe("approval-required");
+        if (restore) restoreComposerDraft(draftId, snapshot);
+      }
+      upload.resolve();
+      await upload.promise;
+      if (restore) await state.syncPersistedAttachments(draftId, [original]);
+      sender.flush();
+      await Promise.resolve();
+      if (sent) {
+        sender.finalizePromotion(reserved);
+        sender.flush();
+      }
+      using reopened = await openDraftWindow(storage);
+      for (const { store } of [sender, reopened]) {
+        expect(store.getState().getComposerDraft(sent ? reserved : draftId)).toMatchObject({
+          prompt: restore ? caption : "",
+          runtimeMode: "approval-required",
+          images: restore ? [{ id: photo.id }] : [],
+          persistedAttachments: restore ? [original] : [],
+        });
+        const session = store.getState().getDraftSession(draftId);
+        if (sent) expect(session).toBeNull();
+        else
+          expect(session).toMatchObject({
+            threadId: reserved.threadId,
+            runtimeMode: "approval-required",
+          });
+      }
+    },
+  );
+
+  it.each(["before seeing the caption", "during upload", "before a failed send"])(
+    "keeps only unsent text when another window removes the picture %s",
+    async (when) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      const state = startOlderDraft(sender);
+      const seen = when !== "before seeing the caption";
+      const caption = "Caption " + reference;
+      state.setPrompt(draftId, seen ? caption : reference);
+      attachPhoto(sender);
+      await state.syncPersistedAttachments(draftId, [original]);
+      sender.flush();
+
+      using editor = await openDraftWindow(storage);
+      if (!seen) {
+        editor.store.getState().removeImage(draftId, photo.id);
+        state.setPrompt(draftId, caption);
+      }
+      const upload = Promise.withResolvers<void>();
+      state.clearComposerContent(draftId, { sent: true, keepSavedUntil: upload.promise });
+      sender.flush();
+      if (seen) editor.store.getState().removeImage(draftId, photo.id);
+      editor.flush();
+      expect(storedPrompts(storage)[draftId]).toBe("Caption");
+      if (seen) sender.receiveStorageEvent();
+
+      const failed = when === "before a failed send";
+      if (failed) expect(sender.canRestore(draftId)).toBe(false);
+      else state.markDraftThreadPromoting(draftId, reserved);
+      upload.resolve();
+      await upload.promise;
+      sender.flush();
+      await Promise.resolve();
+      if (failed) {
+        expect(state.getComposerDraft(draftId)?.prompt).toBe("Caption");
+        expect(storedPrompts(storage)[draftId]).toBe("Caption");
+        return;
+      }
+      sender.finalizePromotion(reserved);
+      sender.flush();
+      using reopened = await openDraftWindow(storage);
+      expect(reopened.store.getState().getDraftSession(draftId)).toBeNull();
+      expect(reopened.prompt("reserved") ?? "").toBe("");
+    },
+  );
+
+  it.each([
     { delivery: "before", originalPrompt: reference, newPrompt: "Newer text " + reference },
     { delivery: "after", originalPrompt: "", newPrompt: "Newer text" },
     { delivery: "before", originalPrompt: "", newPrompt: null },

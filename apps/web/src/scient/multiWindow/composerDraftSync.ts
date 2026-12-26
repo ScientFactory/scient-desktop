@@ -440,7 +440,9 @@ export function createComposerDraftCrossWindowSync<
   // Until the editor adopts the cleaned draft, another keystroke or a failed
   // send can reserialize the original snapshot, including its released uploads.
   const discarded = new Map<string, Entries>();
-  let pullFromStorage: ((only?: RefreshKeys, stored?: P | null) => void) | undefined;
+  let pullFromStorage:
+    | ((only?: RefreshKeys, stored?: P | null, recovering?: boolean) => void)
+    | undefined;
   let hydrationState: P | null = null;
   let missingImages: ReadonlySet<string> = new Set();
   let lastSeen: { raw: string; state: P | null } | null = null;
@@ -650,6 +652,36 @@ export function createComposerDraftCrossWindowSync<
     return hasContent(saved) ? editAfterDiscard(saved, previous, new Set(), false, session) : null;
   }
 
+  // Erasing the last caption can leave only settings or no row at all. While the
+  // session survives, the sender's choices still need to merge with that empty draft.
+  function savedDraftAfterClear(key: string, stored: P) {
+    const saved = stored.draftsByThreadKey?.[key];
+    return options.clearedKeys.has(key) &&
+      synced.draftThreadsByThreadKey.has(key) &&
+      (hasContent(saved) || stored.draftThreadsByThreadKey?.[key])
+      ? entriesOf(saved ?? { prompt: "", attachments: [] })
+      : null;
+  }
+
+  function withLiveDraftSettings(
+    key: string,
+    live: ComposerThreadDraftState | undefined,
+    saved: Entries,
+  ) {
+    // The fallback save may have skipped this draft, and release can omit an
+    // empty unmapped session altogether. Compare live choices in persisted form.
+    const hasModel =
+      live &&
+      (live.activeProvider !== null || Object.keys(live.modelSelectionByProvider).length > 0);
+    const own = {
+      ...draftSettings(hasModel ? live : undefined),
+      runtimeMode: live?.runtimeMode ?? undefined,
+      interactionMode: live?.interactionMode ?? undefined,
+    };
+    const settings = mergeDraftSettings(own, synced.draftsByThreadKey.get(key), saved);
+    return sameJson(settings, draftSettings(saved)) ? saved : { ...saved, ...settings };
+  }
+
   function wasDiscarded(key: string, stored: P): boolean {
     return (
       synced.draftThreadsByThreadKey.has(key) &&
@@ -816,10 +848,17 @@ export function createComposerDraftCrossWindowSync<
           (!sameJson(next[key], previous) || (reply && adoptedReplies.has(key)))
         ) {
           if (section !== "draftsByThreadKey") continue;
-          const edit = reply ? savedEdit(key, stored) : null;
-          const settings = reply
-            ? mergeDraftSettings(own[key], previous, next[key])
-            : settingsAfterClear(key, next[key]);
+          const draft = savedDraftAfterClear(key, stored);
+          const edit = reply || draft ? savedEdit(key, stored) : null;
+          if (draft && edit) {
+            // Keep the other editor's full draft, including its uploads.
+            next[key] = withLiveDraftSettings(key, state.draftsByThreadKey[key], draft);
+            continue;
+          }
+          const settings =
+            reply || draft
+              ? mergeDraftSettings(own[key], previous, next[key])
+              : settingsAfterClear(key, next[key]);
           if (!settings) continue;
           if (edit) {
             next[key] = { ...edit, ...settings };
@@ -1100,7 +1139,7 @@ export function createComposerDraftCrossWindowSync<
       store.persist.getOptions().merge?.(persisted, current) ?? current;
     let applyingRemote = false;
 
-    pullFromStorage = (only, stored = readStored()): void => {
+    pullFromStorage = (only, stored = readStored(), recovering = false): void => {
       if (!stored) return;
       const current = store.getState();
       // A remapped project may point to a session this window has never seen.
@@ -1133,11 +1172,13 @@ export function createComposerDraftCrossWindowSync<
           if (dirty[section].has(key) && !deleteIfUnchanged[section].has(key)) continue;
           // A settings change does not put a cleared message back. Keep the release
           // pending until the fallback is removed from storage, even on a late event.
-          const settings =
+          const emptyDraft =
             section === "draftsByThreadKey" &&
-            !options.hasLiveContent(current.draftsByThreadKey[key])
-              ? settingsAfterClear(key, remote[key])
-              : null;
+            !options.hasLiveContent(current.draftsByThreadKey[key]);
+          const settings = emptyDraft ? settingsAfterClear(key, remote[key]) : null;
+          // Removing a picture leaves the sent caption in storage. Only adopt it on failure.
+          const draft = emptyDraft && !settings && savedDraftAfterClear(key, stored);
+          if (draft && !recovering && !savedEdit(key, stored)) continue;
           // Show the reply before the upload settles so typing appends to it.
           // Keep the cleanup pending if storage still lists the sent attachments.
           let value = remote[key];
@@ -1157,7 +1198,12 @@ export function createComposerDraftCrossWindowSync<
             dirty[section].delete(key);
             deleteIfUnchanged[section].delete(key);
           }
-          if (section === "draftsByThreadKey" && Object.hasOwn(remote, key)) {
+          if (section === "draftsByThreadKey" && (draft || Object.hasOwn(remote, key))) {
+            // The adopted message is saved, but the sender's new settings still need a write.
+            if (draft) {
+              value = withLiveDraftSettings(key, current.draftsByThreadKey[key], draft);
+              if (value !== draft) dirty[section].add(key);
+            }
             draftsToHydrate[key] = settings ? { prompt: "", attachments: [], ...settings } : value;
           }
           changed[section].push(key);
@@ -1278,7 +1324,10 @@ export function createComposerDraftCrossWindowSync<
             });
             continue;
           }
-          recordSync(section, key, remote, lastOurs);
+          // The upload fallback still includes the sent pictures. When recovering into
+          // an empty draft, count pictures put back by the sender as new attachments.
+          const emptyRecovery = recovering && !hasContent(remote[key]);
+          recordSync(section, key, remote, emptyRecovery ? stored : lastOurs);
         }
       }
       for (const section of changedWhole) syncedWhole.set(section, stored[section]);
@@ -1396,7 +1445,7 @@ export function createComposerDraftCrossWindowSync<
       (!dirty.draftsByThreadKey.has(key) || deleteIfUnchanged.draftsByThreadKey.has(key)) &&
       !sameJson(entriesOf(stored.draftsByThreadKey)[key], synced.draftsByThreadKey.get(key))
     ) {
-      pullFromStorage?.({ draftsByThreadKey: new Set([key]) }, stored);
+      pullFromStorage?.({ draftsByThreadKey: new Set([key]) }, stored, recovering);
     }
     return stored;
   }
