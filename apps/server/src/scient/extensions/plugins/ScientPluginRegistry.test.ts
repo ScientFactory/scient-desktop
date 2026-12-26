@@ -1389,17 +1389,25 @@ describe("Scient plugin registry", () => {
       const storage = NodePath.join(stateDir, PluginRegistry.SCIENT_PLUGINS_DIRECTORY);
       const data = NodePath.join(stateDir, PluginRegistry.SCIENT_PLUGIN_DATA_DIRECTORY);
       // One record of another plugin is unreadable; a third plugin left a connector and folders.
-      for (const pluginId of ["stuck.plugin", "ghost.plugin"])
-        yield* runtime.shape.addFromPlugin({
+      const [stuck] = yield* Effect.forEach(["stuck.plugin", "ghost.plugin"], (pluginId) =>
+        runtime.shape.addFromPlugin({
           pluginId,
           url: `https://${pluginId}.example/mcp`,
           displayName: pluginId,
           description: undefined,
-        });
+        }),
+      );
       yield* Effect.promise(async () => {
         const path = NodePath.join(stateDir, PluginRegistry.SCIENT_PLUGINS_STATE_FILE);
         const saved = JSON.parse(await NodeFSP.readFile(path, "utf8"));
-        saved.plugins.push({ pluginId: "stuck.plugin", publisher: 7 });
+        // Its id, its folder and its connector agree on whose it is.
+        saved.plugins.push({
+          ...saved.plugins[0],
+          pluginId: "stuck.plugin",
+          directory: "stuck.plugin@aaaaaaaaaaaa",
+          publisher: 7,
+          connectors: [{ connectorId: stuck, url: "https://stuck.plugin.example/mcp" }],
+        });
         await NodeFSP.writeFile(path, JSON.stringify(saved));
         for (const name of ["stuck.plugin", "ghost.plugin"]) {
           await NodeFSP.mkdir(NodePath.join(storage, `${name}@aaaaaaaaaaaa`));
@@ -1427,6 +1435,43 @@ describe("Scient plugin registry", () => {
           "stuck.plugin",
         ]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("pauses cleanup when an unreadable record does not show whose it is", () =>
+    Effect.gen(function* () {
+      // Only the id is damaged: blank, or another plugin's. The record's own folders say otherwise.
+      for (const damaged of ["", "other.lab"]) {
+        const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+        const runtime = makeConnectorRuntime();
+        const source = yield* writeBundle(bundleFiles());
+        const stateDir = yield* Effect.gen(function* () {
+          yield* (yield* ScientPluginRegistry).install({ path: source });
+          const stateDir = yield* stateDirectory;
+          const path = NodePath.join(stateDir, PluginRegistry.SCIENT_PLUGINS_STATE_FILE);
+          yield* Effect.promise(async () => {
+            const saved = JSON.parse(await NodeFSP.readFile(path, "utf8"));
+            saved.plugins[0].pluginId = damaged;
+            await NodeFSP.writeFile(path, JSON.stringify(saved));
+          });
+          return stateDir;
+        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+        const installed = yield* installedDirectories(stateDir);
+        yield* Effect.gen(function* () {
+          yield* (yield* ScientPluginRegistry).list();
+          // Its copy, its data and its connector stay; the connector is off, not removed.
+          expect(yield* installedDirectories(stateDir), damaged).toEqual(installed);
+          expect(
+            yield* exists(
+              NodePath.join(stateDir, PluginRegistry.SCIENT_PLUGIN_DATA_DIRECTORY, "acme.lab"),
+            ),
+            damaged,
+          ).toBe(true);
+          expect(runtime.connectors(), damaged).toMatchObject([
+            { displayName: "Acme", enabled: false },
+          ]);
+        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      }
     }),
   );
 

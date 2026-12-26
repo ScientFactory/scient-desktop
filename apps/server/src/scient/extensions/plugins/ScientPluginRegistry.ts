@@ -186,21 +186,48 @@ const withStatedPublisher = (entry: unknown) =>
     ? { ...entry, publisher: PUBLISHER_NOT_STATED }
     : entry;
 
+/** Whether a record's folders are its plugin's: a version folder and a data folder carry its id. */
+const namesOwnFolders = (record: {
+  readonly pluginId: string;
+  readonly directory: string;
+  readonly dataDirectory?: string | undefined;
+}) =>
+  [record.directory, record.dataDirectory ?? record.pluginId].every(
+    (folder) => folder === record.pluginId || folder.startsWith(`${record.pluginId}@`),
+  );
+
+/** What an unreadable record must still say for Scient to take its word on whose it is. */
+const decodeOwnershipEvidence = Schema.decodeUnknownExit(
+  Schema.Struct({
+    pluginId: ScientPluginId,
+    directory: Schema.String,
+    dataDirectory: Schema.optional(Schema.String),
+    connectors: Schema.Array(Schema.Struct({ connectorId: Schema.String })),
+  }),
+);
+
 /**
  * The plugins whose unreadable records were preserved: what they own is unknown, so it is left
- * alone. `undefined` when a record does not say whose it is; then nothing's owner is known.
+ * alone. `undefined` when a record does not show whose it is, and then nothing's owner is known.
+ * A damaged id would protect the wrong plugin and give up the record's own, so the id must be a
+ * plugin's, the record's folders must carry it, and the connectors it lists must be that plugin's.
  */
-const pluginsOfPreserved = (preserved: ReadonlyArray<unknown>) => {
+const pluginsOfPreserved = (
+  preserved: ReadonlyArray<unknown>,
+  connectors: ConnectorInventory["connectors"],
+) => {
   const ids = new Set<string>();
   for (const entry of preserved) {
-    if (
-      typeof entry !== "object" ||
-      entry === null ||
-      !("pluginId" in entry) ||
-      typeof entry.pluginId !== "string"
-    )
-      return undefined;
-    ids.add(entry.pluginId);
+    const evidence = decodeOwnershipEvidence(entry);
+    if (Exit.isFailure(evidence)) return undefined;
+    const { pluginId, connectors: listed } = evidence.value;
+    const ofAnother = connectors.some(
+      ({ connectorId, source }) =>
+        listed.some((item) => item.connectorId === connectorId) &&
+        !(source.type === "plugin" && source.pluginId === pluginId),
+    );
+    if (!namesOwnFolders(evidence.value) || ofAnother) return undefined;
+    ids.add(pluginId);
   }
   return ids;
 };
@@ -717,7 +744,8 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   if (persisted.status === "read") {
     for (const entry of persisted.entries) {
       const decoded = decodeInstalledPluginRecord(withStatedPublisher(entry));
-      if (Exit.isFailure(decoded)) {
+      // A record that names another plugin's folders has a damaged id: it is read as neither's.
+      if (Exit.isFailure(decoded) || !namesOwnFolders(decoded.value)) {
         preserved.push(entry);
         continue;
       }
@@ -961,7 +989,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       );
     const inventory = yield* connectors.listStored();
     // One unreadable record leaves the other plugins' leftovers known for what they are.
-    const unknown = current.unreadable ? undefined : pluginsOfPreserved(current.preserved);
+    const unknown = current.unreadable
+      ? undefined
+      : pluginsOfPreserved(current.preserved, inventory.connectors);
     const pluginConnectors = inventory.connectors.flatMap((connector) => {
       if (connector.source.type !== "plugin") return [];
       const { pluginId } = connector.source;

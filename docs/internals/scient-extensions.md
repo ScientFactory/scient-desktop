@@ -1744,9 +1744,13 @@ text generation keeps refusing to run while global hooks or MCP config exist
   (left by a crash or a failed rollback) are removed; connectors of a disabled
   or unverified plugin are disabled; while the state file is unreadable,
   ownership is unknown and plugin connectors are disabled rather than removed.
-  An unreadable record that names its plugin makes only that plugin's connectors,
-  folders and data unknown, and cleanup goes on for the others; one that does not
-  name it pauses cleanup for all. Staging folders, unreferenced copies (of packages only at startup)
+  An unreadable record that shows whose it is makes only that plugin's connectors,
+  folders and data unknown, and cleanup goes on for the others. It shows that when
+  its id is a plugin id, its `directory` and `dataDirectory` carry that id, and the
+  connectors it lists are that plugin's. Any other unreadable record pauses cleanup
+  for all, and so does a readable one whose folders carry another id: a damaged id
+  must not give up the record's own copy, data and connectors.
+  Staging folders, unreferenced copies (of packages only at startup)
   and the `PLUGIN_DATA` of plugins no longer installed are deleted. Cleanup that cannot
   finish is reported as a diagnostic and retried on the next change; the
   connector stays denied meanwhile by grant-time eligibility.
