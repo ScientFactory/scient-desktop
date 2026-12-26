@@ -222,8 +222,9 @@ const authServerMetadata = (issuer: string) => ({
 
 const sse = (message: unknown) => `event: message\ndata: ${JSON.stringify(message)}\n\n`;
 
-const secureChallenge = () =>
-  `Bearer resource_metadata="${vendor.base}/.well-known/oauth-protected-resource/secure/mcp", scope="read"`;
+/** What a refused request is told about signing in; a refused call names its own document. */
+const signInChallenge = (document: "secure/mcp" | "calls", scope: string) =>
+  `Bearer resource_metadata="${vendor.base}/.well-known/oauth-protected-resource/${document}", scope="${scope}"`;
 
 const handleMcp = async (
   request: NodeHttp.IncomingMessage,
@@ -293,7 +294,7 @@ const handleMcp = async (
     message.method === "tools/call" &&
     !vendor.validTokens.has(authorization.replace(/^Bearer /, ""))
   ) {
-    response.writeHead(401, { "www-authenticate": secureChallenge() });
+    response.writeHead(401, { "www-authenticate": signInChallenge("calls", "calls") });
     return void response.end();
   }
   switch (message.method) {
@@ -558,7 +559,7 @@ const handleVendor = async (
   }
   if (url.pathname.startsWith("/secure/mcp")) {
     if (vendor.allowAnonymous) return handleMcp(request, response, undefined);
-    return handleMcp(request, response, secureChallenge());
+    return handleMcp(request, response, signInChallenge("secure/mcp", "read"));
   }
   switch (url.pathname) {
     case "/tenant/mcp":
@@ -575,6 +576,7 @@ const handleVendor = async (
     case "/pivot/mcp":
       return handleMcp(request, response, `Bearer resource_metadata="${internalBase}/prm"`);
     case "/.well-known/oauth-protected-resource/secure/mcp":
+    case "/.well-known/oauth-protected-resource/calls":
       return json(response, 200, {
         resource: `${vendor.base}/secure/mcp`,
         authorization_servers: [`${vendor.base}/as`],
@@ -1402,13 +1404,42 @@ describe("connector OAuth sign-in", () => {
       const { connectorId } = connector;
       expect(connector).toMatchObject({ auth: { type: "none" }, status: "connected" });
       first.delivered.add(connectorId);
-      expect(yield* readText(yield* first.proxy(connectorId, toolCall(1)))).toContain("sign in");
+      const refused = (id: number) =>
+        first.proxy(connectorId, toolCall(id)).pipe(Effect.flatMap(readText));
+      const challenges = Effect.promise(() => NodeFSP.readFile(first.statePath, "utf8")).pipe(
+        Effect.map((state) =>
+          (
+            JSON.parse(state) as { connectors: Array<{ auth: { challenge?: unknown } }> }
+          ).connectors.map(({ auth }) => auth.challenge),
+        ),
+      );
+      const said = {
+        resourceMetadata: `${vendor.base}/.well-known/oauth-protected-resource/calls`,
+        scope: "calls",
+      };
+      expect(yield* refused(1)).toContain("sign in");
+      expect(yield* challenges).toEqual([said]);
+      // Its handshake was open all along: saving the same headers is no reason to try again.
+      yield* first.runtime.update({ connectorId, headers: [] });
+      expect(yield* challenges).toEqual([said]);
+      // Other headers are: the next call says whether they were what it lacked.
+      yield* first.runtime.update({
+        connectorId,
+        headers: [{ name: "X-Org", value: "acme", secret: false }],
+      });
+      expect((yield* first.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "none" }, status: "connected" },
+      ]);
+      expect(yield* refused(2)).toContain("sign in");
       // After a restart too: what the refused call said is kept with the connector.
       const harness = yield* makeHarness();
       harness.delivered.add(connectorId);
-      expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
-      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
-        id: 2,
+      const signedIn = yield* harness.signIn(connectorId);
+      expect(signedIn.response.status).toBe(200);
+      expect(signedIn.authorizationUrl.searchParams.get("scope")).toBe("calls");
+      expect(vendor.requests).toContain("GET /.well-known/oauth-protected-resource/calls none");
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(3)))).toMatchObject({
+        id: 3,
         result: { content: [{ text: "found" }] },
       });
       // Signing in again starts there as well, instead of dropping the sign-in it has.
@@ -1416,6 +1447,19 @@ describe("connector OAuth sign-in", () => {
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { auth: { type: "oauth" }, status: "connected" },
       ]);
+      // What it said was about that address, and about an answer that address gave itself.
+      yield* harness.runtime.update({ connectorId, url: `${vendor.base}/secure/mcp/moved` });
+      const open = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/open/mcp` },
+      });
+      harness.delivered.add(open.connector.connectorId);
+      vendor.moves.set("/open/mcp", { status: 307, location: "/pivot/mcp" });
+      yield* harness.forwardStream(open.connector.connectorId).pipe(Effect.scoped);
+      expect((yield* harness.runtime.list()).connectors[1]).toMatchObject({
+        auth: { type: "oauth" },
+        status: "needs-auth",
+      });
+      expect(yield* challenges).toEqual([undefined, undefined]);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -1783,6 +1827,14 @@ describe("connector extra headers", () => {
         status: "needs-credential",
         lastError: "The service rejected the stored credential.",
       });
+      // A check that could not be made is its error too, not a silence the save left behind.
+      vendor.moves.set("/gh/mcp", { status: 307, location: "/gh/mcp/next" });
+      yield* harness.runtime.update({ connectorId, headers: tenantKey("rotated-tenant-key") });
+      expect(yield* listed).toEqual({
+        status: "needs-credential",
+        lastError: `127.0.0.1 moved to ${vendor.base}/gh/mcp/next.`,
+      });
+      vendor.moves.delete("/gh/mcp");
       yield* harness.runtime.update({ connectorId, headers: tenantKey("rotated-tenant-key") });
       expect(yield* listed).toEqual({ status: "connected", lastError: undefined });
       expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({

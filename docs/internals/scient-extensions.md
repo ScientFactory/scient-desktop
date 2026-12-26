@@ -371,8 +371,16 @@ backed by the credential port, following MCP authorization 2025-11-25:
    A service may answer the handshake without sign-in and still refuse a tool
    call. The probe then says nothing about its sign-in, so the refused answer's
    `WWW-Authenticate` hints are saved with the connector (`auth.challenge`,
-   without any text that repeats a header sent) and every sign-in starts from
-   them. Without them an open probe means no sign-in is needed.
+   without any text that repeats a header marked as a key) and every sign-in
+   starts from them. Without them an open probe means no sign-in is needed.
+   Only a `POST`'s answer is kept: a bare `GET` may have followed a same-origin
+   move, and its answer is then another address's. A saved move drops the
+   hints. While they are kept, an open handshake does not connect it again:
+   only saving different headers does (the next call then says whether they
+   were what it lacked), so saving the same headers changes nothing. An open
+   probe's answer is applied only to the record that was probed (same
+   revision, address and sign-in state), so a sign-in, a header change or a
+   move that lands during the probe is never undone by it.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
    When neither exists and the sign-in can't start, the error says the service
    has no sign-in Scient can find and names the other routes (a request header,
@@ -562,11 +570,12 @@ characters (`CONNECTOR_HEADER_NAME` in the contract): the forms, the contract an
 apply that one rule, so a form refuses a name before it sends anything. No redirect carries
 them. Changing them
 cuts running calls and sessions, since they can name another tenant; it is saved on its own,
-never with other changes. Saved values are read only for a header sent without a value, so
-unreadable ones can still be replaced. After the save a connector that is not connected is
+never with other changes. Saved values that can't be read can still be replaced, each by a
+typed one. After the save a connector that is not connected is
 checked once with the new headers: a key connector as Test does, which connects it when the
 service answers or records the refusal again, and one that never signed in by its handshake,
-which connects it without a sign-in if the headers open it. The save stands either way.
+which connects it without a sign-in if the headers open it. The save stands either way, and
+a check that could not be made (a timeout, a move) becomes the connector's error.
 A connector that has them is never taken for a duplicate of another
 connection to its address. State with headers has format 5, which older builds refuse to load
 or write, so none drops them.
