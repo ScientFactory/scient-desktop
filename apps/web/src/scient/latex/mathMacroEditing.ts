@@ -192,7 +192,10 @@ function editablePair(atom: MacroAtom, macro: unknown) {
   if (!args) return false;
   const pair = /^\(\{([A-Za-z0-9]+), *([A-Za-z0-9]+)\}\)$/u;
   const initial = pair.exec(atom.bodyToLatex({}));
-  if (!initial || initial[1] !== args[1] || initial[2] !== args[2]) return false;
+  // A field restored from its snapshot holds unlocked atoms whose body was
+  // already edited, with the arguments they were created with.
+  if (atom.captureSelection && (!initial || initial[1] !== args[1] || initial[2] !== args[2]))
+    return false;
   atom.captureSelection = false;
   atom._serialize = (options) => {
     const body = atom.bodyToLatex(options);
