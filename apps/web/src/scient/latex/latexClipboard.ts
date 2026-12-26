@@ -142,7 +142,7 @@ const COMPLETE_FORMULA = /(?<!\\)\$(?=\S)(?:[^$\\]|\\.)*?(?<=\S)\$(?!\d)/u;
 
 /**
  * Pasted LaTeX as the destination reads it; null for ordinary text, including `plainText` (not
- * LaTeX) with no backslash or complete formula, or a Windows path. Refused ("source") unless every byte would be
+ * LaTeX) with no backslash or complete formula outside a comment, or a Windows path. Refused ("source") unless every byte would be
  * written back as it is and nothing in it needs an explicit edit (a piece, a definition, a box,
  * a layout switch or a block Visual keeps as source).
  */
@@ -152,7 +152,10 @@ export function latexClipboardContent(
   plainText = false,
 ): JSONContent[] | "source" | null {
   if (!/[\\$]/u.test(source)) return null;
-  if (plainText && !source.includes("\\") && !COMPLETE_FORMULA.test(source)) return null;
+  // A backslash TeX would only meet inside a comment makes no LaTeX of the text: reading
+  // it as LaTeX would hide everything after the percent sign.
+  const read = plainText ? source.replace(/(?<!\\)%[^\r\n]*/gu, "") : source;
+  if (plainText && !read.includes("\\") && !COMPLETE_FORMULA.test(read)) return null;
   // A Windows path from elsewhere is text, whatever its folder names spell in TeX.
   if (plainText && /^[A-Za-z]:\\[^\r\n]*$/u.test(source)) return null;
   const blocks = latexClipboardBlocks(source, setupSource);
