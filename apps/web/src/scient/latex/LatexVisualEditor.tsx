@@ -1159,7 +1159,6 @@ function LatexMathView({
       return;
     stopPointerSelection.current?.();
     mathPointerId.current = event.pointerId;
-    const pointerId = event.pointerId;
     let outside = false;
     const move = (movement: PointerEvent) => {
       const field = mathRoot.current?.querySelector("math-field");
@@ -1206,7 +1205,7 @@ function LatexMathView({
         editor.view.focus();
       }
     };
-    const release = captureLatexObjectDrag(pointerId, move, stop);
+    const release = captureLatexObjectDrag(event, move, stop);
     stopPointerSelection.current = () => {
       release();
       mathPointerId.current = null;

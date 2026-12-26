@@ -189,6 +189,45 @@ describe("LaTeX document object selection", () => {
     return selection;
   }
 
+  it("does not reuse a stale native anchor on a stationary click across an object", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    mount(_fixture, "latexRawBlock");
+    const { view } = _fixture;
+    view.focus();
+    const end = view.dom.lastElementChild!;
+    const doc = view.state.doc;
+    pointer(end, "pointerdown", end);
+    pointer(window, "pointerup", end);
+    expect(view.state.selection.empty).toBe(true);
+    expect(view.state.doc).toBe(doc);
+  });
+
+  it("ignores a slight wobble but keeps a deliberate drag after reversing direction", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const { element, position } = mount(_fixture, "latexRawBlock");
+    const { view } = _fixture;
+    const box = element.getBoundingClientRect();
+    const press = {
+      pointerId: 7,
+      button: 0,
+      buttons: 1,
+      bubbles: true,
+      clientX: box.left + 5,
+      clientY: box.bottom - 1,
+    };
+    element.dispatchEvent(new PointerEvent("pointerdown", press));
+    window.dispatchEvent(new PointerEvent("pointermove", { ...press, clientY: box.bottom + 1 }));
+    expect(view.state.selection.empty).toBe(true);
+    pointer(window, "pointermove", view.dom.lastElementChild!);
+    expect(view.state.selection.from).toBeLessThanOrEqual(position);
+    expect(view.state.selection.to).toBeGreaterThan(position);
+    pointer(window, "pointerup", view.dom.firstElementChild!);
+    expect(view.state.selection.head).toBeLessThan(position);
+    expect(view.state.selection.anchor).toBeGreaterThan(position);
+  });
+
   it.each(["latexRichPreview"])(
     "%s handoff survives native mouse release and its trailing click",
     async (name) => {
