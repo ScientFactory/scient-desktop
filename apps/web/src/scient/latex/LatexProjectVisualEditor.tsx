@@ -955,8 +955,7 @@ export function LatexProjectVisualEditor(props: Props) {
         !live ||
         live.contents !== file.contents ||
         live.owner?.documentId !== file.owner.documentId ||
-        live.owner.editVersion !== file.owner.editVersion ||
-        saveErrors.has(path)
+        live.owner.editVersion !== file.owner.editVersion
       )
         return refuse(m(msg("The source changed while this edit was being prepared.")));
     }
@@ -1305,7 +1304,9 @@ export function LatexProjectVisualEditor(props: Props) {
             props.onOpenFileSource(span.path, source.slice(0, position).split("\n").length);
           }}
           resolveSourceOwner={resolveSourceOwner}
-          disabled={props.disabled || !!error}
+          // A chapter that could not be saved keeps its notice and its draft;
+          // the paper stays open for writing.
+          disabled={props.disabled || !!(readError ?? document?.errors[0])}
         />
       ) : preparationError ? (
         <div className="scient-latex-placeholder" role="status">
