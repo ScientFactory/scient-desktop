@@ -7837,6 +7837,32 @@ function LatexVisualEditorReady(
   const refreshProtection = useRef<(() => void) | null>(null);
   const [unprotected, setUnprotected] = useState(false);
   const leasesNow = useStableCallback(() => props.documentPersistence);
+  // Keys typed here reach their file a moment later. Until then a change made
+  // elsewhere waits: handed over, they are the author's text, which it never replaces.
+  const inputHolds = useRef(new Map<MarkdownPersistenceLease, () => void>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells each file session this editor writes to about input it has not handed over yet
+  useLayoutEffect(() => {
+    const holds = inputHolds.current;
+    const leases = new Set(props.documentPersistence ?? []);
+    for (const [lease, release] of holds) {
+      if (leases.has(lease)) continue;
+      release();
+      holds.delete(lease);
+    }
+    for (const lease of leases) {
+      if (holds.has(lease)) continue;
+      const release = lease.registerUnpublishedInput?.(() => pendingFields.current.size > 0);
+      if (release) holds.set(lease, release);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets held changes through when this editor goes away
+  useLayoutEffect(() => {
+    const holds = inputHolds.current;
+    return () => {
+      for (const release of holds.values()) release();
+      holds.clear();
+    };
+  }, []);
   const latestWrite = useRef<{
     after: string;
     file: NonNullable<LatexSourceEdit["physical"]>[number];
@@ -7984,6 +8010,8 @@ function LatexVisualEditorReady(
     if (pendingFields.current.has(id) === pending) return;
     if (pending) pendingFields.current.add(id);
     else pendingFields.current.delete(id);
+    if (!pendingFields.current.size)
+      for (const lease of leasesNow() ?? []) lease.resumeExternalUpdates();
     if (id === "ordinary-text" && pending && pendingFields.current.size === 1)
       localDraftReporter.current?.(true, true);
     else localDraftReporter.current?.(pendingFields.current.size > 0);

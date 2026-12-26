@@ -192,6 +192,11 @@ export interface DocumentPersistenceOptions<
   readonly retryDelaysMs?: readonly number[];
   readonly prepareExternalUpdate?: PrepareDocumentExternalUpdate<R>;
   /**
+   * A view holds input it has not handed over. A change elsewhere then waits
+   * for `resumeExternalUpdates` instead of replacing the document under it.
+   */
+  readonly holdsUnpublishedInput?: () => boolean;
+  /**
    * Keep the change log, undo history and draft text index (default true).
    * Formats whose editors own their history turn this off: edits then pay for
    * no diff, step or log, and the history members report nothing.
@@ -214,7 +219,6 @@ type DocumentPersistenceIo<R extends DocumentReconciliation> = Pick<
   | "classifyFailure"
   | "describeOutcome"
   | "resolve"
-  | "keepLocalOverConflicts"
   | "persistAuthorizedCurrentReview"
 >;
 
@@ -260,7 +264,12 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
 type ReadPurpose =
   | { readonly type: "freshness" }
   | { readonly type: "verify" }
-  | { readonly type: "local"; readonly editVersion: number; readonly expectedRevision: string }
+  | {
+      readonly type: "local";
+      /** Set for a person's choice, which stands only for the text they chose it over. */
+      readonly editVersion?: number | undefined;
+      readonly expectedRevision: string;
+    }
   | {
       readonly type: "disk";
       readonly editVersion: number;
@@ -863,7 +872,15 @@ export class DocumentPersistenceCoordinator<
     });
   }
 
-  async resolveWithLocal(expectedPresentedRevision: string): Promise<boolean> {
+  resolveWithLocal(expectedPresentedRevision: string): Promise<boolean> {
+    return this.replaceWithLocal(expectedPresentedRevision, this.snapshot.editVersion);
+  }
+
+  /** Typing goes on while the person's text replaces the file: only a choice is tied to a version. */
+  private async replaceWithLocal(
+    expectedPresentedRevision: string,
+    editVersion?: number,
+  ): Promise<boolean> {
     if (
       this.disposed ||
       this.snapshot.attention !== null ||
@@ -873,7 +890,7 @@ export class DocumentPersistenceCoordinator<
     }
     const accepted = await this.requestRead({
       type: "local",
-      editVersion: this.snapshot.editVersion,
+      editVersion,
       expectedRevision: expectedPresentedRevision,
     });
     return accepted ? this.flushNow() : false;
@@ -913,7 +930,7 @@ export class DocumentPersistenceCoordinator<
   private get conflictWaits(): boolean {
     return (
       this.snapshot.conflict !== null &&
-      (!this.io.keepLocalOverConflicts ||
+      (!this.options.keepLocalOverConflicts ||
         this.conflictStops > 0 ||
         this.conflictStopped ||
         this.keepLocalRetry !== null ||
@@ -944,7 +961,7 @@ export class DocumentPersistenceCoordinator<
       return;
     }
     if (
-      !this.io.keepLocalOverConflicts ||
+      !this.options.keepLocalOverConflicts ||
       conflict === null ||
       this.conflictStops > 0 ||
       this.conflictStopped ||
@@ -954,7 +971,7 @@ export class DocumentPersistenceCoordinator<
     )
       return;
     this.keepingLocal = true;
-    void this.resolveWithLocal(conflict.externalRevision).then((saved) => {
+    void this.replaceWithLocal(conflict.externalRevision).then((saved) => {
       this.keepingLocal = false;
       if (this.disposed) return;
       if (saved) {
@@ -1057,7 +1074,7 @@ export class DocumentPersistenceCoordinator<
   replaceIo(renameRelease: () => void, io: DocumentPersistenceIo<R>): boolean {
     if (this.disposed || this.renameHold === null || this.renameRelease !== renameRelease)
       return false;
-    this.io = { keepLocalOverConflicts: this.io.keepLocalOverConflicts ?? false, ...io };
+    this.io = { ...io };
     return true;
   }
 
@@ -1483,6 +1500,7 @@ export class DocumentPersistenceCoordinator<
           : operation.editVersion;
       if (
         (purpose.type === "freshness" || purpose.type === "disk" || purpose.type === "local") &&
+        protectedEditVersion !== undefined &&
         protectedEditVersion !== this.snapshot.editVersion
       ) {
         // A disk choice protects edits made after the click, including while
@@ -1906,6 +1924,13 @@ export class DocumentPersistenceCoordinator<
     }
     if (this.externalUpdateHolds.size > 0) {
       this.verificationNeeded = true;
+      return false;
+    }
+    if (clean && this.options.holdsUnpublishedInput?.()) {
+      // Handed over, that input makes this a conflict the person's text wins.
+      this.reconciliationDeferred = true;
+      this.verificationNeeded = true;
+      this.publish();
       return false;
     }
     if (clean) {

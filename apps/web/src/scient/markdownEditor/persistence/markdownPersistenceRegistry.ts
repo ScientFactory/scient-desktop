@@ -189,6 +189,12 @@ export interface MarkdownPersistenceLease {
     destination: MarkdownPersistenceTarget,
   ) => MarkdownPersistenceMoveTransaction | null;
   readonly registerExternalProjection: (prepare: PrepareMarkdownExternalUpdate) => () => void;
+  /**
+   * For a view whose input reaches the document late. While `pending` answers
+   * true, a change elsewhere waits; the view calls `resumeExternalUpdates`
+   * once that input is handed over or dropped.
+   */
+  readonly registerUnpublishedInput?: (pending: () => boolean) => () => void;
   readonly resumeExternalUpdates: () => void;
   readonly release: () => void;
 }
@@ -232,6 +238,7 @@ interface RegistryEntry {
   /** Each lease token and the owner it was acquired for. */
   readonly leases: Map<object, object | undefined>;
   readonly projections: Map<object, PrepareMarkdownExternalUpdate>;
+  readonly unpublishedInputs: Set<() => boolean>;
   readonly unsubscribe: () => void;
   checkpoint: MarkdownDraftCheckpointWriter | undefined;
   renameIntent: DocumentRenameIntent | null;
@@ -448,7 +455,6 @@ export class MarkdownPersistenceRegistry {
   /** The coordinator's I/O for a file reached through `transport`. */
   private transportIo(
     getEntry: () => RegistryEntry,
-    target: MarkdownPersistenceTarget,
     transport: MarkdownPersistenceTransport,
   ): Pick<
     DocumentPersistenceOptions,
@@ -458,13 +464,9 @@ export class MarkdownPersistenceRegistry {
     | "classifyFailure"
     | "describeOutcome"
     | "resolve"
-    | "keepLocalOverConflicts"
     | "persistAuthorizedCurrentReview"
   > {
     return {
-      // Rename replaces this policy and the transport under the same hold.
-      keepLocalOverConflicts:
-        !isManuscript(target.relativePath) && (this.options.keepLocalOverConflicts ?? true),
       persistAuthorizedCurrentReview: async (snapshot) => {
         const entry = getEntry();
         const writer = entry.checkpoint;
@@ -721,6 +723,7 @@ export class MarkdownPersistenceRegistry {
     unreadableCheckpoint?: RecoveryCopyFailure,
   ): RegistryEntry {
     const projections = new Map<object, PrepareMarkdownExternalUpdate>();
+    const unpublishedInputs = new Set<() => boolean>();
     const reconcile = this.strategyFor(target);
     const renamePending =
       checkpoint?.renameIntent &&
@@ -741,10 +744,12 @@ export class MarkdownPersistenceRegistry {
         : {}),
       reconcile,
       trackSourceChanges: this.options.tracksSourceChanges?.(target) ?? true,
+      keepLocalOverConflicts: this.options.keepLocalOverConflicts ?? true,
       source: initial.contents,
       revision: initial.revision,
       ...(draftSource === undefined ? {} : { draftSource }),
-      ...this.transportIo(() => entry, target, transport),
+      ...this.transportIo(() => entry, transport),
+      holdsUnpublishedInput: () => [...unpublishedInputs].some((pending) => pending()),
       prepareExternalUpdate: (update) => {
         if (entry.pendingInput !== null) return "defer";
         const prepared = [...projections.values()].map((prepare) => prepare(update));
@@ -768,6 +773,7 @@ export class MarkdownPersistenceRegistry {
       transport,
       leases: new Map(),
       projections,
+      unpublishedInputs,
       unsubscribe: coordinator.subscribe(() => this.changed(entry)),
       checkpoint: checkpointStore
         ? this.checkpointWriter(
@@ -842,6 +848,7 @@ export class MarkdownPersistenceRegistry {
     // One view may hold several projections on a lease (a source pane and a
     // rendered pane). Each registration is its own participant.
     const registrations = new Set<object>();
+    const inputs = new Set<() => boolean>();
     // A released lease stops hearing changes even if its view forgets to unsubscribe.
     const changeSubscriptions = new Set<() => void>();
     let active = true;
@@ -966,6 +973,8 @@ export class MarkdownPersistenceRegistry {
         }
         for (const registration of registrations) ownedEntry.projections.delete(registration);
         registrations.clear();
+        for (const pending of inputs) ownedEntry.unpublishedInputs.delete(pending);
+        inputs.clear();
         for (const unsubscribe of changeSubscriptions) unsubscribe();
         changeSubscriptions.clear();
         ownedEntry.coordinator.resumeExternalUpdates();
@@ -1047,6 +1056,16 @@ export class MarkdownPersistenceRegistry {
         return () => {
           registrations.delete(registration);
           ownedEntry.projections.delete(registration);
+          ownedEntry.coordinator.resumeExternalUpdates();
+        };
+      },
+      registerUnpublishedInput: (pending) => {
+        if (!isActive()) return () => {};
+        inputs.add(pending);
+        ownedEntry.unpublishedInputs.add(pending);
+        return () => {
+          inputs.delete(pending);
+          ownedEntry.unpublishedInputs.delete(pending);
           ownedEntry.coordinator.resumeExternalUpdates();
         };
       },
@@ -1211,7 +1230,7 @@ export class MarkdownPersistenceRegistry {
         if (
           !entry.coordinator.replaceIo(
             release,
-            this.transportIo(() => entry, destination, transport),
+            this.transportIo(() => entry, transport),
           )
         )
           return false;
