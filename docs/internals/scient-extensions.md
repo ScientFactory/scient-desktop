@@ -1595,7 +1595,8 @@ and turning the plugin off and on leaves it off. Carrying the choices over exact
 needs one write in `ConnectorRuntime` that reads the old record, applies
 `choicesAfterMove` and makes the new one. Dropped connectors are passed as
 `replacing`, so they count neither against the connector limit nor as holders of a
-server name.
+server name, and moved servers are added before new ones, so a new server cannot
+take the place a moved one needs.
 
 ### Earlier `scient.plugin.json` bundles
 

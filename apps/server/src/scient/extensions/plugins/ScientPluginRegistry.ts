@@ -1538,7 +1538,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             )
             .map(rememberNames);
           const retainedKeys = new Set(retained.map((entry) => retentionKey(entry.url)));
-          const toAdd = wanted.filter((server) => !retainedKeys.has(server.key));
+          const pending = wanted.filter((server) => !retainedKeys.has(server.key));
           // What the install drops is removed once it commits. Until then it takes no place among
           // the connectors, so the limit and its name are free for the server that follows it.
           const dropped = different
@@ -1558,6 +1558,8 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             ),
           );
           const isMoved = (server: PluginServerEntry) => movedNames.has(server.displayName);
+          // Moved servers first: the places their old connectors leave are theirs to take.
+          const toAdd = [...pending.filter(isMoved), ...pending.filter((item) => !isMoved(item))];
           const ownedFor = (
             server: PluginServerEntry,
             connectorId: ConnectorId,

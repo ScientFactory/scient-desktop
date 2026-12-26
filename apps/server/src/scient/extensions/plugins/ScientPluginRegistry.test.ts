@@ -181,6 +181,8 @@ const makeConnectorRuntime = () => {
     update?: ((connectorId: ConnectorId) => boolean) | undefined;
     remove?: ((connectorId: ConnectorId) => boolean) | undefined;
     beforeAdd?: Effect.Effect<void> | undefined;
+    /** The runtime's limit on connectors; those a new one replaces do not count. */
+    capacity?: number | undefined;
     /** Behave like an unreadable connector store: empty inventory plus a diagnostic. */
     unreadableStore?: boolean | undefined;
   } = {};
@@ -206,6 +208,15 @@ const makeConnectorRuntime = () => {
     changes: Stream.empty,
     addFromPlugin: (input) =>
       (faults.beforeAdd ?? Effect.void).pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            faults.capacity !== undefined &&
+            connectors.filter(({ connectorId }) => !input.replacing?.has(connectorId)).length >=
+              faults.capacity
+              ? Effect.fail(new ExtensionsError({ reason: "limit-reached", message: "Full." }))
+              : Effect.void,
+          ),
+        ),
         Effect.andThen(
           Effect.sync(() => {
             sequence += 1;
@@ -1543,6 +1554,36 @@ describe("Scient plugin registry", () => {
         yield* registry.install({ path: second });
         runtime.patch(moved!.connectorId, { enabled: false });
         expect(yield* notes).toEqual([]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("adds a moved server before new ones when connectors are at their limit", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const acme = (url: string) => ({ url, displayName: "Acme" });
+      const first = yield* writeBundle(
+        bundleFiles({ connectors: [acme("https://mcp.acme.example/mcp")] }),
+      );
+      const second = yield* writeBundle(
+        bundleFiles({
+          connectors: [
+            { url: "https://new.example/mcp", displayName: "New" },
+            acme("https://mcp.acme.example/v2/mcp"),
+          ],
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: first });
+        runtime.faults.capacity = 1;
+        yield* registry.install({ path: second });
+        // The one place is the moved server's; the new server is the one left out.
+        expect(runtime.connectors().map((connector) => connector.displayName)).toEqual(["Acme"]);
+        expect((yield* sentPlugins).diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+          "Server 'New' was not added as a connector. Full.",
+        ]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );
