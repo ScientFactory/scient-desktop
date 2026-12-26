@@ -133,11 +133,14 @@ const keyField = (key: string, title: string) => ({
   },
 });
 
-/** A local connector with two required keys, set up by Antigravity, whose call ends at 180 s. */
-const setUpTwoKeys = (
-  answers: ReadonlyArray<{ readonly afterMs?: number; readonly saved: boolean }>,
+/** A local connector with these fields, set up by Antigravity with `input`. */
+const setUpLocal = (
+  setup: ReadonlyArray<unknown>,
+  input: Omit<Parameters<typeof setUpConnector>[0], "connector">,
+  answers: ReadonlyArray<{ readonly afterMs?: number; readonly saved: boolean }> = [],
 ) => {
   const cards: Array<OrchestratorMcpRequestSecretInput> = [];
+  const updates: Array<unknown> = [];
   const local: ConnectorSummary = {
     ...open,
     serverName: "twokeys",
@@ -145,14 +148,14 @@ const setUpTwoKeys = (
     local: {
       kind: "bundle",
       directory: "/connectors/twokeys",
-      setup: [keyField("first", "First key"), keyField("second", "Second key")],
+      setup,
       missing: ["First key", "Second key"],
       running: 0,
     } as unknown as NonNullable<ConnectorSummary["local"]>,
   };
   const antigravity = ProviderInstanceId.make("antigravity");
   const threadId = ThreadId.make("thread-1");
-  return setUpConnector({ connector: "twokeys" }).pipe(
+  return setUpConnector({ ...input, connector: "twokeys" }).pipe(
     Effect.provide(
       Layer.mergeAll(
         Layer.succeed(AccountsService)(fakeAccounts().service),
@@ -193,7 +196,7 @@ const setUpTwoKeys = (
         Layer.mock(ConnectorRuntime)({
           list: () =>
             Effect.succeed({ revision: 0, connectors: [local], diagnostics: [] } as never),
-          update: () => Effect.succeed({} as never),
+          update: (change: unknown) => Effect.sync(() => void updates.push(change)),
         }),
         Layer.succeed(AgentInvocationContext)({
           providerInstanceId: antigravity,
@@ -201,9 +204,31 @@ const setUpTwoKeys = (
         } as AgentInvocationContext["Service"]),
       ),
     ),
-    Effect.map((result) => ({ result, cards })),
+    Effect.map((result) => ({ result, cards, updates })),
   );
 };
+
+/** One with two required keys; Antigravity's call ends at 180 s. */
+const setUpTwoKeys = (
+  answers: ReadonlyArray<{ readonly afterMs?: number; readonly saved: boolean }>,
+) => setUpLocal([keyField("first", "First key"), keyField("second", "Second key")], {}, answers);
+
+it.effect("says a required setting is missing once the agent has cleared it", () =>
+  Effect.gen(function* () {
+    const region = {
+      field: { ...keyField("region", "Region").field, sensitive: false },
+      value: "eu",
+    };
+    const cleared = yield* setUpLocal([region], { settings: { region: "" } });
+    expect(cleared.updates).toMatchObject([{ localSetup: { settings: { region: "" } } }]);
+    // regression: it answered "set up and restarted", and the agent's next call met the setup prompt.
+    expect(cleared.result).toMatchObject({
+      status: "needs",
+      missing: [expect.stringContaining("Region")],
+    });
+    expect((yield* setUpLocal([region], {})).result.status).toBe("ready");
+  }),
+);
 
 it.effect("gives the cards of one setup call one deadline, inside Antigravity's 180 s", () =>
   Effect.gen(function* () {
