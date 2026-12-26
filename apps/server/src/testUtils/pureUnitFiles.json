@@ -313,7 +313,6 @@
   "src/orchestration-v2/ThreadStream.test.ts",
   "src/orchestration-v2/ThreadTransportPerformance.test.ts",
   "src/orchestration-v2/TurnItemPositionStore.test.ts",
-  "src/orchestration-v2/TurnStartReads.test.ts",
   "src/orchestration-v2/UserFacingErrors.test.ts",
   "src/orchestration-v2/WireProjection.test.ts",
   "src/orchestration-v2/WorktreeBranchSync.test.ts",

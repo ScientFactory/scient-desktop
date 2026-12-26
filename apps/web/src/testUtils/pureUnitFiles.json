@@ -304,7 +304,6 @@
   "src/remoteOpen.test.ts",
   "src/reviewCommentContext.test.ts",
   "src/rightPanelStore.scient.test.ts",
-  "src/rightPanelStore.test.ts",
   "src/scient/accounts/accountsLink.test.ts",
   "src/scient/accounts/accountsView.test.ts",
   "src/scient/accounts/credentialRepair.test.ts",

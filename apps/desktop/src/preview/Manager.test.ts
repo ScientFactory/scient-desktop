@@ -3234,11 +3234,12 @@ describe("PreviewManager", () => {
         const writeExit = yield* Effect.exit(manager.copyArtifactToClipboard(artifactPath));
         expect(Exit.isFailure(writeExit)).toBe(true);
         if (Exit.isSuccess(writeExit)) return;
-        expect(Option.getOrThrow(Cause.findErrorOption(writeExit.cause))).toMatchObject({
+        const failure = Option.getOrThrow(Cause.findErrorOption(writeExit.cause));
+        expect(failure).toMatchObject({
           _tag: "PreviewOperationError",
           operation: "copyArtifactToClipboard.write",
           artifactPath,
-          cause: writeCause,
+          cause: { _tag: "ClipboardWriteError", cause: writeCause },
         });
       }),
     ),
