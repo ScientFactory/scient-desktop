@@ -11,10 +11,9 @@ import type {
   ComposerImageAttachment,
   ComposerThreadDraftState,
   DraftThreadState,
-  PersistedComposerDraftFileAttachment,
   partializeComposerDraftStoreState,
 } from "../../composerDraftStore";
-import { fileContextReference } from "../../lib/composerContextRecords";
+import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
 import { isComposerDraftImageKey } from "../../lib/composerDraftImageStorage";
 import { newThreadId } from "../../lib/utils";
 import { resolveStorage, type StateStorage } from "../../lib/storage";
@@ -195,27 +194,29 @@ function withoutRemovedFiles(draft: Entries, files: unknown[]) {
 
 // Replay insertions in prompt order, since the caret can move between attachments.
 // Removing references instead would trim whitespace, including typed newlines.
-function promptBeforeFileAppend(draft: Entries, previous: Entries) {
-  const prompt = typeof draft.prompt === "string" ? draft.prompt : "";
+function promptBeforeAttachments(draft: ComposerThreadDraftState, previous: Entries) {
+  const { prompt } = draft;
   const original = typeof previous.prompt === "string" ? previous.prompt : "";
   if (prompt === original) return original;
-  const files = draftFiles(draft) as PersistedComposerDraftFileAttachment[];
-  const seen = draftFiles(previous);
-  const added = files.filter((file) => !seen.some((item) => entriesOf(item).id === file.id));
-  if (!added.length) return prompt;
-  const insertions = added
-    .map((file) => {
-      const reference = fileContextReference({ ...file, type: "file", file: null });
+  // Use the live attachments because an image reference can precede its saved bytes.
+  // Match literal insertions too, since Markdown skips references inside closed fences.
+  const references = [
+    ...draft.files.map(fileContextReference),
+    ...draft.images.map(imageContextReference),
+  ];
+  const insertions = references
+    .flatMap((reference) => {
       const text = formatInlineContextReference(reference);
       const start = prompt.indexOf(text);
-      return { reference, start, end: start + text.length };
+      if (start < 0 || original.includes(text)) return [];
+      return [{ reference, start, end: start + text.length }];
     })
-    .filter(({ start }) => start >= 0)
     .sort((a, b) => a.start - b.start);
+  if (!insertions.length) return prompt;
   let replay = original;
   let first = 0;
   for (const [index, { end }] of insertions.entries()) {
-    // A batch replaces at most one space at the caret, regardless of file count.
+    // A batch replaces at most one space at the caret, regardless of attachment count.
     const next = insertions[index + 1];
     if (next?.start === end + 1) continue;
     const start = insertions[first]!.start;
@@ -739,6 +740,7 @@ export function createComposerDraftCrossWindowSync<
     baseline: unknown,
     stored: unknown,
     hasSession: boolean,
+    live: ComposerThreadDraftState | undefined,
   ) {
     const draft = entriesOf(own);
     const previous = entriesOf(baseline);
@@ -791,7 +793,8 @@ export function createComposerDraftCrossWindowSync<
     }
     // An encoder or upload can finish while another window edits the message.
     // Keep that edit even when the other window also changed the file list.
-    const lostUpload = localFiles.length > 0 && !files.length && !attachments.length;
+    const lostUpload =
+      localFiles.length > 0 && !files.length && !attachments.length && !pendingImages(live).size;
     const useSaved =
       !cleared &&
       (hasContent(saved) || lostUpload) &&
@@ -799,9 +802,11 @@ export function createComposerDraftCrossWindowSync<
       retainsIds(draft.files, previous.files) &&
       sameMessage(previous, {
         ...draft,
-        // Attaching a file can append a reference without editing the text.
+        // Keep the other window's text when only attachment references changed.
         prompt:
-          saved.prompt === previous.prompt ? draft.prompt : promptBeforeFileAppend(draft, previous),
+          saved.prompt === previous.prompt || !live
+            ? draft.prompt
+            : promptBeforeAttachments(live, previous),
         attachments: previous.attachments ?? [],
         files: previous.files,
       });
@@ -912,7 +917,16 @@ export function createComposerDraftCrossWindowSync<
           !Object.hasOwn(ours.draftThreadsByThreadKey, key);
         const value =
           section === "draftsByThreadKey" && (local !== undefined || !sessionRemoved)
-            ? mergeDraft(key, local, previous, next[key], !!stored.draftThreadsByThreadKey?.[key])
+            ? mergeDraft(
+                key,
+                local,
+                previous,
+                next[key],
+                !!stored.draftThreadsByThreadKey?.[key],
+                savingFallback(key)
+                  ? state.sendingDraftsByThreadKey[key]
+                  : state.draftsByThreadKey[key],
+              )
             : local;
         if (value === undefined) delete next[key];
         else next[key] = value;
