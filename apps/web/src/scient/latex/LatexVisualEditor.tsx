@@ -12335,7 +12335,7 @@ function LatexVisualEditorReady(
           ? at("Heading", caretGt`Heading`)
           : kind === "fullWidthTitle"
             ? at("Title", caretGt`Title`)
-            : kind === "contentGroup"
+            : kind === "contentGroup" || kind === "macroLayout" || kind === "macroField"
               ? at("Text", caretGt`Text`)
               : kind === "contentFloat"
                 ? item.attrs.layout.floatType === "table"
