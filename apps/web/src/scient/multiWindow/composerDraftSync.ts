@@ -905,7 +905,57 @@ export function createComposerDraftCrossWindowSync<
       const remote = stored.draftThreadsByThreadKey?.[key];
       const saved = stored.draftsByThreadKey?.[key] as PersistedDraft | undefined;
       const redirect = state.promotedDraftRedirects[key];
-      const wasPromoting = !!entriesOf(synced.draftThreadsByThreadKey.get(key)).promotedTo;
+      const previousTarget = entriesOf(synced.draftThreadsByThreadKey.get(key)).promotedTo;
+      const wasPromoting = !!previousTarget;
+      // Finalization moved our edits to the thread. The other window can still
+      // save settings under the draft id, or clear the follow-up under either key.
+      if (!local && redirect && (!previousTarget || sameJson(previousTarget, redirect))) {
+        const destination = scopedThreadKey(redirect);
+        const moved = drafts[destination] ?? { prompt: "", attachments: [] };
+        const previous = synced.draftsByThreadKey.get(key);
+        const thread = stored.draftsByThreadKey?.[destination] as PersistedDraft | undefined;
+        const seenThread = synced.draftsByThreadKey.has(destination);
+        const onDraft = sameJson(entriesOf(remote).promotedTo, redirect) && !thread && !seenThread;
+        const latest = onDraft ? saved : thread;
+        const empty = !latest?.prompt && !hasContent(latest);
+        if (
+          (onDraft || (!remote && !saved)) &&
+          !sameJson(previous, latest) &&
+          (empty || sameMessage(entriesOf(previous), entriesOf(latest)))
+        ) {
+          const destinationDirty = snapshot.dirty.draftsByThreadKey.includes(destination);
+          // A skipped upload fallback leaves the stored message in place. Its
+          // settings belong to the other window, so compare our own picks instead.
+          const own =
+            !destinationDirty && savingFallback(destination)
+              ? ours.draftsByThreadKey[destination]
+              : moved;
+          // Once we saw the thread, its merge above already accounts for picks
+          // made after finalization, even a switch back to the draft's old value.
+          const settings = seenThread
+            ? draftSettings(moved)
+            : mergeDraftSettings(own, previous, latest);
+          // Only retire the unchanged message. A new edit or pending upload is local work.
+          const live = state.draftsByThreadKey[destination];
+          const cleared =
+            empty &&
+            hasContent(previous) &&
+            sameMessage(previous, moved) &&
+            !options.clearedKeys.has(destination) &&
+            !snapshot.sending[destination] &&
+            !pendingImages(live).size &&
+            !live?.files.some((file) => file.file && !file.uploadedAttachmentId);
+          const content = cleared ? { prompt: "", attachments: [] } : moved;
+          if (content.prompt || hasContent(content) || hasSettings(settings)) {
+            drafts[destination] = { ...content, ...settings } as PersistedDraft;
+          } else delete drafts[destination];
+          delete drafts[key];
+          // An empty composer had no destination row to mark for refresh.
+          if (!destinationDirty) {
+            snapshot.dirty.draftsByThreadKey.push(destination);
+          }
+        }
+      }
       // The other editor may have flushed between discard or finalization and our write.
       // A changed follow-up keeps its uploads. A model change alone cannot
       // bring back a follow-up that was already sent.

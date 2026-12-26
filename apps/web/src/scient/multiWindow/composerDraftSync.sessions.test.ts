@@ -149,6 +149,18 @@ describe("composer drafts across app windows", () => {
     },
   );
 
+  function pendingFile() {
+    const file = new File(["data"], "notes.txt", { type: "text/plain" });
+    return {
+      type: "file" as const,
+      id: "pending",
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+    };
+  }
+
   it.each(["type", "change mode", "finish first", "finish last"])(
     "handles a file still uploading when another window discards the draft (%s)",
     async (action) => {
@@ -157,21 +169,8 @@ describe("composer drafts across app windows", () => {
       startDraft(first);
       using editor = await openDraftWindow(storage);
       const state = editor.store.getState();
-      const file = new File(["data"], "notes.txt", { type: "text/plain" });
-      state.addFiles(
-        draftId,
-        [
-          {
-            type: "file",
-            id: "pending",
-            name: file.name,
-            mimeType: file.type,
-            sizeBytes: file.size,
-            file,
-          },
-        ],
-        { appendReference: true },
-      );
+      const pending = pendingFile();
+      state.addFiles(draftId, [pending], { appendReference: true });
       editor.flush();
       first.receiveStorageEvent();
       first.store.getState().clearDraftThread(draftId);
@@ -189,7 +188,7 @@ describe("composer drafts across app windows", () => {
         expect(readStored(storage).state.draftsByThreadKey).toEqual({});
         return;
       }
-      expect(state.getComposerDraft(draftId)?.files[0]?.file).toBe(file);
+      expect(state.getComposerDraft(draftId)?.files[0]?.file).toBe(pending.file);
       state.setFileUpload(draftId, "pending", ENVIRONMENT_ID, "finished");
       editor.flush();
       using reopened = await openDraftWindow(storage);
@@ -355,11 +354,15 @@ describe("composer drafts across app windows", () => {
     return recovered.threadId;
   }
 
-  function startPromotion(first: Awaited<ReturnType<typeof openDraftWindow>>, prompt = "") {
+  function startPromotion(
+    first: Awaited<ReturnType<typeof openDraftWindow>>,
+    prompt = "",
+    delayed = false,
+  ) {
     startDraft(first);
     const state = first.store.getState();
     state.clearComposerContent(draftId);
-    state.markDraftThreadPromoting(draftId, reserved);
+    if (!delayed) state.markDraftThreadPromoting(draftId, reserved);
     if (prompt) state.setPrompt(draftId, prompt);
     first.flush();
   }
@@ -535,6 +538,242 @@ describe("composer drafts across app windows", () => {
       for (const app of [first, second, reopened]) {
         expect(app.store.getState().getDraftSession(draftId)).toBeNull();
         expect(app.store.getState().getComposerDraft(reserved)).toMatchObject(expected);
+      }
+    },
+  );
+
+  it.each([
+    { prompt: "Next", delayed: false },
+    { prompt: "", delayed: false },
+    { prompt: "Next", delayed: true },
+  ])(
+    "keeps a saved plan when another window finalizes with unsaved access ('$prompt', delayed marker: $delayed)",
+    async ({ prompt, delayed }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startPromotion(first, prompt, delayed);
+      const state = first.store.getState();
+      if (prompt) state.setRuntimeMode(draftId, "full-access");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      second.store.getState().setRuntimeMode(draftId, "approval-required");
+      if (delayed) state.markDraftThreadPromoting(draftId, reserved);
+      state.setInteractionMode(draftId, "plan");
+      first.flush();
+      second.finalizePromotion(reserved);
+      second.flush();
+
+      const expected = { prompt, runtimeMode: "approval-required", interactionMode: "plan" };
+      expect(readStored(storage).state.draftsByThreadKey).toEqual({
+        [threadKey("reserved")]: expect.objectContaining(expected),
+      });
+      await Promise.resolve();
+      first.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [first, second, reopened]) {
+        expect(app.store.getState().getDraftSession(draftId)).toBeNull();
+        expect(app.store.getState().getComposerDraft(reserved)).toMatchObject(expected);
+      }
+    },
+  );
+
+  it.each([
+    { prompt: "", target: "draft" },
+    { prompt: "Next", target: "thread" },
+    { prompt: "Next", target: "thread", senderPick: "access" },
+    { prompt: "Next", target: "thread", senderPick: "plan" },
+    { prompt: "Next", target: "draft", senderPick: "access" },
+    { prompt: "Next", target: "draft", senderPick: "plan" },
+  ])(
+    "keeps both windows' settings when finalizing an unchanged follow-up (%j)",
+    async ({ prompt, target, senderPick }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startPromotion(first, prompt);
+      const state = first.store.getState();
+      if (prompt) state.setRuntimeMode(draftId, "full-access");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      const sender = second.store.getState();
+      if (senderPick === "access") sender.setRuntimeMode(draftId, "approval-required");
+      if (senderPick === "plan") sender.setInteractionMode(draftId, "plan");
+      second.finalizePromotion(reserved);
+      if (senderPick === "access") state.setInteractionMode(draftId, "plan");
+      else state.setRuntimeMode(draftId, "approval-required");
+      if (target === "thread") first.finalizePromotion(reserved);
+      first.flush();
+      const upload = senderPick ? Promise.withResolvers<void>() : null;
+      if (upload)
+        sender.clearComposerContent(reserved, { sent: true, keepSavedUntil: upload.promise });
+      second.flush();
+      await Promise.resolve();
+      const expected = {
+        runtimeMode: "approval-required",
+        ...(upload && { interactionMode: "plan" }),
+      };
+      expect(readStored(storage).state.draftsByThreadKey).toEqual({
+        [threadKey("reserved")]: expect.objectContaining({ ...expected, prompt }),
+      });
+      const live = { ...expected, prompt: upload ? "" : prompt };
+      expect(sender.getComposerDraft(reserved)).toMatchObject(live);
+      if (!upload) return;
+      upload.resolve();
+      await upload.promise;
+      second.flush();
+      await Promise.resolve();
+      first.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [first, second, reopened]) {
+        expect(app.store.getState().getDraftSession(draftId)).toBeNull();
+        expect(app.store.getState().getComposerDraft(reserved)).toMatchObject(live);
+      }
+    },
+  );
+
+  it.each(["", "Next"])(
+    "keeps the access picked after seeing the finalized thread (remaining reply: '%s')",
+    async (remaining) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startPromotion(first, "Next");
+      const state = first.store.getState();
+      state.setRuntimeMode(draftId, "approval-required");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      state.setRuntimeMode(draftId, "full-access");
+      first.finalizePromotion(reserved);
+      if (!remaining) state.clearComposerContent(reserved, { sent: true });
+      first.flush();
+      second.finalizePromotion(reserved);
+      const editor = second.store.getState();
+      expect(editor.getComposerDraft(reserved)?.runtimeMode).toBe("full-access");
+      editor.setRuntimeMode(reserved, "approval-required");
+      second.flush();
+      await Promise.resolve();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [second, reopened]) {
+        expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
+          prompt: remaining,
+          runtimeMode: "approval-required",
+        });
+      }
+    },
+  );
+
+  it("keeps the saved explicit model and last access choice without restoring a sent follow-up", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    startPromotion(first, "Next");
+    const state = first.store.getState();
+    state.setInteractionMode(draftId, "plan");
+    first.flush();
+    using second = await openDraftWindow(storage);
+    const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+    const editor = second.store.getState();
+    editor.setRuntimeMode(draftId, "approval-required");
+    editor.setModelSelection(draftId, createModelSelection(model.instanceId, "gpt-5.1"));
+    state.setInteractionMode(draftId, null);
+    state.setRuntimeMode(draftId, "full-access");
+    state.setModelSelection(draftId, model, { explicit: true });
+    first.flush();
+    second.finalizePromotion(reserved);
+    editor.clearComposerContent(reserved, { sent: true });
+    second.flush();
+    await Promise.resolve();
+    first.receiveStorageEvent();
+    using reopened = await openDraftWindow(storage);
+    for (const app of [first, second, reopened]) {
+      expect(app.store.getState().getDraftSession(draftId)).toBeNull();
+      expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
+        prompt: "",
+        runtimeMode: "approval-required",
+        interactionMode: null,
+        modelSelectionByProvider: { codex: model },
+        modelSelectionExplicit: true,
+      });
+    }
+  });
+
+  it.each([
+    { target: "draft", replacement: "" },
+    { target: "thread", replacement: "" },
+    { target: "draft", replacement: "New reply" },
+    { target: "draft", replacement: "Next", sent: true },
+    { target: "thread", replacement: "\n\n" },
+  ])(
+    "keeps only the local edit '$replacement' and access after a send clears the $target and plan",
+    async ({ target, replacement, sent }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startPromotion(first, "Next");
+      const state = first.store.getState();
+      state.setInteractionMode(draftId, "plan");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      second.store.getState().setRuntimeMode(draftId, "approval-required");
+      second.finalizePromotion(reserved);
+      if (sent) second.store.getState().clearComposerContent(reserved, { sent: true });
+      if (replacement) second.setPrompt("reserved", replacement);
+      if (target === "thread") first.finalizePromotion(reserved);
+      const key = target === "thread" ? reserved : draftId;
+      state.clearComposerContent(key, { sent: true });
+      state.setInteractionMode(key, null);
+      first.flush();
+      second.flush();
+      await Promise.resolve();
+      first.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [first, second, reopened]) {
+        expect(app.store.getState().getDraftSession(draftId)).toBeNull();
+        expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
+          prompt: replacement,
+          runtimeMode: "approval-required",
+          interactionMode: null,
+        });
+      }
+    },
+  );
+
+  it.each(["pending file", "pending picture", "send fallback"])(
+    "keeps the %s when another window sends the same follow-up and saves a plan",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startPromotion(first, "Next");
+      const state = first.store.getState();
+      const pending = pendingFile();
+      if (action === "pending file") state.addFiles(draftId, [pending]);
+      if (action === "pending picture") attachPhoto(first);
+      state.setRuntimeMode(draftId, "full-access");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      second.store.getState().clearComposerContent(draftId, { sent: true });
+      second.store.getState().setInteractionMode(draftId, "plan");
+      second.flush();
+      first.finalizePromotion(reserved);
+      const upload = Promise.withResolvers<void>();
+      if (action === "send fallback") {
+        state.clearComposerContent(reserved, { sent: true, keepSavedUntil: upload.promise });
+      }
+      first.flush();
+      await Promise.resolve();
+      expect(readStored(storage).state.draftsByThreadKey[threadKey("reserved")]).toMatchObject({
+        prompt: "Next",
+        interactionMode: "plan",
+      });
+      const draft = state.getComposerDraft(reserved);
+      expect(draft?.interactionMode).toBe("plan");
+      if (action === "pending file") {
+        expect(draft?.files[0]?.file).toBe(pending.file);
+      } else if (action === "pending picture") {
+        expect(draft?.images[0]?.id).toBe(photo.id);
+      } else {
+        expect(first.prompt("reserved")).toBe("");
+        upload.resolve();
+        await upload.promise;
+        first.flush();
+        expect(first.prompt("reserved")).toBe("");
+        expect(storedPrompts(storage)).toEqual({ [threadKey("reserved")]: "" });
       }
     },
   );
