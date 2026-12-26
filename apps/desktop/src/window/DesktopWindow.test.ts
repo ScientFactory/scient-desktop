@@ -743,9 +743,9 @@ describe("DesktopWindow", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "a second launch retries a failed first load but leaves a hidden loaded window to Clerk",
-    () =>
+  it.effect.each(["background", "foreground"] as const)(
+    "a second launch retries a failed %s first load but leaves a hidden loaded window to Clerk",
+    (start) =>
       Effect.gen(function* () {
         const fake = makeFakeBrowserWindow();
         const createCount = yield* Ref.make(0);
@@ -759,12 +759,23 @@ describe("DesktopWindow", () => {
           yield* tray.initialize;
           const windows = yield* DesktopWindow.DesktopWindow;
           const state = yield* DesktopState.DesktopState;
-          yield* Ref.set(state.background, true);
-          yield* facts.windowlessStarted;
+          const background = start === "background";
+          yield* Ref.set(state.closeToTray, true);
+          if (background) {
+            yield* Ref.set(state.background, true);
+            yield* facts.windowlessStarted;
+          }
           yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
-          yield* windows.activate;
+          if (background) yield* windows.activate;
           fake.webContentsListeners.get("did-fail-load")!({}, -105, "NAME_NOT_RESOLVED", "", true);
-          assert.deepInclude(recorded.at(-1), { kind: "window-not-shown" });
+          if (background) {
+            assert.deepInclude(recorded.at(-1), { kind: "window-not-shown" });
+          } else {
+            // A failed foreground window can be closed to the tray before its first paint.
+            fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+            assert.equal(fake.hide.mock.calls.length, 1);
+            assert.isTrue(yield* Ref.get(state.background));
+          }
           const loads = fake.loadURL.mock.calls.length;
           const launch = listeners.get("second-instance")!;
           launch({}, ["Scient"]);
@@ -776,9 +787,8 @@ describe("DesktopWindow", () => {
           assert.isFalse(yield* Ref.get(state.background));
           assert.deepInclude(recorded.at(-1), { kind: "window-returned", via: "second-launch" });
           // Now the same window is hidden, but already loaded. Clerk owns this reveal.
-          yield* Ref.set(state.closeToTray, true);
           fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
-          assert.equal(fake.hide.mock.calls.length, 1);
+          assert.equal(fake.hide.mock.calls.length, background ? 1 : 2);
           assert.isTrue(yield* Ref.get(state.background));
           launch({}, ["Scient"]);
           yield* Effect.yieldNow;

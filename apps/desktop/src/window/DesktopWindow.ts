@@ -1330,8 +1330,10 @@ export const make = Effect.gen(function* () {
       if ((yield* electronWindow.appWindows).length > 1) return false;
       return yield* Ref.get(desktopState.closeToTray);
     });
-    // SCIENT-FORK:START — a hidden app window can return without another first reveal.
+    // SCIENT-FORK:START — Clerk can show a loaded window directly. A window hidden before
+    // first paint still needs the tray activation path to retry a failed load.
     const hideToTray = () => {
+      if (pendingMainReveals.has(window)) markAwaitingFirstReveal(window);
       window.hide();
       runSync(Ref.set(desktopState.background, true));
       if (Option.isSome(backgroundFacts)) runFork(backgroundFacts.value.windowlessStarted);
