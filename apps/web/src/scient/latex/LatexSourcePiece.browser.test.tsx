@@ -1,6 +1,5 @@
 import { render as _fixtureRender } from "../../../test/render";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,7 +16,7 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources }));
 
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import "./scient-latex.css";
 
@@ -74,9 +73,12 @@ async function renderHarness(stack: AsyncDisposableStack) {
   stack.use(await _fixtureRender(<Harness />, { container, router: false }));
   const chip = page.getByRole("button", { name: String.raw`LaTeX source \todo{check this}` });
   await expect.element(chip).toBeVisible();
-  const editor = (
-    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
-  ).editor;
+  // Not before it is initialized: opening then puts the caret at the start of the document.
+  const editor = await vi.waitFor(() => {
+    const mounted = readMountedLatexVisualTestEditor(container);
+    expect(mounted).not.toBeNull();
+    return mounted!;
+  });
   let piece = -1;
   editor.state.doc.descendants((node, position) => {
     if (node.type.name === "latexInlineCommand" && node.attrs.name === "source") piece = position;

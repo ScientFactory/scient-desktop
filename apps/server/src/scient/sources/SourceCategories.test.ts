@@ -97,11 +97,13 @@ describe("Source categories", () => {
       sent.push(url.searchParams.get("api_key"));
       return { status: 200, body: JSON.stringify({ results: [] }), url };
     };
-    enableSourceCategoryLookups();
+    const disableLookups = enableSourceCategoryLookups();
     readSourceCategoryKeysFrom(async () => ({ openAlex: Redacted.make("synthetic-openalex-key") }));
     try {
       await scheduleSourceCategorization(root, { request, pace: (run) => run() });
     } finally {
+      // Left on, every later test in this process that adds a source would start a lookup.
+      disableLookups();
       readSourceCategoryKeysFrom(async () => ({}));
     }
     expect(sent).toEqual(["synthetic-openalex-key"]);
