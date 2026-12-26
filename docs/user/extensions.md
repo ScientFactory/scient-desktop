@@ -183,7 +183,8 @@ A service's page has three cards.
 **Connection** shows whether the service is ready, needs sign-in, or is missing
 its key. **Sign in** or **Reconnect** appears when signing in is possible; use
 **Reconnect** to switch accounts or after the service revoked access. A service with a key has a
-**Key** row: choose another saved key or **Add new…** there when the key is gone or refused. The
+**Key** row: choose another saved key or **Add new…** there when the key is gone or refused. If
+the service refuses the key you choose, the row says why and the service keeps the key it had. The
 **⋯** menu offers **Test**, which checks that the service answers and connects a service with a
 refused key again when it does. A service that loses its sign-in
 or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in

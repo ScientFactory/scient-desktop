@@ -2,12 +2,14 @@ import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import { connectorKeyFits } from "@t3tools/shared/scientConnectorKeys";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
+import { useState } from "react";
 import { SecretInput } from "~/components/settings/SecretInput";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { keyOptions } from "../accounts/ApiKeyAccountPicker";
 import { SavedKeyPicker } from "../accounts/SavedKeyPicker";
 import { useAccounts } from "../accounts/useAccounts";
+import { commandFailureMessage, ErrorNote } from "./ExtensionsFeedback";
 import { updateConnector } from "./extensionsState";
 
 /** A key connector's Accounts key, which can be switched or added here instead of re-adding it. */
@@ -19,27 +21,40 @@ export function ConnectorAccountKey({
   readonly connector: ConnectorSummary;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { data: snapshot, canWrite } = useAccounts(environmentId);
   const update = useAtomCommand(updateConnector, { reportFailure: false });
+  const [error, setError] = useState<string | null>(null);
   const auth = connector.auth;
   if (!snapshot || auth.type !== "credential" || !URL.canParse(connector.url)) return null;
+  // The service keeps the key it has when it refuses another, so only this says it was refused.
+  const change = async (
+    key: { readonly credentialValue: string } | { readonly credentialRef: VaultSecretRef },
+  ) => {
+    setError(null);
+    const result = await update({
+      environmentId,
+      input: { connectorId: connector.connectorId, ...key },
+    });
+    setError(commandFailureMessage(result, messages));
+  };
   const origin = new URL(connector.url).origin;
   // Accounts can't name a plain-http address: such a service takes a typed key, checked first.
   if (!origin.startsWith("https://"))
     return (
-      <SecretInput
-        size="sm"
-        configured
-        value=""
-        aria-label={gt`Key for ${{ name: connector.displayName }}`}
-        onCommit={(value) => {
-          if (value.trim())
-            void update({
-              environmentId,
-              input: { connectorId: connector.connectorId, credentialValue: value.trim() },
-            });
-        }}
-      />
+      <>
+        <ErrorNote message={error} />
+        <SecretInput
+          size="sm"
+          configured
+          value=""
+          disabled={!canWrite}
+          aria-label={gt`Key for ${{ name: connector.displayName }}`}
+          onCommit={(value) => {
+            if (value.trim()) void change({ credentialValue: value.trim() });
+          }}
+        />
+      </>
     );
   const options = keyOptions(
     snapshot,
@@ -58,7 +73,9 @@ export function ConnectorAccountKey({
   );
   return (
     <>
-      {refused ? (
+      {error !== null ? (
+        <ErrorNote message={error} />
+      ) : refused ? (
         <span className="text-xs text-destructive-foreground">{gt`Key refused`}</span>
       ) : null}
       <SavedKeyPicker
@@ -79,13 +96,7 @@ export function ConnectorAccountKey({
         }}
         onPick={(accountId) => {
           if (accountId && accountId !== auth.accountId)
-            void update({
-              environmentId,
-              input: {
-                connectorId: connector.connectorId,
-                credentialRef: VaultSecretRef.make(`account:${accountId}:token`),
-              },
-            });
+            void change({ credentialRef: VaultSecretRef.make(`account:${accountId}:token`) });
         }}
       />
     </>

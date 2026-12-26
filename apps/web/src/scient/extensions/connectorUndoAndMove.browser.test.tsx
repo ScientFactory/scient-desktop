@@ -11,6 +11,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { ConnectorAccountKey } from "./ConnectorAccountKey";
 import { EditHeadersDialog } from "./ConnectorHeaders";
 import { ConnectorToolsSection } from "./ExtensionDetailPages";
 import { useConnectorActions } from "./extensionActions";
@@ -22,6 +23,7 @@ const state = vi.hoisted(() => ({
   remove: vi.fn(),
   undo: vi.fn(),
   test: vi.fn(),
+  canWrite: vi.fn(),
 }));
 vi.mock("./ExtensionsPage", async (importOriginal) => {
   const environment = {
@@ -57,6 +59,10 @@ vi.mock("../../state/use-atom-command", () => ({
             : vi.fn(),
 }));
 vi.mock("../../components/ui/toast", () => ({ toastManager: { add: state.toast } }));
+vi.mock("../accounts/useAccounts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../accounts/useAccounts")>()),
+  useAccounts: () => ({ data: { accounts: [], sameKeys: [] }, canWrite: state.canWrite() }),
+}));
 
 const ENVIRONMENT = EnvironmentId.make("synthetic");
 const refusal = (message: string) =>
@@ -149,4 +155,31 @@ it("asks for a header key again after a refused save, and checks names before se
     ],
     [{ name: "x-tenant-key", secret: true, value: "new-tenant-key" }],
   ]);
+});
+
+it("says why a typed connector key was refused, and takes none without write access", async () => {
+  reset();
+  const local = {
+    ...linear,
+    url: "http://127.0.0.1:8080/mcp",
+    auth: { type: "credential", strategy: "bearer", storage: "owned" },
+  } as unknown as ConnectorSummary;
+  state.canWrite.mockReturnValue(true);
+  state.update.mockResolvedValue(refusal("The service rejected this key."));
+  await using screen = await render(
+    <ConnectorAccountKey environmentId={ENVIRONMENT} connector={local} />,
+  );
+  const key = screen.getByLabelText("Key for Linear");
+  await userEvent.fill(key, "wrong-key");
+  await userEvent.click(document.body);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("The service rejected this key.");
+  expect(state.update.mock.calls[0]?.[0]).toMatchObject({
+    input: { connectorId: linear.connectorId, credentialValue: "wrong-key" },
+  });
+
+  state.canWrite.mockReturnValue(false);
+  await screen.rerender(<ConnectorAccountKey environmentId={ENVIRONMENT} connector={local} />);
+  await expect.element(key).toBeDisabled();
 });
