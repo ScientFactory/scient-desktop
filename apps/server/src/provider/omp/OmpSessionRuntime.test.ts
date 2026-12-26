@@ -13,7 +13,7 @@ import {
   type OmpRpcNotification,
 } from "effect-omp-rpc/client";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
-import type { OmpRpcResponse, OmpRpcState } from "effect-omp-rpc/schema";
+import type { OmpRpcEvent, OmpRpcResponse, OmpRpcState } from "effect-omp-rpc/schema";
 
 import { makeOmpScriptedWire } from "./OmpCaptureReplay.testFixtures.ts";
 import { makeOmpSessionRuntime, type OmpSessionUpdate } from "./OmpSessionRuntime.ts";
@@ -357,16 +357,16 @@ describe("Oh My Pi session runtime", () => {
       // Between repeats the agent is idle and unsettled: its stop command may still be running.
       let settled = false;
       const h = yield* runtimeHarness(scientAgentTarget, () => ({ isSettled: settled }));
-      const send = (...events: ReadonlyArray<Record<string, unknown>>) =>
+      const send = (...events: ReadonlyArray<OmpRpcEvent>) =>
         Queue.offerAll(
           h.events,
           events.map((event) => ({ _tag: "Event" as const, event })),
         );
-      const loop = (state: { readonly state: string } | null) => ({
+      const loop = (state: { readonly state: string } | null): OmpRpcEvent => ({
         type: "loop_updated",
         raw: { type: "loop_updated", loop: state },
       });
-      const reply = (text: string) => [
+      const reply = (text: string): ReadonlyArray<OmpRpcEvent> => [
         { type: "agent_start" },
         { type: "message_start", message: { role: "assistant", content: text } },
         { type: "agent_end", messages: [], isTerminal: true, yielded: true },
