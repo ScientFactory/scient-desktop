@@ -11,14 +11,21 @@ interface StoredLatexDocumentResolution {
   readonly documentKey: string;
   readonly result: ScientLatexResolveResult | null;
   readonly error: string | null;
+  readonly lease: string | null;
+  /** The root this document last resolved to, kept while refreshing it fails. */
+  readonly established: string | null;
 }
 
-export interface LatexDocumentResolutionState extends Omit<
-  StoredLatexDocumentResolution,
-  "requestKey" | "documentKey"
-> {
+export interface LatexDocumentResolutionState {
+  readonly result: ScientLatexResolveResult | null;
+  readonly error: string | null;
   readonly pending: boolean;
   readonly retry: () => void;
+  /**
+   * The root an open document keeps showing after a refresh of its resolution
+   * failed. Never a root to build or to save against: `result` stays null.
+   */
+  readonly establishedRootRelativePath: string | null;
 }
 
 export function useLatexDocumentResolution(input: {
@@ -32,12 +39,15 @@ export function useLatexDocumentResolution(input: {
    * is resolved, the old path's resolution stands, with the renamed file in it.
    */
   readonly movedFrom?: string;
+  /** The open document's session. An established root never outlives it. */
+  readonly lease?: string | null;
 }): LatexDocumentResolutionState {
   const requestRef = useRef(0);
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt((previous) => previous + 1);
   const [state, setState] = useState<StoredLatexDocumentResolution | null>(null);
   const { environmentId, workspaceRoot, sourceRelativePath, contextRootRelativePath } = input;
+  const lease = input.lease ?? null;
   const documentKey = JSON.stringify([
     environmentId,
     workspaceRoot,
@@ -66,17 +76,28 @@ export function useLatexDocumentResolution(input: {
             documentKey,
             result,
             error: null,
+            lease,
+            established: null,
           });
         })
         .catch((error: unknown) => {
           if (requestRef.current !== requestId) return;
-          setState({
+          setState((previous) => ({
             requestKey,
             documentKey,
             result: null,
             error:
               error instanceof Error ? error.message : m(msg("LaTeX document resolution failed.")),
-          });
+            lease,
+            // A save elsewhere in the project can fail this request. The open
+            // document keeps its root until a request answers.
+            established:
+              previous?.documentKey !== documentKey || previous.lease !== lease
+                ? null
+                : previous.result?._tag === "resolved"
+                  ? previous.result.rootRelativePath
+                  : previous.established,
+          }));
         });
     });
     return () => {
@@ -89,6 +110,7 @@ export function useLatexDocumentResolution(input: {
     workspaceRoot,
     sourceRelativePath,
     contextRootRelativePath,
+    lease,
   ]);
 
   // Saving a chapter changes its revision, not its document identity. Keep the
@@ -103,6 +125,7 @@ export function useLatexDocumentResolution(input: {
     pending: current?.requestKey !== requestKey,
     result: current?.result ?? carried,
     error: current?.error ?? null,
+    establishedRootRelativePath: current?.lease === lease ? current.established : null,
   };
 }
 
