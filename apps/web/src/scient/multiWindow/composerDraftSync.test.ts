@@ -604,6 +604,58 @@ describe("composer drafts across app windows", () => {
     expect(first.prompt("shared")).toBe(reopened.prompt("shared"));
   });
 
+  it.each([
+    { reply: "", failed: true },
+    { reply: "Next", failed: true },
+    { reply: "", failed: false },
+  ])(
+    "keeps the sender's access choice across a remote edit during upload %j",
+    async ({ reply, failed }) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      const { ref, image, saved } = await savePhoto(sender, "Original");
+      const state = sender.store.getState();
+      const snapshot = state.getComposerDraft(ref)!;
+      using editor = await openDraftWindow(storage);
+      const upload = Promise.withResolvers<void>();
+      state.clearComposerContent(ref, { sent: true, keepSavedUntil: upload.promise });
+      sender.flush();
+      if (!reply) editor.store.getState().removeImage(ref, image.id);
+      editor.setPrompt("shared", reply);
+      editor.flush();
+
+      if (!failed) sender.receiveStorageEvent();
+      state.setRuntimeMode(ref, "approval-required");
+      const restore = failed && !reply;
+      if (failed) {
+        // Recovery reads storage before the sender hears about the edit.
+        expect(sender.canRestore(ref)).toBe(restore);
+        if (restore) {
+          state.setPrompt(ref, snapshot.prompt);
+          state.addImages(ref, snapshot.images);
+        }
+      } else {
+        sender.flush();
+        expect(storedPrompts(storage)[threadKey("shared")]).toBe("");
+      }
+      upload.resolve();
+      await upload.promise;
+      if (restore) await state.syncPersistedAttachments(ref, [saved]);
+      if (failed) sender.receiveStorageEvent();
+      sender.flush();
+      await Promise.resolve();
+      editor.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [sender, editor, reopened]) {
+        expect(app.store.getState().getComposerDraft(ref)).toMatchObject({
+          prompt: restore ? snapshot.prompt : reply,
+          persistedAttachments: restore ? [saved] : [],
+          runtimeMode: "approval-required",
+        });
+      }
+    },
+  );
+
   it.each(["during upload", "after release", "after flush"])(
     "keeps only the new settings when the storage event arrives %s",
     async (event) => {
