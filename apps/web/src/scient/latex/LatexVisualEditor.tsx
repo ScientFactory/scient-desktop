@@ -1167,6 +1167,8 @@ function LatexMathView({
       direction > 0
         ? transaction.doc.resolve(boundary).nodeAfter
         : transaction.doc.resolve(boundary).nodeBefore;
+    const edge = transaction.doc.resolve(boundary);
+    const gap = GapCursor.valid(edge) ? new GapCursor(edge) : null;
     // Escape onto a following table is navigation. Creating an empty
     // paragraph here used to swallow the first undo after a math edit.
     const nextView =
@@ -1178,10 +1180,11 @@ function LatexMathView({
       nextView.querySelector('[data-table-cell][contenteditable="true"]')
     ) {
       transaction.setSelection(NodeSelection.create(transaction.doc, boundary));
-    } else if (escape && display && adjacent && !adjacent.isTextblock) {
-      // Leave the equation selected. Selecting another field would activate
-      // it, and inserting an empty paragraph would consume the next undo.
-      transaction.setSelection(NodeSelection.create(transaction.doc, position));
+    } else if (escape && display && adjacent && !adjacent.isTextblock && gap) {
+      // Leave a caret between the two objects. Selecting the next field would
+      // activate it, an empty paragraph would consume the next undo, and the
+      // next key would replace a selected equation.
+      transaction.setSelection(gap);
     } else if (display && !adjacent?.isTextblock && editor.isEditable) {
       const paragraph = editor.schema.nodes.paragraph!.create();
       transaction.insert(boundary, paragraph);
