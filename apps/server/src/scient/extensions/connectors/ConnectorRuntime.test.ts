@@ -1856,6 +1856,31 @@ describe("connector extra headers", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("does not call a connector connected when its sign-in check was overtaken", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { connector } = yield* harness.addSecure();
+      const { connectorId } = connector;
+      // The old address opens while Sign in checks it, and is no longer the connector's by then.
+      vendor.allowAnonymous = true;
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      vendor.handshake = { gate: release.promise, arrived: arrived.resolve };
+      const started = yield* harness.runtime
+        .startSignIn({ connectorId, callbackOrigin: CALLBACK_ORIGIN })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* Effect.promise(() => arrived.promise);
+      yield* harness.runtime.update({ connectorId, url: `${vendor.base}/secure/mcp/next` });
+      release.resolve();
+      expect((yield* Fiber.join(started)).message).toBe(
+        "Vendor changed while it was being checked. Try again.",
+      );
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth" }, status: "needs-auth" },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("leaves no key behind when its headers can't be saved", () =>
     Effect.gen(function* () {
       const kept = new Set<string>();

@@ -951,7 +951,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
 
   /**
    * Applies a change to one record and publishes it. A change that returns the
-   * record it was given leaves the state (and the change feed) untouched.
+   * record it was given leaves the state (and the change feed) untouched. Says whether it changed.
    */
   const updateRecord = Effect.fn("ConnectorRuntime.updateRecord")(function* (
     connectorId: string,
@@ -977,6 +977,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return Effect.succeed([true, { ...current, connectors, projectChoices }] as const);
     });
     if (changed) yield* publishChange;
+    return changed;
   });
 
   /**
@@ -3306,10 +3307,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }),
     );
     if (probe.type === "open") {
-      yield* connectWithoutSignIn(record);
       return yield* extensionsError(
         "invalid-input",
-        `${record.displayName} does not require sign-in; it is now connected.`,
+        (yield* connectWithoutSignIn(record))
+          ? `${record.displayName} does not require sign-in; it is now connected.`
+          : `${record.displayName} changed while it was being checked. Try again.`,
       );
     }
     if (probe.type !== "auth-required")
