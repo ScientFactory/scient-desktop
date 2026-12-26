@@ -18,13 +18,17 @@ export function latexNavigationEntries(node: DocumentNode): NavigationEntry[] {
   if (cached) return cached;
   let result: NavigationEntry[] = [];
   if (node.type.name === "heading") {
+    // A formula is part of the title: without it "Bounds on $\alpha$" reads "Bounds on".
+    const text = node.textBetween(0, node.content.size, "", (leaf) =>
+      leaf.type.name === "latexInlineMath" ? "$" + String(leaf.attrs.tex ?? "") + "$" : "",
+    );
     result = [
       {
         level: node.attrs.level === 6 ? 0 : Number(node.attrs.level ?? 1),
         position: 0,
-        title: node.textContent.trim(),
-        untitled: !node.textContent.trim(),
-        runningTitle: node.textContent,
+        title: text.trim(),
+        untitled: !text.trim(),
+        runningTitle: text,
         unnumbered: Boolean(node.attrs.unnumbered),
       },
     ];
