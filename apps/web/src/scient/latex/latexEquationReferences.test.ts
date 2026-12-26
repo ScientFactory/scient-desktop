@@ -374,7 +374,7 @@ describe("linked bibliography presentation", () => {
     expect(read(body, updated).items?.[0]?.body).toContain("2026");
   });
 
-  it("uses the compiler's printed text until the cited keys change", () => {
+  it("uses the compiler's printed list while it covers the cited keys", () => {
     const compiled =
       "\\begin{thebibliography}{1}\n\\bibitem{a} Printed text.\n\\end{thebibliography}";
     const style = "\\bibliographystyle{unsrt}\\bibliography{first,second}";
@@ -383,6 +383,11 @@ describe("linked bibliography presentation", () => {
     const next = read("\\cite{b}" + style);
     expect(next.citations.has("a")).toBe(false);
     expect(next.citations.get("b")?.number).toBe("1");
+    // The build also numbers what the text does not show: a citation made
+    // through the author's macro, or a cross-referenced parent.
+    const both =
+      "\\begin{thebibliography}{2}\n\\bibitem{a} First.\n\\bibitem{b} Second.\n\\end{thebibliography}";
+    expect(make("\\cite{b}" + style, both)().citations.get("b")?.number).toBe("2");
   });
 });
 

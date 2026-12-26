@@ -93,17 +93,15 @@ export function linkedBibliographyItems(
   }
   const byAppearance = ["ieeetran", "unsrt", "unsrtnat"].includes(style);
   const byAuthor = ["plain", "abbrv", "plainnat", "abbrvnat", "ieeetrans"].includes(style);
-  // Preserve exact formatting from the compiler when it covers the current citations.
+  // The compiler's list stands while it covers the current citations. It may hold
+  // more: a citation made through the author's macro, or a cross-referenced parent.
   const requested = [...ordered];
+  const printedKeys = new Set(printed?.map((item) => item.label));
   if (
     printed &&
-    printed.length === requested.length &&
-    new Set(printed.map((item) => item.label)).size === printed.length &&
-    printed.every(
-      (item, index) =>
-        available.get(item.label) !== null &&
-        (byAppearance ? requested[index] === item.label : ordered.has(item.label)),
-    )
+    printedKeys.size === printed.length &&
+    requested.every((key) => printedKeys.has(key)) &&
+    printed.every((item) => available.get(item.label) !== null)
   )
     return printed;
   const entries = requested.flatMap((key) => {
