@@ -238,6 +238,18 @@ function RouteAction({
     );
   if ((route.state === "sign-in" || route.state === "update") && provider)
     return <AgentSetupLink provider={provider} />;
+  // What the account has is unknown, not empty: its own page still shows it and connects it.
+  if (route.state === "unavailable" && isAccountRoute(route))
+    return (
+      <>
+        <StatusText>
+          <T>Unavailable</T>
+        </StatusText>
+        <Button variant="ghost-muted" size="sm" onClick={() => open(route.page)}>
+          {route.family === "chatgpt" ? <T>Manage in ChatGPT</T> : <T>Manage on claude.ai</T>}
+        </Button>
+      </>
+    );
   return (
     <StatusText>
       {route.state === "connected" || route.state === "added" ? (
