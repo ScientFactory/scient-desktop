@@ -414,9 +414,8 @@ const ignoredLifecycleEvents = new Set([
   "todo_auto_clear",
   "notice",
   "goal_updated",
-  // Sent outside the event filter since Oh My Pi 19.8.14: loop mode's state and a dictation
-  // capture's levels. Scient starts neither.
-  "loop_updated",
+  // Sent outside the event filter since Oh My Pi 19.8.14: a dictation capture's levels. Scient
+  // starts none.
   "dictation_levels",
 ]);
 
@@ -1601,11 +1600,13 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       yield* publish({ type: "session-settled" });
       return;
     }
-    // SCIENT-FORK: the goal row and plan card follow the agent's goal and proposed plan.
+    // SCIENT-FORK: the goal row, plan card and loop chip follow the agent's goal, proposed plan
+    // and loop.
     if (
       event.type === "goal_updated" ||
       event.type === "plan_proposed" ||
-      event.type === "plan_updated"
+      event.type === "plan_updated" ||
+      event.type === "loop_updated"
     ) {
       yield* publish({ type: "observation", event });
       return;

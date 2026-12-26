@@ -16,6 +16,8 @@ import {
   type OrchestrationV2PlanStep,
   type OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2ProviderGoal,
+  // SCIENT-FORK: the loop the thread shows.
+  OrchestrationV2ProviderLoop,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ConversationMessage,
@@ -125,6 +127,8 @@ export type NativeToolRow = NativeToolRowItem extends infer Item
   : never;
 
 const providerGoalsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderGoal));
+// SCIENT-FORK: the loop the thread shows.
+const providerLoopsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderLoop));
 
 /** Background work a native agent waits on: its end starts the agent's next turn. */
 export interface NativeBackgroundJob {
@@ -254,6 +258,8 @@ export type NativeSessionUpdate =
   | { readonly type: "goal"; readonly goal: OrchestrationV2ProviderGoal | null }
   /** SCIENT-FORK: the native agent turned plan mode on or off. */
   | { readonly type: "plan-mode"; readonly enabled: boolean }
+  /** SCIENT-FORK: the loop the native agent runs changed; null when it runs none. */
+  | { readonly type: "loop"; readonly loop: OrchestrationV2ProviderLoop | null }
   | { readonly type: "continuation-started" }
   /**
    * SCIENT-FORK: a Stop kept the running turn's message from the agent. Work that joined the turn can
@@ -1016,6 +1022,7 @@ export function makeNativeSessionAdapterV2(
                 update.type === "native-thread" ||
                 update.type === "goal" ||
                 update.type === "plan-mode" ||
+                update.type === "loop" ||
                 update.type === "prompt-withdrawn" ||
                 (update.type === "model" &&
                   active !== undefined &&
@@ -1111,6 +1118,13 @@ export function makeNativeSessionAdapterV2(
                 if (update.type === "plan-mode") {
                   if (!thread || (thread.planMode ?? false) === update.enabled) return;
                   thread = { ...thread, planMode: update.enabled, updatedAt: yield* DateTime.now };
+                  yield* emit({ type: "provider_thread.updated", driver, providerThread: thread });
+                  return;
+                }
+                // SCIENT-FORK: the thread shows the loop the agent runs.
+                if (update.type === "loop") {
+                  if (!thread || providerLoopsEqual(thread.loop ?? null, update.loop)) return;
+                  thread = { ...thread, loop: update.loop, updatedAt: yield* DateTime.now };
                   yield* emit({ type: "provider_thread.updated", driver, providerThread: thread });
                   return;
                 }

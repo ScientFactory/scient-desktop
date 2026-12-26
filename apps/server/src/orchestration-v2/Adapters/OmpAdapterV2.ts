@@ -70,6 +70,14 @@ import { ompWarmingStopped } from "../../provider/omp/OmpPromptCache.ts";
 import { SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV } from "../../provider/scient/ScientAgentTarget.ts";
 // SCIENT-FORK: /goal drives Scient Agent's goal command.
 import { ompGoalUpdate, runOmpGoalTurn } from "../../provider/omp/OmpGoal.ts";
+// SCIENT-FORK: the thread follows Scient Agent's loop mode.
+import {
+  OMP_LOOP_OFF_COMMAND,
+  type OmpLoopStep,
+  OmpLoopTracker,
+  isOmpLoopSwitchOutput,
+  ompLoopNotice,
+} from "../../provider/omp/OmpLoop.ts";
 // SCIENT-FORK: /plan drives Scient Agent's plan mode.
 import {
   applyOmpPlanCommand,
@@ -667,6 +675,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
         let manualCompaction = false;
         // SCIENT-FORK: whether the agent last reported plan mode on.
         let planning = false;
+        // SCIENT-FORK: Scient Agent's loop mode; a loop without a prompt is ended (see OmpLoop.ts).
+        const loop = new OmpLoopTracker();
         // `/stats` and `/trace` answer with a local page, which opens beside the conversation.
         let dashboardRequested: OmpDashboardCommand | undefined;
         const openDashboard = (url: string) =>
@@ -823,6 +833,26 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                   }
                 : { type: "system_notice", level, message: client.redaction.text(message) },
           });
+
+        // SCIENT-FORK:START - the thread follows the agent's loop, and Scient ends one that has no
+        // prompt: it would take the next message of any kind, Scient's own included, and repeat it.
+        const applyLoopStep = Effect.fn("OmpAdapterV2.applyLoopStep")(function* (
+          step: OmpLoopStep,
+        ) {
+          if (step.loop !== undefined) yield* onUpdate({ type: "loop", loop: step.loop });
+          if (step.repeated !== undefined) yield* notice(step.repeated, "info");
+          if (step.end === undefined) return;
+          if (step.end.notice !== undefined) yield* notice(step.end.notice, "info");
+          yield* client.prompt({ message: OMP_LOOP_OFF_COMMAND }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration-v2.omp-loop-end-failed", {
+                detail: client.redaction.text(cause.message),
+              }),
+            ),
+            Effect.forkIn(scope),
+          );
+        });
+        // SCIENT-FORK:END
 
         const ordinaryTools = new Map<string, Extract<NativeSessionUpdate, { type: "tool" }>>();
         const waitRows = new OmpWaitRows();
@@ -1066,6 +1096,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                       item: { type: "proposed_plan", markdown: client.redaction.text(markdown) },
                     });
               }
+              // SCIENT-FORK: the thread shows the loop the agent runs, and each repeat of its prompt.
+              const loopStep = loop.observe(event);
+              if (loopStep !== undefined) return applyLoopStep(loopStep);
               // SCIENT-FORK: the thread shows whether the agent is planning.
               if (event.type === "plan_updated") {
                 const enabled = ompPlanMode(event);
@@ -1130,6 +1163,12 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               if (signedOut !== undefined)
                 return Effect.andThen(options.onAccountSignedOut ?? Effect.void, notice(signedOut));
               // SCIENT-FORK: as in Pi, only a warning or error notice is shown as a warning.
+              // SCIENT-FORK: why a loop ended or stopped, in Scient's words.
+              if (event.type === "notice" && event.source === "loop" && event.message)
+                return notice(
+                  ompLoopNotice(event.message),
+                  event.level === "warning" ? "warning" : "info",
+                );
               if (event.type === "notice" || event.method === "notify") {
                 const level = event.type === "notice" ? event.level : event.notifyType;
                 return notice(
@@ -1324,6 +1363,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             case "turn-outcome": {
               // The sender reports a refused offer or command. A second terminal can end the next turn.
               if (update.source === "command") return Effect.void;
+              // SCIENT-FORK: a loop still waiting for its prompt would repeat whatever comes next.
+              const unfedLoop = loop.turnEnded();
               const broken = update.source === "process" || update.source === "unconfirmed";
               // SCIENT-FORK: the agent files OpenRouter's own spending limits under sign-in failures.
               const spendingLimit = openRouterSpendingLimit(activeModel?.provider, update.detail);
@@ -1428,6 +1469,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 : refreshUsage().pipe(
                     Effect.andThen(refreshSettledState()),
                     Effect.andThen(recordTurnEntry),
+                    // SCIENT-FORK: the turn that left a loop without a prompt says the loop ended.
+                    Effect.andThen(
+                      unfedLoop === undefined ? Effect.void : applyLoopStep(unfedLoop),
+                    ),
                     Effect.andThen(publish),
                   );
             }
@@ -1522,6 +1567,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 Effect.andThen(onUpdate({ type: "background", pending: false })),
               );
             case "command-output": {
+              // SCIENT-FORK: the loop chip and Scient's own notices say when a loop starts and ends.
+              if (isOmpLoopSwitchOutput(update.delta)) return Effect.void;
               const command = dashboardRequested;
               if (command !== undefined && ompDashboardProgress(update.delta)) return Effect.void;
               const pageUrl =
@@ -2101,6 +2148,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             function* (turnInput, nativeTurnId) {
               manualCompaction = false;
               dashboardRequested = ompDashboardCommand(turnInput.message.text);
+              // SCIENT-FORK: a loop a lost process left on the thread is gone with that process.
+              yield* onUpdate({ type: "loop", loop: loop.shown });
               // SCIENT-FORK:START - /goal drives Scient Agent's goal command.
               const goalCommand =
                 target.driverKind === "scient" ? parseGoalCommand(turnInput.message) : null;
