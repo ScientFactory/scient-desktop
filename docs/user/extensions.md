@@ -285,8 +285,8 @@ offers **Fix with an agent**.
 
 **Built into Scient** on **Installed** lists the features built into Scient, such
 as Library and Documents. A built-in plugin's page lists the skills and tools it
-gives your agents and links to its settings. A plugin you installed is in
-**Yours**, with **Plugin** under **Type**.
+gives your agents and links to its settings when it has a settings page. A plugin
+you installed is in **Yours**, with **Plugin** under **Type**.
 
 Choose **Add** at the top of **Extensions**, then **Add from a file, folder or
 link** if a menu opens, and select a plugin folder on the computer running
@@ -295,7 +295,9 @@ folders with a root `plugin.json`. You can also install and update older
 `scient.plugin.json` bundles. To copy a standard package from an agent, such as
 Claude or Codex, open the agent's plugin from **Yours** and choose **Add to
 Scient**. The button appears when the agent keeps the package in a folder on the
-computer.
+computer and Scient does not have that plugin yet. When Scient has it, the page
+shows **Scient copy** instead, and **Update in Scient** only if the agent's
+version is newer.
 
 Scient makes each supported skill and connector available to your agents.
 Standard package skills start on. Change them under **Extensions → Discover →
@@ -338,7 +340,9 @@ items include all known projects in the selected environment, even projects you 
 not opened recently. The list reports when inventory is still being checked or could
 not be fully read. If an agent shows **Unavailable** on a service page or in a
 **Connect** card, Scient could not read what that agent has; choose
-**Check again** to refresh its status.
+**Check again** to refresh its status. For a service the agent reaches through its
+ChatGPT or Claude account, **Manage in ChatGPT** or **Manage on claude.ai** beside
+it opens that account's own page, where you can see and connect it.
 **Uninstall** and **Sign in** appear only where that agent allows Scient to do
 them. When a plugin needs you to sign in, look for **Sign in** beside its server
 on the plugin page or in **Installed**.
@@ -346,10 +350,11 @@ If the agent leaves out which plugin owns a server, use the server row in **Inst
 
 An MCP server saved in this environment's settings is in **Yours** too, as an
 **MCP server**. Its **⋯** menu has **Move to connectors…**, which makes it a
-connector that more agents can use and leaves the original in settings, turned
-off. Scient first names the agents that would gain access, and keeps the server
-in settings when it cannot move it unchanged. See
-[MCP servers and skills](./tools.md).
+connector and leaves the original in settings, turned off. More agents may be
+able to use the connector; Scient first says whether the same agents get it or
+names the ones that would gain access. Tool names can change, so an agent may ask
+for approval again. Scient keeps the server in settings when it cannot move it
+unchanged. See [MCP servers and skills](./tools.md).
 
 If a service and its Codex plugin share a row, open the service and choose
 **Manage plugin** under Codex to see its skills and settings.
