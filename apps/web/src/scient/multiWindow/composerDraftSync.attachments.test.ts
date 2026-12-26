@@ -3,6 +3,8 @@ import {
   inlineContextReferenceReplacement,
   insertInlineContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   formatComposerContextReference,
@@ -28,7 +30,12 @@ import {
   savePhoto,
   expectPhoto,
 } from "../../../test/scientDraftWindows";
-import { COMPOSER_DRAFT_STORAGE_KEY, type ComposerFileAttachment } from "../../composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  DraftId,
+  composerTargetKey,
+  type ComposerFileAttachment,
+} from "../../composerDraftStore";
 import { serializeComposerImages } from "../../components/chat/composerImagePersistence";
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
 
@@ -495,6 +502,129 @@ describe("composer drafts across app windows", () => {
     const file = new File(["text"], id + ".txt", { type: "text/plain" });
     return { type: "file", id, name: file.name, mimeType: file.type, sizeBytes: file.size, file };
   }
+
+  it.each([
+    { edit: "clear elsewhere", settle: "before removal", expected: null },
+    { edit: "clear elsewhere", settle: "after save", expected: null },
+    { edit: "extend elsewhere", settle: "before removal", expected: "Reply extended" },
+    { edit: "extend elsewhere", settle: "after save", expected: "Reply extended" },
+    { source: "project", edit: "clear elsewhere", settle: "after save", expected: null },
+    { source: "project", edit: "retype elsewhere", settle: "after save", expected: "Sent" },
+    {
+      source: "project",
+      edit: "retype elsewhere",
+      sent: true,
+      settle: "after save",
+      expected: "Sent",
+    },
+    {
+      source: "project",
+      edit: "extend elsewhere",
+      settle: "after save",
+      expected: "Reply extended",
+    },
+    {
+      source: "sent file",
+      edit: "extend elsewhere",
+      settle: "after save",
+      expected: "Sent Reply extended",
+    },
+    {
+      source: "sent file",
+      edit: "clear elsewhere",
+      modeOnly: true,
+      settle: "after save",
+      expected: "",
+    },
+    { edit: "erase here", settle: "before save", expected: "" },
+    { edit: "edit here", settle: "after save", expected: "Local edit" },
+    { edit: "clear and retype here", settle: "after save", expected: "Reply" },
+  ])(
+    "merges concurrent edits to an adopted picture reply (%j)",
+    async ({ source, edit, settle, expected, modeOnly, sent }) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      const state = sender.store.getState();
+      const ref = source === "project" ? DraftId.make("draft") : threadRef("shared");
+      if (typeof ref === "string") {
+        state.setProjectDraftThreadId(
+          scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("project")),
+          ref,
+        );
+      }
+      state.setPrompt(ref, "Sent");
+      if (source === "sent file") {
+        state.addFiles(ref, [draftFile("file")], { appendReference: true });
+        state.setFileUpload(ref, "file", ENVIRONMENT_ID, "sent");
+      }
+      sender.flush();
+      using editor = await openDraftWindow(storage);
+      const other = editor.store.getState();
+      const upload = Promise.withResolvers<void>();
+      const finishUpload = () => {
+        upload.resolve();
+        return upload.promise;
+      };
+      state.clearComposerContent(ref, { sent: true, keepSavedUntil: upload.promise });
+      sender.flush();
+
+      const reply = source === "sent file" ? editor.prompt("shared") + "Reply" : "Reply";
+      const { image } = await savePhoto(editor, reply, ref);
+      const reference = formatComposerContextReference({
+        kind: "image",
+        contextId: toKindScopedComposerContextId("image", image.id),
+        label: image.name,
+      });
+      other.setPrompt(ref, reply + " " + reference);
+      editor.flush();
+      sender.receiveStorageEvent();
+      expect(state.getComposerDraft(ref)?.images).toMatchObject([{ id: image.id }]);
+      if (settle === "before removal") await finishUpload();
+      if (edit === "retype elsewhere") {
+        state.clearComposerContent(ref, { sent: !!sent });
+      } else if (edit === "clear and retype here") {
+        state.clearComposerContent(ref);
+        state.setPrompt(ref, "Reply");
+      } else if (modeOnly) {
+        state.setRuntimeMode(ref, "approval-required");
+      } else {
+        state.removeImage(ref, image.id);
+        if (edit === "edit here") state.setPrompt(ref, "Local edit");
+        if (edit === "erase here") state.setPrompt(ref, "");
+      }
+      if (edit === "retype elsewhere") {
+        other.clearComposerContent(ref);
+        other.setPrompt(ref, "Sent");
+      } else if (edit === "clear elsewhere") other.clearComposerContent(ref);
+      else if (edit === "erase here") other.setRuntimeMode(ref, "approval-required");
+      else other.setPrompt(ref, reply + " extended " + reference);
+      editor.flush();
+      if (settle === "before save") await finishUpload();
+      sender.flush();
+      expect(storedPrompts(storage)[composerTargetKey(ref)]).toBe(expected ?? undefined);
+
+      if (settle === "after save") {
+        await finishUpload();
+        sender.flush();
+        expect(storedPrompts(storage)[composerTargetKey(ref)]).toBe(expected ?? undefined);
+      }
+      await Promise.resolve();
+      editor.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [sender, editor, reopened]) {
+        const draft = app.store.getState().getComposerDraft(ref);
+        if (expected === null) expect(draft).toBeNull();
+        else
+          expect(draft).toMatchObject({
+            prompt: expected,
+            images: [],
+            persistedAttachments: [],
+            files: [],
+          });
+        if (modeOnly) expect(draft?.runtimeMode).toBe("approval-required");
+      }
+    },
+  );
 
   it("keeps sent files and their references out of a reply edited during cleanup", async () => {
     const storage = sharedLocalStorage();

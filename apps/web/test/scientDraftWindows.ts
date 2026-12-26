@@ -8,7 +8,11 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { expect, vi } from "vite-plus/test";
 
 import { openAppWindow, type SharedLocalStorage } from "./scientAppWindows";
-import { COMPOSER_DRAFT_STORAGE_KEY, DraftId } from "../src/composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  DraftId,
+  type ComposerThreadTarget,
+} from "../src/composerDraftStore";
 
 // Each suite gets its own worker so fresh window imports fit in the Node heap.
 // Cache only the real immutable schemas here. The generic app window helper
@@ -94,12 +98,12 @@ export const photo = { id: "picture", name: "photo.png", mimeType: "image/png", 
 export async function savePhoto(
   first: Awaited<ReturnType<typeof openDraftWindow>>,
   prompt = "initial",
+  ref: ComposerThreadTarget = threadRef("shared"),
 ) {
-  const ref = threadRef("shared");
   const image = { id: "photo", name: "photo.png", mimeType: "image/png", sizeBytes: 1 };
   const saved = { ...image, dataUrl: "data:image/png;base64,AA==" };
   const changed = { ...image, dataUrl: "data:image/png;base64,AQ==" };
-  if (prompt) first.setPrompt("shared", prompt);
+  if (prompt) first.store.getState().setPrompt(ref, prompt);
   first.store.getState().addImages(ref, [
     {
       ...image,

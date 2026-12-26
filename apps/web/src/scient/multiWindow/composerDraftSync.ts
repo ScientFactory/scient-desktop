@@ -679,16 +679,16 @@ export function createComposerDraftCrossWindowSync<
     }
   }
 
-  function savedEdit(key: string, stored: P, baseline = synced.draftsByThreadKey.get(key)) {
-    const saved = stored.draftsByThreadKey?.[key] as PersistedDraft | undefined;
-    // Undo in the other editor can restore the sent text after this window
-    // has already adopted (and possibly cleared) its replacement.
+  function savedEdit(key: string, value: unknown, baseline = synced.draftsByThreadKey.get(key)) {
+    const saved = value as PersistedDraft | undefined;
+    const session = synced.draftThreadsByThreadKey.has(key);
+    // Undo in a thread can restore the sent text after we adopted its replacement.
+    // In a project draft the same text can be a new edit to that replacement.
     const adopted = adoptedReplies.get(key);
-    if (adopted && saved && sameMessage(adopted.sent, saved)) return null;
+    if (!session && adopted && saved && sameMessage(adopted.sent, saved)) return null;
     const previous = entriesOf(baseline);
     // A recovered draft may still have the pending file in memory. A cleared
     // reply has already given it to the sender. Its saved stub is unusable.
-    const session = synced.draftThreadsByThreadKey.has(key);
     return hasContent(saved) ? editAfterDiscard(saved, previous, new Set(), false, session) : null;
   }
 
@@ -756,9 +756,17 @@ export function createComposerDraftCrossWindowSync<
     live: ComposerThreadDraftState | undefined,
   ) {
     const draft = entriesOf(own);
-    const previous = entriesOf(baseline);
-    const saved = entriesOf(stored);
-    const cleared = options.clearedKeys.has(key) && !adoptedReplies.get(key)?.active;
+    const adopted = adoptedReplies.get(key);
+    const cleared = options.clearedKeys.has(key) && !adopted?.active;
+    // A recovered project draft keeps its uploads. For a thread reply, compare
+    // both saved versions without the sent attachments hidden from the editor.
+    const sent = adopted?.active && !synced.draftThreadsByThreadKey.has(key) ? adopted.sent : null;
+    function visibleDraft(value: unknown): Entries {
+      if (!sent || (!draftFiles(sent).length && !draftImages(sent).length)) return entriesOf(value);
+      return savedEdit(key, value, sent) ?? draftSettings(value);
+    }
+    const previous = visibleDraft(baseline);
+    const saved = visibleDraft(stored);
     const images = syncedImages.get(key) ?? [];
     // An empty thread has no row after a send. A vanished draft session,
     // however, is resolved separately by the discard and promotion paths.
@@ -899,7 +907,7 @@ export function createComposerDraftCrossWindowSync<
         ) {
           if (section !== "draftsByThreadKey") continue;
           const draft = savedDraftAfterClear(key, stored);
-          const edit = reply || draft ? savedEdit(key, stored, previous) : null;
+          const edit = reply || draft ? savedEdit(key, next[key], previous) : null;
           if (draft && edit) {
             // Keep the other editor's full draft, including its uploads.
             next[key] = withLiveDraftSettings(key, state.draftsByThreadKey[key], draft);
@@ -1025,7 +1033,7 @@ export function createComposerDraftCrossWindowSync<
         hasContent(saved) &&
         !sameMessage(entriesOf(synced.draftsByThreadKey.get(key)), saved)
       ) {
-        const edit = options.clearedKeys.has(key) ? savedEdit(key, stored) : saved;
+        const edit = options.clearedKeys.has(key) ? savedEdit(key, saved) : saved;
         const destination = redirect && scopedThreadKey(redirect);
         const moved = destination ? drafts[destination] : undefined;
         if (
@@ -1308,7 +1316,7 @@ export function createComposerDraftCrossWindowSync<
           const settings = emptyDraft ? settingsAfterClear(key, remote[key]) : null;
           // Removing a picture leaves the sent caption in storage. Only adopt it on failure.
           const draft = emptyDraft && !settings && savedDraftAfterClear(key, stored);
-          if (draft && !recovering && !savedEdit(key, stored)) continue;
+          if (draft && !recovering && !savedEdit(key, draft)) continue;
           // Show the reply before the upload settles so typing appends to it.
           // Keep the cleanup pending if storage still lists the sent attachments.
           let value = remote[key];
@@ -1318,7 +1326,7 @@ export function createComposerDraftCrossWindowSync<
             clearingReply(key, current) &&
             hasContent(value)
           ) {
-            value = savedEdit(key, stored, sendBaseline(key, value, current));
+            value = savedEdit(key, value, sendBaseline(key, value, current));
             if (!value) continue;
           }
           if (!sameJson(value, remote[key])) {
@@ -1440,18 +1448,18 @@ export function createComposerDraftCrossWindowSync<
       for (const section of KEYED_SECTIONS) {
         const remote = entriesOf(stored[section]);
         for (const key of changed[section]) {
-          // Keep comparing with the sent message until the cleaned reply is
-          // saved. Another edit or a picture can arrive before that write.
+          const cleanup = deleteIfUnchanged[section].has(key);
           if (
             section === "draftsByThreadKey" &&
-            deleteIfUnchanged[section].has(key) &&
+            (cleanup || options.clearedKeys.has(key)) &&
             options.hasLiveContent(store.getState().draftsByThreadKey[key])
           ) {
-            adoptedReplies.set(key, {
-              reply: entriesOf(remote[key]),
-              sent: adoptedReplies.get(key)?.sent ?? entriesOf(synced.draftsByThreadKey.get(key)),
-              active: true,
-            });
+            // The earlier send still needs its clear for release, but edits belong to the
+            // reply. Advance the baseline now unless sent attachments still need cleanup.
+            const sent =
+              adoptedReplies.get(key)?.sent ?? entriesOf(synced.draftsByThreadKey.get(key));
+            if (!cleanup) recordSync(section, key, remote, lastOurs);
+            adoptedReplies.set(key, { reply: entriesOf(remote[key]), sent, active: true });
             continue;
           }
           // The upload fallback still includes the sent pictures. When recovering into
