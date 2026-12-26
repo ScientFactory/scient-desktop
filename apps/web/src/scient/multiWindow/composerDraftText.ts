@@ -1,3 +1,4 @@
+import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { diffArrays } from "diff";
 
@@ -41,14 +42,37 @@ function changes(base: string[], text: string) {
   return edits;
 }
 
-export function unsentText(original: string, edited: string) {
+function trimCaption(original: string, edited: string) {
   if (!original || !edited) return edited;
-  if (edited.startsWith(original)) return edited.slice(original.length).trimStart();
-  if (edited.endsWith(original)) return edited.slice(0, -original.length).trimEnd();
-  return changes(tokens(original), edited)
-    .map((edit) => edit.text.trim())
-    .filter(Boolean)
-    .join(" ");
+  // Shared words in a rewrite do not prove that any of it has been sent.
+  // Only split off the intact caption, never a prefix of a longer word.
+  const wordEnd = /[\p{L}\p{M}\p{N}_]$/u;
+  const wordStart = /^[\p{L}\p{M}\p{N}_]/u;
+  if (edited.startsWith(original)) {
+    const rest = edited.slice(original.length);
+    if (!wordEnd.test(original) || !wordStart.test(rest)) return rest.trimStart();
+  }
+  if (edited.endsWith(original)) {
+    const rest = edited.slice(0, -original.length);
+    if (!wordEnd.test(rest) || !wordStart.test(original)) return rest.trimEnd();
+  }
+  return edited;
+}
+
+export function unsentText(original: string, edited: string) {
+  const trimmed = trimCaption(original, edited);
+  if (trimmed !== edited || !original) return trimmed;
+  // A chip inserted at the caret may split the caption. Move only the
+  // new chips, and only if that reveals the complete sent text.
+  const added = collectComposerContextReferences(edited).filter(
+    (ref) => !original.includes(ref.source),
+  );
+  if (!added.length) return edited;
+  let plain = edited;
+  for (const ref of added) plain = removeInlineContextReference(plain, ref.contextId).prompt;
+  const remainder = trimCaption(original, plain);
+  if (remainder === plain) return edited;
+  return [remainder, ...added.map((ref) => ref.source)].filter(Boolean).join(" ") + " ";
 }
 
 export function mergeDraftText(base: string, saved: string, local: string) {

@@ -179,6 +179,57 @@ function mergeAttachments(
   return [...merged.values()];
 }
 
+const contextFields = {
+  terminalContexts: "terminal",
+  previewAnnotations: "preview-annotation",
+  reviewComments: "review-comment",
+  threadContexts: "thread",
+  environmentContexts: "environment",
+} as const;
+
+// Keep each inline reference and its payload together. A field absent from
+// the merged result must also remove that field from the chosen message.
+function mergeContexts(local: Entries, previous: Entries, saved: Entries) {
+  const fields: Record<string, unknown> = {};
+  const removed = new Set<string>();
+  for (const [field, kind] of Object.entries(contextFields)) {
+    if (!local[field] && !previous[field] && !saved[field]) continue;
+    function byId(draft: Entries) {
+      const items = draft[field];
+      const records = new Map<string, unknown>();
+      for (const item of Array.isArray(items) ? items : []) {
+        const { id, contextId } = entriesOf(item);
+        if (typeof contextId === "string") records.set(contextId, item);
+        else if (typeof id === "string") records.set(toKindScopedComposerContextId(kind, id), item);
+      }
+      return records;
+    }
+    const before = byId(previous);
+    const mine = byId(local);
+    const merged = byId(saved);
+    for (const id of new Set([...before.keys(), ...mine.keys()])) {
+      const item = mergeWindowValue(mine.get(id), before.get(id), merged.get(id));
+      if (item) merged.set(id, item);
+      else {
+        merged.delete(id);
+        removed.add(id);
+      }
+    }
+    fields[field] = merged.size ? [...merged.values()] : undefined;
+  }
+  const reply = mergeWindowValue(local.replyTo, previous.replyTo, saved.replyTo);
+  fields.replyTo = reply;
+  for (const source of [previous, local, saved]) {
+    const id = entriesOf(source.replyTo).contextId;
+    if (typeof id === "string" && id !== entriesOf(reply).contextId) removed.add(id);
+  }
+  const clean = (text: string) => {
+    for (const id of removed) text = removeInlineContextReference(text, id).prompt;
+    return text;
+  };
+  return { fields, clean };
+}
+
 function withoutRemovedFiles(draft: Entries, files: unknown[]) {
   let prompt = typeof draft.prompt === "string" ? draft.prompt : "";
   for (const file of draftFiles(draft)) {
@@ -353,21 +404,25 @@ function editAfterDiscard(
   const addedFiles = files?.filter(({ id }) => !oldFiles.has(id));
   const attachments = draft.attachments.filter(({ id }) => !oldImages.has(id) && !pending.has(id));
   // A model change or a cleared composer must not bring back the previous message.
-  const changedContext = (
-    [
-      "terminalContexts",
-      "previewAnnotations",
-      "reviewComments",
-      "threadContexts",
-      "environmentContexts",
-      "replyTo",
-    ] as const
-  ).some((field) => draft[field] && !sameJson(draft[field], previous[field]));
+  const contexts = sent && !explicit ? mergeContexts(draft, previous, {}) : null;
+  if (contexts) {
+    prompt = contexts.clean(prompt);
+    original = contexts.clean(original);
+  }
+  const changedContext = [...Object.keys(contextFields), "replyTo"].some(
+    (field) => entriesOf(draft)[field] && !sameJson(entriesOf(draft)[field], previous[field]),
+  );
   const changedText = prompt.trim().length > 0 && prompt !== original;
   const addedAttachment = addedFile || attachments.length || pending.size;
   if (!explicit && !changedText && !changedContext && !addedAttachment) return null;
   if (sent && addedAttachment && !explicit) prompt = unsentText(original, prompt);
-  return { ...rest, prompt, attachments, ...(addedFiles?.length ? { files: addedFiles } : {}) };
+  return {
+    ...rest,
+    ...contexts?.fields,
+    prompt,
+    attachments,
+    ...(addedFiles?.length ? { files: addedFiles } : {}),
+  };
 }
 
 function revokeBlobUrl(url: string): void {
@@ -899,15 +954,19 @@ export function createComposerDraftCrossWindowSync<
     // The first writer may already be composing the next message. Put the
     // unsent portion beside it, whichever window writes second.
     function followUp(first: Entries, second: Entries) {
+      const contexts = mergeContexts(second, {}, first);
       const files = mergeAttachments("file", draftFiles(second), [], draftFiles(first));
       return {
         ...first,
         ...second,
+        ...contexts.fields,
         ...settings,
-        prompt: mergeDraftText(
-          "",
-          typeof first.prompt === "string" ? first.prompt : "",
-          typeof second.prompt === "string" ? second.prompt : "",
+        prompt: contexts.clean(
+          mergeDraftText(
+            "",
+            typeof first.prompt === "string" ? first.prompt : "",
+            typeof second.prompt === "string" ? second.prompt : "",
+          ),
         ),
         attachments: mergeAttachments("image", draftImages(second), [], draftImages(first)),
         files: files.length ? files : undefined,
@@ -932,7 +991,7 @@ export function createComposerDraftCrossWindowSync<
     }
     if (cleared && sends.has(key) && hasContent(draft) && hasContent(saved)) {
       const extra = savedEdit(key, stored, previous);
-      if (extra && (extra.attachments.length || extra.files?.length)) return followUp(extra, draft);
+      if (extra) return followUp(extra, draft);
     }
     const savedImages = draftImages(saved);
     // Clearing removes unseen pictures too. Undo can put the old pictures back
@@ -978,7 +1037,12 @@ export function createComposerDraftCrossWindowSync<
       return hasSettings(settings) ? { prompt: "", attachments: [], ...settings } : undefined;
     }
     const message = useSaved ? saved : draft;
-    const localPrompt = withoutRemovedFiles(message, files);
+    const contexts = cleared ? null : mergeContexts(draft, previous, saved);
+    const concurrentRewrite = !cleared && !draft.prompt && saved.prompt !== previous.prompt;
+    const localPrompt = withoutRemovedFiles(
+      concurrentRewrite ? withoutPictures(saved, removed) : message,
+      files,
+    );
     const clean = (value: Entries) => withoutRemovedFiles(withoutPictures(value, removed), files);
     const prompt =
       useSaved || cleared || remoteSend || !saved.prompt || !localPrompt
@@ -986,8 +1050,9 @@ export function createComposerDraftCrossWindowSync<
         : mergeDraftText(clean(previous), clean(saved), localPrompt);
     return {
       ...message,
+      ...contexts?.fields,
       ...settings,
-      prompt,
+      prompt: contexts ? contexts.clean(prompt) : prompt,
       attachments,
       files: files.length ? files : undefined,
     };
@@ -1778,6 +1843,7 @@ export function createComposerDraftCrossWindowSync<
 
   function markCleared(key: string, sent = false) {
     if (sent) sends.set(key, randomUUID());
+    else sends.delete(key);
     options.clearedKeys.add(key);
     // Erasing while retyping still edits the same reply. Only an explicit
     // clear starts a new message before cleanup has finished.

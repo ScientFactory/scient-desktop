@@ -40,8 +40,8 @@ new window, and Scient after a restart, starts with the filter you chose last.
 - **Threads and conversations.** A message sent in one window appears in every
   window that shows that thread.
 - **Drafts.** Windows share drafts. Edits to different parts of a message combine.
-  If two windows rewrite the same words, check both versions in the composer
-  before sending. If you add or replace an attachment while another window
+  If two edits overlap or add text at the same spot, check both versions in
+  the composer before sending. If you add or replace an attachment while another window
   sends the message, the attachment stays in a new draft with your new text.
 - **Files and tabs.** Windows share saved files. Each window keeps its own
   tabs, tab order, active view and panel size. You can read a PDF in one
