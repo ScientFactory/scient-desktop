@@ -240,6 +240,28 @@ describe("an edit in the mounted math field", () => {
       expect(_fixture.source).toMatch(/\\\[a \+ b\\\]\s+T\s+\\\[c \+ d\\\]/u);
     });
   });
+
+  it("changes an equation's label from its Label field and leaves the formula", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await mount(
+      _fixture,
+      "Before.\n\n\\begin{equation}\\label{eq:a}c = d\\end{equation}\n\nAfter.",
+    );
+    const original = _fixture.source;
+    await openField(_fixture);
+    const label = _fixture.host.querySelector<HTMLTextAreaElement>(
+      "[aria-label='Equation reference label']",
+    )!;
+    await userEvent.click(label);
+    await act(() => label.select());
+    await userEvent.keyboard("eq:uno");
+    await act(() => label.blur());
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock(100);
+      expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
+    });
+  });
 });
 
 // SCIENT-FORK:START ? use the mounted owner and admission clock above.
