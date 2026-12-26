@@ -1497,6 +1497,7 @@ it.layer(TestLayer)("Scient Agent loop mode", (it) => {
     { name: "retires the agent, message unsent, when the agent refuses", cleanup: "refused" },
     { name: "retires the agent, message unsent, when the loop is still on", cleanup: "ignored" },
     { name: "retires the agent on a Stop while the agent does not answer", cleanup: "silent" },
+    { name: "retires the agent, message unsent, when the agent never answers", cleanup: "late" },
   ] as const)("after a failed cleanup $name", ({ cleanup }) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1514,7 +1515,8 @@ it.layer(TestLayer)("Scient Agent loop mode", (it) => {
               isEnd(frame) && (++ends === 1 || cleanup === "refused")
                 ? "The agent is busy."
                 : undefined,
-            silentReply: (frame) => isEnd(frame) && ends === 2 && cleanup === "silent",
+            silentReply: (frame) =>
+              isEnd(frame) && ends === 2 && (cleanup === "silent" || cleanup === "late"),
             holdReply: (frame) =>
               Effect.gen(function* () {
                 if (isEnd(frame) && ends === 2) {
@@ -1541,6 +1543,8 @@ it.layer(TestLayer)("Scient Agent loop mode", (it) => {
         yield* Deferred.await(asked);
         // A recorded Stop is looked for once a second while the agent leaves the request open.
         if (cleanup === "silent") yield* TestClock.adjust("1 second");
+        // Without a Stop the wait for the agent's answer runs out.
+        if (cleanup === "late") yield* TestClock.adjust("10 seconds");
         const second = yield* Fiber.join(starting);
         const sent = () =>
           h.peer.state.frames.flatMap((frame) => (frame.type === "prompt" ? [frame.message] : []));

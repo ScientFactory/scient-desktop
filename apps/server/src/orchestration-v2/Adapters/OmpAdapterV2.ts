@@ -2254,7 +2254,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 const ended = yield* unlessStopped(
                   client.prompt({ message: OMP_LOOP_OFF_COMMAND }).pipe(
                     Effect.andThen(client.getState()),
-                    Effect.map((after) => !ompLoopNeedsPrompt(after.loop)),
+                    // Only the agent saying so counts: a state without the loop confirms nothing.
+                    Effect.map((after) => after.loop === null),
                     Effect.timeoutOption(OMP_LOOP_END_WAIT),
                     Effect.map(Option.getOrElse(() => false)),
                     Effect.orElseSucceed(() => false),
