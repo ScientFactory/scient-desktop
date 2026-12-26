@@ -2104,7 +2104,8 @@ function LatexInlineCommandView({
   const statementLabel = useLatexReferenceState(name === "label" ? editor : null, (current) => {
     if (name !== "label" || !current) return false;
     const position = getPos();
-    if (typeof position !== "number") return false;
+    // Undo can shorten the document one render before this view goes away.
+    if (typeof position !== "number" || position > current.state.doc.content.size) return false;
     const resolved = current.state.doc.resolve(position);
     for (let depth = resolved.depth; depth > 0; depth--)
       if (resolved.node(depth).type.name === "latexScientific") return true;
@@ -4334,7 +4335,10 @@ function LatexRichPreviewView({
       line === "cc" ? languageLabels.cc : line === "encl" ? languageLabels.encl : null;
     // The closing prints the signer current in its letter.
     const position = line === "closing" ? getPos() : undefined;
-    const $position = typeof position === "number" ? editor.state.doc.resolve(position) : null;
+    const $position =
+      typeof position === "number" && position <= editor.state.doc.content.size
+        ? editor.state.doc.resolve(position)
+        : null;
     const letter = $position
       ? Array.from({ length: $position.depth + 1 }, (_, depth) => $position.node(depth))
           .reverse()
