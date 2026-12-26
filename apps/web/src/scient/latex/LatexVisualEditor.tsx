@@ -9891,10 +9891,22 @@ function LatexVisualEditorReady(
             .run();
         // Paste a complete display as a block. Admitting its live editor here would
         // measure the transient field and redirect subsequent typing into the paste.
-        return editor.commands.insertContent({
+        const done = editor.commands.insertContent({
           type: "latexDisplayMath",
           attrs: pasted.attributes,
         });
+        // At a paragraph's end the insertion leaves the new display selected, which
+        // opens its field: the caret goes after it instead.
+        const { selection, doc } = editor.state;
+        if (
+          done &&
+          selection instanceof NodeSelection &&
+          selection.node.type.name === "latexDisplayMath"
+        )
+          editor.view.dispatch(
+            editor.state.tr.setSelection(afterLocalEdit(doc, selection.from)).scrollIntoView(),
+          );
+        return done;
       },
       handleDrop(view, event, slice, moved) {
         const items = view.dragging && view.editable ? selectedItems(view.state) : null;
