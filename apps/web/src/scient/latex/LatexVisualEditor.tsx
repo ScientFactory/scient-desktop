@@ -14738,26 +14738,41 @@ function LatexVisualEditorReady(
                                 relativePath={props.rootRelativePath ?? props.relativePath}
                                 targets={
                                   targetIndex && editor
-                                    ? Array.from(targetIndex.labels, ([key, target]) => {
-                                        const node = editor.state.doc.nodeAt(target.position);
-                                        const title =
-                                          target.kind === "heading"
-                                            ? node?.textContent
-                                            : targetIndex.floatContents.find(
-                                                (entry) => entry.position === target.position,
-                                              )?.title;
-                                        return {
-                                          key,
-                                          title: [target.title ?? gt`Equation`, target.number]
-                                            .filter(Boolean)
-                                            .join(" "),
-                                          detail: [title, key].filter(Boolean).join(" · "),
-                                          command:
-                                            target.kind === "equation"
-                                              ? ("eqref" as const)
-                                              : ("ref" as const),
-                                        };
-                                      })
+                                    ? [
+                                        ...Array.from(targetIndex.labels, ([key, target]) => {
+                                          const node = editor.state.doc.nodeAt(target.position);
+                                          const title =
+                                            target.kind === "heading"
+                                              ? node?.textContent
+                                              : targetIndex.floatContents.find(
+                                                  (entry) => entry.position === target.position,
+                                                )?.title;
+                                          return {
+                                            key,
+                                            title: [target.title ?? gt`Equation`, target.number]
+                                              .filter(Boolean)
+                                              .join(" "),
+                                            detail: [title, key].filter(Boolean).join(" · "),
+                                            command:
+                                              target.kind === "equation"
+                                                ? ("eqref" as const)
+                                                : ("ref" as const),
+                                          };
+                                        }),
+                                        // A label on a list item or in a sentence is a target too.
+                                        ...(targetInventory?.targets ?? [])
+                                          .filter(
+                                            (target) =>
+                                              !target.duplicate &&
+                                              !targetIndex.labels.has(target.key),
+                                          )
+                                          .map((target) => ({
+                                            key: target.key,
+                                            title: target.key,
+                                            detail: "",
+                                            command: "ref" as const,
+                                          })),
+                                      ]
                                     : undefined
                                 }
                                 unresolved={
@@ -14766,9 +14781,7 @@ function LatexVisualEditorReady(
                                         ...new Set([
                                           ...targetInventory.unresolved,
                                           ...targetInventory.targets
-                                            .filter(
-                                              (t) => t.duplicate || !targetIndex.labels.has(t.key),
-                                            )
+                                            .filter((t) => t.duplicate)
                                             .map((t) => t.key),
                                         ]),
                                       ]

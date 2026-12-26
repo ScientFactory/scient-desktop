@@ -37,7 +37,7 @@ it("invalidates changed results and refuses duplicate candidates and cancellatio
   expect(onCopyEntries).not.toHaveBeenCalled();
 });
 
-it("exposes missing targets and disables unknown or duplicate navigation", async () => {
+it("exposes missing targets, refuses a duplicate label and takes one not written yet", async () => {
   const onInsert = vi.fn(),
     onVisit = vi.fn();
   const label = { key: "lost", title: "Figure 1", detail: "Sample", command: "ref" as const };
@@ -57,9 +57,13 @@ it("exposes missing targets and disables unknown or duplicate navigation", async
   await expect.element(page.getByRole("button", { name: /Figure 1/ }).first()).toBeDisabled();
   const manual = page.getByRole("button", { name: "Insert", exact: true });
   const field = document.querySelector<HTMLInputElement>(".scient-writing-reference-key input")!;
-  await userEvent.fill(field, "absent");
+  await userEvent.fill(field, "lost");
   await expect.element(manual).toBeDisabled();
   await userEvent.keyboard("{Enter}");
   expect(onVisit).not.toHaveBeenCalled();
   expect(onInsert).not.toHaveBeenCalled();
+  // Keys LaTeX accepts are taken as typed.
+  await userEvent.fill(field, "sec:later&more");
+  await userEvent.keyboard("{Enter}");
+  expect(onInsert).toHaveBeenCalledWith("ref", "sec:later&more");
 });
