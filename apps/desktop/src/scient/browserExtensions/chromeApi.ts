@@ -1,0 +1,459 @@
+/**
+ * The only file that knows `electron-chrome-extensions`; its private parts are named in `Internals`.
+ * The library's own list of tabs and windows is replaced by views of Scient's, never a copy.
+ */
+import * as Electron from "electron";
+
+import type { DesktopBrowserExtensionAction } from "@t3tools/contracts/scient/desktopBrowserExtensions";
+import {
+  activePreviewTab,
+  lastPreviewWindow,
+  previewTabs,
+  watchPreviewTabs,
+  type PreviewTab,
+} from "../multiWindow/previewTabs.ts";
+import { matchesWindowQuery, splitWindowQuery, type WindowQuery } from "./tabQuery.ts";
+
+type Handler = (event: ExtensionEvent, ...args: never[]) => unknown;
+interface ExtensionEvent {
+  readonly extension: Electron.Extension;
+}
+interface MessageEvent {
+  readonly type: string;
+  readonly senderFrame?: { readonly url: string } | null;
+  readonly serviceWorker?: { readonly scope: string };
+}
+interface TabDetails {
+  id: number;
+  windowId: number;
+  active: boolean;
+  index: number;
+}
+interface WindowDetails {
+  type: string;
+  tabs: TabDetails[];
+}
+interface Popup extends NodeJS.EventEmitter {
+  readonly browserWindow?: Electron.BrowserWindow;
+  isDestroyed(): boolean;
+  destroy(): void;
+}
+/** What this file uses of the library beyond its public interface, as of 4.10.0. */
+interface Internals {
+  readonly ctx: {
+    readonly router: {
+      readonly handlers: Map<string, unknown>;
+      handle(name: string, handler: Handler): void;
+      broadcastEvent(name: string, ...args: unknown[]): void;
+      onExtensionMessage(event: MessageEvent, extensionId: string, ...rest: unknown[]): unknown;
+    };
+    readonly store: NodeJS.EventEmitter & Record<string, unknown>;
+  };
+  readonly api: {
+    readonly browserAction: {
+      popup?: Popup | undefined;
+      readonly actionMap: Map<string, ActionDetails & { tabs: Record<number, ActionDetails> }>;
+      onUpdate(): void;
+      activateClick(details: {
+        extensionId: string;
+        tabId: number;
+        anchorRect: Electron.Rectangle;
+      }): void;
+      handleCRXRequest(request: { url: string }): Response;
+    };
+    readonly tabs: {
+      getTabDetails(tab: Electron.WebContents): TabDetails;
+      createTabDetails(tab: Electron.WebContents): TabDetails;
+      onActivated(tabId: number): void;
+      query(event: ExtensionEvent, query: object): TabDetails[];
+      update(event: ExtensionEvent, tabId: number, props: object): Promise<unknown>;
+    };
+    readonly windows: {
+      getWindowDetails(window: Electron.BrowserWindow): WindowDetails;
+      createWindowDetails(window: Electron.BrowserWindow): WindowDetails;
+    };
+  };
+}
+interface ActionDetails {
+  title?: string;
+  text?: string;
+  color?: string | ReadonlyArray<number>;
+}
+
+export interface ChromeApiHost {
+  readonly preloadPath: string;
+  /** Opens a web page as a tab of the same profile, from one of its tabs. */
+  readonly openPage: (from: PreviewTab, url: string) => void;
+  /** An extension's icon, badge or title changed, or another tab became current. */
+  readonly onChange: () => void;
+}
+export type ChromeApi = Awaited<ReturnType<typeof makeChromeApi>>;
+
+const NEW_TAB_MS = 10_000;
+const POPUP_CLOSE_MS = 250;
+/** A popup not shown by then won't be; the next press opens a new one. */
+const POPUP_LOAD_MS = 3_000;
+const isWebPage = (url: string) => /^https?:\/\//i.test(url);
+const byte = (value: number) => Math.round(value).toString(16).padStart(2, "0");
+const cssColor = (color: ActionDetails["color"]) =>
+  color === undefined || typeof color === "string"
+    ? color
+    : `#${byte(color[0] ?? 0)}${byte(color[1] ?? 0)}${byte(color[2] ?? 0)}`;
+
+/** The extension APIs for one browser session. A session has one, kept for as long as it lives. */
+export async function makeChromeApi(session: Electron.Session, host: ChromeApiHost) {
+  // Loaded at first use: the library changes Electron's schemes if it runs before the app is ready.
+  const { ElectronChromeExtensions } = await import("electron-chrome-extensions");
+  // It would register its preload from a path that a bundle doesn't have.
+  (
+    ElectronChromeExtensions.prototype as unknown as { prependPreload: () => Promise<void> }
+  ).prependPreload = async () => {};
+
+  /** Windows the extensions opened for their own pages, each from a tab. */
+  const ownWindows = new Map<
+    Electron.BrowserWindow,
+    { readonly extensionId: string; readonly tabId: string | undefined }
+  >();
+  const tabs = () => previewTabs().filter(({ guest }) => guest.session === session);
+  const tabOf = (guest: Electron.WebContents) => tabs().find((tab) => tab.guest === guest);
+  const lastWindow = () => {
+    const last = lastPreviewWindow();
+    return tabs().some(({ window }) => window === last) ? last : undefined;
+  };
+  const windowOf = (page: Electron.WebContents) =>
+    tabOf(page)?.window ?? [...ownWindows.keys()].find((window) => window.webContents === page);
+  const activeIn = (window: Electron.BrowserWindow) => {
+    if (ownWindows.has(window)) return window.webContents;
+    const active = activePreviewTab(window)?.guest;
+    return active?.session === session ? active : undefined;
+  };
+
+  /** The tab in use, of this session's; another profile's may be in front of it. */
+  const currentTab = () => {
+    const window = lastWindow();
+    const guest = window && activeIn(window);
+    return (guest && tabOf(guest)) ?? tabs()[0];
+  };
+  /** A page of an extension's own opens web pages as tabs beside the one it came from. */
+  const follow = (page: Electron.WebContents, tabId: string | undefined, onOpen?: () => void) => {
+    const open = (url: string) => {
+      const tab = tabs().find((each) => each.tabId === tabId) ?? currentTab();
+      if (!tab || !isWebPage(url)) return;
+      host.openPage(tab, url);
+      onOpen?.();
+    };
+    page.setWindowOpenHandler(({ url }) => {
+      open(url);
+      return { action: "deny" };
+    });
+    page.on("will-navigate", (event) => {
+      if (event.url.startsWith("chrome-extension://")) return;
+      event.preventDefault();
+      open(event.url);
+    });
+  };
+
+  const openOwnWindow = async (
+    extension: Electron.Extension,
+    url: string,
+    size?: { width?: number; height?: number },
+  ) => {
+    const from = currentTab();
+    const parent = from?.window;
+    const window = new Electron.BrowserWindow({
+      width: size?.width ?? 800,
+      height: size?.height ?? 600,
+      title: extension.name,
+      autoHideMenuBar: true,
+      webPreferences: { session, sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    ownWindows.set(window, { extensionId: extension.id, tabId: from?.tabId });
+    const close = () => window.destroy();
+    parent?.once("closed", close);
+    window.once("closed", () => {
+      ownWindows.delete(window);
+      parent?.off("closed", close);
+    });
+    follow(window.webContents, from?.tabId);
+    await window.loadURL(url);
+    return window;
+  };
+
+  /** Scient opens the tab through its own path; the answer is the page that then appears. */
+  const openTab = async (extension: Electron.Extension, url: string | undefined) => {
+    const address = new URL(url ?? "about:blank", extension.url).href;
+    if (address.startsWith(extension.url)) {
+      const window = await openOwnWindow(extension, address);
+      return [window.webContents, window] as const;
+    }
+    const from = currentTab();
+    if (!from || !isWebPage(address)) throw new Error("This page can't be opened from here");
+    const before = new Set(tabs().map(({ guest }) => guest));
+    const { promise, resolve, reject } = Promise.withResolvers<PreviewTab>();
+    const stop = watchPreviewTabs(() => {
+      // The new tab in front; an agent may open others in the background meanwhile.
+      const opened = tabs().find(
+        ({ guest, window }) => !before.has(guest) && activeIn(window) === guest,
+      );
+      if (opened) resolve(opened);
+    });
+    // oxlint-disable-next-line effecttsgo/global-timers -- The extension's call runs outside Effect.
+    const timer = setTimeout(() => reject(new Error("The page did not open")), NEW_TAB_MS);
+    host.openPage(from, address);
+    try {
+      const { guest, window } = await promise;
+      return [guest, window] as const;
+    } finally {
+      stop();
+      clearTimeout(timer);
+    }
+  };
+
+  const library = new ElectronChromeExtensions({
+    session,
+    // Scient decides what an extension may do; nothing beyond its checked package yet.
+    requestPermissions: async () => false,
+  });
+  const { ctx, api } = library as unknown as Internals;
+  const { router, store } = ctx;
+
+  const pages = () => [
+    ...tabs().map(({ guest }) => guest),
+    ...[...ownWindows.keys()].map((window) => window.webContents),
+  ];
+  const view = (get: () => unknown) => ({ get, set: () => {} });
+  Object.defineProperties(store, {
+    tabs: view(() => new Set(pages())),
+    windows: view(() => new Set([...tabs().map(({ window }) => window), ...ownWindows.keys()])),
+    lastFocusedWindowId: view(() => lastWindow()?.id),
+    tabToWindow: { value: { get: windowOf, set: () => {}, delete: () => {} } },
+    windowToActiveTab: { value: { get: activeIn, set: () => {} } },
+  });
+  // Its own bookkeeping would close or detach what Scient holds.
+  Object.assign(store, { addTab: () => {}, removeTab: () => {}, removeWindow: async () => {} });
+
+  // Answers come from the page as it is now. The cache stays the last state told to extensions,
+  // which `tabs.onUpdated` compares against.
+  const told = store.tabDetailsCache as Map<number, TabDetails>;
+  api.tabs.getTabDetails = (page) => {
+    const before = told.get(page.id);
+    const now = api.tabs.createTabDetails(page);
+    if (before) told.set(page.id, before);
+    return now;
+  };
+  const describeWindow = api.windows.createWindowDetails.bind(api.windows);
+  api.windows.createWindowDetails = (window) => {
+    const details = describeWindow(window);
+    if (ownWindows.has(window)) details.type = "popup";
+    details.tabs = pages()
+      .filter((page) => windowOf(page) === window)
+      .map((page) => api.tabs.getTabDetails(page));
+    return details;
+  };
+  api.windows.getWindowDetails = api.windows.createWindowDetails;
+  api.tabs.onActivated = () => {};
+  api.browserAction.onUpdate = host.onChange;
+
+  const ownWindow = (id: number) => [...ownWindows.keys()].find((window) => window.id === id);
+  const handlers: Record<string, Handler> = {
+    "tabs.query": (event, query: WindowQuery = {}) => {
+      const { windows, rest } = splitWindowQuery(query);
+      const last = lastWindow()?.id;
+      return api.tabs
+        .query(event, rest)
+        .filter(({ windowId }) =>
+          matchesWindowQuery(windows, windowId, last, ownWindow(windowId) ? "popup" : "normal"),
+        )
+        .map((tab, index) => ({ ...tab, index }));
+    },
+    "tabs.create": async ({ extension }, details: { url?: string } = {}) =>
+      api.tabs.getTabDetails((await openTab(extension, details.url))[0]),
+    "tabs.update": async (event, first: number | object, second?: object) => {
+      const props = { ...(typeof first === "object" ? first : second) } as { active?: boolean };
+      const page =
+        typeof first === "number" ? pages().find(({ id }) => id === first) : currentTab()?.guest;
+      if (!page) return undefined;
+      if (props.active) ownWindow(windowOf(page)?.id ?? -1)?.focus();
+      delete props.active;
+      return await api.tabs.update(event, page.id, props);
+    },
+    "tabs.remove": (_event, ids: number | ReadonlyArray<number>) => {
+      for (const id of [ids].flat()) {
+        const window = [...ownWindows.keys()].find(({ webContents }) => webContents.id === id);
+        if (!window) throw new Error("An extension can't close Scient's tabs");
+        window.destroy();
+      }
+    },
+    "windows.create": async (
+      { extension },
+      details: { url?: string | string[]; width?: number; height?: number } = {},
+    ) => {
+      const url = new URL([details.url ?? ""].flat()[0] ?? "", extension.url).href;
+      if (!url.startsWith(extension.url)) {
+        const [, window] = await openTab(extension, url);
+        return api.windows.createWindowDetails(window);
+      }
+      return api.windows.createWindowDetails(await openOwnWindow(extension, url, details));
+    },
+    "windows.update": (_event, id: number, props: { focused?: boolean } = {}) => {
+      const window = ownWindow(id);
+      if (props.focused) window?.focus();
+      return window && api.windows.createWindowDetails(window);
+    },
+    "windows.remove": (_event, id: number) => ownWindow(id)?.destroy(),
+  };
+  for (const [name, handler] of Object.entries(handlers)) router.handle(name, handler);
+  // Its toolbar element's own entry points, which ask for no extension.
+  for (const name of ["getState", "activate", "addObserver", "removeObserver"])
+    router.handlers.delete(`browserAction.${name}`);
+  // A message says which extension it is from; the page or worker it came from must be that one's.
+  const onMessage = router.onExtensionMessage.bind(router);
+  router.onExtensionMessage = async (event, extensionId, ...rest) => {
+    const from = event.type === "frame" ? event.senderFrame?.url : event.serviceWorker?.scope;
+    if (!extensionId || !from?.startsWith(`chrome-extension://${extensionId}/`))
+      throw new Error("Unknown extension");
+    return await onMessage(event, extensionId, ...rest);
+  };
+  /** Pressing the button closes its open popup first, by taking the focus: that press is a close. */
+  let closed = { id: "", tabId: "", at: 0 };
+  let opening = { id: "", tabId: "", at: 0 };
+  library.on("browser-action-popup-created", (popup: Popup) => {
+    const from = opening;
+    const window = popup.browserWindow;
+    if (!window) return;
+    follow(window.webContents, from.tabId, () => window.close());
+    window.once("closed", () => {
+      closed = { ...from, at: performance.now() };
+    });
+  });
+
+  const known = new WeakSet<Electron.WebContents>();
+  let activeId: number | undefined;
+  let lastId: number | undefined;
+  const sync = () => {
+    for (const { guest } of tabs()) {
+      if (known.has(guest)) continue;
+      known.add(guest);
+      store.emit("tab-added", guest);
+      const { id } = guest;
+      guest.once("destroyed", () => store.emit("tab-removed", id));
+    }
+    const window = lastWindow();
+    const active = window && activeIn(window);
+    if (window?.id !== lastId) router.broadcastEvent("windows.onFocusChanged", window?.id ?? -1);
+    if (active && active.id !== activeId)
+      router.broadcastEvent("tabs.onActivated", { tabId: active.id, windowId: window.id });
+    if (active?.id !== activeId) host.onChange();
+    lastId = window?.id;
+    activeId = active?.id;
+  };
+  sync();
+  const unwatch = watchPreviewTabs(sync);
+
+  const preloads = ["frame", "service-worker"] as const;
+  const usePreloads = () => {
+    for (const type of preloads)
+      session.registerPreloadScript({
+        id: `scient-extension-${type}`,
+        type,
+        filePath: host.preloadPath,
+        includeGlobs: ["chrome-extension://*/*"],
+      });
+  };
+  const dropPreloads = () => {
+    for (const type of preloads) session.unregisterPreloadScript(`scient-extension-${type}`);
+  };
+  const closeOwn = (id: string) => {
+    api.browserAction.popup?.destroy();
+    api.browserAction.popup = undefined;
+    for (const [window, { extensionId }] of ownWindows) if (extensionId === id) window.destroy();
+  };
+
+  return {
+    /** Loads an unpacked extension; its id must be the expected one. */
+    async load(id: string, folder: string) {
+      if (session.extensions.getExtension(id)) return;
+      if (session.extensions.getAllExtensions().length === 0) usePreloads();
+      try {
+        const loaded = await session.extensions.loadExtension(folder);
+        if (loaded.id === id) return;
+        session.extensions.removeExtension(loaded.id);
+        throw new Error("The package has another identity");
+      } catch (error) {
+        if (session.extensions.getAllExtensions().length === 0) dropPreloads();
+        throw error;
+      }
+    },
+    unload(id: string) {
+      if (!session.extensions.getExtension(id)) return;
+      closeOwn(id);
+      session.extensions.removeExtension(id);
+      if (session.extensions.getAllExtensions().length === 0) dropPreloads();
+    },
+    /** Its session will not be used again. */
+    dispose: unwatch,
+    /** Empties the storage a loaded extension keeps for itself, from a page of its own. */
+    async clearStorage(id: string) {
+      const window = new Electron.BrowserWindow({
+        show: false,
+        webPreferences: { session, sandbox: true, contextIsolation: true },
+      });
+      try {
+        await window.loadURL(`chrome-extension://${id}/manifest.json`);
+        await window.webContents.executeJavaScript(
+          "Promise.all([chrome.storage?.local?.clear(), chrome.storage?.sync?.clear()]).then(() => true)",
+        );
+      } finally {
+        window.destroy();
+      }
+    },
+    /** The toolbar button as a tab shows it. */
+    async action(id: string, guest?: Electron.WebContents) {
+      const details = api.browserAction.actionMap.get(id);
+      if (!details) return undefined;
+      const { tabs: byTab, ...shared } = details;
+      const { title, text, color } = { ...shared, ...(guest && byTab[guest.id]) };
+      const image = api.browserAction.handleCRXRequest({
+        url: `crx://extension-icon/${id}/32/2?tabId=${guest?.id ?? ""}`,
+      });
+      const icon = image.ok ? Buffer.from(await image.arrayBuffer()).toString("base64") : undefined;
+      const badgeColor = cssColor(color);
+      return {
+        ...(title ? { title } : {}),
+        ...(text ? { badge: text } : {}),
+        ...(badgeColor ? { badgeColor } : {}),
+        ...(icon ? { icon: `data:image/png;base64,${icon}` } : {}),
+      } satisfies DesktopBrowserExtensionAction;
+    },
+    /** A press of the toolbar button: its popup opens under it, or closes. */
+    activate(id: string, tab: PreviewTab, anchorRect: Electron.Rectangle) {
+      if (tab.guest.session !== session || !session.extensions.getExtension(id)) return;
+      const { tabId } = tab;
+      const again = closed.id === id && closed.tabId === tabId;
+      if (again && performance.now() - closed.at < POPUP_CLOSE_MS) return;
+      const popup = api.browserAction.popup;
+      if (popup?.browserWindow && !popup.browserWindow.isVisible()) {
+        // Still loading: a second press would close it before it was ever seen.
+        const same = opening.id === id && opening.tabId === tabId;
+        if (same && performance.now() - opening.at < POPUP_LOAD_MS) return;
+        popup.destroy();
+        api.browserAction.popup = undefined;
+      }
+      opening = { id, tabId, at: performance.now() };
+      // The library measures from the window's outer corner, which a maximized window on Windows
+      // has off the screen; the button's place is the page's.
+      const outer = tab.window.getBounds();
+      const inner = tab.window.getContentBounds();
+      const anchor = {
+        ...anchorRect,
+        x: anchorRect.x + inner.x - outer.x,
+        y: anchorRect.y + inner.y - outer.y - (outer.height - inner.height),
+      };
+      api.browserAction.activateClick({
+        extensionId: id,
+        tabId: tab.guest.id,
+        anchorRect: anchor,
+      });
+    },
+  };
+}

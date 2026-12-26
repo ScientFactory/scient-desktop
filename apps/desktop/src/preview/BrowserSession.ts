@@ -25,6 +25,10 @@ import { m } from "../i18n/messages.ts";
 import { openMediaSettings } from "../scient/permissions/mediaSettings.ts";
 import { keepSessionCookies } from "../scient/accounts/keepSessionCookies.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — requests have one owner per session.
+import { rewriteRequestHeaders } from "./sessionWebRequest.ts";
+import { clearSiteStorage } from "../scient/browserExtensions/clearSiteStorage.ts";
+// SCIENT-FORK:END
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 
 const PREVIEW_PARTITION_PREFIX = SCIENT_DESKTOP_IDENTITY.previewPartitionPrefix;
@@ -958,9 +962,12 @@ ${{ url: truncateForPrompt(url) }}`),
           const clientHints = lowEntropyClientHints(process.versions.chrome, platform);
           const electronUserAgent = session.defaultSession.getUserAgent();
           // Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them.
-          browserSession.webRequest.onBeforeSendHeaders(
-            { urls: ["http://*/*", "https://*/*"] },
-            ({ url, resourceType, requestHeaders }, callback) => {
+          // SCIENT-FORK:START — a session keeps one listener per event, so requests have one owner.
+          rewriteRequestHeaders(browserSession, {
+            owner: "browser",
+            urls: ["http://*/*", "https://*/*"],
+            rewrite: ({ url, resourceType }, requestHeaders) => {
+              // SCIENT-FORK:END
               let next = requestHeaders;
               if (
                 (resourceType === "mainFrame" || resourceType === "subFrame") &&
@@ -973,9 +980,11 @@ ${{ url: truncateForPrompt(url) }}`),
                 const name = Object.keys(next).find((key) => key.toLowerCase() === "user-agent");
                 if (name !== undefined) next = { ...next, [name]: electronUserAgent };
               }
-              callback(next === requestHeaders ? {} : { requestHeaders: next });
+              // SCIENT-FORK:START — the owner answers for every participant.
+              return next;
             },
-          );
+          });
+          // SCIENT-FORK:END
           return browserSession;
         },
         catch: (cause) =>
@@ -1014,16 +1023,9 @@ ${{ url: truncateForPrompt(url) }}`),
         ([partition, browserSession]) =>
           Effect.gen(function* () {
             const cleared = yield* Effect.tryPromise({
-              try: () =>
-                browserSession.clearStorageData({
-                  storages: [
-                    "cookies",
-                    "localstorage",
-                    "indexdb",
-                    "serviceworkers",
-                    "cachestorage",
-                  ],
-                }),
+              // SCIENT-FORK:START — clearing sites leaves a running extension and its settings.
+              try: () => clearSiteStorage(browserSession),
+              // SCIENT-FORK:END
               catch: (cause) =>
                 new BrowserSessionStorageClearError({
                   partition,

@@ -9,6 +9,13 @@ import {
   previewOwners,
   returnPreviewFocus,
 } from "./previewHostWindows.ts";
+import {
+  choosePreviewTab,
+  focusPreviewWindow,
+  forgetPreviewTab,
+  showPreviewTab,
+  usePreviewTab,
+} from "./previewTabs.ts";
 
 type Request = Parameters<NonNullable<DesktopBridge["previewSurface"]>>[0];
 interface Surface {
@@ -64,7 +71,9 @@ function watchRenderer(owner: Electron.BrowserWindow) {
   // The app cancels external links in will-navigate, after navigation starts.
   // Only a committed main-frame load invalidates the renderer's leases.
   host.on("did-navigate", release);
+  if (owner.isFocused()) focusPreviewWindow(owner);
   owner.on("focus", () => {
+    focusPreviewWindow(owner);
     for (const surface of surfaces.values()) {
       if (surface.owner !== owner || !surface.guest) continue;
       const pending = consumeAgentFocusReturn(surface.guest, host);
@@ -78,6 +87,7 @@ export function disposePreviewSurface(tabId: string) {
   const current = surfaces.get(tabId);
   if (!current) return;
   surfaces.delete(tabId);
+  forgetPreviewTab(tabId);
   clearTimeout(current.expiry);
   current.owner.off("closed", current.closed);
   if (!current.owner.isDestroyed()) current.owner.contentView.removeChildView(current.view);
@@ -148,8 +158,11 @@ function createSurface(
   });
   frame.once("did-attach-webview", (event, guest) => {
     current.guest = guest;
+    showPreviewTab({ tabId, guest, window: current.owner });
+    choosePreviewTab(tabId, layout?.selected === true);
     guest.on("input-event", (_event, input) => {
       if (input.type === "mouseDown" && current.lease && !current.owner.isDestroyed()) {
+        usePreviewTab(tabId);
         consumeAgentFocusReturn(guest, current.owner.webContents);
         current.owner.webContents.send(PREVIEW_SURFACE_CHANNEL, current.lease);
       }
@@ -217,6 +230,7 @@ export async function updatePreviewSurface(
       owner.once("closed", current.closed);
       previewOwners.set(current.view.webContents, owner);
       owner.contentView.addChildView(current.view);
+      if (current.guest) showPreviewTab({ tabId, guest: current.guest, window: owner });
     }
     try {
       const guest = await current.ready;
@@ -251,6 +265,7 @@ export async function updatePreviewSurface(
     // captures are sharp, and nearly transparent so translucent themes never show it.
     const parked = !layout.visible && layout.drawing;
     current.visible = layout.visible;
+    choosePreviewTab(tabId, layout.selected === true);
     current.parked = parked;
     if (!layout.visible && guest) returnPreviewFocus(guest, owner.webContents);
     // A slot that is not displayed measures 0. Its page keeps the last real size.

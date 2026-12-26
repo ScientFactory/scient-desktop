@@ -63,6 +63,9 @@ import { profileGeneration } from "../../scient/accounts/profileData.ts";
 import { enterJarTurn } from "../../scient/accounts/jarTurns.ts";
 import { writeCheckFor } from "../../scient/accounts/ownBackend.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+import { browserExtensions } from "../../scient/browserExtensions/current.ts";
+// SCIENT-FORK:END
 
 export const installPreviewEventForwarding = Effect.fn(
   "desktop.ipc.preview.installEventForwarding",
@@ -405,6 +408,15 @@ const getPreviewConfig = DesktopIpc.makeIpcMethod({
     const session = yield* manager.getBrowserSession(scope, persistent, namespace);
     // Routed before the renderer learns the partition, so no guest loads loopback directly.
     yield* tunnel.route({ environmentId, session, tunnelled: tunnelLoopback === true });
+    // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+    if (persistent)
+      yield* Effect.promise(async () =>
+        browserExtensions()?.prepare(session, {
+          environmentId,
+          profileId: profileId ?? DEFAULT_BROWSER_PROFILE_ID,
+        }),
+      );
+    // SCIENT-FORK:END
     return {
       partition: yield* manager.getBrowserPartition(scope, persistent, namespace),
       webPreferences: PREVIEW_WEBVIEW_PREFERENCES,

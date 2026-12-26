@@ -129,6 +129,11 @@ import {
 import { observeResize } from "~/lib/observeResize";
 // SCIENT-FORK:START — Scient Accounts: browser profile switcher.
 import { ProfileSwitcher } from "~/scient/accounts/ProfileSwitcher";
+import {
+  BrowserExtensionButtons,
+  BrowserExtensionsMenu,
+  useBrowserExtensions,
+} from "~/scient/browserExtensions/BrowserExtensions";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Accounts: a university sign-in's publisher step is covered.
 import {
@@ -414,6 +419,14 @@ export function PreviewView({
   const isIncognito = (profileId: string) =>
     browserDefaults.profiles.find((profile) => profile.id === profileId)?.kind === "incognito";
   const incognito = isIncognito(activeProfileId);
+  // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+  const extensions = useBrowserExtensions({
+    environmentId: threadRef.environmentId,
+    profileId: activeProfileId,
+    tabId: runtimeTabId,
+    available: !incognito && !isServerTab,
+  });
+  // SCIENT-FORK:END
   /** Counts a page under the profile its tab opened in. */
   const countSiteVisit = (visited: string, profileId: string) => {
     if (isIncognito(profileId)) return;
@@ -1299,9 +1312,12 @@ export function PreviewView({
           />
           // SCIENT-FORK:END
         }
+        // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+        extensionActions={<BrowserExtensionButtons tabId={runtimeTabId} extensions={extensions} />}
+        // SCIENT-FORK:END
         trailingActions={
           moreMenuActions ? (
-            // SCIENT-FORK:START — place Open in new window, Save to Library and PDF export in the preview menu.
+            // SCIENT-FORK:START — place Open in new window, extensions, Save to Library and PDF export in the preview menu.
             <PreviewMoreMenu
               extraItems={
                 <>
@@ -1310,6 +1326,11 @@ export function PreviewView({
                       <T>History</T>
                     </MenuItem>
                   )}
+                  <BrowserExtensionsMenu
+                    environmentId={threadRef.environmentId}
+                    profileId={activeProfileId}
+                    extensions={extensions}
+                  />
                   {previewBridge && tabId ? (
                     <>
                       <PanelTabNewWindowItem label={gt`Open in new Scient window`} plain />

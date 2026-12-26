@@ -76,7 +76,7 @@ import { walkToPasswordPage, type WalkTab } from "./passwordPageWalk.ts";
 import { passwordPageScript } from "@t3tools/shared/scientSetupPage";
 import { pageSealKey, sealPageSecrets } from "@t3tools/shared/scientPageSeal";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
-import { watchBeforeRequest } from "../../preview/sessionBeforeRequest.ts";
+import { watchBeforeRequest } from "../../preview/sessionWebRequest.ts";
 import {
   armFill,
   submitAnswer,
@@ -94,11 +94,13 @@ import {
 } from "./chromeSignIn.ts";
 import { forgetSignInWindow, WINDOW_SIZE } from "./chromeWindow.ts";
 import { accountsSessionIdentity } from "./sessionIdentity.ts";
+import { browserExtensions } from "../browserExtensions/current.ts";
 import {
   copyProfileCookies,
   undoProfileCopy,
   signOutSiteKept,
   loadProfileGenerations,
+  profileGeneration,
   restoreSignOutCookies,
   setProfileGenerations,
   setSaveDeadlines,
@@ -584,6 +586,11 @@ const purgeProfileData = Effect.fn("DesktopAccounts.purgeProfileData")(function*
     Effect.flatMap((session) =>
       Effect.tryPromise({
         try: async () => {
+          const { profileId, generation } = input.value;
+          const environmentId = input.value.environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID;
+          // Clear leaves an earlier generation; only a removed profile loses its current one.
+          const removed = generation === profileGeneration(environmentId, profileId);
+          await browserExtensions()?.release(session, { environmentId, profileId }, removed);
           await session.clearStorageData();
           await session.clearCache();
           return true;

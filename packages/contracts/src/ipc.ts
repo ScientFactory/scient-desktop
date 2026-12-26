@@ -726,6 +726,9 @@ export interface DesktopPreviewOpenLinkEvent {
   tabId: string;
   url: string;
   background: boolean;
+  // SCIENT-FORK:START — an extension's link opens in the profile the extension runs in.
+  profileId?: string | undefined;
+  // SCIENT-FORK:END
 }
 
 export interface DesktopPreviewFindResultEvent {

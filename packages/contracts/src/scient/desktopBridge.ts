@@ -1,3 +1,4 @@
+import type { DesktopBrowserExtensionsBridge } from "./desktopBrowserExtensions.ts";
 import {
   AssetCopyRequest,
   AssetCopyResult,
@@ -154,6 +155,7 @@ export interface ScientDesktopBridge {
     screen: { x: number; y: number };
     target: { id: number; x: number; y: number } | null;
   } | null>;
+  browserExtensions?: DesktopBrowserExtensionsBridge;
   onPreviewSurfacePress?: (listener: (lease: string) => void) => () => void;
   previewSurface?: (request: {
     tabId: string;
@@ -173,6 +175,8 @@ export interface ScientDesktopBridge {
           pageHeight: number;
           scale: number;
           visible: boolean;
+          /** The tab its window shows, also while a menu or dialog covers the page. */
+          selected?: boolean | undefined;
           drawing: boolean;
           agentLabel?: string | undefined;
           pointer?: { x: number; y: number; opacity: number; click: number } | undefined;

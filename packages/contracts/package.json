@@ -96,6 +96,7 @@
     "./scient/computeRunTable": "./src/scient/computeRunTable.ts",
     "./scient/connectHost": "./src/scient/connectHost.ts",
     "./scient/desktopAccountsBridge": "./src/scient/desktopAccountsBridge.ts",
+    "./scient/desktopBrowserExtensions": "./src/scient/desktopBrowserExtensions.ts",
     "./scient/editorFlush": "./src/scient/editorFlush.ts",
     "./scient/extensions": "./src/scient/extensions.ts",
     "./scient/feedback": "./src/scient/feedback.ts",

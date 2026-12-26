@@ -15,6 +15,12 @@ import {
   locateTabDrop,
 } from "../scient/multiWindow/ipc.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+import {
+  browserExtensionsRequest,
+  installBrowserExtensions,
+} from "../scient/browserExtensions/ipc.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — conversation files the OS opened with Scient.
 import {
   cancelOpenedConversationFileUpload,
@@ -318,6 +324,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(previewSurface);
   yield* ipc.handle(windowThread);
   yield* ipc.handle(locateTabDrop);
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
+  yield* installBrowserExtensions();
+  yield* ipc.handle(browserExtensionsRequest);
   // SCIENT-FORK:END
   yield* ipc.handle(allowThreadPopout);
   yield* ipc.handle(revealThreadPopout);

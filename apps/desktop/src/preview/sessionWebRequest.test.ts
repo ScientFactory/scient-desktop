@@ -1,10 +1,11 @@
 import { expect, it } from "vite-plus/test";
 
 import {
+  rewriteRequestHeaders,
   setTunnelBeforeRequest,
   watchBeforeRequest,
   type BeforeRequestSession,
-} from "./sessionBeforeRequest.ts";
+} from "./sessionWebRequest.ts";
 
 type Details = Electron.OnBeforeRequestListenerDetails;
 type Respond = (response: Electron.CallbackResponse) => void;
@@ -105,4 +106,49 @@ it("undoes a watch Electron refuses, the tunnel's patterns whole", () => {
   const stop = watchBeforeRequest(browser.fake, ["https://[2001:db8::1]/*"], () => {});
   expect(browser.filter()).toEqual([...TUNNEL_URLS, "https://[2001:db8::1]/*"]);
   stop();
+});
+
+it("runs every header rewrite on one listener, Scient's own last, and stops with the last", () => {
+  type Listener = (
+    details: { url: string; requestHeaders: Record<string, string> },
+    respond: (answer: { requestHeaders?: Record<string, string> }) => void,
+  ) => void;
+  let current: { urls: string[]; listener: Listener } | null = null;
+  const fake = {
+    webRequest: {
+      onBeforeSendHeaders: (filter: { urls: string[] } | null, listener?: Listener) => {
+        current = filter ? { urls: filter.urls, listener: listener! } : null;
+      },
+    },
+  } as unknown as Parameters<typeof rewriteRequestHeaders>[0];
+  const send = () => {
+    let answer = {};
+    current!.listener({ url: "https://a.test/", requestHeaders: { base: "1" } }, (given) => {
+      answer = given;
+    });
+    return answer;
+  };
+  const stopBrowser = rewriteRequestHeaders(fake, {
+    owner: "browser",
+    urls: ["https://*/*"],
+    rewrite: (_, headers) => ({ ...headers, agent: "scient" }),
+  });
+  const stopFailing = rewriteRequestHeaders(fake, {
+    owner: "extension",
+    urls: ["https://*/*"],
+    rewrite: () => {
+      throw new Error("an extension's own failure");
+    },
+  });
+  const stopExtension = rewriteRequestHeaders(fake, {
+    owner: "extension",
+    urls: ["https://*/*"],
+    rewrite: (_, headers) => ({ ...headers, agent: "extension", extra: "1" }),
+  });
+  expect(send()).toEqual({ requestHeaders: { base: "1", agent: "scient", extra: "1" } });
+  stopExtension();
+  stopFailing();
+  expect(send()).toEqual({ requestHeaders: { base: "1", agent: "scient" } });
+  stopBrowser();
+  expect(current).toBeNull();
 });
