@@ -244,6 +244,7 @@ export function ConnectorDetail({
         {movedTo && canWrite && (
           <ListActionRow
             label={gt`Save new address`}
+            description={movedTo}
             disabled={locked}
             loading={pending === "move"}
             onPress={() => void saveAddress(movedTo)}
