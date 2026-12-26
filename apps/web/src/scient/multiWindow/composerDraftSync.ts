@@ -107,12 +107,6 @@ function missingImage(attachment: unknown): boolean {
   return isComposerDraftImageKey(entriesOf(attachment).dataUrl);
 }
 
-function visibleAttachments(attachments: unknown[]): unknown[] {
-  return attachments.some(missingImage)
-    ? attachments.filter((image) => !missingImage(image))
-    : attachments;
-}
-
 // Pending replacements can still hold storage keys after their bytes arrived.
 // A write must include the saved bytes or image cleanup will delete them.
 function resolvePendingImages(attachments: unknown[], saved: unknown) {
@@ -296,6 +290,9 @@ export function createComposerDraftCrossWindowSync<
     KEYED_SECTIONS.map((section) => [section, new Map<string, unknown>()]),
   ) as Record<KeyedSection, Map<string, unknown>>;
   const syncedWhole = new Map<WholeSection, unknown>();
+  // Hydration skips missing bytes, but may keep a pending local replacement in a
+  // different position. Track the list this window actually held at the last sync.
+  const syncedImages = new Map<string, unknown[]>();
   // Partialize can drop an entry without its memory reference changing (an open preview closed).
   let lastOurs: P | null = null;
   // Until the editor adopts the cleaned draft, another keystroke or a failed
@@ -367,6 +364,17 @@ export function createComposerDraftCrossWindowSync<
     discarded.clear();
     dirtyWhole.clear();
     syncedWhole.clear();
+    syncedImages.clear();
+  }
+
+  function recordSync(section: KeyedSection, key: string, entries: Entries, ours: P): void {
+    if (Object.hasOwn(entries, key)) synced[section].set(key, entries[key]);
+    else synced[section].delete(key);
+    if (section === "draftsByThreadKey") {
+      const images = entriesOf(ours.draftsByThreadKey[key]).attachments;
+      if (Array.isArray(images) && images.length) syncedImages.set(key, images);
+      else syncedImages.delete(key);
+    }
   }
 
   function takeBaseline(ours: P): void {
@@ -377,7 +385,7 @@ export function createComposerDraftCrossWindowSync<
       const own = entriesOf(ours[section]);
       const persisted = entriesOf(stored?.[section]);
       for (const [key, value] of Object.entries(persisted)) {
-        synced[section].set(key, value);
+        recordSync(section, key, persisted, ours);
         if (!Object.hasOwn(own, key)) {
           // An image-only draft may still be waiting for a separate storage event.
           const attachments = entriesOf(value).attachments;
@@ -487,12 +495,8 @@ export function createComposerDraftCrossWindowSync<
     }
     if (!hasContent(previous))
       return useSavedSettings ? { ...draft, ...mergeDraftSettings(draft, previous, saved) } : own;
-    const images = visibleAttachments(previous.attachments);
-    // A window may have hydrated only the available images. Compare the whole
-    // local list so removing one of several pending replacements counts as an edit.
-    const unchangedImages =
-      sameJson(draft.attachments, images) ||
-      (images !== previous.attachments && sameJson(draft.attachments, previous.attachments));
+    const images = syncedImages.get(key) ?? [];
+    const unchangedImages = sameJson(draft.attachments, images);
     // An encoder or upload finished while another window edited the draft. Only
     // carry those records over when both versions still describe the same draft.
     // Removing an attachment could leave an inline reference in the newer text.
@@ -747,8 +751,7 @@ export function createComposerDraftCrossWindowSync<
         }
         dirty[section].delete(key);
         deleteIfUnchanged[section].delete(key);
-        if (Object.hasOwn(baseline, key)) synced[section].set(key, baseline[key]);
-        else synced[section].delete(key);
+        recordSync(section, key, baseline, write.ours);
       }
     }
     // An erased follow-up exposes the send snapshot again until the upload settles.
@@ -919,8 +922,7 @@ export function createComposerDraftCrossWindowSync<
       for (const section of KEYED_SECTIONS) {
         const remote = entriesOf(stored[section]);
         for (const key of changed[section]) {
-          if (Object.hasOwn(remote, key)) synced[section].set(key, remote[key]);
-          else synced[section].delete(key);
+          recordSync(section, key, remote, lastOurs);
         }
       }
       for (const section of changedWhole) syncedWhole.set(section, stored[section]);

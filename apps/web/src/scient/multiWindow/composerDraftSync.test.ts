@@ -393,7 +393,15 @@ describe("composer drafts across app windows", () => {
     ]);
     await first.store.getState().syncPersistedAttachments(ref, [saved]);
     first.flush();
-    return { ref, image, saved, changed };
+    const other = { ...image, id: "other", name: "other.png" };
+    const addOther = () =>
+      first.store.getState().addImage(ref, {
+        ...other,
+        type: "image",
+        previewUrl: "blob:other",
+        file: new File(["x"], other.name, { type: other.mimeType }),
+      });
+    return { ref, image, saved, changed, other, addOther };
   }
 
   function expectPhoto(
@@ -1026,20 +1034,72 @@ describe("composer drafts across app windows", () => {
     },
   );
 
+  it.each([
+    { another: false, remove: "local" },
+    { another: false, remove: "local", late: true },
+    { another: true, remove: "local" },
+    { another: true, remove: "none" },
+    { another: true, remove: "remote" },
+  ])("merges edits while replacement bytes are missing %j", async ({ another, remove, late }) => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    const { ref, image, saved, changed, other, addOther } = await savePhoto(first);
+    const rest = another ? [{ ...saved, ...other }] : [];
+    if (another) {
+      addOther();
+      await first.store.getState().syncPersistedAttachments(ref, [saved, ...rest]);
+      first.flush();
+    }
+    using second = await openDraftWindow(storage);
+    const pending = new File(["a"], image.name, { type: image.mimeType });
+    first.store.getState().replaceImageFile(ref, image.id, pending);
+    first.flush();
+    second.store
+      .getState()
+      .replaceImageFile(ref, image.id, new File(["b"], image.name, { type: image.mimeType }));
+    await second.store.getState().syncPersistedAttachments(ref, [changed, ...rest]);
+    second.flush();
+
+    const key =
+      readStored(storage).state.draftsByThreadKey[threadKey("shared")]!.attachments![0]!.dataUrl;
+    expect(storage.getItem(key)).toBe(changed.dataUrl);
+    storage.removeItem(key);
+    first.receiveStorageEvent();
+    // Hydration puts the saved picture before the still-pending local replacement.
+    expect(first.store.getState().getComposerDraft(ref)?.images.at(-1)?.file).toBe(pending);
+    if (remove === "local") first.store.getState().removeImage(ref, image.id);
+    else first.setPrompt("shared", "edited");
+    if (late) {
+      first.flush();
+      await Promise.resolve();
+    }
+    storage.setItem(key, changed.dataUrl);
+    first.receiveStorageEvent(key);
+    if (remove === "remote") {
+      second.store.getState().removeImage(ref, other.id);
+      second.flush();
+    }
+    first.flush();
+    await Promise.resolve();
+    using reopened = await openDraftWindow(storage);
+    const expected = [
+      ...(remove === "local" ? [] : [changed]),
+      ...(remove === "remote" ? [] : rest),
+    ];
+    for (const app of [first, reopened]) {
+      const draft = app.store.getState().getComposerDraft(ref);
+      expect(draft?.prompt).toBe(remove === "local" ? "initial" : "edited");
+      expect(draft?.images.map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+    }
+    expect(reopened.store.getState().getComposerDraft(ref)?.persistedAttachments).toEqual(expected);
+  });
+
   it.each(["remove", "add"])(
     "keeps a pending picture across a second picture edit (%s) while bytes arrive",
     async (edit) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
-      const { ref, image, saved, changed } = await savePhoto(first);
-      const other = { ...image, id: "other", name: "other.png" };
-      const addOther = () =>
-        first.store.getState().addImage(ref, {
-          ...other,
-          type: "image",
-          previewUrl: "blob:other",
-          file: new File(["x"], other.name, { type: other.mimeType }),
-        });
+      const { ref, saved, changed, other, addOther } = await savePhoto(first);
       if (edit === "remove") {
         addOther();
         await first.store.getState().syncPersistedAttachments(ref, [saved, { ...saved, ...other }]);
@@ -1195,11 +1255,12 @@ describe("composer drafts across app windows", () => {
     { delivery: "after save", thread: "other" },
     { delivery: "after save", thread: "shared" },
     { delivery: "during edit", thread: "shared" },
+    { delivery: "during edit", thread: "shared", hydrate: true },
     { delivery: "after image-only hydration", thread: "other" },
     { delivery: "never", thread: "other" },
   ])(
-    "keeps drafts when editing $thread and the picture arrives $delivery",
-    async ({ delivery, thread }) => {
+    "keeps draft edits when picture bytes arrive separately %j",
+    async ({ delivery, thread, hydrate }) => {
       const source = sharedLocalStorage();
       const target = sharedLocalStorage();
       using first = await openDraftWindow(source);
@@ -1209,7 +1270,7 @@ describe("composer drafts across app windows", () => {
       const [text, picture] = sourceWrites.mock.calls;
       expect(text![0]).toBe(COMPOSER_DRAFT_STORAGE_KEY);
       expect(picture![1]).toBe(saved.dataUrl);
-      if (imageOnly) target.setItem(...text!);
+      if (imageOnly || hydrate) target.setItem(...text!);
       using second = await openDraftWindow(target);
       const put = target.setItem;
       const targetWrites = vi.spyOn(target, "setItem");
@@ -1218,7 +1279,7 @@ describe("composer drafts across app windows", () => {
         put(key, value);
         second.receiveStorageEvent(key);
       };
-      if (!imageOnly) deliver(text!);
+      if (!imageOnly && !hydrate) deliver(text!);
       const other = () => second.store.getState().getComposerDraft(ref);
       expect(other()?.prompt).toBe(imageOnly ? undefined : "look at this");
       expect(other()?.images ?? []).toEqual([]);
