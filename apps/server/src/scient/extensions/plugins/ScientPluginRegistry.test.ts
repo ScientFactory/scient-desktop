@@ -175,6 +175,7 @@ const makeConnectorRuntime = () => {
   let connectors: ConnectorSummary[] = [];
   let sequence = 0;
   const addedInputs: Array<Parameters<ConnectorRuntimeShape["addFromPlugin"]>[0]> = [];
+  const removedInputs: Array<Parameters<ConnectorRuntimeShape["remove"]>[0]> = [];
   const followed: Array<Parameters<ConnectorRuntimeShape["followPlugin"]>[0]> = [];
   const faults: {
     follow?: boolean | undefined;
@@ -247,6 +248,7 @@ const makeConnectorRuntime = () => {
       faults.remove?.(input.connectorId)
         ? rejected("Removal failed.")
         : Effect.sync(() => {
+            removedInputs.push(input);
             connectors = connectors.filter(
               (connector) => connector.connectorId !== input.connectorId,
             );
@@ -294,6 +296,7 @@ const makeConnectorRuntime = () => {
     faults,
     connectors: () => connectors,
     addedInputs: () => addedInputs,
+    removedInputs: () => removedInputs,
     /** The programs retained connectors were moved to, in order. */
     movedTo: () => followed.flatMap((input) => (input.program ? [input.program] : [])),
     /** Simulate a completed sign-in or a user toggle outside the plugin registry. */
@@ -1534,6 +1537,32 @@ describe("Scient plugin registry", () => {
           { displayName: "Acme", url: "https://mcp.acme.example/v2/mcp", ...choices },
         ]);
         expect(runtime.connectors()[0]!.connectorId).not.toBe(old);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("retires and rolls back connectors without leaving an Undo entry", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const at = (...urls: ReadonlyArray<string>) =>
+        writeBundle(bundleFiles({ connectors: urls.map((url) => ({ url, displayName: "Acme" })) }));
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: yield* at("https://mcp.acme.example/mcp") });
+        const first = runtime.connectors()[0]!.connectorId;
+        // An update without the server retires its connector.
+        yield* registry.install({ path: yield* at() });
+        expect(runtime.removedInputs()).toEqual([{ connectorId: first, removedBy: "plugin" }]);
+        // An install that fails after adding a connector takes it back.
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
+        runtime.faults.update = () => true;
+        yield* expectRejected(
+          registry.install({ path: yield* at("https://mcp.acme.example/mcp") }),
+        );
+        expect(runtime.connectors()).toEqual([]);
+        expect(runtime.removedInputs().at(-1)).toMatchObject({ removedBy: "plugin" });
+        expect(runtime.removedInputs()).toHaveLength(2);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

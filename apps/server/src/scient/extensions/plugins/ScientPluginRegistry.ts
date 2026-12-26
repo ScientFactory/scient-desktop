@@ -1025,7 +1025,8 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       const { connectorId, displayName } = connector;
       if (entry === undefined && unknown?.has(pluginId) === false) {
         yield* attempt(
-          connectors.remove({ connectorId }),
+          // Not the person's removal: nothing is kept for an Undo the plugin could not honour.
+          connectors.remove({ connectorId, removedBy: "plugin" }),
           pluginId,
           `Connector '${displayName}' no longer belongs to an installed plugin and could not be removed.`,
         );
@@ -1583,7 +1584,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const rollback = Effect.suspend(() =>
             Effect.forEach(
               added,
-              (entry) => connectors.remove({ connectorId: entry.connectorId }).pipe(Effect.ignore),
+              (entry) =>
+                connectors
+                  .remove({ connectorId: entry.connectorId, removedBy: "plugin" })
+                  .pipe(Effect.ignore),
               { discard: true },
             ),
           ).pipe(Effect.andThen(copy.restore), Effect.andThen(discardNewData));

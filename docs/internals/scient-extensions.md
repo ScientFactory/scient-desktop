@@ -1720,7 +1720,10 @@ text generation keeps refusing to run while global hooks or MCP config exist
   connectors whose key is unchanged, and those of stdio servers whose definition
   changed, including their sign-in and enabled state.
   New connectors are added before commit. Dropped ones lose their grant at
-  commit and reconciliation removes them afterwards. A server Scient cannot add
+  commit and reconciliation removes them afterwards. That removal, and the one a
+  failed install makes of what it added, is the plugin's (`removedBy: "plugin"`):
+  nothing is kept for Undo, which could not bring back a connector the plugin no
+  longer owns. A server Scient cannot add
   becomes a diagnostic and the rest installs. If a step fails, added connectors
   are rolled back and the new folder is removed. Revoking (disabling a
   plugin, or reinstalling a disabled one) happens before the record commits;
