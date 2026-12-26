@@ -491,17 +491,17 @@ it("requires evidence from the relevant field before offering setup", () => {
   const routes = accountServiceRoutes(
     store,
     [missing, { ...claude(false), plugins: [] }],
-    serviceInventoryRead("partial"),
+    serviceInventoryRead("partial", new Set()),
   );
   expect(routes.map((route) => route.state)).toEqual(["unavailable", "add"]);
   expect(offered(routes)[0]?.family).toBe("claude-store");
-  expect(accountServiceRoutes(store, [missing], serviceInventoryRead("checking"))[0]?.state).toBe(
-    "checking",
-  );
+  expect(
+    accountServiceRoutes(store, [missing], serviceInventoryRead("checking", new Set()))[0]?.state,
+  ).toBe("checking");
   const gmailRoutes = accountServiceRoutes(
     gmail,
     [{ ...codex, plugins: [] }, claude(true)],
-    serviceInventoryRead("partial"),
+    serviceInventoryRead("partial", new Set()),
   );
   expect(gmailRoutes.map((route) => route.state)).toEqual(["unavailable", "connected"]);
   expect(offered(gmailRoutes)).toEqual([]);
@@ -509,16 +509,29 @@ it("requires evidence from the relevant field before offering setup", () => {
     accountServiceRoutes(
       gmail,
       [{ ...codex, mcpServers: [], plugins: [] }],
-      serviceInventoryRead("error"),
+      serviceInventoryRead("error", new Set()),
     )[0]?.state,
   ).toBe("unavailable");
   expect(
     accountServiceRoutes(
       gmail,
       [{ ...codex, mcpServers: [], plugins: [] }],
-      serviceInventoryRead("partial"),
+      serviceInventoryRead("partial", new Set()),
     )[0]?.state,
   ).toBe("connect");
+  // Discover scans nothing: an agent is waited for until its own check failed or went unanswered,
+  // and a failure recorded for an agent that has reported since changes nothing.
+  const onDiscover = (failed: ReadonlyArray<string>) =>
+    accountServiceRoutes(
+      gmail,
+      [codex, claude(true)],
+      serviceInventoryRead("unknown", new Set(failed)),
+    ).map((route) => route.state);
+  expect(onDiscover([])).toEqual(["checking", "connected"]);
+  expect(onDiscover([codex.instanceId, claude(true).instanceId])).toEqual([
+    "unavailable",
+    "connected",
+  ]);
 });
 
 it("folds only an unambiguous account wrapper whose exact plugin is reachable", () => {

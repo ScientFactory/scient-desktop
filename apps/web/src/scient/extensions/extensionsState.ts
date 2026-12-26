@@ -303,6 +303,24 @@ export function extensionItemOperationKey(environmentId: EnvironmentId, item: st
   return JSON.stringify([environmentId, item]);
 }
 
+/**
+ * The agents of one environment whose check of their own plugins and servers failed, or gave no
+ * answer in time. Discover reads no inventory of its own, so every row there waits on that one
+ * check, and a later visit starts from what the last one learned.
+ */
+export const failedAgentChecks = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`extensions:failed-agent-checks:${environmentId}`),
+  ),
+);
+
+/**
+ * How long an agent's check may stay unanswered. The server gives an agent's own read up to 30
+ * seconds, so one still silent after this has failed, or the reply was lost.
+ */
+export const AGENT_CHECK_WAIT_MS = 40_000;
+
 const extensionsAtoms = createExtensionsAtoms(connectionAtomRuntime);
 
 export const extensionsChanges = extensionsAtoms.changes;

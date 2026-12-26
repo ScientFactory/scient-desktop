@@ -31,8 +31,10 @@ import { ActionFeedback } from "./ExtensionItems";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import {
   actOnProviderPlugin,
+  AGENT_CHECK_WAIT_MS,
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
+  failedAgentChecks,
 } from "./extensionsState";
 import { areStoreTwins, installedStorePlugin } from "./extensionsView";
 import { openAuthorizationPage } from "./openAuthorizationPage";
@@ -54,6 +56,8 @@ import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
  */
 export function useAccountService(service: AccountService) {
   const { environmentId, canWrite, providers, providerInventory } = useExtensionsEnvironment();
+  const registry = useContext(RegistryContext);
+  const failedChecks = useAtomValue(failedAgentChecks(environmentId));
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
   // While a sign-in may still finish in the browser, returning to Scient re-reads the agents: it
   // can take several visits, so the window stays open for a while rather than one return.
@@ -70,21 +74,28 @@ export function useAccountService(service: AccountService) {
   const routes = accountServiceRoutes(
     service,
     current,
-    serviceInventoryRead(providerInventory.phase),
+    serviceInventoryRead(providerInventory.phase, failedChecks),
     messages,
   );
   // A Claude plugin added for one agent reaches the others that load Claude's plugins too. Codex's
   // whole store is left alone: what it lists does not change with a connection.
   const reread = () => {
     if (providerInventory.readDenied) return;
-    for (const route of routes)
-      void act({
-        environmentId,
-        input: {
-          instanceId: route.instanceId,
-          action: { type: "refresh-inventory", connectionsOnly: true },
+    const checks = failedAgentChecks(environmentId);
+    for (const { instanceId } of routes) {
+      // The agent is checked again, so it is waited for again until this check ends.
+      registry.set(checks, new Set([...registry.get(checks)].filter((id) => id !== instanceId)));
+      void act(
+        {
+          environmentId,
+          input: { instanceId, action: { type: "refresh-inventory", connectionsOnly: true } },
         },
+        { signal: AbortSignal.timeout(AGENT_CHECK_WAIT_MS) },
+      ).then((result) => {
+        if (result._tag === "Failure")
+          registry.set(checks, new Set([...registry.get(checks), instanceId]));
       });
+    }
   };
   useWindowFocusRefresh(() => {
     if (waiting.current !== null) reread();

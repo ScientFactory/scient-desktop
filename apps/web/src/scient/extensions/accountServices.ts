@@ -735,15 +735,23 @@ function codexApp(provider: ServerProvider, service: AccountService): "on" | "of
   return apps.length > 0 ? "on" : undefined;
 }
 
-/** A completed project scan says nothing about a missing machine or account field. */
-export function serviceInventoryRead(phase: ProviderInventoryView["phase"]) {
+/**
+ * A completed project scan says nothing about a missing machine or account field. A page that
+ * scans nothing stays `unknown`: there an agent is waited for until its own check is in
+ * `failedChecks`, having failed or given no answer in time.
+ */
+export function serviceInventoryRead(
+  phase: ProviderInventoryView["phase"],
+  failedChecks: ReadonlySet<string>,
+) {
   return (provider: ServerProvider, route: AccountServiceRoute) => {
     const received = isAccountRoute(route)
       ? provider.mcpServers !== undefined &&
         (provider.driver !== "codex" || provider.plugins !== undefined)
       : provider.plugins !== undefined;
     if (received && phase !== "error") return true;
-    if (phase === "checking" || phase === "unknown") return false;
+    if (phase === "checking") return false;
+    if (phase === "unknown" && !failedChecks.has(provider.instanceId)) return false;
     return "unavailable" as const;
   };
 }

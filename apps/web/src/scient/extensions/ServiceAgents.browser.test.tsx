@@ -1,3 +1,5 @@
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { it, expect, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -27,9 +29,13 @@ const providers = [
       },
     ],
   },
+  // Signed in with a plan, and its account connectors not reported yet.
+  { ...base, driver: "claudeAgent", instanceId: "claude", accountAppsAvailable: true },
 ];
 let recovered = false;
 let readDenied = false;
+let phase = "partial";
+const act = vi.hoisted(() => vi.fn());
 const entry = Atom.make(() =>
   recovered
     ? { data: { installed: true, kind: "antigravity", includes: [] } }
@@ -41,11 +47,11 @@ vi.mock("./ExtensionsPage", async (orig) => ({
     environmentId: "local",
     canWrite: true,
     providers,
-    providerInventory: { phase: readDenied ? "error" : "partial", providers, readDenied },
+    providerInventory: { phase: readDenied ? "error" : phase, providers, readDenied },
   }),
 }));
 vi.mock("./useWindowFocusRefresh", () => ({ useWindowFocusRefresh: () => {} }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => act }));
 vi.mock("./extensionsState", async (orig) => ({
   ...(await orig<typeof import("./extensionsState")>()),
   extensionsProviderStoreEntry: () => entry,
@@ -77,4 +83,18 @@ it("recovers from the store even when the agent has not reported plugins", async
   await userEvent.click(retry);
   await vi.waitFor(() => expect(screen.container.textContent).toContain("Added"));
   expect(screen.container.textContent).not.toContain("Retry");
+});
+
+it("stops waiting for an agent whose check failed on a page that scans nothing", async () => {
+  phase = "unknown";
+  act.mockReset().mockResolvedValue(AsyncResult.failure(Cause.fail("Claude did not answer.")));
+  try {
+    await using screen = await render(<ServiceAgents service={gmail} />);
+    expect(screen.container.textContent).toContain("Checking…");
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("Unavailable"));
+    expect(screen.container.textContent).not.toContain("Checking…");
+  } finally {
+    phase = "partial";
+  }
 });
