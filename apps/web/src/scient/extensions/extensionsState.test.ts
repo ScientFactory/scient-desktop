@@ -61,6 +61,8 @@ function makeHarness(
   const events: string[] = [];
   const releaseUpdate = Promise.withResolvers<void>();
   const updateStarted = Promise.withResolvers<void>();
+  /** The list is read at once the first time; a test that holds re-reads releases them. */
+  const reads = { count: 0, hold: false, release: Promise.withResolvers<void>() };
   const client = {
     [WS_METHODS.providerPluginsAct]: ({ action }: ProviderPluginActionInput) =>
       Effect.gen(function* () {
@@ -89,7 +91,10 @@ function makeHarness(
           expiresAt: "2026-10-21T00:10:00.000Z",
         }),
       ),
-    [WS_METHODS.extensionsList]: () => Effect.succeed(INVENTORY),
+    [WS_METHODS.extensionsList]: () =>
+      Effect.suspend(() =>
+        ++reads.count > 1 && reads.hold ? Effect.promise(() => reads.release.promise) : Effect.void,
+      ).pipe(Effect.as(INVENTORY)),
     [WS_METHODS.extensionsSubscribeChanges]: () => Stream.never,
   } as unknown as RpcSession["client"];
   const session: RpcSession = {
@@ -141,6 +146,7 @@ function makeHarness(
   return {
     atoms,
     events,
+    reads,
     releaseUpdate,
     updateStarted: updateStarted.promise,
   };
@@ -249,6 +255,40 @@ describe("extensions mutation lane", () => {
     expect(events).toEqual(["update:start", "sign-in", "update:end", "install:/bundles/local"]);
     registry.dispose();
   });
+});
+
+it("resolves a connector change only once the list shows it", async () => {
+  const { atoms, events, reads, releaseUpdate } = makeHarness();
+  const registry = AtomRegistry.make();
+  const inventory = atoms.inventory({ environmentId: LOCAL, input: {} });
+  const unmount = registry.mount(inventory);
+  await vi.waitFor(() => expect(AsyncResult.isSuccess(registry.get(inventory))).toBe(true));
+  reads.hold = true;
+  releaseUpdate.resolve();
+  const switchOff = runAtomCommand(
+    registry,
+    atoms.updateConnector,
+    { environmentId: LOCAL, input: { connectorId: CONNECTOR, agents: [] } },
+    { reportFailure: false },
+  ).then((result) => {
+    events.push("change resolved");
+    return result;
+  });
+  await vi.waitFor(() => expect(reads.count).toBe(2));
+  // A whole other command completes while the list is still the old one. The row must stay
+  // locked for that long: a second switch made now would be worked out from the old list and
+  // send back what the first one took away.
+  await runAtomCommand(
+    registry,
+    atoms.startConnectorSignIn,
+    { environmentId: LOCAL, input: { connectorId: CONNECTOR, callbackOrigin: "http://127.0.0.1" } },
+    { reportFailure: false },
+  );
+  expect(events).toEqual(["update:start", "update:end", "sign-in"]);
+  reads.release.resolve();
+  expect(await switchOff).toMatchObject({ _tag: "Success" });
+  unmount();
+  registry.dispose();
 });
 
 it("refuses a mutation before reaching the owner without a destination settings grant", async () => {
