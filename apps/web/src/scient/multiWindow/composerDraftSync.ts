@@ -18,7 +18,7 @@ import { fileContextReference } from "../../lib/composerContextRecords";
 import { isComposerDraftImageKey } from "../../lib/composerDraftImageStorage";
 import { newThreadId } from "../../lib/utils";
 import { resolveStorage, type StateStorage } from "../../lib/storage";
-import { parseStoredState, sameJson } from "./crossWindowMerge";
+import { mergeWindowValue, parseStoredState, sameJson } from "./crossWindowMerge";
 
 const KEYED_SECTIONS = [
   "draftsByThreadKey",
@@ -64,6 +64,32 @@ function entriesOf(value: unknown): Entries {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Entries)
     : {};
+}
+
+// A branch, its worktree and the machine hosting it are one choice. Compare
+// the idle and persisted forms without counting defaults added by a mode edit.
+function sessionWorkspace(session: Entries | DraftThreadState) {
+  return {
+    ...session,
+    runtimeMode: undefined,
+    interactionMode: undefined,
+    promotedTo: undefined,
+    workspaceExplicit: session.workspaceExplicit === true,
+    loadBalancedEnvironmentId: session.loadBalancedEnvironmentId ?? null,
+  };
+}
+
+function mergeIdleSession(local: Entries, idle: DraftThreadState, saved: Entries) {
+  return {
+    ...(sameJson(sessionWorkspace(local), sessionWorkspace(idle)) ? saved : local),
+    runtimeMode: mergeWindowValue(local.runtimeMode, idle.runtimeMode, saved.runtimeMode),
+    interactionMode: mergeWindowValue(
+      local.interactionMode,
+      idle.interactionMode,
+      saved.interactionMode,
+    ),
+    promotedTo: mergeWindowValue(local.promotedTo, idle.promotedTo, saved.promotedTo),
+  };
 }
 
 // The fields excluded by composerDraftContent. An absent setting also replaces its old value.
@@ -430,7 +456,7 @@ export function createComposerDraftCrossWindowSync<
   const syncedImages = new Map<string, unknown[]>();
   const refreshingSessions = new Set<string>();
   // Empty, unmapped sessions stay open without a persisted baseline. Remember
-  // their branch and settings on the first edit in case another window refills one.
+  // their workspace and settings on the first edit in case another window refills one.
   const idleSessions = new Map<string, { session: DraftThreadState; settings: Entries }>();
   // A reply can be visible before its sent attachments are removed from storage.
   // Keep the raw reply for the first local edit, and the sent version for cleanup.
@@ -829,12 +855,15 @@ export function createComposerDraftCrossWindowSync<
       const next: Record<string, unknown> = { ...savedEntries };
       for (const key of snapshot.dirty[section]) {
         const idle = stored.draftThreadsByThreadKey?.[key] ? idleSessions.get(key) : undefined;
-        if (
-          section === "draftThreadsByThreadKey" &&
-          idle &&
-          idle.session === state.draftThreadsByThreadKey[key]
-        )
+        // Discarding an empty local session cannot remove settings from its unseen refill.
+        if (idle && section === "draftsByThreadKey" && !state.draftThreadsByThreadKey[key])
           continue;
+        if (idle && section === "draftThreadsByThreadKey") {
+          if (own[key]) {
+            next[key] = mergeIdleSession(entriesOf(own[key]), idle.session, entriesOf(next[key]));
+          }
+          continue;
+        }
         const previous =
           section === "draftsByThreadKey" && idle ? idle.settings : synced[section].get(key);
         // An undo is unedited. Cleanup yields to a newer save even when model settings remain.

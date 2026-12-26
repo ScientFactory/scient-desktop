@@ -1,6 +1,7 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   formatComposerContextReference,
   toKindScopedComposerContextId,
@@ -114,8 +115,10 @@ describe("composer drafts across app windows", () => {
     first.flush();
   }
 
-  function changeAccess(editor: Awaited<ReturnType<typeof openDraftWindow>>) {
-    const runtimeMode = "approval-required";
+  function changeAccess(
+    editor: Awaited<ReturnType<typeof openDraftWindow>>,
+    runtimeMode: RuntimeMode = "approval-required",
+  ) {
     editor.store.getState().setRuntimeMode(draftId, runtimeMode);
     editor.store.getState().setDraftThreadContext(draftId, { runtimeMode });
   }
@@ -1372,29 +1375,53 @@ describe("composer drafts across app windows", () => {
     },
   );
 
+  function emptyWhileTyping(
+    storage: SharedLocalStorage,
+    first: Awaited<ReturnType<typeof openDraftWindow>>,
+    second: Awaited<ReturnType<typeof openDraftWindow>>,
+  ) {
+    second.store.getState().setPrompt(draftId, "typing");
+    const state = first.store.getState();
+    state.setPrompt(draftId, "");
+    first.flush();
+    expect(readStored(storage).state.draftThreadsByThreadKey[draftId]).toBeUndefined();
+    expect(state.getDraftIdByRef(reserved)).toBe(draftId);
+    second.receiveStorageEvent();
+  }
+
+  const localBranch = {
+    branch: "local",
+    worktreePath: null,
+    envMode: "local",
+    environmentSelection: "manual",
+    projectRef: scratch,
+  } as const;
+  const featureWorktree = {
+    branch: "feature",
+    worktreePath: "/worktrees/feature",
+    envMode: "worktree",
+    environmentSelection: "manual",
+    projectRef: scratch,
+  } as const;
+
   it.each(["ready", "delayed", "change access", "change branch"])(
     "adopts the other window's edits to an emptied older session (%s)",
     async (action) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
       const state = startOlderDraft(first);
-      state.setRuntimeMode(draftId, "approval-required");
+      changeAccess(first);
       first.flush();
       using second = await openDraftWindow(storage);
+      emptyWhileTyping(storage, first, second);
       const remote = second.store.getState();
-      remote.setPrompt(draftId, "typing");
-      state.setPrompt(draftId, "");
-      first.flush();
-      expect(readStored(storage).state.draftThreadsByThreadKey[draftId]).toBeUndefined();
-      expect(state.getDraftIdByRef(reserved)).toBe(draftId);
-      second.receiveStorageEvent();
 
-      remote.setDraftThreadContext(draftId, { branch: "new-branch" });
-      remote.setRuntimeMode(draftId, "full-access");
+      remote.setDraftThreadContext(draftId, { ...localBranch, branch: "new-branch" });
+      changeAccess(second, "full-access");
       const key = await saveIncomingPhoto(second, storage);
       if (action === "change access" || action === "change branch") {
-        if (action === "change access") state.setRuntimeMode(draftId, "auto-accept-edits");
-        else state.setDraftThreadContext(draftId, { branch: "local" });
+        if (action === "change access") changeAccess(first, "auto-accept-edits");
+        else state.setDraftThreadContext(draftId, localBranch);
         first.flush();
         await Promise.resolve();
       }
@@ -1416,6 +1443,128 @@ describe("composer drafts across app windows", () => {
           runtimeMode: action === "change access" ? "auto-accept-edits" : "full-access",
           persistedAttachments: [saved],
         });
+      }
+    },
+  );
+
+  const machine = EnvironmentId.make("other-machine");
+  const balanced = {
+    projectRef: scopeProjectRef(machine, ProjectId.make("remote-project")),
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: machine,
+  } as const;
+  it.each([
+    { choice: "a local branch", update: localBranch, refill: featureWorktree },
+    { choice: "a local branch after a machine move", update: localBranch, refill: balanced },
+    {
+      choice: "another project",
+      refill: featureWorktree,
+      update: {
+        projectRef: scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("other-project")),
+        environmentSelection: "manual",
+      },
+    },
+    { choice: "automatic routing", update: balanced, refill: featureWorktree },
+    { choice: "an access change", update: null, refill: balanced },
+  ] as const)(
+    "keeps one complete workspace when a refilled draft races with $choice",
+    async ({ update, refill }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const state = startOlderDraft(first);
+      first.flush();
+      using second = await openDraftWindow(storage);
+      emptyWhileTyping(storage, first, second);
+      const remote = second.store.getState();
+      remote.setDraftThreadContext(draftId, refill);
+      changeAccess(second, "full-access");
+      remote.setInteractionMode(draftId, "plan");
+      remote.setDraftThreadContext(draftId, { interactionMode: "plan" });
+      remote.setPrompt(draftId, "important");
+      second.flush();
+
+      if (update) state.setDraftThreadContext(draftId, update);
+      else changeAccess(first, "auto-accept-edits");
+      const chosen = (update ? state : remote).getDraftSession(draftId)!;
+      const runtimeMode = update ? "full-access" : "auto-accept-edits";
+      first.flush();
+      await Promise.resolve();
+      second.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const { store } of [first, second, reopened]) {
+        const live = store.getState();
+        expect(live.getDraftSession(draftId)).toEqual({
+          ...chosen,
+          runtimeMode,
+          interactionMode: "plan",
+        });
+        expect(live.getDraftIdByRef(scopeThreadRef(chosen.environmentId, reserved.threadId))).toBe(
+          draftId,
+        );
+        expect(live.getComposerDraft(draftId)).toMatchObject({
+          prompt: "important",
+          runtimeMode,
+          interactionMode: "plan",
+        });
+      }
+    },
+  );
+
+  it.each(["change access", "change access after send", "discard", "type"])(
+    "preserves concurrent edits to a refilled older session (%s)",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const state = startOlderDraft(first);
+      const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+      state.setModelSelection(draftId, model);
+      if (action !== "type") changeAccess(first);
+      first.flush();
+      using second = await openDraftWindow(storage);
+      emptyWhileTyping(storage, first, second);
+      const remote = second.store.getState();
+
+      const sent = action === "change access after send";
+      remote.setDraftThreadContext(draftId, { ...featureWorktree, workspaceExplicit: true });
+      const { projectRef, ...workspace } = featureWorktree;
+      changeAccess(second, "full-access");
+      remote.setInteractionMode(draftId, "plan");
+      if (sent) {
+        remote.clearComposerContent(draftId, { sent: true });
+        remote.markDraftThreadPromoting(draftId, reserved);
+      }
+      remote.setPrompt(draftId, "important");
+      second.flush();
+
+      if (action === "discard") state.clearDraftThread(draftId);
+      else if (action === "type") state.setPrompt(draftId, "mine");
+      else changeAccess(first, "auto-accept-edits");
+      first.flush();
+      await Promise.resolve();
+      second.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      const runtimeMode =
+        action === "discard" || action === "type" ? "full-access" : "auto-accept-edits";
+      for (const { store } of [first, second, reopened]) {
+        expect(store.getState().getDraftSession(draftId)).toMatchObject({
+          ...workspace,
+          ...projectRef,
+          workspaceExplicit: true,
+          runtimeMode,
+          promotedTo: sent ? reserved : null,
+        });
+        expect(store.getState().getComposerDraft(draftId)).toMatchObject({
+          prompt: action === "type" ? "mine" : "important",
+          runtimeMode,
+          interactionMode: "plan",
+          modelSelectionByProvider: { codex: model },
+        });
+      }
+      if (sent) {
+        reopened.finalizePromotion(reserved);
+        reopened.flush();
+        expect(storedPrompts(storage)[draftId]).toBeUndefined();
+        expect(storedPrompts(storage)[threadKey("reserved")]).toBe("important");
       }
     },
   );
