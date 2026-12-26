@@ -663,6 +663,40 @@ describe("local connectors", () => {
     });
   });
 
+  it("adds a registry package once, however Enter is pressed while it is checked", async () => {
+    await using _mocks = setup();
+    ready();
+    const entry = {
+      name: "io.example/notes",
+      title: "Notes",
+      version: "1.0.0",
+      remotes: [],
+      installable: true,
+      localPackage: {
+        runner: "npx",
+        identifier: "notes-mcp",
+        version: "1.0.0",
+        args: [],
+        environment: [{ name: "NOTES_FOLDER", required: false, secret: false }],
+      },
+    } as unknown as DiscoverEntry;
+    await using _screen = await renderScreen(
+      <AddLocalConnectorDialog
+        open
+        onOpenChange={state.onOpenChange}
+        environmentId={environmentId}
+        entry={entry}
+      />,
+    );
+    await page.getByLabelText("Name (optional)").click();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Ready: 1 tool")).toBeVisible();
+    // The package's own form stays mounted for its entry, so the check must not leave it usable.
+    await userEvent.keyboard("{Enter}");
+    expect(state.add).toHaveBeenCalledOnce();
+    expect(document.getElementById("local-name")).toBeNull();
+  });
+
   it("starts the next item without the project chosen for the one left with Back", async () => {
     await using _mocks = setup();
     ready();

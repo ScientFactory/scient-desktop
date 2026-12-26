@@ -555,7 +555,8 @@ export function AddLocalConnectorDialog({
   };
 
   const submit = async () => {
-    if (busy !== null) return;
+    // A package's entry stays with the form, so once it is added only Done is left.
+    if (busy !== null || step.name === "check") return;
     if (step.name === "plugin") {
       setBusy("add");
       setError(null);
@@ -639,7 +640,9 @@ export function AddLocalConnectorDialog({
               ? gt`Add a skill`
               : gt`Add skills`
             : gt`Add your own`;
-  const showsSetup = pkg !== undefined || step.name === "bundle" || step.name === "command";
+  const showsSetup =
+    step.name !== "check" &&
+    (pkg !== undefined || step.name === "bundle" || step.name === "command");
   const description =
     step.name === "plugin"
       ? gt`Scient adds the supported skills and connectors. Plugin hooks require a compatible version of Scient Agent.`
