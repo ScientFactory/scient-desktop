@@ -13009,7 +13009,8 @@ function LatexVisualEditorReady(
     return {
       path: mapped.path,
       from: mapped.from,
-      key: JSON.stringify([props.draftKey, props.fileRevision, mapped]),
+      // A save changes the revision on disk and nothing an open draft was read from.
+      key: JSON.stringify([props.draftKey, { ...mapped, revision: undefined }]),
     };
   };
   const localSelection = (forced?: number, target?: HTMLElement | null) => {
