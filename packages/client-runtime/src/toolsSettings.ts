@@ -148,6 +148,21 @@ export function mcpFailuresInScope(
 export const mcpFailureKey = ({ instanceId, name, definedBy, projectId }: McpServerFailure) =>
   JSON.stringify([instanceId, name, definedBy, projectId]);
 
+// SCIENT-FORK:START — an agent's own server is one server, however many projects reported it.
+/**
+ * How many servers need attention, as a person counts them. A failure names the project whose
+ * thread reported it, so an agent's own server that failed in two projects has two rows, each with
+ * its own sign-in, and is still one server. Only a project's own server belongs to its project.
+ */
+export function mcpFailureServerCount(failures: ReadonlyArray<McpServerFailure>): number {
+  return new Set(
+    failures.map(({ name, definedBy, projectId }) =>
+      JSON.stringify(definedBy === "project" ? [definedBy, name, projectId] : [definedBy, name]),
+    ),
+  ).size;
+}
+// SCIENT-FORK:END
+
 /** Where Remove takes a server from: an agent's own config stays, so there it's turned off. */
 export type McpServerSource =
   | "agent"

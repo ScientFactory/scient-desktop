@@ -5,6 +5,9 @@ import { AccountsIcon } from "~/scient/accounts/AccountsIcon";
 import { accountsAvailability, accountsNeedYou } from "~/scient/accounts/accountsState";
 import { defaultAccountsEnvironmentIdAtom } from "~/scient/accounts/defaultAccountsEnvironment";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — the MCP notice counts servers, not the projects that reported them.
+import { mcpFailureServerCount } from "@t3tools/client-runtime/tools-settings";
+// SCIENT-FORK:END
 import {
   lazy,
   Suspense,
@@ -533,11 +536,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
                   {mcpIssues.map(({ environmentId, label, failures }) => {
-                    const count = new Set(
-                      failures.map(({ definedBy, projectId, name }) =>
-                        JSON.stringify([definedBy, projectId, name]),
-                      ),
-                    ).size;
+                    // SCIENT-FORK:START — T3 counted an agent's own server once per project.
+                    const count = mcpFailureServerCount(failures);
+                    // SCIENT-FORK:END
                     const message = gt`${plural(
                       { count },
                       {
