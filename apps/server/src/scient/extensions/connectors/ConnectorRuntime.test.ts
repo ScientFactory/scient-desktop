@@ -3632,16 +3632,17 @@ describe("local connectors", () => {
       await NodeFSP.writeFile(file, LOCAL_SERVER);
     });
     const literal = "${HOME}/${__dirname}/${user_config.token}/${secret:token}";
+    const program = {
+      command: "node",
+      args: [file, literal],
+      env: { PLUGIN_ROOT: root, PLUGIN_DATA: data, TOKEN: literal },
+      cwd,
+    };
     const connectorId = yield* harness.runtime.addFromPlugin({
       pluginId: "guard",
       displayName: "guard",
       description: undefined,
-      program: {
-        command: "node",
-        args: [file, literal],
-        env: { PLUGIN_ROOT: root, PLUGIN_DATA: data, TOKEN: literal },
-        cwd,
-      },
+      program,
     });
     yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
       new Set([connectorId]),
@@ -3652,7 +3653,7 @@ describe("local connectors", () => {
         await NodeFSP.rmdir(cwd);
         await NodeFSP.symlink(harness.config.stateDir, cwd, "junction");
       });
-    return { harness, connectorId, literal };
+    return { harness, connectorId, literal, program };
   });
   it.live(
     "delivers a plugin server once, however each agent names its own copy of the same package",
@@ -3866,6 +3867,23 @@ describe("local connectors", () => {
       const [first, second] = (called[0] as { result: { content: Array<{ text: string }> } }).result
         .content;
       expect([JSON.parse(first!.text).greeting, second!.text]).toEqual([literal, literal]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+  it.live("starts a plugin program with arguments edited in its installed package", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, program } = yield* pluginProgram(false);
+      // regression: an edit in place keeps both package folders, and was taken for no change.
+      yield* harness.runtime.followPlugin({
+        connectorId,
+        program: { ...program, args: [program.args[0]!, "edited in place"] },
+      });
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      const called = yield* readEvents(yield* harness.proxy(connectorId, toolCall(2), { session }));
+      const [first] = (called[0] as { result: { content: Array<{ text: string }> } }).result
+        .content;
+      expect(JSON.parse(first!.text).greeting).toBe("edited in place");
     }).pipe(Effect.provide(testLayer)),
   );
   it.live("rejects a plugin program cwd redirected outside its data folder after install", () =>

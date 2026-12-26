@@ -989,19 +989,27 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return { ...prepared, cleanup };
   });
 
-  /** Point a plugin's connector at its package's current folders; false when it already is. */
+  /**
+   * Make a plugin's connector start what its package declares now: the command, arguments,
+   * variables and folders. False when it already does.
+   */
   const movePluginProgram = Effect.fn("LocalConnectors.movePluginProgram")(function* (
     local: LocalLaunchRecord,
     target: PluginProgramTarget,
   ) {
     const current = yield* manifestOf(local.directory);
-    const env = current.server.mcp_config?.env ?? {};
-    if (
-      env.PLUGIN_ROOT === target.program.env.PLUGIN_ROOT &&
-      env.PLUGIN_DATA === target.program.env.PLUGIN_DATA
-    )
-      return false;
     const moved = pluginProgramManifest(target, current.display_name ?? target.name);
+    // An edit to the installed package keeps its folders and changes only the rest.
+    const launchOf = (manifest: BundleManifest) => {
+      const config = manifest.server.mcp_config;
+      return JSON.stringify([
+        config?.command,
+        config?.args,
+        Object.entries(config?.env ?? {}).toSorted(),
+        manifestWorkingDirectory(manifest),
+      ]);
+    };
+    if (launchOf(current) === launchOf(moved)) return false;
     yield* writeFolderManifest(
       local.directory,
       { ...moved, name: current.name },
