@@ -66,11 +66,8 @@ import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { HomeWidgetService } from "../homeWidgets.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
-// SCIENT-FORK:START Scient's budget file holds these measurements beside its own.
-import scientBudget from "./agentContextBudget.scient.json" with { type: "json" };
-const { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes } = scientBudget;
-const budget = { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes };
-// SCIENT-FORK:END
+// SCIENT-FORK: Measure Scient's context against its own budget.
+import budget from "./agentContextBudget.scient.json" with { type: "json" };
 // SCIENT-FORK:START Scient tool handler services
 import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
