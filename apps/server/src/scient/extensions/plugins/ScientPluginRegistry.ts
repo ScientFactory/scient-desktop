@@ -606,6 +606,12 @@ const installedComponents = (skillFiles: ReadonlyArray<string>) => {
   };
 };
 
+/** Since when a skill has waited for its name. `constructor` is a name like any other. */
+const yieldedSince = (record: Pick<InstalledPluginRecord, "yieldedSkills">, name: string) =>
+  record.yieldedSkills !== undefined && Object.hasOwn(record.yieldedSkills, name)
+    ? record.yieldedSkills[name]
+    : undefined;
+
 const digest12 = (digest: string) => digest.slice("sha256:".length, "sha256:".length + 12);
 /** An old bundle's folder: it holds data only, so nothing can be running from it. */
 const isLegacyDirectory = (name: string) => /@.+-[0-9a-f]{12}(?:-[0-9a-f]{8})?$/u.test(name);
@@ -1366,14 +1372,14 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 id,
                 name,
                 origin,
-                waiting: record.yieldedSkills?.[name.toLowerCase()] !== undefined,
+                waiting: yieldedSince(record, name.toLowerCase()) !== undefined,
               }));
             }),
           ];
           const yieldedSkills: Record<string, string> = {};
           for (const release of loaded.releases) {
             const name = release.name.toLowerCase();
-            const since = previous?.record.yieldedSkills?.[name];
+            const since = previous && yieldedSince(previous.record, name);
             // An update does not take away a name this plugin already had.
             const had =
               previous?.record.skillFiles?.includes(

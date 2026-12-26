@@ -1515,6 +1515,33 @@ describe("Scient plugin registry", () => {
     }),
   );
 
+  it.effect("keeps a skill named constructor with the plugin that brought it first", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const holder = (version: string) =>
+        writeBundle(bundleFiles({ version, skill: "constructor", connectors: [] }));
+      const later = yield* writeBundle(
+        bundleFiles({ id: "other.lab", skill: "constructor", connectors: [] }),
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        const notes = Effect.map(sentPlugins, ({ plugins }) =>
+          ["acme.lab", "other.lab"].map((id) => bundlePlugin(plugins, id)?.agentPlugin?.notes),
+        );
+        const waiting = [
+          { kind: "skill-name-taken", skill: "constructor", holder: "plugin", plugin: "Acme Lab" },
+        ];
+        yield* registry.install({ path: yield* holder("1.0.0") });
+        yield* registry.install({ path: later });
+        expect(yield* notes).toEqual([[], waiting]);
+        // An update does not take the name away either.
+        yield* registry.install({ path: yield* holder("1.1.0") });
+        expect(yield* notes).toEqual([[], waiting]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
   it.effect(
     "an interrupted install still commits atomically, and a later change waits for it",
     () =>
