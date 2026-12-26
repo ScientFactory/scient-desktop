@@ -254,9 +254,12 @@ export interface ConnectorRuntimeShape {
   readonly signInEnded?: (state: string) => Effect.Effect<"connected" | "failed">;
   /** `availability` project ids must exist; they are deduplicated before saving. */
   readonly update: (input: ConnectorUpdateInput) => Effect.Effect<void, ExtensionsError>;
-  /** Kept for Undo for 30 days, its credential and sign-in included (see `sweepRemoved`). */
+  /**
+   * Kept for Undo for 30 days, its credential and sign-in included (see `sweepRemoved`). Not
+   * when its `plugin` retires it: that plugin no longer owns it, so an Undo could not bring it back.
+   */
   readonly remove: (
-    input: ConnectorRemoveInput & { readonly removedBy?: "you" | "agent" },
+    input: ConnectorRemoveInput & { readonly removedBy?: "you" | "agent" | "plugin" },
   ) => Effect.Effect<void, ExtensionsError>;
   /** Deletes the credentials of connectors removed over 30 days ago; runs at startup and daily. */
   readonly sweepRemoved?: () => Effect.Effect<void>;

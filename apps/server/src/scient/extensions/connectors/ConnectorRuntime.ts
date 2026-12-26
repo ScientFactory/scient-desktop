@@ -5090,7 +5090,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     remove: Effect.fn("ConnectorRuntime.remove")(function* (input) {
       yield* authoring.exclusive(input.connectorId)(
         Effect.flatMap(requireRecord(input.connectorId), (record) =>
-          removeRecord(record, { removedBy: input.removedBy ?? "you" }),
+          removeRecord(
+            record,
+            input.removedBy === "plugin" ? {} : { removedBy: input.removedBy ?? "you" },
+          ),
         ),
       );
     }),

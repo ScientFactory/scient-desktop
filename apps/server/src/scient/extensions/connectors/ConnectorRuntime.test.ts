@@ -3586,6 +3586,26 @@ describe("a plugin's hosted servers", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.live("keeps no Undo entry for a connector its plugin retires", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const add = harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url: `${vendor.base}/open/mcp`,
+        headers: {},
+      });
+      // The person's own removal can be undone; the plugin's retirement of a server cannot.
+      yield* harness.runtime.remove({ connectorId: yield* add });
+      expect((yield* harness.runtime.list()).removed).toHaveLength(1);
+      yield* harness.runtime.remove({ connectorId: yield* add, removedBy: "plugin" });
+      const listed = yield* harness.runtime.list();
+      expect(listed.connectors).toEqual([]);
+      expect(listed.removed).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.live("asks for a sign-in as soon as a package's server says it needs one", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
