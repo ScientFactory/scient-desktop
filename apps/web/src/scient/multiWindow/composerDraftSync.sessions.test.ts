@@ -1197,7 +1197,77 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it.each(["no flush", "discard first", "upload first", "erase", "discard twice", "with picture"])(
+  it("keeps the first unsaved upload and a retry reloadable across remote edits", async () => {
+    const storage = sharedLocalStorage();
+    using sender = await openDraftWindow(storage);
+    const state = sender.store.getState();
+    state.setProjectDraftThreadId(scratch, draftId, { threadId: reserved.threadId });
+    sender.flush();
+    using editor = await openDraftWindow(storage);
+    const remote = editor.store.getState();
+    state.setPrompt(draftId, "Original");
+    const upload = Promise.withResolvers<void>();
+    state.clearComposerContent(draftId, { sent: true, keepSavedUntil: upload.promise });
+    changeAccess(editor);
+    editor.flush();
+    sender.receiveStorageEvent();
+    sender.flush();
+    expect(storedPrompts(storage)[draftId]).toBe("Original");
+    editor.receiveStorageEvent();
+
+    // Erasing a separate follow-up still leaves the original upload pending.
+    state.setPrompt(draftId, "Next");
+    sender.flush();
+    editor.receiveStorageEvent();
+    expect(remote.getComposerDraft(draftId)?.prompt).toBe("Next");
+    remote.setPrompt(draftId, "");
+    editor.flush();
+    sender.receiveStorageEvent();
+    state.setInteractionMode(draftId, "plan");
+    sender.flush();
+    expect(storedPrompts(storage)[draftId]).toBe("Original");
+    editor.receiveStorageEvent();
+    expect(remote.getComposerDraft(draftId)).toMatchObject({
+      prompt: "Original",
+      interactionMode: "plan",
+    });
+
+    // This time the sender has a pending setting when the original is erased.
+    state.setInteractionMode(draftId, "default");
+    remote.setPrompt(draftId, "");
+    editor.flush();
+    sender.receiveStorageEvent();
+    sender.flush();
+    editor.receiveStorageEvent();
+    expect(remote.getComposerDraft(draftId)).toMatchObject({
+      prompt: "",
+      interactionMode: "default",
+    });
+    expect(storedPrompts(storage)[draftId]).toBe("");
+
+    expect(sender.canRestore(draftId)).toBe(true);
+    state.setPrompt(draftId, "Original");
+    upload.resolve();
+    await upload.promise;
+    const retry = Promise.withResolvers<void>();
+    state.clearComposerContent(draftId, { sent: true, keepSavedUntil: retry.promise });
+    sender.flush();
+    using reopened = await openDraftWindow(storage);
+    expect(reopened.store.getState().getComposerDraft(draftId)?.prompt).toBe("Original");
+    retry.resolve();
+    await retry.promise;
+  });
+
+  const discardOrders = [
+    "no flush",
+    "discard first",
+    "upload first",
+    "erase",
+    "erase in steps",
+    "discard twice",
+    "with picture",
+  ];
+  it.each(discardOrders)(
     "restores a failed send without the released upload (%s)",
     async (order) => {
       const storage = sharedLocalStorage();
@@ -1210,7 +1280,8 @@ describe("composer drafts across app windows", () => {
         first.flush();
       }
       using editor = await openDraftWindow(storage);
-      const discardDuringUpload = order === "upload first" || order === "erase";
+      const erasing = order.startsWith("erase");
+      const discardDuringUpload = order === "upload first" || erasing;
       if (!discardDuringUpload) discard(first);
       const state = editor.store.getState();
       const snapshot = state.getComposerDraft(draftId)!;
@@ -1222,14 +1293,27 @@ describe("composer drafts across app windows", () => {
         expect(first.store.getState().getDraftSession(draftId)).not.toBeNull();
         discard(first);
       }
-      if (order === "erase") {
+      if (erasing) {
         first.store.getState().removeFile(draftId, snapshot.files[0]!.id);
+        if (order === "erase in steps") {
+          first.store.getState().setPrompt(draftId, "Orig");
+          first.flush();
+          editor.receiveStorageEvent();
+          expect(state.getComposerDraft(draftId)?.prompt).toBe("Orig");
+        }
         first.store.getState().setPrompt(draftId, "");
         first.flush();
         editor.receiveStorageEvent();
       }
       if (discardDuringUpload) {
         discard(first);
+        if (order === "erase in steps") {
+          // A save can see the discard before its storage event arrives.
+          editor.setPrompt("other", "Unrelated");
+          editor.flush();
+          expect(storedPrompts(storage)[draftId]).toBe("Original");
+          expect(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain("notes.txt");
+        }
         editor.receiveStorageEvent();
         await Promise.resolve();
         expect(state.getComposerDraft(draftId)).toBeNull();

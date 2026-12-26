@@ -556,6 +556,8 @@ describe("composer drafts across app windows", () => {
   it.each([
     { access: "approval-required", picture: true, failed: false },
     { access: "approval-required", picture: true, failed: false, append: true },
+    { access: "full-access", picture: false, failed: false, append: true, edit: "extend" },
+    { access: "full-access", picture: true, failed: false, append: true, edit: "follow-up" },
     { access: "approval-required", picture: false, failed: false },
     { access: "full-access", picture: true, failed: false },
     { access: "full-access", picture: false, failed: false },
@@ -579,6 +581,21 @@ describe("composer drafts across app windows", () => {
       editor.receiveStorageEvent();
 
       const remote = editor.store.getState();
+      if ("edit" in scenario) {
+        if (scenario.edit === "extend") {
+          remote.setPrompt(draftId, caption + "!");
+          editor.flush();
+          sender.receiveStorageEvent();
+          expect(state.getComposerDraft(draftId)?.prompt).toBe(caption + "!");
+        } else {
+          for (const prompt of ["Next", ""]) {
+            state.setPrompt(draftId, prompt);
+            sender.flush();
+            editor.receiveStorageEvent();
+          }
+          expect(remote.getComposerDraft(draftId)?.prompt).toBe(caption);
+        }
+      }
       if (picture) remote.removeImage(draftId, photo.id);
       remote.setPrompt(draftId, "");
       changeAccess(editor, access);
