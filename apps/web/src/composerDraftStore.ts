@@ -2613,6 +2613,7 @@ export function partializeComposerDraftStoreState(
   state: ComposerDraftStoreState,
   baseline?: PersistedComposerDraftStoreState | null,
   stored = baseline,
+  appliedDraftKeys?: ReadonlySet<string>,
 ): PersistedComposerDraftStoreState {
   const mappedDraftKeys = new Set(
     Object.values(state.logicalProjectDraftThreadKeyByLogicalProjectKey),
@@ -2625,7 +2626,9 @@ export function partializeComposerDraftStoreState(
           isDraftThreadPromoting(draftThread) ||
           composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
           state.sendingDraftsByThreadKey[threadKey] !== undefined ||
-          draftThreadHasOpenPreview(draftThread),
+          draftThreadHasOpenPreview(draftThread) ||
+          // SCIENT-FORK: Dropping the session would bypass the merge for pictures still arriving.
+          composerCrossWindowSync.hasUnseenImages(threadKey, stored, appliedDraftKeys),
       )
       .map(([threadKey]) => threadKey),
   );

@@ -449,6 +449,31 @@ export function createComposerDraftCrossWindowSync<
     }
   }
 
+  function hasUnseenImages(
+    key: string,
+    stored = hydrationState,
+    appliedDraftKeys?: ReadonlySet<string>,
+  ) {
+    if (options.clearedKeys.has(key)) return false;
+    const incoming = draftImages(entriesOf(stored?.draftsByThreadKey?.[key]));
+    // An empty editor just hydrated from a picture list is waiting for its bytes.
+    if (hydrationState || appliedDraftKeys?.has(key)) return incoming.length > 0;
+
+    // Until then, an incoming save must neither revive an idle session nor
+    // retire one waiting for pictures. Either would look like a local edit.
+    if (
+      lastOurs &&
+      !dirty.draftThreadsByThreadKey.has(key) &&
+      !Object.hasOwn(lastOurs.draftThreadsByThreadKey, key)
+    )
+      return false;
+    const seen = syncedImages.get(key) ?? [];
+    return (
+      !retainsIds(seen, incoming) ||
+      !retainsIds(seen, draftImages(entriesOf(synced.draftsByThreadKey.get(key))))
+    );
+  }
+
   function takeBaseline(ours: P): void {
     clearSyncState();
     const stored = hydrationState;
@@ -940,7 +965,12 @@ export function createComposerDraftCrossWindowSync<
 
   function attach<S extends ComposerDraftMemorySections>(
     store: ComposerDraftSyncStore<S>,
-    partialize: (state: S, baseline?: P | null, stored?: P | null) => P,
+    partialize: (
+      state: S,
+      baseline?: P | null,
+      stored?: P | null,
+      appliedDraftKeys?: ReadonlySet<string>,
+    ) => P,
   ): void {
     const hydrate = (persisted: unknown, current: S): S =>
       store.persist.getOptions().merge?.(persisted, current) ?? current;
@@ -1077,7 +1107,12 @@ export function createComposerDraftCrossWindowSync<
         if (Object.hasOwn(remoteDrafts, key)) drafts[key] = remoteDrafts[key];
         else delete drafts[key];
       }
-      lastOurs = partialize(store.getState(), { ...before, draftsByThreadKey: drafts }, stored);
+      lastOurs = partialize(
+        store.getState(),
+        { ...before, draftsByThreadKey: drafts },
+        stored,
+        new Set(changed.draftsByThreadKey),
+      );
       for (const section of KEYED_SECTIONS) {
         const remote = entriesOf(stored[section]);
         for (const key of changed[section]) {
@@ -1211,6 +1246,7 @@ export function createComposerDraftCrossWindowSync<
     attach,
     readStored,
     restoreHydration,
+    hasUnseenImages,
     releaseFallback,
     refreshDraft,
   };

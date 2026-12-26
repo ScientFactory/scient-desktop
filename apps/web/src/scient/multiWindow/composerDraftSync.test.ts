@@ -2840,6 +2840,184 @@ describe("composer drafts across app windows", () => {
     ]);
   }
 
+  const newer = DraftId.make("newer");
+  function startOlderDraft(first: Awaited<ReturnType<typeof openDraftWindow>>) {
+    startDraft(first);
+    const state = first.store.getState();
+    state.setProjectDraftThreadId(scratch, newer);
+    return state;
+  }
+
+  const original = { ...photo, dataUrl: "data:image/png;base64,AA==" };
+  const incoming = { ...photo, id: "incoming", name: "incoming.png" };
+  const saved = { ...incoming, dataUrl: "data:image/png;base64,AQ==" };
+  async function saveIncomingPhoto(
+    second: Awaited<ReturnType<typeof openDraftWindow>>,
+    storage: SharedLocalStorage,
+    keepOriginal = false,
+  ) {
+    const remote = second.store.getState();
+    remote.setPrompt(draftId, "");
+    attachPhoto(second, incoming);
+    await remote.syncPersistedAttachments(draftId, keepOriginal ? [original, saved] : [saved]);
+    second.flush();
+    return readStored(storage).state.draftsByThreadKey[draftId]!.attachments!.at(-1)!.dataUrl;
+  }
+
+  it.each(["save before event", "save after event", "change access", "send"])(
+    "keeps the older session when another window replaces a missing picture (%s)",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const state = startOlderDraft(first);
+      if (action === "save after event" || action === "send") {
+        state.setRuntimeMode(draftId, "approval-required");
+      }
+      first.flush();
+      using second = await openDraftWindow(storage);
+      const remote = second.store.getState();
+      storage.removeItem(await saveIncomingPhoto(second, storage));
+      first.receiveStorageEvent();
+      expect(state.getComposerDraft(draftId)?.images ?? []).toEqual([]);
+
+      if (action === "change access") {
+        state.setRuntimeMode(draftId, "approval-required");
+        first.flush();
+        await Promise.resolve();
+        second.receiveStorageEvent();
+      }
+      if (action === "send") {
+        const upload = Promise.withResolvers<void>();
+        remote.clearComposerContent(draftId, { sent: true, keepSavedUntil: upload.promise });
+        remote.markDraftThreadPromoting(draftId, reserved);
+        second.flush();
+        first.receiveStorageEvent();
+        upload.resolve();
+        await upload.promise;
+      } else {
+        remote.removeImage(draftId, incoming.id);
+        remote.setPrompt(draftId, "important");
+      }
+      second.flush();
+      if (action !== "save before event") first.receiveStorageEvent();
+      state.setPrompt(newer, "New message");
+      first.flush();
+      if (action === "save before event") first.receiveStorageEvent();
+
+      using reopened = await openDraftWindow(storage);
+      for (const { store } of [first, reopened]) {
+        expect(store.getState().getDraftIdByRef(reserved)).toBe(draftId);
+        expect(store.getState().getComposerDraft(draftId)).toMatchObject({
+          prompt: action === "send" ? "" : "important",
+          runtimeMode: action === "save before event" ? null : "approval-required",
+          images: [],
+        });
+      }
+    },
+  );
+
+  it.each(["ready", "delayed"])(
+    "adopts the other window's edits to an emptied older session (picture %s)",
+    async (bytes) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const state = startOlderDraft(first);
+      state.setRuntimeMode(draftId, "approval-required");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      const remote = second.store.getState();
+      remote.setPrompt(draftId, "typing");
+      state.setPrompt(draftId, "");
+      first.flush();
+      expect(readStored(storage).state.draftThreadsByThreadKey[draftId]).toBeUndefined();
+      expect(state.getDraftIdByRef(reserved)).toBe(draftId);
+      second.receiveStorageEvent();
+
+      remote.setDraftThreadContext(draftId, { branch: "new-branch" });
+      remote.setRuntimeMode(draftId, "full-access");
+      const key = await saveIncomingPhoto(second, storage);
+      if (bytes === "delayed") storage.removeItem(key);
+      first.receiveStorageEvent();
+      if (bytes === "delayed") {
+        storage.setItem(key, saved.dataUrl);
+        first.receiveStorageEvent(key);
+      }
+      state.setPrompt(newer, "New message");
+      first.flush();
+
+      using reopened = await openDraftWindow(storage);
+      for (const { store } of [first, reopened]) {
+        expect(store.getState().getDraftSession(draftId)?.branch).toBe("new-branch");
+        expect(store.getState().getComposerDraft(draftId)).toMatchObject({
+          runtimeMode: "full-access",
+          persistedAttachments: [saved],
+        });
+      }
+    },
+  );
+
+  it.each(["mode", "other draft", "remove visible", "remove only", "clear", "remote discard"])(
+    "retains an older draft session only while pictures remain (%s)",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const state = startOlderDraft(first);
+      const visible = action === "remove visible" || action === "remove only" || action === "clear";
+      if (visible) {
+        state.setPrompt(draftId, "");
+        attachPhoto(first);
+        await state.syncPersistedAttachments(draftId, [original]);
+      }
+      first.flush();
+
+      using second = await openDraftWindow(storage);
+      if (action !== "remove only") {
+        const key = await saveIncomingPhoto(second, storage, visible);
+        storage.removeItem(key);
+        first.receiveStorageEvent();
+        expect(state.getComposerDraft(draftId)?.images.map(({ id }) => id) ?? []).toEqual(
+          visible ? [photo.id] : [],
+        );
+        if (action === "other draft") {
+          state.setPrompt(newer, "New message");
+          first.flush();
+          storage.setItem(key, saved.dataUrl);
+          first.receiveStorageEvent(key);
+          expect(state.getComposerDraft(draftId)?.persistedAttachments).toEqual([saved]);
+        }
+      }
+      if (action === "mode") state.setRuntimeMode(draftId, "approval-required");
+      if (action === "remove visible" || action === "remove only")
+        state.removeImage(draftId, photo.id);
+      if (action === "clear") state.clearComposerContent(draftId);
+      if (action === "remote discard") {
+        discard(second);
+        first.receiveStorageEvent();
+        expect(state.getDraftSession(draftId)).toBeNull();
+      }
+      first.flush();
+
+      const stored = readStored(storage).state;
+      expect(Object.values(stored.logicalProjectDraftThreadKeyByLogicalProjectKey)).toEqual([
+        newer,
+      ]);
+      if (action === "mode" || action === "remove visible" || action === "other draft") {
+        expect(stored.draftsByThreadKey[draftId]?.attachments).toMatchObject([{ id: "incoming" }]);
+        expect(stored.draftThreadsByThreadKey[draftId]).toMatchObject({
+          threadId: reserved.threadId,
+        });
+      } else {
+        expect(stored.draftThreadsByThreadKey[draftId]).toBeUndefined();
+        expect(stored.draftsByThreadKey[draftId]).toBeUndefined();
+      }
+      if (action === "mode") {
+        expect(stored.draftsByThreadKey[draftId]).toMatchObject({
+          runtimeMode: "approval-required",
+        });
+      }
+    },
+  );
+
   it("keeps remote follow-up text when an image finishes during a recovered send", async () => {
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);
