@@ -1478,9 +1478,7 @@ export function createComposerDraftCrossWindowSync<
           }
           // An empty draft can arrive before recovery. Use its saved picture list so
           // restoring the upload fallback counts as adding those pictures again.
-          const emptyAfterClear =
-            (recovering || options.clearedKeys.has(key)) && !hasContent(remote[key]);
-          recordSync(section, key, remote, emptyAfterClear ? stored : lastOurs);
+          recordSync(section, key, remote, !hasContent(remote[key]) ? stored : lastOurs);
         }
       }
       for (const section of changedWhole) syncedWhole.set(section, stored[section]);

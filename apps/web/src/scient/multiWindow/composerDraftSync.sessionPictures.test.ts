@@ -446,6 +446,45 @@ describe("composer drafts across app windows", () => {
     return { caption, restore: () => restoreComposerDraft(draftId, snapshot) };
   }
 
+  it("restores the picture after the sender erases a follow-up and another window erases the original", async () => {
+    const storage = sharedLocalStorage();
+    using sender = await openDraftWindow(storage);
+    startDraft(sender);
+    const state = sender.store.getState();
+    const { caption, restore } = await saveCaption(sender, true);
+    using editor = await openDraftWindow(storage);
+    const upload = Promise.withResolvers<void>();
+    state.clearComposerContent(draftId, { sent: true, keepSavedUntil: upload.promise });
+    sender.flush();
+    editor.receiveStorageEvent();
+    for (const prompt of ["x", ""]) {
+      state.setPrompt(draftId, prompt);
+      sender.flush();
+      editor.receiveStorageEvent();
+    }
+    const remote = editor.store.getState();
+    remote.removeImage(draftId, photo.id);
+    remote.setPrompt(draftId, "");
+    editor.flush();
+    sender.receiveStorageEvent();
+
+    expect(sender.canRestore(draftId)).toBe(true);
+    restore();
+    upload.resolve();
+    await upload.promise;
+    await state.syncPersistedAttachments(draftId, [original]);
+    sender.flush();
+
+    using reopened = await openDraftWindow(storage);
+    for (const { store } of [sender, reopened]) {
+      expect(store.getState().getComposerDraft(draftId)).toMatchObject({
+        prompt: caption,
+        images: [{ id: photo.id }],
+        persistedAttachments: [original],
+      });
+    }
+  });
+
   it.each([
     { full: true, outcome: "sent" },
     { full: true, outcome: "restore" },
