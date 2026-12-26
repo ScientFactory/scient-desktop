@@ -422,6 +422,10 @@ The built-in shipping policy is:
 - `prepare-workspace` is active with automatic selection for setup and organization
   requests in any project. Its Study and Research guides load on demand. Choosing
   a starter creates the initial files and folders without running the skill.
+- `project-memory` is active with automatic selection. It creates `PROGRESS.md`
+  and `MEMORY.md` only when needed and keeps them current, and records the user's
+  stated preferences in `AGENTS.md`. The starter `AGENTS.md` points agents to it,
+  and to treat the notes as working knowledge to check rather than instructions.
 - `workspace-readiness-review`: active, with automatic selection;
 - `improve-workspace-readiness`: active, with automatic selection, triggered only
   when the user asks for changes (so "yes, apply those findings" works after a review);

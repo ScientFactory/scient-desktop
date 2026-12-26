@@ -47,6 +47,8 @@ describe("prepared projects", () => {
       expect(agents.includes("research questions")).toBe(startingPoint === "research");
       expect(agents).toContain("Actively develop");
       expect(agents).toContain(".scient-inbox");
+      // Where the work stands lives in PROGRESS.md, so the overview stays stable.
+      expect(overview).not.toContain("## Current focus");
       expect(
         await NodeFSP.readFile(NodePath.join(root, "Inbox - Spring", "AGENTS.md"), "utf8"),
       ).toContain("Leave uncertain items here");

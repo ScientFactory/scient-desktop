@@ -10,9 +10,10 @@ describe("project starter documents", () => {
       expect(document).not.toContain("-->");
     }
     expect(project).toContain("# New project\n");
-    expect(project).toContain("## Current focus");
+    expect(project).toContain("Rename, remove or add sections");
+    expect(project).not.toContain("## Current focus");
     expect(agents).toContain("PROJECT.md");
-    expect(agents).toContain("Preserve user-authored context and instructions");
-    expect(agents).toContain("Actively develop");
+    expect(agents).toContain("project-memory skill");
+    expect(agents).toContain("## Preferences");
   });
 });
