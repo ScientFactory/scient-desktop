@@ -27,6 +27,12 @@ import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
+const rootLineage = (rootThreadId: ThreadId) => ({
+  parentThreadId: null,
+  relationshipToParent: null,
+  rootThreadId,
+});
+
 it.effect(
   "preserves a replayable waiting run while cancelling its process-bound background work",
   () => {
@@ -38,7 +44,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [],
       providerThreads: [
@@ -152,7 +158,7 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
   const projection = {
-    thread: { id: threadId },
+    thread: { id: threadId, lineage: rootLineage(threadId) },
     runtimeRequests: [],
     providerSessions: [],
     providerThreads: [],
@@ -214,7 +220,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [],
       providerThreads: [],
@@ -381,7 +387,7 @@ it.effect.each([
         scenario === "running-delegated-snoozed"
           ? DateTime.makeUnsafe("2099-07-25T09:00:00.000Z")
           : null,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      lineage: rootLineage(threadId),
       forkedFrom: null,
       ...(scenario === "running-resume"
         ? {
@@ -634,7 +640,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [
         {
@@ -803,7 +809,7 @@ it.effect("cancels workflow members and child roots without run ids after restar
     providerInstanceId,
   };
   const parentProjection = {
-    thread: { id: parentThreadId, providerInstanceId },
+    thread: { id: parentThreadId, lineage: rootLineage(parentThreadId), providerInstanceId },
     runs: [],
     attempts: [],
     nodes: [
@@ -819,7 +825,11 @@ it.effect("cancels workflow members and child roots without run ids after restar
   } as unknown as OrchestrationV2ThreadProjection;
   const childProjection = {
     ...parentProjection,
-    thread: { id: childThreadId, providerInstanceId },
+    thread: {
+      id: childThreadId,
+      lineage: { parentThreadId, rootThreadId: parentThreadId, relationshipToParent: "subagent" },
+      providerInstanceId,
+    },
     nodes: [
       {
         id: childRootId,
@@ -904,7 +914,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [
         {
@@ -1100,7 +1110,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [],
       providerThreads: [
@@ -1269,7 +1279,7 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
   const projection = {
-    thread: { id: threadId, providerInstanceId: claudeInstanceId },
+    thread: { id: threadId, lineage: rootLineage(threadId), providerInstanceId: claudeInstanceId },
     runtimeRequests: [],
     providerSessions: [],
     providerThreads: [

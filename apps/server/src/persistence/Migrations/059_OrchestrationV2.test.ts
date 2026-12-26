@@ -17,7 +17,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 192 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 195 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
@@ -165,6 +165,9 @@ layer("059_OrchestrationV2", (it) => {
         [190, "ScopedMessageSearchThreadTriggers"],
         [191, "RefreshEscapeSearchText"],
         [192, "WorkflowStepMessage"],
+        [193, "DeletedThreadCleanupClaims"],
+        [194, "LatestAuthoredMessageIndex"],
+        [195, "FewerEventIndexWrites"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -322,6 +325,9 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 190, name: "ScopedMessageSearchThreadTriggers" },
         { migration_id: 191, name: "RefreshEscapeSearchText" },
         { migration_id: 192, name: "WorkflowStepMessage" },
+        { migration_id: 193, name: "DeletedThreadCleanupClaims" },
+        { migration_id: 194, name: "LatestAuthoredMessageIndex" },
+        { migration_id: 195, name: "FewerEventIndexWrites" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

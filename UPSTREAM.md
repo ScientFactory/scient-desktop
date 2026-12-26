@@ -814,6 +814,13 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`89559876e06f3337036d60095b4a1de5dc2775e9` is recorded in
+[the 2026-12-26 89559876e06 receipt](docs/internals/t3-upstream-sync-20261226-89559876e06.md), Scient PR #1668.
+Literal merge `7b6d448eca72843d5f5bb4507e902f0edfff52a5` retains the 287 official commits after
+`fac3d473ed6` from owned base `e773d41617d47249e8ebfa5d76f2ad4a1a239b56`.
+T3's migrations 183–185 are 193–195 here. The MCP gateway stays off under Decision A.
+
+The previous committed alignment through
 `fac3d473ed6b5ae6ec8ae4960838fdfbffe8cdbc` is recorded in
 [the 2026-12-25 fac3d473ed6 receipt](docs/internals/t3-upstream-sync-20261225-fac3d473ed6.md), Scient PR #1658.
 Literal merge `8bd5db4fb1bc7cbd7e08bd9c1d649c7d0f7cf1db` retains the 205 official commits after
@@ -2349,9 +2356,8 @@ imported in its existing marked block of `contracts/src/rpc.ts`; its group entry
 are each one marked line beside the existing provider-connection entries. Those existing
 provider-connection entries in the three files are earlier unmarked Scient additions, to be marked in a follow-up.
 The web defines its command in `scient/providerConnection/providerSignInCommands.ts`.
-`components/settings/ProviderInstanceCard.tsx` carries three marked blocks: its lifecycle
-presentation comes from a Scient hook (its import and its call), so a sign-in started here reads
-as starting from the click, and a failed sign-in or setup takes the error status dot. See
+`components/settings/ProviderInstanceDetail.tsx` uses Scient's lifecycle hook to show
+sign-in progress from the click and keep a failed setup visible after a healthy probe. See
 [provider lifecycle](docs/internals/provider-lifecycle.md#opening-sign-in-pages).
 
 One marked seam in `packages/provider-acp/src/server/AcpSessionRuntime.ts` keeps an agent that owns
@@ -2502,17 +2508,12 @@ a separately qualified activation explicitly replaces them. Shared policy lives 
 `packages/shared/src/scientCodexPolicy.ts`; backend guards live in
 `apps/server/src/scient/providerLifecycle/codexSubscriptionSharingPolicy.ts`.
 
-In the shared provider settings editor, Scient displays the authenticated account's
-subscription label on its own line above the email/visibility control. Preserve
-this hierarchy rather than joining both with an inline separator. Providers without
-a label retain the account row without an empty subscription row. The shared
-`ProviderInstanceCard.test.ts` covers the layout independently of provider kind.
+The shared provider detail view shows the signed-in email by default and lets the user
+hide or reveal it. `ProviderInstanceDetail.scient.browser.test.tsx` covers the toggle
+and connection setup for supported drivers. Keep T3's version label and launch settings
+with Scient's managed runtime and assisted sign-in controls.
 
-The same card carries two more narrow divergences, each marked `Scient:` in place.
-Its version label renders through the Scient-owned `ProviderVersionLabel`, which
-fades a clipped version and shows the full text on hover or keyboard focus instead
-of truncating it. A Scient-managed runtime renders as a `row` of the card's Runtime
-section rather than inside an extra padded wrapper. Pi's mark is Pi's own colour
+Pi's mark is Pi's own colour
 mark in both web `Icons.tsx` (`PiIcon`) and mobile `ProviderIcon.tsx`, replacing
 T3's monochrome glyph. When T3 changes these spots, keep its surrounding layout and
 reapply only the marked lines.
@@ -3292,7 +3293,7 @@ T3's #43948 reads an agent's usage history and sign-in only after the user allow
 on the Usage page until they answer. Scient treats an unanswered `usageAccess` as allowed; only
 `"denied"` stops the reads. The SCIENT-FORK lines are in `ProviderInstanceRegistry.ts` (the driver
 gate), `UsageService.ts` (`grantOf`, so `accessRequests` stays empty and no client asks),
-`ProviderInstanceCard.tsx` (the switch shows on) and `WelcomePage.tsx` (an unchecked usage box
+`ProviderInstanceDetail.tsx` (the switch shows on) and `WelcomePage.tsx` (an unchecked usage box
 saves `"denied"`). T3's question UI stays in place and unused. When T3 changes the grant, keep
 unanswered as allowed. Tests: the usage-access cases in `UsageService.test.ts` and
 `ProviderInstanceRegistry.test.ts`.

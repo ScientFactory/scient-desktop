@@ -19,9 +19,6 @@ import { configureSpelling } from "../scient/spelling/ipc.ts";
 // SCIENT-FORK:START — standing dev app controller channel
 import * as DevLaunchControl from "../scient/devLaunch/DevLaunchControl.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — Scient keeps running in the background.
-import * as DesktopBackgroundRunning from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
-// SCIENT-FORK:END
 // SCIENT-FORK: an update an earlier run downloaded installs at launch.
 import { installAtLaunch } from "../scient/automaticUpdates/installAtLaunch.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
@@ -52,6 +49,7 @@ import * as DesktopRestartTiming from "./DesktopRestartTiming.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
+import * as DesktopTray from "../window/DesktopTray.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -347,13 +345,14 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
+  const tray = yield* DesktopTray.DesktopTray;
   const appActivation = yield* DesktopAppActivation.DesktopAppActivation;
   const settings = yield* desktopSettings.get;
   if (settings.localEnvironmentEnabled && (!backendStarted || (yield* Ref.get(state.quitting)))) {
     return;
   }
 
-  // Register capture shortcuts concurrently so window creation does not wait on OS shortcut APIs.
+  // Register capture shortcuts and tray concurrently so window creation does not wait on OS APIs.
   const snapShotInitFiber = yield* Effect.forkScoped(snapShot.initialize, {
     startImmediately: true,
   });
@@ -362,6 +361,9 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
     Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
   );
+  yield* Effect.forkScoped(tray.initialize, {
+    startImmediately: true,
+  });
   // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
   // no cached one. Without it, the command is left to Settings.
   const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
@@ -494,9 +496,6 @@ const startup = Effect.gen(function* () {
   // SCIENT-FORK:END
   yield* DesktopRemoteUpdates.listen;
   yield* DesktopStartupRecovery.listen;
-  // SCIENT-FORK:START — Scient keeps running in the background: the Windows/Linux tray icon.
-  yield* (yield* DesktopBackgroundRunning.DesktopBackgroundRunning).start;
-  // SCIENT-FORK:END
   // Resolve the saved frontend alongside the backend so the first window usually loads it.
   const frontendStarted = yield* Effect.forkScoped(
     (yield* DesktopCustomFrontend.DesktopCustomFrontend).start,

@@ -107,7 +107,7 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       // SCIENT-FORK:START — preserve Scient-facing provider diagnostics.
       message: missing
         ? "Muse Code CLI (`muse`) was not found. Install Muse Code and run `muse login` on this Scient server host."
-        : "Failed to execute Muse Code CLI. Check its binary path on this Scient server host.",
+        : "Could not start Muse Code CLI. Check Settings → Providers → Muse Code → Command.",
       // SCIENT-FORK:END
     });
   }

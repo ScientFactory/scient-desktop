@@ -5,6 +5,10 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  formatComposerContextReference,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -18,6 +22,7 @@ import {
   DraftId,
   type ComposerFileAttachment,
 } from "../../composerDraftStore";
+import { serializeComposerImages } from "../../components/chat/composerImagePersistence";
 import { parseStoredState } from "./crossWindowMerge";
 
 // Reuse immutable schemas to keep store reloads fast. The shared window helper
@@ -42,7 +47,7 @@ async function openDraftWindow(storage: SharedLocalStorage) {
       store.getState().setPrompt(threadRef(thread), prompt),
     prompt: (thread: string) => store.getState().draftsByThreadKey[threadKey(thread)]?.prompt,
     flush: appWindow.module.flushComposerDraftPersistence,
-    receiveStorageEvent: () => appWindow.receiveStorageEvent(COMPOSER_DRAFT_STORAGE_KEY),
+    receiveStorageEvent: (key = COMPOSER_DRAFT_STORAGE_KEY) => appWindow.receiveStorageEvent(key),
     [Symbol.dispose]: appWindow[Symbol.dispose],
   };
 }
@@ -230,26 +235,221 @@ describe("composer drafts across app windows", () => {
     expect(storedPrompts(storage)).toEqual({ [threadKey("shared")]: "first draft, revised" });
   });
 
+  async function savePhoto(first: Awaited<ReturnType<typeof openDraftWindow>>, prompt = "initial") {
+    const ref = threadRef("shared");
+    const image = { id: "photo", name: "photo.png", mimeType: "image/png", sizeBytes: 1 };
+    const saved = { ...image, dataUrl: "data:image/png;base64,AA==" };
+    const changed = { ...image, dataUrl: "data:image/png;base64,AQ==" };
+    if (prompt) first.setPrompt("shared", prompt);
+    first.store.getState().addImages(ref, [
+      {
+        ...image,
+        type: "image",
+        file: new File(["x"], image.name, { type: image.mimeType }),
+        previewUrl: "blob:photo",
+      },
+    ]);
+    await first.store.getState().syncPersistedAttachments(ref, [saved]);
+    first.flush();
+    return { ref, image, saved, changed };
+  }
+
+  // Chromium can deliver the draft text and its image entries in separate storage events.
+  it.each([
+    { delivery: "before edit", thread: "other" },
+    { delivery: "after save", thread: "other" },
+    { delivery: "after save", thread: "shared" },
+    { delivery: "during edit", thread: "shared" },
+    { delivery: "after image-only hydration", thread: "other" },
+    { delivery: "never", thread: "other" },
+  ])(
+    "keeps drafts when editing $thread and the picture arrives $delivery",
+    async ({ delivery, thread }) => {
+      const source = sharedLocalStorage();
+      const target = sharedLocalStorage();
+      using first = await openDraftWindow(source);
+      const sourceWrites = vi.spyOn(source, "setItem");
+      const imageOnly = delivery === "after image-only hydration";
+      const { ref, saved } = await savePhoto(first, imageOnly ? "" : "look at this");
+      const [text, picture] = sourceWrites.mock.calls;
+      expect(text![0]).toBe(COMPOSER_DRAFT_STORAGE_KEY);
+      expect(picture![1]).toBe(saved.dataUrl);
+      if (imageOnly) target.setItem(...text!);
+      using second = await openDraftWindow(target);
+      const put = target.setItem;
+      const targetWrites = vi.spyOn(target, "setItem");
+      const deliver = ([key, value]: [string, string]) => {
+        // A storage event arrives after this key has reached the receiving window's view.
+        put(key, value);
+        second.receiveStorageEvent(key);
+      };
+      if (!imageOnly) deliver(text!);
+      const other = () => second.store.getState().getComposerDraft(ref);
+      expect(other()?.prompt).toBe(imageOnly ? undefined : "look at this");
+      expect(other()?.images ?? []).toEqual([]);
+      if (delivery === "before edit") deliver(picture!);
+      second.setPrompt(thread, "revised");
+      if (delivery === "during edit") deliver(picture!);
+      second.flush();
+      await Promise.resolve();
+      expect(targetWrites).toHaveBeenCalledTimes(1);
+      if (delivery === "never") {
+        using reopened = await openDraftWindow(target);
+        expect(reopened.prompt("other")).toBe("revised");
+        expect(reopened.store.getState().getComposerDraft(ref)).toMatchObject({
+          prompt: "look at this",
+          images: [],
+          persistedAttachments: [],
+        });
+        return;
+      }
+      if (target.getItem(picture![0]) === null) deliver(picture!);
+      second.flush();
+      expect(targetWrites).toHaveBeenCalledTimes(1);
+      source.setItem(...targetWrites.mock.calls[0]!);
+      first.receiveStorageEvent();
+      expect(first.prompt(thread)).toBe("revised");
+      expect(first.store.getState().getComposerDraft(ref)?.persistedAttachments).toEqual([saved]);
+      expect(other()?.persistedAttachments).toEqual([saved]);
+      using reopened = await openDraftWindow(target);
+      expect(reopened.store.getState().getComposerDraft(ref)?.images[0]?.previewUrl).toBe(
+        saved.dataUrl,
+      );
+    },
+  );
+
+  it.each([
+    { action: "reattach", sender: "edits" },
+    { action: "add another", sender: "clears" },
+  ])(
+    "keeps a late picture and the newer draft when the sender $sender before the receiver flushes ($action)",
+    async ({ action, sender }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const { ref, image, saved, changed } = await savePhoto(first);
+      const secondView = laggingView(storage);
+      using second = await openDraftWindow(secondView);
+      const receiverWrites = vi.spyOn(secondView, "setItem");
+      const draft = () => second.store.getState().getComposerDraft(ref)!;
+      // ChatComposer runs this effect when the images array changes, including remote patches.
+      async function persistVisibleImages() {
+        const { images, persistedAttachments } = draft();
+        if (!images.length) {
+          second.store.getState().clearPersistedAttachments(ref);
+        } else {
+          const serialized = await serializeComposerImages(images, persistedAttachments);
+          await second.store.getState().syncPersistedAttachments(ref, serialized);
+        }
+      }
+      const again = action === "reattach";
+      if (again) {
+        first.store.getState().removeImage(ref, image.id);
+        first.flush();
+        second.receiveStorageEvent();
+        expect(draft().images).toHaveLength(0);
+        await persistVisibleImages();
+      }
+      const next = {
+        ...(again ? saved : changed),
+        id: "new-photo",
+        name: again ? image.name : "other.png",
+      };
+      const prompt =
+        "initial " +
+        formatComposerContextReference({
+          kind: "image",
+          contextId: toKindScopedComposerContextId("image", next.id),
+          label: next.name,
+        });
+      const writes = vi.spyOn(storage, "setItem");
+      first.setPrompt("shared", prompt);
+      first.store.getState().addImage(ref, {
+        ...image,
+        id: next.id,
+        name: next.name,
+        type: "image",
+        previewUrl: "blob:added",
+        file: new File(["y"], next.name, { type: next.mimeType }),
+      });
+      const expected = again ? [next] : [saved, next];
+      await first.store.getState().syncPersistedAttachments(ref, expected);
+      first.flush();
+      const [key, value] = writes.mock.calls.find(([, value]) => value === next.dataUrl)!;
+      storage.removeItem(key);
+      second.receiveStorageEvent();
+      await persistVisibleImages();
+      storage.setItem(key, value);
+      second.receiveStorageEvent(key);
+      await persistVisibleImages();
+
+      // The sender saves before the receiver's debounce fires or the next event reaches it.
+      expect(storedPrompts(storage)[threadKey("shared")]).toBe(prompt);
+      secondView.pause();
+      const revision = sender === "edits" ? prompt + " revised" : undefined;
+      if (revision) first.setPrompt("shared", revision);
+      else first.store.getState().clearComposerContent(ref);
+      first.flush();
+      expect(storedPrompts(storage)[threadKey("shared")]).toBe(revision);
+      const latest = storage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      second.flush();
+      expect(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(latest);
+      expect(receiverWrites).not.toHaveBeenCalled();
+      expect(draft().images.map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
+      expect(draft().prompt).toBe(prompt);
+    },
+  );
+
+  it("does not delete a draft when its image read fails during hydration", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    const { ref, saved } = await savePhoto(first);
+    const read = storage.getItem;
+    let failed = false;
+    vi.spyOn(storage, "getItem").mockImplementation((key) => {
+      if (!failed && read(key) === saved.dataUrl) {
+        failed = true;
+        throw new Error("Storage temporarily unavailable");
+      }
+      return read(key);
+    });
+    using second = await openDraftWindow(storage);
+    expect(failed).toBe(true);
+    second.setPrompt("other", "revised");
+    second.flush();
+    using reopened = await openDraftWindow(storage);
+    expect(reopened.store.getState().getComposerDraft(ref)?.persistedAttachments).toEqual([saved]);
+  });
+
+  it("restores the other window's picture after a replacement exceeds quota", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    const { ref, image, saved, changed } = await savePhoto(first);
+    using second = await openDraftWindow(storage);
+    const put = storage.setItem;
+    const writes = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+      if (value === changed.dataUrl) throw new Error("QuotaExceededError");
+      put(key, value);
+      second.receiveStorageEvent(key);
+    });
+    first.store
+      .getState()
+      .replaceImageFile(ref, image.id, new File(["y"], image.name, { type: image.mimeType }));
+    await first.store.getState().syncPersistedAttachments(ref, [changed]);
+    expect(writes).toHaveBeenCalledWith(expect.any(String), changed.dataUrl);
+    expect(second.store.getState().getComposerDraft(ref)?.persistedAttachments).toEqual([saved]);
+    writes.mockClear();
+    second.flush();
+    expect(writes).not.toHaveBeenCalled();
+    using reopened = await openDraftWindow(storage);
+    expect(reopened.store.getState().getComposerDraft(ref)?.persistedAttachments).toEqual([saved]);
+  });
+
   it.each(["removed", "replaced"])(
     "does not restore an image %s in another window on a prompt edit",
     async (action) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
-      const ref = threadRef("shared");
-      const image = { id: "photo", name: "photo.png", mimeType: "image/png", sizeBytes: 1 };
-      const saved = { ...image, dataUrl: "data:image/png;base64,AA==" };
-      const changed = { ...image, dataUrl: "data:image/png;base64,AQ==" };
-      first.setPrompt("shared", "initial");
-      first.store.getState().addImages(ref, [
-        {
-          ...image,
-          type: "image",
-          file: new File(["x"], image.name, { type: image.mimeType }),
-          previewUrl: "blob:photo",
-        },
-      ]);
-      await first.store.getState().syncPersistedAttachments(ref, [saved]);
-      first.flush();
+      const { ref, image, saved, changed } = await savePhoto(first);
       using second = await openDraftWindow(storage);
       first.setPrompt("shared", "revised");
       if (action === "removed") {

@@ -91,7 +91,7 @@ account.
 
 Scient supports both app-managed and existing installations:
 
-- With **Binary path** empty, Scient uses a compatible `agy` on the environment's
+- With **Command** empty, Scient uses a compatible `agy` on the environment's
   `PATH` first, then its verified managed runtime.
 - **Use Scient-managed Antigravity** installs the managed runtime and switches to it,
   even when a compatible `agy` is on `PATH`, which stays untouched. Updating or
@@ -106,9 +106,9 @@ Scient supports both app-managed and existing installations:
 Scient supports Google's CLI on Apple Silicon and Intel Macs and on x64 and ARM64
 Windows and Linux. On Intel Macs, accounts with earlier conversations keep their
 original connection so those chats can continue. Add a new Antigravity instance
-with **Binary path** empty to use the CLI's built-in ACP support alongside them.
+with **Command** empty to use the CLI's built-in ACP support alongside them.
 
-On Windows, **Binary path** can also be a `.cmd` or `.bat` script that only sets
+On Windows, **Command** can also be a `.cmd` or `.bat` script that only sets
 variables and then runs `agy_acp_server.exe` by its full path or a `%~dp0`-relative
 path; keep `localharness_external.exe` beside that executable.
 

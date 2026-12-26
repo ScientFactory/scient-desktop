@@ -2,10 +2,44 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import { vi } from "vite-plus/test";
 
-vi.mock("electron", () => ({}));
+const icons = vi.hoisted(
+  () =>
+    new Set<{
+      open: () => void;
+      quit: () => void;
+    }>(),
+);
+
+vi.mock("electron", () => ({
+  Tray: class {
+    open = () => {};
+    quit = () => {};
+    constructor() {
+      icons.add(this);
+    }
+    destroy() {
+      icons.delete(this);
+    }
+    setToolTip() {}
+    setContextMenu(menu: readonly [{ click: () => void }, unknown, { click: () => void }]) {
+      this.open = menu[0].click;
+      this.quit = menu[2].click;
+    }
+    on(_event: string, activate: () => void) {
+      this.open = activate;
+    }
+  },
+  Menu: { buildFromTemplate: (menu: unknown) => menu },
+  nativeImage: { createFromPath: () => ({ resize: () => ({ isEmpty: () => false }) }) },
+}));
+
+import * as DesktopAssets from "../../app/DesktopAssets.ts";
+import * as DesktopTray from "../../window/DesktopTray.ts";
+import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopState from "../../app/DesktopState.ts";
@@ -23,6 +57,7 @@ interface Scenario {
   readonly keepRunningInBackground?: boolean | null;
   /** Whether a Linux desktop has a tray area. Defaults to none. */
   readonly linuxTrayHost?: boolean;
+  readonly missingIcon?: boolean;
 }
 
 interface RecordedFact {
@@ -36,24 +71,24 @@ const setup = Effect.fn("test.setup")(function* (scenario: Scenario = {}) {
     platform,
     scenario.linuxTrayHost ?? false,
   );
-  const trays: Array<DesktopBackgroundRunning.BackgroundTrayActions | null> = [];
+  assert.equal(icons.size, 0);
   const recorded: Array<RecordedFact> = [];
   const appListeners = new Map<string, (...args: ReadonlyArray<unknown>) => void>();
   const activations = yield* Ref.make<ReadonlyArray<DesktopBackgroundFacts.ReturnVia>>([]);
   const activated = yield* Deferred.make<void>();
   const quitRequested = yield* Deferred.make<void>();
   const context = yield* Layer.build(
-    Layer.effect(
-      DesktopBackgroundRunning.DesktopBackgroundRunning,
-      DesktopBackgroundRunning.make((actions) =>
-        Effect.sync(() => {
-          trays.push(actions);
-          return null;
-        }),
-      ),
-    ).pipe(
+    DesktopTray.layer.pipe(
       Layer.provideMerge(
         Layer.mergeAll(
+          Layer.mock(DesktopAssets.DesktopAssets, {
+            iconPaths: Effect.succeed({
+              ico: scenario.missingIcon ? Option.none() : Option.some("tray.ico"),
+              icns: Option.none(),
+              png: Option.some("tray.png"),
+            }),
+          }),
+          Layer.mock(ElectronWindow.ElectronWindow, { currentMainOrFirst: Effect.succeedNone }),
           DesktopAppSettings.layerTest({
             ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
             keepRunningInBackground:
@@ -64,6 +99,7 @@ const setup = Effect.fn("test.setup")(function* (scenario: Scenario = {}) {
           DesktopState.layer,
           Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
             platform,
+            displayName: "Scient",
           } as DesktopEnvironment.DesktopEnvironment["Service"]),
           DesktopBackgroundDefault.layerTest(enabledByDefault),
           Layer.effect(
@@ -94,14 +130,14 @@ const setup = Effect.fn("test.setup")(function* (scenario: Scenario = {}) {
     ),
   );
   const provide = Effect.provideContext(context);
-  const background = yield* provide(DesktopBackgroundRunning.DesktopBackgroundRunning);
-  yield* provide(background.start);
+  const tray = yield* provide(DesktopTray.DesktopTray);
+  yield* tray.initialize;
   return {
-    background,
+    setEnabled: (enabled: boolean) =>
+      provide(DesktopBackgroundRunning.setKeepRunningInBackground.handler(enabled)),
     state: yield* provide(DesktopState.DesktopState),
     settings: yield* provide(DesktopAppSettings.DesktopAppSettings),
     facts: yield* provide(DesktopBackgroundFacts.DesktopBackgroundFacts),
-    trays,
     recorded,
     appListeners,
     activations,
@@ -123,19 +159,19 @@ describe("DesktopBackgroundRunning", () => {
     () =>
       Effect.gen(function* () {
         const harness = yield* setup();
-        assert.isNotNull(harness.trays.at(-1));
-        yield* harness.background.setEnabled(false);
+        assert.equal(icons.size, 1);
+        yield* harness.setEnabled(false);
         assert.isFalse((yield* harness.settings.get).keepRunningInBackground);
         assert.isFalse(yield* harness.readSwitch);
         // The backend this start launched still defers its keychain, so window closing and the tray
         // keep this start's behaviour.
-        assert.isNotNull(harness.trays.at(-1));
+        assert.equal(icons.size, 1);
         assert.isTrue(yield* Ref.get(harness.state.backgroundRunningInEffect));
-        yield* harness.background.setEnabled(true);
+        yield* harness.setEnabled(true);
         assert.isTrue((yield* harness.settings.get).keepRunningInBackground);
-        assert.isNotNull(harness.trays.at(-1));
+        assert.equal(icons.size, 1);
         // Saving the value already stored is no change.
-        yield* harness.background.setEnabled(true);
+        yield* harness.setEnabled(true);
         assert.deepEqual(events(harness.recorded), [
           { kind: "setting-changed", platform: "windows", enabled: false, previousSetBy: "person" },
           { kind: "setting-changed", platform: "windows", enabled: true, previousSetBy: "person" },
@@ -160,16 +196,38 @@ describe("DesktopBackgroundRunning", () => {
         assert.strictEqual(yield* harness.readSwitch, enabled);
         assert.strictEqual(yield* Ref.get(harness.state.backgroundRunningInEffect), enabled);
         // macOS has the Dock instead of a tray.
-        assert.strictEqual(harness.trays.at(-1) != null, enabled && platform !== "darwin");
+        assert.strictEqual(icons.size === 1, enabled && platform !== "darwin");
         const summary = harness.recorded.find((fact) => fact.name === "app.background.summary");
         assert.deepInclude(summary?.properties, { reason: "launch", enabled, setBy: "default" });
       }).pipe(Effect.scoped),
   );
 
+  it.effect("a saved off choice wins over the Windows default", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup({ keepRunningInBackground: false });
+      assert.isFalse(yield* harness.readSwitch);
+      assert.isFalse(yield* Ref.get(harness.state.backgroundRunningInEffect));
+      assert.isFalse(yield* Ref.get(harness.state.closeToTray));
+      assert.equal(icons.size, 0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a missing icon leaves close-to-tray off without changing the saved choice", () =>
+    Effect.gen(function* () {
+      const harness = yield* setup({ missingIcon: true });
+      assert.isTrue(yield* harness.readSwitch);
+      assert.isFalse(yield* Ref.get(harness.state.closeToTray));
+      assert.equal(icons.size, 0);
+      assert.deepEqual(events(harness.recorded), [
+        { kind: "tray-failed", platform: "windows", reason: "no-icon" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("the tray opens Scient and quits it completely, and says it was the tray", () =>
     Effect.gen(function* () {
-      const { trays, activated, activations, quitRequested, facts, recorded } = yield* setup();
-      const tray = trays.at(-1);
+      const { activated, activations, quitRequested, facts, recorded } = yield* setup();
+      const [tray] = icons;
       assert.isDefined(tray);
       tray?.open();
       yield* Deferred.await(activated);

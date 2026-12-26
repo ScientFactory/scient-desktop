@@ -634,6 +634,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
+          next: expect.stringContaining("scient_thread_organize unsettle"),
         });
         const missing = yield* harness.call("unlink_pull_request", {
           url: "https://github.com/t3tools/t3code/pull/9",
@@ -653,6 +654,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
+          next: expect.stringContaining("scient_thread_organize unsettle"),
         });
         expect(
           yield* harness
@@ -1638,7 +1640,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           draft: true,
           private: true,
         });
-        expect(result).toMatchObject({ number: 43, created: true });
+        expect(result).toMatchObject({
+          number: 43,
+          created: true,
+          next: expect.stringContaining("unlink_pull_request"),
+        });
         expect(opened).toEqual([{ cwd: "/workspace/worktree", draft: true, private: true }]);
         expect(yield* Ref.get(harness.commands)).toMatchObject([
           { type: "thread.pull-request.link", number: 43, source: "created" },

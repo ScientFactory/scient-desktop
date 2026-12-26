@@ -33,7 +33,7 @@ version and remains manual-only. Install the current official Pi package yoursel
 Scient does not silently migrate an existing installation.
 
 Alternatively, install Pi using its [official instructions](https://github.com/earendil-works/pi),
-then configure its executable path if `pi` is not on the Scient server's `PATH`. The integration is
+then set **Command** if `pi` is not on the Scient server's `PATH`. The integration is
 tested against Pi 0.85.1 and requires 0.84.4 or newer. The managed installer covers Apple-silicon
 and Intel macOS, ARM64 and x64 Windows, and ARM64 and x64 glibc Linux. Musl Linux and other
 operating-system or architecture targets require a separately installed runtime.

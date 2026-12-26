@@ -95,6 +95,12 @@ it.each([true, false])("offers Accounts & secrets only when available: %s", asyn
   expect(navigate).toHaveBeenCalledWith({ to: "/settings/accounts" });
 });
 
+it("opens the year recap from the rail", async () => {
+  await using _rail = await renderRail([]);
+  await userEvent.click(page.getByRole("button", { name: "Wrapped 2026" }));
+  expect(navigate).toHaveBeenCalledWith({ to: "/wrapped" });
+});
+
 it("keeps Sessions accessible without a scratch folder", async () => {
   scratch.available = false;
   await using _rail = await renderRail([]);

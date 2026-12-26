@@ -22,7 +22,7 @@ describe("getProviderSummary (Scient)", () => {
     };
 
     expect(getProviderSummary(provider)).toEqual({
-      headline: "Not found",
+      headline: "Not installed",
       detail: null,
     });
   });

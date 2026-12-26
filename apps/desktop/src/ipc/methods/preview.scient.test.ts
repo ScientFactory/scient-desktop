@@ -39,7 +39,7 @@ const ownBackend = Layer.mergeAll(
   } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
   Layer.succeed(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
     getBearerToken: Effect.succeed("desktop-session"),
-    forgetBearerToken: Effect.void,
+    forgetBearerToken: () => Effect.void,
   }),
   Layer.succeed(
     HttpClient.HttpClient,

@@ -31,11 +31,11 @@ This page is separate from Scient product analytics and telemetry, and it does n
 billing API unless you explicitly connect one under **Provider billing**.
 
 Scient reads the local history of the agents you have turned on, unless you turn that off for an
-agent with **Usage access** under **Settings → Providers → Configuration**. Scient Agent's usage is
+agent with **Show in Usage** under **Settings → Providers**. Scient Agent's usage is
 part of Scient's own data, so it has no switch. OpenCode Go limits, Claude reset credits,
 and matching Claude limits to your account read the agent's sign-in, so they also stop when Usage
 access is off. On the welcome page, clearing **Also show my usage stats** before **Find my
-projects** turns Usage access off for those agents. Instances of the legacy Grok Build ACP
+projects** turns **Show in Usage** off for those agents. Instances of the legacy Grok Build ACP
 provider that were granted usage access keep their usage history visible.
 
 Cost is an estimate with explicit provenance. A saved custom price takes precedence. Otherwise,
@@ -55,7 +55,7 @@ such as `365`, or to `"unlimited"`. Usage views still show at most 90 days. Lowe
 prunes older history on the next refresh, and raising it again does not bring pruned history back.
 While `settings.json` cannot be read, nothing is pruned.
 
-OpenCode reads its SQLite database and older JSON history. Antigravity reads local conversation
+OpenCode reads its SQLite database and older JSON history. When Google provides no quotas for a managed Antigravity account, **Limits** shows a note and a link. Antigravity reads local conversation
 databases, including Scient-managed profiles. Set `OPENCODE_DATA_DIR` or `ANTIGRAVITY_DATA_DIR` on
 the server to read a different data directory; comma-separated paths read multiple directories.
 
@@ -239,9 +239,23 @@ for generating text.
 When a conversation stops at a usage limit, you choose how to resume it. Scient can offer a
 configured API connection for recovery even when the connection reports no quota.
 
+## See your year in Wrapped
+
+Open the gift in the sidebar, choose **Open Wrapped 2026** in the command palette or type
+`/wrapped`. On mobile, open **Usage**. The story covers January 1 through December 21, 2026
+in UTC. It includes connected environments and previously read results for offline ones.
+Older servers supply fewer details.
+
+Comparisons use published statistics from t3.codes users. Your device computes your rank
+locally. Comparing other tools uses your existing **Show in Usage** choices. Prices estimate
+API costs and may differ from your bill. The share card omits project names, machine names
+and prices.
+
 ## Connect a CLIProxyAPI hub
 
-To see pooled accounts, open **Settings → Providers → Usage providers → Add hub**. Choose the
+If you route Claude through the hub, [keep its prompt cache](./providers-claude.md#keep-the-prompt-cache-with-cliproxyapi).
+
+To see pooled accounts, open **Settings → Providers → Usage sources → Add source → CLIProxyAPI hub**. Choose the
 environment that will connect to the hub and enter its URL and management key.
 
 The hub's Codex, Claude, xAI (shown as Grok) and Antigravity accounts appear under **Usage → Limits**;
@@ -267,7 +281,7 @@ pricing update.
 
 ## Connect an HTTP quota source
 
-In **Settings → Providers → Usage providers → Add HTTP source**, choose the environment that can
+In **Settings → Providers → Usage sources → Add source → HTTP quota source**, choose the environment that can
 reach your quota server and enter the full endpoint URL. If the endpoint requires authentication,
 supply a bearer token. The selected environment sends a read-only GET with
 `Accept: application/json` and shows the result in **Usage → Limits**.
@@ -323,7 +337,7 @@ Press `Escape` to return to the previous page. Customize these shortcuts in
 ## Automatically use expiring resets
 
 Scient tries to use a banked reset about two minutes before it expires. This is on by
-default. To turn it off, open **Settings → Providers → Usage providers** and switch off
+default. To turn it off, open **Settings → Providers → Usage sources** and switch off
 **Automatically use expiring resets**. Each environment has its own switch. If you use the
 same account on several machines, turn it off on each one to stop automatic use everywhere.
 You can still use a reset yourself. During the last two minutes of a Claude grant, manual
@@ -335,7 +349,7 @@ retry the same credit with the same request ID. **Reset unconfirmed** means the 
 may already have applied it. Check your limits before using another reset.
 
 This works with Codex, Codex accounts on CLIProxyAPI hubs and supported Claude Code sign-ins
-with Usage access. Claude resets are unavailable on macOS servers. Scient needs a specific
+with **Show in Usage** enabled. Claude resets are unavailable on macOS servers. Scient needs a specific
 credit and expiration time. It never buys usage. The provider decides whether a reset can be
 used, even if a regular refill is close. A Codex reset can change the next refill time.
 
@@ -359,4 +373,4 @@ failed are under `notices`. The command never refreshes providers or uses a rese
 UTC, and both days are included. Reasoning tokens count once. `cost` estimates what the same usage
 would cost at API rates; check `cacheSavingsStatus` before you use `cacheSavingsUsd`.
 `unpricedRecords` lists records with no known price, and `accessRequests` lists agents whose
-**Usage access** you have not decided yet.
+**Show in Usage** you have not decided yet.

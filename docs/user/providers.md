@@ -35,8 +35,9 @@ Pi instead reports **Models available** after discovery, and Oh My Pi reports Re
 lists models; for both, authentication and quota remain specific to each configured model provider
 and are verified when used.
 
-In **Settings > Providers**, a shipped provider opens on **Models** when that tab is available; use
-**Configuration** for paths, environment variables, and advanced instance settings. An
+In **Settings → Providers**, select the environment and a provider. Its page shows the account,
+installation, models and settings together. Set **Command** if the executable is missing from
+the server's `PATH`. Use **Environment variables** for settings specific to this instance. An
 authenticated email reported by a provider is shown initially so you can distinguish accounts;
 select it to hide or show it. Other sensitive configuration values remain redacted by default.
 
@@ -51,7 +52,7 @@ Scient distinguishes three local runtime sources:
 A healthy custom or system installation remains first-class. **Use Scient-managed** is offered
 beside a healthy system installation and starts from one click. Scient installs its latest qualified
 release, even when your system version is newer or unknown. You do not need to compare versions or
-confirm again. The first action is blue in the provider card and runtime controls.
+confirm again. The first action is blue on the provider page and runtime controls.
 
 Scient downloads and verifies its private copy before putting it in use. Your system installation
 and credentials stay untouched. Removing the private copy returns eligible instances to the healthy

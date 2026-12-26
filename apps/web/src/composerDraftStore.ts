@@ -79,9 +79,12 @@ import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import {
+  type AttachmentAddition,
+  insertInAddedOrder,
+} from "@t3tools/client-runtime/state/attachments";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
-import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
 import {
   readInstanceCustomModels,
@@ -121,6 +124,12 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
+import {
+  createComposerDraftImageStorage,
+  // SCIENT-FORK:START
+  isComposerDraftImageKey,
+  // SCIENT-FORK:END
+} from "./lib/composerDraftImageStorage";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
 import {
@@ -132,7 +141,6 @@ import { UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveAntigravityDraftSelection } from "./scient/providerConnection/antigravityDraftSelection";
 // SCIENT-FORK:START — app windows share this localStorage key; writes merge per draft entry.
 import { createComposerDraftCrossWindowSync } from "./scient/multiWindow/composerDraftSync";
-import { readStoredState } from "./scient/multiWindow/crossWindowMerge";
 import * as Types from "effect/Types";
 // SCIENT-FORK:END
 
@@ -161,6 +169,10 @@ type ComposerPersistState =
   | { capturedState: ComposerDraftStoreState }
   | PersistedComposerDraftStoreState;
 
+const composerDraftBaseStorage =
+  typeof localStorage !== "undefined" ? localStorage : createMemoryStorage();
+const composerDraftImages = createComposerDraftImageStorage(composerDraftBaseStorage);
+
 // SCIENT-FORK:START — merge with other app windows' draft writes.
 // Drafts sent or cleared here since the last save. What is typed next is a new message,
 // so it must not take over images another window saved for the old one. A draft restored
@@ -168,28 +180,29 @@ type ComposerPersistState =
 const composerDraftClearedKeys = new Set<string>();
 let composerDraftPendingWrite: {
   readonly text: string;
+  readonly images: ReadonlyMap<string, string>;
   readonly merged: PersistedComposerDraftStoreState;
   readonly cleared: ReadonlySet<string>;
 } | null = null;
 
 const composerCrossWindowSync =
   createComposerDraftCrossWindowSync<PersistedComposerDraftStoreState>({
-    storage: typeof localStorage !== "undefined" ? localStorage : createMemoryStorage(),
+    storage: composerDraftBaseStorage,
+    restore: (state) => composerDraftImages.restore({ state }),
+    write: (name, text) => {
+      if (composerDraftPendingWrite?.text !== text) {
+        composerDraftBaseStorage.setItem(name, text);
+      } else {
+        composerDraftImages.write(name, text, composerDraftPendingWrite.images);
+      }
+    },
     key: COMPOSER_DRAFT_STORAGE_KEY,
     version: COMPOSER_DRAFT_STORAGE_VERSION,
   });
 
 /** Drafts saved by every tab, including ones this tab never loaded into memory. */
 export function readStoredComposerDrafts() {
-  // SCIENT-FORK:START — read what every window saved; Scient's sync owns the merge.
-  if (typeof localStorage === "undefined") return [];
-  const stored = readStoredState(
-    localStorage,
-    COMPOSER_DRAFT_STORAGE_KEY,
-    COMPOSER_DRAFT_STORAGE_VERSION,
-  ) as PersistedComposerDraftStoreState | null;
-  return Object.values(stored?.draftsByThreadKey ?? {});
-  // SCIENT-FORK:END
+  return Object.values(composerCrossWindowSync.readStored()?.draftsByThreadKey ?? {});
 }
 
 function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string | null {
@@ -221,8 +234,9 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     // A failed read can hide drafts saved by other windows. Retry the merge on the next flush.
     return null;
   }
-  const text = JSON.stringify({ state: merged, version: value.version });
-  composerDraftPendingWrite = { text, merged, cleared };
+  const { state, images } = composerDraftImages.extract(merged);
+  const text = JSON.stringify({ state, version: value.version });
+  composerDraftPendingWrite = { text, merged, images, cleared };
   return text;
 }
 
@@ -242,6 +256,9 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
           for (const key of composerDraftPendingWrite.cleared) composerDraftClearedKeys.delete(key);
           confirmWrittenAttachments(composerDraftPendingWrite.merged);
         }
+        if (typeof window !== "undefined") {
+          void window.desktopBridge?.flushLocalStorage?.().catch(() => undefined);
+        }
       } catch {
         // Attachment verification reads storage and detects the failed write.
       }
@@ -250,6 +267,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
     removeItem: (name) => {
       try {
         composerCrossWindowSync.storage.removeItem(name);
+        composerDraftImages.clear();
       } catch {
         // Ignore storage removal errors.
       }
@@ -267,7 +285,16 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
     if (typeof raw !== "string") {
       return null;
     }
-    return JSON.parse(raw) as StorageValue<ComposerPersistState>;
+    const parsed = JSON.parse(raw) as StorageValue<PersistedComposerDraftStoreState>;
+    // SCIENT-FORK:START — remember exactly the pictures this window could read.
+    const missing = composerCrossWindowSync.restoreHydration(raw, parsed);
+    try {
+      composerDraftImages.removeUnused(missing);
+    } catch {
+      // Unused pictures only take space; the next load tries again.
+    }
+    // SCIENT-FORK:END
+    return parsed;
   },
   setItem: (name, value) => composerDebouncedStorage.setItem(name, value),
   removeItem: (name) => composerDebouncedStorage.removeItem(name),
@@ -476,11 +503,6 @@ const PersistedComposerDraftStoreState = Schema.Struct({
   stickyActiveProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
 });
 type PersistedComposerDraftStoreState = typeof PersistedComposerDraftStoreState.Type;
-
-const PersistedComposerDraftStoreStorage = Schema.Struct({
-  version: Schema.Number,
-  state: PersistedComposerDraftStoreState,
-});
 
 export interface ComposerContextAddOptions {
   appendReference?: boolean;
@@ -744,13 +766,19 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     interactionMode: ProviderInteractionMode | null | undefined,
   ) => void;
-  addImage: (threadRef: ComposerThreadTarget, image: ComposerImageAttachment) => boolean;
+  addImage: (
+    threadRef: ComposerThreadTarget,
+    image: ComposerImageAttachment,
+    addition?: AttachmentAddition,
+  ) => boolean;
   addImages: (
     threadRef: ComposerThreadTarget,
     images: ComposerImageAttachment[],
     options?: {
       allowDuplicates?: boolean;
       onCapacityExceeded?: (image: ComposerImageAttachment) => void;
+      /** The act that added them, when they took time to prepare: keeps them in added order. */
+      addition?: AttachmentAddition;
     },
   ) => string[];
   removeImage: (threadRef: ComposerThreadTarget, imageId: string) => void;
@@ -760,7 +788,11 @@ interface ComposerDraftStoreState {
   addFiles: (
     threadRef: ComposerThreadTarget,
     files: ComposerFileAttachment[],
-    options?: { allowDuplicates?: boolean; appendReference?: boolean },
+    options?: {
+      allowDuplicates?: boolean;
+      appendReference?: boolean;
+      addition?: AttachmentAddition;
+    },
   ) => { addedIds: string[]; committedIds: string[] };
   removeFile: (threadRef: ComposerThreadTarget, fileId: string) => void;
   restoreFileBytes: (threadRef: ComposerThreadTarget, fileId: string, file: File) => void;
@@ -1559,6 +1591,9 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
     typeof sizeBytes !== "number" ||
     !Number.isFinite(sizeBytes) ||
     typeof dataUrl !== "string" ||
+    // SCIENT-FORK:START — hide pictures until their bytes arrive.
+    isComposerDraftImageKey(dataUrl) ||
+    // SCIENT-FORK:END
     id.length === 0 ||
     dataUrl.length === 0
   ) {
@@ -2806,14 +2841,7 @@ function readPersistedAttachmentsFromStorage(
     return [];
   }
   try {
-    const persisted = getLocalStorageItem(
-      COMPOSER_DRAFT_STORAGE_KEY,
-      PersistedComposerDraftStoreStorage,
-    );
-    if (!persisted || persisted.version !== COMPOSER_DRAFT_STORAGE_VERSION) {
-      return [];
-    }
-    return persisted.state.draftsByThreadKey[threadKey]?.attachments ?? [];
+    return composerCrossWindowSync.readStored()?.draftsByThreadKey[threadKey]?.attachments ?? [];
   } catch {
     return [];
   }
@@ -2862,6 +2890,9 @@ function verifyPersistedAttachments(
       persistedAttachments,
       nonPersistedImageIds,
     };
+    // SCIENT-FORK:START — verification alone must not mark a remote draft as edited.
+    if (Equal.equals(current, nextDraft)) return state;
+    // SCIENT-FORK:END
     const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
     if (shouldRemoveDraft(nextDraft)) {
       delete nextDraftsByThreadKey[threadKey];
@@ -3902,7 +3933,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
-        addImage: (threadRef, image) => {
+        addImage: (threadRef, image, addition) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           const threadId = resolveComposerThreadId(get(), threadRef);
           if (!threadKey || !threadId) {
@@ -3911,6 +3942,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const acceptedIds = get().addImages(
             typeof threadRef === "string" ? DraftId.make(threadKey) : threadRef,
             [image],
+            addition ? { addition } : undefined,
           );
           return acceptedIds.includes(image.id);
         },
@@ -3965,7 +3997,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...state.draftsByThreadKey,
                 [threadKey]: {
                   ...existing,
-                  images: [...existing.images, ...dedupedIncoming],
+                  images: insertInAddedOrder(existing.images, dedupedIncoming, options?.addition),
                 },
               },
             };
@@ -4123,7 +4155,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                         [...accepted, ...replacements.values()].map(fileContextReference),
                       )
                     : prompt,
-                  files: [...retained, ...accepted],
+                  files: insertInAddedOrder(retained, accepted, options?.addition),
                 },
               },
             };
@@ -4804,6 +4836,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               persistedAttachments: [],
               nonPersistedImageIds: [],
             };
+            // SCIENT-FORK:START — an empty image list can arrive before the pictures.
+            if (Equal.equals(current, nextDraft)) return state;
+            // SCIENT-FORK:END
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -4831,6 +4866,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 (id) => !attachmentIdSet.has(id),
               ),
             };
+            // SCIENT-FORK:START — keep the draft clean when the composer serializes the same pictures.
+            if (Equal.equals(current, nextDraft)) return state;
+            // SCIENT-FORK:END
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];

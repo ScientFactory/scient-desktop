@@ -96,11 +96,11 @@ In Scient Settings, your Claude provider can stay like this:
 
 ```text
 Display name: Claude
-Binary path: claude
-CLAUDE_CONFIG_DIR path: empty
+Command: claude
+Config folder: empty
 ```
 
-An empty `CLAUDE_CONFIG_DIR path` means Scient uses Claude Code's normal config directory.
+An empty `Config folder` means Scient uses Claude Code's normal config directory.
 
 When you set this field, Scient points Claude Code at that directory with the
 `CLAUDE_CONFIG_DIR` environment variable. It does not change `HOME`, so your system keychain and
@@ -158,7 +158,15 @@ over 200,000 tokens. Each Claude provider's settings can override it:
   still applies, and you can still compact by hand.
 
 A scheduled task that continues the same thread compacts it right after its run, unless that task
-or another one continues the thread before the cache expires. **Never** turns this off.
+or another one continues the thread before the cache expires. Webhooks skip this step.
+**Never** turns it off.
+
+### Keep the prompt cache with CLIProxyAPI
+
+Add `scient` to `upstream.claude.header-defaults.native-entrypoints` on the hub. If you set
+`CLAUDE_CODE_ENTRYPOINT` yourself, add that value instead. Otherwise the hub may rewrite
+requests and make Claude cache the same conversation again. For an hour of caching, add
+`ENABLE_PROMPT_CACHING_1H=1` under **Environment variables** for this instance.
 
 **Background compaction** in **Settings → Labs** lets Scient prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction. While a server the agent started is running, such as a dev server or a database, Claude compacts the conversation in place, because switching to the copy would stop that server.
 
@@ -216,7 +224,7 @@ tool, which refuses skills reserved for manual invocation.
 
 To show Claude task lists in the web and desktop apps, add
 `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` under **Variables** in the Claude instance's
-**Environment** section in **Settings > Providers**. Each update shows as a Tasks
+**Environment variables** section in **Settings > Providers**. Each update shows as a Tasks
 row in the thread; open it to see every step. Unfinished tasks also stay in a bar
 above the composer until they are done, the session changes, or you dismiss them.
 
@@ -245,7 +253,7 @@ When the [Claude in Chrome extension](https://code.claude.com/docs/en/chrome) is
 - You need a direct Anthropic `/login` plan. The extension must be on and signed in to the same Claude account. Claude Code keeps Chrome off for API keys, `setup-token`, Bedrock/Vertex, WSL, and organizations that block it. The first connection can ask you to restart your browser.
 - Scient looks for the extension only on the machine that runs Claude. Claude Code picks the browser it connects to.
 - If Scient does not find your browser profile, add `--chrome` to **Launch arguments**.
-- To turn it off, add `--no-chrome` to **Launch arguments**. You can also set `CLAUDE_CODE_ENABLE_CFC=0` in the instance's **Environment → Variables** or in your user or managed Claude settings. Or turn off **Enabled by default** in Claude Code's `/chrome` menu.
+- To turn it off, add `--no-chrome` to **Launch arguments**. You can also set `CLAUDE_CODE_ENABLE_CFC=0` in the instance's **Environment variables** or in your user or managed Claude settings. Or turn off **Enabled by default** in Claude Code's `/chrome` menu.
 - Turning off **Settings → Browser → Agent browser access** only stops Scient from turning it on automatically. Your explicit Claude in Chrome settings still apply. Project settings cannot turn it on.
 - Claude acts on sites under your normal Claude permissions. Your permission mode and rules decide when it asks first.
 
@@ -272,8 +280,8 @@ In Scient Settings:
 
 ```text
 Display name: Claude Work
-Binary path: claude
-CLAUDE_CONFIG_DIR path: empty
+Command: claude
+Config folder: empty
 ```
 
 ### Set Up The Second Account
@@ -294,8 +302,8 @@ Then add another Claude provider in Scient:
 
 ```text
 Display name: Claude Personal
-Binary path: claude
-CLAUDE_CONFIG_DIR path: ~/.claude_personal_home
+Command: claude
+Config folder: ~/.claude_personal_home
 ```
 
 On mobile, tap **Add Claude account** in **Settings > Providers** and enter a name and the
@@ -329,8 +337,8 @@ Add or edit a Claude provider in Scient Settings:
 
 ```text
 Display name: Claude OpenRouter
-Binary path: claude
-CLAUDE_CONFIG_DIR path: ~/.claude_openrouter_home
+Command: claude
+Config folder: ~/.claude_openrouter_home
 ```
 
 In that provider's Environment variables section, add:
@@ -408,14 +416,14 @@ Claude Code Router is useful when you want a local routing layer with more contr
 OpenRouter setup.
 
 Scient does not need a special Claude Code Router provider. Treat the router as a Claude
-environment: give a Claude provider its own `CLAUDE_CONFIG_DIR path`, and put whatever variables
+environment: give a Claude provider its own `Config folder`, and put whatever variables
 the router tells you to export into that provider's Environment variables section. Mark tokens
 and API keys as sensitive.
 
 ```text
 Display name: Claude Router
-Binary path: claude
-CLAUDE_CONFIG_DIR path: ~/.claude_router_home
+Command: claude
+Config folder: ~/.claude_router_home
 ```
 
 Follow the upstream project's README for the router's own install, startup, and configuration
@@ -431,7 +439,7 @@ Examples:
 - "Claude Router"
 - "Claude Experimental"
 
-If the preset needs different Claude files, give it a different `CLAUDE_CONFIG_DIR path`. If it needs
+If the preset needs different Claude files, give it a different `Config folder`. If it needs
 different API keys, base URLs, or router settings, use Environment variables.
 
 Do not put environment variable assignments in `Launch arguments`.

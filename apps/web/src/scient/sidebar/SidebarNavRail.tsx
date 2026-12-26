@@ -46,6 +46,7 @@ import { toastManager } from "../../components/ui/toast";
 import { stackedThreadToast } from "../../components/ui/toastHelpers";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { SidebarSettingsIcon } from "./SidebarSettingsIcon";
+import { WrappedIcon } from "./WrappedIcon";
 import { useSidebarUtilityActions } from "./useSidebarUtilityActions";
 import "./sidebarNavRail.css";
 import { registerRailOtherUpdatesSlot } from "./railOtherUpdatesSlot";
@@ -80,6 +81,7 @@ type RailPage =
   | "accounts"
   | "code-review"
   | "usage"
+  | "wrapped"
   | "cloud"
   | "settings";
 
@@ -94,6 +96,7 @@ function railPageFor(pathname: string): RailPage | null {
   if (pathname === "/pull-requests" || pathname === "/issues") return "code-review";
   if (pathname === "/recordings") return "recordings";
   if (pathname === "/usage") return "usage";
+  if (pathname === "/wrapped") return "wrapped";
   if (pathname === "/cloud" || pathname.startsWith("/cloud/")) return "cloud";
   return null;
 }
@@ -368,6 +371,12 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           label={gt`Settings`}
           onClick={opened("settings", actions.handleSettingsClick)}
           active={page === "settings"}
+        />
+        <RailItem
+          icon={<WrappedIcon />}
+          label={gt`Wrapped 2026`}
+          onClick={actions.handleWrappedClick}
+          active={page === "wrapped"}
         />
         {!hiddenEntries.includes("usage") ? (
           <RailItem

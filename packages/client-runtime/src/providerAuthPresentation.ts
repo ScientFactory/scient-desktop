@@ -1,3 +1,4 @@
+import { isProviderSignedIn, isProviderSignInActive } from "./providerSignIn.ts";
 import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 
@@ -6,12 +7,9 @@ export function providerAuthPresentation(
   provider: Pick<ServerProvider, "auth" | "installed"> | undefined,
   state: ProviderAuthState | null | undefined,
 ) {
-  const active =
-    state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
+  const active = isProviderSignInActive(state);
   const unverified = state?.accountVerified === false;
-  const signedIn =
-    provider?.auth.status === "authenticated" ||
-    (provider?.auth.status === "unknown" && state?.phase === "succeeded" && !unverified);
+  const signedIn = provider !== undefined && isProviderSignedIn(provider, state);
   const unverifiedMessage =
     unverified && (state?.phase === "succeeded" || state?.phase === "idle") ? state.message : null;
   return {

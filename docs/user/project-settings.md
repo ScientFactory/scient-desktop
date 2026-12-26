@@ -74,6 +74,14 @@ back. On mobile, both are in **Settings → Projects → Organize**.
 
 A project on several machines must have every machine connected to pin or archive it.
 
+## Prepare a worktree sooner
+
+Turn on **Settings → Labs → Fast worktree checkout** where available. On Windows and Linux,
+Scient prepares a worktree as you type your first message and removes it after five minutes
+if you leave the draft unsent. On a Mac with Git 2.42 or newer, Scient can copy from a local
+cache using APFS. It uses a regular checkout across drives and for sparse checkouts, Git LFS
+and repositories with filters.
+
 ## Worktree branch names
 
 In **Settings → Worktrees → Worktree branch naming**, choose a static prefix,
@@ -111,7 +119,9 @@ For work with several stages or an approval step, see [Workflows](workflows.md).
 ## Quiet scheduled runs
 
 When a scheduled check finishes successfully without a reply, Scient settles the thread
-without sending a completion alert. A thread that still needs attention stays active.
+without sending a completion alert. A pinned or snoozed thread, one watching a pull request,
+or one waiting for work or a response stays where it is. The same applies if you turned off
+automatic settlement. An earlier unread report in that thread keeps its **Done** marker.
 
 ## Scheduled tasks on mobile
 

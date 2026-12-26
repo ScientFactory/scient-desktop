@@ -1050,13 +1050,11 @@ adapters; the lifecycle extension does not route conversation work through a V1 
 
 ### Settings presentation seam
 
-The provider editor's initial presentation is a small Scient-owned policy over that host state.
-Shipped drivers open on **Models** when the tab exists; unknown/custom drivers stay on their only
-**Configuration** tab. Provider-reported authenticated email is shown initially so multiple account
-instances can be distinguished, while the same reusable sensitive-text component remains redacted
-by default for other uses and lets the user hide or reveal the email. These defaults live in
-`apps/web/src/components/settings/ProviderInstanceCard.tsx`; `RedactedSensitiveText.test.tsx`
-covers the component's redacted default.
+The provider list and the selected provider's controls share one page.
+`apps/web/src/components/settings/ProviderInstanceDetail.tsx` shows the signed-in
+email so users can distinguish accounts. They can hide it and reveal it again.
+`ProviderInstanceDetail.scient.browser.test.tsx` covers this behavior.
+`RedactedSensitiveText.test.tsx` covers the redacted default elsewhere.
 
 ## External runtime maintenance
 

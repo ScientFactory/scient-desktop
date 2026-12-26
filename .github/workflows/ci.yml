@@ -550,6 +550,12 @@ jobs:
           exit "$(cat "$RUNNER_TEMP/apt-status")"
 
       # SCIENT-FORK:START — every workspace package with a test task participates.
+      - name: Restore fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: restore
+          suite: packages-${{ matrix.part }}
+
       - name: Test
         run: |
           set -o pipefail
@@ -560,6 +566,12 @@ jobs:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
       # SCIENT-FORK:END
+
+      - name: Save fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: save
+          suite: packages-${{ matrix.part }}
 
       # SCIENT-FORK:START — verify exports with the actual installed Electron runtime.
       # After the package tests, and each runs whatever the others did: a quarantined smoke
@@ -733,6 +745,12 @@ jobs:
         run: rm -rf apps/web/dist apps/web/node_modules/.vite node_modules/.vite node_modules/.vitest-cache
       # SCIENT-FORK:END
 
+      - name: Restore fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: restore
+          suite: web-${{ matrix.shard }}
+
       - name: Test
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         env:
@@ -751,6 +769,12 @@ jobs:
           --reporter=default
           --reporter=json
           --outputFile.json="$TEST_REPORT"
+
+      - name: Save fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: save
+          suite: web-${{ matrix.shard }}
 
       # SCIENT-FORK:START — retain resource evidence after a browser transport failure.
       - name: Report browser runner resources
@@ -919,6 +943,12 @@ jobs:
           key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
+      - name: Restore fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: restore
+          suite: server-${{ matrix.shard }}
+
       - name: Test
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         env:
@@ -936,6 +966,12 @@ jobs:
           --reporter=default
           --reporter=json
           --outputFile.json="$TEST_REPORT"
+
+      - name: Save fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: save
+          suite: server-${{ matrix.shard }}
 
       - name: Upload test result
         if: always()
@@ -1081,27 +1117,69 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
+      # The excluded paths hold no Swift or Kotlin that lint:mobile checks. Manifests and
+      # vendored deps stay: the lockfile check needs every workspace package.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            !/apps/web/*
+            /apps/web/package.json
+            /apps/web/deps/
+            !/apps/server/*
+            /apps/server/package.json
+            !/apps/desktop/*
+            /apps/desktop/package.json
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/apps/mobile/src/
+            !/apps/mobile/assets/
+            !/apps/mobile/modules/t3-terminal/Vendor/
+            !/apps/mobile/modules/t3-highlights/Vendor/
+            !/packages/client-runtime/*
+            /packages/client-runtime/package.json
+            !/assets/dev/
+            !/assets/nightly/
+            !/docs/
+            !/evals/*
+            /evals/package.json
+            !/infra/relay/*
+            /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
-      # SCIENT-FORK: hosted macOS restores setup-vp's 1.5 GB cache slower than it installs this.
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
-        with:
-          node-version-file: package.json
-          cache: false
-          run-install: |
-            args:
-              - --filter=@t3tools/scripts...
+      # Runs in the background while Vite+ installs; the step before linting waits for it.
+      - name: Start installing mobile native static analysis tools
+        run: |
+          (
+            set +e
+            brew bundle install --file apps/mobile/Brewfile
+            echo "$?" > "$RUNNER_TEMP/brew-status"
+          ) > "$RUNNER_TEMP/brew.log" 2>&1 < /dev/null &
 
-      - name: Install mobile native static analysis tools
-        run: brew bundle install --file apps/mobile/Brewfile
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+          # The uncached install finishes while brew runs, so a save adds ~9s for nothing.
+          save-pnpm-store: false
+
+      - name: Finish installing mobile native static analysis tools
+        timeout-minutes: 5
+        run: |
+          # Give up before the step timeout so a stuck install still prints its log.
+          for _ in $(seq 280); do test -s "$RUNNER_TEMP/brew-status" && break; sleep 1; done
+          cat "$RUNNER_TEMP/brew.log"
+          test -s "$RUNNER_TEMP/brew-status" || { echo "::error::brew bundle install did not finish in 280s"; exit 1; }
+          exit "$(cat "$RUNNER_TEMP/brew-status")"
 
       # SCIENT-FORK:START — missing analyzers must not turn into successful skips.
       - name: Verify mobile native static analysis tools
@@ -1590,28 +1668,37 @@ jobs:
           node .github/scripts/windows-packaging-ci-gate.mjs check
           node .github/scripts/overleaf-windows-ci-gate.mjs check
 
-      # thread-transfer-report.yml reads these artifacts after CI, including restored queue evidence.
-      - name: Require transfer measurements
-        if: needs.test_server.result == 'success' || needs.queue_ci.outputs.server_reports == 'true' || (steps.quarantine.outputs.ok == 'true' && needs.test_server.result == 'failure')
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: thread-transfer-results
-          path: ${{ runner.temp }}/thread-transfer
-
-      - name: Require wire benchmark measurements
-        if: needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: wire-transfer-benchmark-results
-          path: ${{ runner.temp }}/wire-transfer-benchmark
-
-      - name: Require client wire measurements
-        if: >-
-          needs.test.result == 'success' &&
-          needs.changes.outputs.test != 'false' &&
-          (needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime'))
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: client-wire-benchmark-results
-          path: ${{ runner.temp }}/client-wire-benchmark
+      # thread-transfer-report.yml reads these artifacts after CI, so a run whose
+      # server or client tests ran must have produced them. The list covers every attempt
+      # of this run, so rerunning only failed jobs still finds them.
+      - name: Require transfer measurements and wire benchmarks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRANSFER_REQUIRED: ${{ needs.test_server.result == 'success' || needs.queue_ci.outputs.server_reports == 'true' }}
+          SERVER_RAN: ${{ needs.test_server.result == 'success' && needs.changes.outputs.test_server != 'false' }}
+          CLIENT_RAN: >-
+            ${{ needs.test.result == 'success' &&
+            needs.changes.outputs.test != 'false' &&
+            (needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/client-runtime')) }}
+        run: |
+          required=()
+          if [ "$TRANSFER_REQUIRED" != "false" ]; then required+=(thread-transfer-results); fi
+          if [ "$SERVER_RAN" != "false" ]; then required+=(wire-transfer-benchmark-results); fi
+          if [ "$CLIENT_RAN" != "false" ]; then required+=(client-wire-benchmark-results); fi
+          if [ "${#required[@]}" -eq 0 ]; then exit 0; fi
+          # A name alone would accept an empty or corrupt upload, so unpack the newest of each.
+          readable() {
+            local id
+            id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$1&per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | .id' | sort -n | tail -1)" &&
+              [ -n "$id" ] &&
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$1.zip" &&
+              unzip -tq "$RUNNER_TEMP/$1.zip"
+          }
+          for name in "${required[@]}"; do
+            readable "$name" || { sleep 2 && readable "$name"; } || { sleep 5 && readable "$name"; } || {
+              echo "::error::Measurement artifact $name is missing or unreadable."
+              exit 1
+            }
+          done
       # SCIENT-FORK:END

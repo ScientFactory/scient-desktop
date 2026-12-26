@@ -7,6 +7,7 @@ import {
   // SCIENT-FORK:END
   EllipsisVerticalIcon,
   ImportIcon,
+  GiftIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -53,6 +54,7 @@ import {
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 // SCIENT-FORK:START — the footer row and the Scient icon rail share the utility actions.
+import { WrappedIcon } from "../../scient/sidebar/WrappedIcon";
 import { useSidebarUtilityActions } from "../../scient/sidebar/useSidebarUtilityActions";
 // SCIENT-FORK:END
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
@@ -337,6 +339,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     handleCloudClick,
     handleFeedbackClick,
     handleUsageClick,
+    handleWrappedClick,
   } = useSidebarUtilityActions();
   // Usage's handler moved into useSidebarUtilityActions with the others.
   // SCIENT-FORK:END
@@ -396,6 +399,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 secondary
               />
             ) : null}
+            <SidebarUtilityItem
+              icon={<WrappedIcon />}
+              label={gt`Wrapped 2026`}
+              onClick={handleWrappedClick}
+              secondary
+            />
             {/* SCIENT-FORK:START — Scient Cloud conversations. */}
             {cloudAvailable ? (
               <SidebarUtilityItem
@@ -434,6 +443,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                       <T>Usage</T>
                     </MenuItem>
                   ) : null}
+                  <MenuItem onClick={handleWrappedClick}>
+                    <GiftIcon />
+                    <T>Wrapped 2026</T>
+                  </MenuItem>
                   {/* SCIENT-FORK:START — Scient Cloud conversations. */}
                   {cloudAvailable ? (
                     <MenuItem onClick={handleCloudClick}>

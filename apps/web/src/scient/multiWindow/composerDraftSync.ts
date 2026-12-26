@@ -1,8 +1,9 @@
 import type { StoreApi } from "zustand";
 
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
+import { isComposerDraftImageKey } from "../../lib/composerDraftImageStorage";
 import { resolveStorage, type StateStorage } from "../../lib/storage";
-import { onStorageKey, parseStoredState, sameJson } from "./crossWindowMerge";
+import { parseStoredState, sameJson } from "./crossWindowMerge";
 
 const KEYED_SECTIONS = [
   "draftsByThreadKey",
@@ -41,6 +42,16 @@ function entriesOf(value: unknown): Entries {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Entries)
     : {};
+}
+
+function missingImage(attachment: unknown): boolean {
+  return isComposerDraftImageKey(entriesOf(attachment).dataUrl);
+}
+
+function visibleAttachments(attachments: unknown[]): unknown[] {
+  return attachments.some(missingImage)
+    ? attachments.filter((image) => !missingImage(image))
+    : attachments;
 }
 
 function revokeBlobUrl(url: string): void {
@@ -89,6 +100,9 @@ export function createComposerDraftCrossWindowSync<
   readonly storage: Partial<StateStorage> | null | undefined;
   readonly key: string;
   readonly version: number;
+  /** Restore image references before comparing drafts, and commit image bytes with the main key. */
+  readonly restore: (state: P) => ReadonlySet<string>;
+  readonly write: (name: string, text: string) => void;
 }) {
   // Unwrapped, unlike resolveStorage: a failed read must reach mergeForWrite, and the
   // caller's storage adapter handles failed writes.
@@ -114,7 +128,8 @@ export function createComposerDraftCrossWindowSync<
   // Partialize can drop an entry without its memory reference changing (an open preview closed).
   let lastOurs: P | null = null;
   let pullFromStorage: (() => void) | undefined;
-  let hydrationRaw: string | null = null;
+  let hydrationState: P | null = null;
+  let missingImages: ReadonlySet<string> = new Set();
   let lastSeen: { raw: string; state: P | null } | null = null;
   let pendingWrite: {
     ours: P;
@@ -124,10 +139,24 @@ export function createComposerDraftCrossWindowSync<
     dirtyWhole: WholeSection[];
   } | null = null;
 
+  // The image reads are part of hydration. Reading them a second time can see a picture
+  // that was unavailable on the first read and mistake its absence in memory for a deletion.
+  function restoreHydration(raw: string, parsed: { state: P; version?: number } | null) {
+    if (!parsed?.state) return new Set<string>();
+    const missing = options.restore(parsed.state);
+    if (parsed.version === options.version) {
+      hydrationState = parsed.state;
+      lastSeen = { raw, state: hydrationState };
+      missingImages = missing;
+    }
+    return missing;
+  }
+
   function parseStored(raw: unknown): P | null {
     if (typeof raw !== "string") return null;
     if (lastSeen?.raw === raw) return lastSeen.state;
     const state = parseStoredState(raw, options.version) as P | null;
+    missingImages = state ? options.restore(state) : new Set();
     lastSeen = { raw, state };
     return state;
   }
@@ -165,16 +194,23 @@ export function createComposerDraftCrossWindowSync<
 
   function takeBaseline(ours: P): void {
     clearSyncState();
-    // Only the snapshot hydration actually read can tell us which entries it dropped.
-    // A second read could succeed after a failure or include another window's newer drafts.
-    const stored = parseStored(hydrationRaw);
-    hydrationRaw = null;
+    const stored = hydrationState;
+    hydrationState = null;
     for (const section of KEYED_SECTIONS) {
       const own = entriesOf(ours[section]);
       const persisted = entriesOf(stored?.[section]);
       for (const [key, value] of Object.entries(persisted)) {
         synced[section].set(key, value);
         if (!Object.hasOwn(own, key)) {
+          // An image-only draft may still be waiting for a separate storage event.
+          const attachments = entriesOf(value).attachments;
+          if (
+            section === "draftsByThreadKey" &&
+            Array.isArray(attachments) &&
+            attachments.some(missingImage)
+          ) {
+            continue;
+          }
           dirty[section].add(key);
           droppedOnHydration[section].add(key);
         }
@@ -248,7 +284,7 @@ export function createComposerDraftCrossWindowSync<
           if (
             Array.isArray(draft.attachments) &&
             Array.isArray(previous.attachments) &&
-            sameJson(draft.attachments, previous.attachments) &&
+            sameJson(draft.attachments, visibleAttachments(previous.attachments)) &&
             keepsSavedAttachments(
               key,
               own[key] as P["draftsByThreadKey"][string],
@@ -256,7 +292,7 @@ export function createComposerDraftCrossWindowSync<
             )
           ) {
             const saved = entriesOf(next[key]).attachments;
-            if (!sameJson(saved, previous.attachments)) {
+            if (!sameJson(saved, draft.attachments)) {
               next[key] = { ...draft, attachments: saved ?? [] };
               // This window gets no storage event for its own merged write. Reconcile
               // after commit, when the prompt is clean and the remote bytes can apply.
@@ -306,11 +342,8 @@ export function createComposerDraftCrossWindowSync<
 
   const storage: StateStorage = {
     getItem: (name) => {
-      if (name !== options.key) return baseStorage.getItem(name);
-      hydrationRaw = null;
-      const raw = baseStorage.getItem(name);
-      if (typeof raw === "string") hydrationRaw = raw;
-      return raw;
+      if (name === options.key) hydrationState = null;
+      return baseStorage.getItem(name);
     },
     setItem: (name, value) => {
       const write = name === options.key ? pendingWrite : null;
@@ -318,7 +351,7 @@ export function createComposerDraftCrossWindowSync<
       // Writing back only what this window read can undo another window's newer save, which
       // reaches this window's localStorage a moment after it lands.
       if (write && !hasOwnChanges(write)) return;
-      baseStorage.setItem(name, value);
+      options.write(name, value);
       if (write) commitWrite(write, value);
     },
     removeItem: (name) => {
@@ -454,9 +487,19 @@ export function createComposerDraftCrossWindowSync<
       }
     });
     store.persist.onFinishHydration((state) => takeBaseline(partialize(state)));
-    onStorageKey(options.key, pullFromStorage);
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("storage", ({ key }) => {
+        // The text is written first to free space when migrating inline pictures. A late
+        // picture changes the resolved draft even though the text has not changed.
+        if (key !== options.key) {
+          if (!key || !missingImages.has(key)) return;
+          lastSeen = null;
+        }
+        pullFromStorage?.();
+      });
+    }
     takeBaseline(partialize(store.getState()));
   }
 
-  return { storage, mergeForWrite, attach };
+  return { storage, mergeForWrite, attach, readStored, restoreHydration };
 }

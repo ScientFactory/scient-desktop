@@ -95,6 +95,10 @@ Claude can still ask in **Full access** when its settings disable bypass permiss
 approval for an action. Dangerous-removal safety checks in bypass mode reject the command with
 the original warning. Claude can use a safe rewrite when the warning supplies one; otherwise it
 continues without the removal and tells you what it skipped.
+Claude also blocks PowerShell commands it cannot check safely because they load code through
+`using module`, `using assembly`, `#Requires` or `Import-DscResource`. Quoting the word
+`#Requires` alone does not trigger that check.
+
 While a Claude approval is pending, type a text reply to decline that request and give feedback
 directly to the agent that asked, including a subagent. Other pending requests stay unanswered.
 

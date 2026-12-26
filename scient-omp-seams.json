@@ -98,7 +98,7 @@
     },
     {
       "path": "apps/web/src/components/settings/ProviderSettingsPanel.tsx",
-      "anchor": "const resolvedModelPreferences = resolveProviderModelPreferences(",
+      "anchor": "const { hiddenModels, modelOrder } = resolveProviderModelPreferences(",
       "purpose": "Keep unavailable and default-hidden Pi and Oh My Pi models on the provider page, using saved instance visibility preferences when present."
     },
     {

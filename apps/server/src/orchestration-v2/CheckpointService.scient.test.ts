@@ -12,10 +12,12 @@ import {
 import type { OrchestrationV2CheckpointScope } from "@t3tools/contracts/orchestrationV2";
 import { VcsProcessExitError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import { CheckoutBarrier, makeCheckoutBarrier } from "../scient/workspace/CheckoutBarrier.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -51,11 +53,17 @@ it.effect(
     const isTarget = (ref: string) => targets.some((target) => target.checkpoint.ref === ref);
     // The second folder's rewind always fails; the first time, so does putting the first one back.
     let firstPutBackFails = true;
+    let firstRestored = Deferred.makeUnsafe<void>();
     const layerTest = CheckpointService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           IdAllocator.layer,
           NodeServices.layer,
+          // These fictional folders are separate checkouts. On disk both resolve to the same root.
+          Layer.succeed(
+            CheckoutBarrier,
+            makeCheckoutBarrier((path) => Effect.succeed({ root: path, keys: [path] })),
+          ),
           Layer.mock(WorkspaceFolders.WorkspaceFolders)({
             forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),
             submodules: () => Effect.succeed([]),
@@ -68,9 +76,11 @@ it.effect(
                 refs.set(`${input.cwd} ${input.checkpointRef}`, folders.get(input.cwd)!);
                 return null;
               }),
+            prepareRestore: () => Effect.undefined,
             restoreCheckpoint: (input) => {
               if (input.cwd === "/repo/second" && isTarget(input.checkpointRef)) {
-                return Effect.fail(failure);
+                // Concurrent restores must reach the state that needs rolling back on both attempts.
+                return Deferred.await(firstRestored).pipe(Effect.andThen(Effect.fail(failure)));
               }
               if (
                 input.cwd === "/repo/first" &&
@@ -83,6 +93,9 @@ it.effect(
                 const files = refs.get(`${input.cwd} ${input.checkpointRef}`);
                 if (files === undefined) return false;
                 folders.set(input.cwd, files);
+                if (input.cwd === "/repo/first" && isTarget(input.checkpointRef)) {
+                  Deferred.doneUnsafe(firstRestored, Effect.void);
+                }
                 return true;
               });
             },
@@ -116,6 +129,7 @@ it.effect(
       // The user edits the first folder, then tries again; this time it can be put back.
       folders.set("/repo/first", "first edited");
       firstPutBackFails = false;
+      firstRestored = yield* Deferred.make<void>();
       assert.strictEqual((yield* Effect.result(rewind))._tag, "Failure");
 
       assert.strictEqual(folders.get("/repo/first"), "first edited");

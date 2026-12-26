@@ -118,6 +118,13 @@ export const scientBatchGraph = (sql: SqlClient.SqlClient, threadId: string) => 
       ON json_extract(fork.payload_json,'$.forkedFrom.threadId') = o.thread_id
     WHERE CASE WHEN json_valid(fork.payload_json) THEN json_extract(fork.payload_json,'$.forkedFrom.type') END='run'
     UNION
+    -- Invert shownThreads' fallback for a damaged run fork.
+    SELECT fork.thread_id FROM owners o
+    JOIN orchestration_v2_projection_context_transfers transfer
+      ON transfer.source_thread_id=o.thread_id AND transfer.type='fork'
+    JOIN orchestration_v2_projection_threads fork ON fork.thread_id=transfer.target_thread_id
+    WHERE NOT json_valid(fork.payload_json)
+    UNION
     SELECT history.thread_id FROM owners o
     JOIN scient_fork_history history ON history.source_thread_id=o.thread_id
     UNION

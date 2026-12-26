@@ -86,6 +86,7 @@ export interface AppModelOption {
   isLegacy?: boolean;
   /** Opaque provider-formatted cost label (e.g. Droid's `"0.5×"`); absent when unknown. */
   providerCostLabel?: string;
+  notice?: string;
   isUnavailable?: boolean;
   unavailableReason?: string;
 }
@@ -128,6 +129,7 @@ function toAppModelOption(
   if (model.isLegacy) option.isLegacy = true;
   if (model.providerCostLabel) option.providerCostLabel = model.providerCostLabel;
   if (model.unavailableReason) option.unavailableReason = model.unavailableReason;
+  if (model.notice) option.notice = model.notice;
   return option;
 }
 
