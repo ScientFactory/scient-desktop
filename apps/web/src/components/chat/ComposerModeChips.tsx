@@ -1,13 +1,19 @@
-import type { OrchestrationV2ProviderGoal } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProviderGoal,
+  OrchestrationV2ProviderLoop,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   presentProviderGoal,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { msg, T, useGT, useMessages } from "gt-react";
-import { ListChecksIcon, TargetIcon, XIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { ListChecksIcon, RepeatIcon, TargetIcon, XIcon } from "lucide-react";
 import { memo } from "react";
+
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
@@ -21,6 +27,9 @@ export type ComposerMode = "goal" | "plan";
 export interface ComposerModeChipsThreadState {
   readonly goal: OrchestrationV2ProviderGoal | null;
   readonly planMode: boolean;
+  /** The loop the agent runs: a prompt it sends itself again after each reply. */
+  readonly loop: OrchestrationV2ProviderLoop | null;
+  readonly timestampFormat: TimestampFormat;
   /** The thread's provider driver, which decides the goal controls the server accepts. */
   readonly driver: ProviderDriverKind | null;
   /** Sends a goal or plan command as its own turn; absent before the thread exists. */
@@ -60,6 +69,13 @@ function goalChipLabel(
   }
 }
 
+/** What is left of the loop; a loop with no count shows only its name. */
+function loopChipLabel(loop: OrchestrationV2ProviderLoop, gt: ReturnType<typeof useGT>): string {
+  if (loop.remaining === undefined) return gt`Loop`;
+  if (loop.remaining === 0) return gt`Loop · last repeat`;
+  return gt`Loop · ${{ remaining: loop.remaining }} left`;
+}
+
 export const ComposerModeChips = memo(function ComposerModeChips(props: {
   size?: ComposerControlSize;
   hidden?: boolean;
@@ -72,6 +88,11 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
   working: boolean;
   /** The agent is planning: it changes nothing until a plan is approved. */
   planMode: boolean;
+  /** The loop the agent runs; it shows only while the thread works, since a loop lives in its turn. */
+  loop: OrchestrationV2ProviderLoop | null;
+  timestampFormat: TimestampFormat;
+  /** Stops the running turn, which ends the loop. */
+  onEndLoop: () => void;
   /** The thread's provider driver, which decides the goal controls the server accepts. */
   driver: ProviderDriverKind | null;
   /** Sends a goal or plan command as its own turn; absent before the thread exists. */
@@ -85,6 +106,7 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
   const composerMenuProps = useComposerMenuProps();
   const [goalMenuOpen, setGoalMenuOpen] = useComposerMenuState(props.hidden);
   const [planMenuOpen, setPlanMenuOpen] = useComposerMenuState(props.hidden);
+  const [loopMenuOpen, setLoopMenuOpen] = useComposerMenuState(props.hidden);
   const goal = props.goal;
   const goalControls =
     goal === null
@@ -182,11 +204,78 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
     </Menu>
   );
 
-  if (goalChip === null && planChip === null) return null;
+  const loop = props.working ? props.loop : null;
+  const loopEndsAt =
+    loop?.endsAt === undefined
+      ? ""
+      : formatUpcomingTimestamp(loop.endsAt, props.timestampFormat, undefined, undefined, messages);
+  const loopChip =
+    loop === null ? null : (
+      <Menu open={loopMenuOpen} onOpenChange={setLoopMenuOpen}>
+        <MenuTrigger
+          render={
+            <ComposerControl
+              size={size}
+              className={chipClassName}
+              aria-pressed
+              aria-label={gt`Loop: the agent sends itself the prompt again after each reply`}
+            />
+          }
+        >
+          <ComposerControlIcon icon={RepeatIcon} size={size} />
+          <span data-composer-control-label className="max-sm:sr-only">
+            {loopChipLabel(loop, gt)}
+          </span>
+        </MenuTrigger>
+        <MenuPopup align="start" className="max-w-80" {...composerMenuProps}>
+          {loopEndsAt === "" && loop.condition === undefined ? null : (
+            <>
+              <div className="flex flex-col gap-1 px-2 py-1.5 text-muted-foreground text-xs">
+                {loopEndsAt === "" ? null : (
+                  <span>
+                    <T>
+                      Repeats until <Var>{loopEndsAt}</Var>
+                    </T>
+                  </span>
+                )}
+                {loop.condition === undefined ? null : (
+                  <span className="break-words">
+                    {loop.condition.until ? (
+                      <T>
+                        Stops once{" "}
+                        <code>
+                          <Var>{loop.condition.command}</Var>
+                        </code>{" "}
+                        succeeds
+                      </T>
+                    ) : (
+                      <T>
+                        Stops once{" "}
+                        <code>
+                          <Var>{loop.condition.command}</Var>
+                        </code>{" "}
+                        fails
+                      </T>
+                    )}
+                  </span>
+                )}
+              </div>
+              <MenuSeparator />
+            </>
+          )}
+          <MenuItem onClick={props.onEndLoop}>
+            <T>End loop</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+    );
+
+  if (goalChip === null && planChip === null && loopChip === null) return null;
   return (
     <div data-composer-mode-chips className="flex shrink-0 items-center gap-0.5">
       {goalChip}
       {planChip}
+      {loopChip}
     </div>
   );
 });

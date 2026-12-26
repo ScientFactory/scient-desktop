@@ -5919,6 +5919,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     goal={props.modeChips.goal}
                     working={phase === "running" || phase === "connecting"}
                     planMode={props.modeChips.planMode}
+                    loop={props.modeChips.loop}
+                    timestampFormat={props.modeChips.timestampFormat}
+                    onEndLoop={handleInterruptPrimaryActionStable}
                     driver={props.modeChips.driver}
                     onSendCommand={props.modeChips.onSendCommand}
                   />
