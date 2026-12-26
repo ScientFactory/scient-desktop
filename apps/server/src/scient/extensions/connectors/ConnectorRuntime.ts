@@ -3025,7 +3025,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           // folder and record are kept so Undo can bring it back.
           if (last.local !== undefined) {
             if (options.keepCopy === false) yield* localConnectors.discard(last.local);
-            else yield* authoring.keepRemoved(last);
+            else if (retained !== undefined) yield* authoring.keepRemoved(last);
+            else {
+              // A plugin's own removal: Undo would bring back a connector no plugin owns.
+              yield* localConnectors.discard(last.local);
+              yield* logs.remove(connectorId);
+              if (Option.isSome(signInSessions)) yield* signInSessions.value.remove(connectorId);
+            }
           }
           const session = oauth?.material.session;
           if (session !== undefined) yield* revokeLater(last, session);

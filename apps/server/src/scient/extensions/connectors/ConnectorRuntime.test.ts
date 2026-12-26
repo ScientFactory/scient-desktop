@@ -3603,6 +3603,23 @@ describe("a plugin's hosted servers", () => {
       const listed = yield* harness.runtime.list();
       expect(listed.connectors).toEqual([]);
       expect(listed.removed).toHaveLength(1);
+      // Nor is a record of a program kept, which Undo by its id would bring back unowned: not
+      // when its plugin retires it, and not when the plugin is removed.
+      const program = harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "tools",
+        description: undefined,
+        program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
+      });
+      const retired = yield* program;
+      yield* harness.runtime.remove({ connectorId: retired, removedBy: "plugin" });
+      const uninstalled = yield* program;
+      yield* harness.runtime.removeByPlugin("guard");
+      for (const connectorId of [retired, uninstalled])
+        expect((yield* Effect.flip(harness.runtime.undo({ connectorId }))).reason).toBe(
+          "not-found",
+        );
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
