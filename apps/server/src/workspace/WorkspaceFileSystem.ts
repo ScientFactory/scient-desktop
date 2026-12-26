@@ -713,7 +713,7 @@ export const make = Effect.gen(function* () {
       (handle) =>
         Effect.gen(function* () {
           if (handle === null) return absentResult;
-          const stat = yield* Effect.tryPromise({
+          const statHandle = Effect.tryPromise({
             try: () => handle.stat(),
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
@@ -725,54 +725,51 @@ export const make = Effect.gen(function* () {
                 cause,
               }),
           });
-          if (!stat.isFile()) {
-            return yield* new WorkspacePathNotFileError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-            });
-          }
-
-          const bytesToRead = Math.min(stat.size, maxBytes);
-          const buffer = Buffer.alloc(bytesToRead);
+          let stat = yield* statHandle;
+          let fileBytes: Buffer = Buffer.alloc(0);
           let offset = 0;
-          while (offset < bytesToRead) {
-            const { bytesRead } = yield* Effect.tryPromise({
-              try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
-              catch: (cause) =>
-                new WorkspaceFileSystemOperationError({
-                  workspaceRoot: input.cwd,
-                  relativePath: input.relativePath,
-                  resolvedPath: realTargetPath,
-                  operationPath: realTargetPath,
-                  operation: "read",
-                  cause,
-                }),
-            });
-            if (bytesRead <= 0) break;
-            offset += bytesRead;
-          }
-          const fileBytes = buffer.subarray(0, offset);
-          // Do not issue write authority for an early EOF or a file changing
-          // underneath the read. Publication independently rechecks every byte.
-          const after = yield* Effect.tryPromise({
-            try: () => handle.stat(),
-            catch: (cause) =>
-              new WorkspaceFileSystemOperationError({
+          // A file another program is still writing is read again: a torn read
+          // is no revision to edit against. Publication rechecks every byte.
+          for (let attempt = 0; ; attempt++) {
+            if (!stat.isFile()) {
+              return yield* new WorkspacePathNotFileError({
                 workspaceRoot: input.cwd,
                 relativePath: input.relativePath,
                 resolvedPath: realTargetPath,
-                operationPath: realTargetPath,
-                operation: "stat",
-                cause,
-              }),
-          });
-          const truncated =
-            stat.size > maxBytes ||
-            offset !== stat.size ||
-            after.size !== stat.size ||
-            after.mtimeMs !== stat.mtimeMs ||
-            after.ctimeMs !== stat.ctimeMs;
+              });
+            }
+            const bytesToRead = Math.min(stat.size, maxBytes);
+            const buffer = Buffer.alloc(bytesToRead);
+            offset = 0;
+            while (offset < bytesToRead) {
+              const { bytesRead } = yield* Effect.tryPromise({
+                try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
+                catch: (cause) =>
+                  new WorkspaceFileSystemOperationError({
+                    workspaceRoot: input.cwd,
+                    relativePath: input.relativePath,
+                    resolvedPath: realTargetPath,
+                    operationPath: realTargetPath,
+                    operation: "read",
+                    cause,
+                  }),
+              });
+              if (bytesRead <= 0) break;
+              offset += bytesRead;
+            }
+            fileBytes = buffer.subarray(0, offset);
+            const after = yield* statHandle;
+            const torn =
+              offset !== bytesToRead ||
+              after.size !== stat.size ||
+              after.mtimeMs !== stat.mtimeMs ||
+              after.ctimeMs !== stat.ctimeMs;
+            if (!torn || attempt === 3) break;
+            // The first repeat is immediate: one finished write is the usual case.
+            if (attempt > 0) yield* Effect.sleep("25 millis");
+            stat = after;
+          }
+          const truncated = stat.size > maxBytes;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
