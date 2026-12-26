@@ -1,10 +1,8 @@
 import { McpServerName, type McpServerConfig } from "@t3tools/contracts/agentTools";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { McpGatewayServer } from "@t3tools/contracts/provider";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
-import { type McpServerFailure, mcpFailureServerCount, mcpServerNote } from "./toolsSettings.ts";
+import { mcpServerNote } from "./toolsSettings.ts";
 
 const server: McpGatewayServer = {
   name: McpServerName.make("logs"),
@@ -16,37 +14,6 @@ const config = (headers: ReadonlyArray<{ name: string; value: string; sensitive:
     enabled: true,
     transport: { type: "http", url: "https://logs.example/mcp", headers: [...headers] },
   }) satisfies McpServerConfig;
-
-it("counts an agent's own server once, however many projects reported it", () => {
-  const failure = (
-    name: string,
-    definedBy: McpServerFailure["definedBy"],
-    project: string | null,
-    instance = "claudeAgent",
-  ): McpServerFailure => ({
-    name,
-    definedBy,
-    projectId: project === null ? null : ProjectId.make(project),
-    canDisable: true,
-    instanceId: ProviderInstanceId.make(instance),
-    provider: instance,
-  });
-  // Three of Claude's own servers, each failing in the two projects that have a thread.
-  const seenTwice = ["broken", "slow", "locked"].flatMap((name) => [
-    failure(name, "agent", "project-a"),
-    failure(name, "agent", "project-b"),
-  ]);
-  expect(mcpFailureServerCount(seenTwice)).toBe(3);
-  // Two projects' own servers are two servers even under one name; two agents share Scient's.
-  expect(
-    mcpFailureServerCount([
-      failure("db", "project", "project-a"),
-      failure("db", "project", "project-b"),
-      failure("docs", "settings", null),
-      failure("docs", "settings", null, "codex"),
-    ]),
-  ).toBe(3);
-});
 
 describe("mcpServerNote", () => {
   it("doesn't say a server needs no sign-in when T3's gateway never asked it", () => {

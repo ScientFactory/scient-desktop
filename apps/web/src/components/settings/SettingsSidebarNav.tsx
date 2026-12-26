@@ -6,7 +6,7 @@ import { accountsAvailability, accountsNeedYou } from "~/scient/accounts/account
 import { defaultAccountsEnvironmentIdAtom } from "~/scient/accounts/defaultAccountsEnvironment";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — the MCP notice counts servers, not the projects that reported them.
-import { mcpFailureServerCount } from "@t3tools/client-runtime/tools-settings";
+import { mcpFailureServerCount } from "~/scient/settings/mcpFailureServerCount";
 // SCIENT-FORK:END
 import {
   lazy,
