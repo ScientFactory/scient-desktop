@@ -1168,23 +1168,35 @@ function LatexMathView({
         ? transaction.doc.resolve(boundary).nodeAfter
         : transaction.doc.resolve(boundary).nodeBefore;
     const edge = transaction.doc.resolve(boundary);
-    const gap = GapCursor.valid(edge) ? new GapCursor(edge) : null;
-    // Escape onto a following table is navigation. Creating an empty
-    // paragraph here used to swallow the first undo after a math edit.
+    // Escape adds no text and selects no object: an empty paragraph would
+    // consume the next undo, and the next key would replace a selected
+    // equation or remove a selected table. It leaves a caret between two
+    // objects where the document allows one, or at the nearest text.
+    const between =
+      escape && display
+        ? editor.view.someProp("createSelectionBetween", (create) =>
+            create(editor.view, edge, edge),
+          )
+        : null;
+    const rest =
+      between instanceof GapCursor
+        ? between
+        : escape && display
+          ? (Selection.findFrom(edge, direction, true) ??
+            Selection.findFrom(edge, direction > 0 ? -1 : 1, true))
+          : null;
     const nextView =
       display && direction > 0 && adjacent?.type.name === "latexRichPreview"
         ? editor.view.nodeDOM(boundary)
         : null;
-    if (
+    if (rest) {
+      transaction.setSelection(rest);
+    } else if (
       nextView instanceof HTMLElement &&
       nextView.querySelector('[data-table-cell][contenteditable="true"]')
     ) {
+      // An arrow onto a following table is navigation.
       transaction.setSelection(NodeSelection.create(transaction.doc, boundary));
-    } else if (escape && display && adjacent && !adjacent.isTextblock && gap) {
-      // Leave a caret between the two objects. Selecting the next field would
-      // activate it, an empty paragraph would consume the next undo, and the
-      // next key would replace a selected equation.
-      transaction.setSelection(gap);
     } else if (display && !adjacent?.isTextblock && editor.isEditable) {
       const paragraph = editor.schema.nodes.paragraph!.create();
       transaction.insert(boundary, paragraph);
