@@ -82,6 +82,7 @@ import {
   restoreMathFieldValue,
   clearMathRectangle,
   splitMathRow,
+  mathDeleteStopsAtCell,
   unwrapEmptyMathCell,
   mathFieldIsEmpty,
   firstMathCell,
@@ -1132,6 +1133,14 @@ export const LatexMathField = forwardRef<
             math.position = target.position;
             return;
           }
+        }
+        if (
+          (event.key === "Backspace" || event.key === "Delete") &&
+          mathDeleteStopsAtCell(math, event.key === "Backspace" ? -1 : 1)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
         }
         if (!modifier && !event.altKey && (event.key === "Backspace" || event.key === "Delete")) {
           const selectedCells = rectangle;

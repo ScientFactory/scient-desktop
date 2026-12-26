@@ -179,6 +179,20 @@ describe("an edit in the mounted math field", () => {
       "{ArrowLeft}+d",
       "\\begin{pmatrix} d & d \\\\ c & d + d+d \\end{pmatrix}",
     ],
+    // Deleting stops at a cell's edge: the cell, its row and the grid stay.
+    [
+      "align",
+      "a &= b \\\\ c &= d",
+      "{ArrowLeft}{Backspace}{Backspace}{Backspace}x",
+      "a &= b \\\\ c &x",
+    ],
+    ["gather", "a \\\\ b", "{ArrowLeft}{Backspace}{Backspace}x", "a \\\\ x"],
+    [
+      "equation",
+      "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
+      "{ArrowLeft}{Delete}{Backspace}{Backspace}x",
+      "\\begin{pmatrix} a & b \\\\ c & x \\end{pmatrix}",
+    ],
   ])("saves keys in the last row of %s %s: %s", async (environment, formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
