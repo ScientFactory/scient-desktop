@@ -58,11 +58,8 @@ import { type ConnectorFetch } from "./ConnectorOutbound.ts";
 import type { ExchangeTimers } from "./ConnectorExchangeDeadline.ts";
 import { GitHubSourceControlCredential } from "./GitHubSourceControlCredential.ts";
 import * as ConnectorProxyRoute from "./ConnectorProxyRoute.ts";
-import {
-  bearerChallengeError,
-  type ConnectorRuntimeOptions,
-  makeConnectorRuntime,
-} from "./ConnectorRuntime.ts";
+import { bearerChallengeError } from "./ConnectorCredentialResponse.ts";
+import { type ConnectorRuntimeOptions, makeConnectorRuntime } from "./ConnectorRuntime.ts";
 import { CONNECTOR_STATE_FILE } from "./ConnectorStateStore.ts";
 import type { RunTool } from "./PackageSource.ts";
 import type { ConnectorSessionsShape } from "../../accounts/connectorSessions.ts";
@@ -3238,6 +3235,43 @@ describe("GitHub with Source Control's account", () => {
         yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
       ).not.toContain(OCTO_TOKEN);
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["accepted", "refused"])(
+    "retries once with a replacement for the same GitHub login (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const replacement = "gho_octo_replacement_0000";
+        vendor.validTokens.add(OCTO_TOKEN).add(OTHER_TOKEN).add(replacement);
+        const github = fakeSourceControl({
+          [OCTO_TOKEN]: "octo",
+          [OTHER_TOKEN]: "someone-else",
+          [replacement]: "octo",
+        });
+        const harness = yield* makeHarness({ github: github.service });
+        const connector = yield* connectGitHub(harness);
+        const before = vendor.upstream.length;
+        vendor.forbiddenTokens.set(OCTO_TOKEN, "json");
+        if (outcome === "refused") vendor.validTokens.delete(replacement);
+        vendor.requests.length = 0;
+        const reply = yield* readText(
+          yield* harness.proxy(connector.connectorId, toolCall(1, "echo-auth")),
+        );
+        // The vendor records every attempt, including denials. Only accepted calls reach upstream.
+        expect(vendor.requests).toEqual(["POST /gh/mcp/ auth", "POST /gh/mcp/ auth"]);
+        expect(reply).not.toContain(replacement);
+        if (outcome === "refused") {
+          expect(github.state.invalidated).toEqual([OCTO_TOKEN, replacement]);
+          expect(vendor.upstream).toHaveLength(before);
+          expect(reply).toContain("GitHub refused");
+        } else {
+          expect(github.state.invalidated).toEqual([OCTO_TOKEN]);
+          expect(vendor.upstream.slice(before).map((request) => request.authorization)).toEqual([
+            `Bearer ${replacement}`,
+          ]);
+          expect(reply).toContain("[redacted by Scient]");
+        }
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live(
