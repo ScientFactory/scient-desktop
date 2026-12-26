@@ -241,7 +241,7 @@ describe("an edit in the mounted math field", () => {
     });
   });
 
-  it("changes an equation's label from its Label field and leaves the formula", async () => {
+  it("changes an equation's label from its Label field, and Numbered off removes number and label", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     await mount(
@@ -260,6 +260,13 @@ describe("an edit in the mounted math field", () => {
     await vi.waitFor(async () => {
       await advanceAdmissionClock(100);
       expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
+    });
+    // Nothing can refer to an equation without a number, so its label goes with it.
+    await openField(_fixture);
+    await userEvent.click(_fixture.host.querySelector("[data-latex-number-toggle]")!);
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock(100);
+      expect(_fixture.source).toMatch(/Before\.\n\n\\\[\s*c = d\s*\\\]\n\nAfter\./u);
     });
   });
 });
