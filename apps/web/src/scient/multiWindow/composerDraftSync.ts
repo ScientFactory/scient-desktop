@@ -414,6 +414,10 @@ export function createComposerDraftCrossWindowSync<
   // Hydration skips missing bytes, but may keep a pending local replacement in a
   // different position. Track the list this window actually held at the last sync.
   const syncedImages = new Map<string, unknown[]>();
+  const refreshingSessions = new Set<string>();
+  // Empty, unmapped sessions stay open without a persisted baseline. Remember
+  // their branch and settings on the first edit in case another window refills one.
+  const idleSessions = new Map<string, { session: DraftThreadState; settings: Entries }>();
   // A reply can be visible before its sent attachments are removed from storage.
   // Keep the raw reply for the first local edit, and the sent version for cleanup.
   const adoptedReplies = new Map<string, { reply: Entries; sent: Entries; active: boolean }>();
@@ -489,13 +493,17 @@ export function createComposerDraftCrossWindowSync<
     dirtyWhole.clear();
     syncedWhole.clear();
     syncedImages.clear();
+    refreshingSessions.clear();
+    idleSessions.clear();
     adoptedReplies.clear();
   }
 
   function recordSync(section: KeyedSection, key: string, entries: Entries, ours: P): void {
+    if (section === "draftThreadsByThreadKey") idleSessions.delete(key);
     if (Object.hasOwn(entries, key)) synced[section].set(key, entries[key]);
     else synced[section].delete(key);
     if (section === "draftsByThreadKey") {
+      refreshingSessions.delete(key);
       adoptedReplies.delete(key);
       const images = draftImages(entriesOf(ours.draftsByThreadKey[key]));
       if (images.length) syncedImages.set(key, images);
@@ -512,6 +520,7 @@ export function createComposerDraftCrossWindowSync<
     const incoming = draftImages(entriesOf(stored?.draftsByThreadKey?.[key]));
     // An empty editor just hydrated from a picture list is waiting for its bytes.
     if (hydrationState || appliedDraftKeys?.has(key)) return incoming.length > 0;
+    if (refreshingSessions.has(key)) return true;
 
     // Until then, an incoming save must neither revive an idle session nor
     // retire one waiting for pictures. Either would look like a local edit.
@@ -521,6 +530,8 @@ export function createComposerDraftCrossWindowSync<
       !Object.hasOwn(lastOurs.draftThreadsByThreadKey, key)
     )
       return false;
+    // An edit to a refilled session needs both rows for the merge, even for text alone.
+    if (idleSessions.has(key) && stored?.draftThreadsByThreadKey?.[key]) return true;
     const seen = syncedImages.get(key) ?? [];
     return (
       !retainsIds(seen, incoming) ||
@@ -755,7 +766,15 @@ export function createComposerDraftCrossWindowSync<
       const savedEntries = entriesOf(stored[section]);
       const next: Record<string, unknown> = { ...savedEntries };
       for (const key of snapshot.dirty[section]) {
-        const previous = synced[section].get(key);
+        const idle = stored.draftThreadsByThreadKey?.[key] ? idleSessions.get(key) : undefined;
+        if (
+          section === "draftThreadsByThreadKey" &&
+          idle &&
+          idle.session === state.draftThreadsByThreadKey[key]
+        )
+          continue;
+        const previous =
+          section === "draftsByThreadKey" && idle ? idle.settings : synced[section].get(key);
         // An undo is unedited. Cleanup yields to a newer save even when model settings remain.
         if (sameJson(own[key], previous)) continue;
         // Clearing a reply retires only the message we saw. A settings change after
@@ -986,7 +1005,16 @@ export function createComposerDraftCrossWindowSync<
         }
         dirty[section].delete(key);
         deleteIfUnchanged[section].delete(key);
+        // The write can retire the last missing picture before the editor adopts
+        // its replacement. Keep the session in the snapshot until that refresh,
+        // or a second save will mistake its omission for a local deletion.
+        const keepSession =
+          section === "draftsByThreadKey" &&
+          refresh[section]?.has(key) &&
+          write.ours.draftThreadsByThreadKey[key] &&
+          hasUnseenImages(key, write.merged);
         recordSync(section, key, baseline, write.ours);
+        if (keepSession) refreshingSessions.add(key);
       }
     }
     // An erased follow-up exposes the send snapshot again until the upload settles.
@@ -1240,6 +1268,25 @@ export function createComposerDraftCrossWindowSync<
     // Drafts track changes by identity; stringifying image data URLs per change costs too much.
     store.subscribe((next, previous) => {
       if (applyingRemote) return;
+      const markEdit = (key: string) => {
+        const session = previous.draftThreadsByThreadKey[key];
+        if (
+          session &&
+          !dirty.draftThreadsByThreadKey.has(key) &&
+          !synced.draftThreadsByThreadKey.has(key)
+        ) {
+          const draft = previous.draftsByThreadKey[key];
+          idleSessions.set(key, {
+            session,
+            settings: {
+              ...draftSettings(draft),
+              runtimeMode: draft?.runtimeMode ?? undefined,
+              interactionMode: draft?.interactionMode ?? undefined,
+            },
+          });
+        }
+        markThreadKey(key);
+      };
       markChangedKeys(next.draftsByThreadKey, previous.draftsByThreadKey, (key) => {
         const adopted = adoptedReplies.get(key);
         if (adopted && deleteIfUnchanged.draftsByThreadKey.has(key)) {
@@ -1250,13 +1297,9 @@ export function createComposerDraftCrossWindowSync<
             draftImages(reply).filter((image) => !missingImage(image)),
           );
         }
-        markThreadKey(key);
+        markEdit(key);
       });
-      markChangedKeys(
-        next.draftThreadsByThreadKey,
-        previous.draftThreadsByThreadKey,
-        markThreadKey,
-      );
+      markChangedKeys(next.draftThreadsByThreadKey, previous.draftThreadsByThreadKey, markEdit);
       markChangedKeys(
         next.logicalProjectDraftThreadKeyByLogicalProjectKey,
         previous.logicalProjectDraftThreadKeyByLogicalProjectKey,

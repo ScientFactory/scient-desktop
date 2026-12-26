@@ -1087,9 +1087,59 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it.each(["ready", "delayed"])(
-    "adopts the other window's edits to an emptied older session (picture %s)",
-    async (bytes) => {
+  it.each(["access", "type and erase", "send"])(
+    "refreshes an edited older session after another window replaces or sends its missing picture (%s)",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const state = startOlderDraft(first);
+      state.setRuntimeMode(draftId, "approval-required");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      const remote = second.store.getState();
+      storage.removeItem(await saveIncomingPhoto(second, storage));
+      first.receiveStorageEvent();
+      expect(state.getComposerDraft(draftId)?.images).toEqual([]);
+
+      if (action === "type and erase") {
+        state.setPrompt(draftId, "temporary");
+        state.setPrompt(draftId, "");
+      } else {
+        state.setRuntimeMode(draftId, "auto-accept-edits");
+      }
+      if (action === "send") {
+        remote.clearComposerContent(draftId, { sent: true });
+        remote.markDraftThreadPromoting(draftId, reserved);
+      } else {
+        remote.removeImage(draftId, incoming.id);
+        remote.setPrompt(draftId, "important");
+        remote.setDraftThreadContext(draftId, { branch: "new-branch" });
+      }
+      second.flush();
+      if (action === "type and erase") first.receiveStorageEvent();
+      first.flush();
+      if (action !== "access") await Promise.resolve();
+      state.setPrompt(newer, "New message");
+      first.flush();
+      await Promise.resolve();
+
+      using reopened = await openDraftWindow(storage);
+      for (const { store } of [first, reopened]) {
+        const session = store.getState().getDraftSession(draftId);
+        if (action === "send") expect(session?.promotedTo).toEqual(reserved);
+        else expect(session?.branch).toBe("new-branch");
+        expect(store.getState().getComposerDraft(draftId)).toMatchObject({
+          prompt: action === "send" ? "" : "important",
+          runtimeMode: action === "access" ? "auto-accept-edits" : "approval-required",
+          images: [],
+        });
+      }
+    },
+  );
+
+  it.each(["ready", "delayed", "change access", "change branch"])(
+    "adopts the other window's edits to an emptied older session (%s)",
+    async (action) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
       const state = startOlderDraft(first);
@@ -1107,9 +1157,15 @@ describe("composer drafts across app windows", () => {
       remote.setDraftThreadContext(draftId, { branch: "new-branch" });
       remote.setRuntimeMode(draftId, "full-access");
       const key = await saveIncomingPhoto(second, storage);
-      if (bytes === "delayed") storage.removeItem(key);
+      if (action === "change access" || action === "change branch") {
+        if (action === "change access") state.setRuntimeMode(draftId, "auto-accept-edits");
+        else state.setDraftThreadContext(draftId, { branch: "local" });
+        first.flush();
+        await Promise.resolve();
+      }
+      if (action === "delayed") storage.removeItem(key);
       first.receiveStorageEvent();
-      if (bytes === "delayed") {
+      if (action === "delayed") {
         storage.setItem(key, saved.dataUrl);
         first.receiveStorageEvent(key);
       }
@@ -1118,9 +1174,11 @@ describe("composer drafts across app windows", () => {
 
       using reopened = await openDraftWindow(storage);
       for (const { store } of [first, reopened]) {
-        expect(store.getState().getDraftSession(draftId)?.branch).toBe("new-branch");
+        expect(store.getState().getDraftSession(draftId)?.branch).toBe(
+          action === "change branch" ? "local" : "new-branch",
+        );
         expect(store.getState().getComposerDraft(draftId)).toMatchObject({
-          runtimeMode: "full-access",
+          runtimeMode: action === "change access" ? "auto-accept-edits" : "full-access",
           persistedAttachments: [saved],
         });
       }
