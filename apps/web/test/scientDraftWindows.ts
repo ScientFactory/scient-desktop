@@ -1,9 +1,14 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { expect, vi } from "vite-plus/test";
 
 import { openAppWindow, type SharedLocalStorage } from "./scientAppWindows";
-import { COMPOSER_DRAFT_STORAGE_KEY } from "../src/composerDraftStore";
+import { COMPOSER_DRAFT_STORAGE_KEY, DraftId } from "../src/composerDraftStore";
 
 // Each suite gets its own worker so fresh window imports fit in the Node heap.
 // Cache only the real immutable schemas here. The generic app window helper
@@ -132,4 +137,73 @@ export function expectPhoto(
     expect(draft?.images.map(({ id }) => id)).toEqual([photo.id]);
     expect(draft?.persistedAttachments).toEqual([photo]);
   }
+}
+
+export function draftSessionFixtures() {
+  const scratch = scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("scratch"));
+  const draftId = DraftId.make("unsent");
+  const reserved = threadRef("reserved");
+
+  function startDraft(first: Awaited<ReturnType<typeof openDraftWindow>>) {
+    const state = first.store.getState();
+    state.setProjectDraftThreadId(scratch, draftId, { threadId: reserved.threadId });
+    state.setPrompt(draftId, "Original");
+    first.flush();
+  }
+
+  const uploadedFile = {
+    type: "file",
+    id: "file-1",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+    file: null,
+    uploadedAttachmentId: "discarded",
+    uploadEnvironmentId: ENVIRONMENT_ID,
+  } as const;
+
+  function startWithUpload(first: Awaited<ReturnType<typeof openDraftWindow>>) {
+    startDraft(first);
+    first.store.getState().addFiles(draftId, [uploadedFile], { appendReference: true });
+    first.flush();
+  }
+
+  function discard(first: Awaited<ReturnType<typeof openDraftWindow>>) {
+    first.store.getState().clearDraftThread(draftId);
+    first.flush();
+  }
+
+  function changeAccess(
+    editor: Awaited<ReturnType<typeof openDraftWindow>>,
+    runtimeMode: RuntimeMode = "approval-required",
+  ) {
+    editor.store.getState().setRuntimeMode(draftId, runtimeMode);
+    editor.store.getState().setDraftThreadContext(draftId, { runtimeMode });
+  }
+
+  function attachPhoto(editor: Awaited<ReturnType<typeof openDraftWindow>>, picture = photo) {
+    editor.store.getState().addImages(draftId, [
+      {
+        ...picture,
+        type: "image",
+        file: new File(["x"], picture.name, { type: picture.mimeType }),
+        previewUrl: "blob:" + picture.id,
+      },
+    ]);
+  }
+
+  const original = { ...photo, dataUrl: "data:image/png;base64,AA==" };
+
+  return {
+    scratch,
+    draftId,
+    reserved,
+    startDraft,
+    uploadedFile,
+    startWithUpload,
+    discard,
+    changeAccess,
+    attachPhoto,
+    original,
+  };
 }
