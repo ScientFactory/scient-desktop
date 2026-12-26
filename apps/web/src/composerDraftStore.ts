@@ -2624,11 +2624,25 @@ export function partializeComposerDraftStoreState(
       // Until the move is saved, the queued edit owns the last copy, possibly updated in another tab.
       if (draft.movedFromDraftKey && baseline.draftsByThreadKey[draft.movedFromDraftKey]) {
         previous = stored.draftsByThreadKey[draft.movedFromDraftKey]?.attachments;
-      } else if (!previous) {
+      } else {
         const promoted = Object.entries(state.promotedDraftRedirects).find(
           ([, ref]) => scopedThreadKey(ref) === threadKey,
         );
-        if (promoted) previous = baseline.draftsByThreadKey[promoted[0]]?.attachments;
+        if (promoted) {
+          const [draftId, ref] = promoted;
+          // A recovered follow-up can reuse the draft id for a different thread.
+          const session = stored.draftThreadsByThreadKey?.[draftId];
+          const target = session?.promotedTo ?? session;
+          const source =
+            target?.threadId === ref.threadId && target.environmentId === ref.environmentId
+              ? (stored.draftsByThreadKey[draftId]?.attachments ?? [])
+              : [];
+          // Only replace a fallback once the newer bytes are available.
+          previous = [
+            ...(previous ?? baseline.draftsByThreadKey[draftId]?.attachments ?? []),
+            ...source.filter(({ dataUrl }) => !isComposerDraftImageKey(dataUrl)),
+          ];
+        }
       }
       if (previous?.length) {
         const byId = new Map([...previous, ...attachments].map((item) => [item.id, item]));

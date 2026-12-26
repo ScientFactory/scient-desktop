@@ -2239,6 +2239,83 @@ describe("composer drafts across app windows", () => {
     },
   );
 
+  it.each(["before promotion", "after promotion", "both", "not yet"])(
+    "keeps a saved picture through promotion (draft event: %s)",
+    async (delivery) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startDraft(first);
+      attachPhoto(first);
+      const original = { ...photo, dataUrl: "data:image/png;base64,AA==" };
+      await first.store.getState().syncPersistedAttachments(draftId, [original]);
+      first.flush();
+
+      using editor = await openDraftWindow(storage);
+      for (const app of [first, editor]) {
+        app.store
+          .getState()
+          .replaceImageFile(
+            draftId,
+            photo.id,
+            new File(["y"], photo.name, { type: photo.mimeType }),
+          );
+      }
+      first.flush();
+      const saved = { ...photo, dataUrl: "data:image/png;base64,AQ==" };
+      await editor.store.getState().syncPersistedAttachments(draftId, [saved]);
+      editor.flush();
+
+      const key = readStored(storage).state.draftsByThreadKey[draftId]!.attachments![0]!.dataUrl;
+      expect(storage.getItem(key)).toBe(saved.dataUrl);
+      storage.removeItem(key);
+      if (delivery === "before promotion" || delivery === "both") first.receiveStorageEvent();
+      first.finalizePromotion(reserved);
+      if (delivery === "after promotion" || delivery === "both") first.receiveStorageEvent();
+      if (delivery !== "not yet") {
+        storage.setItem(key, saved.dataUrl);
+        first.receiveStorageEvent(key);
+      }
+      first.flush();
+
+      using reopened = await openDraftWindow(storage);
+      expect(reopened.store.getState().getDraftSession(draftId)).toBeNull();
+      expect(reopened.store.getState().getComposerDraft(reserved)?.persistedAttachments).toEqual([
+        delivery === "not yet" ? original : saved,
+      ]);
+    },
+  );
+
+  it("keeps a restored draft's picture separate from the promoted thread's fallback", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    startDraft(first);
+    attachPhoto(first);
+    const state = first.store.getState();
+    await state.syncPersistedAttachments(draftId, [
+      { ...photo, dataUrl: "data:image/png;base64,AA==" },
+    ]);
+    first.flush();
+    using editor = await openDraftWindow(storage);
+    first.finalizePromotion(reserved);
+    first.flush();
+    const file = (value: string) => new File([value], photo.name, { type: photo.mimeType });
+    const inThread = { ...photo, dataUrl: "data:image/png;base64,Yw==" };
+    const inDraft = { ...photo, dataUrl: "data:image/png;base64,Yg==" };
+    state.replaceImageFile(reserved, photo.id, file("c"));
+    await state.syncPersistedAttachments(reserved, [inThread]);
+    first.flush();
+    editor.store.getState().replaceImageFile(draftId, photo.id, file("b"));
+    await editor.store.getState().syncPersistedAttachments(draftId, [inDraft]);
+    editor.flush();
+    state.replaceImageFile(reserved, photo.id, file("d"));
+    first.receiveStorageEvent();
+    first.flush();
+    using reopened = await openDraftWindow(storage);
+    const after = reopened.store.getState();
+    expect(after.getComposerDraft(draftId)?.persistedAttachments).toEqual([inDraft]);
+    expect(after.getComposerDraft(reserved)?.persistedAttachments).toEqual([inThread]);
+  });
+
   it("moves the edit to the reserved thread when its server promotion arrives after the save", async () => {
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);
