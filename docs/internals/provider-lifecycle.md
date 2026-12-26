@@ -592,7 +592,7 @@ execution policy live in the provider manifests.
 | ------------------------ | ----------------------- | ------------------ | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | Codex                    | Apple silicon and Intel | ARM64 and x64      | ARM64 and x64 static artifacts | Other operating systems and architectures.                                                           |
 | Claude                   | Apple silicon and Intel | ARM64 and x64      | ARM64 and x64, glibc and musl  | Other operating systems and architectures.                                                           |
-| Antigravity (ACP)        | Apple silicon and Intel | ARM64 and x64      | ARM64 and x64, glibc and musl  | Musl CLI requires a qualified feed entry.                                                            |
+| Antigravity (ACP)        | Apple silicon and Intel | ARM64 and x64      | ARM64 and x64, glibc           | Musl Linux. Google stopped publishing its musl CLI after 1.6.1.                                      |
 | Antigravity (legacy agy) | Apple silicon and Intel | ARM64 and x64      | ARM64 and x64, glibc           | Musl Linux.                                                                                          |
 | Droid                    | Apple silicon and Intel | ARM64 and x64      | ARM64 and x64, glibc           | Musl Linux.                                                                                          |
 | Cursor                   | Apple silicon and Intel | ARM64 and x64      | ARM64 and x64, glibc           | Musl Linux.                                                                                          |
