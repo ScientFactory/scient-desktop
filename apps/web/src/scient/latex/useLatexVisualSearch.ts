@@ -19,23 +19,28 @@ export const LATEX_PROJECTION_METADATA_REPAIR = "latexProjectionMetadataRepair";
 
 /** A locked atom or a definition is a hard match boundary: Find and Replace never span one. */
 function unlocked(doc: ProseMirrorNode, match: { readonly from: number; readonly to: number }) {
-  // Restrict prose search to one visible text run. Never bridge an atom,
-  // overwrite a code mark or consume formatting at a run boundary.
-  const start = doc.resolve(match.from);
-  const run = start.nodeAfter;
-  if (
-    !["paragraph", "heading"].includes(start.parent.type.name) ||
-    !run?.isText ||
-    match.to - match.from > run.nodeSize ||
-    run.marks.some((mark) => mark.type.name === "code")
-  )
-    return false;
   let locked = false;
   doc.nodesBetween(match.from, match.to, (node) => {
     locked = locked || isLatexLockedAtom(node) || isLatexBodyDefinition(node);
     return !locked;
   });
   return !locked;
+}
+
+/**
+ * Replace stays inside one visible text run: it never bridges an atom,
+ * overwrites code or consumes formatting at a run's edge. Find shows the rest.
+ */
+function replaceable(doc: ProseMirrorNode, match: { readonly from: number; readonly to: number }) {
+  const start = doc.resolve(match.from);
+  const run = start.nodeAfter;
+  return (
+    ["paragraph", "heading"].includes(start.parent.type.name) &&
+    !!run?.isText &&
+    match.to - match.from <= run.nodeSize &&
+    !run.marks.some((mark) => mark.type.name === "code") &&
+    unlocked(doc, match)
+  );
 }
 
 /** Reuse document-text search without sending search transactions through the save lane. */
@@ -177,7 +182,7 @@ export function useLatexVisualSearch(
       // Found matches already skip locked atoms; checked again against the current document.
       const targets = (
         all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1)
-      ).filter((match) => unlocked(doc, match));
+      ).filter((match) => replaceable(doc, match));
       if (!targets.length || !commit() || editor.state.doc !== doc) return false;
       // Reject a batch crossing an include before publishing its last block.
       if (!ownsRange(targets[0]!.from, targets[targets.length - 1]!.to)) return false;

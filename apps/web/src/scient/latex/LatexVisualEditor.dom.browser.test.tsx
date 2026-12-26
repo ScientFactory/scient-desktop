@@ -1239,7 +1239,12 @@ describe("writing editor source transactions", () => {
     const headerSlot = document.createElement("div");
     document.body.append(headerSlot);
     try {
-      await mount(_fixture, "Alpha \\mbox{check} beta.\n\nAlso a b.", "", headerSlot);
+      await mount(
+        _fixture,
+        "Alpha \\mbox{check} beta.\n\nAlso a b and \\textbf{bold} word.",
+        "",
+        headerSlot,
+      );
       await openFindAndReplace(_fixture, headerSlot);
       const bar = _fixture.container.querySelector(".scient-markdown-find-bar")!;
       const find = bar.querySelector<HTMLInputElement>("input[aria-label='Find text']")!;
@@ -1247,6 +1252,9 @@ describe("writing editor source transactions", () => {
       expect(bar.textContent).toContain("No results");
       expect(_fixture.container.querySelector("[data-scient-markdown-search-match]")).toBeNull();
       await setField(find, "a b");
+      expect(bar.textContent).toContain("1 of 1");
+      // Formatting is no boundary for Find.
+      await setField(find, "bold word");
       expect(bar.textContent).toContain("1 of 1");
     } finally {
       headerSlot.remove();
