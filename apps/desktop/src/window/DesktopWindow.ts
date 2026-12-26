@@ -1402,6 +1402,8 @@ export const make = Effect.gen(function* () {
     }
     window.on("hide", sendHiddenState);
     window.on("show", () => {
+      // SCIENT-FORK: Clerk handles launches once visible, even during a retry.
+      clearAwaitingFirstReveal(window);
       sendHiddenState();
       if (!runSync(Ref.getAndSet(desktopState.background, false))) return;
       windowRequestedInBackground = false;

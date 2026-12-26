@@ -903,11 +903,23 @@ describe("DesktopWindow", () => {
         assert.isTrue(isAwaitingFirstReveal(fake.window));
         yield* windows.activate;
         assert.equal(fake.loadURL.mock.calls.length, 2);
+        // This window already had its first reveal. Open shows it during the retry.
+        fake.windowListeners.get("show")!();
+        assert.isFalse(yield* Ref.get(state.background));
+        assert.isFalse(isAwaitingFirstReveal(fake.window));
+        fake.webContentsListeners.get("did-fail-load")!({}, -2, "ERR_FAILED", "", true);
+        fake.webContentsListeners.get("did-finish-load")!();
+        assert.isFalse(isAwaitingFirstReveal(fake.window));
+        fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+        assert.isTrue(isAwaitingFirstReveal(fake.window));
+        yield* windows.activate;
+        assert.equal(fake.loadURL.mock.calls.length, 3);
+        fake.windowListeners.get("show")!();
         fake.webContentsListeners.get("did-navigate")!();
         fake.webContentsListeners.get("did-finish-load")!();
         assert.isFalse(isAwaitingFirstReveal(fake.window));
         yield* windows.activate;
-        assert.equal(fake.loadURL.mock.calls.length, 2);
+        assert.equal(fake.loadURL.mock.calls.length, 3);
       }).pipe(
         Effect.provide(
           layerTest({
