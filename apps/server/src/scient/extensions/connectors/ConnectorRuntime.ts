@@ -6,6 +6,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Hash-only credential fingerprints never expose secrets.
 import * as NodeCrypto from "node:crypto";
 import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
+import { extractWWWAuthenticateParams } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -594,22 +595,26 @@ const extensionsError = (reason: ExtensionsError["reason"], message: string) =>
 const offeredMove = (url: string, secrets: ReadonlyArray<string | undefined>) =>
   isTainted(url, credentialSet(secrets)) ? undefined : url;
 
+type SignInChallenge = NonNullable<Extract<ConnectorAuthRecord, { type: "oauth" }>["challenge"]>;
+
 /**
- * What a refused handshake said about signing in, less anything that repeats a credential sent
+ * What a refused request said about signing in, less anything that repeats a credential sent
  * with it: the hints go on to discovery and into the sign-in page's address.
  */
-const signInHintsOf = (
-  hints: { readonly resourceMetadataUrl: URL | undefined; readonly scope: string | undefined },
+const signInChallengeOf = (
+  hints: { readonly resourceMetadataUrl?: URL | undefined; readonly scope?: string | undefined },
   secrets: ReadonlyArray<string | undefined>,
-) => {
+): SignInChallenge => {
   const sent = credentialSet(secrets);
-  const { resourceMetadataUrl, scope } = hints;
+  const kept = (text: string | undefined) =>
+    text === undefined || text.trim().length === 0 || isTainted(text, sent)
+      ? undefined
+      : text.trim();
+  const resourceMetadata = kept(hints.resourceMetadataUrl?.href);
+  const scope = kept(hints.scope);
   return {
-    resourceMetadataUrl:
-      resourceMetadataUrl === undefined || isTainted(resourceMetadataUrl.href, sent)
-        ? undefined
-        : resourceMetadataUrl,
-    scope: scope === undefined || isTainted(scope, sent) ? undefined : scope,
+    ...(resourceMetadata === undefined ? {} : { resourceMetadata }),
+    ...(scope === undefined ? {} : { scope }),
   };
 };
 
@@ -1288,6 +1293,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lastError: string,
     /** The service refused the sign-in for good: later requests keep hearing this. */
     refusal?: string,
+    /** What the request that an open service refused said about signing in. */
+    challenge?: SignInChallenge,
   ) =>
     isLive(record.connectorId)
       ? Effect.suspend(() => {
@@ -1300,7 +1307,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                     ...current,
                     // The same 401 as during Add, but the service used to allow anonymous use.
                     ...(status === "needs-auth" && current.auth.type === "none" && !current.local
-                      ? { auth: { type: "oauth" as const, usesOwnClient: false } }
+                      ? {
+                          auth: {
+                            type: "oauth" as const,
+                            usesOwnClient: false,
+                            ...(challenge === undefined ? {} : { challenge }),
+                          },
+                        }
                       : {}),
                     status,
                     lastError,
@@ -1332,8 +1345,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     record.local === undefined &&
     record.auth.type === "none" &&
     record.status === "needs-credential";
-  const requireFirstSignIn = (record: ConnectorRecord) =>
-    markStatus(record, "needs-auth", "Sign in to use this service.");
+  const requireFirstSignIn = (record: ConnectorRecord, challenge?: SignInChallenge) =>
+    markStatus(record, "needs-auth", "Sign in to use this service.", undefined, challenge);
   for (const record of (yield* store.read).connectors) {
     if (stuckWithoutKey(record)) yield* requireFirstSignIn(record);
   }
@@ -2145,7 +2158,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     }
     if (record.auth.type === "none") {
-      yield* requireFirstSignIn(record);
+      // Its handshake may stay open: only this answer says where its sign-in is. A bare GET may
+      // have followed a move, and then the answer is another address's.
+      yield* requireFirstSignIn(
+        record,
+        request.method === "POST"
+          ? signInChallengeOf(extractWWWAuthenticateParams(first.value), credential.secrets)
+          : undefined,
+      );
       return {
         type: "rejected",
         message: `${record.displayName} now requires sign-in. Ask the user to sign in from Scient Settings → Extensions, then retry.`,
@@ -3306,7 +3326,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         headers: { ...sentHeadersOf(record), ...headerFields(extra) },
       }),
     );
-    if (probe.type === "open") {
+    // A handshake that asks for no sign-in can't say where one is; a request it refused did.
+    const challenge =
+      probe.type === "open"
+        ? record.auth.challenge
+        : probe.type === "auth-required"
+          ? signInChallengeOf(probe, headerSecrets(extra))
+          : undefined;
+    if (probe.type === "open" && challenge === undefined) {
       return yield* extensionsError(
         "invalid-input",
         (yield* connectWithoutSignIn(record))
@@ -3314,9 +3341,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           : `${record.displayName} changed while it was being checked. Try again.`,
       );
     }
-    if (probe.type !== "auth-required")
+    if (probe.type !== "auth-required" && probe.type !== "open")
       return yield* probeFailure(probe, record.displayName, headerSecrets(extra));
-    const hints = signInHintsOf(probe, headerSecrets(extra));
     const entry = yield* loadOAuth(record);
     const started = yield* Effect.tryPromise({
       try: () =>
@@ -3327,8 +3353,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           material: entry?.material ?? emptyOAuthMaterial,
           fetch: controlFetch(signInPolicyOf(record), lifetimeOf(record.connectorId)),
           policy: signInPolicyOf(record),
-          resourceMetadataUrl: hints.resourceMetadataUrl,
-          scope: hints.scope,
+          resourceMetadataUrl:
+            challenge?.resourceMetadata !== undefined && URL.canParse(challenge.resourceMetadata)
+              ? new URL(challenge.resourceMetadata)
+              : undefined,
+          scope: challenge?.scope,
         }),
       catch: (error) =>
         isConnectorOAuthError(error)
@@ -3487,6 +3516,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             usesOwnClient: material.ownClient !== undefined,
             issuer: session.issuer,
             ...(scopes === undefined || scopes.length === 0 ? {} : { scopes }),
+            // Its handshake still asks for no sign-in, so the next sign-in starts there too.
+            ...(latest.auth.type === "oauth" && latest.auth.challenge !== undefined
+              ? { challenge: latest.auth.challenge }
+              : {}),
           },
           // Every sign-in is a new credential generation, even for the same
           // issuer and scopes (it may be another account).
@@ -3652,19 +3685,28 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             Effect.map((session) => session !== undefined && !sessionServes(session, url)),
             Effect.orElseSucceed(() => true),
           ));
-        // Which MCP version it speaks was learned at the old address.
-        yield* updateRecord(connectorId, ({ modern: _previous, ...latest }, updatedAt) => ({
-          ...latest,
-          url,
-          authRevision: latest.authRevision + 1,
-          ...(signInLost
-            ? {
-                status: "needs-auth" as const,
-                lastError: movedSignInMessage(record),
-              }
-            : { lastError: undefined }),
-          updatedAt,
-        })).pipe(credentialCauses.around(connectorId, { type: "moved" }));
+        // Which MCP version it speaks was learned at the old address, and so was what a request
+        // that address refused said about signing in.
+        yield* updateRecord(connectorId, ({ modern: _previous, ...latest }, updatedAt) => {
+          let auth = latest.auth;
+          if (auth.type === "oauth") {
+            const { challenge: _said, ...rest } = auth;
+            auth = rest;
+          }
+          return {
+            ...latest,
+            url,
+            auth,
+            authRevision: latest.authRevision + 1,
+            ...(signInLost
+              ? {
+                  status: "needs-auth" as const,
+                  lastError: movedSignInMessage(record),
+                }
+              : { lastError: undefined }),
+            updatedAt,
+          };
+        }).pipe(credentialCauses.around(connectorId, { type: "moved" }));
         moves.set(connectorId, (moves.get(connectorId) ?? 0) + 1);
         eraSeen.delete(connectorId);
       }),
@@ -3673,12 +3715,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     rejectedCredentialFingerprints.delete(connectorId);
   });
 
-  /** Replaces a hosted connector's extra headers; one sent without a value keeps its saved one. */
+  /**
+   * Replaces a hosted connector's extra headers; one sent without a value keeps its saved one.
+   * Says whether what is sent changed.
+   */
   const setHeaders = Effect.fn("ConnectorRuntime.setHeaders")(function* (
     connectorId: ConnectorId,
     input: ReadonlyArray<ConnectorHeaderInput>,
   ) {
-    yield* lifecycle(connectorId).withPermits(1)(
+    return yield* lifecycle(connectorId).withPermits(1)(
       Effect.gen(function* () {
         const record = yield* requireRecord(connectorId);
         if (
@@ -3691,13 +3736,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             `${record.displayName} takes no extra headers.`,
           );
         // Saved values that can't be read can still be replaced, each by a typed one.
-        const saved = input.some((entry) => entry.value === undefined)
-          ? yield* extraHeadersOf(record)
-          : [];
+        const keeps = input.some((entry) => entry.value === undefined);
+        const saved = yield* extraHeadersOf(record).pipe(
+          Effect.catch((error) => (keeps ? Effect.fail(error) : Effect.undefined)),
+        );
         const next = yield* checkExtraHeaders(
           input,
           record.auth.type === "credential" ? record.auth.headerName?.toLowerCase() : undefined,
-          saved,
+          saved ?? [],
         );
         const headers = yield* storeHeaders(record, next);
         yield* updateRecord(connectorId, ({ headers: _previous, ...latest }, updatedAt) => ({
@@ -3721,6 +3767,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         );
         if (record.headers !== undefined)
           yield* credentials.remove(record.headers.ref).pipe(Effect.ignore);
+        return (
+          saved?.length !== next.length ||
+          next.some(
+            (header) =>
+              !saved.some(
+                (kept) =>
+                  kept.name === header.name &&
+                  kept.value === header.value &&
+                  kept.secret === header.secret,
+              ),
+          )
+        );
       }),
     );
   });
@@ -4023,6 +4081,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
    */
   const recheckWithHeaders = Effect.fn("ConnectorRuntime.recheckWithHeaders")(function* (
     connectorId: ConnectorId,
+    /** Whether the save changed what is sent. */
+    changed: boolean,
   ) {
     const record = yield* requireRecord(connectorId);
     const failed = (message: string | undefined) =>
@@ -4044,6 +4104,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       record.auth.credentialRef !== undefined
     )
       return;
+    // A request it refused showed that its open handshake proves nothing. The same headers give
+    // no reason to deliver it again; other headers do, and the next call says if they were it.
+    if (record.auth.challenge !== undefined && !changed) return;
     const extra = yield* extraHeadersOf(record);
     const probe = yield* Effect.promise((signal) =>
       probeConnector({
@@ -4955,9 +5018,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             "invalid-input",
             "Save request headers separately from other changes.",
           );
-        yield* setHeaders(input.connectorId, input.headers);
+        const changed = yield* setHeaders(input.connectorId, input.headers);
         // The headers are saved whatever the service says of them now.
-        return yield* recheckWithHeaders(input.connectorId).pipe(Effect.ignore);
+        return yield* recheckWithHeaders(input.connectorId, changed).pipe(Effect.ignore);
       }
       if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {
