@@ -789,6 +789,7 @@ describe("a merge strategy per file", () => {
           createTransport: () => io,
           reconcile: () => conflictOnly,
           keepsCheckpoint: documentKeepsCheckpoint,
+          keepLocalOverConflicts: false,
         }).open({ ...texTarget, relativePath });
       const lease = await open();
       const local = "A\r\n% kept  \n";
@@ -818,48 +819,43 @@ describe("a merge strategy per file", () => {
     },
   );
 
-  it.each([
-    ["paper.bib", "paper.tex"],
-    ["paper.latex", "paper.bib"],
-  ] as const)(
-    "adopts the destination conflict policy on rename from %s to %s",
-    async (from, to) => {
+  it.each(["already in the document", "still in the editor"])(
+    "saves TeX typed over an outside change and keeps the other version to offer, with the typing %s",
+    async (typing) => {
       let disk = { source: "A", revision: "r1" };
       const io = transport(() => disk);
-      const registry = new MarkdownPersistenceRegistry({
+      const lease = await new MarkdownPersistenceRegistry({
         checkpointStore: durableStore().store,
         createTransport: () => io,
         reconcile: () => conflictOnly,
         keepsCheckpoint: documentKeepsCheckpoint,
-      });
-      const lease = await registry.open({ ...target, relativePath: from }, {});
+      }).open(texTarget);
+      let held = typing === "still in the editor";
+      const release = lease.registerUnpublishedInput!(() => held);
       try {
-        const move = lease.beginMove({ ...target, relativePath: to })!;
-        try {
-          expect(await move.preflight()).toBe("empty");
-          const intent = await move.admitRename();
-          expect(
-            await move.acknowledgeRename({
-              destinationRelativePath: to,
-              revision: intent.expectedRevision,
-            }),
-          ).toBe(true);
-          expect(await move.commit()).toBe(true);
-        } finally {
-          move.finish();
+        if (!held) expect(lease.change("mine", 0)).toBe(true);
+        disk = { source: "theirs", revision: "r2" };
+        if (held) {
+          // The page keeps the text the keys were typed on until they are handed over.
+          void lease.refresh();
+          await vi.advanceTimersByTimeAsync(2000);
+          expect(lease.getSnapshot()).toMatchObject({ draftSource: "A", pending: true });
+          expect(lease.change("mine", 0)).toBe(true);
+          held = false;
+          lease.resumeExternalUpdates();
         }
-        expect(lease.target.relativePath).toBe(to);
-        expect(lease.change("B", lease.getSnapshot().editVersion)).toBe(true);
-        disk = { source: "external", revision: "r2" };
         await vi.advanceTimersByTimeAsync(2000);
-        if (to === "paper.tex") {
-          expect(lease.getSnapshot().conflict?.externalSource).toBe("external");
-          expect(io.write).toHaveBeenCalledTimes(1);
-        } else {
-          expect(io.write).toHaveBeenCalledTimes(2);
-          expect(lease.getSnapshot().pending).toBe(false);
-        }
+        expect(io.write.mock.calls.at(-1)![0]).toMatchObject({
+          source: "mine",
+          expectedRevision: "r2",
+        });
+        expect(lease.getSnapshot()).toMatchObject({
+          pending: false,
+          conflict: null,
+          recoverySource: "theirs",
+        });
       } finally {
+        release();
         lease.release();
       }
     },
@@ -889,13 +885,14 @@ describe("a merge strategy per file", () => {
     }
   });
 
-  it("holds a TeX autosave conflict through retry and rejects stale choices", async () => {
+  it("holds a waiting TeX conflict through retry and rejects stale choices", async () => {
     const disk = { source: "original", revision: "r0" };
     const io = transport(() => ({ ...disk }));
     const registry = new MarkdownPersistenceRegistry({
       checkpointStore: durableStore().store,
       createTransport: () => io,
       reconcile: () => conflictOnly,
+      keepLocalOverConflicts: false,
     });
     const lease = await registry.open(texTarget);
     try {
