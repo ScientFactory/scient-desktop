@@ -216,7 +216,9 @@ that its stored sign-in or key is deleted. A key from Accounts stays in Accounts
 Open **Settings → Environments**, choose a computer, then tap **Extensions**.
 Connectors that need you appear first. Tap one to see its last error, test it,
 replace a key, or turn it on or off. For a service with a key, Scient checks
-the new key before replacing the old one.
+the new key before replacing the old one. If **Test** finds that the service
+moved to another path on the same site, tap **Save new address**. A local
+connector whose program is missing says what to install on the computer.
 
 - Turn off **All projects** and select the projects that can use the connector.
   **Account by project** lets a project use just this account for the service.
@@ -227,12 +229,16 @@ the new key before replacing the old one.
   support Undo, update Scient there first.
 
 **Sign in** and **Reconnect** open your phone's browser on a direct HTTPS
-connection or through a Scient Connect HTTPS tunnel. Return to Scient after
-you sign in. If the connection uses plain HTTP, sign in on the computer.
-Use the computer for GitHub sign-in, local program setup and adding connectors.
+connection or through a Scient Connect HTTPS tunnel. Finish within 10 minutes,
+then return to Scient. If the connection uses plain HTTP or SSH, a connector
+that needs a sign-in says **Sign in on the computer**.
+
+Use the computer to add connectors, set up local programs, sign in to GitHub
+and edit request headers.
 
 A read-only connection shows the extensions without letting you change them.
-Agent plugins and servers from settings are listed for reference.
+Scient plugins, agents' own plugins and servers from settings are listed for
+reference. Turn a plugin on or off on the computer.
 
 ## Works with
 
