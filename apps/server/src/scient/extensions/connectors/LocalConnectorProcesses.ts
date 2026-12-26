@@ -1710,10 +1710,14 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     // Bounded like the sessions themselves; a request is on its way for moments, not this long.
     const oldest = ended.values().next().value;
     if (ended.size > MAX_BINDINGS && oldest !== undefined) ended.delete(oldest);
-    for (const agent of agents.values()) {
-      if (agent.identity.providerSessionId === providerSessionId)
-        yield* stopAgent(agent, `${agent.identity.displayName} was closed.`, true);
-    }
+    // Together: whoever revoked the session waits for the slowest program, not for each in turn.
+    yield* Effect.forEach(
+      [...agents.values()].filter(
+        (agent) => agent.identity.providerSessionId === providerSessionId,
+      ),
+      (agent) => stopAgent(agent, `${agent.identity.displayName} was closed.`, true),
+      { concurrency: MAX_LOCAL_PROCESSES, discard: true },
+    );
   });
 
   /** Stops processes with no request in flight and no traffic for the idle period. */

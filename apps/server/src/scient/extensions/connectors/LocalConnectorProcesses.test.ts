@@ -1132,9 +1132,14 @@ describe("remembered tools", () => {
       currentTimeMillisUnsafe: () => time,
     });
     const events: LocalConnectorEvent[] = [];
+    let onStopped: Effect.Effect<unknown> = Effect.void;
     const host = yield* makeLocalConnectorHost({
       stateDir: root,
-      onEvent: (event) => Effect.sync(() => void events.push(event)),
+      onEvent: (event) =>
+        Effect.suspend(() => {
+          events.push(event);
+          return event.type === "stopped" ? Effect.asVoid(onStopped) : Effect.void;
+        }),
     }).pipe(Effect.provideService(Clock.Clock, movable));
     /** One chat: it connects, reads the tools and returns a way to call one. */
     const chat = Effect.fn("chat")(function* (
@@ -1214,6 +1219,8 @@ describe("remembered tools", () => {
       chat,
       later: (ms: number) => (time += ms),
       changes: () => events.filter((event) => event.type === "tools-changed").length,
+      /** Runs as part of every stop from now on, before the stop is done. */
+      whenStopped: (effect: Effect.Effect<unknown>) => void (onStopped = effect),
     };
   });
 
@@ -1307,6 +1314,26 @@ describe("remembered tools", () => {
       // Another chat's copy and one with no provider session (a check) run on.
       expect([textOf(yield* open.call), textOf(yield* check.call)]).toEqual([openPid, checkPid]);
       expect(host.running("con_named")).toBe(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("stops an ended provider session's programs together, not one after the other", () =>
+    Effect.gen(function* () {
+      const { chat, host, whenStopped } = yield* remembering;
+      yield* chat({}, true, { providerSessionId: "ended" });
+      yield* chat({}, true, { providerSessionId: "ended" });
+      // Each stop is done only once both programs are down: in turn, the first waits for ever.
+      let stopped = 0;
+      const both = yield* Deferred.make<void>();
+      whenStopped(
+        Effect.suspend(() =>
+          ++stopped === 2 ? Deferred.succeed(both, undefined) : Deferred.await(both),
+        ),
+      );
+      // regression: a program slow to stop held up the next, and with it the chat's new credential.
+      const ended = yield* host.endProviderSession("ended").pipe(Effect.timeoutOption("2 seconds"));
+      expect(Option.isSome(ended)).toBe(true);
+      expect(host.running("con_named")).toBe(0);
     }).pipe(Effect.provide(layer)),
   );
 
