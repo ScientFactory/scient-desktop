@@ -4250,10 +4250,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }).pipe(Effect.uninterruptible);
       // The HTTP scope also closes if the request ends during the audit or the body is never
       // pulled. Register cleanup atomically with admission, before any interruptible work.
-      const take = Semaphore.takeIfAvailable(permits, 1);
-      const admitted = yield* record.local === undefined
-        ? Effect.acquireRelease(take, (taken) => (taken ? release : Effect.void))
-        : take;
+      const admitted = yield* Effect.acquireRelease(
+        Semaphore.takeIfAvailable(permits, 1),
+        (taken) => (taken ? release : Effect.void),
+      );
       if (!admitted) {
         yield* recordToolCall("error", { failureClass: "busy" });
         return refusal(
@@ -4316,7 +4316,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               },
               request.location,
               { providerInstanceId: request.scope.thread?.providerInstanceId },
-            ).pipe(Effect.onInterrupt(() => release));
+            );
       if (access?.aborted) {
         yield* release;
         yield* recordToolUse("allowed", "error");

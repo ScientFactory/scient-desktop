@@ -960,11 +960,11 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   return {
     config,
     runtime,
-    forwardCall: (connectorId: ConnectorId, id: number) =>
+    forwardCall: (connectorId: ConnectorId, id: number, headers: Record<string, string> = {}) =>
       runtime.forward({
         connectorId,
         method: "POST",
-        headers: {},
+        headers,
         body: new TextEncoder().encode(JSON.stringify(toolCall(id))),
         scope: scope("provider-session-a"),
         location: { projectId: threadProject, worktreePath: null },
@@ -3620,8 +3620,11 @@ describe("a plugin's hosted servers", () => {
 });
 
 describe("local connectors", () => {
-  const pluginProgram = Effect.fnUntraced(function* (escape: boolean) {
-    const harness = yield* makeHarness();
+  const pluginProgram = Effect.fnUntraced(function* (
+    escape: boolean,
+    options?: Parameters<typeof makeHarness>[0],
+  ) {
+    const harness = yield* makeHarness(options);
     const root = NodePath.join(harness.config.stateDir, "package");
     const data = NodePath.join(harness.config.stateDir, "data");
     const cwd = NodePath.join(data, "work");
@@ -3866,6 +3869,36 @@ describe("local connectors", () => {
       const [first, second] = (called[0] as { result: { content: Array<{ text: string }> } }).result
         .content;
       expect([JSON.parse(first!.text).greeting, second!.text]).toEqual([literal, literal]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+  it.live("returns every local permit when the request ends during audit", () =>
+    Effect.gen(function* () {
+      let reached = yield* Deferred.make<void>();
+      let blockAudit = false;
+      const { harness, connectorId } = yield* pluginProgram(false, {
+        wrapCredentials: (store) => ({
+          ...store,
+          recordUse: () =>
+            blockAudit
+              ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+        }),
+      });
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      blockAudit = true;
+      for (let id = 2; id <= 33; id++) {
+        reached = yield* Deferred.make<void>();
+        const fiber = yield* harness
+          .forwardCall(connectorId, id, { "mcp-session-id": session })
+          .pipe(Effect.scoped, Effect.forkScoped);
+        yield* Deferred.await(reached);
+        yield* Fiber.interrupt(fiber);
+      }
+      blockAudit = false;
+      const answered = yield* harness.proxy(connectorId, toolCall(34), { session });
+      expect(yield* readText(answered)).toContain("greeting");
     }).pipe(Effect.provide(testLayer)),
   );
   it.live("rejects a plugin program cwd redirected outside its data folder after install", () =>
