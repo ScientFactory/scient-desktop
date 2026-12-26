@@ -47,16 +47,6 @@ export const ConnectorAuthRecord = Schema.Union([
     usesOwnClient: Schema.Boolean,
     issuer: Schema.optional(TrimmedNonEmptyString),
     scopes: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
-    /**
-     * What a refused request said about signing in (its `WWW-Authenticate` hints), for a service
-     * whose handshake asks for no sign-in. Sign-in starts from it, since the handshake can't say.
-     */
-    challenge: Schema.optional(
-      Schema.Struct({
-        resourceMetadata: Schema.optional(TrimmedNonEmptyString),
-        scope: Schema.optional(TrimmedNonEmptyString),
-      }),
-    ),
   }),
   Schema.Struct({
     type: Schema.Literal("credential"),

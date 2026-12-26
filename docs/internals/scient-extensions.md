@@ -368,19 +368,12 @@ backed by the credential port, following MCP authorization 2025-11-25:
    sign-in on the existing connector. Its name, projects and agents stay in
    place. Startup and Undo also repair older records marked as missing a key
    despite having no configured credential.
-   A service may answer the handshake without sign-in and still refuse a tool
-   call. The probe then says nothing about its sign-in, so the refused answer's
-   `WWW-Authenticate` hints are saved with the connector (`auth.challenge`,
-   without any text that repeats a header marked as a key) and every sign-in
-   starts from them. Without them an open probe means no sign-in is needed.
-   Only a `POST`'s answer is kept: a bare `GET` may have followed a same-origin
-   move, and its answer is then another address's. A saved move drops the
-   hints. While they are kept, an open handshake does not connect it again:
-   only saving different headers does (the next call then says whether they
-   were what it lacked), so saving the same headers changes nothing. An open
-   probe's answer is applied only to the record that was probed (same
-   revision, address and sign-in state), so a sign-in, a header change or a
-   move that lands during the probe is never undone by it.
+   The hints of a refused handshake go on to discovery and into the sign-in
+   page's address, so any that repeats a header marked as a key, plain or
+   encoded, is dropped first. An open probe means no sign-in is needed. Its
+   answer is applied only to the record that was probed (same revision,
+   address and sign-in state), so a sign-in, a header change or a move that
+   lands during the probe is never undone by it.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
    When neither exists and the sign-in can't start, the error says the service
    has no sign-in Scient can find and names the other routes (a request header,
