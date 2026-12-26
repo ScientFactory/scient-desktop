@@ -1675,7 +1675,11 @@ text generation keeps refusing to run while global hooks or MCP config exist
 - **State.** Installed plugins are recorded in `<stateDir>/scient-plugins.json`
   (versioned, atomic write, unreadable entries preserved and written back; an
   unreadable file is never overwritten and pauses changes), including the
-  connectors each plugin created. Ownership of a connector is dropped only when
+  connectors each plugin created. Every record is encoded with its schema before a
+  write, so a record the next start could not read fails the change with
+  `invalid-input` and nothing is saved. A record with a blank `publisher`, which a
+  build before that check saved for a blank author name, loads as "Not stated".
+  Ownership of a connector is dropped only when
   a complete connector inventory (no `state-unreadable` or
   `connector-record-unreadable` diagnostic) confirms it is gone; while the
   connector store is degraded ownership is kept, and changes to a plugin's own
@@ -1720,9 +1724,11 @@ text generation keeps refusing to run while global hooks or MCP config exist
 - **Reconciliation.** At startup and before every change, plugin-sourced
   connectors are converged on the committed records: connectors no record owns
   (left by a crash or a failed rollback) are removed; connectors of a disabled
-  or unverified plugin are disabled; while the state file or any record is
-  unreadable, ownership is unknown and plugin connectors are disabled rather
-  than removed. Staging folders, unreferenced copies (of packages only at startup)
+  or unverified plugin are disabled; while the state file is unreadable,
+  ownership is unknown and plugin connectors are disabled rather than removed.
+  An unreadable record that names its plugin makes only that plugin's connectors,
+  folders and data unknown, and cleanup goes on for the others; one that does not
+  name it pauses cleanup for all. Staging folders, unreferenced copies (of packages only at startup)
   and the `PLUGIN_DATA` of plugins no longer installed are deleted. Cleanup that cannot
   finish is reported as a diagnostic and retried on the next change; the
   connector stays denied meanwhile by grant-time eligibility.

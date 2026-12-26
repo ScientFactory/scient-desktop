@@ -172,6 +172,38 @@ const PersistedPluginsStateJson = Schema.fromJsonString(PersistedPluginsState);
 const decodePersistedPluginsState = Schema.decodeUnknownExit(PersistedPluginsStateJson);
 const encodePersistedPluginsState = Schema.encodeEffect(PersistedPluginsStateJson);
 const decodeInstalledPluginRecord = Schema.decodeUnknownExit(InstalledPluginRecord);
+const encodeInstalledPluginRecord = Schema.encodeEffect(InstalledPluginRecord);
+
+const PUBLISHER_NOT_STATED = "Not stated";
+
+/** An earlier build saved a blank author name as written, which no later start could read. */
+const withStatedPublisher = (entry: unknown) =>
+  typeof entry === "object" &&
+  entry !== null &&
+  "publisher" in entry &&
+  typeof entry.publisher === "string" &&
+  entry.publisher.trim() === ""
+    ? { ...entry, publisher: PUBLISHER_NOT_STATED }
+    : entry;
+
+/**
+ * The plugins whose unreadable records were preserved: what they own is unknown, so it is left
+ * alone. `undefined` when a record does not say whose it is; then nothing's owner is known.
+ */
+const pluginsOfPreserved = (preserved: ReadonlyArray<unknown>) => {
+  const ids = new Set<string>();
+  for (const entry of preserved) {
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      !("pluginId" in entry) ||
+      typeof entry.pluginId !== "string"
+    )
+      return undefined;
+    ids.add(entry.pluginId);
+  }
+  return ids;
+};
 
 /** A server the plugin's layer makes into a connector, keyed for retention across updates. */
 interface PluginServerEntry {
@@ -517,7 +549,7 @@ const loadAgentPluginBundle = (
     version: manifest.version,
     displayName,
     description: manifest.description ?? "A plugin you added.",
-    publisher: manifest.author?.name ?? "Not stated",
+    publisher: manifest.author?.name?.trim() || PUBLISHER_NOT_STATED,
     digest: bundle.digest,
     skillAddonVersion,
     releases,
@@ -678,7 +710,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const preserved: unknown[] = [];
   if (persisted.status === "read") {
     for (const entry of persisted.entries) {
-      const decoded = decodeInstalledPluginRecord(entry);
+      const decoded = decodeInstalledPluginRecord(withStatedPublisher(entry));
       if (Exit.isFailure(decoded)) {
         preserved.push(entry);
         continue;
@@ -795,16 +827,25 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     });
 
   /**
-   * Encode the full state, preserved entries included. It must fit the startup
-   * reader's budget, otherwise the next start could not read it.
+   * Encode the full state, preserved entries included. Every record must be one the next start
+   * can read, and the whole must fit the startup reader's budget.
    */
   const encodeWithinBudget = Effect.fn("ScientPluginRegistry.encodeWithinBudget")(function* (
     plugins: ReadonlyArray<InstalledPlugin>,
   ) {
     const current = yield* Ref.get(state);
+    const records = yield* Effect.forEach(plugins, ({ record }) =>
+      encodeInstalledPluginRecord(record).pipe(
+        Effect.mapError(() =>
+          invalidInput(
+            `Scient cannot save the details of plugin '${record.pluginId}', so nothing was changed.`,
+          ),
+        ),
+      ),
+    );
     const contents = yield* encodePersistedPluginsState({
       formatVersion: 1,
-      plugins: [...plugins.map((plugin) => plugin.record), ...current.preserved],
+      plugins: [...records, ...current.preserved],
     }).pipe(
       Effect.mapError(
         () =>
@@ -850,7 +891,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     startup: boolean,
     /** Plugins with a connector that still starts from an earlier version's folder. */
     behind: ReadonlySet<string>,
+    /** Plugins with an unreadable record, whose folders and data may still be theirs. */
+    unknown: ReadonlySet<string>,
   ): Promise<number> => {
+    const kept = new Set([...behind, ...unknown]);
     let left = 0;
     const listed = (root: string) =>
       NodeFSP.readdir(root).catch((error: unknown): string[] => {
@@ -863,7 +907,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       });
     const referenced = new Set(plugins.map((plugin) => plugin.record.directory));
     for (const name of await listed(bundlesRoot)) {
-      if (referenced.has(name) || behind.has(name.split("@", 1)[0]!)) continue;
+      if (referenced.has(name) || kept.has(name.split("@", 1)[0]!)) continue;
       if (startup || name.startsWith(STAGING_PREFIX) || isLegacyDirectory(name))
         await discard(NodePath.join(bundlesRoot, name));
     }
@@ -874,15 +918,16 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         .map((plugin) => dataDirectoryOf(plugin.record)),
     );
     for (const name of await listed(dataRoot)) {
-      if (!packages.has(name)) await discard(NodePath.join(dataRoot, name));
+      if (!packages.has(name) && !unknown.has(name.split("@", 1)[0]!))
+        await discard(NodePath.join(dataRoot, name));
     }
     return left;
   };
 
   /**
    * Converge connectors and storage on the committed plugin records. Fails
-   * closed: when ownership cannot be established (unreadable state or
-   * unreadable records), plugin connectors are disabled rather than removed.
+   * closed: when ownership cannot be established (unreadable state, or an
+   * unreadable record of that plugin), plugin connectors are disabled rather than removed.
    */
   const reconcileWith = Effect.fn("ScientPluginRegistry.reconcile")(function* (startup: boolean) {
     const current = yield* Ref.get(state);
@@ -903,7 +948,8 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         ),
       );
     const inventory = yield* connectors.listStored();
-    const ownershipKnown = !current.unreadable && current.preserved.length === 0;
+    // One unreadable record leaves the other plugins' leftovers known for what they are.
+    const unknown = current.unreadable ? undefined : pluginsOfPreserved(current.preserved);
     const pluginConnectors = inventory.connectors.flatMap((connector) => {
       if (connector.source.type !== "plugin") return [];
       const { pluginId } = connector.source;
@@ -935,7 +981,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     const behind = new Set<string>();
     for (const { connector, pluginId, plugin, entry } of pluginConnectors) {
       const { connectorId, displayName } = connector;
-      if (entry === undefined && ownershipKnown) {
+      if (entry === undefined && unknown?.has(pluginId) === false) {
         yield* attempt(
           connectors.remove({ connectorId }),
           pluginId,
@@ -991,8 +1037,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         "The repaired plugin's connectors could not be recorded.",
       );
     }
-    if (ownershipKnown) {
-      const left = yield* Effect.promise(() => removeLeftovers(current.plugins, startup, behind));
+    if (unknown !== undefined) {
+      const left = yield* Effect.promise(() =>
+        removeLeftovers(current.plugins, startup, behind, unknown),
+      );
       if (left > 0) {
         problems.push({
           code: "plugin-invalid",
