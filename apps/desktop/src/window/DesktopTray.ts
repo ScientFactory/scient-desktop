@@ -20,6 +20,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroundRunningInEffect.ts";
+import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.ts";
 // SCIENT-FORK:END
 import * as DesktopWindow from "./DesktopWindow.ts";
 
@@ -146,14 +147,13 @@ export const make = Effect.gen(function* () {
         Effect.provideService(DesktopAppSettings.DesktopAppSettings, appSettings),
       );
       if (enabled) yield* applyEnabled;
-      // DesktopClerk reveals existing windows; a second launch also works with no window.
+      // Clerk reveals loaded windows. Only DesktopWindow can retry a failed first load.
       yield* electronApp.on("second-instance", () => {
         void runPromise(
           Effect.gen(function* () {
-            if (
-              (yield* Ref.get(state.background)) &&
-              Option.isNone(yield* electronWindow.currentMainOrFirst)
-            )
+            if (!(yield* Ref.get(state.background))) return;
+            const window = yield* electronWindow.currentMainOrFirst;
+            if (Option.isNone(window) || isAwaitingFirstReveal(window.value))
               activate("second-launch");
           }),
         );

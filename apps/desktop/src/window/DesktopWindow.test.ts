@@ -77,7 +77,9 @@ import { DesktopTelemetryPublisher } from "../telemetry/DesktopTelemetryPublishe
 // SCIENT-FORK:END scient-window
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 // SCIENT-FORK:START — background-running analytics.
+import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
+import * as DesktopTray from "./DesktopTray.ts";
 // SCIENT-FORK:END
 
 const environmentInput = {
@@ -739,6 +741,77 @@ describe("DesktopWindow", () => {
         },
       ]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a second launch retries a failed first load but leaves a hidden loaded window to Clerk",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const revealed = Promise.withResolvers<void>();
+        const reveal = vi.fn(() => revealed.resolve());
+        const { facts, recorded } = yield* backgroundFacts;
+        const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+        yield* Effect.gen(function* () {
+          const tray = yield* DesktopTray.make;
+          yield* tray.initialize;
+          const windows = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* Ref.set(state.background, true);
+          yield* facts.windowlessStarted;
+          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          yield* windows.activate;
+          fake.webContentsListeners.get("did-fail-load")!({}, -105, "NAME_NOT_RESOLVED", "", true);
+          assert.deepInclude(recorded.at(-1), { kind: "window-not-shown" });
+          const loads = fake.loadURL.mock.calls.length;
+          const launch = listeners.get("second-instance")!;
+          launch({}, ["Scient"]);
+          yield* Effect.yieldNow;
+          assert.equal(fake.loadURL.mock.calls.length, loads + 1);
+          assert.equal(yield* Ref.get(createCount), 1);
+          assert.equal(reveal.mock.calls.length, 0);
+          yield* paint(fake, revealed);
+          assert.isFalse(yield* Ref.get(state.background));
+          assert.deepInclude(recorded.at(-1), { kind: "window-returned", via: "second-launch" });
+          // Now the same window is hidden, but already loaded. Clerk owns this reveal.
+          yield* Ref.set(state.closeToTray, true);
+          fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+          assert.equal(fake.hide.mock.calls.length, 1);
+          assert.isTrue(yield* Ref.get(state.background));
+          launch({}, ["Scient"]);
+          yield* Effect.yieldNow;
+          assert.equal(reveal.mock.calls.length, 1);
+          assert.equal(fake.loadURL.mock.calls.length, loads + 1);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerTest({
+                window: fake.window,
+                platform: "win32",
+                createCount,
+                mainWindow,
+                onReveal: reveal,
+              }),
+              layerDesktopEnvironmentFor("win32"),
+              layerDesktopAssets,
+              DesktopBackgroundDefault.layerTest(true),
+              DesktopAppSettings.layerTest(),
+              Layer.mock(ElectronWindow.ElectronWindow)({
+                currentMainOrFirst: Ref.get(mainWindow),
+              }),
+              Layer.mock(ElectronApp.ElectronApp)({
+                on: (event, listener) =>
+                  Effect.sync(() => {
+                    listeners.set(event, listener as (...args: readonly unknown[]) => void);
+                  }),
+              }),
+            ),
+          ),
+          Effect.provideService(DesktopBackgroundFacts.DesktopBackgroundFacts, facts),
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect("a window that recovered from a failed load is never reloaded by activation", () =>
