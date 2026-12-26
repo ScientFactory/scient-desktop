@@ -15,6 +15,8 @@ interface MacroAtom {
   readonly command?: string;
   readonly macroArgs?: string;
   readonly body?: readonly MacroAtom[];
+  readonly parent?: MacroAtom | null;
+  readonly leftSibling?: MacroAtom | null;
   readonly leftDelim?: string;
   readonly rightDelim?: string;
   readonly variant?: string;
@@ -25,7 +27,26 @@ interface MacroAtom {
 }
 interface MacroModel {
   readonly atoms: readonly MacroAtom[];
+  at(offset: number): MacroAtom;
+  offsetOf(atom: MacroAtom): number;
   getValue(...args: unknown[]): string;
+}
+
+// An editable call's own ink: how many atoms end its body, and whether ink also starts it.
+// Its arguments lie between.
+const callInk = new WeakMap<MacroAtom, { readonly end: number; readonly start: boolean }>();
+
+/**
+ * The caret can stop on a call's own ink, where it looks the same as beside the call. The call
+ * cannot write what is typed there, so that input belongs to the formula around it.
+ */
+function besideCall(at: MacroAtom): MacroAtom {
+  const call = at.parent;
+  const ink = call && callInk.get(call);
+  if (!ink || !call.body) return at;
+  const index = call.body.indexOf(at);
+  if (index >= call.body.length - ink.end) return besideCall(call);
+  return index === 0 && ink.start && call.leftSibling ? besideCall(call.leftSibling) : at;
 }
 
 // Delimiter wrappers have one unambiguous editable argument. Other definitions
@@ -115,6 +136,9 @@ function editableWrapper(atom: MacroAtom, macro: unknown) {
   // Restored, already-unlocked atoms can carry the original pre-edit macroArgs.
   if (atom.captureSelection && read(atom.bodyToLatex({})) !== atom.macroArgs) return false;
   atom.captureSelection = false;
+  // A font command draws no ink of its own after its argument.
+  const drawn = pair || shells.some((shell) => /^\\(?:sqrt|overline|underline)$/u.test(shell));
+  callInk.set(atom, { end: drawn ? 1 : 0, start: true });
   atom._serialize = (options) => {
     const body = atom.bodyToLatex(options);
     const args = read(body);
@@ -144,6 +168,8 @@ function optionalCall(atom: MacroAtom, macros: MacroDictionary) {
       return true;
     }
     atom.captureSelection = false;
+    // A digit option is an atom before the bar; a sized bar is the bar itself.
+    callInk.set(atom, { end: /^\d$/u.test(option.value) ? 2 : 1, start: false });
     atom._serialize = (options) => {
       const body = atom.bodyToLatex(options);
       return body.endsWith(suffix) ? call + "{" + body.slice(0, -suffix.length) + "}" : body;
@@ -166,6 +192,7 @@ function optionalCall(atom: MacroAtom, macros: MacroDictionary) {
     return true;
   }
   atom.captureSelection = false;
+  callInk.set(atom, { end: 1, start: true });
   atom._serialize = (options) => {
     const body = atom.bodyToLatex(options);
     const values = read(body);
@@ -198,6 +225,7 @@ function editablePair(atom: MacroAtom, macro: unknown) {
   if (atom.captureSelection && (!initial || initial[1] !== args[1] || initial[2] !== args[2]))
     return false;
   atom.captureSelection = false;
+  callInk.set(atom, { end: 1, start: true });
   atom._serialize = (options) => {
     const body = atom.bodyToLatex(options);
     const match = pair.exec(body);
@@ -283,6 +311,7 @@ export function installMathMacroEditing(math: MathfieldElement) {
         atom.captureSelection = true;
         continue;
       }
+      callInk.set(atom, { end: 1, start: true });
       atom._serialize = (options) => {
         const body = atom.body?.filter((child) => child.type !== "first") ?? [];
         const fence = body[0];
@@ -304,9 +333,26 @@ export function installMathMacroEditing(math: MathfieldElement) {
     return original.apply(this, args);
   };
   math.addEventListener("input", refresh);
+  const leaveCall = () => {
+    if (!math.selectionIsCollapsed) return;
+    const at = model.at(math.position);
+    const place = besideCall(at);
+    if (place !== at) math.position = model.offsetOf(place);
+  };
+  // MathLive announces what it inserts, but not a script or a command a key starts.
+  const beforeInput = (event: InputEvent) => {
+    if (event.inputType.startsWith("insert")) leaveCall();
+  };
+  const keydown = (event: KeyboardEvent) => {
+    if (event.key.length === 1) leaveCall();
+  };
+  math.addEventListener("beforeinput", beforeInput);
+  math.addEventListener("keydown", keydown, true);
   return {
     refresh,
     dispose: () => {
+      math.removeEventListener("beforeinput", beforeInput);
+      math.removeEventListener("keydown", keydown, true);
       math.removeEventListener("input", refresh);
       model.getValue = original;
     },
