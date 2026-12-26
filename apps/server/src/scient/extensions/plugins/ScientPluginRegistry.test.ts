@@ -10,7 +10,6 @@ import {
   ScientPluginSummary,
   type ConnectorSummary,
 } from "@t3tools/contracts/scient/extensions";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -272,13 +271,8 @@ const makeConnectorRuntime = () => {
           }
         }
         connectors = connectors.map((connector) =>
-          connector.connectorId === input.connectorId
-            ? {
-                ...connector,
-                ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
-                ...(input.agents == null ? {} : { agents: input.agents }),
-                ...(input.availability === undefined ? {} : { availability: input.availability }),
-              }
+          connector.connectorId === input.connectorId && input.enabled !== undefined
+            ? { ...connector, enabled: input.enabled }
             : connector,
         );
       }),
@@ -302,7 +296,7 @@ const makeConnectorRuntime = () => {
     /** Simulate a completed sign-in or a user toggle outside the plugin registry. */
     patch: (
       connectorId: ConnectorId,
-      patch: Partial<Pick<ConnectorSummary, "status" | "enabled" | "agents" | "availability">>,
+      patch: Partial<Pick<ConnectorSummary, "status" | "enabled" | "agents">>,
     ) => {
       connectors = connectors.map((connector) =>
         connector.connectorId === connectorId ? { ...connector, ...patch } : connector,
@@ -1510,7 +1504,7 @@ describe("Scient plugin registry", () => {
     }),
   );
 
-  it.effect("an update gives a server that moved the choices made for its old connector", () =>
+  it.effect("an update leaves a moved server's connector off until the person turns it on", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
       const runtime = makeConnectorRuntime();
@@ -1519,24 +1513,36 @@ describe("Scient plugin registry", () => {
       const second = yield* writeBundle(at("https://mcp.acme.example/v2/mcp"));
       yield* Effect.gen(function* () {
         const registry = yield* ScientPluginRegistry;
+        const notes = Effect.map(
+          sentPlugins,
+          ({ plugins }) => bundlePlugin(plugins)!.agentPlugin!.notes,
+        );
         yield* registry.install({ path: first });
+        // On, but only for one agent: a limit that cannot be handed to the new address for sure.
         const old = runtime.connectors()[0]!.connectorId;
-        const choices = {
-          enabled: false,
-          agents: [ProviderInstanceId.make("codex")],
-          availability: { type: "projects" as const, projectIds: [ProjectId.make("project-a")] },
-        };
-        runtime.patch(old, choices);
+        runtime.patch(old, { agents: [ProviderInstanceId.make("codex")] });
         yield* registry.install({ path: second });
         // The old connector takes no place while the new one is made, then goes.
         expect(runtime.addedInputs().at(-1)).toMatchObject({
           url: "https://mcp.acme.example/v2/mcp",
           replacing: new Set([old]),
         });
-        expect(runtime.connectors()).toMatchObject([
-          { displayName: "Acme", url: "https://mcp.acme.example/v2/mcp", ...choices },
-        ]);
-        expect(runtime.connectors()[0]!.connectorId).not.toBe(old);
+        const [moved, ...rest] = runtime.connectors();
+        expect(rest).toEqual([]);
+        expect(moved).toMatchObject({ url: "https://mcp.acme.example/v2/mcp", enabled: false });
+        expect(moved!.connectorId).not.toBe(old);
+        const note = { kind: "server-not-connected", server: "Acme", reason: "moved" };
+        expect(yield* notes).toEqual([note]);
+        // Turning the plugin off and on is not turning this connector on.
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: true });
+        expect(runtime.connectors()[0]!.enabled).toBe(false);
+        expect(yield* notes).toEqual([note]);
+        // Once the person has turned it on, turning it off later is their own choice.
+        runtime.patch(moved!.connectorId, { enabled: true });
+        yield* registry.install({ path: second });
+        runtime.patch(moved!.connectorId, { enabled: false });
+        expect(yield* notes).toEqual([]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

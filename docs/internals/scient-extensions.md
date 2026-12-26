@@ -1586,10 +1586,16 @@ server whose definition changed keeps its connector by name, as an edit of the
 installed copy does: the id, on/off state, agents, projects and the name agents
 know stay, and `followPlugin` gives it the new launch. A hosted server is its
 address, so one that moves under the same name (or a server that changes type)
-gets a new connector. That connector takes over the on/off state, agents and
-projects the person chose for the dropped one, and dropped connectors are passed
-as `replacing`, so they count neither against the connector limit nor as holders
-of a server name while the new ones are made.
+gets a new connector, and that connector starts off (`moved` in the record).
+Nothing the person chose for the old one is copied: those choices can change
+until the old connector is retired, a project's choice of account for the old
+address does not cover the new one, and two servers of one name cannot be told
+apart. The plugin's page says the server moved until the connector is turned on,
+and turning the plugin off and on leaves it off. Carrying the choices over exactly
+needs one write in `ConnectorRuntime` that reads the old record, applies
+`choicesAfterMove` and makes the new one. Dropped connectors are passed as
+`replacing`, so they count neither against the connector limit nor as holders of a
+server name.
 
 ### Earlier `scient.plugin.json` bundles
 

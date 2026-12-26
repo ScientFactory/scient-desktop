@@ -15635,6 +15635,7 @@
   "8d17148c4c273e01": ["“", ["plugin"], "” already provides “", ["skill"], "”. This plugin’s skill will become available when the name is free."],
   "41121f56288c9961": ["“", ["server"], "” is off because it is missing from mcp.json. Reinstall the plugin to restore it."],
   "b0ea6112265ff1de": ["“", ["server"], "” has no connector. Reinstall the plugin to add it again."],
+  "a182734195f2c413": ["An update changed the address or type of “", ["server"], "”, so its connector is new and off. Choose its agents and projects, then turn it on."],
   "b2eb2aa60cb2e1e5": ["“", ["server"], "” uses the same address as “", ["connector"], "”. Scient kept the existing connector."],
   "880a1645ffc54224": ["Skill “", ["skill"], "” repeats another skill's name; it is left out."],
   "7549b4e03f15ea43": ["Skill “", ["skill"], "” is not a valid Agent Skill; it is left out."],

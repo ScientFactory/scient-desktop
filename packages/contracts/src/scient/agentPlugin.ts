@@ -113,12 +113,13 @@ export const AgentPluginNote = Schema.Union([
   }),
   /**
    * The page's servers and the connectors disagree: the installed `mcp.json` was edited, a
-   * connector was removed, or one the person added has the same address.
+   * connector was removed, one the person added has the same address, or an update moved the
+   * server and its new connector is still off.
    */
   Schema.Struct({
     kind: Schema.Literal("server-not-connected"),
     server: NoteSubject,
-    reason: Schema.Literals(["not-in-file", "no-connector", "already-connected"]),
+    reason: Schema.Literals(["not-in-file", "no-connector", "already-connected", "moved"]),
     /** For `already-connected`: that connector's name. */
     connector: Schema.optional(NoteSubject),
   }),
