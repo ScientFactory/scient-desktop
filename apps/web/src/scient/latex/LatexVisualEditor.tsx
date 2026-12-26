@@ -1522,7 +1522,6 @@ function LatexMathView({
                 }
                 draftKey={`${activeMath.draftKey}:math:${getPos() ?? activationId}:label`}
                 onCommit={changeReferenceLabel}
-                onEdit={() => mathField.current?.focus()}
               />
             </>
           )}
