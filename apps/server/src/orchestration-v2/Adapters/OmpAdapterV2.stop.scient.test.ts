@@ -36,6 +36,7 @@ import * as ServerConfig from "../../config.ts";
 import { nativeOmpOrchestration } from "../../provider/testUtils/nativeOmpOrchestration.ts";
 import { scriptedOmpRpc } from "../../provider/testUtils/scriptedOmpRpc.ts";
 import { ompTarget, type OmpTarget } from "../../provider/omp/OmpTarget.ts";
+import { OMP_LOOP_NEEDS_PROMPT, OMP_LOOP_OFF_COMMAND } from "../../provider/omp/OmpLoop.ts";
 import { OmpModelRefreshError } from "../../provider/omp/OmpModel.ts";
 import { scientAgentTarget } from "../../provider/scient/ScientAgentTarget.ts";
 import { makeOmpAdapterV2 } from "./OmpAdapterV2.ts";
@@ -1366,3 +1367,85 @@ it.live.each([{ joined: false }, { joined: true }])(
       }),
     ).pipe(Effect.provide(TestLayer)),
 );
+
+it.layer(TestLayer)("Scient Agent loop mode", (it) => {
+  const notices = (events: ReadonlyArray<ProviderAdapterEvent>) =>
+    events.flatMap((event) =>
+      event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+        ? [event.turnItem.message]
+        : [],
+    );
+  const loopShown = (shown: boolean) => (event: ProviderAdapterEvent) =>
+    event.type === "provider_thread.updated" && (event.providerThread.loop != null) === shown;
+  it.effect("follows the loop on the thread and says when the prompt was sent again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* harness({}, scientAgentTarget);
+        const running = (remaining: number) => ({
+          type: "loop_updated",
+          loop: { state: "running", limit: { kind: "iterations", initial: 2, remaining } },
+        });
+        yield* h.peer.emit([{ type: "command_output", text: "Loop mode enabled." }, running(2)]);
+        const started = yield* h.until(loopShown(true));
+        assert.deepEqual(
+          started.type === "provider_thread.updated" && started.providerThread.loop,
+          { remaining: 2 },
+        );
+        yield* h.peer.emit([
+          running(1),
+          running(0),
+          {
+            type: "notice",
+            source: "loop",
+            level: "info",
+            message: "Loop limit reached. Loop mode disabled.",
+          },
+          { type: "loop_updated", loop: null },
+        ]);
+        yield* h.until(loopShown(false));
+        assert.deepEqual(notices(h.recorded), [
+          "Loop: sent the prompt again, 1 more to go.",
+          "Loop: sent the prompt again, for the last time.",
+          "Loop ended: it reached its limit.",
+        ]);
+        // Scient's own notices say it, so the agent's "enabled" line stays out.
+        assert.notInclude(JSON.stringify(h.recorded), "Loop mode enabled.");
+        // The agent ended this loop itself, so Scient sends nothing.
+        assert.lengthOf(h.peer.state.prompts, 1);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "the agent paused", state: "paused", notice: [] },
+    { name: "a turn left without a prompt", state: "waiting", notice: [OMP_LOOP_NEEDS_PROMPT] },
+  ])("ends a loop $name", ({ state, notice }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ended = yield* Deferred.make<void>();
+        const h = yield* harness(
+          {
+            holdReply: (frame) =>
+              frame.message === OMP_LOOP_OFF_COMMAND
+                ? Deferred.succeed(ended, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+          scientAgentTarget,
+        );
+        if (state === "paused") {
+          yield* h.peer.emit([{ type: "loop_updated", loop: { state: "running" } }]);
+          yield* h.until(loopShown(true));
+          yield* h.peer.emit([{ type: "loop_updated", loop: { state } }]);
+          yield* h.until(loopShown(false));
+        } else {
+          yield* h.peer.emit([{ type: "loop_updated", loop: { state } }]);
+          yield* h.peer.finish();
+          yield* h.until((event) => event.type === "turn.terminal");
+        }
+        yield* Deferred.await(ended);
+        assert.lengthOf(h.peer.state.prompts, 2);
+        assert.deepEqual(notices(h.recorded), notice);
+      }),
+    ),
+  );
+});
