@@ -2928,8 +2928,7 @@ function LatexSurface(
                   !localVisualDraftRef.current &&
                   !persistence.getPendingInput() &&
                   !status.editingBlocked &&
-                  !status.conflict &&
-                  !status.error &&
+                  // A failing save holds nothing back: the writer's own edits still undo.
                   binding &&
                   binding.documentId === persistence.documentId &&
                   binding.editVersion === status.editVersion &&
