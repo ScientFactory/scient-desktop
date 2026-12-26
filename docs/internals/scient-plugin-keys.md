@@ -170,8 +170,9 @@ plugin's path. Codex's `plugin/installed` reports a local plugin's source path;
 any other installed plugin lives in Codex's plugin cache as
 `<marketplace>/<plugin>/<version>`, built from Codex's own marketplace name,
 plugin name and installed version. Each must be one path segment, and the folder
-must resolve inside the cache through any links; a remote plugin Codex has not
-unpacked has no folder.
+must resolve inside that plugin's own `<marketplace>/<plugin>` folder through any
+links, so a link to another plugin's folder is never read under this plugin's
+name; a remote plugin Codex has not unpacked has no folder.
 
 `plugin/installed` alone takes Codex 0.7–3 seconds, so session preparation
 answers from the last listing for that workspace and refreshes it behind. That
