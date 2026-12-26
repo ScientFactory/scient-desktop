@@ -109,12 +109,6 @@ const OwnedConnector = Schema.Struct({
    * turned on again once the copy verifies.
    */
   held: Schema.optional(Schema.Literal(true)),
-  /**
-   * An update made it for a server that kept its name at another address or as another type, and
-   * left it off: what the person chose for the old connector is not known to hold for this one.
-   * The plugin's page says so until it is turned on.
-   */
-  moved: Schema.optional(Schema.Literal(true)),
 });
 type OwnedConnector = typeof OwnedConnector.Type;
 type ConnectorInventory = Effect.Success<ReturnType<ConnectorRuntimeShape["listStored"]>>;
@@ -607,8 +601,10 @@ const isLegacyBundle = (bundle: BundleSnapshot) => {
   );
 };
 
-const withHeld = ({ held: _held, ...entry }: OwnedConnector, held: boolean): OwnedConnector => ({
-  ...entry,
+const withHeld = (entry: OwnedConnector, held: boolean): OwnedConnector => ({
+  connectorId: entry.connectorId,
+  url: entry.url,
+  ...(entry.serverNames === undefined ? {} : { serverNames: entry.serverNames }),
   ...(held ? { held: true } : {}),
 });
 
@@ -908,25 +904,23 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     return contents;
   });
 
-  /** Records what Scient itself did to connectors: `held`, `moved`. Grants do not depend on it. */
-  const markOwned = Effect.fn("ScientPluginRegistry.markOwned")(function* (
+  /** Records which connectors Scient itself turned off. Grants do not depend on it. */
+  const setHeld = Effect.fn("ScientPluginRegistry.setHeld")(function* (
     ids: ReadonlySet<ConnectorId>,
-    mark: (entry: OwnedConnector) => OwnedConnector,
+    held: boolean,
   ) {
     const plugins = (yield* Ref.get(state)).plugins.map((plugin) => ({
       ...plugin,
       record: {
         ...plugin.record,
         connectors: plugin.record.connectors.map((entry) =>
-          ids.has(entry.connectorId) ? mark(entry) : entry,
+          ids.has(entry.connectorId) ? withHeld(entry, held) : entry,
         ),
       },
     }));
     yield* writeState(yield* encodeWithinBudget(plugins));
     yield* Ref.update(state, (previous) => ({ ...previous, plugins }));
   });
-  const setHeld = (ids: ReadonlySet<ConnectorId>, held: boolean) =>
-    markOwned(ids, (entry) => withHeld(entry, held));
 
   /**
    * Remove folders no record names, and data of removed packages. Only `startup` removes a
@@ -1023,17 +1017,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         setHeld(new Set(holding), true),
         SCIENT_PLUGINS_STATE_FILE,
         "Connectors of an unverified plugin stay off after it is repaired.",
-      );
-    }
-    // Turned on since: the person has seen to a moved server's connector.
-    const settled = pluginConnectors
-      .filter(({ connector, entry }) => entry?.moved === true && connector.enabled)
-      .map(({ connector }) => connector.connectorId);
-    if (settled.length > 0) {
-      yield* attempt(
-        markOwned(new Set(settled), ({ moved: _moved, ...entry }) => entry),
-        SCIENT_PLUGINS_STATE_FILE,
-        "A moved server's connector is still recorded as left off.",
       );
     }
     const released = new Set<ConnectorId>();
@@ -1538,7 +1521,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             )
             .map(rememberNames);
           const retainedKeys = new Set(retained.map((entry) => retentionKey(entry.url)));
-          const pending = wanted.filter((server) => !retainedKeys.has(server.key));
+          const toAdd = wanted.filter((server) => !retainedKeys.has(server.key));
           // What the install drops is removed once it commits. Until then it takes no place among
           // the connectors, so the limit and its name are free for the server that follows it.
           const dropped = different
@@ -1547,26 +1530,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 (entry) => !retained.some((kept) => kept.connectorId === entry.connectorId),
               );
           const replacing = new Set(dropped.map((entry) => entry.connectorId));
-          // A server of an update that has the name of a dropped connector moved: to another
-          // address, or to another type. A replaced plugin's servers are not this plugin's.
-          const movedNames = new Set(
-            (previous === undefined ? [] : dropped).map(
-              ({ url, serverNames }) =>
-                stdioName(url)?.slice("stdio:".length) ??
-                serverNames?.[0] ??
-                previous?.bundle?.servers.find((old) => old.key === retentionKey(url))?.displayName,
-            ),
-          );
-          const isMoved = (server: PluginServerEntry) => movedNames.has(server.displayName);
-          // Moved servers first: the places their old connectors leave are theirs to take.
-          const toAdd = [...pending.filter(isMoved), ...pending.filter((item) => !isMoved(item))];
-          const ownedFor = (
-            server: PluginServerEntry,
-            connectorId: ConnectorId,
-          ): OwnedConnector => ({
-            ...rememberNames({ connectorId, url: server.key }),
-            ...(isMoved(server) ? { moved: true as const } : {}),
-          });
 
           // Size the full candidate before creating/retiring anything. Count longest-ID
           // placeholders because they are not live yet; prune only other plugins as the eventual
@@ -1574,7 +1537,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           yield* encodeWithinBudget(
             candidateState(`${baseDirectory}-00000000`, pruneOwnership(others, liveIds), [
               ...retained,
-              ...toAdd.map((server) => ownedFor(server, LONGEST_CONNECTOR_ID)),
+              ...toAdd.map((server) =>
+                rememberNames({ connectorId: LONGEST_CONNECTOR_ID, url: server.key }),
+              ),
             ]),
           );
 
@@ -1634,19 +1599,8 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                   ),
                 );
               if (connectorId === undefined) continue;
-              added.push(ownedFor(server, connectorId));
-              // A moved server's connector starts off. Whether it was on, and for which agents and
-              // projects, was chosen for the old one, which can change until it is retired; and a
-              // project's choice of account for the old address does not cover this one.
-              if (!enabled || isMoved(server)) {
-                yield* connectors.update({ connectorId, enabled: false });
-                if (isMoved(server) && loaded.agentPlugin === undefined)
-                  notes.push({
-                    code: "plugin-invalid",
-                    subject: pluginId,
-                    message: `Server '${server.displayName}' changed its address, so its connector is new and off. Choose its agents and projects, then turn it on.`,
-                  });
-              }
+              added.push(rememberNames({ connectorId, url: server.key }));
+              if (!enabled) yield* connectors.update({ connectorId, enabled: false });
             }
             // Revoking retained connectors is safe before the commit; granting
             // waits until the verified replacement is durably committed.
@@ -1717,10 +1671,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         );
         const setConnectors = (enabled: boolean) =>
           liveOwned(
-            plugin.record.connectors.filter(
-              // A moved server's connector waits for the person to turn it on itself.
-              (entry) => !enabled || (serves(plugin, entry) && entry.moved !== true),
-            ),
+            plugin.record.connectors.filter((entry) => !enabled || serves(plugin, entry)),
           ).pipe(
             Effect.flatMap((live) =>
               Effect.forEach(
@@ -1789,16 +1740,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         server: displayName.slice(0, 200),
         reason: "not-in-file" as const,
       })),
-      ...ownedIn(
-        inventory,
-        owned.filter((entry) => entry.moved === true),
-      )
-        .filter((connector) => !connector.enabled)
-        .map(({ displayName }) => ({
-          ...note,
-          server: displayName.slice(0, 200),
-          reason: "moved" as const,
-        })),
       ...(plugin.bundle?.servers ?? [])
         .filter((server) => !owned.some((entry) => retentionKey(entry.url) === server.key))
         .map((server) => {

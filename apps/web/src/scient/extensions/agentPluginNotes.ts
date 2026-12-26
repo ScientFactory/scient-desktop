@@ -118,8 +118,6 @@ export function agentPluginNoteText(gt: Gt, note: AgentPluginNote): string {
         return gt`“${{ server }}” is off because it is missing from mcp.json. Reinstall the plugin to restore it.`;
       if (note.reason === "no-connector")
         return gt`“${{ server }}” has no connector. Reinstall the plugin to add it again.`;
-      if (note.reason === "moved")
-        return gt`An update changed the address or type of “${{ server }}”, so its connector is new and off. Choose its agents and projects, then turn it on.`;
       return gt`“${{ server }}” uses the same address as “${{ connector: note.connector ?? "" }}”. Scient kept the existing connector.`;
     }
     case "skill-left-out":

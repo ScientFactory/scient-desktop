@@ -1515,7 +1515,7 @@ describe("Scient plugin registry", () => {
     }),
   );
 
-  it.effect("an update leaves a moved server's connector off until the person turns it on", () =>
+  it.effect("an update gives the place of a connector it drops to the one it adds", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
       const runtime = makeConnectorRuntime();
@@ -1524,66 +1524,21 @@ describe("Scient plugin registry", () => {
       const second = yield* writeBundle(at("https://mcp.acme.example/v2/mcp"));
       yield* Effect.gen(function* () {
         const registry = yield* ScientPluginRegistry;
-        const notes = Effect.map(
-          sentPlugins,
-          ({ plugins }) => bundlePlugin(plugins)!.agentPlugin!.notes,
-        );
         yield* registry.install({ path: first });
-        // On, but only for one agent: a limit that cannot be handed to the new address for sure.
         const old = runtime.connectors()[0]!.connectorId;
-        runtime.patch(old, { agents: [ProviderInstanceId.make("codex")] });
+        // No connector can be added beside the ones there are.
+        runtime.faults.capacity = 1;
         yield* registry.install({ path: second });
-        // The old connector takes no place while the new one is made, then goes.
         expect(runtime.addedInputs().at(-1)).toMatchObject({
           url: "https://mcp.acme.example/v2/mcp",
           replacing: new Set([old]),
         });
-        const [moved, ...rest] = runtime.connectors();
-        expect(rest).toEqual([]);
-        expect(moved).toMatchObject({ url: "https://mcp.acme.example/v2/mcp", enabled: false });
-        expect(moved!.connectorId).not.toBe(old);
-        const note = { kind: "server-not-connected", server: "Acme", reason: "moved" };
-        expect(yield* notes).toEqual([note]);
-        // Turning the plugin off and on is not turning this connector on.
-        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
-        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: true });
-        expect(runtime.connectors()[0]!.enabled).toBe(false);
-        expect(yield* notes).toEqual([note]);
-        // Once the person has turned it on, turning it off later is their own choice.
-        runtime.patch(moved!.connectorId, { enabled: true });
-        yield* registry.install({ path: second });
-        runtime.patch(moved!.connectorId, { enabled: false });
-        expect(yield* notes).toEqual([]);
-      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
-    }),
-  );
-
-  it.effect("adds a moved server before new ones when connectors are at their limit", () =>
-    Effect.gen(function* () {
-      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
-      const runtime = makeConnectorRuntime();
-      const acme = (url: string) => ({ url, displayName: "Acme" });
-      const first = yield* writeBundle(
-        bundleFiles({ connectors: [acme("https://mcp.acme.example/mcp")] }),
-      );
-      const second = yield* writeBundle(
-        bundleFiles({
-          connectors: [
-            { url: "https://new.example/mcp", displayName: "New" },
-            acme("https://mcp.acme.example/v2/mcp"),
-          ],
-        }),
-      );
-      yield* Effect.gen(function* () {
-        const registry = yield* ScientPluginRegistry;
-        yield* registry.install({ path: first });
-        runtime.faults.capacity = 1;
-        yield* registry.install({ path: second });
-        // The one place is the moved server's; the new server is the one left out.
-        expect(runtime.connectors().map((connector) => connector.displayName)).toEqual(["Acme"]);
-        expect((yield* sentPlugins).diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
-          "Server 'New' was not added as a connector. Full.",
+        // Another address is another connector, with a new connector's defaults.
+        expect(runtime.connectors()).toMatchObject([
+          { displayName: "Acme", url: "https://mcp.acme.example/v2/mcp", enabled: true },
         ]);
+        expect(runtime.connectors()[0]!.connectorId).not.toBe(old);
+        expect((yield* sentPlugins).diagnostics).toEqual([]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );
