@@ -3620,8 +3620,11 @@ describe("a plugin's hosted servers", () => {
 });
 
 describe("local connectors", () => {
-  const pluginProgram = Effect.fnUntraced(function* (escape: boolean) {
-    const harness = yield* makeHarness();
+  const pluginProgram = Effect.fnUntraced(function* (
+    escape: boolean,
+    options?: Parameters<typeof makeHarness>[0],
+  ) {
+    const harness = yield* makeHarness(options);
     const root = NodePath.join(harness.config.stateDir, "package");
     const data = NodePath.join(harness.config.stateDir, "data");
     const cwd = NodePath.join(data, "work");
@@ -3886,29 +3889,37 @@ describe("local connectors", () => {
       expect(JSON.parse(first!.text).greeting).toBe("edited in place");
     }).pipe(Effect.provide(testLayer)),
   );
-  it.live("stops a local program when the provider session that opened it is revoked", () =>
-    Effect.gen(function* () {
-      const handlers: Array<(id: string, reason: "expired" | "revoked") => Effect.Effect<void>> =
-        [];
-      const end = (reason: "expired" | "revoked") =>
+  /** A plugin program kept running, with a session registry whose notices the test sends. */
+  const keptRunning = Effect.fnUntraced(function* (options?: Parameters<typeof makeHarness>[0]) {
+    const handlers: Array<(id: string, reason: "expired" | "revoked") => Effect.Effect<void>> = [];
+    const { harness, connectorId } = yield* pluginProgram(false, options).pipe(
+      Effect.provideService(McpSessionRegistry.McpSessionRegistry, {
+        onRevoke: (handler: (typeof handlers)[number]) =>
+          Effect.sync(() => void handlers.push(handler)),
+      } as unknown as McpSessionRegistry.McpSessionRegistryShape),
+    );
+    yield* harness.runtime.update({
+      connectorId,
+      localSetup: { settings: {}, keys: {}, startWithEveryChat: true },
+    });
+    return {
+      harness,
+      connectorId,
+      /** The agent's provider session, as the proxy's token names it. */
+      end: (reason: "expired" | "revoked") =>
         Effect.forEach(handlers, (handler) => handler("provider-session-a", reason), {
           discard: true,
-        });
-      const { harness, connectorId } = yield* pluginProgram(false).pipe(
-        Effect.provideService(McpSessionRegistry.McpSessionRegistry, {
-          onRevoke: (handler: (typeof handlers)[number]) =>
-            Effect.sync(() => void handlers.push(handler)),
-        } as unknown as McpSessionRegistry.McpSessionRegistryShape),
-      );
-      yield* harness.runtime.update({
-        connectorId,
-        localSetup: { settings: {}, keys: {}, startWithEveryChat: true },
-      });
-      yield* readEvents(yield* harness.proxy(connectorId, initialize(1)));
-      const running = Effect.map(
+        }),
+      running: Effect.map(
         harness.runtime.list(),
         ({ connectors }) => connectors[0]!.local?.running,
-      );
+      ),
+    };
+  });
+  it.live("stops a local program when the provider session that opened it is revoked", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, end, running } = yield* keptRunning();
+      yield* readEvents(yield* harness.proxy(connectorId, initialize(1)));
       // An idle session's credential can come back; the program it started stays.
       yield* end("expired");
       expect(yield* running).toBe(1);
@@ -3916,6 +3927,31 @@ describe("local connectors", () => {
       yield* end("revoked");
       expect(yield* running).toBe(0);
     }).pipe(Effect.provide(testLayer)),
+  );
+  it.live(
+    "starts no local program for a request whose provider session was revoked meanwhile",
+    () =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        const revoked = yield* Deferred.make<void>();
+        const { harness, connectorId, end, running } = yield* keptRunning({
+          // The proxy has accepted the token and is still reading the thread's records.
+          threadRecords: () =>
+            Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Deferred.await(revoked)),
+              Effect.as({ runs: [], messages: [] }),
+            ),
+        });
+        const opening = yield* harness.proxy(connectorId, initialize(1)).pipe(Effect.forkScoped);
+        yield* Deferred.await(reading);
+        yield* end("revoked");
+        yield* Deferred.succeed(revoked, undefined);
+        const opened = yield* Fiber.join(opening);
+        // regression: the revocation found nothing to stop, and the request then started a program
+        // that no later revocation or idle sweep would ever stop.
+        expect(opened.headers.get("mcp-session-id")).toBeNull();
+        expect(yield* running).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
   it.live("rejects a plugin program cwd redirected outside its data folder after install", () =>
     Effect.gen(function* () {

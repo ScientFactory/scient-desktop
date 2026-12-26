@@ -402,6 +402,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   const now = () => clock.currentTimeMillisUnsafe();
   const copies = new Map<string, Session>();
   const agents = new Map<string, AgentSession>();
+  /** Provider sessions that ended, oldest first: a request of one still on its way opens nothing. */
+  const ended = new Set<string>();
   const hostScope = yield* Effect.scope;
   const admission = Semaphore.makeUnsafe(1);
   let sequence = 0;
@@ -1403,6 +1405,9 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       if (initialize === undefined) {
         return jsonResponse(400, { error: "Start a session with initialize first." });
       }
+      // Its credential was accepted before the revocation, which could not stop what starts now.
+      if (identity.providerSessionId !== undefined && ended.has(identity.providerSessionId))
+        return jsonResponse(404, { error: "Session not found." });
       const client = (
         initialize.params as { clientInfo?: { name?: unknown; version?: unknown } } | undefined
       )?.clientInfo;
@@ -1701,6 +1706,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   const endProviderSession = Effect.fn("LocalConnectorHost.endProviderSession")(function* (
     providerSessionId: string,
   ) {
+    ended.add(providerSessionId);
+    // Bounded like the sessions themselves; a request is on its way for moments, not this long.
+    const oldest = ended.values().next().value;
+    if (ended.size > MAX_BINDINGS && oldest !== undefined) ended.delete(oldest);
     for (const agent of agents.values()) {
       if (agent.identity.providerSessionId === providerSessionId)
         yield* stopAgent(agent, `${agent.identity.displayName} was closed.`, true);
