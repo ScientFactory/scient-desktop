@@ -5,6 +5,7 @@ import {
   type DiscoverEntry,
 } from "@t3tools/contracts/scient/extensions";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -193,7 +194,9 @@ it("keeps and lists an agent that is failing right now when agents are chosen", 
     "Selected agents",
   );
   expect(state.setAgents).toHaveBeenCalledExactlyOnceWith(["claudeAgent", "codex", "scient"]);
-  await screen.rerender(agentRows({ ...personal, agents: ["claudeAgent"] } as ConnectorSummary));
+  await screen.rerender(
+    agentRows({ ...personal, agents: [ProviderInstanceId.make("claudeAgent")] }),
+  );
   await expect.element(screen.getByRole("switch", { name: "Turn on for Codex" })).not.toBeChecked();
 });
 
