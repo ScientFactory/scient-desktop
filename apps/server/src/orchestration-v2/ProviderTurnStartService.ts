@@ -3903,15 +3903,15 @@ export const layer: Layer.Layer<
         run.providerInstanceId,
         resolvedRuntimePolicy.cwd,
       );
-      // Read last, so a steer edited or cancelled during startup is not sent as it was.
+      // Skill planning needs the text and selections of the steers T3 would join.
       const alone = { steers: [], promptText: userText, attachments: promptAttachments };
-      const prompt =
+      const readPrompt =
         providerWork === undefined &&
         attempt.reason === "initial" &&
         !manualResume &&
         run.outputSchema === undefined &&
         run.restartContinuationOfRunId === undefined
-          ? yield* joinWaitingSteers({
+          ? joinWaitingSteers({
               run,
               providerMessage,
               promptText: userText,
@@ -3922,28 +3922,47 @@ export const layer: Layer.Layer<
               // The run is already running; left queued, they are steered in once its turn starts.
               Effect.orElseSucceed(() => alone),
             )
-          : alone;
-      const prepareTurnSkills = prepareScientV2SkillScope({
-        threadId: projection.thread.id,
-        driver: session.driver,
-        mcpSessionInjection: session.mcpSessionInjection === true,
-        projectRoot: resolvedRuntimePolicy.cwd ?? undefined,
-        text: prompt.promptText,
-        // Each joined message carries the skills the user selected when sending it.
-        selectedScientSkillNames: [
-          ...new Set([
-            ...(providerMessage.selectedScientSkillNames ?? []),
-            ...prompt.steers.flatMap(({ message }) => message.selectedScientSkillNames ?? []),
-          ]),
-        ],
-        disabledSkills,
-        nativeSkillNames,
-        messageId: providerMessage.id,
-      }).pipe(
-        Effect.provideService(ScientSkillSessionPlanner, skillPlanner),
-        Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
-      );
-      let preparedSkills = yield* prepareTurnSkills;
+          : Effect.succeed(alone);
+      const prepareTurnSkills = (prompt: Effect.Success<typeof readPrompt>) =>
+        prepareScientV2SkillScope({
+          threadId: projection.thread.id,
+          driver: session.driver,
+          mcpSessionInjection: session.mcpSessionInjection === true,
+          projectRoot: resolvedRuntimePolicy.cwd ?? undefined,
+          text: prompt.promptText,
+          // Each joined message carries the skills the user selected when sending it.
+          selectedScientSkillNames: [
+            ...new Set([
+              ...(providerMessage.selectedScientSkillNames ?? []),
+              ...prompt.steers.flatMap(({ message }) => message.selectedScientSkillNames ?? []),
+            ]),
+          ],
+          disabledSkills,
+          nativeSkillNames,
+          messageId: providerMessage.id,
+        }).pipe(
+          Effect.provideService(ScientSkillSessionPlanner, skillPlanner),
+          Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
+        );
+      let prompt = yield* readPrompt;
+      let preparedSkills = yield* prepareTurnSkills(prompt);
+      if (prompt.steers.length > 0) {
+        // An edit, cancellation or reorder during planning invalidates the joined text and scope.
+        // Leave the queue to T3's deferred steers rather than retrying against a moving queue.
+        const current = yield* readPrompt;
+        const unchanged = prompt.steers.every(({ queued, message }, index) => {
+          const next = current.steers[index];
+          return (
+            next?.queued.id === queued.id &&
+            next.message.id === message.id &&
+            DateTime.Equivalence(next.message.updatedAt, message.updatedAt)
+          );
+        });
+        if (!unchanged) {
+          prompt = alone;
+          preparedSkills = yield* prepareTurnSkills(prompt);
+        }
+      }
       let skillUserText = preparedSkills.text;
       // SCIENT-FORK:END
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
@@ -4370,7 +4389,7 @@ export const layer: Layer.Layer<
           resumeFellBack = true;
           // SCIENT-FORK:START — the recovered native thread gets the full skill index.
           invalidateDeliveredSkillIndex(projection.thread.id);
-          preparedSkills = yield* prepareTurnSkills;
+          preparedSkills = yield* prepareTurnSkills(prompt);
           skillUserText = preparedSkills.text;
           // SCIENT-FORK:END
           effectiveHandoffs = withRecoveryHandoff(handoff);

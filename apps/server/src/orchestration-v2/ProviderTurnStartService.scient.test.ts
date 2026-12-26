@@ -91,7 +91,7 @@ type PreparationChange = "stop-requested" | "run-interrupted" | "attempt-superse
  * One codex run with an explicitly selected skill. Its skill planner can change the
  * run mid-preparation, after the scope is prepared and before `shouldStartProviderTurn`.
  */
-const makeStartFixture = Effect.fnUntraced(function* () {
+const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edit" | "cancel") {
   const now = DateTime.makeUnsafe("2026-11-18T12:00:00Z");
   const threadId = ThreadId.make("thread:skill-start");
   const runId = RunId.make("run:skill-start");
@@ -241,6 +241,27 @@ const makeStartFixture = Effect.fnUntraced(function* () {
     checkpoints: [],
     updatedAt: now,
   });
+  const steerId = MessageId.make("message:skill-steer");
+  if (steer !== undefined) {
+    // Only the queued message selects this skill.
+    const queued = {
+      ...run,
+      id: RunId.make("run:skill-steer"),
+      userMessageId: steerId,
+      ordinal: 2,
+      status: "queued" as const,
+      steerWhenReadyRunId: runId,
+    };
+    yield* Ref.update(projection, (current) => ({
+      ...current,
+      runs: [...current.runs, queued],
+      messages: [
+        { ...current.messages[0]!, text: "Continue", selectedScientSkillNames: [] },
+        { ...current.messages[0]!, id: steerId, runId: queued.id, text: "Do this too" },
+      ],
+    }));
+  }
+  const offeredText = yield* Ref.make<string | undefined>(undefined);
   const plannedChange = yield* Ref.make<PreparationChange | undefined>(undefined);
   const stopRequested = yield* Ref.make(false);
   /** The credential's skill scope at the moment the provider received each turn. */
@@ -292,8 +313,9 @@ const makeStartFixture = Effect.fnUntraced(function* () {
     events: Stream.never,
     ensureThread: () => Effect.succeed(providerThread),
     resumeThread: () => Effect.die("unused resumeThread"),
-    startTurn: () =>
+    startTurn: ({ message }) =>
       publishedScope.pipe(
+        Effect.tap(() => Ref.set(offeredText, message.text)),
         Effect.flatMap((scope) => Ref.update(offeredScopes, (scopes) => [...scopes, scope])),
       ),
     steerTurn: () => Effect.die("unused steerTurn"),
@@ -371,6 +393,12 @@ const makeStartFixture = Effect.fnUntraced(function* () {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getConversationFork: () => Effect.succeed(null),
           getThreadRecords: () => Ref.get(projection),
+          getMessagesById: () =>
+            Ref.get(projection).pipe(
+              Effect.map(
+                ({ messages }) => new Map(messages.map((message) => [message.id, message])),
+              ),
+            ),
           getTurnStartContext: () => readContext,
           getRuntimeRecoveryProjection: () => readContext,
           getInheritedBackgroundTurnItems: () => Effect.succeed([]),
@@ -415,8 +443,31 @@ const makeStartFixture = Effect.fnUntraced(function* () {
         }),
         Layer.succeed(ScientSkillSession.ScientSkillSessionPlanner, {
           // Preparation resolves the plan before the native offer's recheck.
-          resolve: () =>
+          resolve: ({ selectedSkillNames }) =>
             Ref.get(plannedChange).pipe(
+              Effect.tap(() => {
+                if (!selectedSkillNames?.includes(release.name)) return Effect.void;
+                if (steer === "cancel")
+                  return Ref.update(projection, (current) => ({
+                    ...current,
+                    runs: current.runs.filter((candidate) => candidate.userMessageId !== steerId),
+                  }));
+                if (steer === "edit")
+                  return Ref.update(projection, (current) => ({
+                    ...current,
+                    messages: current.messages.map((message) =>
+                      message.id !== steerId
+                        ? message
+                        : {
+                            ...message,
+                            text: "Do something else",
+                            selectedScientSkillNames: [],
+                            updatedAt: DateTime.add(now, { milliseconds: 1 }),
+                          },
+                    ),
+                  }));
+                return Effect.void;
+              }),
               Effect.flatMap((change) =>
                 change === undefined ? Effect.void : applyChange(change),
               ),
@@ -449,6 +500,7 @@ const makeStartFixture = Effect.fnUntraced(function* () {
     plannedChange,
     publishedScope,
     offeredScopes: Ref.get(offeredScopes),
+    offeredText: Ref.get(offeredText),
     deliveryExit: Ref.get(deliveryExit),
   };
 });
@@ -480,5 +532,23 @@ it.effect.each(["stop-requested", "run-interrupted", "attempt-superseded"] as co
       assert.include(String(Exit.isFailure(exit) ? exit.cause : ""), "declined after input");
       assert.deepEqual(yield* fixture.offeredScopes, []);
       assert.isUndefined(yield* fixture.publishedScope);
+    }).pipe(provideFixture),
+);
+
+it.effect.each(["unchanged", "edit", "cancel"] as const)(
+  "offers a joined steer and its selected skill only while current during planning: %s",
+  (steer) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeStartFixture(steer);
+      yield* fixture.start;
+      assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
+      assert.equal(
+        yield* fixture.offeredText,
+        steer === "unchanged" ? "Continue\n\nDo this too" : "Continue",
+      );
+      assert.deepEqual(
+        (yield* fixture.offeredScopes).map((scope) => scope?.skills.map((skill) => skill.name)),
+        [steer === "unchanged" ? [release.name] : []],
+      );
     }).pipe(provideFixture),
 );

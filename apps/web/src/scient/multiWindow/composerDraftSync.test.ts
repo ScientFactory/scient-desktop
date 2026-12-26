@@ -318,13 +318,18 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it.each(["reattach", "add another"])(
-    "keeps a late picture when the open composer persists the visible images (%s)",
-    async (action) => {
+  it.each([
+    { action: "reattach", sender: "edits" },
+    { action: "add another", sender: "clears" },
+  ])(
+    "keeps a late picture and the newer draft when the sender $sender before the receiver flushes ($action)",
+    async ({ action, sender }) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
       const { ref, image, saved, changed } = await savePhoto(first);
-      using second = await openDraftWindow(storage);
+      const secondView = laggingView(storage);
+      using second = await openDraftWindow(secondView);
+      const receiverWrites = vi.spyOn(secondView, "setItem");
       const draft = () => second.store.getState().getComposerDraft(ref)!;
       // ChatComposer runs this effect when the images array changes, including remote patches.
       async function persistVisibleImages() {
@@ -371,17 +376,26 @@ describe("composer drafts across app windows", () => {
       first.flush();
       const [key, value] = writes.mock.calls.find(([, value]) => value === next.dataUrl)!;
       storage.removeItem(key);
-      writes.mockClear();
       second.receiveStorageEvent();
       await persistVisibleImages();
       storage.setItem(key, value);
       second.receiveStorageEvent(key);
+      await persistVisibleImages();
+
+      // The sender saves before the receiver's debounce fires or the next event reaches it.
+      expect(storedPrompts(storage)[threadKey("shared")]).toBe(prompt);
+      secondView.pause();
+      const revision = sender === "edits" ? prompt + " revised" : undefined;
+      if (revision) first.setPrompt("shared", revision);
+      else first.store.getState().clearComposerContent(ref);
+      first.flush();
+      expect(storedPrompts(storage)[threadKey("shared")]).toBe(revision);
+      const latest = storage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      second.flush();
+      expect(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(latest);
+      expect(receiverWrites).not.toHaveBeenCalled();
       expect(draft().images.map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
       expect(draft().prompt).toBe(prompt);
-      await persistVisibleImages();
-      second.flush();
-      expect(writes).toHaveBeenCalledExactlyOnceWith(key, value);
-      expect(storedPrompts(storage)[threadKey("shared")]).toBe(prompt);
     },
   );
 

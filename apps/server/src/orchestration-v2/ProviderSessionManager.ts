@@ -2853,17 +2853,17 @@ export const layerWithOptions = (
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          // SCIENT-FORK:START — a dev server can listen for days; its agent must not keep old keys.
+          // SCIENT-FORK:START — a listening server or skill hooks must not pin replaced keys.
           const hasListeningAgentServer =
             runtimeProcessBound ||
             (!hasPendingRuntimeWork && (yield* isReplacementRequested(probedRuntime)))
               ? false
               : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
-          // SCIENT-FORK:END
           const holdsSkillHooks =
             probedRuntime.holdsSkillHooks !== undefined &&
             (yield* probedRuntime.holdsSkillHooks) &&
             !(yield* isReplacementRequested(probedRuntime));
+          // SCIENT-FORK:END
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||

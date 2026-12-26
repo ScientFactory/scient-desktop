@@ -12,12 +12,12 @@ export const AGENT_FEEDBACK_INSTRUCTIONS = {
 // SCIENT-FORK:START — prefer integrated PR tools without blocking alternatives.
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-User wants no PR links or thread open after merges? Never link. unlink_pull_request each PR you open, even via CLI. Watch only if asked. To keep open, scient_thread_organize unsettle before merge.
-Else immediately link PRs you create, take over or push to via link_pull_request or link_pull_requests, full URLs, all layers. pull_request_create links for you. Report failures. Skip review-only and background PRs. Prefer Scient PR/CI tools.
-Asked to monitor or awaiting checks or reviews? Update and push first, then watch_pull_request last unless watching, even after unwatch. Else act or hand back. Links and watches survive pushes. End via unwatch_pull_request.
-Standalone Actions use watch_workflow_run per URL through approvals until done. Stop via unwatch_workflow_run.
-End turn after watching. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. Children never watch, even if asked. Child PR work ends with PR <full URL>, head <SHA>, checks and reviews <state>.
-If available, link_issue each issue you take on or file, even via CLI.
+User wants no PR links, or this thread kept open after merges? Never link. unlink_pull_request each PR you open, even via CLI. Watch only if asked. To keep open, scient_thread_organize unsettle before merge.
+Else link PRs immediately on creation, takeover or push via link_pull_request or link_pull_requests, full URLs, all layers. pull_request_create auto-links. Report errors. Skip review-only and background PRs. Prefer Scient PR/CI tools.
+Asked to monitor or awaiting checks or reviews? Update and push first, then watch_pull_request last unless watching, even after unwatch. Else act or hand back. Links and watches persist. End via unwatch_pull_request.
+For standalone Actions, watch_workflow_run per URL through approvals. Stop via unwatch_workflow_run.
+End turn after watch. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. Children never watch, even if asked. Child PR work ends: PR <full URL>, head <SHA>, checks and reviews <state>.
+If available, link_issue issues you take on or file, even via CLI. Skip ones you only read.
 </pull_request_linking>`;
 // SCIENT-FORK:END
 
