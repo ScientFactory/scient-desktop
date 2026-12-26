@@ -581,15 +581,66 @@ describe("composer drafts across app windows", () => {
   );
 
   it.each([
+    { saved: "Next" },
+    { saved: "Nex", event: true },
+    { saved: "Next", remote: "Updated" },
+    { saved: "Next", reply: "New reply", event: true },
+    { saved: "Next", noSettings: true },
+    { saved: "Next", onDraft: true },
+  ])(
+    "clears a follow-up sent before the first thread save and keeps newer edits (%j)",
+    async ({ saved, event, remote, reply, noSettings, onDraft }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      startPromotion(first, saved);
+      const state = first.store.getState();
+      if (!noSettings) state.setRuntimeMode(draftId, "full-access");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      const sender = second.store.getState();
+      if (saved !== "Next") sender.setPrompt(draftId, "Next");
+      second.finalizePromotion(reserved);
+      if (remote) state.setPrompt(draftId, remote);
+      if (!onDraft) first.finalizePromotion(reserved);
+      first.flush();
+      const upload = Promise.withResolvers<void>();
+      sender.clearComposerContent(reserved, { sent: true, keepSavedUntil: upload.promise });
+      upload.resolve();
+      await upload.promise;
+      if (reply) {
+        first.setPrompt("reserved", reply);
+        first.flush();
+      }
+      if (event) second.receiveStorageEvent();
+      second.flush();
+      await Promise.resolve();
+      first.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      const expected = { prompt: reply ?? remote ?? "", runtimeMode: "full-access" };
+      expect(readStored(storage).state.draftsByThreadKey).toEqual(
+        noSettings ? {} : { [threadKey("reserved")]: expect.objectContaining(expected) },
+      );
+      for (const app of [first, second, reopened]) {
+        expect(app.store.getState().getDraftSession(draftId)).toBeNull();
+        const draft = app.store.getState().getComposerDraft(reserved);
+        if (noSettings) expect(draft).toBeNull();
+        else expect(draft).toMatchObject(expected);
+      }
+    },
+  );
+
+  it.each([
     { prompt: "", target: "draft" },
     { prompt: "Next", target: "thread" },
     { prompt: "Next", target: "thread", senderPick: "access" },
+    { prompt: "Next", target: "thread", senderPick: "access", edited: "Next!" },
+    { prompt: "Next", target: "thread", senderPick: "access", edited: "Next!", reply: "Next" },
     { prompt: "Next", target: "thread", senderPick: "plan" },
     { prompt: "Next", target: "draft", senderPick: "access" },
     { prompt: "Next", target: "draft", senderPick: "plan" },
   ])(
-    "keeps both windows' settings when finalizing an unchanged follow-up (%j)",
-    async ({ prompt, target, senderPick }) => {
+    "keeps both windows' settings when finalizing a follow-up (%j)",
+    async ({ prompt, target, senderPick, edited, reply }) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
       startPromotion(first, prompt);
@@ -605,6 +656,7 @@ describe("composer drafts across app windows", () => {
       else state.setRuntimeMode(draftId, "approval-required");
       if (target === "thread") first.finalizePromotion(reserved);
       first.flush();
+      if (edited) sender.setPrompt(reserved, edited);
       const upload = senderPick ? Promise.withResolvers<void>() : null;
       if (upload)
         sender.clearComposerContent(reserved, { sent: true, keepSavedUntil: upload.promise });
@@ -615,11 +667,17 @@ describe("composer drafts across app windows", () => {
         ...(upload && { interactionMode: "plan" }),
       };
       expect(readStored(storage).state.draftsByThreadKey).toEqual({
-        [threadKey("reserved")]: expect.objectContaining({ ...expected, prompt }),
+        [threadKey("reserved")]: expect.objectContaining({ ...expected, prompt: edited ?? prompt }),
       });
       const live = { ...expected, prompt: upload ? "" : prompt };
       expect(sender.getComposerDraft(reserved)).toMatchObject(live);
       if (!upload) return;
+      if (reply) {
+        first.receiveStorageEvent();
+        expect(first.prompt("reserved")).toBe(edited);
+        first.setPrompt("reserved", reply);
+        first.flush();
+      }
       upload.resolve();
       await upload.promise;
       second.flush();
@@ -628,7 +686,10 @@ describe("composer drafts across app windows", () => {
       using reopened = await openDraftWindow(storage);
       for (const app of [first, second, reopened]) {
         expect(app.store.getState().getDraftSession(draftId)).toBeNull();
-        expect(app.store.getState().getComposerDraft(reserved)).toMatchObject(live);
+        expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
+          ...live,
+          prompt: reply ?? live.prompt,
+        });
       }
     },
   );

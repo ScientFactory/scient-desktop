@@ -668,13 +668,24 @@ export function createComposerDraftCrossWindowSync<
     );
   }
 
-  function savedEdit(key: string, stored: P) {
+  // Another window can save the follow-up on the thread before our promotion flush.
+  // Until then we saw it under the draft id. An empty thread has no message to compare.
+  function sendBaseline(key: string, saved: unknown, state: ComposerDraftMemorySections) {
+    const previous = synced.draftsByThreadKey.get(key);
+    if (previous || !hasContent(saved)) return previous;
+    for (const source of dirty.draftsByThreadKey) {
+      const target = state.promotedDraftRedirects[source];
+      if (target && scopedThreadKey(target) === key) return synced.draftsByThreadKey.get(source);
+    }
+  }
+
+  function savedEdit(key: string, stored: P, baseline = synced.draftsByThreadKey.get(key)) {
     const saved = stored.draftsByThreadKey?.[key] as PersistedDraft | undefined;
     // Undo in the other editor can restore the sent text after this window
     // has already adopted (and possibly cleared) its replacement.
     const adopted = adoptedReplies.get(key);
     if (adopted && saved && sameMessage(adopted.sent, saved)) return null;
-    const previous = entriesOf(synced.draftsByThreadKey.get(key));
+    const previous = entriesOf(baseline);
     // A recovered draft may still have the pending file in memory. A cleared
     // reply has already given it to the sender. Its saved stub is unusable.
     const session = synced.draftThreadsByThreadKey.has(key);
@@ -851,8 +862,8 @@ export function createComposerDraftCrossWindowSync<
     // refresh for an unrelated undo should put the sending message back in the editor.
     snapshot.dirty.draftsByThreadKey = snapshot.dirty.draftsByThreadKey.filter((key) => {
       if (!savingFallback(key) || wasDiscarded(key, stored)) return true;
-      const previous = synced.draftsByThreadKey.get(key);
       const saved = entriesOf(stored.draftsByThreadKey)[key];
+      const previous = sendBaseline(key, saved, state);
       return sameJson(previous, saved) || onlySettingsChanged(previous, saved);
     });
     const merged: Record<string, unknown> = { ...ours };
@@ -871,21 +882,24 @@ export function createComposerDraftCrossWindowSync<
           }
           continue;
         }
-        const previous =
-          section === "draftsByThreadKey" && idle ? idle.settings : synced[section].get(key);
-        // An undo is unedited. Cleanup yields to a newer save even when model settings remain.
-        if (sameJson(own[key], previous)) continue;
         // Clearing a reply retires only the message we saw. A settings change after
         // upload release can mark the row dirty again before the clear is saved.
         const reply =
           section === "draftsByThreadKey" && clearingReply(key, state) && !savingFallback(key);
+        const previous = reply
+          ? sendBaseline(key, next[key], state)
+          : section === "draftsByThreadKey" && idle
+            ? idle.settings
+            : synced[section].get(key);
+        // An undo is unedited. Cleanup yields to a newer save even when model settings remain.
+        if (sameJson(own[key], previous)) continue;
         if (
           (reply || deleteIfUnchanged[section].has(key)) &&
           (!sameJson(next[key], previous) || (reply && adoptedReplies.has(key)))
         ) {
           if (section !== "draftsByThreadKey") continue;
           const draft = savedDraftAfterClear(key, stored);
-          const edit = reply || draft ? savedEdit(key, stored) : null;
+          const edit = reply || draft ? savedEdit(key, stored, previous) : null;
           if (draft && edit) {
             // Keep the other editor's full draft, including its uploads.
             next[key] = withLiveDraftSettings(key, state.draftsByThreadKey[key], draft);
@@ -1304,7 +1318,7 @@ export function createComposerDraftCrossWindowSync<
             clearingReply(key, current) &&
             hasContent(value)
           ) {
-            value = savedEdit(key, stored);
+            value = savedEdit(key, stored, sendBaseline(key, value, current));
             if (!value) continue;
           }
           if (!sameJson(value, remote[key])) {
