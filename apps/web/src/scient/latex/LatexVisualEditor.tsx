@@ -1422,7 +1422,12 @@ function LatexMathView({
     if (sourceError || numberingProtected) return;
     const source = flushEquationSource();
     if (source === null) return;
-    // An equation without a number has nothing to refer to: its label goes with the number.
+    // An equation without a number has nothing to refer to: its label goes with the
+    // number, unless the text still refers to it.
+    if (numbered && referenceLabel && labelReferenced(editor.state.doc, referenceLabel)) {
+      setShortcutHint(gt`The text refers to this equation. Remove those references first.`);
+      return;
+    }
     const plain = numbered && referenceLabel ? withMathReferenceLabel(source, "") : source;
     const next = plain === null ? null : withMathNumbering(plain, !numbered);
     const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
@@ -7339,6 +7344,24 @@ function TextBlockMenuItems({
 }
 
 const PAGE_JUMP_INSET = 24;
+
+/** Whether any object in the document refers to this label (`\ref`, `\eqref`, `\cref` and the like). */
+function labelReferenced(doc: ProseMirrorNode, label: string): boolean {
+  const key = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const use = new RegExp(
+    "\\\\[A-Za-z]*ref\\*?(?:\\[[^\\]]*\\])?\\{(?:[^{}]*,)?\\s*" + key + "\\s*(?:,[^{}]*)?\\}",
+    "u",
+  );
+  let found = false;
+  doc.descendants((node) => {
+    if (!found)
+      found = Object.values(node.attrs).some(
+        (value) => typeof value === "string" && use.test(value),
+      );
+    return !found;
+  });
+  return found;
+}
 
 /** The word at a document position, in document offsets; null outside a word or a text block. */
 function wordRangeAt(doc: ProseMirrorNode, pos: number): { from: number; to: number } | null {
