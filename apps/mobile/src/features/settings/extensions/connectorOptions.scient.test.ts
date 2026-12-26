@@ -1,14 +1,16 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { ConnectorSummary, ExtensionsInventory } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "vite-plus/test";
 
 import {
   connectorAgents,
+  latestInventory,
   needsComputerSignIn,
   phoneCallbackOrigin,
   projectChange,
+  toggleSelection,
 } from "./connectorOptions";
 
 it("uses the connected HTTPS tunnel or direct origin, never a desktop-only or path-scoped callback", () => {
@@ -49,6 +51,33 @@ it("switches a withheld project explicitly and keeps ordinary project edits sepa
   expect(projectChange({ availability: connector.availability }, [a, b], b, true)).toEqual({
     availability: { type: "projects", projectIds: [a, b] },
   });
+});
+
+it("builds a second project or agent change on the first while the list is still being re-read", () => {
+  const [a, b] = [ProjectId.make("a"), ProjectId.make("b")];
+  const agents = ["codex", "claude", "scient"].map((id) => ProviderInstanceId.make(id));
+  const list = (revision: number, projectIds: readonly ProjectId[], selected = agents) =>
+    ({
+      revision,
+      connectors: [{ availability: { type: "projects", projectIds }, agents: selected }],
+    }) as unknown as ExtensionsInventory;
+  // The computer replaces the list it is sent. Its answer can carry the revision the phone has.
+  const read = list(4, [a, b]);
+  const turnOff = (answer: ExtensionsInventory | undefined, project: ProjectId) =>
+    projectChange(latestInventory(read, answer).connectors[0]!, [a, b], project, false);
+
+  expect(turnOff(undefined, a).availability).toEqual({ type: "projects", projectIds: [b] });
+  const first = list(4, [b]);
+  expect(turnOff(first, b).availability).toEqual({ type: "projects", projectIds: [] });
+
+  const withoutCodex = list(5, [], toggleSelection(agents, agents[0]!, false));
+  expect(
+    toggleSelection(latestInventory(read, withoutCodex).connectors[0]!.agents!, agents[1]!, false),
+  ).toEqual([agents[2]]);
+
+  // A later read wins, such as a change made on the computer meanwhile.
+  const later = list(6, [a]);
+  expect(latestInventory(later, withoutCodex)).toBe(later);
 });
 
 it("sends the person to the computer only for a sign-in the connector is waiting for", () => {

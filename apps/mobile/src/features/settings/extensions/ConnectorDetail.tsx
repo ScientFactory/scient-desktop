@@ -32,7 +32,7 @@ import { usePreparedConnection } from "../../../state/session";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { SettingsSection } from "../components/SettingsSection";
 import { ConnectorAccess } from "./ConnectorAccess";
-import { needsComputerSignIn, phoneCallbackOrigin } from "./connectorOptions";
+import { latestInventory, needsComputerSignIn, phoneCallbackOrigin } from "./connectorOptions";
 import { extensions } from "./extensionsState";
 
 // Never log command failures. A failed request can contain a typed key.
@@ -106,8 +106,8 @@ export function RemovedConnector({
 
 export function ConnectorDetail({
   environmentId,
-  connector,
-  data,
+  connector: listed,
+  data: read,
   canWrite,
 }: {
   readonly environmentId: EnvironmentId;
@@ -117,6 +117,12 @@ export function ConnectorDetail({
 }) {
   const gt = useGT();
   const m = useMessages();
+  // The computer's answer to this page's last change. The next change is built from it while
+  // the list is still being re-read, so a second switch can't send back what the first removed.
+  const [answer, setAnswer] = useState<ExtensionsInventory>();
+  const data = latestInventory(read, answer);
+  const connector =
+    data.connectors.find((item) => item.connectorId === listed.connectorId) ?? listed;
   const { connectorId, auth, authRevision, local } = connector;
   const target = { environmentId, input: { connectorId } };
   const prepared = usePreparedConnection(environmentId);
@@ -124,7 +130,13 @@ export function ConnectorDetail({
     prepared._tag === "Some"
       ? phoneCallbackOrigin(prepared.value.target._tag, prepared.value.httpBaseUrl)
       : null;
-  const update = useAtomCommand(extensions.update, quiet);
+  const send = useAtomCommand(extensions.update, quiet);
+  /** Takes the answer before the page unlocks. */
+  const update = (input: ConnectorUpdateInput) =>
+    send({ environmentId, input }).then((result) => {
+      if (result._tag === "Success") setAnswer(result.value);
+      return result;
+    });
   const remove = useAtomCommand(extensions.remove, quiet);
   const test = useAtomCommand(extensions.test, quiet);
   const signIn = useAtomCommand(extensions.signIn, quiet);
@@ -148,7 +160,7 @@ export function ConnectorDetail({
   ) => {
     const response = await run(
       patch.credentialValue ? "key" : "update",
-      () => update({ environmentId, input: { connectorId, ...patch } }),
+      () => update({ connectorId, ...patch }),
       section,
     );
     return response?.connectors.find((item) => item.connectorId === connectorId);
@@ -170,11 +182,7 @@ export function ConnectorDetail({
     if (answer?.connectorId === connectorId) setTested({ revision: authRevision, result: answer });
   };
   const saveAddress = async (url: string) => {
-    const saved = await run(
-      "move",
-      () => update({ environmentId, input: { connectorId, url } }),
-      "connection",
-    );
+    const saved = await run("move", () => update({ connectorId, url }), "connection");
     if (saved) setTested(undefined);
   };
   const open = async (callbackOrigin: string) => {

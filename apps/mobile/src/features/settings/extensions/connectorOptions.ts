@@ -4,6 +4,7 @@ import type {
   ConnectorProviderSupport,
   ConnectorSummary,
   ConnectorUpdateInput,
+  ExtensionsInventory,
 } from "@t3tools/contracts/scient/extensions";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -49,6 +50,18 @@ export function needsComputerSignIn(
     (auth.type === "source-control" && status === "needs-credential") ||
     local?.signIn?.state === "needs-user"
   );
+}
+
+/**
+ * What the next change is built from: the list as last read, or the answer to this page's own
+ * change when the read is older. A change's answer can carry the revision the list already had,
+ * because the computer counts revisions after it saves, so an equal revision keeps the answer.
+ */
+export function latestInventory(
+  read: ExtensionsInventory,
+  answer: ExtensionsInventory | undefined,
+): ExtensionsInventory {
+  return answer !== undefined && answer.revision >= read.revision ? answer : read;
 }
 
 export function connectorAgents(
