@@ -54,9 +54,14 @@ const expires = (time: number, { handshake, list }: LocalCatalog) =>
 const catalogDigest = (value: unknown) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/** Tells one tool list from another. */
+/** Tells one tool list from another, whatever order a program lists its tools in. */
 export const toolsDigest = (list: Message | undefined) =>
-  catalogDigest([list?.tools, list?.nextCursor !== undefined]);
+  catalogDigest([
+    Array.isArray(list?.tools)
+      ? list.tools.map((tool: unknown) => JSON.stringify(tool)).toSorted()
+      : list?.tools,
+    list?.nextCursor !== undefined,
+  ]);
 
 // Check decoded JSON (including keys and encoded forms), with the same live credentials as
 // the proxy. Inherited keys and credentials embedded in a command are also unsafe on disk.

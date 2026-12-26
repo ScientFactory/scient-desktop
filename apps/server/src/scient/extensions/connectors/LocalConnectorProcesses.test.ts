@@ -1094,19 +1094,24 @@ describe("local sessions across process stops", () => {
   );
 });
 
-/** Its one tool is named by the text of TOOL_FILE; RESOURCES makes it offer more than tools. */
+/**
+ * Its tools are named by the text of TOOL_FILE, with commas between them; RESOURCES makes it offer
+ * more than tools. Calling `crash` ends it without an answer.
+ */
 const NAMED_TOOL_SERVER = `
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   if (method === "initialize")
     send(id, { protocolVersion: "2025-11-25", serverInfo: { name: "named", version: "1" },
       capabilities: process.env.RESOURCES ? { tools: {}, resources: {} } : { tools: {} } });
   else if (method === "tools/list")
-    send(id, { tools: [{ name: readFileSync(process.env.TOOL_FILE, "utf8"), inputSchema: { type: "object" } }] });
-  else if (method === "tools/call") send(id, { content: [{ type: "text", text: "done" }] });
+    send(id, { tools: readFileSync(process.env.TOOL_FILE, "utf8").split(",").map((name) =>
+      ({ name, inputSchema: { type: "object" } })) });
+  else if (method === "tools/call" && params.name === "crash") process.exit(1);
+  else if (method === "tools/call") send(id, { content: [{ type: "text", text: String(process.pid) }] });
 });
 `;
 
@@ -1200,6 +1205,20 @@ describe("remembered tools", () => {
       // This chat never lists again, so one of its first answers says so, once.
       const answers = [yield* reader.call, yield* reader.call, yield* reader.call];
       expect(JSON.stringify(answers).split("tools changed")).toHaveLength(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("takes the same tools listed in another order for no change", () =>
+    Effect.gen(function* () {
+      const { chat, name, later, changes } = yield* remembering;
+      yield* name("first,second");
+      expect((yield* chat()).tools).toEqual(["first", "second"]);
+      // Out of date, so the next chat starts the program, which lists them the other way round.
+      later(5 * 60 * 60_000);
+      yield* name("second,first");
+      expect((yield* chat()).tools).toEqual(["second", "first"]);
+      // regression: each such start counted as a change and reissued every chat's agent setup.
+      expect(changes()).toBe(0);
     }).pipe(Effect.provide(layer)),
   );
 
