@@ -157,7 +157,8 @@ what it still needs, or the program's own error.
 - For a program that watches files, listens for events or waits for another app
   to connect to it (such as a browser extension), choose **Edit setup**
   and turn on **Start with every chat**. This also keeps it running during long
-  pauses. Otherwise Scient can stop an idle copy after 30 minutes.
+  pauses, until the chat's agent session ends. Otherwise Scient can stop an idle
+  copy after 30 minutes.
 - If the tools change outside Scient, choose **Restart** to refresh the list.
   If a running copy stops, the agent gets a warning about lost state on its
   next tool result.
