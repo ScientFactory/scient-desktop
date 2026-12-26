@@ -163,6 +163,18 @@ describe("whole blocks on the clipboard", () => {
 
   it("copies the source between whole blocks", () => {
     expect(latexSelectedBlocksSource(doc, 0, doc.content.size, projection, source)).toBe(source);
+    // A paragraph and the list after it, selected to the last item's last character: the
+    // copy held four plain paragraphs and no list.
+    const listed = "Before.\n\n\\begin{itemize}\n\\item One\n\\item Two\n\\end{itemize}";
+    const listProjection = projectLatexVisualDocument(listed);
+    const listDoc = schema.nodeFromJSON(listProjection.content);
+    let lastCharacter = 0;
+    listDoc.descendants((node, position) => {
+      if (node.isText) lastCharacter = position + node.nodeSize;
+    });
+    expect(latexSelectedBlocksSource(listDoc, 1, lastCharacter, listProjection, listed)).toBe(
+      listed,
+    );
   });
 
   it("leaves a selection that cuts into a block to the serializer", () => {
