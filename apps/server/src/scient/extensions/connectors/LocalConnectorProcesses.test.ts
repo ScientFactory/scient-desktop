@@ -1253,7 +1253,7 @@ describe("remembered tools", () => {
 
   it.live("starts no copy for a chat that never used the program when another chat's crashes", () =>
     Effect.gen(function* () {
-      const { chat, host } = yield* remembering;
+      const { chat, host, name, changes } = yield* remembering;
       const crashing = yield* chat();
       // Answered from what was remembered: this chat has no copy of its own.
       const idle = yield* chat({}, false, { client: "claude-code" });
@@ -1265,6 +1265,24 @@ describe("remembered tools", () => {
       // which started a copy that nothing ever called.
       expect(yield* idle.notices).toEqual([]);
       expect(host.running("con_named")).toBe(0);
+      // regression: the crash left nothing to compare with and no record of the idle chat, so
+      // other tools found by a new chat counted as no change and the idle chat never heard.
+      yield* name("second");
+      expect((yield* chat()).tools).toEqual(["second"]);
+      expect(changes()).toBe(1);
+      expect(yield* idle.notices).toMatchObject([{ method: "notifications/tools/list_changed" }]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("tells a chat answered from memory of a Restart after another chat's copy crashed", () =>
+    Effect.gen(function* () {
+      const { chat, host } = yield* remembering;
+      const crashing = yield* chat();
+      const idle = yield* chat({}, false, { client: "claude-code" });
+      yield* crashing.send("tools/call", { name: "crash" });
+      yield* host.stop("con_named", "Restarting.");
+      // regression: the crash dropped the idle chat's record, so the Restart passed it by.
+      expect(yield* idle.notices).toMatchObject([{ method: "notifications/tools/list_changed" }]);
     }).pipe(Effect.provide(layer)),
   );
 

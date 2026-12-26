@@ -521,7 +521,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   /**
    * Forgets what was remembered of a connector. `failed`: its program stopped or could not start,
    * which says nothing about its tools. Chats answered from memory are not told then: an agent
-   * told so lists again, and that would start a copy for every such chat at once.
+   * told so lists again, and that would start a copy for every such chat at once. They get no
+   * more answers from memory and stay on record, so a later change or Restart still reaches them.
    */
   const invalidate = Effect.fn("LocalConnectorHost.invalidate")(function* (
     connectorId: string,
@@ -529,6 +530,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     failed = false,
   ) {
     if (!catalogs || connectorId.startsWith("check_")) return;
+    if (failed) return yield* catalogs.expire(connectorId);
     yield* catalogs.clear(connectorId, keep);
     for (const agent of agents.values()) {
       if (
@@ -537,7 +539,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         !agent.discovery.entry.current()
       ) {
         delete agent.discovery;
-        if (!failed) announce(agent);
+        announce(agent);
       }
     }
   });

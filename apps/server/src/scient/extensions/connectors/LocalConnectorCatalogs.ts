@@ -116,6 +116,32 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
       }
     }).pipe(Effect.asVoid);
 
+  /**
+   * After a program stopped or could not start: nothing remembered of it is served again, but each
+   * list stays on disk without its fingerprint, so the next start can still tell (`staleTools`)
+   * whether the tools changed.
+   */
+  const expire = (id: string) =>
+    serialized(async () => {
+      const directory = NodePath.join(root, id);
+      for (const file of revisions.keys()) {
+        if (NodePath.dirname(file) === directory) revisions.delete(file);
+      }
+      for (const name of await NodeFSP.readdir(directory)) {
+        const file = NodePath.join(directory, name);
+        const raw: unknown = await NodeFSP.readFile(file, "utf8")
+          .then(JSON.parse)
+          .catch(() => undefined);
+        const kept =
+          object(raw) &&
+          (await NodeFSP.writeFile(file, JSON.stringify({ ...raw, fingerprint: "" })).then(
+            () => true,
+            () => false,
+          ));
+        if (!kept) await NodeFSP.rm(file, { force: true });
+      }
+    }).pipe(Effect.asVoid);
+
   const open = Effect.fn("LocalCatalogs.open")(function* (
     id: string,
     initialize: Message,
@@ -258,5 +284,5 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
       };
     });
   });
-  return { open, clear };
+  return { open, clear, expire };
 };
