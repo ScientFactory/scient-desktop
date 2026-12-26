@@ -56,7 +56,7 @@ export function NamedValueRows({
       </div>
       {values.map((item) => {
         const ValueInput = item.secret ? SecretInput : Input;
-        const retype = item.retype === true && item.value === "";
+        const retype = item.retype === true && item.value.trim() === "";
         return (
           <div key={item.id} className="flex items-center gap-2">
             <Input

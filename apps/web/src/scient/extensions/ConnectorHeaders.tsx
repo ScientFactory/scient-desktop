@@ -74,11 +74,9 @@ export function EditHeadersDialog({
     if (result._tag === "Success") return onClose();
     setError(commandFailureMessage(result, messages));
     // Sent again without its value, a header keeps its saved one: the new key would be lost
-    // silently. Each key that was sent has to be typed again first.
+    // silently. Each key that was sent has to be typed again first, whatever was typed since.
     setHeaders((current) =>
-      current.map((header) =>
-        sentKeys.has(header.id) && header.value === "" ? { ...header, retype: true } : header,
-      ),
+      current.map((header) => (sentKeys.has(header.id) ? { ...header, retype: true } : header)),
     );
   };
   return (

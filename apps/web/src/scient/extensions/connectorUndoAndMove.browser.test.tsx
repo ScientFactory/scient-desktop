@@ -133,12 +133,19 @@ it("asks for a header key again after a refused save, and checks names before se
   expect(state.update).not.toHaveBeenCalled();
   await expect.element(key).toHaveValue("new-tenant-key");
 
-  state.update.mockResolvedValueOnce(refusal("Host can't be set here."));
+  const answer = Promise.withResolvers<unknown>();
+  state.update.mockReturnValueOnce(answer.promise);
   await userEvent.fill(page.getByLabelText("Header name").last(), "Host");
   await userEvent.click(save);
-  await expect.element(page.getByRole("alert")).toHaveTextContent("Host can't be set here.");
-  // The key left the form with the refused save. Saving now would keep the old one.
+  // The key left the form with the save, which is then refused. Saving now would keep the old
+  // one, and so would spaces typed while the answer was on its way.
   await expect.element(key).toHaveValue("");
+  await userEvent.fill(key, "  ");
+  answer.resolve(refusal("Host can't be set here."));
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Host can't be set here.");
+  await expect.element(key).toHaveAttribute("aria-invalid", "true");
+  await expect.element(save).toBeDisabled();
+  await userEvent.fill(key, "");
   await expect.element(key).toHaveAttribute("placeholder", "Enter the key again");
   await expect.element(save).toBeDisabled();
 
