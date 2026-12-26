@@ -2880,10 +2880,12 @@ export function latexVisualMathSource(
       patchDisplaySource(attributes.numberingSource, attributes.tex) ?? attributes.numberingSource
     );
   const tex = attributes.tex;
+  // An empty body is one line break: a blank line inside a display does not build.
+  const body = tex.trim() ? `\n${tex}\n` : "\n";
   if (display && attributes.environment)
-    return `\\begin{${attributes.environment}}\n${tex}\n\\end{${attributes.environment}}`;
-  if (display && attributes.wrapper === "double-dollar") return `$$\n${tex}\n$$`;
-  if (display) return `\\[\n${tex}\n\\]`;
+    return `\\begin{${attributes.environment}}${body}\\end{${attributes.environment}}`;
+  if (display && attributes.wrapper === "double-dollar") return `$$${body}$$`;
+  if (display) return `\\[${body}\\]`;
   if (attributes.wrapper === "dollar") return `$${tex}$`;
   return `\\(${tex}\\)`;
 }
@@ -3245,8 +3247,13 @@ function nestsOuterDisplay(node: JSONContent): boolean {
   return node.content?.some(nestsOuterDisplay) ?? false;
 }
 
-/** Where a display's body sits between its own opening and closing delimiters. */
-export function displayMathBodyRange(source: string): { from: number; to: number } | null {
+/**
+ * Where a display's body sits between its own opening and closing delimiters, and `inner`,
+ * everything between them with the spacing around the body.
+ */
+export function displayMathBodyRange(
+  source: string,
+): { from: number; to: number; inner: { from: number; to: number } } | null {
   const lead = source.length - source.trimStart().length;
   const raw = source.trim();
   const environment = /^\\begin\{([^{}]+)\}/u.exec(raw);
@@ -3255,8 +3262,13 @@ export function displayMathBodyRange(source: string): { from: number; to: number
   const tail = environment ? `\\end{${environment[1]}}` : head === "\\[" ? "\\]" : "$$";
   if (!head || raw.length < head.length + tail.length || !raw.endsWith(tail)) return null;
   const inner = raw.slice(head.length, raw.length - tail.length);
-  const from = lead + head.length + (inner.length - inner.trimStart().length);
-  return { from, to: Math.max(from, lead + head.length + inner.trimEnd().length) };
+  const start = lead + head.length;
+  const from = start + (inner.length - inner.trimStart().length);
+  return {
+    from,
+    to: Math.max(from, start + inner.trimEnd().length),
+    inner: { from: start, to: start + inner.length },
+  };
 }
 
 /** An environment is its own wrapper; editor nodes carry the schema's default otherwise. */
@@ -3295,7 +3307,13 @@ function patchedDisplayMathBody(
     previous.source.slice(range.from, range.to) !== String(previous.node.attrs?.tex ?? "")
   )
     return undefined;
-  const body = replaceField(range, node.attrs.tex);
+  // A body that was or becomes empty has no spacing of its own to keep. Written between the
+  // line breaks of an empty display it would leave a blank line, which does not build.
+  const emptied = !String(previous.node.attrs?.tex ?? "").trim() || !node.attrs.tex.trim();
+  const eol = /\r?\n/u.exec(previous.source.slice(range.inner.from, range.inner.to))?.[0] ?? "";
+  const body = emptied
+    ? replaceField(range.inner, node.attrs.tex.trim() ? eol + node.attrs.tex + eol : eol)
+    : replaceField(range, node.attrs.tex);
   if (!star) return applyPatches(previous.source, [body]);
   const open = previous.source.slice(0, range.from).indexOf(`\\begin{${before}}`);
   const close = previous.source.slice(range.to).lastIndexOf(`\\end{${before}}`);
