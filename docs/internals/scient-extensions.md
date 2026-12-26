@@ -374,6 +374,10 @@ backed by the credential port, following MCP authorization 2025-11-25:
    without any text that repeats a header sent) and every sign-in starts from
    them. Without them an open probe means no sign-in is needed.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
+   When neither exists and the sign-in can't start, the error says the service
+   has no sign-in Scient can find and names the other routes (a request header,
+   or adding it again with an API key): a 401 with no metadata is usually a
+   server that takes a key.
 3. Client registration priority: pre-registered client (user-supplied client id,
    optional secret bound from Secrets) → DCR. CIMD is supported by the SDK and
    is enabled only once a Scient-controlled HTTPS client metadata document is

@@ -588,6 +588,10 @@ const handleVendor = async (
       }
       return json(response, 200, authServerMetadata(`${vendor.base}/as`));
     case "/.well-known/oauth-authorization-server":
+      if (vendor.discovery === "none") {
+        response.writeHead(404);
+        return response.end();
+      }
       return json(response, 200, authServerMetadata(vendor.base));
     case "/as/register": {
       const metadata = JSON.parse(await readBody(request)) as Record<string, unknown>;
@@ -1400,6 +1404,27 @@ describe("connector OAuth sign-in", () => {
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { auth: { type: "oauth" }, status: "connected" },
       ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("says a service has no sign-in when it refuses the handshake and describes none", () =>
+    Effect.gen(function* () {
+      vendor.discovery = "none";
+      const harness = yield* makeHarness();
+      // It takes a key header: 401 with no `WWW-Authenticate`, and no metadata anywhere.
+      const added = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/tenant/mcp` },
+      });
+      expect(added.nextStep).toBe("sign-in-required");
+      const failed = yield* Effect.flip(
+        harness.runtime.startSignIn({
+          connectorId: added.connector.connectorId,
+          callbackOrigin: CALLBACK_ORIGIN,
+        }),
+      );
+      expect(failed.message).toBe(
+        "This service has no sign-in that Scient can find. If it needs a key, add it as a request header, or add the service again with an API key.",
+      );
     }).pipe(Effect.provide(testLayer)),
   );
 

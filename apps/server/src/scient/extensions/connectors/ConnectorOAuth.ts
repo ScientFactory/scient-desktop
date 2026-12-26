@@ -484,7 +484,18 @@ export class ConnectorOAuthFlows {
         });
       }
     } catch (error) {
-      throw classifyFailure(error, "Sign-in could not be started");
+      const failure = classifyFailure(error, "Sign-in could not be started");
+      // No metadata describes a sign-in, so the refusal came from an address the SDK guessed.
+      throw failure.reason === "sign-in-failed" &&
+        discovery !== undefined &&
+        discovery.resourceMetadata === undefined &&
+        discovery.authorizationServerMetadata === undefined
+        ? new ConnectorOAuthError({
+            reason: "sign-in-failed",
+            message:
+              "This service has no sign-in that Scient can find. If it needs a key, add it as a request header, or add the service again with an API key.",
+          })
+        : failure;
     }
     // The browser opens this page outside the socket guard, so it passes the same address rule.
     if (isConnectorEgressRejected(checkConnectorUrl(authorizationUrl, input.policy))) {
