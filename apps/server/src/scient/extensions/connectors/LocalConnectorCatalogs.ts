@@ -63,6 +63,28 @@ export const toolsDigest = (list: Message | undefined) =>
     list?.nextCursor !== undefined,
   ]);
 
+/**
+ * Leaves of a file that can no longer be served only the digest of its tools, enough to tell a
+ * later list from them. It stays until a list is saved over it or the connector is cleared, so a
+ * start that fails in between does not lose it.
+ */
+const keepToolsDigest = async (file: string, raw: unknown) => {
+  const tools = !object(raw)
+    ? undefined
+    : complete(raw.list)
+      ? toolsDigest(raw.list)
+      : raw.staleTools;
+  if (typeof tools === "string") {
+    const written = await NodeFSP.writeFile(file, JSON.stringify({ staleTools: tools })).then(
+      () => true,
+      () => false,
+    );
+    if (written) return tools;
+  }
+  await NodeFSP.rm(file, { force: true });
+  return undefined;
+};
+
 // Check decoded JSON (including keys and encoded forms), with the same live credentials as
 // the proxy. Inherited keys and credentials embedded in a command are also unsafe on disk.
 const safe = (catalog: LocalCatalog, credentials: CredentialSet, extra: readonly string[]) => {
@@ -117,9 +139,9 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
     }).pipe(Effect.asVoid);
 
   /**
-   * After a program stopped or could not start: nothing remembered of it is served again, but each
-   * list stays on disk without its fingerprint, so the next start can still tell (`staleTools`)
-   * whether the tools changed.
+   * After a program stopped or could not start: nothing remembered of it is served again, but the
+   * digest of each list stays on disk, so a later start can still tell (`staleTools`) whether the
+   * tools changed.
    */
   const expire = (id: string) =>
     serialized(async () => {
@@ -132,13 +154,7 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
         const raw: unknown = await NodeFSP.readFile(file, "utf8")
           .then(JSON.parse)
           .catch(() => undefined);
-        const kept =
-          object(raw) &&
-          (await NodeFSP.writeFile(file, JSON.stringify({ ...raw, fingerprint: "" })).then(
-            () => true,
-            () => false,
-          ));
-        if (!kept) await NodeFSP.rm(file, { force: true });
+        await keepToolsDigest(file, raw);
       }
     }).pipe(Effect.asVoid);
 
@@ -245,8 +261,8 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
           }
         }
         if (!saved) {
-          if (object(raw) && complete(raw.list)) staleTools = toolsDigest(raw.list);
-          await discard();
+          advance();
+          staleTools = await keepToolsDigest(file, raw);
         }
       }
       return {
