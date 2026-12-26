@@ -718,7 +718,13 @@ describe("local connectors", () => {
       />,
     );
     await press("Run a command…");
+    await userEvent.fill(field<HTMLInputElement>("local-name"), "Lab notes");
     await userEvent.selectOptions(field<HTMLSelectElement>("local-project"), "project-lab");
+    await press("Back");
+    // The command's own name and project wait with it.
+    await press("Run a command…");
+    expect(field<HTMLInputElement>("local-name").value).toBe("Lab notes");
+    expect(field<HTMLSelectElement>("local-project").value).toBe("project-lab");
     await press("Back");
     // An imported server shows no project field, so a kept choice would limit it unseen.
     await press("From your other apps · 1");

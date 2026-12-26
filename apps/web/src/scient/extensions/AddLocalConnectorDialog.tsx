@@ -328,6 +328,8 @@ export function AddLocalConnectorDialog({
   const [displayName, setDisplayName] = useState(entry ? entryName(entry) : (command?.name ?? ""));
   /** The one project it is for; null for every project. */
   const [projectId, setProjectId] = useState<ProjectId | null>(null);
+  /** The name and project of the command left with Back, for coming back to it. */
+  const [commandDraft, setCommandDraft] = useState({ displayName, projectId });
   const projects = useAddProjects(environmentId);
   const [variables, setVariables] = useState<ReadonlyArray<NamedValue>>(command?.variables ?? []);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -965,6 +967,8 @@ export function AddLocalConnectorDialog({
                   title={gt`For developers: start a connector from the command that runs it, such as uvx my-server.`}
                   onClick={() => {
                     setError(null);
+                    setDisplayName(commandDraft.displayName);
+                    setProjectId(commandDraft.projectId);
                     setStep({ name: "command" });
                   }}
                 >
@@ -977,6 +981,7 @@ export function AddLocalConnectorDialog({
                   onClick={() => {
                     setError(null);
                     // They belong to the item just left. The next one may show neither field.
+                    if (step.name === "command") setCommandDraft({ displayName, projectId });
                     setDisplayName("");
                     setProjectId(null);
                     setStep({ name: "choose" });
