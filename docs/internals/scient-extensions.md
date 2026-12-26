@@ -368,6 +368,11 @@ backed by the credential port, following MCP authorization 2025-11-25:
    sign-in on the existing connector. Its name, projects and agents stay in
    place. Startup and Undo also repair older records marked as missing a key
    despite having no configured credential.
+   A service may answer the handshake without sign-in and still refuse a tool
+   call. The probe then says nothing about its sign-in, so the refused answer's
+   `WWW-Authenticate` hints are saved with the connector (`auth.challenge`,
+   without any text that repeats a header sent) and every sign-in starts from
+   them. Without them an open probe means no sign-in is needed.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
 3. Client registration priority: pre-registered client (user-supplied client id,
    optional secret bound from Secrets) → DCR. CIMD is supported by the SDK and

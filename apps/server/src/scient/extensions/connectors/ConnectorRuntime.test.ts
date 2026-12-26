@@ -124,6 +124,8 @@ interface Gate {
 interface FakeVendor {
   base: string;
   allowAnonymous?: boolean;
+  /** With `allowAnonymous`: only the handshake and listing are open; a tool call needs the sign-in. */
+  callsNeedSignIn?: boolean;
   validTokens: Set<string>;
   accessTokenTtlSeconds: number;
   refreshMode: "ok" | "invalid_grant" | "unavailable";
@@ -216,6 +218,9 @@ const authServerMetadata = (issuer: string) => ({
 
 const sse = (message: unknown) => `event: message\ndata: ${JSON.stringify(message)}\n\n`;
 
+const secureChallenge = () =>
+  `Bearer resource_metadata="${vendor.base}/.well-known/oauth-protected-resource/secure/mcp", scope="read"`;
+
 const handleMcp = async (
   request: NodeHttp.IncomingMessage,
   response: NodeHttp.ServerResponse,
@@ -279,6 +284,14 @@ const handleMcp = async (
     return;
   }
   const result = (value: unknown) => ({ jsonrpc: "2.0", id: message.id, result: value });
+  if (
+    vendor.callsNeedSignIn &&
+    message.method === "tools/call" &&
+    !vendor.validTokens.has(authorization.replace(/^Bearer /, ""))
+  ) {
+    response.writeHead(401, { "www-authenticate": secureChallenge() });
+    return void response.end();
+  }
   switch (message.method) {
     case "initialize":
       return json(
@@ -534,11 +547,7 @@ const handleVendor = async (
   if (url.pathname.startsWith("/gh/mcp")) return handleMcp(request, response, "Bearer");
   if (url.pathname.startsWith("/secure/mcp")) {
     if (vendor.allowAnonymous) return handleMcp(request, response, undefined);
-    return handleMcp(
-      request,
-      response,
-      `Bearer resource_metadata="${vendor.base}/.well-known/oauth-protected-resource/secure/mcp", scope="read"`,
-    );
+    return handleMcp(request, response, secureChallenge());
   }
   switch (url.pathname) {
     case "/tenant/mcp":
@@ -1364,6 +1373,34 @@ describe("connector OAuth sign-in", () => {
           result: { content: [{ text: "found" }] },
         });
       }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("signs in where a refused call said to, though the handshake asks for no sign-in", () =>
+    Effect.gen(function* () {
+      vendor.allowAnonymous = true;
+      vendor.callsNeedSignIn = true;
+      const first = yield* makeHarness();
+      const { connector } = yield* first.runtime.add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp` },
+      });
+      const { connectorId } = connector;
+      expect(connector).toMatchObject({ auth: { type: "none" }, status: "connected" });
+      first.delivered.add(connectorId);
+      expect(yield* readText(yield* first.proxy(connectorId, toolCall(1)))).toContain("sign in");
+      // After a restart too: what the refused call said is kept with the connector.
+      const harness = yield* makeHarness();
+      harness.delivered.add(connectorId);
+      expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
+        id: 2,
+        result: { content: [{ text: "found" }] },
+      });
+      // Signing in again starts there as well, instead of dropping the sign-in it has.
+      expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth" }, status: "connected" },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
   );
 
   it.live(
