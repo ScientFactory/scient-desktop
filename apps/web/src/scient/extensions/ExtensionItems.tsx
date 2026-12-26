@@ -358,73 +358,29 @@ export function ConnectorItem({
 
 /**
  * A registry or curated server. Once added it is its connector; until then
- * Connect adds it, or opens its page when it cannot be added here.
+ * Connect adds it, or opens its page when it cannot be added here. Its setup
+ * form stays open across that switch, for its check or sign-in step.
  */
 export function EntryItem({ entry }: { readonly entry: DiscoverEntry }) {
-  const { inventory } = useExtensionsEnvironment();
-  const connector =
-    entry.installedConnectorId === undefined
-      ? undefined
-      : inventory?.connectors.find((item) => item.connectorId === entry.installedConnectorId);
-  if (connector) return <ConnectorItem connector={connector} entry={entry} />;
-  return <NewEntryItem entry={entry} />;
-}
-
-function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
-  const gt = useGT();
-  const { environmentId, callbackOrigin } = useExtensionsEnvironment();
+  const { environmentId, callbackOrigin, inventory } = useExtensionsEnvironment();
   // The add form, with the agents chosen for it (none chosen: every agent).
   const [setup, setSetup] = useState<{
     readonly agents?: ReadonlyArray<ProviderInstanceId>;
   } | null>(null);
-  const actions = useAddEntry(entry);
-  const open = useOpenExtension();
-  const target: ExtensionTarget = { kind: "server", name: entry.name };
-  const name = entryName(entry);
+  const connector =
+    entry.installedConnectorId === undefined
+      ? undefined
+      : inventory?.connectors.find((item) => item.connectorId === entry.installedConnectorId);
   return (
     <>
-      <ExtensionRow
-        target={target}
-        name={name}
-        iconUrl={entry.iconUrl}
-        tagline={entryTagline(entry)}
-        status={actions.busy === "add" ? gt`Connecting…` : null}
-        trailing={
-          entry.installedConnectorId === undefined ? (
-            actions.canAdd || entryNeedsSetup(entry) ? (
-              <AddForAgents
-                name={name}
-                disabled={actions.locked}
-                onAdd={(agents) =>
-                  entryNeedsSetup(entry)
-                    ? setSetup(agents === undefined ? {} : { agents })
-                    : void actions.add(agents)
-                }
-                trigger={
-                  <Button size="sm" variant="outline" aria-label={gt`Connect ${{ name }}`}>
-                    {gt({ context: "verb, connects a service" })`Connect`}
-                  </Button>
-                }
-              />
-            ) : (
-              // Its page says why Scient can't connect it.
-              <Button
-                size="sm"
-                variant="ghost-muted"
-                aria-label={gt`Details for ${{ name }}`}
-                onClick={() => open(target)}
-              >
-                {gt`Details`}
-              </Button>
-            )
-          ) : null
-        }
-        feedback={
-          hasFeedback(actions.feedback, false) ? (
-            <ActionFeedback feedback={actions.feedback} />
-          ) : null
-        }
-      />
+      {connector ? (
+        <ConnectorItem connector={connector} entry={entry} />
+      ) : (
+        <NewEntryItem
+          entry={entry}
+          onSetup={(agents) => setSetup(agents === undefined ? {} : { agents })}
+        />
+      )}
       {setup ? (
         <AddConnectorDialog
           open
@@ -438,6 +394,61 @@ function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
         />
       ) : null}
     </>
+  );
+}
+
+function NewEntryItem({
+  entry,
+  onSetup,
+}: {
+  readonly entry: DiscoverEntry;
+  /** Opens the add form for the chosen agents; undefined when every agent was chosen. */
+  readonly onSetup: (agents: ReadonlyArray<ProviderInstanceId> | undefined) => void;
+}) {
+  const gt = useGT();
+  const actions = useAddEntry(entry);
+  const open = useOpenExtension();
+  const target: ExtensionTarget = { kind: "server", name: entry.name };
+  const name = entryName(entry);
+  return (
+    <ExtensionRow
+      target={target}
+      name={name}
+      iconUrl={entry.iconUrl}
+      tagline={entryTagline(entry)}
+      status={actions.busy === "add" ? gt`Connecting…` : null}
+      trailing={
+        entry.installedConnectorId === undefined ? (
+          actions.canAdd || entryNeedsSetup(entry) ? (
+            <AddForAgents
+              name={name}
+              disabled={actions.locked}
+              onAdd={(agents) =>
+                entryNeedsSetup(entry) ? onSetup(agents) : void actions.add(agents)
+              }
+              trigger={
+                <Button size="sm" variant="outline" aria-label={gt`Connect ${{ name }}`}>
+                  {gt({ context: "verb, connects a service" })`Connect`}
+                </Button>
+              }
+            />
+          ) : (
+            // Its page says why Scient can't connect it.
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              aria-label={gt`Details for ${{ name }}`}
+              onClick={() => open(target)}
+            >
+              {gt`Details`}
+            </Button>
+          )
+        ) : null
+      }
+      feedback={
+        hasFeedback(actions.feedback, false) ? <ActionFeedback feedback={actions.feedback} /> : null
+      }
+    />
   );
 }
 
