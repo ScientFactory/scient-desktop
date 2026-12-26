@@ -133,6 +133,8 @@ interface FakeVendor {
   refreshMode: "ok" | "invalid_grant" | "unavailable";
   refresh: Gate;
   exchange: Gate;
+  /** Holds every `initialize` answer. */
+  handshake: Gate;
   /** Tokens answered with HTTP 403: naming an auth error in JSON, or with a `WWW-Authenticate` challenge. */
   forbiddenTokens: Map<string, "json" | "challenge" | "invalid-token">;
   refreshCount: number;
@@ -296,6 +298,7 @@ const handleMcp = async (
   }
   switch (message.method) {
     case "initialize":
+      await passGate(vendor.handshake);
       return json(
         response,
         200,
@@ -664,6 +667,7 @@ const resetVendor = (base: string): FakeVendor => ({
   refreshMode: "ok",
   refresh: { gate: undefined, arrived: undefined },
   exchange: { gate: undefined, arrived: undefined },
+  handshake: { gate: undefined, arrived: undefined },
   forbiddenTokens: new Map(),
   refreshCount: 0,
   registrations: [],
@@ -1785,6 +1789,30 @@ describe("connector extra headers", () => {
         id: 2,
         result: { content: [{ text: "found" }] },
       });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps a sign-in that finished while saved headers were being checked", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { connector } = yield* harness.addSecure();
+      const { connectorId } = connector;
+      const { callback } = yield* harness.authorize(connectorId);
+      // The check after the save finds the handshake open, but only once the sign-in has landed.
+      vendor.allowAnonymous = true;
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      vendor.handshake = { gate: release.promise, arrived: arrived.resolve };
+      const saved = yield* harness.runtime
+        .update({ connectorId, headers: [{ name: "X-Org", value: "acme", secret: false }] })
+        .pipe(Effect.forkScoped);
+      yield* Effect.promise(() => arrived.promise);
+      expect((yield* harness.send(new Request(callback.href))).status).toBe(200);
+      release.resolve();
+      yield* Fiber.join(saved);
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth", issuer: `${vendor.base}/as` }, status: "connected" },
+      ]);
     }).pipe(Effect.provide(testLayer)),
   );
 

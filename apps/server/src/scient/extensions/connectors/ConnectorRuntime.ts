@@ -3271,16 +3271,27 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     );
   });
 
-  /** Its handshake was answered without a sign-in: it needs none, and is connected. */
-  const connectWithoutSignIn = (connectorId: ConnectorId) =>
-    updateRecord(connectorId, (current, updatedAt) => ({
-      ...current,
-      auth: { type: "none" },
-      authRevision: current.authRevision + 1,
-      status: "connected",
-      lastError: undefined,
-      updatedAt,
-    }));
+  /**
+   * Its handshake was answered without a sign-in: it needs none, and is connected. Only the
+   * record that was probed: a sign-in, new headers or a move since then has its own answer.
+   */
+  const connectWithoutSignIn = (probed: ConnectorRecord) =>
+    updateRecord(probed.connectorId, (current, updatedAt) =>
+      current.authRevision !== probed.authRevision ||
+      current.url !== probed.url ||
+      current.auth.type !== "oauth" ||
+      current.auth.credentialRef !==
+        (probed.auth.type === "oauth" ? probed.auth.credentialRef : undefined)
+        ? current
+        : {
+            ...current,
+            auth: { type: "none" },
+            authRevision: current.authRevision + 1,
+            status: "connected",
+            lastError: undefined,
+            updatedAt,
+          },
+    );
 
   const startSignInSteps: ConnectorRuntimeShape["startSignIn"] = Effect.fn(
     "ConnectorRuntime.startSignIn",
@@ -3309,7 +3320,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     // A handshake that asks for no sign-in can't say where one is; a request it refused did.
     const challenge = probe.type === "open" ? record.auth.challenge : undefined;
     if (probe.type === "open" && challenge === undefined) {
-      yield* connectWithoutSignIn(record.connectorId);
+      yield* connectWithoutSignIn(record);
       return yield* extensionsError(
         "invalid-input",
         `${record.displayName} does not require sign-in; it is now connected.`,
@@ -4057,7 +4068,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         headers: { ...sentHeadersOf(record), ...headerFields(extra) },
       }),
     );
-    if (probe.type === "open") yield* connectWithoutSignIn(connectorId);
+    if (probe.type === "open") yield* connectWithoutSignIn(record);
   });
 
   const test: ConnectorRuntimeShape["test"] = (input) => runTest(input);
