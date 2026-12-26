@@ -320,7 +320,7 @@ export function ScientFileFreshnessNotices(props: {
 export function ScientFileFreshnessStatus(
   props: Parameters<typeof ScientFileFreshnessNotices>[0] & {
     readonly pending: boolean;
-    readonly draftStatus?: { label: string; detail: string } | null;
+    readonly draftStatus?: { label: string; detail: string; quiet?: boolean } | null;
     /** A failed save is waiting for an automatic retry. */
     readonly retrying?: boolean;
     /**
@@ -354,7 +354,8 @@ export function ScientFileFreshnessStatus(
       ? retainedAttentionCopy(attention, messages)
       : null;
   const draft = props.draftStatus;
-  const needsAttention = retainedAttention !== null || conflict || failed || readFailed || !!draft;
+  const needsAttention =
+    retainedAttention !== null || conflict || failed || readFailed || (!!draft && !draft.quiet);
   const retrying = !needsAttention && props.pending && props.retrying === true;
   // The short label is the button's text; the status is its full name.
   const [label, status] = retainedAttention
@@ -387,7 +388,7 @@ export function ScientFileFreshnessStatus(
       >
         {needsAttention ? (
           <AlertTriangle className="size-3.5" aria-hidden="true" />
-        ) : props.pending ? (
+        ) : props.pending || draft ? (
           <RefreshCw className="size-3.5" aria-hidden="true" />
         ) : (
           <Check className="size-3.5" aria-hidden="true" />
