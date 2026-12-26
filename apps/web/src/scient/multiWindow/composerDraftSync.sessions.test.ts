@@ -633,6 +633,8 @@ describe("composer drafts across app windows", () => {
     { prompt: "", target: "draft" },
     { prompt: "Next", target: "thread" },
     { prompt: "Next", target: "thread", senderPick: "access" },
+    { prompt: "Next", target: "thread", senderPick: "access", cleared: "sent" },
+    { prompt: "Next", target: "thread", senderPick: "access", cleared: "erased", reverse: true },
     { prompt: "Next", target: "thread", senderPick: "access", edited: "Next!" },
     { prompt: "Next", target: "thread", senderPick: "access", edited: "Next!", reply: "Next" },
     { prompt: "Next", target: "thread", senderPick: "plan" },
@@ -640,21 +642,38 @@ describe("composer drafts across app windows", () => {
     { prompt: "Next", target: "draft", senderPick: "plan" },
   ])(
     "keeps both windows' settings when finalizing a follow-up (%j)",
-    async ({ prompt, target, senderPick, edited, reply }) => {
+    async ({ prompt, target, senderPick, edited, reply, cleared, reverse }) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
       startPromotion(first, prompt);
       const state = first.store.getState();
-      if (prompt) state.setRuntimeMode(draftId, "full-access");
+      if (prompt) state.setRuntimeMode(draftId, reverse ? "approval-required" : "full-access");
       first.flush();
       using second = await openDraftWindow(storage);
       const sender = second.store.getState();
-      if (senderPick === "access") sender.setRuntimeMode(draftId, "approval-required");
+      const runtimeMode = reverse ? "full-access" : "approval-required";
+      if (senderPick === "access") sender.setRuntimeMode(draftId, runtimeMode);
       if (senderPick === "plan") sender.setInteractionMode(draftId, "plan");
+      const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.1");
+      if (cleared) {
+        first.finalizePromotion(reserved);
+        state.setModelSelection(reserved, createModelSelection(model.instanceId, "gpt-5"), {
+          explicit: true,
+        });
+        first.flush();
+        second.receiveStorageEvent();
+      }
       second.finalizePromotion(reserved);
-      if (senderPick === "access") state.setInteractionMode(draftId, "plan");
-      else state.setRuntimeMode(draftId, "approval-required");
-      if (target === "thread") first.finalizePromotion(reserved);
+      if (cleared) {
+        state.setInteractionMode(reserved, "plan");
+        state.setModelSelection(reserved, model, { explicit: true });
+        if (cleared === "sent") state.clearComposerContent(reserved, { sent: true });
+        else first.setPrompt("reserved", "");
+      } else {
+        if (senderPick === "access") state.setInteractionMode(draftId, "plan");
+        else state.setRuntimeMode(draftId, "approval-required");
+        if (target === "thread") first.finalizePromotion(reserved);
+      }
       first.flush();
       if (edited) sender.setPrompt(reserved, edited);
       const upload = senderPick ? Promise.withResolvers<void>() : null;
@@ -663,11 +682,18 @@ describe("composer drafts across app windows", () => {
       second.flush();
       await Promise.resolve();
       const expected = {
-        runtimeMode: "approval-required",
+        runtimeMode,
         ...(upload && { interactionMode: "plan" }),
+        ...(cleared && {
+          modelSelectionByProvider: { codex: model },
+          modelSelectionExplicit: true,
+        }),
       };
       expect(readStored(storage).state.draftsByThreadKey).toEqual({
-        [threadKey("reserved")]: expect.objectContaining({ ...expected, prompt: edited ?? prompt }),
+        [threadKey("reserved")]: expect.objectContaining({
+          ...expected,
+          prompt: cleared ? "" : (edited ?? prompt),
+        }),
       });
       const live = { ...expected, prompt: upload ? "" : prompt };
       expect(sender.getComposerDraft(reserved)).toMatchObject(live);

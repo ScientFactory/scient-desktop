@@ -983,17 +983,17 @@ export function createComposerDraftCrossWindowSync<
           (empty || sameMessage(entriesOf(previous), entriesOf(latest)))
         ) {
           const destinationDirty = snapshot.dirty.draftsByThreadKey.includes(destination);
-          // A skipped upload fallback leaves the stored message in place. Its
-          // settings belong to the other window, so compare our own picks instead.
-          const own =
-            !destinationDirty && savingFallback(destination)
-              ? ours.draftsByThreadKey[destination]
-              : moved;
-          // Once we saw the thread, its merge above already accounts for picks
-          // made after finalization, even a switch back to the draft's old value.
-          const settings = seenThread
-            ? draftSettings(moved)
-            : mergeDraftSettings(own, previous, latest);
+          // A skipped upload fallback bypassed the thread merge above. Keep the
+          // saved message, but compare our picks with the last settings we saw.
+          const skippedFallback = !destinationDirty && savingFallback(destination);
+          const settings =
+            seenThread && !skippedFallback
+              ? draftSettings(moved)
+              : mergeDraftSettings(
+                  skippedFallback ? ours.draftsByThreadKey[destination] : moved,
+                  seenThread ? synced.draftsByThreadKey.get(destination) : previous,
+                  latest,
+                );
           // Only retire the unchanged message. A new edit or pending upload is local work.
           const live = state.draftsByThreadKey[destination];
           const cleared =
