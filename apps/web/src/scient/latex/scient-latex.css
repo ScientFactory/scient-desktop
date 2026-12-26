@@ -2834,7 +2834,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-bibliography-preview ol {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  /* An author-year label can be longer than the line: it wraps and the entry keeps its width. */
+  grid-template-columns: fit-content(35%) minmax(0, 1fr);
   list-style: none;
   padding: 0;
   margin: 0;
@@ -2849,6 +2850,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-bibliography-label {
   min-width: 1.5em;
+  overflow-wrap: anywhere;
   text-align: right;
 }
 .scient-latex-bibliography-preview li[data-reference-highlight] {
