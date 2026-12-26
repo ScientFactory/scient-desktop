@@ -394,12 +394,13 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it.each(["text", "settings only", "picture arriving"])(
+  it.each(["text", "leading whitespace", "another blank line", "picture arriving"])(
     "keeps the thread's newer access and model on a second promotion (%s)",
     async (content) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
-      const prompt = content === "text" ? "Next" : "";
+      const prompt = content === "text" ? "Next" : content === "another blank line" ? "\n" : "";
+      const typing = content === "leading whitespace" || content === "another blank line";
       startPromotion(first, prompt);
       const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
       const newer = createModelSelection(model.instanceId, "gpt-5.1");
@@ -423,6 +424,7 @@ describe("composer drafts across app windows", () => {
         expect(imageKey).toBeDefined();
         storage.removeItem(imageKey!);
       }
+      if (typing) first.store.getState().setPrompt(draftId, "\n\n");
       first.finalizePromotion(reserved);
       first.flush();
       await Promise.resolve();
@@ -434,7 +436,7 @@ describe("composer drafts across app windows", () => {
       using reopened = await openDraftWindow(storage);
       for (const app of [first, second, reopened]) {
         expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
-          prompt,
+          prompt: typing ? "\n\n" : prompt,
           persistedAttachments: content === "picture arriving" ? [original] : [],
           runtimeMode: "approval-required",
           modelSelectionByProvider: { codex: newer },

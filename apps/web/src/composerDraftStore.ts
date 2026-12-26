@@ -2066,9 +2066,12 @@ function removeDraftThreadReferences(
     // has no message to replace the thread's follow-up.
     let moved = removedComposerDraft;
     if (existingDestination) {
-      const content = composerDraftHasUserContent(removedComposerDraft)
-        ? removedComposerDraft
-        : existingDestination;
+      // Keep leading blank lines as the user types unless the thread has a reply.
+      const content =
+        !composerDraftHasUserContent(removedComposerDraft) &&
+        (!removedComposerDraft.prompt || composerDraftHasUserContent(existingDestination))
+          ? existingDestination
+          : removedComposerDraft;
       moved = {
         ...composerDraftContent(content),
         ...composerCrossWindowSync.mergePromotedSettings(
