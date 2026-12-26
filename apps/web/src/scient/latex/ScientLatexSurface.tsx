@@ -1180,7 +1180,9 @@ function LatexSurface(
     const bound = sourceBinding.current;
     const current = persistence.getSnapshot();
     if (bound === null) return refuse(gt`The source snapshot is unavailable.`);
-    if (current.editingBlocked || current.conflict !== null || sourceRecovery.blocked)
+    // A change elsewhere never stops the author's text: the session keeps it
+    // and offers the other version.
+    if (current.editingBlocked || sourceRecovery.blocked)
       return refuse(gt`The source session is waiting for recovery or another operation.`);
     if (
       request.snapshot.id !== bound.snapshot.id ||
@@ -2010,7 +2012,7 @@ function LatexSurface(
           return;
         }
         const saved = await Promise.all([
-          persistence?.flushNow({ stopOnConflict: true }) ?? true,
+          persistence?.flushNow() ?? true,
           saveVisualProject.current?.() ?? true,
         ]);
         if (!saved.every(Boolean)) {
@@ -3130,12 +3132,13 @@ function LatexSurface(
                             environmentId={props.environmentId}
                             cwd={props.cwd}
                             relativePath={props.relativePath}
+                            // Typing goes on through a conflict or a failed save:
+                            // the session's notice asks, and the draft is kept.
                             disabled={
                               props.truncated ||
                               persistence === null ||
                               renaming ||
-                              sourceRecovery.blocked ||
-                              sourceNeedsAttention
+                              sourceRecovery.blocked
                             }
                             onEdit={handleVisualEdit}
                             flushReferenceEdits={persistence?.flushNow}
