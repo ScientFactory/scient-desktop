@@ -93,10 +93,14 @@ export function useAccountService(service: AccountService) {
       ]),
     );
     for (const { instanceId } of routes)
-      void act({
-        environmentId,
-        input: { instanceId, action: { type: "refresh-inventory", connectionsOnly: true } },
-      }).then((result) => {
+      void act(
+        {
+          environmentId,
+          input: { instanceId, action: { type: "refresh-inventory", connectionsOnly: true } },
+        },
+        // An agent's checks run one at a time, so one that never answers must not hold the next.
+        { signal: AbortSignal.timeout(AGENT_CHECK_WAIT_MS) },
+      ).then((result) => {
         // A later check of the same agent has its own wait.
         if (result._tag === "Failure" && registry.get(atom).get(instanceId) === until)
           registry.set(atom, new Map(registry.get(atom)).set(instanceId, 0));

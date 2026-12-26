@@ -125,6 +125,8 @@ it("stops waiting for an agent whose check failed, and keeps its account's page 
   await using screen = await render(fixture.page);
   expect(screen.container.textContent).toContain("Checking…");
   await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+  // An agent's checks queue, so each gives up in time for the next.
+  expect(act).toHaveBeenCalledWith(expect.anything(), { signal: expect.any(AbortSignal) });
   await expect.element(screen.getByText("Unavailable")).toBeVisible();
   expect(screen.container.textContent).not.toContain("Checking…");
   // Unknown is not empty: Claude's connectors may be there, or none yet.
