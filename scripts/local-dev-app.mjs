@@ -814,7 +814,11 @@ export async function guardIdentityHome(
  */
 export async function shareDevelopmentIdentity(
   paths,
-  { loadIdentity = () => import("./dev-identity.mjs"), writeLine = console.log } = {},
+  {
+    loadIdentity = () => import("./dev-identity.mjs"),
+    writeLine = console.log,
+    notify = showDevelopmentNotice,
+  } = {},
 ) {
   let identity;
   try {
@@ -850,6 +854,34 @@ export async function shareDevelopmentIdentity(
     const notice = await identity.identityUpdateNotice?.();
     if (notice) writeLine(notice);
   }
+  // The launch log is rarely read, so what needs the owner also shows on screen, once per change.
+  if (result.newNotice)
+    notify(`In the installed app: ${result.refreshNotice}. Run pnpm dev:identity refresh --apply.`);
+  if (result.status !== "disabled") {
+    const problem = await identity.sharedSignInProblem?.();
+    if (problem) {
+      writeLine(problem);
+      notify(problem);
+    }
+  }
+}
+
+/** A macOS notification, which never takes focus. A missing one is no reason to stop a start. */
+function showDevelopmentNotice(message) {
+  if (hostPlatform !== "darwin") return;
+  NodeChildProcess.spawnSync(
+    "/usr/bin/osascript",
+    [
+      "-e",
+      "on run argv",
+      "-e",
+      'display notification (item 1 of argv) with title "Scient dev app"',
+      "-e",
+      "end run",
+      message,
+    ],
+    { stdio: "ignore", timeout: 5_000 },
+  );
 }
 
 async function runApp() {

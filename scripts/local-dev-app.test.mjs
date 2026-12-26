@@ -511,6 +511,30 @@ describe("local dev app identity", () => {
     assert.deepEqual(lines, ["Update available"]);
   });
 
+  it("shows on screen what needs the owner, once per change", async () => {
+    const shown = [];
+    const start = (result, problem) =>
+      shareDevelopmentIdentity(
+        { stateRoot: "/repo/.scient-next" },
+        {
+          loadIdentity: async () => ({
+            importDevIdentity: async () => ({ refreshNotice: "2 new connectors", ...result }),
+            describeImport: () => undefined,
+            sharedSignInProblem: async () => problem,
+          }),
+          writeLine: () => {},
+          notify: (message) => shown.push(message),
+        },
+      );
+    await start({ status: "imported", newNotice: true });
+    await start({ status: "imported", newNotice: false });
+    await start({ status: "imported", newNotice: false }, "Not running");
+    await start({ status: "disabled" }, "Not running");
+    assert.equal(shown.length, 2);
+    assert.match(shown[0], /2 new connectors.*refresh --apply/u);
+    assert.equal(shown[1], "Not running");
+  });
+
   it("does not start the identity home while a seed fills it", async () => {
     let error;
     try {
