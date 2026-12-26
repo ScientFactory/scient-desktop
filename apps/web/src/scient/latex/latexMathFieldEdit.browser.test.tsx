@@ -42,11 +42,11 @@ async function _cleanupFixture0(_fixture: _Fixture) {
   clearVisualDraft(draftKey);
 }
 
-/** Opens the only formula's editor; its caret is at the end. */
-async function openField(_fixture: _Fixture): Promise<MathfieldElement> {
+/** Opens the last formula's editor, or the first one's; its caret is at the end. */
+async function openField(_fixture: _Fixture, first = false): Promise<MathfieldElement> {
   let position = -1;
   editor(_fixture).state.doc.descendants((node, at) => {
-    if (node.type.name === "latexDisplayMath") position = at;
+    if (node.type.name === "latexDisplayMath" && (position < 0 || !first)) position = at;
   });
   editor(_fixture).commands.setNodeSelection(position);
   let field: MathfieldElement | null = null;
@@ -226,6 +226,20 @@ describe("an edit in the mounted math field", () => {
       expect(_fixture.source).toBe(original.replace(formula, saved));
     },
   );
+
+  it("starts new text after Escape from an equation that another equation follows", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await mount(_fixture, "Before.\n\n\\[a + b\\]\n\\[c + d\\]\n\nAfter.");
+    await openField(_fixture, true);
+    await userEvent.keyboard("{Escape}");
+    await advanceAdmissionClock(300);
+    await userEvent.keyboard("T");
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock(100);
+      expect(_fixture.source).toMatch(/\\\[a \+ b\\\]\s+T\s+\\\[c \+ d\\\]/u);
+    });
+  });
 });
 
 // SCIENT-FORK:START ? use the mounted owner and admission clock above.
