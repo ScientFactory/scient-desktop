@@ -362,7 +362,7 @@ export function createComposerDraftCrossWindowSync<
   const syncedImages = new Map<string, unknown[]>();
   // A reply can be visible before its sent attachments are removed from storage.
   // Keep the raw reply for the first local edit, and the sent version for cleanup.
-  const adoptedReplies = new Map<string, Entries>();
+  const adoptedReplies = new Map<string, { reply: Entries; sent: Entries; active: boolean }>();
   // Partialize can drop an entry without its memory reference changing (an open preview closed).
   let lastOurs: P | null = null;
   // Until the editor adopts the cleaned draft, another keystroke or a failed
@@ -550,6 +550,10 @@ export function createComposerDraftCrossWindowSync<
 
   function savedEdit(key: string, stored: P) {
     const saved = stored.draftsByThreadKey?.[key] as PersistedDraft | undefined;
+    // Undo in the other editor can restore the sent text after this window
+    // has already adopted (and possibly cleared) its replacement.
+    const adopted = adoptedReplies.get(key);
+    if (adopted && saved && sameMessage(adopted.sent, saved)) return null;
     const previous = entriesOf(synced.draftsByThreadKey.get(key));
     // A recovered draft may still have the pending file in memory. A cleared
     // reply has already given it to the sender. Its saved stub is unusable.
@@ -592,7 +596,7 @@ export function createComposerDraftCrossWindowSync<
     const draft = entriesOf(own);
     const previous = entriesOf(baseline);
     const saved = entriesOf(stored);
-    const cleared = options.clearedKeys.has(key) && !adoptedReplies.has(key);
+    const cleared = options.clearedKeys.has(key) && !adoptedReplies.get(key)?.active;
     const images = syncedImages.get(key) ?? [];
     // An empty thread has no row after a send. A vanished draft session,
     // however, is resolved separately by the discard and promotion paths.
@@ -1123,7 +1127,11 @@ export function createComposerDraftCrossWindowSync<
             deleteIfUnchanged[section].has(key) &&
             options.hasLiveContent(store.getState().draftsByThreadKey[key])
           ) {
-            adoptedReplies.set(key, entriesOf(remote[key]));
+            adoptedReplies.set(key, {
+              reply: entriesOf(remote[key]),
+              sent: adoptedReplies.get(key)?.sent ?? entriesOf(synced.draftsByThreadKey.get(key)),
+              active: true,
+            });
             continue;
           }
           recordSync(section, key, remote, lastOurs);
@@ -1147,8 +1155,11 @@ export function createComposerDraftCrossWindowSync<
     store.subscribe((next, previous) => {
       if (applyingRemote) return;
       markChangedKeys(next.draftsByThreadKey, previous.draftsByThreadKey, (key) => {
-        const reply = adoptedReplies.get(key);
-        if (reply && deleteIfUnchanged.draftsByThreadKey.has(key)) {
+        const adopted = adoptedReplies.get(key);
+        // A second clear starts a new message, even before the cleanup write.
+        if (adopted && !options.hasLiveContent(next.draftsByThreadKey[key])) adopted.active = false;
+        if (adopted && deleteIfUnchanged.draftsByThreadKey.has(key)) {
+          const { reply } = adopted;
           synced.draftsByThreadKey.set(key, reply);
           syncedImages.set(
             key,

@@ -610,6 +610,54 @@ describe("composer drafts across app windows", () => {
     },
   );
 
+  it.each(["send", "flush before send", "undo and erase"])(
+    "keeps a second clear separate from the reply waiting for cleanup (%s)",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      const { ref, saved, other, changed } = await savePhoto(sender, "Original");
+      using editor = await openDraftWindow(storage);
+      const upload = Promise.withResolvers<void>();
+      const state = sender.store.getState();
+      state.clearComposerContent(ref, { sent: true, keepSavedUntil: upload.promise });
+      sender.flush();
+      editor.setPrompt("shared", "Original late");
+      editor.flush();
+      sender.receiveStorageEvent();
+      expect(sender.prompt("shared")).toBe("Original late");
+      if (action === "undo and erase") {
+        editor.setPrompt("shared", "Original");
+        editor.flush();
+        sender.receiveStorageEvent();
+        sender.setPrompt("shared", "");
+      } else {
+        if (action === "flush before send") sender.flush();
+        state.clearComposerContent(ref, { sent: true });
+        const remote = editor.store.getState();
+        remote.addImage(ref, {
+          ...other,
+          type: "image",
+          file: new File(["x"], other.name, { type: other.mimeType }),
+          previewUrl: "blob:other",
+        });
+        await remote.syncPersistedAttachments(ref, [saved, { ...other, dataUrl: changed.dataUrl }]);
+        editor.flush();
+        sender.setPrompt("shared", "Next");
+      }
+      upload.resolve();
+      await upload.promise;
+      sender.flush();
+      await Promise.resolve();
+      editor.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [sender, editor, reopened]) {
+        const draft = app.store.getState().getComposerDraft(ref);
+        if (action === "undo and erase") expect(draft).toBeNull();
+        else expect(draft).toMatchObject({ prompt: "Next", images: [], persistedAttachments: [] });
+      }
+    },
+  );
+
   it.each([false, true])(
     "keeps an incoming reply picture during sent picture cleanup (typing: %s)",
     async (typing) => {
