@@ -4866,6 +4866,28 @@ describe("connectors agents make and fix", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("clears a local setting sent empty and keeps one that is left out", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "agent-made");
+      yield* writeConnectorFolder(work, { version: "1.0.0", keyRequired: false, region: true });
+      const saved = yield* harness.runtime.saveFolder({ folder: work }, undefined);
+      const connectorId = saved.connector.connectorId;
+      const setRegion = (settings: Record<string, string>) =>
+        harness.runtime.update({ connectorId, localSetup: { settings, keys: {} } }).pipe(
+          Effect.andThen(harness.runtime.list()),
+          Effect.map(
+            ({ connectors }) =>
+              connectors[0]!.local?.setup.find((item) => item.field.key === "region")?.value,
+          ),
+        );
+      expect(yield* setRegion({ region: "eu" })).toBe("eu");
+      expect(yield* setRegion({})).toBe("eu");
+      // regression: the empty answer was skipped and the saved one merged back.
+      expect(yield* setRegion({ region: "" })).toBeUndefined();
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("never copies through a link out of the chat's folder", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

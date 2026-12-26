@@ -1018,7 +1018,10 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return true;
   });
 
-  /** New settings and keys for an existing connector; answers it leaves out are kept. */
+  /**
+   * New settings and keys for an existing connector. Answers it leaves out are kept; a setting
+   * sent empty is cleared.
+   */
   const setup = Effect.fn("LocalConnectors.setup")(function* (
     record: ConnectorRecord,
     input: {
@@ -1041,9 +1044,12 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     });
     const signIn = yield* chooseSignIn(manifest, local.signIn, input.signIn);
     const { signIn: _signIn, signInNeedsUser: _needsUser, ...rest } = local;
+    const kept = Object.entries(local.settings).filter(
+      ([key]) => !Object.hasOwn(input.settings, key) || isAnswered(input.settings[key]),
+    );
     return {
       ...rest,
-      settings: { ...local.settings, ...settings },
+      settings: { ...Object.fromEntries(kept), ...settings },
       ...(input.startWithEveryChat === undefined
         ? {}
         : { startWithEveryChat: input.startWithEveryChat }),
