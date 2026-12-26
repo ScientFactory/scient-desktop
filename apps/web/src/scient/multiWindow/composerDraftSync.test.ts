@@ -2327,34 +2327,54 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it("keeps the thread's newer access and model when a second window moves the same follow-up", async () => {
-    const storage = sharedLocalStorage();
-    using first = await openDraftWindow(storage);
-    startPromotion(first, "Next");
-    const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
-    const newer = createModelSelection(model.instanceId, "gpt-5.1");
-    first.store.getState().setRuntimeMode(draftId, "full-access");
-    first.store.getState().setModelSelection(draftId, model, { explicit: true });
-    first.flush();
-    using second = await openDraftWindow(storage);
-    second.finalizePromotion(reserved);
-    second.flush();
-    second.store.getState().setRuntimeMode(reserved, "approval-required");
-    second.store.getState().setModelSelection(reserved, newer, { explicit: true });
-    second.flush();
-    first.finalizePromotion(reserved);
-    first.flush();
-    await Promise.resolve();
-    second.receiveStorageEvent();
-    using reopened = await openDraftWindow(storage);
-    for (const app of [first, second, reopened]) {
-      expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
-        prompt: "Next",
-        runtimeMode: "approval-required",
-        modelSelectionByProvider: { codex: newer },
-      });
-    }
-  });
+  it.each(["text", "settings only", "picture arriving"])(
+    "keeps the thread's newer access and model on a second promotion (%s)",
+    async (content) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const prompt = content === "text" ? "Next" : "";
+      startPromotion(first, prompt);
+      const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+      const newer = createModelSelection(model.instanceId, "gpt-5.1");
+      first.store.getState().setRuntimeMode(draftId, "full-access");
+      first.store.getState().setModelSelection(draftId, model, { explicit: true });
+      first.flush();
+      using second = await openDraftWindow(storage);
+      if (content === "picture arriving") {
+        attachPhoto(second);
+        await second.store.getState().syncPersistedAttachments(draftId, [original]);
+      }
+      second.finalizePromotion(reserved);
+      second.flush();
+      second.store.getState().setRuntimeMode(reserved, "approval-required");
+      second.store.getState().setModelSelection(reserved, newer, { explicit: true });
+      second.flush();
+      const imageKey =
+        readStored(storage).state.draftsByThreadKey[threadKey("reserved")]?.attachments?.[0]
+          ?.dataUrl;
+      if (content === "picture arriving") {
+        expect(imageKey).toBeDefined();
+        storage.removeItem(imageKey!);
+      }
+      first.finalizePromotion(reserved);
+      first.flush();
+      await Promise.resolve();
+      if (imageKey) {
+        storage.setItem(imageKey, original.dataUrl);
+        first.receiveStorageEvent(imageKey);
+      }
+      second.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [first, second, reopened]) {
+        expect(app.store.getState().getComposerDraft(reserved)).toMatchObject({
+          prompt,
+          persistedAttachments: content === "picture arriving" ? [original] : [],
+          runtimeMode: "approval-required",
+          modelSelectionByProvider: { codex: newer },
+        });
+      }
+    },
+  );
 
   it.each([
     { setting: "access", event: "before" },

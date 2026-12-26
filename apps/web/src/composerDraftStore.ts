@@ -2065,7 +2065,7 @@ function removeDraftThreadReferences(
     // Prefer local attachment bytes for the same message. A settings-only draft
     // has no message to replace the thread's follow-up.
     let moved = removedComposerDraft;
-    if (existingDestination && composerDraftHasUserContent(existingDestination)) {
+    if (existingDestination) {
       const content = composerDraftHasUserContent(removedComposerDraft)
         ? removedComposerDraft
         : existingDestination;
