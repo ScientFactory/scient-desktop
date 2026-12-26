@@ -55,6 +55,14 @@ export const OMP_LOOP_NEEDS_PROMPT =
 export const isOmpLoopSwitchOutput = (output: string): boolean =>
   /^Loop mode (?:enabled|disabled)\.$/u.test(output.trim());
 
+/** The agent's answer to `/loop off`, whether or not a loop was on. */
+export const isOmpLoopOffAnswer = (output: string): boolean =>
+  /^Loop mode (?:disabled|is off)\.$/u.test(output.trim());
+
+/** Whether a `loop_updated` frame leaves a loop running: its prompt will be sent again. */
+export const ompLoopRuns = (event: unknown): boolean =>
+  Option.getOrUndefined(decodeLoopUpdated(event))?.raw.loop?.state === "running";
+
 /** What to show when the agent sends the loop prompt again. */
 export const ompLoopRepeatNotice = (loop: OrchestrationV2ProviderLoop): string => {
   if (loop.remaining === undefined) return "Loop: sent the prompt again.";
@@ -68,11 +76,14 @@ const AGENT_ENDINGS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^Loop time limit reached\. Loop mode disabled\.$/u, "Loop ended: it reached its time limit."],
   [/^Loop mode disabled: the session changed\.$/u, "Loop ended: the conversation changed."],
 ];
+/** Any other reason the agent gives for ending a loop: "Loop mode disabled: <reason>". */
+const AGENT_ENDING_REASON = /^Loop mode disabled: /u;
 
 /** A loop notice in Scient's words; any other text stays as the agent wrote it. */
 export const ompLoopNotice = (message: string): string => {
   const text = message.trim();
   for (const [pattern, own] of AGENT_ENDINGS) if (pattern.test(text)) return own;
+  if (AGENT_ENDING_REASON.test(text)) return text.replace(AGENT_ENDING_REASON, "Loop ended: ");
   return text.replace(/\s*Loop mode disabled\.$/u, " The loop ended.");
 };
 
@@ -117,6 +128,17 @@ export class OmpLoopTracker {
       case "paused":
         return { ...this.#show(null), end: {} };
     }
+  }
+
+  /** A loop is on without a prompt: it would take the next message of any kind as its own. */
+  get armed(): boolean {
+    return this.#state === "waiting" || this.#state === "paused";
+  }
+
+  /** The agent confirmed the loop is off. */
+  ended(): void {
+    this.#state = "off";
+    this.#shown = null;
   }
 
   /** A turn ended: a loop still waiting for its prompt would take the next message of any kind. */

@@ -75,6 +75,7 @@ import {
   OMP_LOOP_OFF_COMMAND,
   type OmpLoopStep,
   OmpLoopTracker,
+  isOmpLoopOffAnswer,
   isOmpLoopSwitchOutput,
   ompLoopNotice,
 } from "../../provider/omp/OmpLoop.ts";
@@ -836,14 +837,27 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
 
         // SCIENT-FORK:START - the thread follows the agent's loop, and Scient ends one that has no
         // prompt: it would take the next message of any kind, Scient's own included, and repeat it.
+        // Answers still due to Scient's own `/loop off` in this turn; they stay out of the thread.
+        let loopOffAnswers = 0;
+        const endLoop = Effect.suspend(() => {
+          loopOffAnswers++;
+          return client.prompt({ message: OMP_LOOP_OFF_COMMAND });
+        }).pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              loopOffAnswers = Math.max(0, loopOffAnswers - 1);
+            }),
+          ),
+        );
         const applyLoopStep = Effect.fn("OmpAdapterV2.applyLoopStep")(function* (
           step: OmpLoopStep,
         ) {
-          if (step.loop !== undefined) yield* onUpdate({ type: "loop", loop: step.loop });
+          if (step.loop !== undefined)
+            yield* onUpdate({ type: "loop", loop: client.redaction.exact(step.loop) });
           if (step.repeated !== undefined) yield* notice(step.repeated, "info");
           if (step.end === undefined) return;
           if (step.end.notice !== undefined) yield* notice(step.end.notice, "info");
-          yield* client.prompt({ message: OMP_LOOP_OFF_COMMAND }).pipe(
+          yield* endLoop.pipe(
             Effect.catch((cause) =>
               Effect.logWarning("orchestration-v2.omp-loop-end-failed", {
                 detail: client.redaction.text(cause.message),
@@ -1362,7 +1376,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 : Effect.void;
             case "turn-outcome": {
               // The sender reports a refused offer or command. A second terminal can end the next turn.
-              if (update.source === "command") return Effect.void;
+              // SCIENT-FORK: a refused `/loop` can still leave its loop on, waiting for a prompt.
+              if (update.source === "command")
+                return loop.armed ? applyLoopStep({ end: {} }) : Effect.void;
               // SCIENT-FORK: a loop still waiting for its prompt would repeat whatever comes next.
               const unfedLoop = loop.turnEnded();
               const broken = update.source === "process" || update.source === "unconfirmed";
@@ -1568,6 +1584,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               );
             case "command-output": {
               // SCIENT-FORK: the loop chip and Scient's own notices say when a loop starts and ends.
+              if (loopOffAnswers > 0 && isOmpLoopOffAnswer(update.delta)) {
+                loopOffAnswers--;
+                return Effect.void;
+              }
               if (isOmpLoopSwitchOutput(update.delta)) return Effect.void;
               const command = dashboardRequested;
               if (command !== undefined && ompDashboardProgress(update.delta)) return Effect.void;
@@ -2148,8 +2168,29 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             function* (turnInput, nativeTurnId) {
               manualCompaction = false;
               dashboardRequested = ompDashboardCommand(turnInput.message.text);
-              // SCIENT-FORK: a loop a lost process left on the thread is gone with that process.
-              yield* onUpdate({ type: "loop", loop: loop.shown });
+              // SCIENT-FORK:START - a loop left on without a prompt would take this message as its
+              // own, so it ends first. A process that cannot confirm that is retired, message unsent.
+              loopOffAnswers = 0;
+              if (loop.armed)
+                yield* endLoop.pipe(
+                  Effect.tap(() => Effect.sync(() => loop.ended())),
+                  Effect.catch((cause) =>
+                    closeSession(Exit.void).pipe(
+                      Effect.forkDetach,
+                      Effect.andThen(
+                        Effect.fail(
+                          new NativeSessionOperationError({
+                            detail: `${target.name} could not end its loop, so this message was not sent. Send it again.`,
+                            cause,
+                          }),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              // A loop a lost process left on the thread is gone with that process.
+              yield* onUpdate({ type: "loop", loop: client.redaction.exact(loop.shown) });
+              // SCIENT-FORK:END
               // SCIENT-FORK:START - /goal drives Scient Agent's goal command.
               const goalCommand =
                 target.driverKind === "scient" ? parseGoalCommand(turnInput.message) : null;

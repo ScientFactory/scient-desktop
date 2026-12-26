@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream";
 
 import type { OmpRpcClient, OmpRpcNotification } from "effect-omp-rpc/client";
 import { isOmpLiveFrame, type OmpLiveVoice } from "./OmpLiveVoice.ts";
+import { ompLoopRuns } from "./OmpLoop.ts";
 import type { OmpAwaitedJob, OmpRpcEvent, OmpRpcState } from "effect-omp-rpc/schema";
 import { isRecord } from "effect-omp-rpc/schema";
 import { encodeOmpModelSlug } from "./OmpModel.ts";
@@ -546,6 +547,8 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
   let drainRetries = 0;
   let drainRetryPending = false;
   let pendingDrainState: OmpRpcState | undefined;
+  // SCIENT-FORK: the agent's loop is running, so an idle moment is the gap before its next repeat.
+  let loopRunning = false;
   /**
    * OMP 18.3.1+ closes every accepted prompt with its own prompt_result, and
    * marks yields and settlement. Learned from the first such frame.
@@ -825,6 +828,13 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       }
       return;
     }
+    // SCIENT-FORK:START - a running loop sends its prompt again after this idle moment, once its stop
+    // command has run. The turn stays open: that turn, or the loop's end, arrives as an event.
+    if (loopRunning && state.isSettled === false) {
+      drainRetries = 0;
+      return;
+    }
+    // SCIENT-FORK:END
     const decision = ompDrainRetry(
       drainRetries,
       state.isStreaming === true || state.isCompacting === true,
@@ -1608,6 +1618,7 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       event.type === "plan_updated" ||
       event.type === "loop_updated"
     ) {
+      if (event.type === "loop_updated") loopRunning = ompLoopRuns(event);
       yield* publish({ type: "observation", event });
       return;
     }

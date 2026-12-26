@@ -1391,6 +1391,19 @@ it.layer(TestLayer)("Scient Agent loop mode", (it) => {
           started.type === "provider_thread.updated" && started.providerThread.loop,
           { remaining: 2 },
         );
+        // The agent is idle and unsettled while it decides the next repeat: the turn stays open.
+        h.peer.state.pendingAsyncWork = true;
+        yield* h.peer.emit([
+          { type: "agent_end", messages: [], isTerminal: true, yielded: true },
+          {
+            type: "prompt_result",
+            id: h.peer.state.frames.find((frame) => frame.type === "prompt")?.id,
+            agentInvoked: true,
+            status: "completed",
+            sessionSettled: false,
+          },
+          { type: "agent_start" },
+        ]);
         yield* h.peer.emit([
           running(1),
           running(0),
@@ -1412,6 +1425,17 @@ it.layer(TestLayer)("Scient Agent loop mode", (it) => {
         assert.notInclude(JSON.stringify(h.recorded), "Loop mode enabled.");
         // The agent ended this loop itself, so Scient sends nothing.
         assert.lengthOf(h.peer.state.prompts, 1);
+        h.peer.state.pendingAsyncWork = false;
+        yield* h.peer.emit([
+          { type: "agent_end", messages: [], isTerminal: true, yielded: true },
+          { type: "session_settled" },
+        ]);
+        yield* h.until((event) => event.type === "turn.terminal");
+        // One turn for the whole loop, ended after its last repeat.
+        assert.lengthOf(
+          h.recorded.filter((event) => event.type === "turn.terminal"),
+          1,
+        );
       }),
     ),
   );
@@ -1445,6 +1469,73 @@ it.layer(TestLayer)("Scient Agent loop mode", (it) => {
         yield* Deferred.await(ended);
         assert.lengthOf(h.peer.state.prompts, 2);
         assert.deepEqual(notices(h.recorded), notice);
+      }),
+    ),
+  );
+
+  it.effect("shows a loop's stop command without a credential in it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const secret = "opaque-fixture-credential-abcdefghijk";
+        const h = yield* harness({ environment: { SYNTHETIC_API_KEY: secret } }, scientAgentTarget);
+        yield* h.peer.emit([
+          {
+            type: "loop_updated",
+            loop: { state: "running", condition: { command: `probe ${secret}`, until: true } },
+          },
+        ]);
+        const shown = yield* h.until(loopShown(true));
+        assert.deepEqual(shown.type === "provider_thread.updated" && shown.providerThread.loop, {
+          condition: { command: "probe [REDACTED]", until: true },
+        });
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "ends the loop before the next message", refusals: 1 },
+    { name: "retires the agent, message unsent, when the loop cannot be ended", refusals: 2 },
+  ])("after a failed cleanup $name", ({ refusals }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let refused = 0;
+        let greetings = 0;
+        const greetedAgain = yield* Deferred.make<void>();
+        const h = yield* harness(
+          {
+            commandError: (frame) =>
+              frame.message === OMP_LOOP_OFF_COMMAND && refused++ < refusals
+                ? "The agent is busy."
+                : undefined,
+            holdReply: (frame) =>
+              frame.type === "prompt" && frame.message === "Hello" && ++greetings === 2
+                ? Deferred.succeed(greetedAgain, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+          scientAgentTarget,
+        );
+        yield* h.peer.emit([
+          { type: "loop_updated", loop: { state: "running" } },
+          { type: "loop_updated", loop: { state: "paused" } },
+        ]);
+        yield* h.peer.finish();
+        yield* h.until((event) => event.type === "turn.terminal");
+        const second = yield* h.start(2).pipe(Effect.exit);
+        const sent = () =>
+          h.peer.state.frames.flatMap((frame) => (frame.type === "prompt" ? [frame.message] : []));
+        if (refusals === 1) {
+          assert.isTrue(Exit.isSuccess(second));
+          yield* Deferred.await(greetedAgain);
+          // The paused loop would have taken "Hello" as its prompt and repeated it.
+          assert.deepEqual(sent(), ["Hello", OMP_LOOP_OFF_COMMAND, OMP_LOOP_OFF_COMMAND, "Hello"]);
+          return;
+        }
+        assert.isTrue(Exit.isFailure(second));
+        assert.deepEqual(sent(), ["Hello", OMP_LOOP_OFF_COMMAND, OMP_LOOP_OFF_COMMAND]);
+        const failed = yield* h.until(
+          (event) => event.type === "turn.terminal" && event.runOrdinal === 2,
+        );
+        assert.deepInclude(failed, { status: "failed", threadDisposition: "broken" });
       }),
     ),
   );
