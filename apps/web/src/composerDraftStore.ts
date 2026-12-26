@@ -141,6 +141,7 @@ import { UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveAntigravityDraftSelection } from "./scient/providerConnection/antigravityDraftSelection";
 // SCIENT-FORK:START — app windows share this localStorage key; writes merge per draft entry.
 import { createComposerDraftCrossWindowSync } from "./scient/multiWindow/composerDraftSync";
+import { newThreadId } from "./lib/utils";
 import * as Types from "effect/Types";
 // SCIENT-FORK:END
 
@@ -189,6 +190,13 @@ const composerCrossWindowSync =
   createComposerDraftCrossWindowSync<PersistedComposerDraftStoreState>({
     storage: composerDraftBaseStorage,
     clearedKeys: composerDraftClearedKeys,
+    saveFallback: () => {
+      composerDebouncedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
+        state: { capturedState: composerDraftStore.getState() },
+        version: COMPOSER_DRAFT_STORAGE_VERSION,
+      });
+      composerDebouncedStorage.flush();
+    },
     hasContent: persistedComposerDraftHasUserContent,
     hasLiveContent: composerDraftHasUserContent,
     emptyDraft: createEmptyThreadDraft,
@@ -225,6 +233,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     merged = composerCrossWindowSync.mergeForWrite(
       (baseline, stored) => partializeComposerDraftStoreState(capturedState, baseline, stored),
       savingFallback,
+      capturedState,
     );
   } catch {
     // A failed read can hide drafts saved by other windows. Retry the merge on the next flush.
@@ -3507,6 +3516,18 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return;
           }
           const promotedTo = get().draftThreadsByThreadKey[threadKey]?.promotedTo ?? null;
+          // SCIENT-FORK:START — a late edit may reach promotion after a separate follow-up.
+          // Check the destination itself, even in a new window or before its storage event.
+          if (promotedTo && composerDraftHasUserContent(get().draftsByThreadKey[threadKey])) {
+            const destination = composerTargetKey(promotedTo);
+            composerCrossWindowSync.refreshDraft(destination);
+            const session = get().draftThreadsByThreadKey[threadKey];
+            if (session && composerDraftHasUserContent(get().draftsByThreadKey[destination])) {
+              restoreFailedDraftThread(DraftId.make(threadKey), session, newThreadId());
+              return;
+            }
+          }
+          // SCIENT-FORK:END
           const wasFollowUp = followUpDraftKeys.has(threadKey);
           set((state) => {
             const existing = state.draftThreadsByThreadKey[threadKey];
@@ -3541,7 +3562,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!hasDraftThread && !hasLogicalProjectMapping && !hasComposerDraft) {
               return state;
             }
-            if (hasComposerDraft) composerDraftClearedKeys.add(threadKey);
+            // SCIENT-FORK: another window may be typing the first message in an empty session.
+            if (hasComposerDraft || hasDraftThread) composerDraftClearedKeys.add(threadKey);
             return removeDraftThreadReferences(state, threadKey);
           });
         },
@@ -5109,10 +5131,10 @@ export function canRestoreFailedComposerDraft(target: ComposerThreadTarget): boo
   if (!key || composerDraftHasUserContent(state.draftsByThreadKey[key])) return false;
   // Failure recovery runs before the upload promise settles. Check for a newer message
   // synchronously so the existing recovery toast can keep the failed snapshot.
-  if (state.sendingDraftsByThreadKey[key] || composerDraftClearedKeys.has(key)) {
-    composerCrossWindowSync.releaseFallback(key);
-  }
-  composerCrossWindowSync.refreshDraft(key);
+  composerCrossWindowSync.refreshDraft(
+    key,
+    !!state.sendingDraftsByThreadKey[key] || composerDraftClearedKeys.has(key),
+  );
   return !composerDraftHasUserContent(composerDraftStore.getState().draftsByThreadKey[key]);
 }
 // SCIENT-FORK:END

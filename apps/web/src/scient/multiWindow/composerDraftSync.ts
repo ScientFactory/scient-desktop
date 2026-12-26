@@ -1,7 +1,16 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import type { StoreApi } from "zustand";
 
-import type { ComposerImageAttachment, ComposerThreadDraftState } from "../../composerDraftStore";
+import type {
+  ComposerImageAttachment,
+  ComposerThreadDraftState,
+  DraftThreadState,
+  partializeComposerDraftStoreState,
+} from "../../composerDraftStore";
 import { isComposerDraftImageKey } from "../../lib/composerDraftImageStorage";
+import { newThreadId } from "../../lib/utils";
 import { resolveStorage, type StateStorage } from "../../lib/storage";
 import { parseStoredState, sameJson } from "./crossWindowMerge";
 
@@ -24,6 +33,9 @@ type ComposerDraftPersistedSections = {
 
 interface ComposerDraftMemorySections extends ComposerDraftPersistedSections {
   readonly draftsByThreadKey: Readonly<Record<string, ComposerThreadDraftState>>;
+  readonly draftThreadsByThreadKey: Readonly<Record<string, DraftThreadState>>;
+  readonly promotedDraftRedirects: Entries;
+  readonly sendingDraftsByThreadKey: Readonly<Record<string, ComposerThreadDraftState>>;
   readonly logicalProjectDraftThreadKeyByLogicalProjectKey: Readonly<Record<string, string>>;
 }
 
@@ -93,6 +105,73 @@ function listsImage(draft: unknown, image: ComposerImageAttachment): boolean {
   return retainsIds(entriesOf(draft).attachments, [image]);
 }
 
+type PersistedDraft = ReturnType<
+  typeof partializeComposerDraftStoreState
+>["draftsByThreadKey"][string];
+
+/** Discard releases the old uploads. Keep new attachments and remove references to the old ones. */
+function editAfterDiscard(
+  draft: PersistedDraft,
+  previous: Entries,
+  pending: ReadonlySet<string>,
+  explicit: boolean,
+): PersistedDraft | null {
+  let prompt = draft.prompt;
+  let original = typeof previous.prompt === "string" ? previous.prompt : "";
+  function oldValues(items: unknown, field: string) {
+    const values = new Map<string, unknown>();
+    for (const item of Array.isArray(items) ? items : []) {
+      const entry = entriesOf(item);
+      if (typeof entry.id === "string") values.set(entry.id, entry[field]);
+    }
+    return values;
+  }
+  const oldFiles = oldValues(previous.files, "attachmentId");
+  // The sending window still owns the picture files if it needs to retry.
+  const oldImages = oldValues(explicit ? undefined : previous.attachments, "dataUrl");
+  // Replacement keeps the id. While encoding, partialize may still borrow the old bytes.
+  for (const { id, dataUrl } of draft.attachments) {
+    if (oldImages.get(id) !== dataUrl) oldImages.delete(id);
+  }
+  for (const id of pending) oldImages.delete(id);
+  let addedFile = false;
+  for (const { id, attachmentId } of draft.files ?? []) {
+    // Completing a pending upload is not an edit. Keep it beside new text,
+    // but only a new or replaced file can undo a discard on its own.
+    const oldId = oldFiles.get(id);
+    if (!oldFiles.has(id) || (oldId && oldId !== attachmentId)) addedFile = true;
+    if (!oldId || oldId !== attachmentId) oldFiles.delete(id);
+  }
+  for (const [kind, released] of [
+    ["file", oldFiles],
+    ["image", oldImages],
+  ] as const) {
+    for (const id of released.keys()) {
+      const contextId = toKindScopedComposerContextId(kind, id);
+      prompt = removeInlineContextReference(prompt, contextId).prompt;
+      original = removeInlineContextReference(original, contextId).prompt;
+    }
+  }
+  const { files, ...rest } = draft;
+  const addedFiles = files?.filter(({ id }) => !oldFiles.has(id));
+  const attachments = draft.attachments.filter(({ id }) => !oldImages.has(id) && !pending.has(id));
+  // A model change or a cleared composer must not bring back the previous message.
+  const changedContext = (
+    [
+      "terminalContexts",
+      "previewAnnotations",
+      "reviewComments",
+      "threadContexts",
+      "environmentContexts",
+      "replyTo",
+    ] as const
+  ).some((field) => draft[field] && !sameJson(draft[field], previous[field]));
+  const changedText = prompt.trim().length > 0 && prompt !== original;
+  const addedAttachment = addedFile || attachments.length || pending.size;
+  if (!explicit && !changedText && !changedContext && !addedAttachment) return null;
+  return { ...rest, prompt, attachments, ...(addedFiles?.length ? { files: addedFiles } : {}) };
+}
+
 function revokeBlobUrl(url: string): void {
   if (url.startsWith("blob:") && typeof URL !== "undefined") URL.revokeObjectURL(url);
 }
@@ -154,6 +233,7 @@ export function createComposerDraftCrossWindowSync<
   readonly storage: Partial<StateStorage> | null | undefined;
   readonly key: string;
   readonly version: number;
+  readonly saveFallback: () => void;
   readonly clearedKeys: ReadonlySet<string>;
   readonly emptyDraft: () => ComposerThreadDraftState;
   readonly hasLiveContent: (draft: ComposerThreadDraftState | undefined) => boolean;
@@ -185,6 +265,9 @@ export function createComposerDraftCrossWindowSync<
   const syncedWhole = new Map<WholeSection, unknown>();
   // Partialize can drop an entry without its memory reference changing (an open preview closed).
   let lastOurs: P | null = null;
+  // Until the editor adopts the cleaned draft, another keystroke or a failed
+  // send can reserialize the original snapshot, including its released uploads.
+  const discarded = new Map<string, Entries>();
   let pullFromStorage: ((only?: RefreshKeys, stored?: P | null) => void) | undefined;
   let hydrationState: P | null = null;
   let missingImages: ReadonlySet<string> = new Set();
@@ -195,6 +278,8 @@ export function createComposerDraftCrossWindowSync<
     mode: "full" | "merge" | "unchanged";
     dirty: Record<KeyedSection, string[]>;
     dirtyWhole: WholeSection[];
+    savingFallback: (key: string) => boolean;
+    sending: ComposerDraftMemorySections["sendingDraftsByThreadKey"];
   } | null = null;
 
   // The image reads are part of hydration. Reading them a second time can see a picture
@@ -246,6 +331,7 @@ export function createComposerDraftCrossWindowSync<
       deleteIfUnchanged[section].clear();
       synced[section].clear();
     }
+    discarded.clear();
     dirtyWhole.clear();
     syncedWhole.clear();
   }
@@ -314,6 +400,31 @@ export function createComposerDraftCrossWindowSync<
       : null;
   }
 
+  function wasDiscarded(key: string, stored: P): boolean {
+    return (
+      synced.draftThreadsByThreadKey.has(key) &&
+      !stored.draftThreadsByThreadKey?.[key] &&
+      !hasContent(stored.draftsByThreadKey?.[key])
+    );
+  }
+
+  // After the first flush an upload is no longer dirty. A discard can still remove
+  // its reload copy. Keep the session and snapshot together until the upload fallback is released.
+  function protectSendingDrafts(state: ComposerDraftMemorySections, stored: P) {
+    let restore = false;
+    for (const key of Object.keys(state.sendingDraftsByThreadKey)) {
+      if (
+        state.draftThreadsByThreadKey[key] &&
+        !options.hasLiveContent(state.draftsByThreadKey[key]) &&
+        wasDiscarded(key, stored)
+      ) {
+        markThreadKey(key);
+        restore = true;
+      }
+    }
+    return restore;
+  }
+
   function mergeDraft(key: string, own: unknown, baseline: unknown, stored: unknown) {
     const draft = entriesOf(own);
     const previous = entriesOf(baseline);
@@ -362,15 +473,19 @@ export function createComposerDraftCrossWindowSync<
   function mergeForWrite(
     partialize: (baseline: P | null, stored: P | null) => P,
     savingFallback: (key: string) => boolean,
+    state: ComposerDraftMemorySections,
   ): P {
     const stored = readStoredOrThrow();
     const ours = partialize(lastOurs, stored);
     if (!pullFromStorage) return ours;
+    if (stored) protectSendingDrafts(state, stored);
     const snapshot = {
       dirty: Object.fromEntries(
         KEYED_SECTIONS.map((section) => [section, locallyChangedKeys(ours, section)]),
       ) as Record<KeyedSection, string[]>,
       dirtyWhole: [...dirtyWhole],
+      savingFallback,
+      sending: state.sendingDraftsByThreadKey,
     };
     if (!stored) {
       pendingWrite = { ours, merged: ours, mode: "full", ...snapshot };
@@ -379,13 +494,12 @@ export function createComposerDraftCrossWindowSync<
     // Keep a skipped fallback dirty until release. Neither a repeated event nor the
     // refresh for an unrelated undo should put the sending message back in the editor.
     snapshot.dirty.draftsByThreadKey = snapshot.dirty.draftsByThreadKey.filter((key) => {
-      if (!savingFallback(key)) return true;
+      if (!savingFallback(key) || wasDiscarded(key, stored)) return true;
       const previous = synced.draftsByThreadKey.get(key);
       const saved = entriesOf(stored.draftsByThreadKey)[key];
       return sameJson(previous, saved) || onlySettingsChanged(previous, saved);
     });
     const merged: Record<string, unknown> = { ...ours };
-    let changed = false;
     for (const section of KEYED_SECTIONS) {
       const own = entriesOf(ours[section]);
       const savedEntries = entriesOf(stored[section]);
@@ -406,6 +520,13 @@ export function createComposerDraftCrossWindowSync<
           continue;
         }
         if (!Object.hasOwn(own, key)) {
+          // A project move unlinks the old session only, never its replacement.
+          if (
+            section === "logicalProjectDraftThreadKeyByLogicalProjectKey" &&
+            next[key] !== previous
+          ) {
+            continue;
+          }
           delete next[key];
           continue;
         }
@@ -416,8 +537,124 @@ export function createComposerDraftCrossWindowSync<
         next[key] = own[key];
       }
       merged[section] = next;
-      changed ||= snapshot.dirty[section].some((key) => !sameJson(next[key], savedEntries[key]));
     }
+    // Check storage itself. A local mode change can have put the session back in the merge.
+    const sessions = merged.draftThreadsByThreadKey as Record<string, unknown>;
+    const drafts = merged.draftsByThreadKey as Record<string, PersistedDraft>;
+    const mappings = merged.logicalProjectDraftThreadKeyByLogicalProjectKey as Record<
+      string,
+      string
+    >;
+    for (const key of snapshot.dirty.draftsByThreadKey) {
+      const session = ours.draftThreadsByThreadKey[key];
+      const local = state.draftThreadsByThreadKey[key];
+      if (!synced.draftThreadsByThreadKey.has(key) || deleteIfUnchanged.draftsByThreadKey.has(key))
+        continue;
+      const remote = stored.draftThreadsByThreadKey?.[key];
+      const saved = stored.draftsByThreadKey?.[key] as PersistedDraft | undefined;
+      // The other editor may have flushed between the discard and its debounced write.
+      // Only an actual discard competes with that edit. Finalization retires the session.
+      if (
+        !local &&
+        options.clearedKeys.has(key) &&
+        !state.promotedDraftRedirects[key] &&
+        remote &&
+        hasContent(saved) &&
+        !sameJson(saved, synced.draftsByThreadKey.get(key))
+      ) {
+        const edit = editAfterDiscard(
+          saved,
+          entriesOf(synced.draftsByThreadKey.get(key)),
+          new Set(),
+          false,
+        );
+        if (edit) {
+          drafts[key] = edit;
+          sessions[key] = remote;
+        }
+      }
+      if (!session || !local) continue;
+      const promoting =
+        entriesOf(remote).promotedTo &&
+        !entriesOf(synced.draftThreadsByThreadKey.get(key)).promotedTo;
+      if (promoting) {
+        sessions[key] = remote;
+      }
+      const removed =
+        (!remote || promoting) && !hasContent(saved) && !entriesOf(session).promotedTo;
+      // Once recovered, clean the merged draft so a completed encoding keeps remote edits.
+      const draft = removed
+        ? (ours.draftsByThreadKey[key] as PersistedDraft | undefined)
+        : drafts[key];
+      if (!removed && !(draft && discarded.has(key))) continue;
+
+      const live = state.draftsByThreadKey[key];
+      const pending = new Set(
+        live?.images
+          .filter(({ id }) => !live.persistedAttachments.some((image) => image.id === id))
+          .map(({ id }) => id),
+      );
+      const previous = discarded.get(key) ?? entriesOf(synced.draftsByThreadKey.get(key));
+      // A send (including a failed send put back before debounce) is intentional
+      // even if its text is identical to the discarded draft.
+      const explicit = !!snapshot.sending[key] || discarded.has(key);
+      const edit = draft && editAfterDiscard(draft, previous, pending, explicit);
+      if (edit) {
+        drafts[key] = edit;
+        if (snapshot.sending[key] || !sameJson(edit, draft)) discarded.set(key, previous);
+      } else if (saved) {
+        drafts[key] = saved;
+      } else {
+        delete drafts[key];
+      }
+      if (!removed) continue;
+      // A saved follow-up belongs to the server thread. Restoring its old session would
+      // promote the late edit over that follow-up when the server shell arrives.
+      if (!promoting) {
+        const reservedKey = scopedThreadKey(scopeThreadRef(local.environmentId, local.threadId));
+        const occupied = hasContent(drafts[reservedKey]);
+        if (edit || pending.size || savingFallback(key)) {
+          sessions[key] = occupied
+            ? {
+                ...session,
+                threadId: newThreadId(),
+                createdAt: new Date().toISOString(),
+              }
+            : session;
+        } else delete sessions[key];
+      }
+
+      // A concurrent project move must not replace another window's newer selection.
+      for (const [project, mapped] of Object.entries(
+        ours.logicalProjectDraftThreadKeyByLogicalProjectKey,
+      )) {
+        if (mapped !== key) continue;
+        const selected = stored.logicalProjectDraftThreadKeyByLogicalProjectKey?.[project];
+        if (
+          typeof selected === "string" &&
+          sessions[selected] &&
+          selected !== synced.logicalProjectDraftThreadKeyByLogicalProjectKey.get(project)
+        ) {
+          mappings[project] = selected;
+        }
+        if (mappings[project] !== key) {
+          snapshot.dirty.logicalProjectDraftThreadKeyByLogicalProjectKey.push(project);
+        }
+      }
+    }
+    // A different window may have moved a deleted session to a project we never saw.
+    // Hydration otherwise invents a session with the draft id as its thread id.
+    for (const [project, key] of Object.entries(mappings)) {
+      if (!sessions[key] && synced.draftThreadsByThreadKey.has(key)) {
+        delete mappings[project];
+        snapshot.dirty.logicalProjectDraftThreadKeyByLogicalProjectKey.push(project);
+      }
+    }
+    let changed = KEYED_SECTIONS.some((section) => {
+      const next = entriesOf(merged[section]);
+      const saved = entriesOf(stored[section]);
+      return snapshot.dirty[section].some((key) => !sameJson(next[key], saved[key]));
+    });
     for (const section of WHOLE_SECTIONS) {
       merged[section] = dirtyWhole.has(section) ? ours[section] : stored[section];
       changed ||= !sameJson(merged[section], stored[section]);
@@ -443,13 +680,28 @@ export function createComposerDraftCrossWindowSync<
           : write.dirty[section];
       for (const key of keys) {
         // An undo, a paired session or merged pictures can leave memory behind storage.
-        if (!sameJson(own[key], entriesOf(write.merged[section])[key])) {
+        // Stripping discarded uploads must not refill the cleared editor.
+        // Other fallback changes still need to bring across newer settings.
+        const sanitizedSend =
+          section === "draftsByThreadKey" && discarded.has(key) && write.savingFallback(key);
+        const baseline = sanitizedSend ? write.merged.draftsByThreadKey : own;
+        if (!sameJson(baseline[key], entriesOf(write.merged[section])[key])) {
           (refresh[section] ??= new Set()).add(key);
         }
         dirty[section].delete(key);
         deleteIfUnchanged[section].delete(key);
-        if (Object.hasOwn(own, key)) synced[section].set(key, own[key]);
+        if (Object.hasOwn(baseline, key)) synced[section].set(key, baseline[key]);
         else synced[section].delete(key);
+      }
+    }
+    // An erased follow-up exposes the send snapshot again until the upload settles.
+    for (const key of discarded.keys()) {
+      if (
+        !write.sending[key] &&
+        !dirty.draftsByThreadKey.has(key) &&
+        !refresh.draftsByThreadKey?.has(key)
+      ) {
+        discarded.delete(key);
       }
     }
     for (const section of write.mode === "full" ? WHOLE_SECTIONS : write.dirtyWhole) {
@@ -571,6 +823,7 @@ export function createComposerDraftCrossWindowSync<
                   // saved id, while a new local picture can survive a remote text edit.
                   (image) =>
                     listsImage(draftsToHydrate[key], image) ||
+                    (discarded.has(key) && Object.hasOwn(remoteDrafts, key)) ||
                     (options.hasLiveContent(hydrated.draftsByThreadKey[key]) &&
                       !listsImage(synced.draftsByThreadKey.get(key), image)),
                   options.emptyDraft,
@@ -580,6 +833,15 @@ export function createComposerDraftCrossWindowSync<
           else next[key] = value;
         }
         patch[section] = next;
+      }
+      // A recovered session is a live draft again, even in the window that sent it.
+      const restored = changed.draftThreadsByThreadKey.filter(
+        (key) => hydrated.draftThreadsByThreadKey[key] && current.promotedDraftRedirects[key],
+      );
+      if (restored.length) {
+        const redirects = { ...current.promotedDraftRedirects };
+        for (const key of restored) delete redirects[key];
+        patch.promotedDraftRedirects = redirects;
       }
       for (const section of changedWhole) patch[section] = hydrated[section];
       applyingRemote = true;
@@ -592,6 +854,7 @@ export function createComposerDraftCrossWindowSync<
       // the version just pulled, without changing the baseline for unrelated edits.
       const drafts = { ...before.draftsByThreadKey };
       for (const key of changed.draftsByThreadKey) {
+        if (!current.sendingDraftsByThreadKey[key]) discarded.delete(key);
         if (Object.hasOwn(remoteDrafts, key)) drafts[key] = remoteDrafts[key];
         else delete drafts[key];
       }
@@ -650,7 +913,13 @@ export function createComposerDraftCrossWindowSync<
           if (!key || !missingImages.has(key)) return;
           lastSeen = null;
         }
-        pullFromStorage?.();
+        const stored = readStored();
+        if (stored && protectSendingDrafts(store.getState(), stored)) {
+          options.saveFallback();
+          pullFromStorage?.();
+        } else {
+          pullFromStorage?.(undefined, stored);
+        }
       });
     }
     takeBaseline(partialize(store.getState()));
@@ -661,8 +930,17 @@ export function createComposerDraftCrossWindowSync<
     deleteIfUnchanged.draftsByThreadKey.add(key);
   }
 
-  function refreshDraft(key: string) {
+  function refreshDraft(key: string, recovering = false) {
     const stored = readStored();
+    if (recovering) {
+      // Failure before the first flush still needs the old draft to strip released uploads.
+      if (stored && wasDiscarded(key, stored)) {
+        // A second discard must not replace the original list of released uploads.
+        if (!discarded.has(key)) discarded.set(key, entriesOf(synced.draftsByThreadKey.get(key)));
+        return stored;
+      }
+      releaseFallback(key);
+    }
     // A failed write is still dirty. Its attempted image bytes must not become the baseline.
     if (
       stored &&
