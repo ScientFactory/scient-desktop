@@ -109,6 +109,10 @@ function missingImage(attachment: unknown): boolean {
   return isComposerDraftImageKey(entriesOf(attachment).dataUrl);
 }
 
+function draftImages(draft: Entries): unknown[] {
+  return Array.isArray(draft.attachments) ? draft.attachments : [];
+}
+
 // Pending replacements can still hold storage keys after their bytes arrived.
 // A write must include the saved bytes or image cleanup will delete them.
 function resolvePendingImages(attachments: unknown[], saved: unknown) {
@@ -169,6 +173,7 @@ function editAfterDiscard(
   previous: Entries,
   pending: ReadonlySet<string>,
   explicit: boolean,
+  keepPendingFiles = true,
 ): PersistedDraft | null {
   let prompt = draft.prompt;
   let original = typeof previous.prompt === "string" ? previous.prompt : "";
@@ -194,7 +199,10 @@ function editAfterDiscard(
     // but only a new or replaced file can undo a discard on its own.
     const oldId = oldFiles.get(id);
     if (!oldFiles.has(id) || (oldId && oldId !== attachmentId)) addedFile = true;
-    if (!oldId || oldId !== attachmentId) oldFiles.delete(id);
+    if (
+      keepPendingFiles ? !oldId || oldId !== attachmentId : attachmentId && oldId !== attachmentId
+    )
+      oldFiles.delete(id);
   }
   for (const [kind, released] of [
     ["file", oldFiles],
@@ -320,6 +328,9 @@ export function createComposerDraftCrossWindowSync<
   // Hydration skips missing bytes, but may keep a pending local replacement in a
   // different position. Track the list this window actually held at the last sync.
   const syncedImages = new Map<string, unknown[]>();
+  // A reply can be visible before its sent attachments are removed from storage.
+  // Keep the raw reply for the first local edit, and the sent version for cleanup.
+  const adoptedReplies = new Map<string, Entries>();
   // Partialize can drop an entry without its memory reference changing (an open preview closed).
   let lastOurs: P | null = null;
   // Until the editor adopts the cleaned draft, another keystroke or a failed
@@ -392,14 +403,16 @@ export function createComposerDraftCrossWindowSync<
     dirtyWhole.clear();
     syncedWhole.clear();
     syncedImages.clear();
+    adoptedReplies.clear();
   }
 
   function recordSync(section: KeyedSection, key: string, entries: Entries, ours: P): void {
     if (Object.hasOwn(entries, key)) synced[section].set(key, entries[key]);
     else synced[section].delete(key);
     if (section === "draftsByThreadKey") {
-      const images = entriesOf(ours.draftsByThreadKey[key]).attachments;
-      if (Array.isArray(images) && images.length) syncedImages.set(key, images);
+      adoptedReplies.delete(key);
+      const images = draftImages(entriesOf(ours.draftsByThreadKey[key]));
+      if (images.length) syncedImages.set(key, images);
       else syncedImages.delete(key);
     }
   }
@@ -468,6 +481,25 @@ export function createComposerDraftCrossWindowSync<
       : null;
   }
 
+  function clearingReply(key: string, state: ComposerDraftMemorySections) {
+    return (
+      options.clearedKeys.has(key) &&
+      !synced.draftThreadsByThreadKey.has(key) &&
+      !state.draftThreadsByThreadKey[key] &&
+      (!options.hasLiveContent(state.draftsByThreadKey[key]) ||
+        deleteIfUnchanged.draftsByThreadKey.has(key))
+    );
+  }
+
+  function savedEdit(key: string, stored: P) {
+    const saved = stored.draftsByThreadKey?.[key] as PersistedDraft | undefined;
+    const previous = entriesOf(synced.draftsByThreadKey.get(key));
+    // A recovered draft may still have the pending file in memory. A cleared
+    // reply has already given it to the sender. Its saved stub is unusable.
+    const session = synced.draftThreadsByThreadKey.has(key);
+    return hasContent(saved) ? editAfterDiscard(saved, previous, new Set(), false, session) : null;
+  }
+
   function wasDiscarded(key: string, stored: P): boolean {
     return (
       synced.draftThreadsByThreadKey.has(key) &&
@@ -503,7 +535,7 @@ export function createComposerDraftCrossWindowSync<
     const draft = entriesOf(own);
     const previous = entriesOf(baseline);
     const saved = entriesOf(stored);
-    const cleared = options.clearedKeys.has(key);
+    const cleared = options.clearedKeys.has(key) && !adoptedReplies.has(key);
     const settings = draftSettings(draft);
     const previousSettings = draftSettings(previous);
     const settingsChanged = !sameJson(settings, previousSettings);
@@ -600,11 +632,23 @@ export function createComposerDraftCrossWindowSync<
         const previous = synced[section].get(key);
         // An undo is unedited. Cleanup yields to a newer save even when model settings remain.
         if (sameJson(own[key], previous)) continue;
-        if (deleteIfUnchanged[section].has(key) && !sameJson(next[key], previous)) {
+        // Clearing a reply retires only the message we saw. A settings change after
+        // upload release can mark the row dirty again before the clear is saved.
+        const reply =
+          section === "draftsByThreadKey" && clearingReply(key, state) && !savingFallback(key);
+        if (
+          (reply || deleteIfUnchanged[section].has(key)) &&
+          (!sameJson(next[key], previous) || (reply && adoptedReplies.has(key)))
+        ) {
           if (section !== "draftsByThreadKey") continue;
-          const settings = settingsAfterClear(key, next[key]);
+          const edit = reply ? savedEdit(key, stored) : null;
+          const settings = reply
+            ? mergeDraftSettings(own[key], previous, next[key])
+            : settingsAfterClear(key, next[key]);
           if (!settings) continue;
-          if (Object.values(settings).some((value) => value !== undefined)) {
+          if (edit) {
+            next[key] = { ...edit, ...settings };
+          } else if (Object.values(settings).some((value) => value !== undefined)) {
             next[key] = { prompt: "", attachments: [], ...settings };
           } else {
             delete next[key];
@@ -658,9 +702,7 @@ export function createComposerDraftCrossWindowSync<
         hasContent(saved) &&
         !sameMessage(entriesOf(synced.draftsByThreadKey.get(key)), saved)
       ) {
-        const edit = options.clearedKeys.has(key)
-          ? editAfterDiscard(saved, entriesOf(synced.draftsByThreadKey.get(key)), new Set(), false)
-          : saved;
+        const edit = options.clearedKeys.has(key) ? savedEdit(key, stored) : saved;
         const destination = redirect && scopedThreadKey(redirect);
         if (
           edit &&
@@ -889,14 +931,27 @@ export function createComposerDraftCrossWindowSync<
             !options.hasLiveContent(current.draftsByThreadKey[key])
               ? settingsAfterClear(key, remote[key])
               : null;
-          if (!settings) {
+          // Show the reply before the upload settles so typing appends to it.
+          // Keep the cleanup pending if storage still lists the sent attachments.
+          let value = remote[key];
+          if (
+            !settings &&
+            section === "draftsByThreadKey" &&
+            clearingReply(key, current) &&
+            hasContent(value)
+          ) {
+            value = savedEdit(key, stored);
+            if (!value) continue;
+          }
+          if (!sameJson(value, remote[key])) {
+            dirty[section].add(key);
+            deleteIfUnchanged[section].add(key);
+          } else if (!settings) {
             dirty[section].delete(key);
             deleteIfUnchanged[section].delete(key);
           }
           if (section === "draftsByThreadKey" && Object.hasOwn(remote, key)) {
-            draftsToHydrate[key] = settings
-              ? { prompt: "", attachments: [], ...settings }
-              : remote[key];
+            draftsToHydrate[key] = settings ? { prompt: "", attachments: [], ...settings } : value;
           }
           changed[section].push(key);
           anyChanged = true;
@@ -973,6 +1028,16 @@ export function createComposerDraftCrossWindowSync<
       for (const section of KEYED_SECTIONS) {
         const remote = entriesOf(stored[section]);
         for (const key of changed[section]) {
+          // Keep comparing with the sent message until the cleaned reply is
+          // saved. Another edit or a picture can arrive before that write.
+          if (
+            section === "draftsByThreadKey" &&
+            deleteIfUnchanged[section].has(key) &&
+            options.hasLiveContent(store.getState().draftsByThreadKey[key])
+          ) {
+            adoptedReplies.set(key, entriesOf(remote[key]));
+            continue;
+          }
           recordSync(section, key, remote, lastOurs);
         }
       }
@@ -993,7 +1058,17 @@ export function createComposerDraftCrossWindowSync<
     // Drafts track changes by identity; stringifying image data URLs per change costs too much.
     store.subscribe((next, previous) => {
       if (applyingRemote) return;
-      markChangedKeys(next.draftsByThreadKey, previous.draftsByThreadKey, markThreadKey);
+      markChangedKeys(next.draftsByThreadKey, previous.draftsByThreadKey, (key) => {
+        const reply = adoptedReplies.get(key);
+        if (reply && deleteIfUnchanged.draftsByThreadKey.has(key)) {
+          synced.draftsByThreadKey.set(key, reply);
+          syncedImages.set(
+            key,
+            draftImages(reply).filter((image) => !missingImage(image)),
+          );
+        }
+        markThreadKey(key);
+      });
       markChangedKeys(
         next.draftThreadsByThreadKey,
         previous.draftThreadsByThreadKey,

@@ -507,6 +507,149 @@ describe("composer drafts across app windows", () => {
     },
   );
 
+  it.each([
+    { action: "clear", edit: true },
+    { action: "send", edit: false },
+    { action: "upload", edit: true },
+    { action: "typing during upload", edit: true },
+    { action: "erase reply", edit: true },
+    { action: "send reply", edit: true },
+    { action: "stale file", edit: true },
+    { action: "failed send", edit: true },
+    { action: "second edit", edit: true },
+    { action: "late permission", edit: true },
+  ])(
+    "keeps only the newer reply and settings on a delayed $action (edit: $edit)",
+    async ({ action, edit }) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const { ref } = await savePhoto(first, "Original");
+      if (action !== "send") {
+        const file = new File(["text"], "notes.txt", { type: "text/plain" });
+        first.store.getState().addFiles(ref, [
+          {
+            type: "file",
+            id: "notes",
+            name: file.name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            file,
+          },
+        ]);
+        first.flush();
+      }
+      using second = await openDraftWindow(storage);
+      const upload = Promise.withResolvers<void>();
+      if (action === "stale file") {
+        first.store.getState().setFileUpload(ref, "notes", ENVIRONMENT_ID, "uploaded");
+        first.flush();
+      }
+      const typing = action === "typing during upload";
+      const uploading = action !== "clear" && action !== "send";
+      first.store.getState().clearComposerContent(ref, {
+        sent: action !== "clear",
+        ...(uploading && { keepSavedUntil: upload.promise }),
+      });
+      if (uploading) first.flush();
+      if (edit) second.setPrompt("shared", "Original late");
+      if (!typing && action !== "late permission")
+        second.store.getState().setRuntimeMode(ref, "approval-required");
+      second.flush();
+      if (action === "failed send") expect(first.canRestore(ref)).toBe(false);
+      let expected = edit ? "Original late" : "";
+      if (action === "second edit" || action === "late permission") {
+        first.receiveStorageEvent();
+        if (action === "second edit") {
+          expected = "Original later";
+          second.setPrompt("shared", expected);
+        } else second.store.getState().setRuntimeMode(ref, "approval-required");
+        second.flush();
+        if (action === "second edit") first.receiveStorageEvent();
+        first.flush();
+      }
+      if (action === "erase reply" || action === "send reply") {
+        first.receiveStorageEvent();
+        expect(first.prompt("shared")).toBe(expected);
+        expected = "";
+        if (action === "erase reply") first.setPrompt("shared", "");
+        else {
+          const sent = Promise.withResolvers<void>();
+          first.store
+            .getState()
+            .clearComposerContent(ref, { sent: true, keepSavedUntil: sent.promise });
+          first.flush();
+          sent.resolve();
+          await sent.promise;
+        }
+      }
+      if (typing) {
+        first.receiveStorageEvent();
+        const reply = first.store.getState().getComposerDraft(ref);
+        expect(reply).toMatchObject({ prompt: "Original late", images: [] });
+        expected += " addition";
+        first.setPrompt("shared", reply!.prompt + " addition");
+        second.store.getState().setRuntimeMode(ref, "approval-required");
+        second.flush();
+        first.flush();
+      }
+      upload.resolve();
+      await upload.promise;
+      first.receiveStorageEvent();
+      first.flush();
+      await Promise.resolve();
+      second.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      for (const app of [first, second, reopened]) {
+        expect(app.store.getState().getComposerDraft(ref)).toMatchObject({
+          prompt: expected,
+          images: [],
+          files: [],
+          runtimeMode: "approval-required",
+        });
+      }
+    },
+  );
+
+  it("keeps an incoming reply picture when cleaning up a sent picture before its bytes arrive", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    const { ref, saved, changed, other } = await savePhoto(first, "Original");
+    using second = await openDraftWindow(storage);
+    const upload = Promise.withResolvers<void>();
+    first.store
+      .getState()
+      .clearComposerContent(ref, { sent: true, keepSavedUntil: upload.promise });
+    first.flush();
+    second.setPrompt("shared", "New reply");
+    const state = second.store.getState();
+    state.addImage(ref, {
+      ...other,
+      type: "image",
+      file: new File(["x"], other.name, { type: other.mimeType }),
+      previewUrl: "blob:other",
+    });
+    const fresh = { ...other, dataUrl: changed.dataUrl };
+    await state.syncPersistedAttachments(ref, [saved, fresh]);
+    second.flush();
+    const key =
+      readStored(storage).state.draftsByThreadKey[threadKey("shared")]!.attachments![1]!.dataUrl;
+    const read = storage.getItem;
+    const hide = vi
+      .spyOn(storage, "getItem")
+      .mockImplementation((k) => (k === key ? null : read(k)));
+    first.receiveStorageEvent();
+    first.flush();
+    hide.mockRestore();
+    first.receiveStorageEvent(key);
+    upload.resolve();
+    await upload.promise;
+    first.flush();
+    await Promise.resolve();
+    second.receiveStorageEvent();
+    using reopened = await openDraftWindow(storage);
+    expectPhoto(storage, [first, second, reopened], "New reply", fresh);
+  });
+
   it.each([false, true])("removes only the sent content on release (model: %s)", async (model) => {
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);
@@ -664,7 +807,9 @@ describe("composer drafts across app windows", () => {
     { change: "inherited model default", initial: "original" },
     { change: "model release", initial: "" },
     { change: "release after a new pick", initial: "original" },
-  ])("keeps a newer message when saving a late $change", async ({ change, initial }) => {
+    { change: "access mode", initial: "sent" },
+    { change: "model release", initial: "sent" },
+  ])("keeps newer text on late $change ($initial)", async ({ change, initial }) => {
     const storage = sharedLocalStorage();
     using first = await openDraftWindow(storage);
     const ref = threadRef("shared");
@@ -682,6 +827,14 @@ describe("composer drafts across app windows", () => {
     if (change !== "access mode") remote.setRuntimeMode(ref, "approval-required");
     if (change !== "model release") {
       remote.setModelSelection(ref, newer, { explicit: true });
+    }
+    if (initial === "sent") {
+      const upload = Promise.withResolvers<void>();
+      store.clearComposerContent(ref, { sent: true, keepSavedUntil: upload.promise });
+      first.flush();
+      second.flush();
+      upload.resolve();
+      await upload.promise;
     }
     if (change === "inherited model default") {
       store.setModelSelection(ref, model);
@@ -801,28 +954,32 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it("does not bring back the uploaded draft when the other window undoes its edit", async () => {
-    const storage = sharedLocalStorage();
-    using first = await openDraftWindow(storage);
-    const { ref } = await savePhoto(first, "uploading");
-    using second = await openDraftWindow(storage);
-    const upload = Promise.withResolvers<void>();
-    first.store.getState().clearComposerContent(ref, { keepSavedUntil: upload.promise });
-    second.setPrompt("shared", "temporary");
-    second.flush();
-    first.receiveStorageEvent();
-    first.flush();
-    second.setPrompt("shared", "uploading");
-    second.flush();
-    upload.resolve();
-    await upload.promise;
-    first.flush();
-    await Promise.resolve();
-    second.receiveStorageEvent();
-    expect(readStored(storage).state.draftsByThreadKey[threadKey("shared")]).toBeUndefined();
-    expect(first.store.getState().getComposerDraft(ref)).toBeNull();
-    expect(second.store.getState().getComposerDraft(ref)).toBeNull();
-  });
+  it.each([false, true])(
+    "does not bring back the uploaded draft when the other window undoes its edit (after cleanup: %s)",
+    async (cleanup) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const { ref } = await savePhoto(first, "uploading");
+      using second = await openDraftWindow(storage);
+      const upload = Promise.withResolvers<void>();
+      first.store.getState().clearComposerContent(ref, { keepSavedUntil: upload.promise });
+      if (!cleanup) first.flush();
+      second.setPrompt("shared", "temporary");
+      second.flush();
+      first.receiveStorageEvent();
+      if (cleanup) first.flush();
+      second.setPrompt("shared", "uploading");
+      second.flush();
+      upload.resolve();
+      await upload.promise;
+      first.flush();
+      await Promise.resolve();
+      second.receiveStorageEvent();
+      expect(readStored(storage).state.draftsByThreadKey[threadKey("shared")]).toBeUndefined();
+      expect(first.store.getState().getComposerDraft(ref)).toBeNull();
+      expect(second.store.getState().getComposerDraft(ref)).toBeNull();
+    },
+  );
 
   it("leaves a follow-up alone when a send with a skipped event finishes", async () => {
     const storage = sharedLocalStorage();
