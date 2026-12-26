@@ -1,5 +1,12 @@
 import { useGT } from "gt-react";
-import { Fragment, type CSSProperties, type KeyboardEvent, type MouseEvent, type Ref } from "react";
+import {
+  Fragment,
+  type ComponentPropsWithRef,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type Ref,
+} from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -18,10 +25,11 @@ export interface FileSelectionActions {
  */
 export function CitationActionBar({
   ref,
+  askInChatRef,
   ...props
 }: {
   readonly ref: Ref<HTMLDivElement>;
-  readonly style: CSSProperties;
+  readonly style?: CSSProperties;
   /** Places the bar inside a surface, for an action that belongs to it. */
   readonly className?: string;
   readonly ownerId?: string | undefined;
@@ -42,7 +50,9 @@ export function CitationActionBar({
   /** Reads the reply aloud from the selection's start. */
   readonly onReadFromHere?: (() => void) | undefined;
   readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
-}) {
+  /** The "Ask in chat" button, for a surface that forwards its shortcut. */
+  readonly askInChatRef?: Ref<HTMLButtonElement> | undefined;
+} & Pick<ComponentPropsWithRef<"div">, "onBlur" | "onKeyUp" | "tabIndex">) {
   const gt = useGT();
   const label = props.label ?? gt`Ask in chat`;
   const segments = [
@@ -79,9 +89,13 @@ export function CitationActionBar({
       style={props.style}
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={props.onKeyDown}
+      onKeyUp={props.onKeyUp}
+      onBlur={props.onBlur}
+      tabIndex={props.tabIndex}
     >
       {props.onAskInChat ? (
         <button
+          ref={askInChatRef}
           type="button"
           className={SEGMENT_CLASS}
           data-assistant-cite-action={props.assistantCiteAction}

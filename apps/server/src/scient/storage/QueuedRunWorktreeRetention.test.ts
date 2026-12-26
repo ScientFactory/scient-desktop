@@ -2,6 +2,7 @@ import * as PendingSettleScripts from "../../orchestration-v2/PendingSettleScrip
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CommandId, EventId, MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
@@ -169,6 +170,7 @@ describe("storage cleanup keeps worktrees of threads with queued runs", () => {
         ),
       );
       const cleanupLayer = StorageCleanup.layer.pipe(
+        Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
         Layer.provide(PendingSettleScripts.layer),
         Layer.provide(
           Layer.mergeAll(

@@ -163,12 +163,16 @@ import {
 } from "./chat/threadSubagentsPanel.logic";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
+import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
+// SCIENT-FORK:START — plugin hooks notice when switching agents.
+import { useHookSwitchBannerItem } from "../scient/extensions/HookSwitchNotice";
+// SCIENT-FORK:END
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
@@ -565,7 +569,6 @@ import {
   resolveThreadMetadataUpdateForNextTurn,
   resolveSendEnvMode,
   startNewThreadForProject,
-  codexArtifactTemplatePromptToAppend,
   shouldRefocusComposerOnWindowFocus,
   hasCompactableConversation,
 } from "./ChatView.logic";
@@ -649,7 +652,10 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
 ]);
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
-import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import {
+  codexArtifactTemplatePromptToAppend,
+  type CodexArtifactTemplate,
+} from "@t3tools/shared/codexArtifactTemplates";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
@@ -948,7 +954,10 @@ function ChatViewContent(props: ChatViewProps) {
     () => (syncingPrimaryThread ? holdBrowserTraceUploads() : undefined),
     [syncingPrimaryThread],
   );
-  const threadDetailLoading = threadSyncPhase === "loading";
+  const threadLoadError =
+    threadSyncPhase === "failed" && serverProjection === null ? threadSyncError : null;
+  // After a failed load the detail is still missing, and a send would treat the thread as empty.
+  const threadDetailLoading = threadSyncPhase === "loading" || threadLoadError !== null;
   // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
   // SCIENT-FORK:START — while cached messages show, catching up is announced only after 2s;
   // an empty thread's "Loading messages..." keeps the short delay.
@@ -2071,6 +2080,23 @@ function ChatViewContent(props: ChatViewProps) {
   const conversationProviderStatus =
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
+  // SCIENT-FORK:START — say when the agent this thread moves to won't run plugin hooks it ran.
+  const pluginHookSwitchItem = useHookSwitchBannerItem({
+    environmentId,
+    previous: isServerThread
+      ? providerStatuses.find(
+          (status) =>
+            status.instanceId ===
+            (activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId),
+        )
+      : undefined,
+    // `activeProviderStatus` stays with a started thread's agent until the next message moves it.
+    next:
+      providerStatuses.find((status) => status.instanceId === selectedProviderByThreadId) ??
+      activeProviderStatus ??
+      undefined,
+  });
+  // SCIENT-FORK:END
   const supportsConversationRollback =
     canOperateThread &&
     conversationProviderStatus !== null &&
@@ -3565,6 +3591,17 @@ function ChatViewContent(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
+  const prepareWorktreeOnEdit = useStableCallback(() => {
+    if (!isLocalDraftThread || sendEnvMode !== "worktree" || activeWorktreePath) return;
+    createWorktreeWhileTyping(
+      appAtomRegistry,
+      vcsEnvironment,
+      serverConfig,
+      activeProject,
+      activeThreadBranch,
+      startFromOrigin,
+    );
+  });
   // Only a new thread's draft holds a choice; anything else leaves it to the server's default.
   const worktreeRepositories = resolveWorktreeRepositorySelection({
     choices: worktreeRepositoryChoices.choices,
@@ -3765,6 +3802,7 @@ function ChatViewContent(props: ChatViewProps) {
     activeThread,
     activeThreadId,
     activeThreadRef,
+    threadDetailRef: routeThreadDetailRef,
     activeThreadKey,
     activeThreadShell,
     threadDriver: lockedProvider,
@@ -4116,6 +4154,9 @@ function ChatViewContent(props: ChatViewProps) {
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
+    // SCIENT-FORK:START — plugin hooks the next agent won't run.
+    const pluginHookItems = pluginHookSwitchItem === null ? [] : [pluginHookSwitchItem];
+    // SCIENT-FORK:END
     const freshSessionItems =
       freshSessionPending && activePendingApproval === null
         ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
@@ -4136,6 +4177,7 @@ function ChatViewContent(props: ChatViewProps) {
         ...extensionStatusItems,
         ...usageLimitsItems,
         ...projectCloneItems,
+        ...pluginHookItems,
         ...freshSessionItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
@@ -4152,6 +4194,7 @@ function ChatViewContent(props: ChatViewProps) {
       ...extensionStatusItems,
       ...usageLimitsItems,
       ...projectCloneItems,
+      ...pluginHookItems,
       ...freshSessionItems,
       ...heldSendItems,
       ...systemComposerBannerItems,
@@ -4467,7 +4510,7 @@ function ChatViewContent(props: ChatViewProps) {
   const citeAssistantTextStable = useStableCallback(
     (
       citation: AssistantCitation,
-      sourceAnchor: AssistantCitationSourceAnchor,
+      sourceAnchor: AssistantCitationSourceAnchor | undefined,
       destination: CitationDestination,
     ) => {
       if (destination === "chat") return citeAssistantText(citation, sourceAnchor);
@@ -5294,6 +5337,8 @@ function ChatViewContent(props: ChatViewProps) {
               originTitle={originLink?.title ?? null}
               originDescription={originLink?.description ?? null}
               onOpenOrigin={openOriginStable}
+              originThreadEnvironmentId={originRef?.environmentId}
+              originThreadId={originRef?.threadId}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               // A pop-out is pinned to its thread, so its project is a label there.
               {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
@@ -5430,7 +5475,7 @@ function ChatViewContent(props: ChatViewProps) {
                   footer={timelineFooter}
                   footerStatus={
                     shownThreadSyncPhase === null ? null : (
-                      <ThreadSyncStatus phase={shownThreadSyncPhase} />
+                      <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
                     )
                   }
                   listRef={legendListRef}
@@ -5674,6 +5719,7 @@ function ChatViewContent(props: ChatViewProps) {
                             {!composerMounted ? null : (
                               <ChatComposer
                                 key={composerTargetKey(baseComposerDraftTarget)}
+                                onPromptEdit={prepareWorktreeOnEdit}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
@@ -5745,11 +5791,13 @@ function ChatViewContent(props: ChatViewProps) {
                                           ? gt`Rewinding conversation`
                                           : feedbackUploading
                                             ? gt`Sending feedback`
-                                            : threadDetailLoading
-                                              ? gt`Messages loading`
-                                              : worktreeSetupBlocksSend
-                                                ? gt`Preparing worktree`
-                                                : projectCloneSendBlockReason))
+                                            : threadLoadError !== null
+                                              ? gt`Could not load conversation`
+                                              : threadDetailLoading
+                                                ? gt`Messages loading`
+                                                : worktreeSetupBlocksSend
+                                                  ? gt`Preparing worktree`
+                                                  : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={
@@ -6263,7 +6311,6 @@ function ChatViewContent(props: ChatViewProps) {
       (parentPanel && scopedThreadKey(parentPanel.hostRef) !== activeThreadKey) ? null : (
         <ThreadFilePreviewDialogHost
           threadRef={activeThreadRef}
-          panelOnThreadPage={embedded}
           workspaceRoot={activeWorkspaceRoot}
           projectName={activeProject?.title ?? null}
           projectId={activeProject?.id}

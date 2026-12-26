@@ -91,6 +91,7 @@ export function commandFeatureUsage(command: OrchestrationV2Command): FeatureUsa
 /** The feature a WebSocket request uses, or undefined when it is not a tracked feature. */
 export function featureUsage(method: string, payload: unknown): FeatureUsage | undefined {
   if (typeof payload !== "object" || payload === null) return undefined;
+  if (method === WS_METHODS.vcsCreateWorktree && (payload as Payload)["ahead"]) return undefined;
   // SCIENT-FORK:START — Scient's own features
   return (
     METHOD_FEATURES[method]?.(payload as Payload) ?? scientFeatureUsage(method, payload as Payload)

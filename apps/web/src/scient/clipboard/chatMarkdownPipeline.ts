@@ -68,7 +68,7 @@ export function chatMarkdownCodeBoxDirection(
   return chatCodeBoxDirection({
     code: codeBlock.code,
     language: extractFenceLanguage(codeBlock.className),
-    fenceMeta: extractPreCodeMeta(node),
+    fenceMeta: extractPreCodeMeta(node, ""),
     conversationDirection,
     isStreaming: false,
   });

@@ -4,7 +4,7 @@ Muse Code is disabled by default. Enable it in
 **Settings → Providers** on the environment that runs your threads.
 Use an existing [Muse Code](https://dev.meta.ai/docs/muse-code) installation,
 or install Scient's private copy from **Settings → Providers** or the composer.
-Set **Binary path** for a custom installation.
+Set **Command** for a custom installation.
 
 Scient's private copy is available for macOS and Windows on ARM64/x86-64 and
 Linux glibc on ARM64/x86-64, from the desktop app on the machine that runs your

@@ -38,9 +38,10 @@ const readPrimary = Effect.fn("scient.quitGuard.readPrimary")(function* (
     http.execute(
       HttpClientRequest.get(new URL(path, httpBaseUrl)).pipe(HttpClientRequest.bearerToken(token)),
     );
-  let response = yield* request(yield* auth.getBearerToken);
+  const token = yield* auth.getBearerToken;
+  let response = yield* request(token);
   if (response.status === 401) {
-    yield* auth.forgetBearerToken;
+    yield* auth.forgetBearerToken(token);
     response = yield* request(yield* auth.getBearerToken);
   }
   if (response.status < 200 || response.status >= 300) {

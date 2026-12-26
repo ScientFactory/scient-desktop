@@ -21,16 +21,16 @@ provider instance's environment overrides to use ACP v1.
 ## Add an agent
 
 1. Open **Settings → Providers**.
-2. Select **Add provider**, then **Show more**.
-3. Search the ACP Registry for the agent and select **Add** on its result.
-4. Confirm the name and instance ID, then complete the agent's sign-in step.
+2. Select **Add provider**, then **More agents**.
+3. Find the agent and select **Choose**.
+4. Choose **Add provider**, then complete the agent's sign-in step.
 
 Search only shows agents that can run on the connected server. Registry agents are third-party
 code; review an agent's source and license before adding it.
 
 ## Add a local command
 
-In **Settings → Providers → Add provider**, select **Show more**, then **Local ACP command**. Enter the executable
+In **Settings → Providers → Add provider**, select **Set up manually**, then **Run a local command**. Enter the executable
 name or path on the selected environment, add one literal argument per row, and choose a display
 name. For DeepSeek Harness, use `dsh` with arguments `--profile` and `acp`.
 
@@ -104,7 +104,8 @@ running. Commands the agent names with a `$` prefix appear in Scient's `$` skill
 ## Native sessions
 
 When an agent advertises ACP session listing and import support, expand its provider card,
-choose a project, and select **List sessions**. Importing one creates a deterministic Scient thread
+choose a project, and select **List sessions**. On mobile, open the agent in **Settings →
+Providers** and tap **Native sessions**. Importing one creates a deterministic Scient thread
 backed by that native session. Importing the same agent session again returns the existing thread,
 including when another client performs the import.
 

@@ -478,6 +478,15 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
                   target.startsWith(worktreePath) ? checkedOut : pendingSetupMarkers.has(target),
                 ),
               realPath: (target: string) => Effect.succeed(normalize(target)),
+              readLink: (target: string) =>
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readLink",
+                    pathOrDescriptor: target,
+                  }),
+                ),
               readFileString: (target: string) =>
                 Effect.fail(
                   PlatformError.systemError({

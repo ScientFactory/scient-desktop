@@ -37,7 +37,7 @@ describe("a browser's passwords go from the desktop to its own backend (round 6f
         } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
         Layer.succeed(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
           getBearerToken: Effect.succeed("desktop-session"),
-          forgetBearerToken: Effect.void,
+          forgetBearerToken: () => Effect.void,
         }),
         Layer.succeed(
           HttpClient.HttpClient,

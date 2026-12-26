@@ -32,7 +32,7 @@ export type SaveWebPageResult =
     }
   | {
       readonly outcome: "not-added";
-      readonly reason: "identifier-not-found" | "possible-duplicate";
+      readonly reason: "identifier-not-found" | "identifier-mismatch" | "possible-duplicate";
       readonly message: string;
       readonly matchingSourceIds: ReadonlyArray<string>;
     };
@@ -92,6 +92,8 @@ export async function saveWebPageSource(
     readonly resolveIdentifier?: ResolveSourceIdentifier;
     /** Look up a missing abstract after the registry; on by default for identified works. */
     readonly enrich?: boolean;
+    /** Saves the page itself, whatever identifiers it states: they were checked and refused. */
+    readonly pageOnly?: boolean;
   },
   observer?: SourceImportObserver,
 ): Promise<SaveWebPageResult> {
@@ -152,9 +154,10 @@ export async function saveWebPageSource(
   };
 
   const draft = webPageCandidate(input.page, "pending");
+  const identified = !input.pageOnly && draft.identifiers.length > 0;
   // Without a title from the page there is nothing to tell the work from a page that cites it.
   const claimedTitle = webPageBibliographicTitle(input.page) ?? (input.page.title?.trim() || null);
-  if (draft.identifiers.length > 0 && claimedTitle) {
+  if (identified && claimedTitle) {
     const keys = draft.identifiers.map((identifier) =>
       normalizePersistentIdentifier(identifier.scheme, identifier.value),
     );
@@ -167,7 +170,6 @@ export async function saveWebPageSource(
 
   // Without an established work, the page's address is what makes it the same source.
   const address = pageAddress(input.page.url);
-  const identified = draft.identifiers.length > 0;
   const existing = (await listScientSourceRecords(input.root)).find(
     (record) =>
       record.url !== null &&

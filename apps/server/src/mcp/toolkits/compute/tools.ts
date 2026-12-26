@@ -19,7 +19,11 @@ import {
   NotebookFreshRunStatusInput,
   NotebookFreshRunStopInput,
 } from "@t3tools/contracts/scientNotebook";
-import { ComputeRunHistoryInput, ComputeRunHistoryResult } from "@t3tools/contracts/scient-compute";
+import {
+  ComputePythonPackageAddition,
+  ComputeRunHistoryInput,
+  ComputeRunHistoryResult,
+} from "@t3tools/contracts/scient-compute";
 import {
   DataProfile,
   DataTableColumn,
@@ -90,6 +94,8 @@ export const ComputeToolSession = Schema.Struct({
   owner: Schema.String,
   status: Schema.String,
   busy: Schema.Boolean,
+  /** Present once, when the namespace the agent last ran code in has been replaced or restarted. */
+  notice: Schema.optional(Schema.String),
 });
 export type ComputeToolSession = typeof ComputeToolSession.Type;
 
@@ -114,9 +120,21 @@ export const ComputeToolImage = Schema.Struct({
 });
 export type ComputeToolImage = typeof ComputeToolImage.Type;
 
+/** A run that stopped on a missing Python module: which Python lacked it and the call that adds it. */
+export const ComputeToolMissingPackage = Schema.Struct({
+  module: Schema.String,
+  /** The name pip installs, when Scient knows it for this import name. */
+  package: Schema.NullOr(Schema.String),
+  /** The Python that ran the code: its path and version. */
+  python: Schema.String,
+  fix: Schema.String,
+});
+export type ComputeToolMissingPackage = typeof ComputeToolMissingPackage.Type;
+
 const RunResult = Schema.Struct({
   session: ComputeToolSession,
   run: ComputeToolRun,
+  missing: Schema.optional(ComputeToolMissingPackage),
   images: Schema.optional(Schema.Array(ComputeToolImage)),
   wrote: Schema.optional(Schema.Array(Schema.String)),
   changed: Schema.optional(Schema.Array(Schema.String)),
@@ -128,9 +146,50 @@ const operation = (id: string): OperationDefinition => ({
   requiredCapabilities: ["compute"],
 });
 
+export const ComputeToolResultSummary = Schema.Struct({
+  revision: Schema.String,
+  script: Schema.String,
+  finishedAt: Schema.String,
+  /** `observed` (Python) lists the project files the script was seen reading. */
+  inputTracking: Schema.String,
+  inputs: Schema.Array(Schema.String),
+  declaredInputs: Schema.Array(Schema.String),
+  observedDirectories: Schema.optional(Schema.Array(Schema.String)),
+  readsOutsideProject: Schema.optional(Schema.Int),
+  outsideDataPaths: ComputeResultSummary.fields.outsideDataPaths,
+  parameters: Schema.Array(ComputeResultParameter),
+  inputCoverageIncomplete: Schema.Boolean,
+  kind: ComputeResultSourceKind,
+  /** What changed since this revision ran, e.g. `input changed: data/cohort.csv`. Empty if nothing Scient checks has. */
+  outOfDate: Schema.Array(Schema.String),
+  sourceUnconfirmed: Schema.optional(Schema.Boolean),
+  environmentMayDiffer: Schema.optional(Schema.Array(Schema.String)),
+});
+
+export const ComputeToolResultValue = Schema.Struct({
+  output: Schema.String,
+  pointer: Schema.String,
+  value: Schema.String,
+  /** Paste this into a Markdown manuscript as is. */
+  markdown: Schema.String,
+});
+
+/** What a clean run of a saved script published, or why one asked to publish did not. */
+const RunPublication = {
+  published: Schema.optional(
+    Schema.Struct({
+      revision: ComputeToolResultSummary,
+      values: Schema.Array(ComputeToolResultValue),
+      figures: Schema.Array(Schema.String),
+      tables: Schema.Array(Schema.String),
+    }),
+  ),
+  unpublished: Schema.optional(Schema.String),
+};
+
 const ScientComputeRunTool = Tool.make("scient_compute_run", {
   description:
-    "Run a code snippet in Scient Compute. For a project file, use scient_compute_run_file. Variables persist in your chat's session unless you specify a session. Read a run still going with scient_compute_output.",
+    "Run a code snippet in your chat's Compute session, or in a given session. Variables persist between runs. Save the work with scient_compute_save; run saved scripts with scient_compute_run_file. Read a run still going with scient_compute_output.",
   parameters: Schema.Struct({
     code: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024 * 1024)),
     language: Schema.optional(
@@ -161,16 +220,29 @@ export type AgentFileParameters = typeof AgentFileParameters.Type;
 
 const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
   description:
-    "Run a saved script (e.g. analysis.py) in the project environment and record it under the file. Sweep with one call per parameter set. For parameters or inputs, omit session. The script must read SCIENT_PARAMETERS. Publish with scient_results_run. Read with scient_compute_output, or pass run for a one-shot run.",
+    "Run a saved script (e.g. analysis.py) from a clean start in the project environment and record it under the file. It reads parameters as JSON from SCIENT_PARAMETERS; sweep with one call per setting. Read a run still going with scient_compute_output. For notebooks use scient_notebook_run.",
   parameters: Schema.Struct({
     path: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)).annotate({
       description: "The file, relative to the project root.",
     }),
     parameters: Schema.optional(AgentFileParameters).annotate({
-      description: 'JSON values by name, for example {"threshold":0.7}.',
+      description:
+        'JSON values by name, for example {"threshold":0.7}. Omit for the script\'s own defaults.',
     }),
-    inputs: ComputeResultsRerunInput.fields.inputs,
-    session: Schema.optional(SessionId),
+    inputs: ComputeResultsRerunInput.fields.inputs.annotate({
+      description: "Project files it reads, declared for the record.",
+    }),
+    publish: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Publish the JSON values, CSV tables and figures the script writes to SCIENT_RESULTS_DIR, set only with this, as a linked result revision for documents. Not for SQLite or MATLAB batch scripts.",
+      }),
+    ),
+    session: Schema.optional(
+      SessionId.annotate({
+        description: "Run it in this live session instead, using and keeping its variables.",
+      }),
+    ),
     run: Schema.optional(Schema.String.check(Schema.isMaxLength(128))),
     waitSeconds: Schema.optional(WaitSeconds),
     includeImages: Schema.optional(IncludeImages),
@@ -180,6 +252,7 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
     session: Schema.optional(ComputeToolSession),
     images: Schema.optional(Schema.Array(ComputeToolImage)),
     run: ComputeToolRun,
+    missing: Schema.optional(ComputeToolMissingPackage),
     wrote: Schema.Array(Schema.String).annotate({
       description: "Project-relative files the run reported writing.",
     }),
@@ -187,6 +260,7 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
       description:
         "Other project files seen changing during the run; another program may have written them.",
     }),
+    ...RunPublication,
   }),
   failure: ScientComputeToolError,
   dependencies,
@@ -197,6 +271,35 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
   .annotate(ScientOperation, operation("compute.runFile"));
+
+const ScientComputeSaveTool = Tool.make("scient_compute_save", {
+  description:
+    "Save the code that succeeded in your chat's Compute session, in the order it ran, as a new project script with %% cells (.py, .r, .jl, .sql, .m) or a notebook with outputs (.ipynb). Tidy it, then run it. Rerunning repeats its writes to outside services.",
+  parameters: Schema.Struct({
+    path: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)).annotate({
+      description: "The new file, relative to the project root. An existing file is refused.",
+    }),
+    session: Schema.optional(
+      SessionId.annotate({ description: "Save this session instead of your chat's own." }),
+    ),
+  }),
+  success: Schema.Struct({
+    path: Schema.String,
+    /** Runs kept, one cell each. */
+    cells: Schema.Int,
+    /** The latest runs that did not succeed, so are not in the file. */
+    leftOut: Schema.Array(Schema.Struct({ run: Schema.String, status: Schema.String })),
+    note: Schema.String,
+  }),
+  failure: ScientComputeToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Save Compute work as a project file")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(ScientOperation, operation("compute.save"));
 
 const ScientComputeSessionsTool = Tool.make("scient_compute_sessions", {
   description:
@@ -258,7 +361,7 @@ const ScientComputeOutputTool = Tool.make("scient_compute_output", {
     waitSeconds: Schema.optional(OutputWaitSeconds),
     includeImages: Schema.optional(IncludeImages),
   }),
-  success: RunResult,
+  success: Schema.Struct({ ...RunResult.fields, ...RunPublication }),
   failure: ScientComputeToolError,
   dependencies,
 })
@@ -315,18 +418,21 @@ const ScientComputeControlTool = Tool.make("scient_compute_control", {
 
 const ScientComputeSetupTool = Tool.make("scient_compute_setup", {
   description:
-    "Add a missing Python package, or install Scient-managed scientific Python (NumPy, pandas, SciPy, Matplotlib, scikit-learn and more) and its Toolkits. When code fails with ModuleNotFoundError, pass `package` (the name pip installs, e.g. scikit-learn for sklearn) and the `session` that failed: Scient adds just that package beside the session's Python, never into it, and the session's next run finds it without a restart. Never pip install into the user's own Python. The first managed install takes a few minutes; call again to check progress.",
+    "Add a missing Python package, or install Scient-managed scientific Python (NumPy, pandas, SciPy, Matplotlib and more) and its Toolkits. After ModuleNotFoundError, pass `package` and the `session` that failed. If it runs the project's virtual environment, Scient adds the package there with uv and to the project's manifest, if any (not with `into: scient`); otherwise beside that Python, never into it. The next run finds it without a restart. Never pip install into the user's own Python. A first managed install takes minutes; call again for progress.",
   parameters: Schema.Struct({
     package: Schema.optional(
       Schema.String.check(
         Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/u),
-      ).annotate({ description: "A package name as pip installs it, without a version." }),
+      ).annotate({ description: "As pip names it (scikit-learn for sklearn), no version." }),
     ),
     session: Schema.optional(
-      SessionId.annotate({
-        description: "The Python session the package is for; default your own Python session.",
-      }),
+      SessionId.annotate({ description: "May have ended; default your own Python session." }),
     ),
+    /**
+     * Default: the project's own virtual environment when the session runs one, else Scient's
+     * folder. `environment` refuses any other Python.
+     */
+    into: Schema.optional(Schema.Literals(["environment", "scient"])),
     toolkits: Schema.optional(
       Schema.Array(Schema.String.check(Schema.isMaxLength(64)))
         .check(Schema.isMaxLength(16))
@@ -338,13 +444,16 @@ const ScientComputeSetupTool = Tool.make("scient_compute_setup", {
     waitSeconds: Schema.optional(SetupWaitSeconds),
   }),
   success: Schema.Struct({
-    /** The package added for `session`, whose next run finds it. */
-    added: Schema.optional(Schema.Struct({ package: Schema.String, session: Schema.String })),
-    installed: Schema.Boolean,
-    busy: Schema.Boolean,
-    runtime: Schema.NullOr(Schema.String),
-    toolkits: Schema.Array(Schema.String),
-    failure: Schema.NullOr(Schema.String),
+    /** The package added for `session`: where it went, what changed, and what records it. */
+    added: Schema.optional(
+      Schema.Struct({ ...ComputePythonPackageAddition.fields, session: Schema.String }),
+    ),
+    /** Scient-managed Python, when setting it up or adding Toolkits. */
+    installed: Schema.optional(Schema.Boolean),
+    busy: Schema.optional(Schema.Boolean),
+    runtime: Schema.optional(Schema.NullOr(Schema.String)),
+    toolkits: Schema.optional(Schema.Array(Schema.String)),
+    failure: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   failure: ScientComputeToolError,
   dependencies,
@@ -389,7 +498,7 @@ export type ComputeToolInventory = typeof ComputeToolInventory.Type;
 
 const ScientComputeInventoryTool = Tool.make("scient_compute_inventory", {
   description:
-    "List what this computer has for each language: the default runtime, every program found, this project's environments, and how to use each, including tools Scient Compute cannot run yet. Use scient_compute_run_file for saved scripts. Starts nothing.",
+    "List what this computer has for each language: the default runtime, every program found, this project's environments, and how to use each, including tools Scient Compute cannot run yet. Starts nothing.",
   parameters: EmptyToolInput,
   success: ComputeToolInventory,
   failure: ScientComputeToolError,
@@ -613,37 +722,9 @@ const ScientNotebookStopTool = Tool.make("scient_notebook_stop", {
 
 const ResultPath = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
 
-export const ComputeToolResultSummary = Schema.Struct({
-  revision: Schema.String,
-  script: Schema.String,
-  finishedAt: Schema.String,
-  /** `observed` (Python) lists the project files the script was seen reading. */
-  inputTracking: Schema.String,
-  inputs: Schema.Array(Schema.String),
-  declaredInputs: Schema.Array(Schema.String),
-  observedDirectories: Schema.optional(Schema.Array(Schema.String)),
-  readsOutsideProject: Schema.optional(Schema.Int),
-  outsideDataPaths: ComputeResultSummary.fields.outsideDataPaths,
-  parameters: Schema.Array(ComputeResultParameter),
-  inputCoverageIncomplete: Schema.Boolean,
-  kind: ComputeResultSourceKind,
-  /** What changed since this revision ran, e.g. `input changed: data/cohort.csv`. Empty if nothing Scient checks has. */
-  outOfDate: Schema.Array(Schema.String),
-  sourceUnconfirmed: Schema.optional(Schema.Boolean),
-  environmentMayDiffer: Schema.optional(Schema.Array(Schema.String)),
-});
-
-export const ComputeToolResultValue = Schema.Struct({
-  output: Schema.String,
-  pointer: Schema.String,
-  value: Schema.String,
-  /** Paste this into a Markdown manuscript as is. */
-  markdown: Schema.String,
-});
-
 const ScientResultsRunTool = Tool.make("scient_results_run", {
   description:
-    "Run a saved analysis from scratch. Write outputs to SCIENT_RESULTS_DIR (JSON object of numbers or strings, PNG/SVG/PDF figures, CSV tables). Overrides arrive as one JSON object in SCIENT_PARAMETERS and take effect only if the script reads it. Inputs declares the project files it reads.",
+    "Older form of scient_compute_run_file with publish, kept for callers that still name it: runs a saved script or notebook from scratch and publishes what it writes to SCIENT_RESULTS_DIR. Omitted parameters and inputs reuse the last published setup.",
   parameters: Schema.Struct({
     path: ResultPath.annotate({
       description: "The script or notebook, relative to the project root.",
@@ -930,10 +1011,18 @@ const ScientResultsVerifyTool = Tool.make("scient_results_verify", {
   .annotate(Tool.OpenWorld, true)
   .annotate(ScientOperation, operation("compute.results.verify"));
 
+/**
+ * Registered but no longer listed: `scient_compute_run_file` with `publish` does what
+ * `scient_results_run` did. An agent holding an earlier list can still call it where its client
+ * sends calls for tools missing from the current list; some clients refuse them.
+ */
+export const UNLISTED_COMPUTE_TOOLS: ReadonlySet<string> = new Set(["scient_results_run"]);
+
 export const ScientComputeToolkit = Toolkit.make(
   ScientComputeRunTool,
   ScientComputeOutputTool,
   ScientComputeRunFileTool,
+  ScientComputeSaveTool,
   ScientComputeSessionsTool,
   ScientComputeVariablesTool,
   ScientComputeControlTool,

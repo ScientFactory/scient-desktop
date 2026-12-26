@@ -363,6 +363,54 @@ describe("MCP Registry discover", () => {
   });
 });
 
+it.effect("keeps paging a search whose word holds other punctuation", () => {
+  const http = harness(() =>
+    Response.json({ servers: [], metadata: { count: 0, nextCursor: "second" } }),
+  );
+  return Effect.gen(function* () {
+    const discover = yield* ExtensionsDiscover;
+    const page = yield* discover.search({ scope: "registry", query: "AT&T" });
+    expect(page.nextCursor).toBe("second");
+    expect(http.requests.map((url) => url.searchParams.get("search"))).toEqual(["AT&T"]);
+  }).pipe(Effect.provide(http.layer()));
+});
+
+it.effect("ranks Registry servers by their own name, not by where they were published", () => {
+  const server = (name: string, title?: string, url = `https://${name}/mcp`) => ({
+    server: {
+      name,
+      ...(title === undefined ? {} : { title }),
+      description: "A server.",
+      version: "1.0.0",
+      remotes: [{ type: "streamable-http", url }],
+    },
+    _meta: { "io.modelcontextprotocol.registry/official": { status: "active", isLatest: true } },
+  });
+  const http = harness(() =>
+    Response.json({
+      servers: [
+        server("io.github.someone/justclip"),
+        server("com.bulk/one", "GitHub one"),
+        server("com.bulk/two", "GitHub two"),
+        server("com.local/app", "GitHub app", "http://localhost/mcp"),
+        server("com.other/three", "GitHub three"),
+      ],
+      metadata: { count: 5 },
+    }),
+  );
+  return Effect.gen(function* () {
+    const discover = yield* ExtensionsDiscover;
+    const page = yield* discover.search({ scope: "registry", query: "github" });
+    expect(page.entries.map((entry) => entry.name)).toEqual([
+      "com.bulk/one",
+      "com.other/three",
+      "com.bulk/two",
+      "com.local/app",
+      "io.github.someone/justclip",
+    ]);
+  }).pipe(Effect.provide(http.layer()));
+});
+
 const curated = (
   id: string,
   categories: CuratedServer["categories"],
@@ -624,6 +672,32 @@ describe("Discover entry lookup and global search", () => {
   });
 });
 
+it.effect("finds a subject's picks when no server names it, and the most used first", () => {
+  const http = harness(() => Response.json({ servers: [] }));
+  return Effect.gen(function* () {
+    const discover = yield* ExtensionsDiscover;
+    const names = (query: string) =>
+      discover
+        .search({ scope: "curated", query })
+        .pipe(Effect.map((page) => page.entries.map((entry) => entry.title)));
+    const papers = yield* names("articles");
+    expect(papers[0]).toBe("PubMed");
+    expect(papers).not.toContain("Slack");
+    expect(yield* names("chemistry")).toContain("ChEMBL");
+    expect((yield* names("github"))[0]).toBe("GitHub");
+    // Known by its id: the name shown is Weights & Biases.
+    expect(yield* names("wandb")).toEqual(["Weights & Biases"]);
+    const subject = yield* discover.search({ scope: "curated", query: "chemistry" });
+    expect(subject.bySubject).toBe(true);
+    expect(
+      (yield* discover.search({ scope: "curated", query: "pubmed" })).bySubject,
+    ).toBeUndefined();
+    expect(yield* names("zzzz")).toEqual([]);
+    // Letters inside another word name no subject: "hemist" is in "chemistry".
+    expect(yield* names("hemist")).toEqual([]);
+  }).pipe(Effect.provide(http.layer()));
+});
+
 describe("split Discover search", () => {
   /** A registry that never answers: any registry access would hang the call. */
   const hangingRegistry = () => {
@@ -660,13 +734,13 @@ describe("split Discover search", () => {
       const outside = yield* discover.search({ scope: "curated", query: "paper-6" });
       expect(outside.entries.map((entry) => entry.name)).toEqual(["scient.curated/paper-6"]);
       expect(outside.nextCursor).toBeUndefined();
-      // A preview entry matched by its tagline, with its icon, plus the papers.
+      // The papers, by name, then a preview entry matched by its tagline, with its icon.
       const papers = yield* discover.search({ scope: "curated", query: "paper" });
       expect(papers.entries.map((entry) => entry.name)).toEqual([
-        "scient.curated/semantic",
         ...Array.from({ length: 7 }, (_, index) => `scient.curated/paper-${index}`),
+        "scient.curated/semantic",
       ]);
-      expect(papers.entries[0]?.iconUrl).toBe("data:image/png;base64,c2Vt");
+      expect(papers.entries.at(-1)?.iconUrl).toBe("data:image/png;base64,c2Vt");
       // An empty query is the whole catalog, in catalog order.
       const all = yield* discover.search({ scope: "curated" });
       expect(all.entries.map((entry) => entry.title)).toEqual(

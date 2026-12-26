@@ -305,7 +305,8 @@ so restart Scient after that.
 `providers.allowedDrivers` lists the providers that may run, by ID: `codex` (Codex),
 `claudeAgent` (Claude), `cursor` (Grok Build), `opencode` (OpenCode), `antigravity`
 (Antigravity), `fx` (fx), `kiro` (Kiro), `pi` (Pi), `muse` (Muse Code), `droid` (Droid), `omp`
-(Oh My Pi), `scient` (Scient Agent), and `acpRegistry` (ACP Registry).
+(Oh My Pi), `githubCopilot` (GitHub Copilot), `scient` (Scient Agent), and `acpRegistry` (ACP
+Registry).
 `scient policy check` rejects an ID this version does not know. Threads on other providers stay,
 marked unavailable, and users can still turn those providers off.
 

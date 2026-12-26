@@ -285,6 +285,8 @@ interface PendingSignIn {
   readonly serverUrl: string;
   readonly redirectUri: string;
   readonly issuer: string;
+  /** Its metadata says every callback names the issuer. */
+  readonly promisesIssuer: boolean;
   readonly discovery: OAuthDiscoveryState;
   readonly client: OAuthClientInformationMixed;
   /** True when the client came from dynamic registration in this flow. */
@@ -299,7 +301,11 @@ export interface ClaimedSignIn {
   readonly pending: PendingSignIn;
 }
 
-const clientMetadataFor = (redirectUri: string): OAuthClientMetadata => ({
+const clientMetadataFor = (
+  redirectUri: string,
+): OAuthClientMetadata & { application_type: string } => ({
+  // Servers may refuse a loopback address from a web app, which is what they assume otherwise.
+  application_type: redirectUri.startsWith("http:") ? "native" : "web",
   client_name: "Scient",
   redirect_uris: [redirectUri],
   grant_types: ["authorization_code", "refresh_token"],
@@ -309,6 +315,15 @@ const clientMetadataFor = (redirectUri: string): OAuthClientMetadata => ({
 
 const issuerOf = (state: OAuthDiscoveryState) =>
   state.authorizationServerMetadata?.issuer ?? state.authorizationServerUrl;
+
+/**
+ * RFC 9207: whether a callback's `iss` is, character for character, the server this sign-in was
+ * sent to. One is required only from a server whose metadata promises it.
+ */
+export const isExpectedIssuer = ({ pending }: ClaimedSignIn, issuer: string | undefined): boolean =>
+  issuer === undefined ? !pending.promisesIssuer : issuer === pending.issuer;
+
+const METADATA_PATH = /\/\.well-known\/(?:oauth-authorization-server|openid-configuration)/u;
 
 export class ConnectorOAuthFlows {
   private readonly pending = new Map<string, PendingSignIn>();
@@ -383,6 +398,20 @@ export class ConnectorOAuthFlows {
     let authorizationUrl: URL | undefined;
     let codeVerifier: string | undefined;
     let invalidatedRegistration = false;
+    // The SDK's metadata schemas drop this field, so it is read from the answers themselves.
+    const promisingIssuers = new Set<unknown>();
+    const discoveringFetch: ConnectorFetch = async (url, init) => {
+      const response = await input.fetch(url, init);
+      if (response.ok && METADATA_PATH.test(new URL(url).pathname)) {
+        const metadata = (await response
+          .clone()
+          .json()
+          .catch(() => undefined)) as Readonly<Record<string, unknown>> | null | undefined;
+        if (metadata?.authorization_response_iss_parameter_supported === true)
+          promisingIssuers.add(metadata.issuer);
+      }
+      return response;
+    };
     const provider: OAuthClientProvider = {
       get redirectUrl() {
         return redirectUri;
@@ -440,7 +469,7 @@ export class ConnectorOAuthFlows {
         ...(input.resourceMetadataUrl === undefined
           ? {}
           : { resourceMetadataUrl: input.resourceMetadataUrl }),
-        fetchFn: input.fetch,
+        fetchFn: discoveringFetch,
       });
       if (
         result !== "REDIRECT" ||
@@ -477,6 +506,7 @@ export class ConnectorOAuthFlows {
       serverUrl: input.serverUrl,
       redirectUri,
       issuer: issuerOf(discovery),
+      promisesIssuer: promisingIssuers.has(issuerOf(discovery)),
       discovery,
       client: usedClient,
       registered: registeredClient !== undefined,

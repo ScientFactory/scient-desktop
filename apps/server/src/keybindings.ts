@@ -109,6 +109,8 @@ function defaultKeybinding(command: KeybindingRule["command"], key: string): Key
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly match: KeybindingRule;
+  /** Skips commands with any saved rule besides `match`, since the user changed those. */
+  readonly onlyStock?: true;
   readonly add?: KeybindingRule;
   readonly replaceWith?: KeybindingRule;
 }> = [
@@ -127,6 +129,7 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     replaceWith: { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
     // SCIENT-FORK:END
   },
+  // SCIENT-FORK: T3 also adds Ctrl+Tab to thread.next/previous here; Scient gives it to the right panel.
   {
     id: "composer.sendBackground:mod+enter",
     match: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
@@ -583,16 +586,16 @@ const make = Effect.gen(function* () {
     return configState;
   });
 
-  const revalidateAndEmit = upsertSemaphore.withPermits(1)(
-    Effect.gen(function* () {
-      const previousState = yield* Ref.get(lastEmittedStateRef);
-      const configState = yield* reloadConfigState;
-      if (!(previousState && isSameKeybindingsConfigState(previousState, configState))) {
-        yield* emitChange(configState);
-      }
-      return configState;
-    }),
-  );
+  const reloadAndEmitIfChanged = Effect.gen(function* () {
+    const previousState = yield* Ref.get(lastEmittedStateRef);
+    const configState = yield* reloadConfigState;
+    if (!(previousState && isSameKeybindingsConfigState(previousState, configState))) {
+      yield* emitChange(configState);
+    }
+    return configState;
+  });
+
+  const revalidateAndEmit = upsertSemaphore.withPermits(1)(reloadAndEmitIfChanged);
 
   const syncDefaultKeybindingsOnStartup = upsertSemaphore.withPermits(1)(
     Effect.gen(function* () {
@@ -629,7 +632,6 @@ const make = Effect.gen(function* () {
             issues: runtimeConfig.issues,
           },
         );
-        yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
         return;
       }
       // SCIENT-FORK:START — moved defaults first, so a default moving onto a freed key is not a
@@ -675,8 +677,15 @@ const make = Effect.gen(function* () {
         }
         missingDefaults.push(defaultRule);
       }
-      const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
-        customConfig.some((entry) => isSameKeybindingRule(entry, match)),
+      const matchedDefaults = pendingLateDefaults.filter(
+        ({ match, onlyStock }) =>
+          customConfig.some((entry) => isSameKeybindingRule(entry, match)) &&
+          !(
+            onlyStock &&
+            customConfig.some(
+              (entry) => entry.command === match.command && !isSameKeybindingRule(entry, match),
+            )
+          ),
       );
       for (const { add } of matchedDefaults) {
         if (
@@ -749,6 +758,7 @@ const make = Effect.gen(function* () {
             rawEntries[index],
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
+        yield* reloadAndEmitIfChanged;
       }
       const settledLateDefaults = pendingLateDefaults.filter(
         (late) => !late.add || !skippedDefaults.includes(late.add),
@@ -762,7 +772,6 @@ const make = Effect.gen(function* () {
           ...settledMoves.map((moved) => moved.id),
         ]);
       }
-      yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
     }),
   );
 
@@ -889,10 +898,13 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* syncDefaultKeybindingsOnStartup;
-      yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
-      const initialState = yield* loadConfigStateFromCacheOrDisk;
+      const initialState = yield* reloadConfigState;
       yield* Ref.set(lastEmittedStateRef, initialState);
+      // Its synced file writes can take tens of milliseconds; clients get what it adds as a change.
+      yield* syncDefaultKeybindingsOnStartup.pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(watcherScope),
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);

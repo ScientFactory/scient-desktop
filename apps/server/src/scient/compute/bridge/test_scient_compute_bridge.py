@@ -8,6 +8,7 @@ protection -- rather than Jupyter's.
 """
 
 import asyncio
+import codecs
 import contextlib
 import hashlib
 import io
@@ -1248,6 +1249,30 @@ class TestBridgeExecute(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(message["metadata"]["scient"]["saved"])
             self.assertTrue(message["metadata"]["scient"]["tracebackFilename"].startswith("<scient-compute-source:"))
             self.assertEqual(message["content"]["code"], code)
+
+    async def test_saved_file_with_a_byte_order_mark_runs(self):
+        # Windows editors and PowerShell write UTF-8 with a BOM. The server reads the file as
+        # text, which drops the mark, so the submitted code and its hash never include it.
+        code = "print('caf\u00e9')\r\n"
+        with tempfile.TemporaryDirectory() as directory:
+            with open(os.path.join(directory, "main.py"), "wb") as stream:
+                stream.write(codecs.BOM_UTF8 + code.encode("utf-8"))
+            self.b._working_directory = os.path.realpath(directory)
+            await self.b._handle_execute(
+                {
+                    "code": code,
+                    "sourceContext": {
+                        "kind": "file",
+                        "filePath": "main.py",
+                        "sourceBytesHash": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+                        "saved": True,
+                    },
+                },
+                "bom-1",
+            )
+            self.assertEqual(
+                [message["content"]["code"] for message in self.client.source_messages], [code]
+            )
 
     async def test_dirty_selection_hash_is_provenance_only(self):
         code = "print('selection')\n"

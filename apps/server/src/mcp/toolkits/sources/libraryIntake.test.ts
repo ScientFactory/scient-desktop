@@ -27,6 +27,7 @@ import {
   workspaceScopeForTest,
 } from "../../../scient/projectScope/WorkspaceBindingTestUtils.ts";
 import { importBibliographyFile } from "../../../scient/sources/ScientSourcesCoordinator.ts";
+import { SourceIdentifierBatchLookup } from "../../../scient/sources/SourceIdentifierAdd.ts";
 import type { ResolveSourceIdentifier } from "../../../scient/sources/SourceIdentifierResolver.ts";
 import { ScientSourcesBackend } from "../../../scient/sources/SourcesBackend.ts";
 import { fakeZoteroTransport, zoteroItem } from "../../../scient/sources/Zotero.testkit.ts";
@@ -35,7 +36,10 @@ import {
   readSystematicReviewsForInvocation,
   updateSystematicReviewForInvocation,
 } from "../systematicReviews/handlers.ts";
-import { importScientSourcesFileForInvocation } from "./handlers.ts";
+import {
+  importScientSourcesFileForInvocation,
+  saveScientSourcePageForInvocation,
+} from "./handlers.ts";
 import { importZoteroForInvocation, refreshZoteroForInvocation } from "./zoteroHandlers.ts";
 
 const fixtures: string[] = [];
@@ -204,6 +208,50 @@ const pinKeys = async (fixture: Fixture) =>
   (await readScientProjectPins(fixture.root)).map((pin) => pin.citationKey).toSorted();
 
 describe("Sources intake on the library backend", () => {
+  it.effect("an agent saves a paper from its link alone, never a page's details with it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const url = "https://www.jstor.org/stable/1879431";
+      const save = (details: { readonly title?: string; readonly passage?: string }) =>
+        run(saveScientSourcePageForInvocation({ url, link: true, ...details }), fixture).pipe(
+          Effect.provideService(SourceIdentifierBatchLookup, async (identifiers) =>
+            identifiers.map((identifier) => ({
+              status: "found" as const,
+              identifier,
+              retrievedAt: "2026-12-26T00:00:00.000Z",
+              metadata: {
+                type: "article" as const,
+                title: 'The Market for "Lemons"',
+                creators: [ada],
+                issuedRaw: "1970",
+                issuedYear: 1970,
+                identifiers: [identifier],
+                abstract: "Quality and uncertainty.",
+                abstractSections: [],
+                containerTitle: "The Quarterly Journal of Economics",
+                publisher: null,
+                volume: null,
+                issue: null,
+                pages: null,
+                language: null,
+                url: null,
+              },
+            })),
+          ),
+        );
+      for (const details of [{ title: "   " }, { passage: "A quote" }])
+        expect(yield* save(details)).toMatchObject({
+          outcome: "not-added",
+          message: expect.stringContaining("only a url"),
+        });
+      expect(yield* Effect.promise(() => readScientProjectPins(fixture.root))).toEqual([]);
+
+      expect(yield* save({})).toMatchObject({ outcome: "added" });
+      const pins = yield* Effect.promise(() => readScientProjectPins(fixture.root));
+      expect(pins).toMatchObject([{ work: { title: 'The Market for "Lemons"' } }]);
+    }),
+  );
+
   it.effect("a reference file pins what it imports and what was already there", () =>
     Effect.gen(function* () {
       const fixture = yield* Effect.promise(setup);

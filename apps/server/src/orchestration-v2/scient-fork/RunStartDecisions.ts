@@ -42,7 +42,20 @@ export function hasCurrentRunStop(projection: CurrentRunStopRecords, runId: RunI
       candidate.runId === runId &&
       candidate.rootNodeId === run?.rootNodeId,
   );
-  if (run === undefined || attempt === undefined) return false;
+  if (run === undefined) return false;
+  // A pending restart continuation can be stopped on behalf of a completed run
+  // with no attempt. That Stop names the owner directly, never a native turn.
+  if (run.activeAttemptId === null) {
+    return projection.turnItems.some(
+      (item) =>
+        item.type === "run_interrupt_request" &&
+        item.runId === runId &&
+        item.nodeId === run.rootNodeId &&
+        item.providerThreadId === run.providerThreadId &&
+        item.providerTurnId === null,
+    );
+  }
+  if (attempt === undefined) return false;
   const turnId =
     attempt.providerTurnId ??
     latestProviderTurnForAttempt(

@@ -9,6 +9,7 @@ import {
   type DiscoverEntry,
   type ExtensionComponent,
   ExtensionsError,
+  isSameAgentPlugin,
   type ScientPluginSummary,
 } from "@t3tools/contracts/scient/extensions";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -19,13 +20,12 @@ import * as Schema from "effect/Schema";
 import {
   ArrowRightIcon,
   ChevronRightIcon,
-  PlusIcon,
   EllipsisIcon,
   LogInIcon,
   type LucideIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { toastManager } from "../../components/ui/toast";
@@ -77,13 +77,16 @@ import {
   useExtensionsEnvironment,
 } from "./ExtensionsPage";
 import { ExtensionIcon, type ExtensionTarget } from "./ExtensionRow";
-import { extensionsDiscoverEntry } from "./extensionsState";
+import { extensionsDiscoverEntry, extensionsPluginContents } from "./extensionsState";
+import { agentPluginNoteText } from "./agentPluginNotes";
+import { agentsSupportingHooks } from "./pluginHookReach";
 import { WHATSAPP_BUSINESS_SERVER } from "./accountServices";
 import {
   type ProviderExtensionGroup,
   providerExtensionAudience,
   collectProviderExtensionGroups,
   connectorActions,
+  isNewerPackageVersion,
   connectorAuthLabel,
   connectorFacts,
   connectorSourceLabel,
@@ -97,6 +100,7 @@ import {
   isCatalogOnlyEntry,
   MCP_SERVER_STATUS_TEXT,
   providerAvailable,
+  providerLabel,
   TEST_OUTCOME_LABELS,
   urlHost,
   workspaceLabel,
@@ -105,6 +109,7 @@ import {
 import { useInstalledEntries } from "./installedEntries";
 import { providerInventoryMessage } from "./providerInventoryCopy";
 import { ConnectorAccountKey } from "./ConnectorAccountKey";
+import { EditHeadersDialog, takesHeaders } from "./ConnectorHeaders";
 import { accountName, canAddAnotherAccount, sameServiceConnections } from "./connectorAccounts";
 import { useConnectorProjectChoice } from "./connectorProjectChoice";
 import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
@@ -841,6 +846,7 @@ function ConnectorDetail({
   const allowed = connectorActions(connector);
   const [editing, setEditing] = useState(false);
   const [addingAccount, setAddingAccount] = useState(false);
+  const [editingHeaders, setEditingHeaders] = useState(false);
   const connections = sameServiceConnections(connector, inventory?.connectors ?? []);
   const startChat = useConnectorAgentChat(environmentId);
   const signInPerson = useSignIn(environmentId);
@@ -932,6 +938,11 @@ function ConnectorDetail({
               >
                 {gt({ context: "verb, tests a connector" })`Test`}
               </MenuItem>
+              {takesHeaders(connector) && connector.headers === undefined ? (
+                <MenuItem disabled={actions.locked} onClick={() => setEditingHeaders(true)}>
+                  <T>Request headers…</T>
+                </MenuItem>
+              ) : null}
               {connector.local !== undefined ? (
                 <>
                   <MenuItem disabled={actions.locked} onClick={() => void actions.restart()}>
@@ -952,6 +963,24 @@ function ConnectorDetail({
                 <T>Key</T>
               </span>
               <ConnectorAccountKey environmentId={environmentId} connector={connector} />
+            </CardRow>
+          ) : null}
+          {connector.headers !== undefined ? (
+            <CardRow>
+              <span className="min-w-0 flex-1 text-sm">
+                <T>Request headers</T>
+              </span>
+              <span className="min-w-0 truncate text-sm text-muted-foreground">
+                {connector.headers.map((header) => header.name).join(", ")}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={actions.locked}
+                onClick={() => setEditingHeaders(true)}
+              >
+                <T>Edit</T>
+              </Button>
             </CardRow>
           ) : null}
           {local !== undefined && (local.changedBy !== undefined || local.forkedFrom) ? (
@@ -1024,7 +1053,7 @@ function ConnectorDetail({
             ) : null}
           </div>
         ) : null}
-        {local !== undefined && (local.setup.length > 0 || signIn !== undefined) ? (
+        {local !== undefined ? (
           <div className={CARD_CLASS}>
             {signIn !== undefined ? (
               <CardRow>
@@ -1069,7 +1098,12 @@ function ConnectorDetail({
               </CardRow>
             ))}
             <CardRow>
-              <span className="min-w-0 flex-1" />
+              <span className="min-w-0 flex-1 text-sm text-foreground">
+                <T>Start with every chat</T>
+              </span>
+              <span className="text-sm text-muted-foreground">
+                {local.startWithEveryChat ? gt`On` : gt`Off`}
+              </span>
               <Button
                 size="sm"
                 variant="outline"
@@ -1086,6 +1120,13 @@ function ConnectorDetail({
             connector={{ ...connector, local: connector.local }}
             environmentId={environmentId}
             onClose={() => setEditing(false)}
+          />
+        ) : null}
+        {editingHeaders ? (
+          <EditHeadersDialog
+            environmentId={environmentId}
+            connector={connector}
+            onClose={() => setEditingHeaders(false)}
           />
         ) : null}
         {addingAccount ? (
@@ -1246,10 +1287,9 @@ function ServerDetail({
                 }
                 trigger={
                   <Button size="sm" type="button" variant="ghost-primary" data-primary-action="">
-                    <PlusIcon aria-hidden />
                     {actions.busy === "add"
-                      ? gt`Adding…`
-                      : gt({ context: "verb, adds an extension" })`Add`}
+                      ? gt`Connecting…`
+                      : gt({ context: "verb, connects a service" })`Connect`}
                   </Button>
                 }
               />
@@ -1523,33 +1563,25 @@ export function ServerDetailPage({ name }: { readonly name: string }) {
   );
 }
 
-type ComponentGroupLabel = "Connected services" | "Tools" | "Other";
-/** A plugin's parts other than its skills, which have their own section. */
-type PluginPart = ExtensionComponent & {
-  readonly type: Exclude<ExtensionComponent["type"], "skill">;
+type ComponentGroupLabel = "Connected services" | "Tools";
+/** A plugin's parts beyond its skills, which have their own section, and its settings link. */
+type PluginPart = ExtensionComponent & { readonly type: "connector" | "mcp-tools" };
+
+const isPluginPart = (component: ExtensionComponent): component is PluginPart =>
+  component.type === "connector" || component.type === "mcp-tools";
+
+const COMPONENT_GROUPS: Readonly<Record<PluginPart["type"], ComponentGroupLabel>> = {
+  connector: "Connected services",
+  // Only servers before tools moved to the plugin's contents send these.
+  "mcp-tools": "Tools",
 };
 
-/** `kind` is a `msg()` string. */
-const COMPONENT_KINDS: Readonly<
-  Record<PluginPart["type"], { readonly group: ComponentGroupLabel; readonly kind: string }>
-> = {
-  connector: { group: "Connected services", kind: msg("Connected service") },
-  "mcp-tools": { group: "Tools", kind: msg("Tools") },
-  settings: { group: "Other", kind: msg("Settings") },
-  panel: { group: "Other", kind: msg("Panel") },
-};
-
-const COMPONENT_GROUP_LABELS: Readonly<Record<ComponentGroupLabel, string | Msg>> = {
+const COMPONENT_GROUP_LABELS: Readonly<Record<ComponentGroupLabel, string>> = {
   "Connected services": msg("Connected services"),
   Tools: msg("Tools"),
-  Other: msg({ context: "other plugin parts" })`Other`,
 };
 
-const COMPONENT_GROUP_ORDER: ReadonlyArray<ComponentGroupLabel> = [
-  "Connected services",
-  "Tools",
-  "Other",
-];
+const COMPONENT_GROUP_ORDER: ReadonlyArray<ComponentGroupLabel> = ["Connected services", "Tools"];
 
 function componentGroups(
   components: ReadonlyArray<PluginPart>,
@@ -1558,19 +1590,20 @@ function componentGroups(
   return COMPONENT_GROUP_ORDER.map((label) => ({
     label: resolve(COMPONENT_GROUP_LABELS[label]),
     rows: components
-      .filter((component) => COMPONENT_KINDS[component.type].group === label)
-      .map((component) => ({
-        key: `${component.type}:${component.name}`,
-        name:
-          component.type === "mcp-tools" ? (
-            <span className="font-mono text-xs leading-5">{component.name}</span>
-          ) : (
-            component.name
-          ),
-        detail:
-          component.detail ??
-          (label === "Other" ? resolve(COMPONENT_KINDS[component.type].kind) : undefined),
-      })),
+      .filter((component) => COMPONENT_GROUPS[component.type] === label)
+      .flatMap((component): ReadonlyArray<DetailRow> =>
+        component.type === "mcp-tools"
+          ? (component.detail ?? component.name)
+              .split(", ")
+              .map((name) => ({ key: name, name: <Mono>{name}</Mono> }))
+          : [
+              {
+                key: `${component.type}:${component.name}`,
+                name: component.name,
+                detail: component.detail,
+              },
+            ],
+      ),
   }));
 }
 
@@ -1581,6 +1614,13 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
   const builtIn = plugin.origin === "built-in";
   const glyph = pluginGlyph(plugin);
   const settingsPath = plugin.settingsPath?.startsWith("/settings/") ? plugin.settingsPath : null;
+  const { providers } = useExtensionsEnvironment();
+  const agentPlugin = plugin.agentPlugin;
+  const hookAgents = agentsSupportingHooks(plugin, providers);
+  // Two handlers of one event can fail alike; the sentence says it once.
+  const packageNotes = [
+    ...new Set((agentPlugin?.notes ?? []).map((note) => agentPluginNoteText(gt, note))),
+  ];
   return (
     <DetailLayout
       back={builtIn ? "discover" : "installed"}
@@ -1631,16 +1671,22 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
         pluginName={plugin.displayName}
         input={{ pluginId: plugin.pluginId }}
       />
-      {plugin.components.some((component) => component.type !== "skill") ? (
+      {packageNotes.length > 0 ? (
+        <DetailSection title={gt`Notes`}>
+          <div className={CARD_CLASS}>
+            <ul className="grid gap-1 px-4 py-3 text-sm text-muted-foreground">
+              {packageNotes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        </DetailSection>
+      ) : null}
+      {plugin.components.some(isPluginPart) ? (
         <DetailSection title={gt`Includes`}>
           <GroupsCard
             label={gt`Parts`}
-            groups={componentGroups(
-              plugin.components.filter(
-                (component): component is PluginPart => component.type !== "skill",
-              ),
-              messages,
-            )}
+            groups={componentGroups(plugin.components.filter(isPluginPart), messages)}
           />
         </DetailSection>
       ) : null}
@@ -1658,8 +1704,33 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
               </Link>
             ) : null,
           ),
-          [gt`Works with`, <WorksWithValue key="works-with" />],
-          [gt`Source`, builtIn ? gt`Built into Scient` : gt`Plugin bundle`],
+          builtIn ? [gt`Works with`, <WorksWithValue key="works-with" />] : null,
+          agentPlugin?.hookEvents.length && plugin.enabled
+            ? [
+                gt`Hook support`,
+                hookAgents.length ? (
+                  <div key="hook-support" className="grid gap-1">
+                    {hookAgents.map(providerLabel).join(", ")}
+                    <MutedLine>
+                      <T>
+                        A server or background task can keep a session open. Its hooks can then
+                        still run after you turn this plugin off.
+                      </T>
+                    </MutedLine>
+                  </div>
+                ) : (
+                  gt`No enabled agent reports support for these hooks`
+                ),
+              ]
+            : null,
+          [
+            gt`Source`,
+            builtIn
+              ? gt`Built into Scient`
+              : agentPlugin
+                ? gt`Agent Plugins ${{ version: agentPlugin.specVersion }} package`
+                : gt`Plugin bundle`,
+          ],
           fact("SHA-256", plugin.digest ? <Mono>{plugin.digest}</Mono> : null),
         ]}
       />
@@ -1752,9 +1823,23 @@ function ProviderPluginDetail({
   readonly workspace: string | undefined;
 }) {
   const gt = useGT();
-  const { providers } = useExtensionsEnvironment();
+  const { providers, environmentId, inventory } = useExtensionsEnvironment();
   const actions = useProviderPluginActions(group.provider, group.label, plugin, workspace);
   const name = plugin.displayName ?? plugin.name;
+  const contentsInput = {
+    instanceId: group.provider.instanceId,
+    pluginId: plugin.id,
+    ...(workspace ? { cwd: workspace } : {}),
+  };
+  // Only a standard package can be copied from its provider.
+  const agentPlugin = useEnvironmentQuery(
+    extensionsPluginContents({ environmentId, input: contentsInput }),
+  ).data?.agentPlugin;
+  const scientCopy = inventory?.plugins.find((item) =>
+    isSameAgentPlugin(item.agentPlugin, agentPlugin),
+  );
+  const updatesScient =
+    scientCopy !== undefined && isNewerPackageVersion(agentPlugin?.version, scientCopy.version);
   return (
     <DetailLayout
       back="installed"
@@ -1779,6 +1864,15 @@ function ProviderPluginDetail({
                   />
                   <T>Use plugin</T>
                 </label>
+              ) : null}
+              {agentPlugin !== undefined && (!scientCopy || updatesScient) ? (
+                <Button
+                  variant="outline"
+                  disabled={actions.locked}
+                  onClick={() => void actions.addToScient(updatesScient)}
+                >
+                  {updatesScient ? <T>Update in Scient</T> : <T>Add to Scient</T>}
+                </Button>
               ) : null}
               {plugin.canUninstall === true ? (
                 <Button
@@ -1806,11 +1900,7 @@ function ProviderPluginDetail({
         key={JSON.stringify([group.provider.instanceId, plugin.id, workspace])}
         provider={group.provider}
         pluginName={name}
-        input={{
-          instanceId: group.provider.instanceId,
-          pluginId: plugin.id,
-          ...(workspace ? { cwd: workspace } : {}),
-        }}
+        input={contentsInput}
       />
       <AboutCard
         rows={[
@@ -1825,6 +1915,16 @@ function ProviderPluginDetail({
           fact(gt`Version`, /^[0-9a-f]{7,40}$/.test(plugin.version ?? "") ? null : plugin.version),
           fact(gt`Marketplace`, plugin.marketplace),
           fact(gt`Source`, plugin.sourceLabel),
+          fact(
+            gt`Format`,
+            agentPlugin === undefined
+              ? null
+              : gt`Agent Plugins ${{ version: agentPlugin.specVersion }}`,
+          ),
+          fact(
+            gt`Scient copy`,
+            scientCopy ? (scientCopy.enabled ? gt`Enabled` : gt`Disabled`) : null,
+          ),
           fact(gt`Workspace`, workspace ? workspaceLabel(workspace) : null),
           [
             gt`State`,

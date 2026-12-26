@@ -51,6 +51,23 @@ describe("scheduledTaskDefaultModel", () => {
     expect(scheduledTaskDefaultModel(overridden, { id: projectId })).toEqual(projectSelection);
   });
 
+  // SCIENT-FORK:START — a listed model can be known not to run.
+  it("skips models that cannot run, saved or listed", () => {
+    const providers = [
+      provider(codex, [
+        { slug: "environment-model", name: "Environment", unavailableReason: "Signed out." },
+        { slug: "other-model", name: "Other", unavailableReason: "Signed out." },
+        { slug: "usable-model", name: "Usable" },
+      ]),
+    ];
+    const source = { ...config, providers } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(source, null)).toEqual({
+      instanceId: codex,
+      model: "usable-model",
+    });
+  });
+  // SCIENT-FORK:END
+
   it("keeps a default model saved as the alias of the provider's default", () => {
     const antigravity = ProviderInstanceId.make("antigravity");
     const saved = { instanceId: antigravity, model: ANTIGRAVITY_DEFAULT_MODEL };
@@ -93,5 +110,25 @@ describe("scheduledTaskDefaultModel", () => {
       instanceId: codex,
       model: "listed",
     });
+  });
+
+  it("skips a saved default the user hid, unless it is a custom model", () => {
+    const withSavedDefault = (isCustom: boolean) =>
+      ({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultModelSelection: { instanceId: codex, model: "hidden" },
+          providerModelPreferences: { [codex]: { hiddenModels: ["hidden"], modelOrder: [] } },
+        },
+        providers: [
+          provider(claude, [{ slug: "other-provider", isDefault: true }]),
+          provider(codex, [
+            { slug: "hidden", isCustom },
+            { slug: "listed", isDefault: true },
+          ]),
+        ],
+      }) as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(withSavedDefault(true), null)?.model).toBe("hidden");
+    expect(scheduledTaskDefaultModel(withSavedDefault(false), null)?.model).toBe("listed");
   });
 });

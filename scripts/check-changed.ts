@@ -729,9 +729,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
   // CI's Lint job checks the GT catalogs, which gt generates from these apps and the
   // packages they depend on.
-  const runI18n = ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web"].some((app) =>
-    affected.includes(app),
-  );
+  const i18nApps = [
+    { dir: "apps/web", sources: ["@t3tools/web"] },
+    // Nitro's strings live in mobile's catalogs: apps/mobile/gt.config.json scans its source.
+    { dir: "apps/mobile", sources: ["@t3tools/mobile", "@t3tools/mobile-nitro"] },
+    { dir: "apps/desktop", sources: ["@t3tools/desktop"] },
+  ].flatMap(({ dir, sources }) => (sources.some((name) => affected.includes(name)) ? [dir] : []));
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
@@ -796,7 +799,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(affected.includes("@t3tools/shared") || files.includes("scripts/generate-html-render.ts")
       ? [command("HTML preview assets", ["run", "html-render:generate", "--check"])]
       : []),
-    ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
+    ...(i18nApps.length > 0 ? [command("i18n", ["run", "i18n:check", ...i18nApps])] : []),
     ...(affected.length > 0
       ? [
           {

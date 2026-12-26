@@ -209,6 +209,7 @@ import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryR
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import { makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -890,6 +891,7 @@ export const buildAppUnderTest = (options?: {
             Layer.provide(Layer.mergeAll(ProviderSessionRuntime.layer, ProjectStoreV2.layer)),
           ),
         ),
+        Layer.provide(WrappedService.layer),
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(ModelManifest.ModelManifest)({

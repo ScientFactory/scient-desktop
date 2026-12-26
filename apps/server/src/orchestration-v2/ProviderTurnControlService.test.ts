@@ -141,6 +141,8 @@ function layerProjectionStore(
       endDeletedThreadProviderWork: Effect.die("unused endDeletedThreadProviderWork"),
       getPendingHandoffSnapshot: () => Effect.die("unexpected handoff"),
       getNodeErrorItems: () => Effect.succeed([]),
+      listIdleAppOwnedChildThreadIds: () => Effect.die("unused listIdleAppOwnedChildThreadIds"),
+      hasRunForDelegatedTask: () => Effect.die("unused hasRunForDelegatedTask"),
       findWelcomeThreadId: () => Effect.die("unexpected bootstrap"),
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),

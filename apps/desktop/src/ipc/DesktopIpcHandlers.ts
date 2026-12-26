@@ -126,6 +126,7 @@ import {
   pasteAsText,
   reloadMainWindow,
   probeRemoteEditors,
+  flushLocalStorage,
   revealWindow,
   allowThreadPopout,
   revealThreadPopout,
@@ -310,6 +311,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(appleSpeechTranscribe);
   yield* ipc.handle(pasteAsText);
   yield* ipc.handle(reloadMainWindow);
+  yield* ipc.handle(flushLocalStorage);
   yield* ipc.handle(revealWindow);
   // SCIENT-FORK:START — several app windows share one desktop process.
   yield* ipc.handle(openNewWindow);

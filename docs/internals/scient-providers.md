@@ -857,7 +857,8 @@ the agent's cancellation closes expired dialogs. Plain confirms offer Yes/No onl
   alone does not cancel detached work. Late output from a stopped session cannot reopen a turn.
   Native compact reports a compacted
   thread only when OMP confirms success. Only explicitly qualified commands are exposed; discovered
-  session, export, sharing, model, configuration, and extension commands are rejected. The
+  session, export, sharing, model, configuration, and extension commands are rejected. Loop mode,
+  guided goals and neuron doses, which Oh My Pi 19.8.14 offers to hosts, answer as unavailable. The
   v18.2.8 runtime exposes context usage through `get_state`, not a standalone event, so OMP does not
   invent a native context-window capacity when none is reported. V2 provider-turn usage and
   shared session-runtime estimates remain separately attributed.
@@ -1049,13 +1050,11 @@ adapters; the lifecycle extension does not route conversation work through a V1 
 
 ### Settings presentation seam
 
-The provider editor's initial presentation is a small Scient-owned policy over that host state.
-Shipped drivers open on **Models** when the tab exists; unknown/custom drivers stay on their only
-**Configuration** tab. Provider-reported authenticated email is shown initially so multiple account
-instances can be distinguished, while the same reusable sensitive-text component remains redacted
-by default for other uses and lets the user hide or reveal the email. These defaults live in
-`apps/web/src/components/settings/ProviderInstanceCard.tsx`; `RedactedSensitiveText.test.tsx`
-covers the component's redacted default.
+The provider list and the selected provider's controls share one page.
+`apps/web/src/components/settings/ProviderInstanceDetail.tsx` shows the signed-in
+email so users can distinguish accounts. They can hide it and reveal it again.
+`ProviderInstanceDetail.scient.browser.test.tsx` covers this behavior.
+`RedactedSensitiveText.test.tsx` covers the redacted default elsewhere.
 
 ## External runtime maintenance
 

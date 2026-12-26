@@ -104,10 +104,10 @@ const credentialConfigurationMessages: Record<
   string
 > = {
   "oauth-business":
-    "Gemini Enterprise needs a GCP project and location in the Antigravity provider settings.",
+    "Gemini Enterprise needs a Google Cloud project and region in the Antigravity provider settings.",
   "gemini-api-key": "Enter a Gemini API key in the Antigravity provider settings.",
   "agent-platform":
-    "Agent Platform needs an API key, or a GCP project and location, in the Antigravity provider settings.",
+    "Agent Platform needs an API key, or a Google Cloud project and region, in the Antigravity provider settings.",
 };
 const credentialConfigurationGuidance = Object.values(credentialConfigurationMessages);
 // SCIENT-FORK:START — fixed helper preparation guidance.

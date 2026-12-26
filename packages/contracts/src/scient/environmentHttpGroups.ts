@@ -58,6 +58,10 @@ import {
   ScientSourceSavePageResult,
   ScientSourceDetailRequest,
   ScientSourceDetailResult,
+  ScientLinkSourceRequest,
+  ScientLinkSourceResult,
+  ScientLinkPreviewRequest,
+  ScientLinkPreviewResult,
   ScientSourceJournalIconRequest,
   ScientSourceJournalIconResult,
   ScientSourceMetadataRefreshRequest,
@@ -387,6 +391,22 @@ export function makeScientEnvironmentHttpGroups({
         headers: OptionalBearerHeaders,
         payload: ScientSourceSavePageRequest,
         success: ScientSourceSavePageResult,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.post("linkPreview", "/api/scient/sources/link-preview", {
+        headers: OptionalBearerHeaders,
+        payload: ScientLinkPreviewRequest,
+        success: ScientLinkPreviewResult,
+        error: EnvironmentHttpCommonError,
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
+    .add(
+      HttpApiEndpoint.post("linkSource", "/api/scient/sources/link-source", {
+        headers: OptionalBearerHeaders,
+        payload: ScientLinkSourceRequest,
+        success: ScientLinkSourceResult,
         error: EnvironmentHttpCommonError,
       }).middleware(EnvironmentAuthenticatedAuth),
     )

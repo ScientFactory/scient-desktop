@@ -175,6 +175,34 @@ export function verifySignedConversationPreview(app: string): void {
   verifyPreviewEntitlements(extension, extensionTeam, childId);
 }
 
+const DATA_DIRECTORIES = [
+  "/Contents/Resources/server-compile-cache/",
+  "/Contents/Resources/app.asar.unpacked/apps/server/dist/client/assets/",
+];
+
+// Thin and universal Mach-O magic numbers in either byte order.
+const MACH_O_MAGICS = new Set([
+  0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca,
+]);
+
+function isMachO(file: string): boolean {
+  const descriptor = NodeFS.openSync(file, "r");
+  try {
+    const magic = Buffer.alloc(4);
+    return (
+      NodeFS.readSync(descriptor, magic, 0, 4, 0) === 4 && MACH_O_MAGICS.has(magic.readUInt32BE())
+    );
+  } finally {
+    NodeFS.closeSync(descriptor);
+  }
+}
+
+// osx-sign gives every binary-looking file its own timestamped signature. The app's signature
+// already seals its resources, so hundreds of data files only cost about 35s per build.
+function isSealedDataFile(file: string): boolean {
+  return DATA_DIRECTORIES.some((directory) => file.includes(directory)) && !isMachO(file);
+}
+
 export default async function sign(options: SignOptions): Promise<void> {
   const helper = publicationPath(options.app);
   if (NodeFS.existsSync(helper)) {
@@ -204,7 +232,8 @@ export default async function sign(options: SignOptions): Promise<void> {
   const configured = conversationPreviewSignOptions(options);
   if (!NodeFS.existsSync(helper) && process.env.SCIENT_FILE_PUBLICATION_EXPECTED === "1")
     throw new Error("Missing required file publication helper in packaged app.");
-  const priorIgnore = configured.ignore;
+  const { ignore } = configured;
+  const publicationHelper = NodeFS.existsSync(helper);
   await signApplication({
     ...configured,
     optionsForFile: (file, context) =>
@@ -218,17 +247,12 @@ export default async function sign(options: SignOptions): Promise<void> {
           }
         : (configured.optionsForFile?.(file, context) ?? {}),
     // Seal the final receipt without signing the helper a second time.
-    ...(NodeFS.existsSync(helper)
-      ? {
-          ignore: (file: string) =>
-            NodePath.resolve(file) === helper ||
-            (typeof priorIgnore === "function"
-              ? priorIgnore(file)
-              : ((typeof priorIgnore === "string" ? [priorIgnore] : priorIgnore)?.some((pattern) =>
-                  new RegExp(pattern).test(file),
-                ) ?? false)),
-        }
-      : {}),
+    ignore: (file) =>
+      (publicationHelper && NodePath.resolve(file) === helper) ||
+      isSealedDataFile(file) ||
+      (typeof ignore === "function"
+        ? ignore(file)
+        : [ignore ?? []].flat().some((pattern) => file.match(pattern) !== null)),
     batchCodesignCalls: true,
   });
   const appId = SCIENT_DESKTOP_IDENTITY.appId;

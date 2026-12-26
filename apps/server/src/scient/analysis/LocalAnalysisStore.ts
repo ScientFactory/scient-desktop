@@ -596,7 +596,19 @@ const make = Effect.gen(function* () {
       .pipe(mapStoreError("read-run-directory", projectRunsRoot));
     const runs: AnalysisRunSnapshotType[] = [];
     for (const runId of runIds) {
-      const metadata = yield* loadMetadata(projectId, runId);
+      // One receipt another version wrote must not hide every other run. A read error may pass,
+      // so it still fails rather than leaving a rebuilt index without the run.
+      const metadata = yield* loadMetadata(projectId, runId).pipe(
+        Effect.catchIf(
+          (error) => error.operation === "decode-run",
+          (error) =>
+            Effect.logWarning("analysis run skipped as unreadable", {
+              projectId,
+              runId,
+              operation: error.operation,
+            }).pipe(Effect.as(null)),
+        ),
+      );
       if (metadata !== null) runs.push(metadata);
     }
     return runs;

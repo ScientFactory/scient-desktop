@@ -9,6 +9,7 @@ import { OMP_RPC_PROTOCOL_V2 } from "effect-omp-rpc/schema";
 
 import { agentProcessEnvironment } from "../agentProcessEnvironment.ts";
 import type { OmpTarget } from "../omp/OmpTarget.ts";
+import { isOfferedScientAgentAccount } from "../../scient/providerLifecycle/ScientAgentConnectionActions.ts";
 
 /** The oldest Scient Agent release this server drives. */
 const SCIENT_AGENT_MINIMUM_VERSION = "0.1.0";
@@ -73,6 +74,50 @@ const decodeHostEnvironment = Schema.decodeUnknownOption(
 export const scientAgentHostEnvironment = (stdout: string): ReadonlyArray<string> => {
   const info = decodeHostEnvironment(stdout.trim());
   return info._tag === "Some" ? info.value.hostEnvironment : [];
+};
+
+/**
+ * Runs Scient's own helper sessions (titles, probes, sign-in) without plugin hooks; skills and MCP
+ * still load. Supporting builds list it in runtime-info `hostEnvironment`, but it is sent
+ * unconditionally: older builds ignore it, and the first probe precedes runtime info.
+ */
+export const SCIENT_AGENT_NO_PLUGIN_HOOKS_ENV = "SCIENT_AGENT_DISABLE_PLUGIN_HOOKS";
+
+/** The environment for a Scient Agent process Scient starts for itself, not for the person. */
+export const scientAgentHelperEnvironment = (
+  environment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv => ({ ...environment, [SCIENT_AGENT_NO_PLUGIN_HOOKS_ENV]: "1" });
+
+const decodeAgentPlugins = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      agentPlugins: Schema.Struct({
+        versions: Schema.Array(Schema.String),
+        components: Schema.Array(Schema.String),
+      }),
+    }),
+  ),
+);
+
+/** What a build that predates `agentPlugins` in its runtime info loads from `--plugin-dir`. */
+export const SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO = {
+  versions: ["1.0.0"],
+  components: ["skills", "mcp"],
+} as const;
+
+/** The build must accept host roots before Desktop can offer its portable hooks. */
+export const scientAgentAgentPlugins = (
+  stdout: string,
+): { readonly versions: ReadonlyArray<string>; readonly components: ReadonlyArray<string> } => {
+  const info = decodeAgentPlugins(stdout.trim());
+  if (info._tag === "None") return SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO;
+  const { versions, components } = info.value.agentPlugins;
+  return {
+    versions,
+    components: scientAgentHostEnvironment(stdout).includes("SCIENT_AGENT_PLUGIN_DATA_DIRS")
+      ? components
+      : components.filter((part) => part !== "hooks"),
+  };
 };
 
 const SCIENT_AGENT_UPSTREAM = "oh-my-pi";
@@ -147,6 +192,10 @@ export const scientAgentTarget: OmpTarget = {
   minimumVersion: SCIENT_AGENT_MINIMUM_VERSION,
   noModelsHint:
     "Sign in to a model account, add a custom model in Settings, or start a local model server such as Ollama.",
+  offersModel: (model) => isOfferedScientAgentAccount(model.provider),
+  // Apple's on-device model holds 8,192 tokens; the agent's opening prompt alone is over 21,000.
+  unavailableModelReason: (model) =>
+    model.provider === "apple" ? "Too small to hold Scient Agent's instructions." : undefined,
   // Each release is checked to resume the sessions earlier releases wrote, so threads keep their
   // native history across an update to a later Oh My Pi, major or not.
   resumesEarlierUpstreamSessions: true,

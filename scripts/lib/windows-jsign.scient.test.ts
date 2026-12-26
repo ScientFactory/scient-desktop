@@ -22,7 +22,7 @@ it.effect.each([
     }),
   );
   return Effect.gen(function* () {
-    const error = yield* signWithJsign("/stage/Scient desktop.exe").pipe(Effect.flip);
+    const error = yield* signWithJsign(["/stage/Scient desktop.exe"]).pipe(Effect.flip);
     assert.instanceOf(error, JsignConfigurationError);
     assert.equal(spawned, 0);
   }).pipe(

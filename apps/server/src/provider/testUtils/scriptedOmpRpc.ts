@@ -8,6 +8,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { makeOmpRpcClient } from "effect-omp-rpc/client";
+import type { OmpModelRefreshError } from "../omp/OmpModel.ts";
 import {
   makeOmpRedaction,
   type OmpProcessExit,
@@ -85,6 +86,8 @@ export const scriptedOmpRpc = (input: {
   /** Holds a command's answer until the returned effect completes. */
   readonly holdReply?: (frame: Frame) => Effect.Effect<void>;
   readonly silentReply?: (frame: Frame) => boolean;
+  /** Runs before the custom-model bridge's refresh completes, or in place of it when it fails. */
+  readonly refreshModels?: Effect.Effect<void, OmpModelRefreshError>;
   /** OMP selects another model than the one requested (a fallback). */
   readonly substitute?: Readonly<
     Record<string, { readonly provider: string; readonly id: string }>
@@ -345,12 +348,16 @@ export const scriptedOmpRpc = (input: {
       }).pipe(Effect.andThen(Queue.end(stdout)), Effect.as(cleanExit)),
       // The custom-model bridge's barrier: registers late models.
       refreshModels: () =>
-        Effect.sync(() => {
-          state.log.push("refresh");
-          for (const model of input.lateModels ?? []) {
-            if (!find(model.provider, model.id)) state.models.push(model);
-          }
-        }),
+        (input.refreshModels ?? Effect.void).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              state.log.push("refresh");
+              for (const model of input.lateModels ?? []) {
+                if (!find(model.provider, model.id)) state.models.push(model);
+              }
+            }),
+          ),
+        ),
     };
   });
   return {

@@ -144,6 +144,12 @@ A computer is reachable only while Scient runs on it: the desktop app,
 app open. `scient up` (or `scient connect`) on that computer sets up Scient
 Connect and the service together, on macOS, Windows and Linux.
 
+To keep agents and remote connections running when you close the last window, turn on
+**Settings → General → Keep Scient running in the background** and restart Scient.
+On Windows and Linux, use the tray icon to reopen or quit. If your Linux desktop has
+no tray, closing the last window quits Scient. Choose **Turn on notifications** beside
+the setting if you want alerts while the window is hidden.
+
 - **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
 ### Add a machine without signing in on it
@@ -178,10 +184,20 @@ Environments use their machine's name. To rename one on every device, choose **R
 
 ### Review connected devices
 
-With several environments connected, open **Settings → Sharing & access → Clients**.
-Each device appears once. Open it to see when it last connected to each
-environment. Revoking it applies to the connected environments you can manage.
-Check the result for any environment that still needs attention.
+**Settings → Sharing & access** covers every connected environment. Each device
+appears once, with when it last connected to each environment, followed by the
+pairing links still open. Pick one environment at the top to see only that one,
+and what belongs to that computer, such as network access, its MCP address and
+its cloud copy.
+
+Open a device to revoke it on the connected environments you can manage. Check
+the result for any environment that still needs attention. **Sign out all other
+clients** signs out every client except this one, ends unused pairing links, and
+breaks the links other machines have to these environments.
+
+The switches below the list, such as **Require approval for new devices**,
+change every environment shown that allows it. While environments differ, a
+switch says **Mixed**; turning it on turns it on everywhere.
 
 ### Approve new devices
 
@@ -200,11 +216,11 @@ headless host, run `scient auth connect-device list` and then
 and the device asks again when it retries. Deny keeps that device out until its
 request expires.
 
-Each device is approved once. Revoke it from **Scient Connect devices** in the same
-settings page, or with `scient auth connect-device revoke <code>`. With approval on,
+Each device is approved once. Revoke it from **Clients** on the same settings
+page, or with `scient auth connect-device revoke <code>`. With approval on,
 it has to ask again. With approval off, it can connect again on its own, so
 revoking in the app offers to turn approval on first. Devices that connected through
-Scient Connect while approval was off stay approved and appear in that list for you to
+Scient Connect while approval was off stay approved and appear in **Clients** for you to
 review. A device that has not connected since you updated Scient asks for approval like
 a new one. Older apps cannot show the code, so update them before you turn approval on.
 
@@ -450,6 +466,10 @@ the app still treats it as this computer: **Open in** and file reveal for its pr
 whichever connection you reach it through.
 
 ## Browser on a remote environment
+
+A streamed tab cannot use passkeys on the device you are viewing it from. If no key
+answers, sign-in or registration times out after about 30 seconds. Choose a different
+sign-in method or open the site in your own browser.
 
 Browser tabs belong to the environment, so you and your agents see the same
 tabs from any device. The desktop app shows its own environment's tabs
@@ -761,8 +781,8 @@ this device only. A computer linked through Scient Connect stays on your
 account until you turn Scient Connect off on it, or remove it from your account
 in **Settings → Sharing & access**; that also deletes its tunnel.
 
-When the app connects to more than one environment, choose one at the top of the
-page. A desktop app with **Local environment** off can manage a background
+When the app connects to more than one environment, choose one at the top of
+**Settings → Sharing & access**. A desktop app with **Local environment** off can manage a background
 service on the same machine this way.
 
 A session with an open connection stays listed after its access credential

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderStoreEntry } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
 import { T, useGT, Var } from "gt-react";
@@ -95,7 +96,10 @@ export function useStoreInstall(
   entry: Pick<ProviderStoreEntry, "kind" | "id"> &
     Partial<Pick<ProviderStoreEntry, "publisher" | "publisherType">>,
   refresh: () => void,
+  /** The agent whose store lists `entry`, when that is not `provider`. */
+  listedBy?: string,
 ) {
+  const sourceInstanceId = listedBy ?? provider.instanceId;
   const { environmentId, providers } = useExtensionsEnvironment();
   const target = storeInstallTarget(provider, entry.kind, providers) ?? provider;
   const ready =
@@ -104,7 +108,8 @@ export function useStoreInstall(
   const plugin = installedStorePlugin(target, entry.id);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
   const act = useAtomCommand(actOnProviderPlugin);
-  const lock = useActionLock(JSON.stringify(["store", provider.instanceId, entry.id]));
+  // Keyed by where it goes, so two agents sharing one copy show one install.
+  const lock = useActionLock(JSON.stringify(["store", target.instanceId, entry.id]));
   const notice = useThirdPartyNoticeText(entry.publisher);
   const gt = useGT();
   return {
@@ -128,8 +133,8 @@ export function useStoreInstall(
                 action: {
                   type: "install",
                   entryId: entry.id,
-                  ...(entry.kind === "shared" && target.instanceId !== provider.instanceId
-                    ? { sourceInstanceId: provider.instanceId }
+                  ...(entry.kind === "shared" && target.instanceId !== sourceInstanceId
+                    ? { sourceInstanceId: ProviderInstanceId.make(sourceInstanceId) }
                     : {}),
                 },
               },
@@ -150,26 +155,17 @@ export function StoreInstall({
   provider,
   entry,
   refresh,
-  compact = false,
 }: {
   readonly provider: ServerProvider;
   readonly entry: ProviderStoreEntry;
   readonly refresh: () => void;
-  /** In a list under the store's own heading: "Add" and "Remove", the agent goes without saying. */
-  readonly compact?: boolean;
 }) {
   const gt = useGT();
   const { target, plugin, allowed, lock, install } = useStoreInstall(provider, entry, refresh);
   const installed = entry.installed || plugin !== undefined;
   if (entry.storeUnavailable && !installed) return <AgentSetupLink provider={provider} />;
   if (installed && plugin?.canUninstall)
-    return <StoreRemove provider={target} plugin={plugin} refresh={refresh} compact={compact} />;
-  if (compact && installed)
-    return (
-      <span className="text-sm text-muted-foreground">
-        <T>Added</T>
-      </span>
-    );
+    return <StoreRemove provider={target} plugin={plugin} refresh={refresh} />;
   return (
     <>
       <PrimaryAction
@@ -178,18 +174,16 @@ export function StoreInstall({
         onClick={install}
       >
         {lock.busy
-          ? gt`Adding…`
-          : compact
-            ? gt({ context: "verb, adds an extension" })`Add`
-            : installed
-              ? gt`Added`
-              : target.driver === "codex"
-                ? gt`Add to Codex`
-                : target.driver === "antigravity"
-                  ? gt`Add to Antigravity`
-                  : target.driver === "claudeAgent"
-                    ? gt`Add to Claude Code`
-                    : gt`Add to Scient Agent`}
+          ? gt`Connecting…`
+          : installed
+            ? gt`Added`
+            : target.driver === "codex"
+              ? gt`Connect to Codex`
+              : target.driver === "antigravity"
+                ? gt`Connect to Antigravity`
+                : target.driver === "claudeAgent"
+                  ? gt`Connect to Claude Code`
+                  : gt`Connect to Scient Agent`}
       </PrimaryAction>
       {installed ? (
         <MutedLine>
@@ -211,12 +205,10 @@ function StoreRemove({
   provider,
   plugin,
   refresh,
-  compact,
 }: {
   readonly provider: ServerProvider;
   readonly plugin: ServerProviderPlugin;
   readonly refresh: () => void;
-  readonly compact: boolean;
 }) {
   const gt = useGT();
   const actions = useProviderPluginActions(
@@ -229,17 +221,14 @@ function StoreRemove({
     <>
       <Button
         variant="destructive-outline"
-        {...(compact ? { size: "sm" as const } : {})}
         disabled={actions.locked}
         onClick={() => void actions.uninstall().then(refresh)}
       >
         {actions.busy
           ? gt`Removing…`
-          : compact
-            ? gt`Remove`
-            : provider.displayName === undefined
-              ? gt`Remove from this agent`
-              : gt`Remove from ${{ agent: provider.displayName }}`}
+          : provider.displayName === undefined
+            ? gt`Remove from this agent`
+            : gt`Remove from ${{ agent: provider.displayName }}`}
       </Button>
       <ActionFeedback feedback={actions.feedback} />
     </>

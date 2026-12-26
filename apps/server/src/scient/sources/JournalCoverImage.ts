@@ -88,7 +88,10 @@ export async function shrinkJournalCover(
   }
 }
 
-function declaredSize(bytes: Buffer): { readonly width: number; readonly height: number } | null {
+/** The dimensions a picture's header states, read without decoding it. */
+export function declaredSize(
+  bytes: Buffer,
+): { readonly width: number; readonly height: number } | null {
   if (bytes.length >= 24 && bytes.subarray(0, 4).equals(Buffer.from([137, 80, 78, 71]))) {
     return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
   }

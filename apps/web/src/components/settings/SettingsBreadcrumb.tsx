@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 
 import {
   WorkspaceBreadcrumb,
@@ -9,7 +9,7 @@ import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
 const SETTINGS_LABEL = msg("Settings");
 
-const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
+const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string | Msg>> = {
   ...SETTINGS_SECTION_LABELS,
   // SCIENT-FORK:START — Scient Accounts: label account settings.
   "/settings/accounts": msg("Accounts & secrets"),
@@ -26,7 +26,7 @@ const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
   // SCIENT-FORK:END
 };
 
-function settingsBreadcrumbLabel(pathname: string): string | null {
+function settingsBreadcrumbLabel(pathname: string): string | Msg | null {
   const normalizedPathname = pathname.replace(/\/+$/, "") || "/";
   // SCIENT-FORK:START — Extensions and language pages fall back to their section.
   if (normalizedPathname.startsWith("/settings/extensions/")) {

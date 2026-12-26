@@ -46,14 +46,15 @@ const make = Effect.gen(function* () {
     baseUrl: URL,
     pending: ReadonlyArray<DesktopUpdateFact>,
   ) {
+    const token = yield* auth.getBearerToken;
     const response = yield* http.execute(
       HttpClientRequest.post(new URL(DESKTOP_UPDATE_FACTS_HTTP_PATH, baseUrl)).pipe(
-        HttpClientRequest.bearerToken(yield* auth.getBearerToken),
+        HttpClientRequest.bearerToken(token),
         HttpClientRequest.bodyJsonUnsafe({ facts: pending }),
       ),
     );
     if (response.status === 401) {
-      yield* auth.forgetBearerToken;
+      yield* auth.forgetBearerToken(token);
       return;
     }
     if (response.status !== 200) return;

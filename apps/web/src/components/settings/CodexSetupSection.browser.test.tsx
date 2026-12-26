@@ -61,15 +61,18 @@ vi.mock("./settingsLayout", () => ({
     title,
     description,
     control,
+    children,
   }: {
     title: string;
     description?: import("react").ReactNode;
     control?: import("react").ReactNode;
+    children?: import("react").ReactNode;
   }) => (
     <div>
       {title}
       {description}
       {control}
+      {children}
     </div>
   ),
 }));
@@ -78,6 +81,7 @@ vi.mock("../../state/environments", () => ({
   useEnvironmentHttpBaseUrl: () => "https://remote.example",
   usePrimaryEnvironmentId: () => null,
   useEnvironment: () => null,
+  useEnvironments: () => ({ environments: [] }),
 }));
 vi.mock("../../state/server", async () => {
   const Atom = await import("effect/reactivity/Atom");

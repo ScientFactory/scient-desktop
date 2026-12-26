@@ -1510,12 +1510,13 @@ const ScientSourcesExportTool = Tool.make("scient_sources_export", {
 
 const ScientSourceSavePageTool = Tool.make("scient_sources_save_page", {
   description:
-    "Save a web page after the user asks, keeping a passage in its Library note. Pass meta tags (citation_*, dc.*, prism.*, og:*), e.g. from preview_evaluate. Checks stated DOI, PMID or arXiv ID and uses registry metadata if titles agree. A mismatch saves the page. Repeat saves add only new passages. PDFs use scient_paper_get or scient_sources_add.",
+    "Save a web page after the user asks, keeping a passage in its Library note. Pass meta tags (citation_*, dc.*, prism.*, og:*), e.g. from preview_evaluate. Checks stated DOI, PMID or arXiv ID and uses registry metadata if titles agree. A mismatch saves the page. Repeat saves add only new passages. link: true with only a url saves the paper it names, unopened, or nothing. PDFs use scient_paper_get or scient_sources_add.",
   parameters: Schema.Struct({
     ...destination,
     url: Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(4_096))),
     title: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(2_000)))),
     passage: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(20_000)))),
+    link: Schema.optionalKey(Schema.Boolean),
     meta: Schema.optionalKey(
       Schema.Array(
         Schema.Struct({

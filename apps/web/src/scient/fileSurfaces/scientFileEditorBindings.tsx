@@ -15,13 +15,10 @@ import {
   type RefObject,
 } from "react";
 
+import { normalizeLineBreaks } from "@pierre/diffs";
 import { MathInputTools } from "~/scient/math/input/MathInputTools";
 import type { MathInputController } from "~/scient/math/input/controller";
-import {
-  sourceMathController,
-  sourceMathOwnsEvent,
-  sourcePosition,
-} from "~/scient/math/input/sourceAdapter";
+import { sourceMathController, sourceMathOwnsEvent } from "~/scient/math/input/sourceAdapter";
 import { installLatexFileCompletion } from "~/scient/latex/latexFileCompletion";
 import { bibliographyPaths } from "~/scient/latex/latexAuthoringModel";
 import { useLatexCitationSuggestions } from "~/scient/latex/useLatexCitationSuggestions";
@@ -290,8 +287,9 @@ export function minimalSourceEdit(previous: string, current: string) {
 }
 
 /**
- * Moves an editor to a source as the smallest edit, which keeps your place. It stays out of your
- * undo history where that history can be rebased around it, and joins it where it cannot.
+ * Moves an editor to a source as the smallest edit, which keeps your place. It never joins your
+ * undo history, where undoing it would save the older text over the newer file: your own edits are
+ * rebased around it, and dropped from the history where they cannot be.
  */
 export function moveEditorToSource<Annotation>(
   editor: Editor<"file", Annotation, undefined>,
@@ -299,16 +297,20 @@ export function moveEditorToSource<Annotation>(
   applyingExternal: MutableRefObject<boolean>,
 ) {
   const previous = editor.getText();
-  if (previous === source || editor.isComposing) return;
-  const { start, end, text } = minimalSourceEdit(previous, source);
-  const prepared = editor.prepareExternalEdits(previous, [{ start, end, text }]);
+  if (editor.isComposing || normalizeLineBreaks(previous) === normalizeLineBreaks(source)) return;
+  // The editor keeps its own line ending, whatever the source has: endings are no part of the edit.
+  const shown = pierreText(source, pierreLineEnding(previous));
+  const edit = minimalSourceEdit(previous, shown);
+  const rebased = editor.prepareExternalEdits(previous, [edit]);
   applyShownSource({ applyingExternal }, source, () => {
-    if (prepared !== null) {
-      prepared();
+    if (rebased !== null) {
+      rebased();
       return;
     }
-    const range = { start: sourcePosition(previous, start), end: sourcePosition(previous, end) };
-    editor.applyEdits([{ range, newText: text }]);
+    // Without a history to rebase, Pierre takes the edit and clears what it had recorded.
+    editor.setOptions({ externalHistory: true });
+    editor.prepareExternalEdits(previous, [edit])!();
+    editor.setOptions({ externalHistory: false });
   });
 }
 

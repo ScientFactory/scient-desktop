@@ -7,8 +7,13 @@ import type * as React from "react";
 import { useContext } from "react";
 
 import { cn } from "~/lib/utils";
+import {
+  OpenPopupRegistration,
+  PopupActionsProvider,
+  renderWithCloseOnBack,
+  usePopupActionsRef,
+} from "./open-popups";
 import { OverlayScrollScope } from "./overlay-scroll-scope";
-import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 // SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
 import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 import { usePortalContainer } from "./portal-container";
@@ -186,6 +191,7 @@ function SelectPopup({
         collisionBoundary={collisionBoundary}
         className="z-[130] select-none"
         data-slot="select-positioner"
+        render={renderWithCloseOnBack}
         side={side}
         sideOffset={sideOffset}
       >

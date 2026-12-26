@@ -121,6 +121,8 @@ describe("isProviderInstancePickerReady", () => {
       deriveProviderInstanceEntries([snapshot]).map(isProviderInstancePickerReady)[0];
 
     expect(ready({ ...failed, modelsRetained: true })).toBe(true);
+    const gone = { ...model("ollama/llama"), unavailableReason: "No longer reported." };
+    expect(ready({ ...failed, modelsRetained: true, models: [gone] })).toBe(false);
     expect(ready(failed)).toBe(false);
     expect(ready({ ...failed, status: "warning", auth: { status: "unknown" } })).toBe(false);
   });

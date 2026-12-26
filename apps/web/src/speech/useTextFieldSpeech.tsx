@@ -43,7 +43,7 @@ export function useTextFieldSpeech(input: {
     ownerKey: input.ownerKey,
     label: input.label,
     persistentDraft: input.persistentDraft,
-    disabled: input.disabled || isElectron,
+    disabled: input.disabled,
     offerSetup: false,
     readDraft: () => {
       const field = latest.current.textareaRef.current;

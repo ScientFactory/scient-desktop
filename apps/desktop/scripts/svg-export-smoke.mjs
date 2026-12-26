@@ -346,16 +346,24 @@ async function run() {
         outDir: copyModuleDirectory,
         emptyOutDir: false,
         lib: {
-          entry: NodeURL.fileURLToPath(
-            new URL("../src/window/ContextMenuImage.ts", import.meta.url),
-          ),
+          entry: {
+            copy: NodeURL.fileURLToPath(
+              new URL("../src/window/ContextMenuImage.ts", import.meta.url),
+            ),
+            clipboard: NodeURL.fileURLToPath(
+              new URL("../src/electron/ElectronClipboard.ts", import.meta.url),
+            ),
+          },
           formats: ["cjs"],
-          fileName: () => "copy.cjs",
+          fileName: (_, name) => `${name}.cjs`,
         },
-        rollupOptions: { external: ["electron"] },
+        rollupOptions: { external: ["electron", /^node:/] },
       },
     });
     const { copyContextMenuImage } = require(NodePath.join(copyModuleDirectory, "copy.cjs"));
+    const { writeClipboardPng } = require(NodePath.join(copyModuleDirectory, "clipboard.cjs"));
+    const { runPromise } = await import("effect/Effect");
+    const writePng = (png) => runPromise(writeClipboardPng(png));
     const { clipboard, nativeImage } = require("electron");
     const originalWrite = clipboard.write;
     let copiedItems;
@@ -407,7 +415,7 @@ async function run() {
           await promise;
         })()`);
         copiedItems = undefined;
-        await copyContextMenuImage(window.webContents, { frame, srcURL, x: 0, y: 0 });
+        await copyContextMenuImage(window.webContents, { frame, srcURL, x: 0, y: 0 }, writePng);
         NodeAssert.equal(copiedItems?.length, 1);
         const blob = await copiedItems[0].getType("image/png");
         const png = Buffer.from(await blob.arrayBuffer());
@@ -434,12 +442,16 @@ async function run() {
         '<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="4096"/>',
       );
       await NodeAssert.rejects(
-        copyContextMenuImage(window.webContents, {
-          frame,
-          srcURL: `${origin}__saved_svg?clipboard=oversized`,
-          x: 0,
-          y: 0,
-        }),
+        copyContextMenuImage(
+          window.webContents,
+          {
+            frame,
+            srcURL: `${origin}__saved_svg?clipboard=oversized`,
+            x: 0,
+            y: 0,
+          },
+          writePng,
+        ),
         /Image dimensions exceed the size limit/,
       );
       NodeAssert.equal(copiedItems, lastCopy, "Rejected SVG must leave the clipboard untouched");

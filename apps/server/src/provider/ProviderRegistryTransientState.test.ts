@@ -552,6 +552,37 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
     ),
   );
 
+  it.effect("asks for a sign-in that was optional once the server refuses a turn without one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, snapshotRef } = yield* makeHarness();
+        const ollama = {
+          id: "ollama",
+          name: "Ollama",
+          kind: "key" as const,
+          connected: false,
+          canDisconnect: false,
+        };
+        const signedIn = authenticatedProvider("2026-08-24T00:00:01.000Z");
+        yield* Ref.set(snapshotRef, {
+          ...signedIn,
+          connection: {
+            ...signedIn.connection!,
+            methods: [],
+            accounts: [{ ...ollama, signInOptional: true as const }],
+          },
+        });
+        yield* registry.refreshInstance(INSTANCE_ID);
+        const failed = yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Sign in again.",
+          account: "ollama",
+        });
+        assert.deepEqual(failed[0]?.connection?.accounts, [ollama]);
+      }),
+    ),
+  );
+
   it.effect("signs out only the model account whose sign-in failed", () =>
     Effect.scoped(
       Effect.gen(function* () {

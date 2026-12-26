@@ -26,12 +26,15 @@ export function SettingsServerItem({
   server,
   editing,
   onEdit,
+  onMove,
 }: {
   readonly name: string;
   readonly server: McpServerConfig;
   /** Its one-line form is open, and shows its errors. */
   readonly editing: boolean;
   readonly onEdit: () => void;
+  /** Absent where it can't become a connector. */
+  readonly onMove: (() => void) | undefined;
 }) {
   const gt = useGT();
   const actions = useSettingsServerActions(name, server);
@@ -65,6 +68,11 @@ export function SettingsServerItem({
             <MenuItem disabled={actions.locked} onClick={onEdit}>
               <T>Edit</T>
             </MenuItem>
+            {onMove ? (
+              <MenuItem disabled={actions.locked} onClick={onMove}>
+                <T>Move to connectors…</T>
+              </MenuItem>
+            ) : null}
             <MenuSeparator />
             <MenuItem
               variant="destructive"

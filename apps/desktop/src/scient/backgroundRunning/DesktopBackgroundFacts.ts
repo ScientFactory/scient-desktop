@@ -78,7 +78,7 @@ export class DesktopBackgroundFacts extends Context.Service<
     readonly windowShown: Effect.Effect<void>;
     /** A request for a window failed (no window, or its page failed to load); the period goes on. */
     readonly windowNotShown: Effect.Effect<void>;
-    /** The tray's Quit completely: the Quit that follows reports `via: tray`. */
+    /** The tray's Quit command: the Quit that follows reports `via: tray`. */
     readonly trayQuitChosen: Effect.Effect<void>;
     /** A Quit request ignored because one is under way: its tray choice must not carry over. */
     readonly quitIgnored: Effect.Effect<void>;

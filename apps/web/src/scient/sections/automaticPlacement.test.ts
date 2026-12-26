@@ -2,16 +2,27 @@ import { expect, it } from "vitest";
 import {
   EMPTY_PLACEMENT,
   displayedPlacementOrders,
+  manualOrderForPlacement,
   manuallyPlaceThread,
   readPlacement,
   reconcilePlacement,
   type PlacementInput,
   type PlacementState,
 } from "./automaticPlacement";
+/** Fixed activity per row that falls in canonical order, so an untouched list keeps that order. */
+const still = (key: string) => ({
+  activityAt: 10 - "hxarybscnt".indexOf(key.at(-1)!),
+  arranged: false,
+});
 const rows = (order: string[], eligible: string[]): PlacementInput[] => [
   {
     id: "general",
-    rows: order.map((key) => ({ key, eligible: eligible.includes(key), orderKey: key })),
+    rows: order.map((key) => ({
+      ...still(key),
+      key,
+      eligible: eligible.includes(key),
+      orderKey: key,
+    })),
   },
 ];
 const update = (state: PlacementState, eligible: string[], open: string | null = null, now = 0) =>
@@ -57,9 +68,11 @@ it("classifies a drop made on another device like a local one", () => {
         {
           id: "general",
           rows: keys.map((key) => ({
+            ...still(key),
             key,
             eligible: eligible.includes(key),
             orderKey: orderKey(key),
+            arranged: orderKey(key) !== key,
           })),
         },
       ],
@@ -82,9 +95,11 @@ it("does not re-form the block for a thread that both arrives and is dropped els
     {
       id: "general",
       rows: ["x", "a", "y", "b"].map((key) => ({
+        ...still(key),
         key,
         eligible: eligible.includes(key),
         orderKey: key === "b" ? bKey : key,
+        arranged: key === "b" && bKey !== "b",
       })),
     },
   ];
@@ -160,7 +175,9 @@ it("isolates sections/environments, prunes absent membership, and revalidates re
     EMPTY_PLACEMENT,
   );
   // Placement saved before set-aside existed still loads.
-  const legacy = { groups: [{ id: "g", rows: [{ key: "a", eligible: true, orderKey: null }] }] };
+  const legacy = {
+    groups: [{ id: "g", rows: [{ ...still("a"), key: "a", eligible: true, orderKey: null }] }],
+  };
   expect(
     readPlacement({ groups: [{ ...legacy.groups[0], order: ["a"], upper: ["a"] }] }).groups[0],
   ).toMatchObject({ order: ["a"], upper: ["a"], aside: [] });
@@ -170,7 +187,12 @@ it("holds an unsynchronized environment's rows at their last known state", () =>
     [
       {
         id: "general",
-        rows: keys.map((key) => ({ key, eligible: eligible.includes(key), orderKey: null })),
+        rows: keys.map((key) => ({
+          ...still(key),
+          key,
+          eligible: eligible.includes(key),
+          orderKey: null,
+        })),
       },
     ] satisfies PlacementInput[];
   const remoteFrozen = (key: string) => key.startsWith("remote:");
@@ -215,7 +237,7 @@ it("holds an unsynchronized environment's rows at their last known state", () =>
   // ...unless its thread is now listed elsewhere: it is never held in two places.
   const listedElsewhere = reconcilePlacement(
     withSection,
-    [{ id: "general", rows: [{ key: "remote:t", eligible: true, orderKey: null }] }],
+    [{ id: "general", rows: [{ ...still("t"), key: "remote:t", eligible: true, orderKey: null }] }],
     null,
     5,
     remoteFrozen,
@@ -247,4 +269,261 @@ it("holds an unsynchronized environment's rows at their last known state", () =>
     "local:a",
     "remote:s",
   ]);
+});
+
+type Live = { key: string; at: number; working?: boolean; arranged?: boolean };
+/** Canonical (creation) order, as the sidebar passes it. */
+const threads = (...list: Live[]): PlacementInput[] => [
+  {
+    id: "general",
+    rows: list.map(({ key, at, working = false, arranged = false }) => ({
+      key,
+      eligible: working,
+      orderKey: arranged ? key : null,
+      activityAt: at,
+      arranged,
+    })),
+  },
+];
+const settle = (state: PlacementState, input: PlacementInput[], now = 0) =>
+  reconcilePlacement(state, input, null, now);
+
+it("starts from last activity rather than creation", () => {
+  const input = threads({ key: "new", at: 30 }, { key: "mid", at: 20 }, { key: "old", at: 90 });
+  const seeded = settle(EMPTY_PLACEMENT, input);
+  expect(order(seeded)).toEqual(["old", "new", "mid"]);
+});
+it("lifts threads that ran and were read while the view was hidden or closed", () => {
+  const before = settle(
+    EMPTY_PLACEMENT,
+    threads(
+      { key: "busy", at: 40, working: true },
+      { key: "new", at: 30 },
+      { key: "mid", at: 20 },
+      { key: "old", at: 10 },
+    ),
+  );
+  const after = threads(
+    { key: "busy", at: 40, working: true },
+    { key: "new", at: 30 },
+    { key: "mid", at: 60 },
+    { key: "old", at: 70 },
+  );
+  // Through storage, as after closing the app, and from the first render.
+  const loaded = readPlacement(JSON.parse(JSON.stringify(before)));
+  expect(
+    displayedPlacementOrders(loaded, after, null, 0, () => false, true).get("general"),
+  ).toEqual(["busy", "old", "mid", "new"]);
+  const caughtUp = settle(loaded, after);
+  expect(order(caughtUp)).toEqual(["busy", "old", "mid", "new"]);
+  expect(settle(caughtUp, after)).toBe(caughtUp);
+  // A frozen environment's copy is stale either way, so nothing moves on it.
+  expect(order(reconcilePlacement(loaded, after, null, 0, () => true))).toEqual(order(before));
+});
+it("reseeds positions saved before activity was recorded", () => {
+  const saved = {
+    groups: [
+      {
+        id: "general",
+        rows: ["new", "old"].map((key) => ({ key, eligible: false, orderKey: null })),
+        order: ["new", "old"],
+        upper: [],
+        aside: [],
+      },
+    ],
+  };
+  const input = threads({ key: "new", at: 10 }, { key: "old", at: 90 });
+  expect(order(settle(readPlacement(saved), input))).toEqual(["old", "new"]);
+});
+it("keeps an arranged thread under the one it was dropped below, or on top", () => {
+  const input = threads(
+    { key: "top", at: 1, arranged: true },
+    { key: "new", at: 30 },
+    { key: "old", at: 90 },
+    { key: "dropped", at: 2, arranged: true },
+  );
+  expect(order(settle(EMPTY_PLACEMENT, input))).toEqual(["top", "old", "dropped", "new"]);
+});
+it("a drop elsewhere wins over earlier missed activity, and later activity over the drop", () => {
+  const before = settle(
+    EMPTY_PLACEMENT,
+    threads({ key: "a", at: 30 }, { key: "b", at: 20 }, { key: "c", at: 10 }),
+  );
+  const dropped = (arranged: boolean) => {
+    const input = threads({ key: "a", at: 30 }, { key: "b", at: 20 }, { key: "c", at: 50 });
+    return [
+      {
+        ...input[0]!,
+        rows: input[0]!.rows.map((row) =>
+          row.key === "c" ? { ...row, orderKey: "z", arranged } : row,
+        ),
+      },
+    ];
+  };
+  expect(order(settle(before, dropped(true)))).toEqual(["a", "b", "c"]);
+  expect(order(settle(before, dropped(false)))).toEqual(["c", "a", "b"]);
+});
+it("places a thread first seen inactive by its activity, not its age", () => {
+  const before = settle(EMPTY_PLACEMENT, threads({ key: "a", at: 30 }, { key: "b", at: 10 }));
+  const joined = threads({ key: "a", at: 30 }, { key: "b", at: 10 }, { key: "woken", at: 20 });
+  expect(order(settle(before, joined))).toEqual(["a", "woken", "b"]);
+});
+
+it("keeps remembered places when the list is briefly empty", () => {
+  const input = threads({ key: "a", at: 30 }, { key: "b", at: 20 }, { key: "c", at: 10 });
+  const read = settle(settle(EMPTY_PLACEMENT, input), [
+    { ...input[0]!, rows: input[0]!.rows.map((row) => ({ ...row, eligible: row.key === "c" })) },
+  ]);
+  const lifted = settle(settle(read, input), input, 3_000);
+  expect(order(lifted)).toEqual(["c", "a", "b"]);
+  expect(order(settle(settle(lifted, threads()), input))).toEqual(["c", "a", "b"]);
+  // Nothing is remembered for a row now listed in another section.
+  const moved = settle(lifted, [...threads(), { ...threads({ key: "c", at: 10 })[0]!, id: "s" }]);
+  expect(moved.groups[0]!.rows.map((row) => row.key)).toEqual(["a", "b"]);
+});
+it("keeps a drop when the server's un-settle time arrives after it", () => {
+  const before = settle(EMPTY_PLACEMENT, threads({ key: "a", at: 30 }, { key: "b", at: 20 }));
+  const shelf = (at: number) =>
+    threads({ key: "a", at: 30 }, { key: "shelf", at, arranged: true }, { key: "b", at: 20 });
+  const dropped = manuallyPlaceThread(before, "general", ["a", "shelf", "b"], "shelf", shelf(40));
+  expect(order(settle(dropped, shelf(40.5)))).toEqual(["a", "shelf", "b"]);
+});
+it("orders missed runs and unseen threads as a fresh start would", () => {
+  const hidden = settle(EMPTY_PLACEMENT, threads({ key: "mid", at: 30 }, { key: "old", at: 10 }));
+  const after = threads({ key: "new", at: 100 }, { key: "mid", at: 30 }, { key: "old", at: 90 });
+  expect(order(settle(hidden, after))).toEqual(["new", "old", "mid"]);
+  expect(order(settle(EMPTY_PLACEMENT, after))).toEqual(["new", "old", "mid"]);
+  // A machine that comes back with an older run does not jump over newer local work.
+  const back = threads({ key: "mid", at: 30 }, { key: "old", at: 15 });
+  expect(order(settle(hidden, back))).toEqual(["mid", "old"]);
+});
+it("does not split a dragged thread from the one it was dropped under", () => {
+  const rows = [
+    { key: "a", at: 30 },
+    { key: "dropped", at: 1, arranged: true },
+    { key: "b", at: 20 },
+  ];
+  const before = settle(EMPTY_PLACEMENT, threads(...rows));
+  const joined = threads(...rows, { key: "incoming", at: 15 });
+  expect(order(settle(before, joined))).toEqual(["a", "dropped", "b", "incoming"]);
+  // Under a thread that is working now, it starts the inactive ones.
+  const working = threads(
+    { key: "new", at: 30 },
+    { key: "busy", at: 20, working: true },
+    { key: "dropped", at: 1, arranged: true },
+  );
+  expect(order(settle(EMPTY_PLACEMENT, working))).toEqual(["busy", "dropped", "new"]);
+});
+it("a drop at the top survives a fresh start", () => {
+  const at = { a: 30, b: 20, c: 90, x: 10 };
+  const rows = (keys: string[], arranged?: string) =>
+    threads(
+      ...keys.map((key) => ({
+        key,
+        at: at[key as keyof typeof at],
+        arranged: key === arranged,
+      })),
+    );
+  const canonical = ["a", "b", "c", "x"];
+  const shown = order(settle(EMPTY_PLACEMENT, rows(canonical)));
+  expect(shown).toEqual(["c", "a", "b", "x"]);
+  const saved = manualOrderForPlacement(canonical, ["x", "c", "a", "b"], "x");
+  expect(order(settle(EMPTY_PLACEMENT, rows(saved, "x")))).toEqual(["x", "c", "a", "b"]);
+});
+it("keeps threads the user set aside when positions saved without activity reseed", () => {
+  const saved = {
+    groups: [
+      {
+        id: "general",
+        rows: [
+          { key: "a", eligible: false, orderKey: null },
+          { key: "x", eligible: true, orderKey: "m" },
+        ],
+        order: ["a", "x"],
+        upper: [],
+        aside: ["x"],
+      },
+    ],
+  };
+  const input = threads({ key: "a", at: 10 }, { key: "x", at: 90, working: true });
+  const reseeded = settle(readPlacement(saved), input);
+  expect(order(reseeded)).toEqual(["a", "x"]);
+  expect(reseeded.groups[0]!.aside).toEqual(["x"]);
+});
+
+it("places a drop made elsewhere below a thread first seen with it, or with its key unchanged", () => {
+  const before = settle(
+    EMPTY_PLACEMENT,
+    threads({ key: "a", at: 30 }, { key: "b", at: 20 }, { key: "x", at: 90 }),
+  );
+  expect(order(before)).toEqual(["x", "a", "b"]);
+  const elsewhere = threads(
+    { key: "new", at: 100 },
+    { key: "x", at: 90, arranged: true },
+    { key: "a", at: 30 },
+    { key: "b", at: 20 },
+  );
+  expect(order(settle(before, elsewhere))).toEqual(["new", "x", "a", "b"]);
+  // Dropped back between the same rows: only the arrangement is new.
+  const keyed = (arranged: boolean) => {
+    const [group] = threads(
+      { key: "a", at: 30 },
+      { key: "x", at: 90, arranged: true },
+      { key: "b", at: 20 },
+    );
+    const rows = group!.rows.map((row) => (row.key === "x" ? { ...row, arranged } : row));
+    return [{ ...group!, rows }];
+  };
+  const ran = settle(EMPTY_PLACEMENT, keyed(false));
+  expect(order(ran)).toEqual(["x", "a", "b"]);
+  expect(order(settle(ran, keyed(true)))).toEqual(["a", "x", "b"]);
+});
+it("keeps an older save's set-aside rows until their machine lists them", () => {
+  const saved = readPlacement({
+    groups: [
+      {
+        id: "general",
+        rows: ["a", "x"].map((key) => ({ key, eligible: key === "x", orderKey: null })),
+        order: ["a", "x"],
+        upper: [],
+        aside: ["x"],
+      },
+    ],
+  });
+  const offline = reconcilePlacement(saved, threads(), null, 0, () => true);
+  const partly = reconcilePlacement(offline, threads({ key: "a", at: 10 }), null, 0, (key) =>
+    key.startsWith("x"),
+  );
+  // Through a restart as well.
+  const loaded = readPlacement(JSON.parse(JSON.stringify(partly)));
+  const live = threads({ key: "a", at: 10 }, { key: "x", at: 90, working: true });
+  expect(order(settle(loaded, live))).toEqual(["a", "x"]);
+  // Dragging another thread meanwhile does not forget it.
+  const two = (working: string[]) =>
+    threads(
+      { key: "a", at: 20 },
+      { key: "b", at: 10 },
+      ...working.map((key) => ({ key, at: 90, working: true })),
+    );
+  const waiting = reconcilePlacement(saved, two([]), null, 0, (key) => key === "x");
+  const dragged = manuallyPlaceThread(waiting, "general", ["b", "a"], "b", two([]));
+  expect(order(settle(dragged, two(["x"])))).toEqual(["b", "x", "a"]);
+  // Gone for good once its machine is live without it.
+  expect(settle(loaded, threads({ key: "a", at: 10 })).groups[0]!.aside).toEqual([]);
+});
+
+it("raises a thread that was dragged down elsewhere and has started working since", () => {
+  const before = settle(EMPTY_PLACEMENT, threads({ key: "a", at: 30 }, { key: "x", at: 10 }));
+  const now = (arranged: boolean) => [
+    {
+      id: "general",
+      rows: [
+        { key: "a", eligible: false, orderKey: null, activityAt: 30, arranged: false },
+        { key: "x", eligible: true, orderKey: "z", activityAt: 90, arranged },
+      ],
+    },
+  ];
+  expect(order(settle(before, now(false)))).toEqual(["x", "a"]);
+  // Already working when it was dragged down: it stays there.
+  expect(settle(before, now(true)).groups[0]).toMatchObject({ order: ["a", "x"], aside: ["x"] });
 });

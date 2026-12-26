@@ -292,9 +292,6 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
-      // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-      mcpSessionInjection: true,
-      // SCIENT-FORK:END
       instanceId,
       driver: DRIVER_KIND,
       hasNeedsOwnTurn: true,

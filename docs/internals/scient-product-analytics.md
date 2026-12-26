@@ -1152,6 +1152,100 @@ Older builds keep their earlier owners, so compare owners by `appVersion`.
 Compute runs also carry `actor` (`user` or `agent`), `entry` (`console`, `file`, `selection`,
 `cell`, `run-file`) and `runtimeSource`.
 
+## Compute sessions, packages, notebook runs and worktrees
+
+These answer whether Compute works for agents and people, and whose failure it is when it does not.
+Each comes from the service that owns the outcome, at a seam other changes should keep calling:
+
+- **`compute-session`** (`scient.operation.*`): one per session start, from reservation to ready,
+  in [`ComputeSessionAnalytics.ts`](../../apps/server/src/telemetry/ComputeSessionAnalytics.ts),
+  fed by `ComputeSessionService.publishSession` (every session record change). It carries
+  `sessionKind` (`console`, `file`, `notebook`, `agent`, `run-once`, `notebook-run`), `actor` (who
+  asked for the session, from its `requester`), `lifetime` (`session` or `fresh`) and, once a
+  runtime is chosen, `runtimeSource`, `runtimeVersion` (major.minor), `runtimeOrigin` (a category
+  such as `conda`, `venv`, `pyenv`, `homebrew`, `jupyter-kernel`; never an environment's name),
+  `runtimeArchitecture` and `privateKernel` (Python launched with Scient's own ipykernel). A
+  failed start adds `failureStep`: `admission`, `project`, `discovery`, `verification`, `setup`,
+  `launch`, `connection` or `handshake`. A start refused before any session existed is reported
+  once from `startSession`. A clean run that waits for room reports one start, with
+  `waitedForRoom: true`; its earlier refusals are not failures. A start stopped before it was ready
+  is `cancelled`. One a server crash interrupted is `failed` (`app-restart`) when the next server
+  settles it. An outcome is sent even when Scient could not save the session.
+- **`compute.session.ended`**: one per session that was ready, with `endReason`: `completed` (a
+  fresh session whose run finished), `stopped`, `reclaimed` (closed to make room for another
+  session), `app-quit` (stopped as Scient closed), or a loss (`server-restart`, `kernel-exited`,
+  `transport-failed` and the other run loss reasons, owned as for runs). Sessions a previous server
+  left running are reported when this one settles them (`recovered: true`), shortly after startup;
+  their duration ends at their last recorded activity. A session's own history is not replayed.
+- **Sessions closed to make room.** Nothing closes an idle agent session until another session
+  needs its slot. Count those with `compute.session.ended`, `endReason: reclaimed` and
+  `sessionKind: agent`; `idleBucket` (`under-10m`, `10m-1h`, `1h-6h`, `6h-24h`, `over-24h`) says how
+  long each had been idle. When the same chat later has a new session of that language ready, its
+  `compute-session` completion carries `replacesReclaimed: true` and the same `idleBucket`. Their
+  ratio is how often closing a session cost an agent its variables. The chat is matched in memory
+  and never sent. A session closed before Scient restarted still matches, without the bucket.
+- **`compute-run`** adds `lifetime`, `runtimeVersion`, `runtimeSource: unresolved` for a run settled
+  before its session chose a runtime (it used to report the reservation's placeholder), and for a
+  missing module `missingPackage`, only when the module is a public package in the contract's list
+  ([`computeFacts.ts`](../../packages/scient-analytics/src/computeFacts.ts)); any other name is sent
+  only as `missingPackageListed: false`. A run whose session never became ready has the session's
+  own owner, category and step. Run File reports `actor` too.
+- **`compute-package-install`**: one per package added to a session, from the person's library
+  panel or an agent's `scient_compute_setup` (an agent's call carries its invocation context), at
+  `ComputeSessionService.addPythonLibrary`. It carries the listed `packageName` (or
+  `packageListed: false`; an import name is not mapped, since `docx` is not `python-docx`),
+  `installer`, `packageDestination` when it finished (`project`, the project's own environment, or
+  `beside`, Scient's folder for that Python) and the failed `installStep`. `PythonLibraries` marks
+  each failure where it happens: an invalid name, a session that is not running or a destination
+  Scient refuses (`destination-refused`) is `input`; a Python that changed or a conflict with
+  installed or pinned packages is `environment`, except that a changed Scient-managed Python is
+  `scient`, as is Scient's missing installer; an unreachable index is `external` (uv reports it only
+  in its text, so its fixed network phrases are matched and only the category kept); and a failed
+  resolution or download is `unknown`.
+- **`notebook-run`**: one per fresh notebook run or sweep, from `NotebookRuns.start`, with
+  `notebookMode` (`fresh` or `sweep`), `parameterised`, `sweepSize` and `sweepFailed`. A failing
+  cell is owned as its compute run is (from the error's class), and a session that did not start as
+  that start is; otherwise the run says why: `setup-failed`, `parameters-too-large`,
+  `empty-notebook`, `project-changed`, `not-a-notebook`, `notebook-busy` (`input`),
+  `output-copy-failed`, `publication-failed` (`scient`), `no-results` (a sweep setting that wrote
+  none, `code`), `notebook-not-saved` (`unknown`: the file may have been edited meanwhile) or
+  `cells-incomplete` (the session ended first; its own end says why). A run whose cells finished
+  but whose results or notebook could not be saved is `failed`. A sweep that saved any setting
+  completes. Stop, and interrupting a cell, is `cancelled`. Cells run interactively stay
+  `compute-run` events with `entry: cell`; cells of a fresh run carry `lifetime: fresh`.
+- **`worktree-provision`**: one per new thread or delegated task that asked for its own worktree,
+  from `ThreadLaunchService.prepareInBackground`. A failure carries `failureStep` (the
+  `ThreadLaunchError` operation), and, from the typed cause, `platformMethod` and `platformReason`
+  (`symlink`, `PermissionDenied`). Windows refuses symbolic links without Developer Mode; Scient then
+  uses a junction or hard link, so only a refusal of those too is reported, as
+  `environment`/`permission` like other permission refusals. Git failures are
+  `unknown`/`git-failed`, a missing base `input`/`base-ref`. A setup script that ran and failed is
+  `code`/`setup-script`; one Scient could not run is `unknown`/`setup-script`.
+
+One rule in [`ComputeFailures.ts`](../../apps/server/src/telemetry/ComputeFailures.ts) decides whose
+failure a session start was, and sessions, their runs, notebooks and agents' tool calls all read it.
+The code that fails marks its error with the step and whether the runtime chosen was Scient's own;
+the mark is found through the error's causes. Scient-managed Python is Scient's promise, so its
+failures are `scient`. A person's own runtime that is missing or fails its check is `environment`.
+Once it passed, a failure to launch, connect or become ready may be either's fault and stays
+`unknown`. Adding Scient's private kernel is `scient` (or `external` when the index is unreachable),
+and a full host is `scient`/`capacity-reached`. Prefer `unknown` to a guess when adding a step.
+
+Agents' compute tool failures keep the typed Compute reason as `failureClass`
+(`compute_capacity_reached`, `compute_runtime_missing`, `compute_session_not_running`, ...) with the
+owner from the same rule; the error code stays `compute_failed` so older reports still group.
+Successful `scient_compute_run_file` and `scient_compute_save` calls are counted like
+`scient_compute_run`. A Run File whose program
+failed before its figures could be collected reports that capture failure with the program's own
+owner and category instead of Scient's `artifact-collection-failed`.
+
+`language` is one of a fixed list, else `other`: a custom Jupyter kernel's language is free text.
+
+Never sent: code, cell sources, outputs, error messages or names of exceptions, interpreter and
+environment paths or names, notebook and file names, package names outside the public list, and
+git or file system error text. `missingPackage`, `packageName`, `runtimeOrigin` and
+`runtimeVersion` are closed by the contract itself, so a caller cannot widen them.
+
 ## Why a turn or delegated task failed
 
 `provider.turn.failed` keeps `failureClass` and adds the cause a provider gave, when it gave one.

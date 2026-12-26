@@ -30,9 +30,8 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { useUiStateStore } from "../../uiStateStore";
 import { readThreadShell, useDelegatedUnderParent } from "../../state/entities";
 import { sortByPlacement } from "./automaticPlacement";
-import { placementEligible } from "./placementEligibility";
+import { placementRow } from "./placementRow";
 import { automaticPlacementThreads } from "./placementThreads";
-import { migrateLegacyPlacement } from "./placementMigration";
 import { useAutomaticPlacement } from "./useAutomaticPlacement";
 import { useThreadSectionActions } from "./actions";
 import {
@@ -294,18 +293,12 @@ export function useSidebarSections(input: {
     id: group.id,
     rows: group.threads.map((thread) => {
       const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-      return {
-        key,
-        orderKey: thread.activeOrderKey ?? null,
-        eligible: placementEligible(thread, visits[key], input.now),
-      };
+      return placementRow(thread, key, visits[key], input.now);
     }),
   }));
   const knownPlacementKeys = input.threads
     .filter((thread) => thread.archivedAt === null)
     .map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
-  // Once, before placement first reads its storage.
-  useState(() => migrateLegacyPlacement(() => window.localStorage, PLACEMENT_SCOPE));
   const placement = useAutomaticPlacement({
     scope: PLACEMENT_SCOPE,
     groups: placementInputs,
@@ -368,15 +361,12 @@ export function useSidebarSections(input: {
           movedRow:
             thread === null
               ? undefined
-              : {
-                  key: drop.key,
-                  orderKey: thread.activeOrderKey ?? null,
-                  eligible: placementEligible(
-                    thread,
-                    useUiStateStore.getState().threadLastVisitedAtById[drop.key],
-                    new Date().toISOString(),
-                  ),
-                },
+              : placementRow(
+                  thread,
+                  drop.key,
+                  useUiStateStore.getState().threadLastVisitedAtById[drop.key],
+                  new Date().toISOString(),
+                ),
         };
       }),
       orderKeys,

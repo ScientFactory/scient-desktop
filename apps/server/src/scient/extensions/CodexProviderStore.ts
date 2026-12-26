@@ -4,7 +4,6 @@ import type {
   ProviderStoreApp,
 } from "@t3tools/contracts/scient/extensions";
 import type { ServerProviderMcpServer, ServerProviderPlugin } from "@t3tools/contracts/server";
-import { codexPicks } from "./StorePicks.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import { storeCategories } from "@t3tools/contracts/scient/extensions";
@@ -19,6 +18,11 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import {
+  type ExtensionSearchText,
+  extensionSearchTerms,
+  rankExtensions,
+} from "@t3tools/shared/scientExtensionSearch";
 import type * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
@@ -137,23 +141,10 @@ function lookup(index: Index, id: string) {
   return item && remoteKey(item) === id ? item : undefined;
 }
 
-// Resolve the short list through the existing index. No second full catalog or
-// whole-directory sort on each keystroke. Picks and the remainder share a cursor.
+// Resolve the featured list through the existing index. No second full catalog or
+// whole-directory sort on each keystroke. It and the remainder share a cursor.
 function* browsePlugins(index: Index, featured: readonly Summary[], preview: boolean) {
   const promoted = new Set<CachedPlugin>();
-  for (const [name, remoteId] of preview ? codexPicks : []) {
-    const id = name + "@openai-curated-remote";
-    const item = lookup(index, "codex:" + encodeURIComponent(remoteId) + ":" + id);
-    if (
-      !item ||
-      item.marketplace !== "openai-curated-remote" ||
-      item.plugin.remotePluginId !== remoteId ||
-      item.disabledReason ||
-      item.installed
-    )
-      continue;
-    promoted.add(item);
-  }
   for (const listing of featured) {
     const item = lookup(index, remoteKey(listing));
     // The installed copy may have claimed the native ID since the directory read.
@@ -164,6 +155,24 @@ function* browsePlugins(index: Index, featured: readonly Summary[], preview: boo
     for (const item of index.values()) if (!promoted.has(item)) yield item;
   }
 }
+
+// Kept with each plugin: preparing the whole store's text again for every search takes longest.
+const searchTexts = new WeakMap<Summary["plugin"], ExtensionSearchText>();
+const searchText = ({ plugin }: { readonly plugin: Summary["plugin"] }) => {
+  let text = searchTexts.get(plugin);
+  if (!text) {
+    text = {
+      name: plugin.interface?.displayName?.trim() || sharedPluginDisplayName(plugin.name),
+      description: `${plugin.name} ${plugin.interface?.shortDescription ?? ""}`,
+    };
+    searchTexts.set(plugin, text);
+  }
+  return text;
+};
+
+/** Of two equal matches, the one this account can add comes first. */
+const addableFirst = (left: CachedPlugin, right: CachedPlugin) =>
+  Number(Boolean(left.disabledReason)) - Number(Boolean(right.disabledReason));
 
 const encodeKey = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const pluginVersionKey = (item: CachedPlugin) =>
@@ -639,8 +648,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             total: 0,
             message: "Sign in to Codex with ChatGPT to browse its apps.",
           };
-        const query = (input.query ?? "").trim().toLowerCase();
-        const terms = query.split(/\s+/).filter(Boolean);
+        const terms = extensionSearchTerms(input.query ?? "");
         const shown = categoriesForClient(input.knownCategories);
         const cursor = input.cursor ? Number(input.cursor) : 0;
         if (!Number.isSafeInteger(cursor) || cursor < 0)
@@ -648,9 +656,15 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         const limit = Math.min(input.limit ?? 30, 50);
         const page: CachedPlugin[] = [];
         let total = 0;
-        const listings = query
-          ? current.index.values()
-          : browsePlugins(current.index, current.featured, input.preview === true);
+        // Featured plugins lead both, so they also come first among equal matches.
+        const browsing = terms.length === 0;
+        const listings = rankExtensions(
+          browsePlugins(current.index, current.featured, browsing && input.preview === true),
+          terms,
+          searchText,
+          // Many plugins are named for a common search; OpenAI's own order orders equal words.
+          { tie: addableFirst, names: "exact" },
+        );
         for (const item of listings) {
           const { plugin } = item;
           if (input.preview && item.installed) continue;
@@ -661,11 +675,6 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             )
           )
             continue;
-          if (terms.length) {
-            const text =
-              `${plugin.name} ${plugin.interface?.displayName ?? ""} ${plugin.interface?.shortDescription ?? ""}`.toLowerCase();
-            if (!terms.every((term) => text.includes(term))) continue;
-          }
           if (total >= cursor && page.length < limit) page.push(item);
           total++;
         }
@@ -680,6 +689,9 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             ),
           ),
           total,
+          ...(browsing && current.featured.some((listing) => listing.plugin === page[0]?.plugin)
+            ? { order: "featured" as const }
+            : {}),
           ...(cursor + limit < total ? { nextCursor: String(cursor + limit) } : {}),
         };
       }),

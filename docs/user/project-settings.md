@@ -74,6 +74,14 @@ back. On mobile, both are in **Settings → Projects → Organize**.
 
 A project on several machines must have every machine connected to pin or archive it.
 
+## Prepare a worktree sooner
+
+Turn on **Settings → Labs → Fast worktree checkout** where available. On Windows and Linux,
+Scient prepares a worktree as you type your first message and removes it after five minutes
+if you leave the draft unsent. On a Mac with Git 2.42 or newer, Scient can copy from a local
+cache using APFS. It uses a regular checkout across drives and for sparse checkouts, Git LFS
+and repositories with filters.
+
 ## Worktree branch names
 
 In **Settings → Worktrees → Worktree branch naming**, choose a static prefix,
@@ -111,7 +119,9 @@ For work with several stages or an approval step, see [Workflows](workflows.md).
 ## Quiet scheduled runs
 
 When a scheduled check finishes successfully without a reply, Scient settles the thread
-without sending a completion alert. A thread that still needs attention stays active.
+without sending a completion alert. A pinned or snoozed thread, one watching a pull request,
+or one waiting for work or a response stays where it is. The same applies if you turned off
+automatic settlement. An earlier unread report in that thread keeps its **Done** marker.
 
 ## Scheduled tasks on mobile
 
@@ -302,6 +312,12 @@ if that checkout has a detached HEAD, the worktree is kept. Only Scient-managed 
 eligible. Active sessions, shared worktrees, uncommitted changes, and ignored files other than
 `node_modules` prevent removal. Branches and thread history stay; starting another turn recreates
 the checkout.
+
+When a worktree is due but stays because of its local changes, cleanup still removes its Git-ignored
+`node_modules` folders, which you can install again. Every other file stays. An install that would
+free less than 50 MB stays too. The thread shows a notice; your setup script does not run again, so
+reinstall before you continue there.
+
 Merge cleanup requires a merged pull request whose commits are included in the remote default
 branch. A squash or rebase merge on GitHub also counts when the pull request targeted the default
 branch and the worktree is still at the pull request's last commit.

@@ -1,3 +1,29 @@
+diff --git a/dist/components/File.js b/dist/components/File.js
+index 046839c9f260b24fcbe0e69aed9b427cacb0ed43..b450053bd1840af529014355609618323529fa75 100644
+--- a/dist/components/File.js
++++ b/dist/components/File.js
+@@ -507,6 +507,8 @@ var File = class {
+ 		const lineAnnotations = this.getLatestAnnotations();
+ 		const file = this.getWorkingFile();
+ 		if (editor == null || fileContainer == null || file == null) return;
++		// Scient: now, not in the callback below, which can run after a later change to the text.
++		editor.__rowsWritten();
+ 		const syncEditor = (highlighter) => {
+ 			if (!this.enabled || this.editor !== editor || this.fileContainer !== fileContainer || this.getWorkingFile() !== file) return;
+ 			editor.__syncRenderView({
+diff --git a/dist/components/FileDiff.js b/dist/components/FileDiff.js
+index fd4c349bfe9e308ff1afdb44a9cfc830c43110a6..4daa2fa514b3f528066949950305f380e081509d 100644
+--- a/dist/components/FileDiff.js
++++ b/dist/components/FileDiff.js
+@@ -864,6 +864,8 @@ var FileDiff = class {
+ 		const lineAnnotations = this.getLatestAnnotations();
+ 		const fileDiff = this.getWorkingDiff();
+ 		if (editor == null || fileContainer == null || fileDiff == null || fileDiff.isPartial) return;
++		// Scient: now, not in the callback below, which can run after a later change to the text.
++		editor.__rowsWritten();
+ 		const sync = (highlighter) => {
+ 			if (!this.enabled || this.editor !== editor || this.fileContainer !== fileContainer || this.getWorkingDiff() !== fileDiff) return;
+ 			editor.__syncRenderView({
 diff --git a/dist/components/web-components.js b/dist/components/web-components.js
 index 6e7b486a02a0f9f9d2c57ea3d9e95b706925e72a..ddb71ccb45915f5011ca0eed5aa2d09ede3fdad2 100644
 --- a/dist/components/web-components.js
@@ -231,7 +257,7 @@ index 30c476c7b7e559644fd8e190f570d25cc5c94eea..9dc65d47cff129c9ac94bb7c15318706
    get canUndo(): boolean;
    /** Whether there is an undone edit to redo. */
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882c0bcb634 100644
+index b4c280390b52434f63fbe7916d81b150d9006fb4..fad35d40ea5d2d0979eda94724964f611cecca38 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
 @@ -12,7 +12,7 @@ import { createSpriteElement } from "./sprite.js";
@@ -260,7 +286,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  	#caretElements;
  	#caretHighlightElements;
  	#primaryCaretElement;
-@@ -117,6 +120,21 @@ var Editor = class {
+@@ -117,6 +120,23 @@ var Editor = class {
  	#canMountSelectionAction = true;
  	#isPointerOverAnnotation = false;
  	#suppressNativeSelectionSync = false;
@@ -277,12 +303,14 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
 +	* mouse press) and that selection's selectionchange has not been read yet.
 +	*/
 +	#nativeSelectionMoved = false;
++	/** Scient: the rows on screen show the document's current text. */
++	#rowsShowDocument = false;
 +	/** Scient: reads the browser's selection into the editor, as a selectionchange does. */
 +	#readNativeSelection;
  	#contentHasFocus = false;
  	#focusRequest;
  	#isComposing = false;
-@@ -125,6 +143,7 @@ var Editor = class {
+@@ -125,6 +145,7 @@ var Editor = class {
  	#altColumnDrag;
  	#shiftKeyPressed = false;
  	#selectionStart;
@@ -290,7 +318,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  	#deletedSelectionText = "";
  	#reservedSelections;
  	#initSelections;
-@@ -184,6 +203,7 @@ var Editor = class {
+@@ -184,6 +205,7 @@ var Editor = class {
  			...this.#options,
  			...options
  		};
@@ -298,7 +326,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		if (previousRenderCaret !== this.#options.renderCaret) {
  			this.#caretElements?.forEach((element) => element.remove());
  			this.#caretElements = void 0;
-@@ -244,6 +264,7 @@ var Editor = class {
+@@ -244,6 +266,7 @@ var Editor = class {
  		const previousDiffSession = editSession.diffSession;
  		this.#initialState = void 0;
  		this.#editSession = editSession;
@@ -306,7 +334,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		this.#fileInstance = fileInstance;
  		this.#trackOwnedViewport();
  		this.#isRendering = true;
-@@ -285,10 +306,12 @@ var Editor = class {
+@@ -285,10 +308,12 @@ var Editor = class {
  			this.cleanUp("recycle");
  			if (editSession.type === "file-diff" && editSession.diffSession == null) editSession.diffSession = previousDiffSession;
  			if (this.#detach == null && editStateKey != null) {
@@ -319,7 +347,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  			if (this.#detach == null) {
  				this.#fileInstance = void 0;
  				this.#trackOwnedViewport();
-@@ -361,14 +384,73 @@ var Editor = class {
+@@ -317,6 +342,8 @@ var Editor = class {
+ 		this.__assertOutsideChangeCallback("Editor.applyEdits");
+ 		const textDocument = this.#editSession?.document;
+ 		if (textDocument == null) throw new Error("Editor.applyEdits: Editor is not attached");
++		// Scient: a click still unread is in the text and rows as they are before this change.
++		this.#syncPendingClick();
+ 		const wasFocused = this.#contentHasFocus;
+ 		const selectionsBefore = this.#selections;
+ 		const selectionOffsetsBefore = selectionsBefore?.map((selection) => [textDocument.offsetAt(selection.start), textDocument.offsetAt(selection.end)]);
+@@ -361,14 +388,75 @@ var Editor = class {
  		}
  		return [replacementEnd, replacementEnd];
  	}
@@ -362,6 +399,8 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
 +		return () => {
 +			if (this.#editSession?.document !== document || document.getText() !== expectedSource || this.#isComposing || document.recordsHistory !== recordsHistory)
 +				throw new Error("External editor update became stale");
++			// Scient: a click still unread is in the text and rows as they are before this change.
++			this.#syncPendingClick();
 +			// External updates neither steal focus nor scroll to the caret.
 +			const selections = this.#selections;
 +			const offsets = selections?.map((selection) => [document.offsetAt(selection.start), document.offsetAt(selection.end)]);
@@ -393,7 +432,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  	/** Undo the last edit. Does nothing when there is nothing to undo. */
  	undo() {
  		this.__assertOutsideChangeCallback("Editor.undo");
-@@ -536,6 +618,7 @@ var Editor = class {
+@@ -536,6 +624,7 @@ var Editor = class {
  		const fileInstance = this.#fileInstance;
  		const recycle = reason === "recycle";
  		this.#virtualizedInstance?.cancelScroll(this.#handleCaretRevealDone);
@@ -401,7 +440,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		this.#cancelEditPrediction(true, false);
  		if (!recycle) this.#editPredictionHistory = [];
  		const editSession = this.#editSession;
-@@ -553,6 +636,7 @@ var Editor = class {
+@@ -553,6 +642,7 @@ var Editor = class {
  		}
  		this.#globalEventDisposes?.forEach((dispose) => dispose());
  		this.#globalEventDisposes = void 0;
@@ -409,7 +448,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		this.#editorEventDisposes?.forEach((dispose) => dispose());
  		this.#editorEventDisposes = void 0;
  		if (!recycle) {
-@@ -584,6 +668,7 @@ var Editor = class {
+@@ -584,6 +674,7 @@ var Editor = class {
  		this.#contentHasFocus = false;
  		this.#overlayElement?.remove();
  		this.#overlayElement = void 0;
@@ -417,7 +456,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		this.#resizeObserver?.disconnect();
  		this.#resizeObserver = void 0;
  		this.#fontRemeasureScheduled = false;
-@@ -628,6 +713,7 @@ var Editor = class {
+@@ -628,6 +719,7 @@ var Editor = class {
  		return capturedDiffSession.hasChanges || hasEditorState || document?.canUndo === true || document?.canRedo === true;
  	}
  	#releaseEditSession(discardDiffState = false) {
@@ -425,15 +464,23 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		const editStateKey = this.#editStateKey;
  		if (editStateKey == null) return;
  		const editor = this.#getTypedEditor;
-@@ -657,6 +743,7 @@ var Editor = class {
+@@ -655,8 +747,15 @@ var Editor = class {
+ 		const tokens = tokenizer.flush(renderRange);
+ 		return tokens.size > 0 ? tokens : void 0;
  	}
++	/** @internal Scient: the component has just written rows for the document's current text. */
++	__rowsWritten() {
++		this.#rowsShowDocument = true;
++	}
  	/** @internal */
  	__captureFocusForDOMReplacement() {
 +		if (this.#isContentMouseDown) return;
++		// Scient: once the rows are replaced, the editor puts its own caret back in the browser.
++		this.#syncPendingClick();
  		const contentElement = this.#contentElement;
  		const shadowActiveElement = this.#fileContainer?.shadowRoot?.activeElement;
  		if (contentElement != null && (this.#contentHasFocus || shadowActiveElement === contentElement || shadowActiveElement != null && contentElement.contains(shadowActiveElement))) {
-@@ -708,12 +795,16 @@ var Editor = class {
+@@ -708,12 +807,17 @@ var Editor = class {
  			editSession.editor = void 0;
  			editSession.document = new TextDocument(file.name, file.contents, languageId, 0, new EditStack({ maxEntries: this.#options.historyMaxEntries }));
  			editSession.diffSession = void 0;
@@ -448,10 +495,11 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
 +			this.#applyHistoryMode();
 +			this.#applyExternalDocumentReplacement(editSession, file.contents, lineAnnotations);
 +		}
++		this.#rowsShowDocument = false;
  		editSession.fileInfo = {
  			name: file.name,
  			lang: file.lang
-@@ -765,6 +856,7 @@ var Editor = class {
+@@ -765,6 +869,7 @@ var Editor = class {
  			if (this.#themeStyleElement !== void 0) shadowRoot.appendChild(this.#themeStyleElement);
  			if (this.#spriteElement !== void 0) shadowRoot.prepend(this.#spriteElement);
  		}
@@ -459,7 +507,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		const languageId = fileOrDiff.lang ?? getFiletypeFromFileName(fileOrDiff.name);
  		const contents = "contents" in fileOrDiff ? fileOrDiff.contents : fileOrDiff.additionLines.join("");
  		if (editSession.document == null || editSession.fileInfo == null) {
-@@ -784,6 +876,7 @@ var Editor = class {
+@@ -784,6 +889,7 @@ var Editor = class {
  			this.#selections = this.#initSelections;
  			if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && this.#options.__debug === true) console.log("[diffs/editor] text document initialized from", fileOrDiff.name);
  		}
@@ -467,7 +515,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		const textDocument = editSession.document;
  		if (this.#tokenizer != null && this.#tokenizer.highlighter !== highlighter) {
  			this.#tokenizer.cleanUp();
-@@ -839,7 +932,9 @@ var Editor = class {
+@@ -839,7 +945,9 @@ var Editor = class {
  				this.#initSelections = void 0;
  				this.#scrollToPrimaryCaret(false, "center");
  			} else if (this.#scrollingToLine !== void 0) this.#scrollToLine(this.#scrollingToLine, this.#scrollingToLineChar, this.#scrollingToLineNoFocus);
@@ -478,7 +526,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  			else if (this.#selections !== void 0 && this.#selections.length > 0 && this.#contentHasFocus && !this.#retainSearchPanelFocus) this.focus({ preventScroll: true });
  			if (this.#retainSearchPanelFocus) this.#searchPanel?.focus();
  			if (restoreEditorStateOnSync) {
-@@ -946,6 +1041,10 @@ var Editor = class {
+@@ -862,6 +970,8 @@ var Editor = class {
+ 	#applyExternalDocumentReplacement(editSession, contents, lineAnnotations) {
+ 		const textDocument = editSession.document;
+ 		if (textDocument == null) return;
++		// Scient: a click still unread is in the text and rows as they are before this change.
++		this.#syncPendingClick();
+ 		textDocument.adoptLineEnding(contents);
+ 		const text = normalizeLineBreaks(contents);
+ 		const lastLine = textDocument.lineCount - 1;
+@@ -946,6 +1056,10 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		this.#resetSelectionGesture();
  		this.#suppressNativeSelectionSync = false;
@@ -489,7 +546,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		this.#overlayElements?.forEach((el) => el.remove());
  		this.#overlayElements = void 0;
  		this.#caretElements?.forEach((element) => element.remove());
-@@ -1022,9 +1121,29 @@ var Editor = class {
+@@ -1022,9 +1136,29 @@ var Editor = class {
  		this.#tokenizer?.applyStyle();
  		this.#spriteElement = createSpriteElement();
  		this.#overlayElement = h("div", { dataset: "editorOverlay" });
@@ -520,7 +577,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		};
  		const cancelReplacementFocus = () => {
  			if (this.#focusRequest?.restore == null) return;
-@@ -1032,14 +1151,24 @@ var Editor = class {
+@@ -1032,14 +1166,24 @@ var Editor = class {
  			this.#contentHasFocus = false;
  		};
  		const finishMouseSelection = (event) => {
@@ -546,7 +603,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				if (!replacementFocusTargetIsContent(event)) {
  					if (this.#focusRequest != null) {
  						this.#cancelFocusRequest();
-@@ -1048,28 +1177,41 @@ var Editor = class {
+@@ -1048,28 +1192,41 @@ var Editor = class {
  					cancelReplacementFocus();
  				}
  			}, { passive: true }),
@@ -593,7 +650,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				else if (this.#selections !== void 0 && this.#selections.length === 1) {
  					const previous = this.#selections[0];
  					if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
-@@ -1081,20 +1223,23 @@ var Editor = class {
+@@ -1081,20 +1238,23 @@ var Editor = class {
  				if (this.#reservedSelections !== void 0) this.#updateSelections([...this.#reservedSelections.filter((reservedSelection) => !selectionIntersects(reservedSelection, selection)), selection]);
  				else this.#updateSelections([selection]);
  			}, { passive: true }),
@@ -621,7 +678,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  	#resetSelectionGesture() {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = void 0;
-@@ -1104,8 +1249,50 @@ var Editor = class {
+@@ -1104,8 +1264,50 @@ var Editor = class {
  		this.#altColumnDrag = void 0;
  		this.#shiftKeyPressed = false;
  		this.#selectionStart = void 0;
@@ -672,7 +729,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  	#replaceSelectEventListeners(disposes) {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = disposes;
-@@ -1130,6 +1317,7 @@ var Editor = class {
+@@ -1130,6 +1332,7 @@ var Editor = class {
  		this.#editorEventDisposes = [
  			addEventListener(contentEl, "focus", () => {
  				this.#contentHasFocus = true;
@@ -680,7 +737,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				onFocus?.();
  				if (!this.#isContentMouseDown && !this.#isComposing && this.#focusRequest == null && this.#selections !== void 0 && this.#selections.length > 0) this.#setWindowSelection(this.#selections.at(-1));
  			}, { passive: true }),
-@@ -1141,7 +1329,13 @@ var Editor = class {
+@@ -1141,7 +1344,13 @@ var Editor = class {
  			addEventListener(contentEl, "pointerdown", (e) => {
  				this.#canMountSelectionAction = true;
  				if (this.#focusRequest?.restore != null) this.#cancelFocusRequest();
@@ -694,7 +751,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				if (e.pointerType !== "mouse") return;
  				this.#altColumnDrag = void 0;
  				if (this.#isDeletedLineTarget(e)) {
-@@ -1163,6 +1357,7 @@ var Editor = class {
+@@ -1163,6 +1372,7 @@ var Editor = class {
  				this.#isContentMouseDown = true;
  				const isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
  				this.#selectionStart = void 0;
@@ -702,7 +759,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				if (isAltColumnDrag) {
  					this.#altColumnDrag = {
  						pointerId: e.pointerId,
-@@ -1172,7 +1367,7 @@ var Editor = class {
+@@ -1172,7 +1382,7 @@ var Editor = class {
  					};
  					this.#reservedSelections = void 0;
  					this.#updateSelections([]);
@@ -711,7 +768,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  						const drag = this.#altColumnDrag;
  						if (drag === void 0 || moveEvent.pointerType !== "mouse" || moveEvent.pointerId !== drag.pointerId) return;
  						drag.clientX = moveEvent.clientX;
-@@ -1182,6 +1377,10 @@ var Editor = class {
+@@ -1182,6 +1392,10 @@ var Editor = class {
  						passive: true
  					}));
  				} else if (e.button === 0 && isPrimaryModifier(e)) this.#reservedSelections = this.#selections?.map((selection) => ({ ...selection }));
@@ -722,7 +779,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				this.#replaceSelectEventListeners(selectEventDisposes);
  				if (e.shiftKey) {
  					const primarySelection = this.#selections?.at(-1);
-@@ -1199,8 +1398,18 @@ var Editor = class {
+@@ -1199,8 +1413,18 @@ var Editor = class {
  			addEventListener(contentEl, "keydown", (e) => {
  				if (!targetIsContentElement(e)) return;
  				this.#canMountSelectionAction = true;
@@ -742,7 +799,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing && !this.#isComposing && (!e.altKey || this.#options.editPrediction?.mode === "subtle") && this.#editPrediction?.rendered === true) {
  					this.#acceptEditPrediction();
  					e.preventDefault();
-@@ -1238,6 +1447,14 @@ var Editor = class {
+@@ -1238,6 +1462,14 @@ var Editor = class {
  					e.preventDefault();
  					return;
  				}
@@ -757,7 +814,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				if ((e.key.length === 1 ? e.key.toLowerCase() : e.key) === "v" && isPrimaryModifier(e)) {
  					if (e.repeat) {
  						e.preventDefault();
-@@ -1258,6 +1475,17 @@ var Editor = class {
+@@ -1258,6 +1490,17 @@ var Editor = class {
  					}
  				}
  			}),
@@ -775,7 +832,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  			addEventListener(contentEl, "copy", (e) => {
  				if (!targetIsContentElement(e)) return;
  				e.preventDefault();
-@@ -1267,6 +1495,7 @@ var Editor = class {
+@@ -1267,6 +1510,7 @@ var Editor = class {
  			addEventListener(contentEl, "cut", (e) => {
  				if (!targetIsContentElement(e)) return;
  				e.preventDefault();
@@ -783,7 +840,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				if (this.#isDeletedTextSelectionActive()) e.clipboardData?.setData("text", this.#deletedTextForClipboard());
  				else {
  					const selectionTexts = this.#getSelectionClipboardTexts();
-@@ -1276,6 +1505,7 @@ var Editor = class {
+@@ -1276,6 +1520,7 @@ var Editor = class {
  			addEventListener(contentEl, "paste", (e) => {
  				if (!targetIsContentElement(e)) return;
  				e.preventDefault();
@@ -791,7 +848,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				const clipboardData = e.clipboardData;
  				const textDocument = this.#editSession?.document;
  				if (clipboardData === null || textDocument === void 0) return;
-@@ -1296,6 +1526,16 @@ var Editor = class {
+@@ -1296,6 +1541,16 @@ var Editor = class {
  					this.#cancelEditPrediction(true);
  					return;
  				}
@@ -808,7 +865,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				e.preventDefault();
  				this.#handleInput(e.inputType, e.data);
  			}),
-@@ -1305,6 +1545,8 @@ var Editor = class {
+@@ -1305,6 +1560,8 @@ var Editor = class {
  			}),
  			addEventListener(contentEl, "compositionstart", (e) => {
  				if (!targetIsContentElement(e)) return;
@@ -817,7 +874,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  				this.#cancelEditPrediction(true);
  				this.#setComposing(true);
  			}, { passive: true }),
-@@ -1336,6 +1578,7 @@ var Editor = class {
+@@ -1336,6 +1593,7 @@ var Editor = class {
  		}, { passive: true }), addEventListener(deletionsCode, "click", this.#moveCaretFromReadOnlyClick, { passive: true }));
  		this.#editorEventDisposes.push(addEventListener(contentEl, "click", (e) => {
  			if (this.#isDeletedLineTarget(e)) this.#moveCaretFromReadOnlyClick(e);
@@ -825,7 +882,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		}, { passive: true }));
  		if (gutterEl !== void 0) {
  			const resolveGutterTarget = (eventTarget, includeContentLine = false) => {
-@@ -1379,7 +1622,7 @@ var Editor = class {
+@@ -1379,7 +1637,7 @@ var Editor = class {
  				this.#updateSelections([selection]);
  				this.#setWindowSelection(selection);
  				this.#focus();
@@ -834,7 +891,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  					if (!this.#isGutterMouseDown) return;
  					const textDocument = this.#editSession?.document;
  					const lineIndex = resolveEditableLine(resolveGutterTarget(e.composedPath()[0], true));
-@@ -1397,6 +1640,7 @@ var Editor = class {
+@@ -1397,6 +1655,7 @@ var Editor = class {
  		this.#resizeObserver = new ResizeObserver(this.#handleLayoutResize);
  		this.#resizeObserver.observe(contentEl);
  		this.#resizeObserver.observe(contentEl.parentElement);
@@ -842,7 +899,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		this.#computeContentOffset(contentEl);
  	}
  	#handleCustomPasteEvent = async () => {
-@@ -1628,7 +1872,7 @@ var Editor = class {
+@@ -1628,7 +1887,7 @@ var Editor = class {
  	}
  	#applyHistoryChange(command) {
  		const textDocument = this.#editSession?.document;
@@ -851,7 +908,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		if (command === "undo" && !textDocument.canUndo || command === "redo" && !textDocument.canRedo) return;
  		const selections = this.#selections;
  		const selectionOffsets = selections?.map((selection) => [textDocument.offsetAt(selection.start), textDocument.offsetAt(selection.end)]);
-@@ -1852,7 +2096,9 @@ var Editor = class {
+@@ -1852,7 +2111,9 @@ var Editor = class {
  		const change = textDocument.applyEdits(edits, true, selections, nextSelections, true);
  		if (change !== void 0) this.#applyChange(change, nextSelections);
  	}
@@ -862,7 +919,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		const lineAnnotations = this.#lineAnnotations?.length ?? 0;
  		const prevGutterWidth = this.#gutterWidthCache;
  		const prevContentWidth = this.#contentWidthCache;
-@@ -1860,12 +2106,12 @@ var Editor = class {
+@@ -1860,13 +2121,14 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		const gutterWidthChanged = this.#getGutterWidth() !== prevGutterWidth;
  		const contentWidthChanged = this.#getContentWidth() !== prevContentWidth;
@@ -876,9 +933,11 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
 -			if (this.#isWrap || lineAnnotations > 0) this.#lineYCache.clear();
 +			if (metricsChanged || this.#isWrap || lineAnnotations > 0) this.#lineYCache.clear();
  		}
++		this.#syncPendingClick();
  		if (this.#selections !== void 0 || this.#matches !== void 0 || this.#markerRenderer !== void 0) {
  			this.#updateSelections(this.#selections ?? []);
-@@ -1945,6 +2191,19 @@ var Editor = class {
+ 			if (this.#selections !== void 0 && this.#contentHasFocus) this.focus();
+@@ -1945,6 +2207,19 @@ var Editor = class {
  		}
  	}
  	#focus(position, preventScroll = true, restore) {
@@ -898,7 +957,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		this.#contentHasFocus = true;
  		const contentElement = this.#contentElement;
  		const restoreIsAvailable = () => {
-@@ -1980,6 +2239,81 @@ var Editor = class {
+@@ -1980,6 +2255,88 @@ var Editor = class {
  		if (restoreIsAvailable()) this.#contentElement?.focus({ preventScroll });
  		else this.#contentHasFocus = false;
  	}
@@ -955,6 +1014,13 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
 +		if (this.#nativeSelectionMoved && !this.#isContentMouseDown) this.#readNativeSelection?.();
 +	}
 +	/**
++	* Scient: the same before a redraw or an outside change, while the rows still show the document's
++	* text. In rows from before a change, a press has a position in text that is gone.
++	*/
++	#syncPendingClick() {
++		if (this.#rowsShowDocument) this.#syncPendingNativeSelection();
++	}
++	/**
 +	* Scient: a tap's click. The browser put the tap's caret there with the compatibility mousedown
 +	* just before the click; that selectionchange can arrive after the editor protected its
 +	* offscreen caret again following the release. A browser selection inside the tapped row is the
@@ -980,7 +1046,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  	#releaseFocusRequest(request) {
  		if (this.#focusRequest === request) this.#focusRequest = void 0;
  	}
-@@ -2013,7 +2347,6 @@ var Editor = class {
+@@ -2013,7 +2370,6 @@ var Editor = class {
  			return;
  		}
  		const primaryPosition = primarySelection.direction === -1 ? primarySelection.end : primarySelection.start;
@@ -988,7 +1054,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		this.#focus(primaryPosition, true, restore);
  	}
  	#replacementFocusIsAvailable(contentElement) {
-@@ -2072,7 +2405,7 @@ var Editor = class {
+@@ -2072,7 +2428,7 @@ var Editor = class {
  		else this.#scrollToPrimaryCaret();
  	}
  	#setWindowSelection(selection) {
@@ -997,7 +1063,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		if (winSelection === null) return;
  		let { start, end, direction } = selection;
  		if (comparePosition(start, end) > 0) [start, end] = [end, start];
-@@ -2089,6 +2422,10 @@ var Editor = class {
+@@ -2089,6 +2445,10 @@ var Editor = class {
  		];
  		try {
  			winSelection.setBaseAndExtent(anchorNode, clampDomOffset(anchorNode, anchorOffset), focusNode, clampDomOffset(focusNode, focusOffset));
@@ -1008,7 +1074,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		} catch (err) {
  			console.error("[diffs/editor] failed to update window selection:", err);
  		}
-@@ -2123,6 +2460,16 @@ var Editor = class {
+@@ -2123,6 +2483,16 @@ var Editor = class {
  			this.#scrollCaretIntoView(line, character, "nearest");
  		}
  	};
@@ -1025,7 +1091,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  	#focusAt(position) {
  		if (this.#focusRequest?.restore != null) this.#restoreReplacementFocus(position);
  		else this.#focus(position);
-@@ -2145,6 +2492,19 @@ var Editor = class {
+@@ -2145,6 +2515,19 @@ var Editor = class {
  			this.#scrollingToLineNoFocus = false;
  			return;
  		}
@@ -1045,7 +1111,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		let yFix = 0;
  		if (this.#scrollingToLine === line && this.#contentElement !== void 0) for (let i = this.#contentElement.childElementCount - 1; i >= 0; i--) {
  			const child = this.#contentElement.children[i];
-@@ -2246,7 +2606,7 @@ var Editor = class {
+@@ -2246,7 +2629,7 @@ var Editor = class {
  		const anchorIndex = rows.indexOf(anchorContent);
  		const focusIndex = rows.indexOf(focusContent);
  		const [topContent, bottomContent] = focusIndex < anchorIndex ? [focusContent, anchorContent] : [anchorContent, focusContent];
@@ -1054,7 +1120,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		if (winSelection !== null) {
  			const range = document.createRange();
  			range.setStart(topContent, 0);
-@@ -2273,7 +2633,7 @@ var Editor = class {
+@@ -2273,7 +2656,7 @@ var Editor = class {
  		const anchorContent = this.#contentRowForGutterRow(gutterRow, contentColumn);
  		if (anchorContent === void 0) return false;
  		this.#selectDeletedLines(anchorContent, anchorContent, code);
@@ -1063,7 +1129,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  			const moveTarget = moveEvent.composedPath()[0];
  			const moveGutter = moveTarget instanceof HTMLElement ? moveTarget.closest("[data-column-number]") : null;
  			if (moveGutter instanceof HTMLElement && code.contains(moveGutter)) {
-@@ -2287,7 +2647,7 @@ var Editor = class {
+@@ -2287,7 +2670,7 @@ var Editor = class {
  		return this.#fileContainer?.shadowRoot?.querySelector("pre")?.hasAttribute("data-deleted-text-selection") ?? false;
  	}
  	#deletedTextForClipboard() {
@@ -1072,7 +1138,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  	}
  	#setDeletedTextSelectionActive(active) {
  		const pre = this.#fileContainer?.shadowRoot?.querySelector("pre");
-@@ -2802,6 +3162,8 @@ var Editor = class {
+@@ -2802,6 +3185,8 @@ var Editor = class {
  			}
  		}
  		if (selectionsChanged) this.#cancelEditPrediction(true);
@@ -1081,7 +1147,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  		this.#syncEditPredictionSpacers();
  		this.#primaryCaretElement = void 0;
  		this.#setEditorActiveLineSafe(null);
-@@ -3370,6 +3732,7 @@ var Editor = class {
+@@ -3370,6 +3755,7 @@ var Editor = class {
  		this.#searchPanel = searchPanel;
  		this.#retainSearchPanelFocus = false;
  		searchPanel.mount();
@@ -1089,7 +1155,15 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882
  	}
  	#searchWithNavigationTarget(textDocument, searchParams) {
  		const viewport = this.#getSearchViewportBounds();
-@@ -3793,6 +4156,11 @@ var Editor = class {
+@@ -3509,6 +3895,7 @@ var Editor = class {
+ 		if (change !== void 0) this.#applyChange(change, nextSelections, this.#applyChangeToLineAnnotations(change));
+ 	}
+ 	#applyChange(change, newSelections, newLineAnnotations, options) {
++		this.#rowsShowDocument = false;
+ 		if (this.#editPrediction != null) this.#cancelEditPrediction(true);
+ 		const textDocument = this.#editSession?.document;
+ 		if (textDocument !== void 0 && this.#carets !== void 0) for (const trackedCaret of this.#carets) {
+@@ -3793,6 +4180,11 @@ var Editor = class {
  		return this.#getLineElement(line) !== void 0;
  	}
  };

@@ -125,7 +125,35 @@ export interface T3AcpInstructionContent {
   readonly rewrite?: (text: string) => string;
   readonly orchestration?: string;
 }
+// SCIENT-FORK:END
 
+/** @public SCIENT-FORK: T3's ACP adapter digests this text; Scient's digests its own copy. */
+export function t3AcpInstructions(
+  state: T3AcpInstructionState,
+  content?: T3AcpInstructionContent, // SCIENT-FORK
+): string {
+  const text = [
+    state.interactionMode === "plan"
+      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
+      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+    ...(state.hasT3Mcp
+      ? [
+          ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          // SCIENT-FORK:START — host orchestration text.
+          (content?.orchestration ?? T3_CODE_ORCHESTRATION_INSTRUCTIONS).trim(),
+          // SCIENT-FORK:END
+          ...(state.toolExposure === "deferred-proxy"
+            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+            : []),
+          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+        ]
+      : []),
+  ].join("\n\n");
+  return content?.rewrite?.(text) ?? text; // SCIENT-FORK: host product copy.
+}
+
+// SCIENT-FORK:START — the shared composer takes the exported input type.
 export interface T3AcpPromptWithInstructionsInput {
   readonly prompt: string;
   readonly state: T3AcpInstructionState;
@@ -157,28 +185,9 @@ export function t3AcpPromptWithInstructions(input: T3AcpPromptWithInstructionsIn
   ) {
     return input.prompt;
   }
-  const instructions = [
-    input.state.interactionMode === "plan"
-      ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasT3Mcp
-      ? [
-          ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-          ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          // SCIENT-FORK:START — host orchestration text.
-          (input.content?.orchestration ?? T3_CODE_ORCHESTRATION_INSTRUCTIONS).trim(),
-          // SCIENT-FORK:END
-          ...(input.state.toolExposure === "deferred-proxy"
-            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-            : []),
-          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
-        ]
-      : []),
-  ];
-  // SCIENT-FORK:START — host product copy and wrapper identity.
-  const text = instructions.join("\n\n");
+  // SCIENT-FORK:START — host wrapper identity.
   const wrapperElement = input.content?.wrapperElement ?? "t3_code_instructions";
-  return `<${wrapperElement}>\n${input.content?.rewrite?.(text) ?? text}\n</${wrapperElement}>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  return `<${wrapperElement}>\n${t3AcpInstructions(input.state, input.content)}\n</${wrapperElement}>\n\n<user_request>\n${input.prompt}\n</user_request>`;
   // SCIENT-FORK:END
 }
 

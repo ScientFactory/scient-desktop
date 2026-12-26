@@ -240,6 +240,7 @@ it.effect("a handoff range keeps its deleted fork view and the source that view 
 it.effect.each([
   "live",
   "merge",
+  "range through damaged fork",
   "source",
   "view",
   "range",
@@ -268,6 +269,14 @@ it.effect.each([
       '$.forkedFrom',json_object('type','run','threadId','shared')) WHERE thread_id='run'`;
     yield* sql`WITH RECURSIVE ids(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM ids WHERE i<74)
       INSERT INTO scient_fork_history SELECT 'victim',i,'parent','item:'||i,'user_message',NULL,1,1 FROM ids`;
+    const damaged = kind === "range through damaged fork";
+    if (damaged) {
+      // Only the transfer identifies the deleted run fork's source when a reader arrives.
+      yield* sql`INSERT INTO orchestration_v2_projection_context_transfers
+        (context_transfer_id,source_thread_id,target_thread_id,type,status,updated_at,payload_json)
+        VALUES ('f','shared','run','fork','consumed','now','{}')`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json='' WHERE thread_id='run'`;
+    }
     const between = {
       live: sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL WHERE thread_id='run'`,
       merge: sql`INSERT INTO orchestration_v2_projection_context_transfers
@@ -284,7 +293,7 @@ it.effect.each([
         VALUES ('s','parent','n','codex','victim','test','running','now','{}')`,
       restore: sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL WHERE thread_id='victim'`,
       unowned: sql`INSERT INTO scient_handoff_history VALUES ('h',0,'run','run','i',0,NULL,'frozen')`,
-    }[kind];
+    }[damaged ? "range" : kind];
     let batches = 0;
     yield* maintenance.purgeDeletedThread(ThreadId.make("victim")).pipe(
       Effect.provideService(Statement.CurrentTransformer, (statement) => {
@@ -314,6 +323,7 @@ it.effect("uses indexed owner lookups on the writer", () =>
     const detail = plan.map((row) => row.detail).join("\n");
     for (const index of [
       "scient_run_forks_by_source",
+      "orchestration_v2_projection_context_transfers_source_thread_status_idx",
       "scient_fork_history_source(?:_message)?",
       "scient_fork_blocks_by_source",
       "scient_spans_block",
@@ -526,8 +536,9 @@ function branchShape(branch: string) {
   return `${step ? "step" : "seed"}: ${reads.join(" ") || "the deleted thread"}`;
 }
 
-const forkedFromRun =
-  "'$.forkedFrom.threadId' '$.forkedFrom.type' orchestration_v2_projection_threads";
+const forkedFromPaths = "'$.forkedFrom.threadId' '$.forkedFrom.type'";
+const forkedFromRun = `${forkedFromPaths} orchestration_v2_projection_threads`;
+const forkedFromRunOrTransfer = `${forkedFromPaths} orchestration_v2_projection_context_transfers orchestration_v2_projection_threads`;
 interface PurgeBranch {
   /** How many UNION branches of T3's walk have this shape. A second one needs its own review. */
   readonly branches: number;
@@ -547,10 +558,10 @@ const T3_PURGE_BRANCHES: Record<"shown" | "candidate", Record<string, PurgeBranc
       hooks: ["scientShownSources"],
       why: "a merge-back names its source; the recursion adds what that source shows as a Scient fork",
     },
-    [`step: ${forkedFromRun}`]: {
+    [`step: ${forkedFromRunOrTransfer}`]: {
       branches: 1,
       hooks: ["scientShownSources"],
-      why: "a shown Scient fork shows its own sources",
+      why: "Scient fork history and spans identify sources even if the thread payload is damaged",
     },
   },
   candidate: {

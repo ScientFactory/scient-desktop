@@ -30,7 +30,7 @@ twice before reporting the failure. Cancellation still stops installation, and d
 bytes must pass size, checksum, and runtime checks before activation.
 
 Until the first qualified release is published, setup explains that no release is available.
-You can use a locally built `scient-agent` executable (0.1.0 or newer): set **Binary path** if it
+You can use a locally built `scient-agent` executable (0.1.0 or newer): set **Command** if it
 is not on the server's `PATH`. Scient preserves an explicit custom path rather than replacing
 it with a managed installation. Linux with musl (Alpine) does not offer managed installation.
 
@@ -90,6 +90,7 @@ Scient Agent starts with no sign-ins. Give it a model in one of these ways:
   connection in Scient's **Custom models** settings. Scient passes the key to the agent privately
   for each process; it is never in the agent's environment or arguments.
 - **Local models.** A model server running on this computer, such as Ollama, is found on its own.
+  Apple's on-device model shows as unavailable: it is too small to hold the agent's instructions.
 - **Keys in your environment.** A provider key the server's environment already has, such as
   `ANTHROPIC_API_KEY`, is used.
 

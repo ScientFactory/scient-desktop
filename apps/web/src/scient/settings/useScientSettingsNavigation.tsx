@@ -85,10 +85,7 @@ function SettingsSubmenuCollapse({
   );
 }
 
-export function useScientSettingsNavigation(
-  pathname: string,
-  items: ReadonlyArray<{ to: SettingsPath; label: string }>,
-) {
+export function useScientSettingsNavigation(pathname: string, paths: ReadonlyArray<SettingsPath>) {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
@@ -98,15 +95,15 @@ export function useScientSettingsNavigation(
   const [sectionVisibility, setSectionVisibility] = useState<SettingsSectionVisibilityState | null>(
     null,
   );
-  const activeSettingsPath = items.find(
-    (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
-  )?.to;
+  const activeSettingsPath = paths.find(
+    (path) => pathname === path || pathname.startsWith(`${path}/`),
+  );
   // The page whose content is on screen. The watcher's lifetime is keyed on this string, not
   // on an object built during render: that object's identity follows the compiler's memo
   // grouping, so a report could rebuild it and restart the watcher, which reports again.
-  const observedSettingsPath = items.find(
-    (item) => resolvedPathname === item.to || resolvedPathname?.startsWith(`${item.to}/`) === true,
-  )?.to;
+  const observedSettingsPath = paths.find(
+    (path) => resolvedPathname === path || resolvedPathname?.startsWith(`${path}/`) === true,
+  );
   // Results describe one visit. Dropping them once another page is observed keeps a return
   // visit from showing what was in view last time.
   if (sectionVisibility && sectionVisibility.path !== observedSettingsPath) {

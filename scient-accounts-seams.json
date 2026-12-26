@@ -457,7 +457,7 @@
     },
     {
       "path": "apps/web/src/components/settings/AddProviderInstanceDialog.tsx",
-      "anchor": "SCIENT-FORK:START — Scient Accounts: offer the keys kept from an earlier agent of this kind.",
+      "anchor": "await keptKeys.applyTo(id);",
       "purpose": "Offer the keys Accounts kept from a removed agent when one of the same kind is added, and put them back after it is created."
     },
     {
@@ -526,8 +526,8 @@
       "purpose": "Provider error text never repeats the key a text generator sent, typed or from Accounts."
     },
     {
-      "path": "apps/web/src/components/settings/ProviderInstanceCard.tsx",
-      "anchor": "import { VariableAccountKey } from \"~/scient/accounts/VariableAccountKey\";",
+      "path": "apps/web/src/components/settings/ProviderEnvironmentSection.tsx",
+      "anchor": "<VariableAccountKey",
       "purpose": "A saved sensitive agent variable can follow a key in Accounts, through the shared key picker."
     },
     {

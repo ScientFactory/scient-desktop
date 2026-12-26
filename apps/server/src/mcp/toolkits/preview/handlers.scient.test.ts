@@ -8,11 +8,14 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  type PreviewAutomationError,
+  PreviewAutomationExecutionError,
   PreviewAutomationTimeoutError,
   PreviewAutomationControlInterruptedError,
   type PreviewAutomationOperation,
@@ -1022,4 +1025,125 @@ it.effect("a look at a tab left on the person's sign-in waits for them, then rea
     expect(reached).toEqual(["snapshot"]);
     expect(personSignIns.size).toBe(0);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "an action's result survives a failed read, and a download or a long one needs none",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("observe-thread");
+      const { service } = yield* makeHarness();
+      const sent: string[] = [];
+      let clicked: object = {};
+      let changed: PreviewAutomationExecutionError | undefined;
+      const dependencies = Layer.mergeAll(
+        liveThreadsLayer,
+        yield* previewServer("observe-test-"),
+        Layer.succeed(McpInvocationContext, {
+          environmentId: EnvironmentId.make("observe-environment"),
+          requestNamespace: "observe",
+          issuedAt: 0,
+          client: undefined,
+          capabilities: new Set(["preview"] as const),
+          thread: {
+            threadId,
+            providerSessionId: "observe",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        }),
+        Layer.mock(PreviewAutomationBroker)({
+          invoke: <A>(request: PreviewAutomationInvokeInput) =>
+            Effect.suspend((): Effect.Effect<A, PreviewAutomationError> => {
+              if (request.operation !== "status") sent.push(request.operation);
+              if (request.operation === "click" && changed) return Effect.fail(changed);
+              if (request.operation === "snapshot" && changed)
+                return Effect.succeed({
+                  url: "https://example.test/",
+                  title: "Form",
+                  accessibilityTree: '- button "Save item B" [ref=fresh]',
+                } as A);
+              if (request.operation === "snapshot") {
+                // The page is read to fit beside the action's own result.
+                expect(request.input).toMatchObject({ otherBytes: expect.any(Number) });
+                return Effect.fail(
+                  new PreviewAutomationTimeoutError({
+                    environmentId: EnvironmentId.make("observe-environment"),
+                    threadId,
+                    clientId: "server-browser",
+                    connectionId: "browser",
+                    requestId: "request",
+                    operation: "snapshot",
+                    timeoutMs: 10_000,
+                  }),
+                );
+              }
+              return Effect.succeed(
+                (request.operation === "click"
+                  ? clicked
+                  : {
+                      available: true,
+                      visible: true,
+                      tabId: "tab",
+                      url: "https://example.test/",
+                      title: "Form",
+                      loading: false,
+                      profiles: [{ id: "default", name: "Main" }],
+                      tabs: [{ tabId: "tab", url: "https://example.test/", profileId: "default" }],
+                    }) as A,
+              );
+            }),
+        }),
+        Layer.succeed(AccountsService, service),
+        Layer.mock(ProjectionStoreV2)({
+          getThreadRecords: () => Effect.succeed(idleThreadProjection(liveThreadShell(threadId))),
+        }),
+      );
+      const toolkit = yield* PreviewStandardToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(dependencies)),
+        ),
+      );
+      const click = toolkit
+        .handle("preview_act", {
+          action: "click",
+          selector: "#save",
+          tabId: "tab",
+          observe: "page",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+      expect((yield* click).at(-1)?.result).toMatchObject({
+        observationWarning: expect.stringContaining("The input was sent"),
+      });
+      expect(sent).toEqual(["click", "snapshot"]);
+
+      clicked = { download: { state: "failed", fileName: "a.csv", url: "https://example.test/a" } };
+      expect((yield* click).at(-1)?.result).toMatchObject(clicked);
+      // A long result, as of a copy, leaves no room for the page.
+      clicked = { text: "copied ".repeat(2_000) };
+      yield* click;
+      expect(sent).toEqual(["click", "snapshot", "click", "click"]);
+
+      // An action kept from a target that changed comes back with the reason and the page now.
+      const reason = 'The target changed from "Save item A" to "Save item B", so it was not sent.';
+      changed = new PreviewAutomationExecutionError({
+        environmentId: EnvironmentId.make("observe-environment"),
+        threadId,
+        clientId: "server-browser",
+        connectionId: "browser",
+        requestId: "request",
+        tabId: PreviewTabId.make("tab"),
+        operation: "click",
+        timeoutMs: 10_000,
+        remoteTag: "PreviewAutomationExecutionError",
+        remoteMessageLength: reason.length,
+        reason,
+        cause: { detail: { targetChanged: true } },
+      });
+      expect((yield* click).at(-1)?.result).toMatchObject({
+        interrupted: true,
+        guidance: reason,
+        snapshot: { accessibilityTree: expect.stringContaining("Save item B") },
+      });
+    }).pipe(Effect.scoped),
 );

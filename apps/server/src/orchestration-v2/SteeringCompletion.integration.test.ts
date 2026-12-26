@@ -4237,20 +4237,20 @@ it.effect.each(["steer", "queue"] as const)("follows a %s send to completion", (
       assert.equal(replayed.run.id, accepted.run.id);
       assert.equal(replayed.run.status, "completed");
 
-      const fresh = yield* threadManagement
-        .sendToThread({
-          ...input,
-          commandId: CommandId.make("fresh-steer"),
-          messageId: MessageId.make("message:fresh-steer"),
-        })
-        .pipe(Effect.flip);
-      assert.equal(fresh._tag, "ThreadManagementNoSteerableRunError");
+      // With nothing left to steer, a new one starts a turn of its own.
+      const fresh = yield* threadManagement.sendToThread({
+        ...input,
+        commandId: CommandId.make("fresh-steer"),
+        messageId: MessageId.make("message:fresh-steer"),
+      });
+      assert.equal(fresh.delivery, "started");
+      assert.notEqual(fresh.run.id, accepted.run.id);
       yield* worker.drain();
       // SCIENT-FORK: Scient's tool label.
       assert.deepEqual(steered, [
         `[Scient: this message came through Scient's tools, not from the user typing in this chat.]\n\n${input.text}`,
       ]);
-      assert.lengthOf(started, 1);
+      assert.lengthOf(started, 2);
     }).pipe(
       Effect.provide(
         ThreadManagementService.layer.pipe(

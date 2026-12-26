@@ -132,21 +132,35 @@ function policyEntries(provider: ManagedRuntimeProvider) {
   });
 }
 
+/**
+ * Targets the provider stopped publishing. Releases that still list them stay valid; new
+ * releases leave them out. Google's CLI dropped musl after 1.6.1: its installer requires glibc.
+ */
+const retiredTargetKeys: Readonly<
+  Partial<Record<ManagedRuntimeCatalogProvider, ReadonlySet<string>>>
+> = {
+  antigravity: new Set(["linux-arm64-musl", "linux-x64-musl"]),
+};
+
+/** The targets a new release must carry: the app's policy, less the retired ones. */
 export function approvedTargetKeys(provider: ManagedRuntimeCatalogProvider): ReadonlyArray<string> {
   return provider === "antigravityAcp"
     ? ANTIGRAVITY_ACP_TARGETS.map((target) => `${target.platform}-${target.arch}`)
-    : policyEntries(provider).map(({ key }) => key);
+    : policyEntries(provider)
+        .map(({ key }) => key)
+        .filter((key) => !retiredTargetKeys[provider]?.has(key));
 }
 
 function hasCompleteApprovedTargetSet(
   provider: ManagedRuntimeCatalogProvider,
-  release: ManagedRuntimeCatalogProviderData,
+  artifacts: ManagedRuntimeCatalogProviderData["artifacts"],
 ): boolean {
   const approved = approvedTargetKeys(provider);
-  const candidate = Object.keys(release.artifacts);
   return (
-    candidate.length === approved.length &&
-    approved.every((key) => release.artifacts[key] !== undefined)
+    approved.every((key) => artifacts[key] !== undefined) &&
+    Object.keys(artifacts).every(
+      (key) => approved.includes(key) || retiredTargetKeys[provider]?.has(key),
+    )
   );
 }
 
@@ -331,7 +345,7 @@ function candidateProvider(input: {
     return release;
   }
   const policies = policyEntries(input.provider);
-  if (Object.keys(input.artifacts).length !== policies.length) {
+  if (!hasCompleteApprovedTargetSet(input.provider, input.artifacts)) {
     throw new Error(`${input.provider} discovery did not return every app-approved target.`);
   }
   // A zstd copy too large to download is left out, so the raw binary is offered on its own.
@@ -346,7 +360,8 @@ function candidateProvider(input: {
   ) as typeof input.artifacts;
   for (const { key, policy } of policies) {
     const artifact = artifacts[key];
-    if (!artifact) throw new Error(`${input.provider} is missing ${key}.`);
+    // Only a retired target can be absent here.
+    if (!artifact) continue;
     const hydrated = hydrateManagedRuntimeArtifact(
       policy,
       {
@@ -691,7 +706,7 @@ export function validateManagedRuntimeCandidate(
   ) {
     throw new Error(`${provider} candidate does not use the current managed runtime contract.`);
   }
-  if (!hasCompleteApprovedTargetSet(provider, release)) {
+  if (!hasCompleteApprovedTargetSet(provider, release.artifacts)) {
     throw new Error(`${provider} candidate does not contain every app-approved target.`);
   }
   return candidateProvider({
@@ -711,7 +726,7 @@ function preservesPublishedArtifacts(input: {
   const currentEntries = Object.entries(input.current.artifacts);
   const candidateEntries = Object.entries(input.candidate.artifacts);
   return (
-    hasCompleteApprovedTargetSet(input.provider, input.candidate) &&
+    hasCompleteApprovedTargetSet(input.provider, input.candidate.artifacts) &&
     candidateEntries.length >= currentEntries.length &&
     currentEntries.every(
       ([key, artifact]) =>
@@ -835,15 +850,13 @@ const antigravityPlatforms: Readonly<Record<string, string>> = {
   "darwin-arm64": "darwin_arm64",
   "darwin-x64": "darwin_amd64",
   "linux-arm64-glibc": "linux_arm64",
-  "linux-arm64-musl": "linux_arm64_musl",
-  "linux-x64-musl": "linux_amd64_musl",
   "linux-x64-glibc": "linux_amd64",
   "win32-arm64": "windows_arm64",
   "win32-x64": "windows_amd64",
 };
 
 async function discoverAntigravity(fetch_: Fetch): Promise<ManagedRuntimeCatalogProviderData> {
-  const entries = await mapConcurrent(policyEntries("antigravity"), 4, async ({ key }) => {
+  const entries = await mapConcurrent(approvedTargetKeys("antigravity"), 4, async (key) => {
     const platform = antigravityPlatforms[key];
     if (!platform) throw new Error(`Antigravity has no approved platform mapping for ${key}.`);
     const manifest = record(

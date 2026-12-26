@@ -314,10 +314,13 @@ jobs:
           set -euo pipefail
           SCIENT_TEST_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           export SCIENT_TEST_PYTHON
+          # The private kernel's publication retries what Windows briefly locks; the ordinary
+          # test lanes run on Linux only, so it runs here too.
           vp test run \
             src/scient/compute/PythonKernel.integration.test.ts \
             src/scient/compute/PythonComputeService.integration.test.ts \
             src/scient/compute/FreshCompute.integration.test.ts \
+            src/scient/compute/PythonPrivateKernel.test.ts \
             src/preview/PortScannerPythonCompute.integration.test.ts
 
       # The gateway, durable service and a real kernel together: saved, dirty and restored
@@ -758,10 +761,13 @@ jobs:
           set -euo pipefail
           SCIENT_TEST_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           export SCIENT_TEST_PYTHON
+          # The private kernel's publication retries what Windows briefly locks; the ordinary
+          # test lanes run on Linux only, so it runs here too.
           vp test run \
             src/scient/compute/PythonKernel.integration.test.ts \
             src/scient/compute/PythonComputeService.integration.test.ts \
             src/scient/compute/FreshCompute.integration.test.ts \
+            src/scient/compute/PythonPrivateKernel.test.ts \
             src/preview/PortScannerPythonCompute.integration.test.ts
       - name: End real Python
         id: end-python

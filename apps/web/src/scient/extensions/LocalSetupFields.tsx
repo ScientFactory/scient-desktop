@@ -282,6 +282,9 @@ export function LocalSetupDialog({
       keys: new Set(Object.keys(keyStatus)),
     }),
   );
+  const [startWithEveryChat, setStartWithEveryChat] = useState(
+    connector.local.startWithEveryChat ?? false,
+  );
   const signIn = connector.local.signIn;
   const signIns = useSignInAccounts(environmentId, signIn?.site);
   const [signInAccount, setSignInAccount] = useState(signIn?.accountId ?? "");
@@ -297,6 +300,9 @@ export function LocalSetupDialog({
         connectorId: connector.connectorId,
         localSetup: {
           ...input,
+          ...(startWithEveryChat === (connector.local.startWithEveryChat ?? false)
+            ? {}
+            : { startWithEveryChat }),
           ...(signInAccount !== "" && signInAccount !== signIn?.accountId
             ? { signIn: signInAccount }
             : {}),
@@ -358,6 +364,16 @@ export function LocalSetupDialog({
                 )}
               </div>
             ) : null}
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="start-with-chat">
+                <T>Start with every chat</T>
+              </Label>
+              <Switch
+                id="start-with-chat"
+                checked={startWithEveryChat}
+                onCheckedChange={setStartWithEveryChat}
+              />
+            </div>
             {error ? (
               <p role="alert" className="text-sm text-destructive-foreground">
                 {error}

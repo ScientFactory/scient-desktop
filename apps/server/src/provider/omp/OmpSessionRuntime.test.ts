@@ -321,6 +321,30 @@ describe("Oh My Pi session runtime", () => {
     }),
   );
 
+  it.effect("stays quiet about loop and dictation frames the event filter cannot drop", () =>
+    Effect.gen(function* () {
+      const harness = yield* runtimeHarness();
+      yield* Queue.offer(harness.events, {
+        _tag: "Event",
+        event: { type: "loop_updated", raw: { type: "loop_updated", loop: null } },
+      });
+      yield* Queue.offer(harness.events, {
+        _tag: "Event",
+        event: { type: "dictation_levels", raw: { type: "dictation_levels", level: 0.2 } },
+      });
+      // The unknown event after them is the first update, so neither produced one.
+      yield* Queue.offer(harness.events, {
+        _tag: "Event",
+        event: { type: "future_event", raw: { value: 1 } },
+      });
+      expect(yield* takeUpdate(harness.updates)).toMatchObject({
+        type: "warning",
+        message: expect.stringContaining("future_event"),
+      });
+      yield* Scope.close(harness.scope, Exit.void);
+    }),
+  );
+
   it.effect("surfaces extension browser actions without treating them as questions", () =>
     Effect.gen(function* () {
       const harness = yield* runtimeHarness();

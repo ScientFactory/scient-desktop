@@ -565,6 +565,7 @@ describe("CheckoutBarrier consumers", () => {
             saveIndex: () => Effect.succeed(Effect.void),
             captureCheckpoint: () => Effect.succeed(null),
             deleteCheckpointRefs: () => Effect.void,
+            prepareRestore: () => Effect.undefined,
             restoreCheckpoint: (input) =>
               Effect.sync(() => {
                 restored.push(input.cwd);
@@ -633,6 +634,7 @@ describe("CheckoutBarrier consumers", () => {
     const barrier = makeCheckoutBarrier((path) => Effect.succeed({ root: path, keys: [path] }));
     const log: string[] = [];
     const entries = new Map<string, number>();
+    const firstRestored = Deferred.makeUnsafe<void>();
     const targets = ["first", "second"].map((name) => ({
       scope: {
         id: CheckpointScopeId.make(`checkpoint-scope:barrier-rewind:${name}`),
@@ -660,8 +662,14 @@ describe("CheckoutBarrier consumers", () => {
                 log.push(`capture ${input.cwd}`);
                 return null;
               }),
+            prepareRestore: () => Effect.undefined,
             restoreCheckpoint: (input) =>
-              Effect.sync(() => log.push(`restore ${input.cwd} ${name(input.checkpointRef)}`)).pipe(
+              Effect.sync(() => {
+                log.push(`restore ${input.cwd} ${name(input.checkpointRef)}`);
+                if (input.cwd === "/repo/first" && isTarget(input.checkpointRef)) {
+                  Deferred.doneUnsafe(firstRestored, Effect.void);
+                }
+              }).pipe(
                 Effect.andThen(
                   input.cwd === options.failRestore && isTarget(input.checkpointRef)
                     ? Effect.die("restore failed")
@@ -681,6 +689,10 @@ describe("CheckoutBarrier consumers", () => {
       Layer.provideMerge(NodeCrypto.layer),
     );
     return Effect.gen(function* () {
+      // Even if the second checkout arrives first, refuse or fail it only after the first changed.
+      yield* barrier.settleBeforeBulk((section) =>
+        section.root === "/repo/second" ? Deferred.await(firstRestored) : Effect.void,
+      );
       yield* barrier.settleBeforeBulk((section) => {
         const entry = (entries.get(section.root) ?? 0) + 1;
         entries.set(section.root, entry);

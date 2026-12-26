@@ -21,6 +21,7 @@ import { paginate } from "./OpenCode2Client.ts";
 
 interface AcceptanceTurn {
   providerTurn: OrchestrationV2ProviderTurn;
+  readonly promptId: string | undefined;
   /** The last state emitted for this turn; the event feed may already have settled it. */
   readonly emittedProviderTurn?: OrchestrationV2ProviderTurn;
   readonly unsent: boolean;
@@ -72,6 +73,7 @@ export const makeOpenCodeTurnAcceptance = <
     lock.withPermit(
       Effect.gen(function* () {
         if (
+          turn.promptId !== offeredId ||
           response.id !== offeredId ||
           response.sessionID !== state.sessionId ||
           threads.get(state.sessionId) !== state ||
@@ -82,17 +84,19 @@ export const makeOpenCodeTurnAcceptance = <
         // Only the native response can confirm a client-chosen message boundary.
         // The ordered event feed may already have settled this exact turn.
         const latest = turn.emittedProviderTurn ?? turn.providerTurn;
+        // A report can move the start of history before the next provider update.
+        // The response acknowledges our prompt, but only confirms a cut at that same ID.
+        const boundary = turn.providerTurn.nativeTurnRef;
         if (
           latest.runAttemptId !== turnInput.attemptId ||
           latest.nodeId !== turnInput.rootNodeId ||
           latest.providerThreadId !== turnInput.providerThread.id ||
-          latest.nativeTurnRef?.nativeId !== offeredId ||
-          latest.nativeTurnRef.driver !== driver
+          boundary?.driver !== driver
         )
           return;
         turn.providerTurn = {
           ...latest,
-          nativeTurnRef: ref(response.id),
+          nativeTurnRef: boundary.nativeId === offeredId ? ref(response.id) : boundary,
           nativeAcceptance: "accepted",
           acceptedAt: latest.acceptedAt ?? (yield* DateTime.now),
         };

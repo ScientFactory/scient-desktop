@@ -14,9 +14,11 @@ import { copySorted } from "./Array.ts";
 import { preferredReasoningLevel, resolveAutomaticModel } from "./scientModel.ts";
 export {
   applyAutomaticModelDefaults,
+  hasUsableModel,
   type ManifestDefaultModels,
   preferReadyDefaults,
   preferredReasoningLevel,
+  replaceUnavailableDefault,
   resolveAutomaticModel,
   resolveProviderModelPreferences,
   sortAgentModelsByAccount,

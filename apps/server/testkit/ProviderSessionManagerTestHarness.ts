@@ -293,6 +293,7 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly replacementRequested?: Deferred.Deferred<void>;
     readonly checkReplacement?: Effect.Effect<void>;
+    readonly pluginHooksChanged?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly closeSession?: (id: ProviderSessionId) => Effect.Effect<void>;
     readonly interruptSession?: (
@@ -395,6 +396,9 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
         ...(options.replacementRequested === undefined
           ? {}
           : { replacementRequested: options.replacementRequested }),
+        ...(options.pluginHooksChanged === undefined
+          ? {}
+          : { pluginHooksChanged: options.pluginHooksChanged }),
         ...(options.checkReplacement === undefined
           ? {}
           : { checkReplacement: options.checkReplacement }),
@@ -484,6 +488,7 @@ function makeTestLayer(input: {
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly replacementRequested?: Deferred.Deferred<void>;
   readonly checkReplacement?: Effect.Effect<void>;
+  readonly pluginHooksChanged?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly closeSession?: (id: ProviderSessionId) => Effect.Effect<void>;
   readonly interruptSession?: (
@@ -530,6 +535,9 @@ function makeTestLayer(input: {
     ...(input.replacementRequested === undefined
       ? {}
       : { replacementRequested: input.replacementRequested }),
+    ...(input.pluginHooksChanged === undefined
+      ? {}
+      : { pluginHooksChanged: input.pluginHooksChanged }),
     ...(input.checkReplacement === undefined ? {} : { checkReplacement: input.checkReplacement }),
     ...(input.hasPendingBackgroundWorkForThread === undefined
       ? {}

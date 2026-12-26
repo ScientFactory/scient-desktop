@@ -38,17 +38,28 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
   // SCIENT-FORK: the latest completed answer; absent on older servers, which fall back to the run.
   Partial<Pick<EnvironmentThreadShell, "latestCompletedAnswer">> & {
     readonly lastVisitedAt?: string | null | undefined;
-    readonly source?: Pick<EnvironmentThreadShell["source"], "latestRunQuiet"> | undefined;
+    readonly source?:
+      | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt">
+      | undefined;
   };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
-  // SCIENT-FORK:START — quiet checks do not mark a thread Done or clear an earlier unread answer.
-  if (thread.source?.latestRunQuiet === true && thread.latestCompletedAnswer === undefined)
-    return false;
-  return hasUnreadCompletedAnswer(thread, thread.lastVisitedAt);
+  // SCIENT-FORK:START — Scient's explicit answer marker also survives a later unfinished run.
+  if (thread.latestCompletedAnswer !== undefined || !thread.source?.latestRunQuiet)
+    return hasUnreadCompletedAnswer(thread, thread.lastVisitedAt);
   // SCIENT-FORK:END
+  // A scheduled check that said nothing has no result to mark Done, but the one before it may.
+  const completedAtMs = thread.source.lastResultAt?.epochMilliseconds ?? NaN;
+  if (Number.isNaN(completedAtMs)) return false;
+  if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
+    return false;
+  }
+  if (!thread.lastVisitedAt) return false;
+  const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+  if (Number.isNaN(lastVisitedAtMs)) return true;
+  return completedAtMs > lastVisitedAtMs;
 }
 
 /** Input with no question to answer: the agent waits on work only the user can finish. */

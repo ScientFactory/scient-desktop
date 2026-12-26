@@ -3,6 +3,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
+  OPENROUTER_SPENDING_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -85,4 +86,26 @@ describe("UsageLimitRecoveryCard", () => {
       actions,
     );
   });
+
+  // SCIENT-FORK:START — a limit set in OpenRouter, which may never reset.
+  it.each([
+    [null, "Raise it in OpenRouter or choose another model"],
+    [new Date(DAY_MS).toISOString(), "Resets"],
+  ])("names OpenRouter for its own spending limit (reset %s)", (resetAt, detail) => {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers({ now: 0 });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    act(() =>
+      root.render(
+        <UsageLimitRecoveryCard
+          thread={failedThread(resetAt, OPENROUTER_SPENDING_LIMIT_CODE)}
+          environmentId={"env-1" as EnvironmentId}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain(`OpenRouter spending limit reached${detail}`);
+  });
+  // SCIENT-FORK:END
 });

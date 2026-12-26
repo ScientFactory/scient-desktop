@@ -135,6 +135,13 @@ export interface McpProviderSessionConfig {
    * reads, so the adapter hands them to the agent process it starts.
    */
   readonly codexRemotePlugins?: ReadonlyArray<string>;
+  /** The host supplies hooks only. Check the launch snapshot before reusing an idle process. */
+  readonly agentPluginHooks?:
+    | {
+        readonly dataDirs: Readonly<Record<string, string>>;
+        readonly changed: Effect.Effect<boolean>;
+      }
+    | undefined;
   // SCIENT-FORK:END
   /**
    * Set when the session may drive devices. Adapters spread this into the
@@ -142,7 +149,7 @@ export interface McpProviderSessionConfig {
    * already pointed at the server's daemon; the agent never handles a token.
    */
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
-  /** True while a delegated task this thread started will wake it with its result. */
+  /** True while a delegated task, or a pull request watch the current goal asked for, will wake this thread. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** Recheck gateway routes before deciding whether a live process can serve this turn. */
   readonly refreshGatewayTools?: (

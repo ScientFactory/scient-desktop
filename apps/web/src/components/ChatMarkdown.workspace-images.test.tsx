@@ -81,6 +81,7 @@ vi.mock("~/lib/openPullRequestLink", () => ({
 
 import ChatMarkdown from "./ChatMarkdown";
 import { FileMarkdownPreview } from "./files/FileMarkdownPreview";
+import { markdownPieces } from "./files/markdownPieces";
 
 const threadRef = {
   environmentId: EnvironmentId.make("env-windows"),
@@ -112,7 +113,7 @@ function renderFilePreview(cwd: string, relativePath: string, text: string): str
     <FileMarkdownPreview
       cwd={cwd}
       relativePath={relativePath}
-      text={text}
+      piece={markdownPieces(text, true)[0]!}
       threadRef={threadRef}
       workspaceMutationId={null}
     />,

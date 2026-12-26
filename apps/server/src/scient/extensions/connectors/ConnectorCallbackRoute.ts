@@ -28,6 +28,7 @@ const handler = Effect.gen(function* () {
     code: params.get("code") ?? undefined,
     error: params.get("error") ?? undefined,
     errorDescription: params.get("error_description") ?? undefined,
+    issuer: params.get("iss") ?? undefined,
   });
   const nonce = NodeCrypto.randomUUID();
   const icon = CURATED_SERVERS.find((server) => server.displayName === outcome.displayName)?.icon;

@@ -37,6 +37,11 @@ export interface TaskFoldersTestState {
   onBranchListing?: Effect.Effect<void>;
   /** Runs before each worktree checkout reaches Git, in the fiber that asked. */
   onCreateWorktree?: (cwd: string) => Effect.Effect<void>;
+  /**
+   * Set when the test writes a new checkout's index: the background refresh otherwise takes
+   * index.lock at some later moment, and a Git command that meets it fails.
+   */
+  refreshIndexBeforeReturning?: boolean;
   /** Runs before each layout command starts, while it holds the project's turn. */
   onLayoutCommand?: Effect.Effect<void>;
   /** Runs in place of forgetting a task folder's record. */
@@ -49,6 +54,10 @@ export interface TaskFoldersTestState {
 export const layerTaskFoldersWithGit = (
   state: TaskFoldersTestState,
   policy?: ManagedPolicyDocument,
+  // SCIENT-FORK:START windows-project-folder-links
+  /** What the service alone sees of its host, such as Windows refusing symbolic links. */
+  host: Layer.Layer<never> = Layer.empty,
+  // SCIENT-FORK:END windows-project-folder-links
 ) => {
   const sqlite = SqlitePersistence.layerMemory;
   const layerWorkflow = Layer.effect(
@@ -58,7 +67,12 @@ export const layerTaskFoldersWithGit = (
         ...workflow,
         createWorktree: (input, options) =>
           (state.onCreateWorktree?.(input.cwd) ?? Effect.void).pipe(
-            Effect.andThen(workflow.createWorktree(input, options)),
+            Effect.andThen(
+              workflow.createWorktree(input, {
+                ...options,
+                ...(state.refreshIndexBeforeReturning ? { refreshIndexBeforeReturning: true } : {}),
+              }),
+            ),
           ),
         listLocalBranchNames: (cwd) =>
           workflow
@@ -140,6 +154,9 @@ export const layerTaskFoldersWithGit = (
     Layer.provide(NodeCrypto.layer),
   );
   return TaskFolders.layer.pipe(
+    // SCIENT-FORK:START windows-project-folder-links
+    Layer.provide(host),
+    // SCIENT-FORK:END windows-project-folder-links
     Layer.provideMerge(
       Layer.effect(
         TaskFolderStore.TaskFolderStore,

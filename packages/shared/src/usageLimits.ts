@@ -140,6 +140,8 @@ function isWindowFresh(
 function windowAvailability(
   window: ServerProviderUsageWindow,
 ): "available" | "blocked" | "unknown" {
+  // Past its included allowance, the account still runs on extra usage.
+  if (window.overageAllowed === true) return "available";
   if (window.status !== undefined) {
     if (window.status === "exhausted") return "blocked";
     if (window.status === "ok" || window.status === "warning") return "available";
@@ -345,6 +347,7 @@ export function exhaustedUsageWindow(
   const exhausted = windows.filter(
     (window) =>
       !(hasClaudePlanWindows && window.id === "monthly_spend") &&
+      window.overageAllowed !== true &&
       (window.usedPercent ?? 0) >= 100 &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
@@ -566,6 +569,10 @@ export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceed
 /** A ChatGPT Business admin caps plan use in other apps; only the admin can raise it. */
 export const CHATGPT_WORKSPACE_USAGE_LIMIT_CODE =
   "subscription_sharing_workplace_individual_usage_limit_exceeded";
+// SCIENT-FORK:START
+/** A spending limit set in OpenRouter, for a workspace, a member or a key. */
+export const OPENROUTER_SPENDING_LIMIT_CODE = "openrouter_spending_limit";
+// SCIENT-FORK:END
 /** OpenAI's partner guidelines fix this wording; the user sends it to their admin themselves. */
 export const CHATGPT_WORKSPACE_ADMIN_REQUEST =
   "I've reached the limit for using my ChatGPT plan in Scient. Could you increase our workspace's usage limits so I can continue?\n\nGo to admin.openai.com → Workspace → Usage limits. Thank you!";
@@ -643,7 +650,7 @@ export function collectExternalUsageLinks(
   for (const presentation of presentations.values()) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const external = provider.usageLimits?.externalUsage;
-      if (external && provider.auth.status === "authenticated") {
+      if (external && provider.auth.status !== "unauthenticated") {
         const account = accountLabel(
           provider.displayName ?? provider.instanceId,
           presentation.entry.target.label,
@@ -1367,7 +1374,8 @@ export function collectLimitNotices(
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
         limits?.unavailable?.reason === "unsupported" &&
-        (!limits.unavailable.message || limits.externalUsage)
+        (!limits.unavailable.message ||
+          (limits.externalUsage && provider.auth.status !== "unauthenticated"))
       ) {
         continue;
       }

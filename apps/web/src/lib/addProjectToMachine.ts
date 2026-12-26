@@ -73,6 +73,8 @@ export interface AddProjectToMachineInput {
   readonly remoteUrl: string;
   readonly destinationPath: string;
   readonly files: ReadonlyArray<string>;
+  /** Both servers carry exact bytes. Otherwise only text files copy. */
+  readonly base64: boolean;
 }
 
 function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], m: M): string {
@@ -173,6 +175,8 @@ export async function addProjectToMachine(
       ),
     );
   }
+  const { base64 } = input;
+  const encoding = base64 ? ({ encoding: "base64" } as const) : {};
   // Read first, so the copy reflects the files as they were when the user asked.
   const reads = await Promise.all(
     files.map(async (relativePath) => {
@@ -180,7 +184,7 @@ export async function addProjectToMachine(
         appAtomRegistry,
         projectEnvironment.readFile({
           environmentId: input.source.environmentId,
-          input: { cwd: input.source.cwd, relativePath },
+          input: { cwd: input.source.cwd, relativePath, ...encoding },
         }),
         { label: "Read file to copy", reportFailure: false, refresh: true },
       );
@@ -195,20 +199,20 @@ export async function addProjectToMachine(
         throw new Error(m(msg`${{ path: relativePath }}: The source file path changed.`));
       if (result.value.truncated || result.value.byteLength > COPYABLE_FILE_MAX_BYTES)
         throw new Error(m(msg`${{ path: relativePath }}: Too large to copy.`));
-      const contents = withDecodedBom(result.value);
-      const bytes = new TextEncoder().encode(contents);
+      const contents = base64 ? result.value.contents : withDecodedBom(result.value);
+      const bytes = base64
+        ? Uint8Array.from(atob(contents), (character) => character.charCodeAt(0))
+        : new TextEncoder().encode(contents);
       // The server decodes non-fatally but hashes original bytes. A size check
       // alone misses equally sized UTF-8 replacement characters. A BOM the read
       // decoded away is restored first; any other change to the bytes is refused.
       if (
         bytes.byteLength !== result.value.byteLength ||
-        bytes.includes(0) ||
+        (!base64 && bytes.includes(0)) ||
         `sha256:${bytesToHex(sha256(bytes))}` !== result.value.revision
       ) {
         throw new Error(
-          m(
-            msg`${{ path: relativePath }}: Cannot copy as UTF-8 without changing the original bytes.`,
-          ),
+          m(msg`${{ path: relativePath }}: Cannot copy without changing the original bytes.`),
         );
       }
       return { relativePath, contents };
@@ -233,7 +237,7 @@ export async function addProjectToMachine(
         createdAt: new Date().toISOString(),
         remoteUrl: input.remoteUrl,
         destinationPath: input.destinationPath,
-        ...(input.subdirectory ? { subdirectory: input.subdirectory } : {}),
+        ...(subdirectory ? { subdirectory } : {}),
       },
     },
     { label: "Add project to machine", reportFailure: false },
@@ -271,21 +275,24 @@ export async function addProjectToMachine(
     }
     const failed: Array<string> = [];
     for (const read of reads) {
-      const written = await runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.writeFile,
-        {
-          environmentId: input.target.environmentId,
-          input: {
-            cwd: started.value.cwd,
-            relativePath: subdirectory ? `${subdirectory}/${read.relativePath}` : read.relativePath,
-            contents: read.contents,
-            // Never overwrite a file created by the clone or a concurrent user.
-            createOnly: true,
+      const { contents } = read;
+      const write = (cwd: string, relativePath: string) =>
+        runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.writeFile,
+          {
+            environmentId: input.target.environmentId,
+            input: { cwd, relativePath, contents, createOnly: true, ...encoding },
           },
-        },
-        { label: "Copy file to machine", reportFailure: false },
-      );
+          { label: "Copy file to machine", reportFailure: false },
+        );
+      const { cwd } = started.value;
+      let written = await write(subdirectory ? `${cwd}/${subdirectory}` : cwd, read.relativePath);
+      // The project stays at the repository root when the clone lacks the subdirectory.
+      if (written._tag === "Failure" && subdirectory) {
+        const atRoot = await write(cwd, `${subdirectory}/${read.relativePath}`);
+        if (atRoot._tag === "Success") written = atRoot;
+      }
       if (written._tag === "Failure")
         failed.push(`${read.relativePath}: ${failureMessage(written, await getMessages())}`);
     }

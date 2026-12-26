@@ -2864,7 +2864,7 @@ const afterChildRunEnds = <A, E, R>(
     );
   });
 
-it.effect.each(["message", "workspace continuation"] as const)(
+it.effect.each(["message"] as const)(
   "a %s to a finished delegated child records its task before the new run",
   (entry) =>
     Effect.gen(function* () {
@@ -2877,28 +2877,17 @@ it.effect.each(["message", "workspace continuation"] as const)(
         false,
         ({ childThreadId, childRunId, originalTask }) =>
           Effect.gen(function* () {
-            yield* orchestrator.dispatch(
-              entry === "message"
-                ? {
-                    type: "message.dispatch",
-                    commandId: CommandId.make(`takeover:${name}`),
-                    threadId: childThreadId,
-                    messageId,
-                    text: "carry on",
-                    attachments: [],
-                    dispatchMode: { type: "start_immediately" },
-                    createdBy: "user",
-                    creationSource: "web",
-                  }
-                : // What t3_worktree_handoff dispatches.
-                  {
-                    type: "thread.metadata.update",
-                    commandId: CommandId.make(`takeover:${name}`),
-                    threadId: childThreadId,
-                    branch: "takeover-handoff",
-                    continuation: { messageId, text: "continue in the worktree" },
-                  },
-            );
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`takeover:${name}`),
+              threadId: childThreadId,
+              messageId,
+              text: "carry on",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+              createdBy: "user",
+              creationSource: "web",
+            });
             const task = yield* originalTask;
             assert.equal(task.status, "completed");
             assert.notEqual(task.result, null);

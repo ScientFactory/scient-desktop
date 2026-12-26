@@ -155,6 +155,7 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
     a.status === b.status &&
     a.gating === b.gating &&
     a.fetchedAt === b.fetchedAt &&
+    a.overageAllowed === b.overageAllowed &&
     (a.modelIds === b.modelIds ||
       (a.modelIds !== undefined &&
         b.modelIds !== undefined &&

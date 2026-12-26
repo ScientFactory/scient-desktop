@@ -1,6 +1,6 @@
 /**
  * Scient's model-merge policy for providers whose catalogs are authoritative:
- * the live inventories of Droid, Pi and Scient Agent.
+ * the live inventories of Droid, Pi, Oh My Pi and Scient Agent.
  */
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -9,11 +9,12 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 export const scientRetainMissingProviderModels = (
   provider: ServerProvider,
 ): boolean | undefined => {
-  // Successful Droid/Scient Agent discovery is authoritative: revoked models must disappear. Retain
-  // models only through pending initial or failed installed probes.
+  // Successful discovery is authoritative, also when it lists nothing: revoked models must
+  // disappear. Retain models only through pending initial or failed installed probes.
   if (
     provider.driver === ProviderDriverKind.make("droid") ||
     provider.driver === ProviderDriverKind.make("pi") ||
+    provider.driver === ProviderDriverKind.make("omp") ||
     provider.driver === ProviderDriverKind.make("scient")
   ) {
     const isPendingInitialProbe =

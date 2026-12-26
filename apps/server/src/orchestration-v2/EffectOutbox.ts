@@ -95,6 +95,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     subagent: Schema.optional(Schema.Struct({ id: NodeId, nativeTaskId: Schema.String })),
+    keepDelegatedTasks: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.steer"),
@@ -117,6 +118,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
         Schema.Struct({
           type: Schema.Literal("replace"),
           replacementProviderSessionId: ProviderSessionId,
+          handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),
         }),
         Schema.Struct({ type: Schema.Literal("detach") }),
       ]),
@@ -219,13 +221,13 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-session.apply-model-selection": "control",
   "provider-session.apply-thread-title": "control",
   "delegated-tasks.stop": "control",
+  "provider-thread.rollback": "control",
   "provider-turn.start": "turns",
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
   "thread-title.generate": "titles",
   "checkpoint.capture": "housekeeping",
-  "provider-thread.rollback": "housekeeping",
   "scheduled-tasks.cleanup": "housekeeping",
   "terminal.cleanup": "housekeeping",
   "preview.cleanup": "housekeeping",
@@ -347,6 +349,9 @@ export interface EffectOutboxV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly hasPendingRestartContinuation: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   /** With a message id, only the steers that deliver that message. */
   readonly listUnsettledSteerEffectIds: (
     threadId: ThreadId,
@@ -402,6 +407,8 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly error: string;
     readonly delayMs: number;
+    /** SCIENT-FORK: a wait, not a failure. Keep every attempt for the work itself. */
+    readonly uncounted?: boolean;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly fail: (input: {
     readonly effectId: string;
@@ -490,6 +497,30 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         discard: true,
       });
     };
+    interface SettledRow {
+      readonly effect_id: string;
+      readonly effect_type: string;
+      readonly thread_id: string;
+    }
+    // Settling an effect can free capacity in its lane and unblock its thread's later effects,
+    // nothing else. An idle lane that wakes scans the whole backlog to find that out.
+    const wakeAfterSettling = (settled: SettledRow) =>
+      sql<{ readonly effect_type: string }>`
+        SELECT DISTINCT effect_type FROM orchestration_v2_effect_outbox
+        WHERE thread_id = ${settled.thread_id} AND status = 'pending'
+      `.pipe(
+        Effect.map((pending) => [
+          ...new Set(
+            [settled, ...pending].map(({ effect_type }): EffectLane =>
+              Object.hasOwn(EFFECT_LANE_BY_TYPE, effect_type)
+                ? EFFECT_LANE_BY_TYPE[effect_type as OrchestrationEffectRequestV2["type"]]
+                : "housekeeping",
+            ),
+          ),
+        ]),
+        Effect.orElseSucceed(() => EFFECT_LANES),
+        Effect.flatMap((lanes) => notifyAvailable(lanes)),
+      );
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     // Claims skipping restart continuations must not be blocked by them.
     // Titles use a separate lane; steers can reach a turn during its native start send.
@@ -565,16 +596,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     ? sql`active.effect_type != 'provider-runtime.continue'`
                     : sql`1 = 1`
                 }
-                -- SCIENT-FORK:START pending-child-stop
-                -- Only a retry records the missing receipt, and each claim clears it. This gives
-                -- the parent the first attempt without making children wait for its receipt.
-                AND NOT (
-                  candidate.effect_type = 'delegated-tasks.stop'
-                  AND active.effect_type = 'provider-run.interrupt'
-                  AND active.command_id = candidate.command_id
-                  AND active.last_error IS ${WAITING_FOR_PROVIDER_RECEIPT}
-                )
-                -- SCIENT-FORK:END pending-child-stop
                 -- SCIENT-FORK:START rollback-prune-ordering
                 -- A rollback prune is file cleanup after the rewind committed. Each attempt rechecks
                 -- every owner under the thread lock, and it can defer indefinitely while a native
@@ -610,6 +631,85 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- SCIENT-FORK:START stop-independence
+            -- One session's interrupts keep their order. Nothing else waits for an earlier session's:
+            -- it can hang. Delegated tasks and earlier sessions wait for the selected session's, whose
+            -- end lets their work settle, unless a launch or a missing receipt holds that up. Only
+            -- its retry records the missing receipt, and each claim clears it.
+            AND NOT (
+              candidate.effect_type IN (
+                'delegated-tasks.stop', 'provider-turn.interrupt', 'provider-run.interrupt'
+              )
+              AND active.effect_type IN ('provider-turn.interrupt', 'provider-run.interrupt')
+              AND (
+                candidate.effect_type = 'delegated-tasks.stop'
+                OR json_extract(candidate.payload_json, '$.providerSessionId')
+                  != json_extract(active.payload_json, '$.providerSessionId')
+              )
+              AND (
+                EXISTS (
+                  SELECT 1
+                  FROM orchestration_v2_projection_threads AS thread
+                  JOIN orchestration_v2_projection_provider_threads AS selected
+                    ON selected.provider_thread_id = thread.active_provider_thread_id
+                  WHERE thread.thread_id = candidate.thread_id
+                    AND selected.provider_session_id
+                      != json_extract(active.payload_json, '$.providerSessionId')
+                )
+                OR (
+                  active.status = 'pending'
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_effect_outbox AS holding
+                    WHERE holding.thread_id = candidate.thread_id
+                      AND (
+                        (holding.status = 'running'
+                          AND holding.effect_type IN (
+                            'provider-turn.start', 'provider-turn.restart'
+                          ))
+                        OR (holding.status = 'pending'
+                          AND holding.effect_type = 'provider-run.interrupt'
+                          AND holding.last_error IS ${WAITING_FOR_PROVIDER_RECEIPT})
+                      )
+                  )
+                )
+              )
+            )
+            -- A provider can take a long time to launch. Stop reaches delegated tasks and other
+            -- sessions' work meanwhile. A restart can still be interrupting an earlier session, so
+            -- only delegated tasks pass that.
+            AND NOT (
+              active.status = 'running'
+              AND (
+                (
+                  candidate.effect_type = 'delegated-tasks.stop'
+                  AND active.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+                )
+                OR (
+                  candidate.effect_type = 'provider-turn.interrupt'
+                  AND active.effect_type = 'provider-turn.start'
+                  AND EXISTS (
+                    SELECT 1
+                    FROM orchestration_v2_projection_runs AS run
+                    JOIN orchestration_v2_projection_provider_threads AS owner
+                      ON owner.provider_thread_id = run.provider_thread_id
+                    WHERE run.run_id = json_extract(active.payload_json, '$.runId')
+                      AND owner.provider_session_id
+                        IS NOT json_extract(candidate.payload_json, '$.providerSessionId')
+                  )
+                )
+              )
+            )
+            -- A rename or model change queued behind that launch must not hold Stop back.
+            AND NOT (
+              candidate.effect_type IN (
+                'delegated-tasks.stop', 'provider-turn.interrupt', 'provider-run.interrupt'
+              )
+              AND active.status = 'pending'
+              AND active.effect_type IN (
+                'provider-session.apply-thread-title', 'provider-session.apply-model-selection'
+              )
+            )
+            -- SCIENT-FORK:END stop-independence
         )
         )
         ${
@@ -668,6 +768,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             `,
             { concurrency: 1, discard: true },
           );
+          // A purge runs only after the thread's earlier jobs, so the mark holds until they are done.
+          yield* Effect.forEach(
+            effects.filter((effect) => effect.request.type === "thread-content.purge"),
+            (purge) => sql`
+              UPDATE orchestration_v2_effect_outbox
+              SET deleted_thread_cleanup = 1
+              WHERE thread_id = ${purge.threadId}
+                AND status IN ('pending', 'running')
+                AND effect_type IN (
+                  'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
+                  'attachment.cleanup', 'thread-content.purge'
+                )
+            `,
+            { concurrency: 1, discard: true },
+          );
           // EventSink owns the corresponding post-commit notification.
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
@@ -703,6 +818,26 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             Effect.mapError(
               (cause) =>
                 new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+            ),
+          ),
+      ),
+      hasPendingRestartContinuation: Effect.fn("EffectOutbox.hasPendingRestartContinuation")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "has-pending-restart-continuation", cause }),
             ),
           ),
       ),
@@ -899,19 +1034,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
-          const demoteDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
-          const deletedThreadCleanup = sql`
-            candidate.effect_type IN (
-              'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
-              'attachment.cleanup', 'thread-content.purge'
-            )
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_effect_outbox AS purge
-              WHERE purge.thread_id = candidate.thread_id
-                AND purge.status IN ('pending', 'running')
-                AND purge.effect_type = 'thread-content.purge'
-            )
-          `;
+          const canClaimDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
           const claimStatement = sql<EffectRow>`
             UPDATE orchestration_v2_effect_outbox
@@ -921,24 +1044,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = ${workerId},
               updated_at = ${nowIso},
               last_error = NULL
-            -- Only look past the first eligible job when this lane can contain deletion cleanup.
-            -- Sorting by this priority would scan the entire backlog on every claim.
-            WHERE effect_id = (
-              ${
-                demoteDeletedThreadCleanup
-                  ? sql`
-                      SELECT COALESCE((
-                        SELECT candidate.effect_id ${eligible}
-                          AND oldest.cleanup AND NOT (${deletedThreadCleanup})
-                        ${first}
-                      ), oldest.effect_id)
-                      FROM (
-                        SELECT candidate.effect_id, (${deletedThreadCleanup}) AS cleanup
-                        ${eligible} ${first}
-                      ) AS oldest
-                    `
-                  : sql`SELECT candidate.effect_id ${eligible} ${first}`
-              }
+            -- Other threads' work goes ahead of deletion cleanup. Two indexed lookups, because
+            -- sorting by that priority would scan the entire backlog on every claim.
+            WHERE effect_id = COALESCE(
+              (SELECT candidate.effect_id ${eligible} AND candidate.deleted_thread_cleanup = 0 ${first}),
+              ${canClaimDeletedThreadCleanup ? sql`(SELECT candidate.effect_id ${eligible} ${first})` : sql`NULL`}
             )
             RETURNING *
           `;
@@ -1017,7 +1127,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       succeed: Effect.fn("EffectOutbox.succeed")(
         function* ({ effectId, workerId }) {
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<SettledRow>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'succeeded',
@@ -1028,15 +1138,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
-            RETURNING effect_id
+            RETURNING effect_id, effect_type, thread_id
           `;
-          if (rows.length === 1) {
+          const settled = rows[0];
+          if (settled !== undefined) {
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
-            yield* notifyAvailable();
-            yield* notifyCompletion;
+            yield* wakeAfterSettling(settled);
+            yield* notifyCompletion; // SCIENT-FORK
           }
-          return rows.length === 1;
+          return settled !== undefined;
         },
         (effect, { effectId }) =>
           effect.pipe(
@@ -1046,7 +1157,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       retry: Effect.fn("EffectOutbox.retry")(
-        function* ({ effectId, workerId, error, delayMs }) {
+        function* ({ effectId, workerId, error, delayMs, uncounted = false }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const availableAt = DateTime.formatIso(
@@ -1059,6 +1170,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               available_at = ${availableAt},
               lease_owner = NULL,
               updated_at = ${nowIso},
+              attempt_count = attempt_count - ${uncounted ? 1 : 0}, -- SCIENT-FORK
               last_error = ${error}
             WHERE effect_id = ${effectId}
               AND status = 'running'
@@ -1081,7 +1193,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       fail: Effect.fn("EffectOutbox.fail")(
         function* ({ effectId, workerId, error }) {
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
+          const rows = yield* sql<SettledRow>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'failed',
@@ -1092,14 +1204,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
-            RETURNING effect_id
+            RETURNING effect_id, effect_type, thread_id
           `;
-          if (rows.length === 1) {
+          const settled = rows[0];
+          if (settled !== undefined) {
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
-            yield* notifyAvailable();
+            yield* wakeAfterSettling(settled);
           }
-          return rows.length === 1;
+          return settled !== undefined;
         },
         (effect, { effectId }) =>
           effect.pipe(

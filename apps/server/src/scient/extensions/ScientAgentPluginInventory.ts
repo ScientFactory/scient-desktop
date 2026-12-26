@@ -2,6 +2,7 @@ import type { ServerProviderPlugin, ServerProviderMcpServer } from "@t3tools/con
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -16,6 +17,7 @@ import type {
 } from "../../provider/ScientProviderInstanceSeams.ts";
 import { runScientAgentPluginCommand } from "./ProviderPluginCommand.ts";
 import { scientAgentMcpRows, scientAgentMcpSignIn } from "./ScientAgentMcpInventory.ts";
+import { pluginRowHooks } from "./ClaudeInstalledPlugins.ts";
 import { readPluginJson } from "./LocalPluginFiles.ts";
 
 const Installed = Schema.Struct({
@@ -155,6 +157,7 @@ export const makeScientAgentPluginInventory = Effect.fn("makeScientAgentPluginIn
     // that read fails (the agent skips a config file it cannot parse).
     const lastStandalone = yield* Ref.make<ReadonlyArray<ServerProviderMcpServer>>([]);
     const path = yield* Path.Path;
+    const fileSystem = yield* FileSystem.FileSystem;
     const scope = yield* Effect.scope;
     const list = Effect.fn("ScientAgentPluginInventory.list")(
       function* (cwd: string | undefined) {
@@ -166,7 +169,16 @@ export const makeScientAgentPluginInventory = Effect.fn("makeScientAgentPluginIn
           ],
           { concurrency: "unbounded" },
         );
-        const own = scientAgentInstalledPlugins(data);
+        const own = yield* Effect.forEach(
+          scientAgentInstalledPlugins(data),
+          (plugin) =>
+            pluginRowHooks(plugin.path).pipe(
+              Effect.map((hooks) => ({ ...plugin, ...hooks })),
+              Effect.provideService(Path.Path, path),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+            ),
+          { concurrency: 8 },
+        );
         const ownNames = new Set(own.map((plugin) => plugin.name));
         return {
           plugins: [...own, ...foreignPlugins.filter((plugin) => !ownNames.has(plugin.name))],

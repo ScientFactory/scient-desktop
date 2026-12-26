@@ -96,11 +96,15 @@ export const retireUnusableOwner = Effect.fn("SessionRetirement.retireUnusableOw
 >(
   runtime: ProviderAdapterSessionRuntime,
   retire: (reason: "runtime_error" | "manual_shutdown") => Effect.Effect<void, E, R>,
-  idle = false,
+  idle?: { readonly hasListeningAgentServer: Effect.Effect<boolean> },
 ) {
   const status = runtime.providerSession.status;
   if (status !== "error" && status !== "stopped") {
-    if (!idle || !(yield* isReplacementRequested(runtime))) return false;
+    if (!idle) return false;
+    if (!(yield* isReplacementRequested(runtime))) {
+      if (!runtime.pluginHooksChanged || !(yield* runtime.pluginHooksChanged)) return false;
+      if (yield* idle.hasListeningAgentServer) return false;
+    }
     if (yield* runtime.hasPendingBackgroundWork ?? Effect.succeed(false)) return false;
   }
   yield* retire(status === "error" ? "runtime_error" : "manual_shutdown");

@@ -74,6 +74,40 @@ lines.on("line", (line) => {
       },
     });
   }
+  // agy's own ending for a spent quota: usually a result, then a report on stderr, then exit code 3.
+  if (userPrompt.startsWith("QUOTA")) {
+    const link =
+      userPrompt === "QUOTA_LINK" ? "See https://example.org/quota?user=1 for more. " : "";
+    const error = `Individual quota reached. ${link}Please upgrade your subscription to increase your limits. Resets in 74h30m15s.`;
+    const result = {
+      event: "result",
+      result: { conversation_id: conversationId, status: "ERROR", error },
+    };
+    if (userPrompt !== "QUOTA_WITHOUT_RESULT" && userPrompt !== "QUOTA_STAYS") send(result);
+    const report = {
+      short_error: `RESOURCE_EXHAUSTED (code 429): ${error}`,
+      status: "RESOURCE_EXHAUSTED",
+      error_code: 429,
+      code_kind: "http",
+      retryable: true,
+      error_id: "mock-error-1",
+    };
+    if (userPrompt === "QUOTA_THEN_OTHER") {
+      process.stderr.write('AGY_ERROR: {"short_error":"Internal process failure"}\n', () =>
+        process.exit(3),
+      );
+      return;
+    }
+    process.stderr.write(`error: ${error}\nAGY_ERROR: ${JSON.stringify(report)}\n`, () => {
+      // Lets a test read this report before the turn ends.
+      if (userPrompt === "QUOTA_STAYS") setTimeout(() => send(result), 100);
+      else process.exit(3);
+    });
+    return;
+  }
+  if (userPrompt === "SILENT_EXIT") {
+    process.exit(17);
+  }
   if (userPrompt === "FAIL") {
     send({
       event: "result",

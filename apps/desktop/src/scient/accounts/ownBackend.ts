@@ -33,11 +33,10 @@ const call = Effect.fn("DesktopAccounts.ownBackend")(
       body === undefined
         ? HttpClientRequest.get(url)
         : HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe(body));
-    const response = yield* http.execute(
-      request.pipe(HttpClientRequest.bearerToken(yield* auth.getBearerToken)),
-    );
+    const token = yield* auth.getBearerToken;
+    const response = yield* http.execute(request.pipe(HttpClientRequest.bearerToken(token)));
     if (response.status === 401) {
-      yield* auth.forgetBearerToken;
+      yield* auth.forgetBearerToken(token);
       return null;
     }
     const decoded: S["Type"] = yield* HttpClientResponse.schemaBodyJson(schema)(

@@ -67,9 +67,12 @@ import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 // SCIENT-FORK:START — scient/connect
 import { describeScientConnectHost, useScientConnectHost } from "~/scient/connect/connectHost";
 // SCIENT-FORK:END
+import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/access-settings";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { useAccessSettingsEnvironment } from "./AccessSettingsSection";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
-import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
+import { t3ConnectMcpUrl } from "@t3tools/client-runtime/t3-connect-state";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
@@ -717,6 +720,11 @@ function ConfiguredCloudLinkRow({
     messages,
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
+  const accessSettings = useAccessSettingsEnvironment(environmentId);
+  const tunnelOffBlocked =
+    accessSettings?.connection.throughTunnel === true
+      ? (accessSettingTarget("tunnel", accessSettings)?.blocked.off ?? null)
+      : null;
   // SCIENT-FORK:START — scient/connect: on the desktop's own computer, signing in turns Scient
   // Connect on; the switch shows the person's choice and the line below what setup is doing.
   const connectHost = useScientConnectHost(environmentId);
@@ -804,12 +812,25 @@ function ConfiguredCloudLinkRow({
 
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
+    const question =
+      enabled || accessSettings === undefined
+        ? null
+        : tunnelOffQuestion([accessSettings], messages);
+    if (question !== null) {
+      const confirmed = await requestConfirmDialog(`${question.title}\n${question.message}`, {
+        variant: "destructive",
+      });
+      if (confirmed !== true) return;
+    }
     setIsUpdating(true);
     // SCIENT-FORK:START — publishing has no switch while mobile notifications are off, so
     // turning Scient Connect off also stops publishing; otherwise the link could not be removed.
     const keepPublishing =
       publishAgentActivity && (enabled || SCIENT_DESKTOP_IDENTITY.mobileAppEnabled);
-    const ok = await reconcileCloudState({ managedTunnel: enabled, publish: keepPublishing });
+    const ok = await reconcileCloudState(
+      { managedTunnel: enabled, publish: keepPublishing },
+      !enabled && accessSettings?.connection.throughTunnel === true,
+    );
     if (ok) {
       toastManager.add({
         type: "success",
@@ -900,8 +921,19 @@ function ConfiguredCloudLinkRow({
                 // SCIENT-FORK:START — scient/connect: the person's choice, not setup progress.
                 checked={connectHost !== null ? hostSwitchOn : managedTunnelActive}
                 // SCIENT-FORK:END
-                disabled={switchDisabled || tunnelNeedsConfigure}
-                disabledReason={disabledReason ?? (tunnelNeedsConfigure ? configureReason : null)}
+                disabled={
+                  switchDisabled ||
+                  tunnelNeedsConfigure ||
+                  (managedTunnelActive && tunnelOffBlocked !== null)
+                }
+                disabledReason={
+                  disabledReason ??
+                  (tunnelNeedsConfigure
+                    ? configureReason
+                    : managedTunnelActive && tunnelOffBlocked !== null
+                      ? messages(tunnelOffBlocked)
+                      : null)
+                }
                 onCheckedChange={(enabled) => void updateManagedTunnel(enabled)}
               />
             )

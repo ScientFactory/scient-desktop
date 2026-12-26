@@ -315,6 +315,26 @@ describe("PersonalSkills", () => {
         );
         expect(yield* personal.inspect({ type: "path", path: plugin })).toEqual({ kind: "none" });
 
+        // So is an Agent Plugins folder. Another app's plugin.json still offers its skills.
+        const packaged = NodePath.join(home, "packaged");
+        const manifest = '{"$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"}';
+        yield* Effect.promise(() =>
+          writeFiles(packaged, {
+            "plugin.json": manifest,
+            "skills/lab/SKILL.md": document("lab", "Lab guidance."),
+          }),
+        );
+        expect(yield* personal.inspect({ type: "path", path: packaged })).toEqual({ kind: "none" });
+        yield* Effect.promise(() =>
+          writeFiles(packaged, { "plugin.json": manifest.replace("1.1.0", "2.0.0") }),
+        );
+        const unsupported = yield* Effect.flip(personal.inspect({ type: "path", path: packaged }));
+        expect(unsupported.message).toContain("2.0.0");
+        yield* Effect.promise(() => writeFiles(packaged, { "plugin.json": "{}" }));
+        expect(yield* personal.inspect({ type: "path", path: packaged })).toMatchObject({
+          candidates: [{ name: "lab" }],
+        });
+
         // A folder that is a connector is left to the connector path.
         const connector = NodePath.join(home, "connector");
         yield* Effect.promise(() =>

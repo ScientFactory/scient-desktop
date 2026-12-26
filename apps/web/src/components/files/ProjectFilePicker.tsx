@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
@@ -157,7 +158,7 @@ export function ProjectFilePickerForTarget(
       // SCIENT-FORK:START — return an input to the caller or open the file in the conversation.
       if (props.onSelectFile) props.onSelectFile(match.path);
       else if ("threadRef" in target)
-        useRightPanelStore.getState().openFile(target.threadRef, match.path);
+        useRightPanelStore.getState().openFile(target.threadRef, projectPanelPath(match.path));
       // SCIENT-FORK:END
     },
   }));

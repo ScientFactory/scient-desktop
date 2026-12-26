@@ -31,7 +31,7 @@ import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
 // SCIENT-FORK:START — the keep-awake IPC handler needs its service.
 import * as DesktopKeepAwake from "../scient/keepAwake/DesktopKeepAwake.ts";
-import * as DesktopBackgroundRunning from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
+import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
@@ -67,6 +67,7 @@ import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublish
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
+import * as DesktopTray from "../window/DesktopTray.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
@@ -221,8 +222,8 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.mock(DesktopKeepAwake.DesktopKeepAwake, {}),
       Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
       Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
-      Layer.mock(DesktopBackgroundRunning.DesktopBackgroundRunning, { start: Effect.void }),
       DesktopBackgroundDefault.layerTest(false),
+      Layer.mock(DesktopBackgroundFacts.DesktopBackgroundFacts, {}),
       // SCIENT-FORK:END
       Layer.mock(DesktopAppActivation.DesktopAppActivation, { start: Effect.void }),
       Layer.mock(DesktopSnapShot.DesktopSnapShot, { initialize: Effect.void }),
@@ -271,6 +272,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       }),
       // Keep the app's complete typed context. An unexpected use of any service
       // captured by a mocked registrar fails loudly rather than being a no-op.
+      Layer.mock(DesktopTray.DesktopTray, { initialize: Effect.void }),
       Layer.mock(DesktopWindow.DesktopWindow, {}),
       Layer.mock(ElectronSafeStorage.ElectronSafeStorage, {}),
       Layer.mock(DesktopIpc.DesktopIpc, {}),

@@ -414,6 +414,45 @@ describe("makeCodexNativeInventory", () => {
   );
 });
 
+it.effect("says which installed plugins are Agent Plugins packages, from Codex's folders", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const cache = yield* Effect.acquireRelease(
+        Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-codex-"))),
+        (path) => Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true })),
+      );
+      const cached = NodePath.join(cache, "store", "lab", "1.0.0");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(cached, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(cached, "plugin.json"),
+          JSON.stringify({
+            $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            name: "lab",
+            author: { name: "Acme" },
+          }),
+        );
+      });
+      const plugin = (name: string) =>
+        summary({ id: `${name}@store`, name, version: "1.0.0", source: { type: "remote" } });
+      const { client } = scriptedClient({
+        "plugin/installed": () => ({
+          marketplaces: [{ name: "store", plugins: [plugin("lab"), plugin("other")] }],
+        }),
+      });
+      const { actions } = yield* makeCodexNativeInventory(() => Effect.succeed(client), cache);
+      const { plugins } = yield* actions.listPlugins({ cwd: undefined });
+      assert.deepStrictEqual(
+        plugins.map((entry) => [entry.name, entry.agentPlugin]),
+        [
+          ["lab", { name: "lab", specVersion: "1.1.0", author: "Acme", hookEvents: [] }],
+          ["other", undefined],
+        ],
+      );
+    }),
+  ),
+);
+
 it.effect("finds plugin folders in Codex's cache by its own names, never outside the cache", () =>
   Effect.gen(function* () {
     const home = yield* Effect.acquireRelease(

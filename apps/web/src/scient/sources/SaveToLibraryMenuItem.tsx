@@ -13,13 +13,21 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useProject, useQuietThreadShell } from "~/state/entities";
 
 import { scientSourcesSurface } from "../rightPanel/surfaces";
-import { saveScientSourcePage } from "./client";
 import { useCanChangeLibrary } from "./sourcesCommands";
 import { requestLibraryFileImport } from "./libraryFileHandoff";
+import { savePageToLibrary } from "./savePage";
 import { settleAfter } from "./settleAfter";
 
-function savedDescription(passageSaved: boolean, m: MessageResolver): string | undefined {
-  return passageSaved ? m(msg("The selected passage is in its note.")) : undefined;
+function savedDescription(
+  passageSaved: boolean,
+  setUp: boolean,
+  m: MessageResolver,
+): string | undefined {
+  const notes = [
+    ...(passageSaved ? [m(msg("The selected passage is in its note."))] : []),
+    ...(setUp ? [m(msg("This folder is now set up as a Scient project."))] : []),
+  ];
+  return notes.length > 0 ? notes.join(" ") : undefined;
 }
 
 /**
@@ -73,9 +81,12 @@ export function SaveToLibraryMenuItem(props: {
             openLibrary();
             return;
           }
-          const result = await saveScientSourcePage(props.threadRef.environmentId, {
+          const { saved: result, setUp } = await savePageToLibrary({
+            environmentId: props.threadRef.environmentId,
             root,
+            project,
             page: read.page,
+            m,
           });
           if (result.outcome === "not-added") {
             toastManager.add({
@@ -85,7 +96,7 @@ export function SaveToLibraryMenuItem(props: {
             });
             return;
           }
-          const description = savedDescription(result.passageSaved, m);
+          const description = savedDescription(result.passageSaved, setUp, m);
           toastManager.add({
             type: "success",
             title: result.outcome === "added" ? gt`Saved to Library` : gt`Already in Library`,

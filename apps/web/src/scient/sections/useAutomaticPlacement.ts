@@ -29,6 +29,12 @@ export interface ManualPlacement {
   readonly movedRow?: PlacementRow | undefined;
 }
 
+/** A row as its server will report it once its new order key is saved. */
+function withKey(row: PlacementRow, orderKeys: ReadonlyMap<string, string>): PlacementRow {
+  const orderKey = orderKeys.get(row.key);
+  return orderKey === undefined ? row : { ...row, orderKey, arranged: true };
+}
+
 type SavedPlacement = { key: string; state: ReturnType<typeof load> };
 type PlacementAction =
   | { type: "disabled"; key: string }
@@ -104,7 +110,7 @@ export function useAutomaticPlacement(input: {
         input.ready && !paused,
       )
     : new Map<string, readonly string[]>();
-  const writes = useRef(new Map<string, { before: string | null; after: string }>());
+  const writes = useRef(new Map<string, { before: PlacementRow; after: string }>());
   const moves = useRef(
     new Map<string, { before: string | null; after: string; row: PlacementRow }>(),
   );
@@ -139,11 +145,16 @@ export function useAutomaticPlacement(input: {
       rows: group.rows.map((row) => {
         const write = writes.current.get(row.key);
         if (!write) return row;
-        if (row.orderKey !== write.before) {
+        // A drop that kept its key shows only as a renewed arrangement, which newer activity ends.
+        const echoed =
+          write.before.orderKey === write.after
+            ? row.arranged || row.activityAt !== write.before.activityAt
+            : row.orderKey !== write.before.orderKey;
+        if (echoed) {
           writes.current.delete(row.key);
           return row;
         }
-        return { ...row, orderKey: write.after };
+        return { ...row, orderKey: write.after, arranged: true };
       }),
     }));
     for (const [key, move] of moves.current) {
@@ -226,10 +237,10 @@ export function useAutomaticPlacement(input: {
       }));
       const movedKeys = new Set(drops.map((drop) => drop.key));
       for (const [id, after] of orderKeys) {
-        const before = (
-          listed.find((row) => row.key === id) ?? placed.find((drop) => drop.key === id)?.row
-        )?.orderKey;
-        if (before !== undefined && before !== after) writes.current.set(id, { before, after });
+        const before =
+          listed.find((row) => row.key === id) ?? placed.find((drop) => drop.key === id)?.row;
+        if (before && (before.orderKey !== after || !before.arranged))
+          writes.current.set(id, { before, after });
       }
       for (const { groupId, key, row } of placed) {
         const source = current.groups.find((group) => group.rows.some((row) => row.key === key));
@@ -238,7 +249,7 @@ export function useAutomaticPlacement(input: {
           moves.current.set(key, {
             before: source?.id ?? null,
             after: groupId,
-            row: { ...row, orderKey: orderKeys.get(key) ?? row.orderKey },
+            row: withKey(row, orderKeys),
           });
       }
       // A frozen row is placed by its last known eligibility, not its stale copy's.
@@ -253,14 +264,12 @@ export function useAutomaticPlacement(input: {
         rows: [
           ...group.rows.filter((row) => !movedKeys.has(row.key)),
           ...placedRows.flatMap(({ groupId, row }) => (group.id === groupId && row ? [row] : [])),
-        ].map((row) =>
-          orderKeys.has(row.key) ? { ...row, orderKey: orderKeys.get(row.key)! } : row,
-        ),
+        ].map((row) => withKey(row, orderKeys)),
       }));
       // The drop alone places the moved rows: reconciling without them (and before the new
       // keys) keeps them from counting as arrivals and their re-keyed neighbours as remote drops.
-      const previousKeys = new Map(
-        current.state.groups.flatMap((group) => group.rows.map((row) => [row.key, row.orderKey])),
+      const previousRows = new Map(
+        current.state.groups.flatMap((group) => group.rows.map((row) => [row.key, row])),
       );
       const reconciled = reconcilePlacement(
         current.state,
@@ -268,11 +277,12 @@ export function useAutomaticPlacement(input: {
           ...group,
           rows: group.rows
             .filter((row) => !movedKeys.has(row.key))
-            .map((row) =>
-              previousKeys.has(row.key) && orderKeys.get(row.key) === row.orderKey
-                ? { ...row, orderKey: previousKeys.get(row.key)! }
-                : row,
-            ),
+            .map((row) => {
+              const previous = previousRows.get(row.key);
+              return previous && orderKeys.get(row.key) === row.orderKey
+                ? { ...row, orderKey: previous.orderKey, arranged: previous.arranged }
+                : row;
+            }),
         })),
         current.openKey,
         Date.now(),
@@ -291,21 +301,11 @@ export function useAutomaticPlacement(input: {
       });
     },
   );
-  const onManualPlacement = useStableCallback(
-    (
-      groupId: string,
-      order: readonly string[],
-      key: string,
-      orderKeys: ReadonlyMap<string, string>,
-      movedRow?: PlacementRow,
-    ) => onManualPlacements([{ groupId, order, key, movedRow }], orderKeys),
-  );
 
   return {
     enabled,
     state,
     orders,
-    onManualPlacement,
     onManualPlacements,
     onInteractionChange: setPaused,
     /** A drag, its writes or a native menu is in progress. */

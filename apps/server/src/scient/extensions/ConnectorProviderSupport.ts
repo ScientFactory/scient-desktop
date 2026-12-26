@@ -21,6 +21,7 @@ const CONNECTOR_TRANSPORT_SUPPORT: Record<string, ConnectorTransportSupport> = {
   droid: { status: "supported" },
   // fx runs on the shared ACP adapter, which adds the same per-connector bridges.
   fx: { status: "supported" },
+  githubCopilot: { status: "supported" },
   // Kiro, like fx, runs on the shared ACP adapter and its per-connector bridges.
   kiro: { status: "supported" },
   muse: { status: "supported" },

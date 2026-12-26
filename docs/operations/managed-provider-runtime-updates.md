@@ -184,8 +184,8 @@ Grok, Pi, Oh My Pi, Scient Agent, and Muse. The release-family runs are intentio
    not the repository's multi-project entrypoint. Their filtered dependency installation
    need not link unrelated desktop, mobile, or web workspaces.
    Antigravity runs both the generic CLI lifecycle checks and the app's ACP installer on
-   x64 and ARM64 macOS, Windows and Linux. The Linux jobs also run both checks inside
-   a pinned Alpine container on each architecture to cover musl. The ACP check uses the
+   x64 and ARM64 macOS, Windows and Linux. Google stopped publishing its musl CLI after
+   1.6.1, so new releases carry no musl build and none is qualified. The ACP check uses the
    candidate directly, initializes the agent without signing in, checks the selected
    executable, repairs it, verifies activation in a fresh service and removes it.
    A missing CLI artifact fails qualification even when the app has a bundled fallback.

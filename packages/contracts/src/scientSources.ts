@@ -285,6 +285,8 @@ export type ScientSourcesFullTextSearchResult = typeof ScientSourcesFullTextSear
 export const ScientSourceSavePageRequest = Schema.Struct({
   root: NonEmptyString,
   page: ScientSourceWebPage,
+  /** Only the address is known, not what a browser tab shows, so the server finds the work. */
+  link: Schema.optionalKey(Schema.Boolean),
   pin: PinRequest,
 });
 export type ScientSourceSavePageRequest = typeof ScientSourceSavePageRequest.Type;
@@ -304,6 +306,38 @@ export const ScientSourceSavePageResult = Schema.Union([
   }),
 ]);
 export type ScientSourceSavePageResult = typeof ScientSourceSavePageResult.Type;
+
+/** Display-only preview. Reading it never imports a source or follows a browser session. */
+export const ScientLinkPreviewRequest = Schema.Struct({
+  url: Schema.String.check(Schema.isMaxLength(4096)),
+  thumbnail: Schema.Boolean,
+});
+export type ScientLinkPreviewRequest = typeof ScientLinkPreviewRequest.Type;
+export const ScientLinkPreview = Schema.Struct({
+  publication: Schema.optionalKey(Schema.Struct({ venue: Schema.String })),
+  title: Schema.String,
+  description: Schema.String,
+  kind: Schema.String,
+  details: Schema.Array(Schema.String),
+  doi: Schema.String,
+  image: Schema.Boolean,
+  thumbnail: Schema.String,
+  cacheMs: Schema.Number,
+});
+export type ScientLinkPreview = typeof ScientLinkPreview.Type;
+export const ScientLinkPreviewResult = Schema.NullOr(ScientLinkPreview);
+
+export const ScientLinkSourceRequest = Schema.Struct({
+  root: NonEmptyString,
+  url: Schema.String.check(Schema.isMaxLength(4096)),
+  doi: Schema.String.check(Schema.isMaxLength(400)),
+  title: Schema.String.check(Schema.isMaxLength(400)),
+});
+export type ScientLinkSourceRequest = typeof ScientLinkSourceRequest.Type;
+export const ScientLinkSourceResult = Schema.NullOr(
+  Schema.Struct({ ...ScientSourceSummary.fields, pinned: ScientSourcePinFields.pinned }),
+);
+export type ScientLinkSourceResult = typeof ScientLinkSourceResult.Type;
 
 export const ScientSourceJournalIconRequest = Schema.Struct({
   root: NonEmptyString,

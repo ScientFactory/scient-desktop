@@ -1424,6 +1424,83 @@ describe("mounted composer send admission owner", () => {
     },
   );
 
+  // SCIENT-FORK:START — exercise the send and recovery action with the private setup fixture.
+  it.each([
+    { event: false, newer: true },
+    { event: true, newer: true },
+    { event: false, newer: false },
+    { event: true, newer: false },
+  ])(
+    "recovers a failed send after a remote save (event: $event, new message: $newer)",
+    async ({ event, newer }) => {
+      const {
+        COMPOSER_DRAFT_STORAGE_KEY,
+        COMPOSER_DRAFT_STORAGE_VERSION,
+        flushComposerDraftPersistence,
+      } = await import("../../composerDraftStore");
+      // The draft module captured this storage before setup installed the command fixture's storage.
+      const storage = window.localStorage;
+      const previous = storage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      using _restore = {
+        [Symbol.dispose]() {
+          if (previous === null) storage.removeItem(COMPOSER_DRAFT_STORAGE_KEY);
+          else storage.setItem(COMPOSER_DRAFT_STORAGE_KEY, previous);
+        },
+      };
+      await using fixture = await setup({});
+      const target = fixture.input.composerDraftTarget;
+      const key = fixture.input.routeThreadKey;
+      const draft = () => useComposerDraftStore.getState().getComposerDraft(target);
+      using toast = vi.spyOn(toastManager, "add").mockReturnValue("synthetic-recovery");
+      flushComposerDraftPersistence();
+      const original = "$captured Please investigate";
+      const saveRemote = (prompt: string, runtimeMode: string) => {
+        storage.setItem(
+          COMPOSER_DRAFT_STORAGE_KEY,
+          JSON.stringify({
+            version: COMPOSER_DRAFT_STORAGE_VERSION,
+            state: {
+              draftsByThreadKey: { [key]: { prompt, attachments: [], runtimeMode } },
+              draftThreadsByThreadKey: {},
+              logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+            },
+          }),
+        );
+      };
+      fixture.command.mockImplementationOnce(async () => {
+        expect(draft()?.prompt ?? "").toBe("");
+        expect(useComposerDraftStore.getState().sendingDraftsByThreadKey[key]).toBeDefined();
+        saveRemote(newer ? "Newer question" : original, "approval-required");
+        if (event)
+          window.dispatchEvent(new StorageEvent("storage", { key: COMPOSER_DRAFT_STORAGE_KEY }));
+        return AsyncResult.failure(Cause.fail(new Error("Synthetic rejection")));
+      });
+      await fixture.send();
+      flushComposerDraftPersistence();
+      expect(draft()?.runtimeMode).toBe("approval-required");
+      if (!newer) {
+        expect(toast).not.toHaveBeenCalled();
+        expect(draft()?.prompt).toBe(original);
+        expect(
+          JSON.parse(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!).state.draftsByThreadKey[key],
+        ).toMatchObject({ prompt: original, runtimeMode: "approval-required" });
+        return;
+      }
+      expect(draft()?.prompt).toBe("Newer question");
+      expect(
+        JSON.parse(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!).state.draftsByThreadKey[key]
+          .prompt,
+      ).toBe("Newer question");
+      expect(toast).toHaveBeenCalledOnce();
+      const recovery = toast.mock.calls[0]![0] as { actionProps: { onClick: () => void } };
+      useComposerDraftStore.getState().clearComposerContent(target);
+      saveRemote("Newer question", "full-access");
+      recovery.actionProps.onClick();
+      expect(draft()).toMatchObject({ prompt: original, runtimeMode: "full-access" });
+    },
+  );
+  // SCIENT-FORK:END
+
   it("does not frame or publish a stale draft while its submission identity is prepared", async () => {
     const frameSubmittedMessage = vi.fn();
     const setOptimisticUserMessages = vi.fn();

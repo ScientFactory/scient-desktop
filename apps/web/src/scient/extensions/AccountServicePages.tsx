@@ -1,7 +1,8 @@
+import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronRightIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
+import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
@@ -11,9 +12,11 @@ import {
   type AccountService,
   type AccountServiceAlternativeLink,
   accountServiceAlternatives,
+  accountServiceSearchText,
   accountServicesFrom,
   accountServiceTagline,
   isAccountRoute,
+  telegramClaudeDescription,
 } from "./accountServices";
 import {
   AboutCard,
@@ -24,9 +27,10 @@ import {
   RelatedExtension,
 } from "./ExtensionDetailPages";
 import { codexPluginCompatibility, listLabels } from "./extensionsView";
+import { ConnectService } from "./ConnectService";
 import { ExtensionRow } from "./ExtensionRow";
 import { ExtensionsPage, MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
-import { AddServicePlugin, ServiceAgents, useAccountService } from "./ServiceAgents";
+import { ServiceAgents, useAccountService } from "./ServiceAgents";
 import { WhatsAppDetail, WhatsAppServiceItem } from "./WhatsAppSetup";
 
 export function AccountServiceItem({ service }: { readonly service: AccountService }) {
@@ -38,56 +42,31 @@ export function AccountServiceItem({ service }: { readonly service: AccountServi
 }
 
 function AgentAccountServiceItem({ service }: { readonly service: AccountService }) {
-  const gt = useGT();
   const messages = useMessages();
-  const { audience, connect, step, providers, reread } = useAccountService(service);
-  const stepProvider =
-    step && !isAccountRoute(step)
-      ? providers.find((provider) => provider.instanceId === step.instanceId)
-      : undefined;
+  const access = useAccountService(service);
   return (
     <ExtensionRow
       target={{ kind: "account", serviceId: service.id }}
       name={service.name}
-      audience={audience}
+      audience={access.audience}
       tagline={accountServiceTagline(service, messages) || undefined}
-      trailing={
-        step && !isAccountRoute(step) && stepProvider ? (
-          <AddServicePlugin
-            service={service}
-            route={step}
-            provider={stepProvider}
-            refresh={reread}
-          />
-        ) : connect ? (
-          <Button
-            size="icon-sm"
-            variant="ghost-muted"
-            aria-label={gt`Connect ${{ name: service.name }}`}
-            onClick={connect}
-          >
-            <PlusIcon aria-hidden />
-          </Button>
-        ) : null
-      }
+      trailing={<ConnectService service={service} access={access} />}
     />
   );
 }
 
-/** The services in `category` whose name or description matches `query`. */
+/** The services in `category` that match `query`, best first. */
 export function accountServicesFor(
   category: string | undefined,
   query: string,
   resolve: MessageResolver,
 ): AccountService[] {
-  const needle = query.trim().toLowerCase();
-  return ACCOUNT_SERVICES.filter(
-    (service) =>
-      (category === undefined || service.categories.some((entry) => entry === category)) &&
-      (needle === "" ||
-        [service.name, accountServiceTagline(service, resolve), resolve(service.description)].some(
-          (text) => text.toLowerCase().includes(needle),
-        )),
+  return rankExtensions(
+    ACCOUNT_SERVICES.filter(
+      (service) => category === undefined || service.categories.some((entry) => entry === category),
+    ),
+    extensionSearchTerms(query),
+    (service) => accountServiceSearchText(service, resolve),
   );
 }
 
@@ -178,8 +157,8 @@ function TelegramBotSetup() {
       <CollapsiblePanel>
         <p className="pt-1.5 text-sm text-muted-foreground">
           <T>
-            In Telegram, open @BotFather and send /newbot. Enter the token in the setup form for the
-            option you choose.
+            In Telegram, send /newbot to @BotFather. For GhostPaw, enter the token in the connector
+            setup. For Claude Code, use /telegram:configure in the terminal.
           </T>
         </p>
       </CollapsiblePanel>
@@ -206,20 +185,42 @@ function MoreOptions({ service }: { readonly service: AccountService }) {
             iconName={service.name}
           />
         ))}
-        {service.id === "telegram" ? <TelegramBotSetup /> : null}
       </div>
     </DetailSection>
+  );
+}
+
+function TelegramOptions({ service }: { readonly service: AccountService }) {
+  const gt = useGT();
+  const messages = useMessages();
+  return (
+    <>
+      <DetailSection title={gt`Let agents post to Telegram`}>
+        <MutedLine>{messages(service.description)}</MutedLine>
+        {accountServiceAlternatives(service, []).map((link) => (
+          <AlternativeLink key={link.label.toString()} link={link} iconName={service.name} />
+        ))}
+      </DetailSection>
+      <DetailSection title={gt`Text Claude from Telegram`}>
+        <MutedLine>{messages(telegramClaudeDescription)}</MutedLine>
+        <ServiceAgents service={service} showPluginLink />
+      </DetailSection>
+      <TelegramBotSetup />
+    </>
   );
 }
 
 function AccountServiceDetail({ service }: { readonly service: AccountService }) {
   const gt = useGT();
   const messages = useMessages();
-  const compatibility = service.stores?.codex
-    ? codexPluginCompatibility(service.stores.codex, messages, Boolean(service.stores.claude))
-    : service.stores?.claude
-      ? listLabels(["Claude Code", "Scient Agent"], messages)
-      : undefined;
+  const telegram = service.id === "telegram";
+  const compatibility = telegram
+    ? undefined
+    : service.stores?.codex
+      ? codexPluginCompatibility(service.stores.codex, messages, Boolean(service.stores.claude))
+      : service.stores?.claude
+        ? listLabels(["Claude Code", "Scient Agent"], messages)
+        : undefined;
   return (
     <DetailLayout
       back="installed"
@@ -230,10 +231,16 @@ function AccountServiceDetail({ service }: { readonly service: AccountService })
           actions={null}
         />
       }
-      description={messages(service.description)}
+      description={telegram ? undefined : messages(service.description)}
     >
-      <AgentAccountServiceSetup service={service} />
-      <MoreOptions service={service} />
+      {telegram ? (
+        <TelegramOptions service={service} />
+      ) : (
+        <>
+          <AgentAccountServiceSetup service={service} />
+          <MoreOptions service={service} />
+        </>
+      )}
       {compatibility || service.websiteUrl ? (
         <AboutCard
           rows={[

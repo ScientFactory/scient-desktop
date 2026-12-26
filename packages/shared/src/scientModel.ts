@@ -9,7 +9,9 @@ import {
   type ModelCapabilities,
 } from "@t3tools/contracts/model";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import { codexModelFamily, type SelectableModelOption } from "./model.ts";
 import { isAgentModelDriver, resolveHiddenModels } from "./scientModelVisibility.ts";
@@ -308,6 +310,40 @@ export function resolveInstanceAutomaticModel(input: {
   return options.length > 0 ? resolveAutomaticModel(driver, options) : undefined;
 }
 
+/**
+ * Whether any listed model can run. A list is not proof: it also holds models kept only to explain
+ * why they are unavailable, such as those of an account since signed out.
+ */
+export const hasUsableModel = (
+  models: ReadonlyArray<Pick<ServerProviderModel, "unavailableReason">>,
+): boolean => models.some((model) => model.unavailableReason === undefined);
+
+/**
+ * A saved default, for new work nobody picked a model for. When its model is known not to run, the
+ * same provider's automatic choice stands in; with none usable it stays, so the failure names it.
+ */
+export function replaceUnavailableDefault<T extends ModelSelection | null>(
+  selection: T,
+  providers: ReadonlyArray<ServerProvider>,
+  settings: Pick<ServerSettings, "providerModelPreferences" | "favorites">,
+): T | ModelSelection {
+  if (selection === null) return selection;
+  const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
+  const model =
+    provider?.models.find((entry) => entry.slug === selection.model) ??
+    provider?.models.find((entry) => entry.aliases?.includes(selection.model));
+  if (provider === undefined || !model?.unavailableReason) return selection;
+  const usable = resolveInstanceAutomaticModel({
+    driver: provider.driver,
+    models: provider.models,
+    preferences: settings.providerModelPreferences?.[provider.instanceId],
+    favoriteSlugs: (settings.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === provider.instanceId ? [favorite.model] : [],
+    ),
+  });
+  return usable === undefined ? selection : { instanceId: provider.instanceId, model: usable };
+}
+
 /** Whether a provider can take a new chat; the web picker's `isProviderInstancePickerReady`. */
 function isProviderPickerReady(provider: ServerProvider): boolean {
   const { auth, enabled, installed, models, modelsRetained, status, subProviders } = provider;
@@ -323,7 +359,7 @@ function isProviderPickerReady(provider: ServerProvider): boolean {
     );
   }
   return (
-    modelsRetained === true ||
+    (modelsRetained === true && hasUsableModel(models)) ||
     (status === "warning" && installed && auth.status === "authenticated" && models.length > 0)
   );
 }

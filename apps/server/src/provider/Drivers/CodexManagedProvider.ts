@@ -346,9 +346,6 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
   const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
   const orchestrationAdapter = yield* makeLazyProviderAdapter({
-    // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-    mcpSessionInjection: true,
-    // SCIENT-FORK:END
     instanceId,
     driver: DRIVER,
     checksVersionAtHandshake: false,

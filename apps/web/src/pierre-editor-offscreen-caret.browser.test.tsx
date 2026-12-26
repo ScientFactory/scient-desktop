@@ -2,10 +2,15 @@
 // view was scrolled away from it) still takes focus, keeps the caret and the scroll where they
 // are, and edits at the caret. Keys the browser would move its own caret with reveal the editor's
 // caret instead of starting from wherever the browser put its caret.
-import { queueRender } from "@pierre/diffs";
-import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
+import {
+  getResolvedOrResolveTheme,
+  parseDiffFromFile,
+  queueRender,
+  registerCustomTheme,
+} from "@pierre/diffs";
+import { EditProvider, File, FileDiff, Virtualizer } from "@pierre/diffs/react";
 import { Editor, type EditorFactory } from "@pierre/diffs/edit";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
 import { render, stubGlobal } from "../test/render";
@@ -36,13 +41,71 @@ async function pierreRenderPasses(count = 3) {
   }
 }
 
+/** Keeps selectionchange from the editor until released, when the latest one arrives. */
+function holdSelectionChanges() {
+  const hold = new AbortController();
+  window.addEventListener("selectionchange", (event) => event.stopImmediatePropagation(), {
+    capture: true,
+    signal: hold.signal,
+  });
+  return {
+    release() {
+      hold.abort();
+      document.dispatchEvent(new Event("selectionchange"));
+    },
+    [Symbol.dispose]: () => hold.abort(),
+  };
+}
+
+/**
+ * Lets a test stop animation frames, including ones already requested, and run them later. Released
+ * at the end too: Pierre's render queue is shared, and a frame that never runs would stop it for
+ * every later test.
+ */
+async function holdableFrames() {
+  const requestFrame = window.requestAnimationFrame.bind(window);
+  let held: FrameRequestCallback[] | null = null;
+  const stub = stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+    requestFrame((time) => {
+      if (held === null) callback(time);
+      else held.push(callback);
+    }),
+  );
+  // Frames requested before the stub run here.
+  await pierreRenderPasses();
+  const release = () => {
+    const callbacks = held ?? [];
+    held = null;
+    for (const callback of callbacks) callback(Number(document.timeline.currentTime ?? 0));
+  };
+  return {
+    hold: () => {
+      held = [];
+    },
+    release,
+    [Symbol.dispose]() {
+      release();
+      stub[Symbol.dispose]();
+    },
+  };
+}
+
 /** Mounts a virtualized editable file the way the file panel does, for one test. */
-async function mount() {
+async function mount(component: "file" | "diff" = "file") {
   let attached!: (editor: FileEditor) => void;
   const editorReady = new Promise<FileEditor>((resolve) => {
     attached = resolve;
   });
-  const screen = await render(
+  let renders = 0;
+  const shared = (theme?: string) => ({
+    edit: true as const,
+    editorOptions: {
+      onAttach: (editor: unknown) => attached(editor as FileEditor),
+      onRender: () => (renders += 1),
+    },
+    options: { disableFileHeader: true, ...(theme && { theme }) },
+  });
+  const ui = (contents: string, theme?: string) => (
     <>
       <button type="button">Toolbar</button>
       <div
@@ -54,18 +117,23 @@ async function mount() {
             style={{ flex: 1, minHeight: 0, overflow: "auto" }}
             config={{ overscrollSize: 200, intersectionObserverMargin: 200 }}
           >
-            <File<undefined>
-              file={{ name: "source.md", contents: SOURCE }}
-              edit
-              editorOptions={{ onAttach: (editor) => attached(editor as FileEditor) }}
-              options={{ disableFileHeader: true }}
-            />
+            {component === "file" ? (
+              <File<undefined> file={{ name: "source.md", contents }} {...shared(theme)} />
+            ) : (
+              <FileDiff<undefined>
+                fileDiff={parseDiffFromFile(
+                  { name: "source.md", contents: "" },
+                  { name: "source.md", contents },
+                )}
+                {...shared(theme)}
+              />
+            )}
           </Virtualizer>
         </EditProvider>
       </div>
-    </>,
-    { router: false, locale: false },
+    </>
   );
+  const screen = await render(ui(SOURCE), { router: false, locale: false });
   const editor = await editorReady;
   const toolbar = screen.container.querySelector("button")!;
   const host = screen.container.querySelector<HTMLElement>('[data-testid="offscreen-caret-host"]')!;
@@ -201,6 +269,12 @@ async function mount() {
       await expect.poll(() => rowShown(line)).toBe(true);
       await pierreRenderPasses();
     },
+    /** How often the component has handed the editor a render. */
+    renders: () => renders,
+    /** The component receives other contents for the same file. */
+    replaceContents: (contents: string) => screen.rerender(ui(contents)),
+    /** The component takes a theme whose highlighter still has to load. */
+    changeTheme: (theme: string) => screen.rerender(ui(SOURCE, theme)),
     caret: () => editor.getViewState().selections?.at(-1),
     lineText: (line: number) => editor.getText().split("\n")[line],
     [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
@@ -650,6 +724,173 @@ describe("Pierre editor typing right after the browser moved its selection", () 
     await userEvent.keyboard("T");
     expect(view.lineText(5)).toBe("line5 textST");
   });
+
+  // Both put the editor's own selection back in the browser.
+  it.each([
+    [
+      "rows render",
+      async (view: Mounted) => {
+        const firstRow = () =>
+          view.content().querySelector<HTMLElement>("[data-line]")?.dataset.line;
+        const first = firstRow();
+        await expect
+          .poll(() => {
+            view.viewport.scrollTop += 40;
+            return firstRow();
+          })
+          .not.toBe(first);
+      },
+    ],
+    [
+      "the editor is resized",
+      async (view: Mounted) => {
+        const width = view.content().clientWidth;
+        view.viewport.parentElement!.style.width = "500px";
+        await expect.poll(() => view.content().clientWidth).toBeLessThan(width);
+      },
+    ],
+  ])(
+    "types where a mouse press put the browser's caret when %s before it is read",
+    async (_, redraw) => {
+      await using view = await mount();
+      await view.scrollTo(0.5, 1_000);
+      await placeCaret(view, [{ line: 1_000, character: 4 }]);
+      // Under load the press's selectionchange can arrive only after the next render.
+      using hold = holdSelectionChanges();
+      view.press("pointerdown", 1_002);
+      view.selectRowEnd(1_002);
+      view.press("pointerup", 1_002);
+      await redraw(view);
+      await pierreRenderPasses();
+      expect(view.rowShown(1_000) && view.rowShown(1_002)).toBe(true);
+      hold.release();
+      await userEvent.keyboard("U");
+      expect(view.lineText(1_000)).toBe("line1000 text");
+      expect(view.lineText(1_002)).toBe("line1002 textU");
+    },
+  );
+
+  // The press placed the caret in the text the change starts from.
+  it.each([
+    [
+      "an outside edit",
+      "file",
+      (view: Mounted) =>
+        view.editor.prepareExternalEdits(SOURCE, [{ start: 0, end: 0, text: "one\ntwo\n" }])!(),
+    ],
+    [
+      "applied edits",
+      "file",
+      (view: Mounted) =>
+        view.editor.applyEdits([
+          {
+            range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+            newText: "one\ntwo\n",
+          },
+        ]),
+    ],
+    ["a replaced file", "file", (view: Mounted) => view.replaceContents("new source")],
+    ["a replaced diff", "diff", (view: Mounted) => view.replaceContents("new source")],
+  ] as const)(
+    "keeps the caret a mouse press placed through %s before it is read",
+    async (_, component, change) => {
+      await using view = await mount(component);
+      await placeCaret(view, [{ line: 3, character: 4 }]);
+      using hold = holdSelectionChanges();
+      view.press("pointerdown", 5);
+      view.selectInRow(5, 3, 3);
+      view.press("pointerup", 5);
+      await change(view);
+      await pierreRenderPasses();
+      hold.release();
+      await userEvent.keyboard("V");
+      const text = view.editor.getText();
+      expect(text.split("\n").find((line) => line.includes("V"))).toBe(
+        text.startsWith("new") ? "new sourceV" : "linVe5 text",
+      );
+    },
+  );
+
+  // The rows still show the text from before the change, so a caret read from them would be wrong.
+  it.each(["an outside edit", "a search replacement"])(
+    "keeps the caret %s moved when the press was in the rows from before it",
+    async (change) => {
+      await using view = await mount();
+      await placeCaret(view, [{ line: 5, character: 0 }]);
+      using hold = holdSelectionChanges();
+      const start = SOURCE.indexOf("line5 ");
+      view.press("pointerdown", 5);
+      view.selectInRow(5, 3, 3);
+      if (change === "an outside edit") {
+        view.editor.prepareExternalEdits(SOURCE, [{ start, end: start + 4, text: "" }])!();
+        view.press("pointerup", 5);
+      } else {
+        view.press("pointerup", 5);
+        view.editor.replaceSearchMatches([[start, start + 4]], {
+          text: "line",
+          replaceText: "",
+          caseSensitive: true,
+          wholeWord: false,
+          regex: false,
+        });
+      }
+      await pierreRenderPasses();
+      hold.release();
+      await userEvent.keyboard("W");
+      expect(view.lineText(5)).toBe("W5 text");
+    },
+  );
+
+  it("keeps the caret an outside edit moved when the press comes before its redraw", async () => {
+    await using view = await mount();
+    await placeCaret(view, [{ line: 3, character: 4 }]);
+    using hold = holdSelectionChanges();
+    view.editor.prepareExternalEdits(SOURCE, [
+      { start: 0, end: SOURCE.length, text: "new source" },
+    ])!();
+    view.press("pointerdown", 5);
+    view.selectInRow(5, 3, 3);
+    view.press("pointerup", 5);
+    await pierreRenderPasses();
+    hold.release();
+    await userEvent.keyboard("W");
+    expect(view.editor.getText()).toBe("new sourceW");
+  });
+
+  it.each(["file", "diff"] as const)(
+    "keeps the caret an outside edit moved when a highlighter loads before the %s's redraw",
+    async (component) => {
+      const theme = `held-theme-${component}`;
+      const load = Promise.withResolvers<void>();
+      registerCustomTheme(theme, async () => {
+        await load.promise;
+        return { ...(await getResolvedOrResolveTheme("pierre-light")), name: theme };
+      });
+      await using view = await mount(component);
+      await placeCaret(view, [{ line: 3, character: 4 }]);
+      using selection = holdSelectionChanges();
+      using frames = await holdableFrames();
+      await view.changeTheme(theme);
+      await pierreRenderPasses();
+      frames.hold();
+      view.editor.prepareExternalEdits(SOURCE, [
+        { start: 0, end: SOURCE.length, text: "new source" },
+      ])!();
+      // The component hands the loaded highlighter to the editor; its rows are still the old ones.
+      const renders = view.renders();
+      load.resolve();
+      await vi.waitFor(() => expect(view.renders()).toBeGreaterThan(renders));
+      expect(view.rowShown(5)).toBe(true);
+      view.press("pointerdown", 5);
+      view.selectInRow(5, 3, 3);
+      view.press("pointerup", 5);
+      frames.release();
+      await pierreRenderPasses();
+      selection.release();
+      await userEvent.keyboard("W");
+      expect(view.editor.getText()).toBe("new sourceW");
+    },
+  );
 
   it("edits from the editor's own selection after a key the editor moved it with", async () => {
     await using view = await mount();

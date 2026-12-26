@@ -759,12 +759,17 @@ export const make = Effect.gen(function* () {
               relativePath: input.relativePath,
               resolvedPath: realTargetPath,
             });
-          if (fileBytes.includes(0)) return yield* binaryFileError();
+          const base64 = input.encoding === "base64";
+          if (!base64 && fileBytes.includes(0)) return yield* binaryFileError();
           // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
           const contents = yield* Effect.try({
             try: () =>
-              new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
+              base64
+                ? fileBytes.toString("base64")
+                : new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, {
+                    stream: truncated,
+                  }),
             catch: binaryFileError,
           });
           return {
@@ -1157,10 +1162,11 @@ export const make = Effect.gen(function* () {
       (yield* fileSystem.exists(realTargetPath).pipe(Effect.orElseSucceed(() => false)));
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
-      decided ??
-      (replacesFile &&
-        !input.contents.startsWith(UTF8_BOM) &&
-        (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath))));
+      input.encoding !== "base64" &&
+      (decided ??
+        (replacesFile &&
+          !input.contents.startsWith(UTF8_BOM) &&
+          (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)))));
     if (input.mutationId !== undefined && decided === undefined) {
       bomDecisions.set(input.mutationId, keepsBom);
       if (bomDecisions.size > 512) bomDecisions.delete(bomDecisions.keys().next().value!);

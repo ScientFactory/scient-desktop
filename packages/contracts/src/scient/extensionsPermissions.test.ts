@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   AuthSettingsWriteScope,
+  AuthProvidersManageScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
 } from "../auth.ts";
@@ -15,7 +16,9 @@ describe("extensions client grants", () => {
       expect(clientRpcRequiredScopes(method, {})).toEqual(
         method === SCIENT_WHATSAPP_WS_METHODS.whatsappTalk
           ? [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
-          : [AuthSettingsWriteScope],
+          : method === methods.extensionsSettingsServerMove
+            ? [AuthSettingsWriteScope, AuthProvidersManageScope]
+            : [AuthSettingsWriteScope],
       );
     expect(
       clientRpcRequiredScopes(methods.providerPluginsAct, {

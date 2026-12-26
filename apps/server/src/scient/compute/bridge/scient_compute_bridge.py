@@ -1100,6 +1100,10 @@ def encode_frame(message: dict[str, Any], limit: int = MAX_FRAME) -> bytes:
     return FRAME_HEADER.pack(len(payload)) + payload
 
 
+def strip_utf8_bom(data: bytes) -> bytes:
+    return data[3:] if data.startswith(b"\xef\xbb\xbf") else data
+
+
 def truncate_utf8(value: Any, maximum_bytes: int) -> tuple[str, bool]:
     text = value if isinstance(value, str) else str(value)
     encoded = text.encode("utf-8")
@@ -2041,6 +2045,9 @@ class ScientBridge:
             raise SourceConflict(
                 f"The source file '{source_context.get('filePath')}' exceeds the bridge code limit."
             )
+        # The server decodes the file as UTF-8 text, which drops a byte order mark, so the code
+        # and its hash never carry one. Python ignores it too; Windows editors often write it.
+        source_bytes = strip_utf8_bom(source_bytes)
         expected = source_context.get("sourceBytesHash")
         digest = hashlib.sha256(source_bytes).hexdigest()
         expected_values = {digest, f"sha256:{digest}"}

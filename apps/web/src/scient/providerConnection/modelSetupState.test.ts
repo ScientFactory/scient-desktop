@@ -3,7 +3,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { getProviderStatusBannerKey } from "../../components/chat/ProviderStatusBanner";
-import { cannotAnswerUntilSetUp, needsFirstModel } from "./modelSetupState";
+import { cannotAnswerUntilSetUp, needsUsableModel } from "./modelSetupState";
 
 const emptyScient: ServerProvider = {
   instanceId: ProviderInstanceId.make("scient"),
@@ -28,18 +28,39 @@ const codex: ServerProvider = {
 
 describe("an agent with no model yet", () => {
   it("is a setup step, with no banner in the chat", () => {
-    expect(needsFirstModel(emptyScient)).toBe(true);
+    expect(needsUsableModel(emptyScient)).toBe(true);
     expect(cannotAnswerUntilSetUp(emptyScient)).toBe(true);
     expect(getProviderStatusBannerKey(emptyScient)).toBeNull();
   });
 
+  it("is still a setup step while every listed model is unavailable", () => {
+    const gone = {
+      slug: "ollama/llama",
+      name: "Llama",
+      isCustom: false,
+      capabilities: null,
+      unavailableReason: "No longer reported as available by this provider.",
+    };
+    const listed = { ...emptyScient, models: [gone] };
+    expect(cannotAnswerUntilSetUp(listed, "ollama/llama")).toBe(true);
+    expect(getProviderStatusBannerKey(listed)).toBeNull();
+    const { unavailableReason: _, ...running } = gone;
+    expect(needsUsableModel({ ...listed, models: [gone, running] })).toBe(false);
+  });
+
   it.each<[string, Partial<ServerProvider>]>([
     ["its models are still loading", { probePending: true }],
-    ["an earlier check's models are kept", { modelsRetained: true }],
+    [
+      "an earlier check's models are kept",
+      {
+        modelsRetained: true,
+        models: [{ slug: "ollama/llama", name: "Llama", isCustom: false, capabilities: null }],
+      },
+    ],
     ["its check failed", { status: "error" }],
     ["it is another agent's warning", { driver: codex.driver, auth: codex.auth }],
   ])("is not reported when %s", (_reason, overrides) => {
-    expect(needsFirstModel({ ...emptyScient, ...overrides })).toBe(false);
+    expect(needsUsableModel({ ...emptyScient, ...overrides })).toBe(false);
   });
 });
 

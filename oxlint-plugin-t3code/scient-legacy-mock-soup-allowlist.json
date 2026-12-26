@@ -610,7 +610,6 @@
   "apps/web/src/scient/markdownEditor/persistence/useMarkdownPersistenceGuards.test.ts",
   "apps/web/src/scient/markdownEditor/persistence/useMarkdownPersistenceLease.browser.test.tsx",
   "apps/web/src/scient/math/ScientMath.test.ts",
-  "apps/web/src/scient/multiWindow/composerDraftSync.test.ts",
   "apps/web/src/scient/multiWindow/rightPanelSync.test.ts",
   "apps/web/src/scient/notebook/ScientNotebookSurface.browser.test.tsx",
   "apps/web/src/scient/onboarding/ScientProjectImportAction.browser.test.tsx",

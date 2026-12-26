@@ -159,12 +159,13 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
         providerRuntimeMode("full-access", provider.supportedRuntimeModes) !== "full-access"
       )
         return [];
+      const models = provider.models.filter((m) => !m.unavailableReason);
       const model =
-        provider.models.find(
+        models.find(
           (m) => provider.instanceId === preferred?.instanceId && m.slug === preferred.model,
         ) ??
-        provider.models.find((m) => m.isDefault) ??
-        provider.models.find((m) => !m.isLegacy);
+        models.find((m) => m.isDefault) ??
+        models.find((m) => !m.isLegacy);
       return model
         ? [
             {
@@ -188,7 +189,9 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
               defaultAgent: p.defaultModelSelection.instanceId,
               ...(providers
                 .find((provider) => provider.instanceId === p.defaultModelSelection?.instanceId)
-                ?.models.some((m) => m.slug === p.defaultModelSelection?.model)
+                ?.models.some(
+                  (m) => m.slug === p.defaultModelSelection?.model && !m.unavailableReason,
+                )
                 ? { defaultModel: p.defaultModelSelection.model }
                 : {}),
             }

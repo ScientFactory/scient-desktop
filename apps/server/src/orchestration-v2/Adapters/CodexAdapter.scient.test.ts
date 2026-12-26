@@ -5429,6 +5429,7 @@ describe("CodexAdapter Scient MCP servers and approvals", () => {
     const params = CodexAdapter.codexThreadRuntimeParams({
       backgroundCompaction: false,
       lateBackgroundCompaction: false,
+      mcpToolRefresh: false,
       threadId: null,
       mcpSession: {
         environmentId: EnvironmentId.make("environment-codex-connectors"),

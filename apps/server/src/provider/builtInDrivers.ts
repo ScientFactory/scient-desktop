@@ -1,6 +1,7 @@
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
+import type { CopilotDriverEnv } from "@t3tools/provider-copilot/server";
 import type { CursorDriverEnv } from "@t3tools/provider-cursor/server";
 import type { FxDriverEnv } from "@t3tools/provider-fx/server";
 import type { KiroDriverEnv } from "@t3tools/provider-kiro/server";
@@ -19,6 +20,7 @@ import {
   KiroDriver,
   type AcpRegistryCompositionEnv,
 } from "./AppProviderDriverComposition.ts";
+import { CopilotDriver } from "./CopilotDriverComposition.ts";
 import { OpenCodeDriver, type OpenCodeCompositionEnv } from "./OpenCodeDriverComposition.ts";
 import { PiDriver, type PiCompositionRequirements } from "./PiDriverComposition.ts";
 // SCIENT-FORK:START Scient Muse application composition
@@ -31,6 +33,7 @@ export type BuiltInDriversEnv =
   | AntigravityDriverEnv
   | ClaudeDriverEnv
   | CodexDriverEnv
+  | CopilotDriverEnv
   | CursorDriverEnv
   | CursorDriverCompositionEnv
   | DroidDriverEnv
@@ -53,6 +56,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   DroidDriver,
   FxDriver,
   OpenCodeDriver,
+  CopilotDriver,
   KiroDriver,
   OmpDriver,
   PiDriver,
@@ -67,6 +71,7 @@ export type BuiltInUsageReadersEnv =
   | ProviderUsageReaderEnv<typeof AntigravityDriver>
   | ProviderUsageReaderEnv<typeof CursorDriver>
   | ProviderUsageReaderEnv<typeof PiDriver>
+  | ProviderUsageReaderEnv<typeof CopilotDriver>
   | ProviderUsageReaderEnv<typeof MuseDriver>
   // SCIENT-FORK:START Scient Agent token history
   | ProviderUsageReaderEnv<typeof ScientAgentDriver>;
@@ -80,6 +85,7 @@ export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
   ClaudeDriver,
   CodexDriver,
   PiDriver,
+  CopilotDriver,
   OpenCodeDriver,
   MuseDriver,
   AntigravityDriver,

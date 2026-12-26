@@ -35,12 +35,24 @@ export interface AddonSkillContribution {
   readonly addonId: string;
   readonly addonVersion: string;
   readonly releases: ReadonlyArray<SkillRelease>;
+  /**
+   * The person added this add-on as a plugin package, so its skills start on like a personal
+   * skill's. Legacy `scient.plugin.json` bundles keep their skills off until turned on.
+   */
+  readonly activeByDefault?: boolean;
+  /**
+   * Lowercase names of releases that another skill already had when this add-on brought them, with
+   * when that was. Any other skill of that name comes first; among these, the earliest.
+   */
+  readonly yields?: Readonly<Record<string, string>>;
 }
 
 export interface AddonSkillRejection {
   readonly addonId: string;
   readonly skillId: string;
   readonly message: string;
+  /** Set when a skill in use has its name: this one is used once that one is gone. */
+  readonly nameTaken?: { readonly name: string; readonly origin: string };
 }
 
 /** A personal skill withheld because its name is already taken. */
@@ -60,6 +72,8 @@ export interface ScientSkillRegistryShape {
   readonly replaceAddonReleases: (
     contributions: ReadonlyArray<AddonSkillContribution>,
   ) => Effect.Effect<ReadonlyArray<AddonSkillRejection>>;
+  /** Add-on skills withheld now; this changes when personal skills come or go, too. */
+  readonly addonRejections: Effect.Effect<ReadonlyArray<AddonSkillRejection>>;
   /**
    * Replace every personal skill (origin `personal`). Scient and add-on skills keep their
    * names: a personal skill with a taken name is withheld and reported.
@@ -74,17 +88,18 @@ export interface ScientSkillRegistryShape {
 const makeView = (
   catalog: SkillCatalog,
   defaultActiveById: ReadonlyMap<string, boolean>,
+  activeAddonOrigins: ReadonlySet<string> = new Set(),
 ): ScientSkillCatalogView => {
   const byReleaseKey = catalogByReleaseKey(catalog);
   return {
     catalog,
     resolveReleaseKey: (releaseKey) => byReleaseKey.get(releaseKey),
-    // Shipping defaults are Scient-owned; an add-on can never be active by default. A personal
-    // skill was added on purpose, by the user or for them, so it starts on.
+    // Shipping defaults are Scient-owned; a legacy add-on bundle is never active by default. A
+    // personal skill or a plugin package's skill was added on purpose, so it starts on.
     defaultActive: (release) =>
       release.origin === "scient"
         ? (defaultActiveById.get(release.id) ?? false)
-        : release.origin === "personal",
+        : release.origin === "personal" || activeAddonOrigins.has(release.origin),
   };
 };
 
@@ -93,15 +108,15 @@ const makeRegistry = (
   defaultActiveById: ReadonlyMap<string, boolean> = new Map(),
 ): ScientSkillRegistryShape => {
   let view = makeView(base, defaultActiveById);
-  let addonReleases: ReadonlyArray<SkillRelease> = [];
+  let addonContributions: ReadonlyArray<AddonSkillContribution> = [];
+  let addonRejections: ReadonlyArray<AddonSkillRejection> = [];
+  let activeAddonOrigins: ReadonlySet<string> = new Set();
   // Every personal skill on disk; which are published depends on the current add-ons.
   let personalCandidates: ReadonlyArray<SkillRelease> = [];
   let personalRejections: ReadonlyArray<PersonalSkillRejection> = [];
-  const acceptPersonal = () => {
+  const acceptPersonal = (taken: ReadonlyArray<SkillRelease>) => {
     const rejections: PersonalSkillRejection[] = [];
-    const takenNames = new Set(
-      [...base.releases, ...addonReleases].map((release) => release.name.toLowerCase()),
-    );
+    const takenNames = new Set(taken.map((release) => release.name.toLowerCase()));
     const accepted: SkillRelease[] = [];
     for (const release of personalCandidates) {
       if (release.origin !== "personal") {
@@ -121,56 +136,94 @@ const makeRegistry = (
     personalRejections = rejections;
     return accepted;
   };
+  /** Add-on skills beside `taken`: those that keep their name, or those that yield it. */
+  const acceptAddons = (
+    taken: ReadonlyArray<SkillRelease>,
+    yielding: boolean,
+    rejections: AddonSkillRejection[],
+  ) => {
+    const byId = new Set(taken.map((release) => release.id));
+    const byName = new Map(taken.map((release) => [release.name.toLowerCase(), release]));
+    const accepted: Array<{ readonly source: string; readonly release: SkillRelease }> = [];
+    const offered = addonContributions.flatMap((contribution) => {
+      const origin = skillOriginKey({
+        kind: "addon",
+        addonId: contribution.addonId,
+        addonVersion: contribution.addonVersion,
+      });
+      return contribution.releases.flatMap((release) => {
+        const since = contribution.yields?.[release.name.toLowerCase()];
+        return (since !== undefined) === yielding
+          ? [{ addonId: contribution.addonId, origin, release, since: since ?? "" }]
+          : [];
+      });
+    });
+    for (const { addonId, origin, release } of offered.sort(
+      (left, right) =>
+        compareStrings(left.since, right.since) || compareStrings(left.addonId, right.addonId),
+    )) {
+      const reject = (message: string, holder?: SkillRelease) =>
+        rejections.push({
+          addonId,
+          skillId: release.id,
+          message,
+          ...(holder === undefined
+            ? {}
+            : { nameTaken: { name: release.name, origin: holder.origin } }),
+        });
+      if (release.origin !== origin) {
+        reject(`Skill '${release.id}' does not carry origin '${origin}'.`);
+        continue;
+      }
+      if (byId.has(release.id)) {
+        reject(`Skill id '${release.id}' is already registered.`);
+        continue;
+      }
+      const holder = byName.get(release.name.toLowerCase());
+      if (holder !== undefined) {
+        reject(`Skill name '${release.name}' is already registered.`, holder);
+        continue;
+      }
+      byId.add(release.id);
+      byName.set(release.name.toLowerCase(), release);
+      accepted.push({ source: `${origin}/${release.id}`, release });
+    }
+    return createSkillCatalog(accepted).releases;
+  };
   const publish = () => {
-    const releases = [...base.releases, ...addonReleases, ...acceptPersonal()].sort(
+    const rejections: AddonSkillRejection[] = [];
+    const kept = [...base.releases, ...acceptAddons(base.releases, false, rejections)];
+    const named = [...kept, ...acceptPersonal(kept)];
+    const releases = [...named, ...acceptAddons(named, true, rejections)].sort(
       (left, right) =>
         compareStrings(left.id, right.id) ||
         compareStrings(right.version, left.version) ||
         compareStrings(left.digest, right.digest),
     );
+    addonRejections = rejections;
     view = makeView(
       Object.freeze({ releases: Object.freeze(releases), diagnostics: base.diagnostics }),
       defaultActiveById,
+      activeAddonOrigins,
     );
   };
 
   const replaceAddonReleases: ScientSkillRegistryShape["replaceAddonReleases"] = (contributions) =>
     Effect.sync(() => {
-      const rejections: AddonSkillRejection[] = [];
-      const takenIds = new Set(base.releases.map((release) => release.id));
-      const takenNames = new Set(base.releases.map((release) => release.name.toLowerCase()));
-      const accepted: Array<{ readonly source: string; readonly release: SkillRelease }> = [];
-      for (const contribution of [...contributions].sort((left, right) =>
-        compareStrings(left.addonId, right.addonId),
-      )) {
-        const origin = skillOriginKey({
-          kind: "addon",
-          addonId: contribution.addonId,
-          addonVersion: contribution.addonVersion,
-        });
-        for (const release of contribution.releases) {
-          const reject = (message: string) =>
-            rejections.push({ addonId: contribution.addonId, skillId: release.id, message });
-          if (release.origin !== origin) {
-            reject(`Skill '${release.id}' does not carry origin '${origin}'.`);
-            continue;
-          }
-          if (takenIds.has(release.id)) {
-            reject(`Skill id '${release.id}' is already registered.`);
-            continue;
-          }
-          if (takenNames.has(release.name.toLowerCase())) {
-            reject(`Skill name '${release.name}' is already registered.`);
-            continue;
-          }
-          takenIds.add(release.id);
-          takenNames.add(release.name.toLowerCase());
-          accepted.push({ source: `${origin}/${release.id}`, release });
-        }
-      }
-      addonReleases = createSkillCatalog(accepted).releases;
+      addonContributions = contributions;
+      activeAddonOrigins = new Set(
+        contributions
+          .filter((contribution) => contribution.activeByDefault === true)
+          .map((contribution) =>
+            skillOriginKey({
+              kind: "addon",
+              addonId: contribution.addonId,
+              addonVersion: contribution.addonVersion,
+            }),
+          ),
+      );
       publish();
-      return rejections;
+      return addonRejections;
     });
 
   const replacePersonalReleases: ScientSkillRegistryShape["replacePersonalReleases"] = (releases) =>
@@ -184,6 +237,7 @@ const makeRegistry = (
     current: Effect.sync(() => view),
     replaceAddonReleases,
     replacePersonalReleases,
+    addonRejections: Effect.sync(() => addonRejections),
     personalRejections: Effect.sync(() => personalRejections),
   };
 };

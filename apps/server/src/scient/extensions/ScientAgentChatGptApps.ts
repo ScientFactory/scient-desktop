@@ -16,6 +16,7 @@ import {
 } from "../../provider/omp/OmpExecutableGate.ts";
 import {
   SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV,
+  scientAgentAgentPlugins,
   scientAgentEnableSources,
   scientAgentHostCommands,
   scientAgentHostEnvironment,
@@ -110,6 +111,7 @@ const runtimeInfo = Effect.fn("scientAgentRuntimeInfo")(function* (
     scientAgentEnableSources(info).includes("codex-plugins");
   return {
     resolved,
+    agentPlugins: runtime === undefined ? undefined : scientAgentAgentPlugins(info),
     runsApps: runtime !== undefined && scientAgentHostCommands(info).includes("apps"),
     codexPlugins,
     codexRemotePlugins:
@@ -123,6 +125,11 @@ const DisabledSources = Schema.decodeUnknownOption(
 );
 
 export interface ScientAgentCapabilities {
+  /** Package support reported by the build, including whether it accepts host hook roots. */
+  readonly agentPlugins?: {
+    readonly versions: ReadonlyArray<string>;
+    readonly components: ReadonlyArray<string>;
+  };
   readonly runsApps: boolean;
   readonly codexPlugins: boolean;
   /** It also loads the Codex plugins from OpenAI's online catalogs that Scient lists for it. */
@@ -130,33 +137,40 @@ export interface ScientAgentCapabilities {
 }
 
 /**
- * From one runtime-info read: ChatGPT apps, and Codex's plugins (online-catalog ones too when the
- * build reads Scient's list) unless `disabledProviders` turns that source off.
+ * From one runtime-info read: ChatGPT apps, Agent Plugins support, and Codex's plugins
+ * (online-catalog ones too when the build reads Scient's list), the last two unless
+ * `disabledProviders` turns that source off.
  * `undefined` when it could not be read, so callers keep what they last knew.
  */
 export const scientAgentCapabilities = Effect.fn("scientAgentCapabilities")(
   function* (executable: string, env: NodeJS.ProcessEnv, cwd: string) {
-    const { resolved, runsApps, codexPlugins, codexRemotePlugins } = yield* runtimeInfo(
-      executable,
-      env,
-      cwd,
-    );
-    if (!codexPlugins) return { runsApps, codexPlugins: false, codexRemotePlugins: false };
+    const { resolved, agentPlugins, runsApps, codexPlugins, codexRemotePlugins } =
+      yield* runtimeInfo(executable, env, cwd);
+    if (!codexPlugins && agentPlugins === undefined)
+      return { runsApps, codexPlugins: false, codexRemotePlugins: false };
     const disabled = yield* runProviderPluginCommand(resolved, env, cwd, [
       "config",
       "get",
       "disabledProviders",
       "--json",
-    ]);
+    ]).pipe(Effect.option);
     // The answer is the last top-level JSON object, which the agent indents over several lines,
     // after anything it logged first.
-    const lines = disabled.trim().split("\n");
+    const lines = disabled._tag === "Some" ? disabled.value.trim().split("\n") : [];
     const sources = DisabledSources(
       lines.slice(lines.findLastIndex((line) => line.startsWith("{"))).join("\n"),
     );
-    if (sources._tag === "None") return undefined;
-    const enabled = !sources.value.value.includes("codex-plugins");
-    return { runsApps, codexPlugins: enabled, codexRemotePlugins: enabled && codexRemotePlugins };
+    // A build without Codex's plugins never needed this answer; its package support still counts.
+    if (sources._tag === "None" && codexPlugins) return undefined;
+    const off = sources._tag === "Some" ? sources.value.value : [];
+    const codexOn = codexPlugins && !off.includes("codex-plugins");
+    return {
+      // Turned off there, it runs no package hooks, Scient's included.
+      ...(agentPlugins === undefined || off.includes("agent-plugins") ? {} : { agentPlugins }),
+      runsApps,
+      codexPlugins: codexOn,
+      codexRemotePlugins: codexOn && codexRemotePlugins,
+    };
   },
   Effect.scoped,
   Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.undefined }),

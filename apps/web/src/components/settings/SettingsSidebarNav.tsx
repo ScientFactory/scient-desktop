@@ -185,9 +185,7 @@ const settingsNavGroupsForPlatform = (hasSecretProvidersEnvironment: boolean) =>
     ? SETTINGS_NAV_GROUPS_WITH_SECRETS
     : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
 // Every page, so a page section list follows whichever page is open.
-const SETTINGS_NAV_ITEMS = SETTINGS_NAV_GROUPS_WITH_SECRETS.flatMap((group) =>
-  group.paths.map((to) => ({ to, label: SETTINGS_SECTION_LABELS[to] })),
-);
+const SETTINGS_NAV_PATHS = SETTINGS_NAV_GROUPS_WITH_SECRETS.flatMap((group) => group.paths);
 // SCIENT-FORK:END
 
 // Detail pages without a nav entry highlight the page that links to them.
@@ -234,7 +232,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroupsForPlatform(useHasSecretProvidersEnvironment());
-  const renderPageSections = useScientSettingsNavigation(pathname, SETTINGS_NAV_ITEMS);
+  const renderPageSections = useScientSettingsNavigation(pathname, SETTINGS_NAV_PATHS);
   // SCIENT-FORK:START — Scient Accounts: search follows server availability.
   const results = searchSettings(query, searchableItems, m).filter(
     (item) => item.to !== "/settings/accounts" || accountsAvailable,

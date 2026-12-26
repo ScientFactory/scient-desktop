@@ -72,6 +72,8 @@ import { layerNoWorkspaceBindings } from "../scient/projectScope/WorkspaceBindin
 import { makeScientToolListLayer } from "./ScientMcpProtocol.ts";
 // SCIENT-FORK:END
 import * as McpClientInput from "./McpClientInput.ts";
+// SCIENT-FORK
+import { treeBudget } from "../scient/browser/SnapshotFocus.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -639,10 +641,12 @@ it.effect("checks each preview_act action against that action's own input", () =
         key: "Enter",
       });
       expect(click.isError).toBe(false);
-      expect(inputs[0]).toEqual({ locator: "text=Send" });
+      // SCIENT-FORK: Clicks and typing carry how long to wait for their target.
+      expect(inputs[0]).toEqual({ locator: "text=Send", targetWaitMs: 3_000 });
 
       yield* callTool("preview_act", { action: "type", selector: "#name", text: "Ada" });
-      expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada" });
+      // SCIENT-FORK
+      expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada", targetWaitMs: 3_000 });
     }),
   ).pipe(Effect.provide(layerTest)),
 );
@@ -789,6 +793,42 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
     }),
   ).pipe(Effect.provide(layerTest)),
 );
+
+// SCIENT-FORK:START
+it.effect("never cuts a tree that fills the room its reply has", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const page = {
+        url: `https://example.test/${"長".repeat(3_000)}`,
+        title: "見出し".repeat(1_000),
+        // The reply cuts this text inside the emoji.
+        visibleText: `${"本文\n".repeat(666)}a🧪${"本文\n".repeat(4_000)}`,
+      };
+      const { data, ...screenshot } = snapshotResult.screenshot;
+      const accessibilityTree = "x".repeat(
+        treeBudget({ ...snapshotResult, ...page, screenshot }) - 2,
+      );
+      yield* serveSnapshots("mcp-chosen-tree", {
+        ...snapshotResult,
+        ...page,
+        screenshot: { ...screenshot, data },
+        accessibilityTree,
+        consoleEntries: Array.from({ length: 100 }, () => ({
+          level: "log",
+          text: "entry ".repeat(80),
+          timestamp: "t",
+        })),
+      });
+      // The saved picture's path comes with the page, not instead of some of it.
+      const result = yield* callSnapshot({ includeImage: true, save: true });
+      expect(result.structuredContent).toMatchObject({
+        accessibilityTree,
+        screenshotPath: expect.stringContaining("browser-screenshot"),
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+// SCIENT-FORK:END
 
 it.effect("keeps the snapshot text under the agent's output ceiling", () =>
   Effect.scoped(
@@ -1986,6 +2026,15 @@ it.effect("tool_search for pull_request finds the tools that create and merge on
     expect(found.notice).toContain("6 omitted");
   }),
 );
+
+// regression: #64624 Qwen Code's own tool_search answers for T3's and only finds listed tools.
+it("lists scient_submit_output to a proxying client before any search", () => {
+  const exposure = McpToolExposure.make(
+    () => [],
+    () => Effect.void,
+  );
+  expect(exposure.isListed("session", "scient_submit_output", "deferred-proxy")).toBe(true);
+});
 
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
   Effect.scoped(

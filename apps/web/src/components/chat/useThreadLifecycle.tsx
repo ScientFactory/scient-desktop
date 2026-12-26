@@ -91,7 +91,6 @@ import { useForceStopThread } from "./useForceStopThread";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import * as Atom from "effect/reactivity/Atom";
-import { resolveThreadDetailRef } from "../../state/entities";
 import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -110,22 +109,6 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("web-thread-run-stop:empty"),
 );
 
-// SCIENT-FORK:START — a draft's reserved id does not exist yet, and asking the server for it
-// would mark the thread deleted before its first send creates it.
-function useActiveRunStop(
-  ref: ScopedThreadRef | null,
-  shell: EnvironmentThreadShell | null,
-): RunStopPresentation | null {
-  const listedRef = resolveThreadDetailRef(ref, {
-    shellExists: shell !== null,
-    waitForShell: true,
-  });
-  return useAtomValue(
-    listedRef ? environmentThreadDetails.runStopAtom(listedRef) : NO_RUN_STOP_ATOM,
-  );
-}
-// SCIENT-FORK:END
-
 interface ThreadLifecycleInput {
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
@@ -136,6 +119,7 @@ interface ThreadLifecycleInput {
   readonly activeThreadId: ThreadId | null;
   readonly activeThreadRef: ScopedThreadRef | null;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
+  readonly threadDetailRef: ScopedThreadRef | null;
   readonly activeThreadKey: string | null;
   readonly activeThreadShell: EnvironmentThreadShell | null;
   /** The driver of the started thread's provider, which decides its goal controls. */
@@ -196,6 +180,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     // SCIENT-FORK:START
     scheduleComposerFocus,
     // SCIENT-FORK:END
+    threadDetailRef,
     activeThreadKey,
     activeThreadShell,
     threadDriver,
@@ -535,7 +520,17 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     if (intent === undefined) {
       const open = await readLinkedThreadOpen(environmentId, threadEnvironmentId);
       if (superseded()) return;
-      if (open === "linked") {
+      // Work from there took a link from there to here, which never promised one back.
+      const detail =
+        threadDetailRef === null
+          ? null
+          : appAtomRegistry.get(environmentThreadDetails.threadAtom(threadDetailRef))?.projection;
+      const cameFromThere = [
+        activeThread?.delegatedFrom,
+        detail?.thread.launchedFrom,
+        ...(detail?.messages.map((message) => message.linkedSender) ?? []),
+      ].some((from) => from?.environmentId === threadEnvironmentId && from.threadId === threadId);
+      if (open === "linked" || (open === "unavailable" && !cameFromThere)) {
         void navigate({
           to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
           params: linkedThreadRouteParams({ viaEnvironmentId: environmentId, ...threadRef }),
@@ -697,7 +692,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       : null;
 
   const forceStop = useForceStopThread(environmentId);
-  const anyRunStop = useActiveRunStop(activeThreadRef, activeThreadShell);
+  const anyRunStop = useAtomValue(
+    threadDetailRef ? environmentThreadDetails.runStopAtom(threadDetailRef) : NO_RUN_STOP_ATOM,
+  );
   // A background Stop matters only while that work is still pending.
   const runStop = anyRunStop?.background && activeBackgroundTasks.length === 0 ? null : anyRunStop;
   const runStopNow =

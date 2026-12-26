@@ -57,5 +57,17 @@ describe("web pages saved to the Library", () => {
         page({ url: "https://publisher.example/doi/full/10.1002/anie.2024%2F01" }),
       ),
     ).toEqual([{ scheme: "doi", value: "10.1002/anie.2024/01" }]);
+    for (const [content, value] of [
+      ["10.1016/0304-405X(76)90026-X", "10.1016/0304-405x(76)90026-x"],
+      ["10.1234/abc(42)", "10.1234/abc(42)"],
+      [
+        "doi:10.1002/(SICI)1097-4571(199806)49:8<693::AID-ASI4>3.0.CO;2-O",
+        "10.1002/(sici)1097-4571(199806)49:8<693::aid-asi4>3.0.co;2-o",
+      ],
+      ["Journal 12 (2024), 10.1234/abc.", "10.1234/abc"],
+    ] as const)
+      expect(webPageIdentifiers(page({ meta: [{ name: "citation_doi", content }] }))).toEqual([
+        { scheme: "doi", value },
+      ]);
   });
 });

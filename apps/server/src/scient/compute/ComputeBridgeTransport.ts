@@ -543,9 +543,13 @@ export function makeComputeBridgeTransport(
             return failPending(error).pipe(Effect.ignore);
           }
           MutableRef.set(lost, true);
-          const lostEvent: ComputeTransportEvent = { _tag: "lost", reason: lostReason(error) };
+          const reason = lostReason(error);
+          const lostEvent: ComputeTransportEvent = { _tag: "lost", reason };
           const byteLength = estimateEventBytes(lostEvent);
-          return failPending(error).pipe(
+          // A command waiting on the bridge, the startup handshake above all, reports this failure
+          // instead of the event stream, so it carries the bridge's stderr too: that is where a
+          // kernel that could not start explains why.
+          return failPending(transportError(error.operation, reason, error.cause)).pipe(
             Effect.andThen(Queue.offer(events, { event: lostEvent, byteLength })),
             Effect.andThen(Queue.fail(events, error)),
             Effect.andThen(cleanupOwnedProcess("shutdown").pipe(Effect.ignore)),

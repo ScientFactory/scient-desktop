@@ -85,7 +85,7 @@ export function MarkdownTable({ children, dir, ...props }: ComponentProps<"table
       <ScrollArea
         radius="none"
         chainVerticalScroll
-        scrollFade
+        scrollFade="horizontal"
         className="w-full max-w-full"
         dir={tableDirection}
       >

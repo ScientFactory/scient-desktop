@@ -187,6 +187,11 @@ export function createExtensionsAtoms<R, E>(
       tag: WS_METHODS.extensionsConnectorAdd,
       ...mutationLane,
     }),
+    moveSettingsServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:extensions:move-settings-server",
+      tag: WS_METHODS.extensionsSettingsServerMove,
+      ...mutationLane,
+    }),
     updateConnector: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:extensions:update-connector",
       tag: WS_METHODS.extensionsConnectorUpdate,
@@ -308,6 +313,7 @@ export const extensionsDiscoverCatalog = extensionsAtoms.discoverCatalog;
 export const extensionsDiscoverEntry = extensionsAtoms.discoverEntry;
 export const extensionsDiscoverPage = extensionsAtoms.discoverPage;
 export const addConnector = extensionsAtoms.addConnector;
+export const moveSettingsServer = extensionsAtoms.moveSettingsServer;
 export const updateConnector = extensionsAtoms.updateConnector;
 export const removeConnector = extensionsAtoms.removeConnector;
 export const undoConnector = extensionsAtoms.undoConnector;
