@@ -190,6 +190,7 @@ export function ConnectorDetail({
     (auth.type === "oauth" && !origin) ||
     (auth.type === "source-control" && connector.status === "needs-credential") ||
     local?.signIn?.state === "needs-user";
+  const cannotStart = local?.problem ?? local?.missingProgram;
   return (
     <>
       <SettingsSection separated title={gt`Connection`} problem={problem("connection")}>
@@ -242,7 +243,7 @@ export function ConnectorDetail({
             description={local.missing.join(", ")}
           />
         )}
-        {local?.problem && <ListRowLayout label={local.problem} tone="danger" />}
+        {cannotStart && <ListRowLayout label={cannotStart} tone="danger" />}
         {connector.lastError && (
           <ListRowLayout label={gt`Last error`} description={connector.lastError} />
         )}
