@@ -597,12 +597,14 @@ const offeredMove = (url: string, secrets: ReadonlyArray<string | undefined>) =>
 
 type SignInChallenge = NonNullable<Extract<ConnectorAuthRecord, { type: "oauth" }>["challenge"]>;
 
-/** What a refused request said about signing in, less anything that repeats a credential sent. */
+/**
+ * What a refused request said about signing in, less anything that repeats a credential sent
+ * with it: the hints go on to discovery and into the sign-in page's address.
+ */
 const signInChallengeOf = (
-  response: Response,
+  hints: { readonly resourceMetadataUrl?: URL | undefined; readonly scope?: string | undefined },
   secrets: ReadonlyArray<string | undefined>,
 ): SignInChallenge => {
-  const hints = extractWWWAuthenticateParams(response);
   const sent = credentialSet(secrets);
   const kept = (text: string | undefined) =>
     text === undefined || text.trim().length === 0 || isTainted(text, sent)
@@ -2159,7 +2161,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       // have followed a move, and then the answer is another address's.
       yield* requireFirstSignIn(
         record,
-        request.method === "POST" ? signInChallengeOf(first.value, credential.secrets) : undefined,
+        request.method === "POST"
+          ? signInChallengeOf(extractWWWAuthenticateParams(first.value), credential.secrets)
+          : undefined,
       );
       return {
         type: "rejected",
@@ -3322,7 +3326,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }),
     );
     // A handshake that asks for no sign-in can't say where one is; a request it refused did.
-    const challenge = probe.type === "open" ? record.auth.challenge : undefined;
+    const challenge =
+      probe.type === "open"
+        ? record.auth.challenge
+        : probe.type === "auth-required"
+          ? signInChallengeOf(probe, headerSecrets(extra))
+          : undefined;
     if (probe.type === "open" && challenge === undefined) {
       yield* connectWithoutSignIn(record);
       return yield* extensionsError(
@@ -3332,16 +3341,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     if (probe.type !== "auth-required" && probe.type !== "open")
       return yield* probeFailure(probe, record.displayName, headerSecrets(extra));
-    const hints =
-      probe.type === "auth-required"
-        ? probe
-        : {
-            resourceMetadataUrl:
-              challenge?.resourceMetadata !== undefined && URL.canParse(challenge.resourceMetadata)
-                ? new URL(challenge.resourceMetadata)
-                : undefined,
-            scope: challenge?.scope,
-          };
     const entry = yield* loadOAuth(record);
     const started = yield* Effect.tryPromise({
       try: () =>
@@ -3352,8 +3351,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           material: entry?.material ?? emptyOAuthMaterial,
           fetch: controlFetch(signInPolicyOf(record), lifetimeOf(record.connectorId)),
           policy: signInPolicyOf(record),
-          resourceMetadataUrl: hints.resourceMetadataUrl,
-          scope: hints.scope,
+          resourceMetadataUrl:
+            challenge?.resourceMetadata !== undefined && URL.canParse(challenge.resourceMetadata)
+              ? new URL(challenge.resourceMetadata)
+              : undefined,
+          scope: challenge?.scope,
         }),
       catch: (error) =>
         isConnectorOAuthError(error)

@@ -128,6 +128,8 @@ interface FakeVendor {
   callsNeedSignIn?: boolean;
   /** The `x-tenant-key` a key service at `/gh/mcp` also asks for. */
   tenantKey?: string;
+  /** Where a `/secure/mcp` refusal repeats the `x-tenant-key` it was sent. */
+  echoKeyIn?: "scope" | "encoded scope" | "metadata address";
   validTokens: Set<string>;
   accessTokenTtlSeconds: number;
   refreshMode: "ok" | "invalid_grant" | "unavailable";
@@ -223,8 +225,20 @@ const authServerMetadata = (issuer: string) => ({
 const sse = (message: unknown) => `event: message\ndata: ${JSON.stringify(message)}\n\n`;
 
 /** What a refused request is told about signing in; a refused call names its own document. */
-const signInChallenge = (document: "secure/mcp" | "calls", scope: string) =>
-  `Bearer resource_metadata="${vendor.base}/.well-known/oauth-protected-resource/${document}", scope="${scope}"`;
+const signInChallenge = (
+  request: NodeHttp.IncomingMessage,
+  document: "secure/mcp" | "calls",
+  scope: string,
+) => {
+  const key = String(request.headers["x-tenant-key"]);
+  const echo = {
+    scope: ` ${key}`,
+    "encoded scope": ` ${Buffer.from(key).toString("base64")}`,
+    "metadata address": `/${key}`,
+  };
+  const at = vendor.echoKeyIn;
+  return `Bearer resource_metadata="${vendor.base}/.well-known/oauth-protected-resource/${document}${at === "metadata address" ? echo[at] : ""}", scope="${scope}${at === undefined || at === "metadata address" ? "" : echo[at]}"`;
+};
 
 const handleMcp = async (
   request: NodeHttp.IncomingMessage,
@@ -294,7 +308,7 @@ const handleMcp = async (
     message.method === "tools/call" &&
     !vendor.validTokens.has(authorization.replace(/^Bearer /, ""))
   ) {
-    response.writeHead(401, { "www-authenticate": signInChallenge("calls", "calls") });
+    response.writeHead(401, { "www-authenticate": signInChallenge(request, "calls", "calls") });
     return void response.end();
   }
   switch (message.method) {
@@ -559,7 +573,7 @@ const handleVendor = async (
   }
   if (url.pathname.startsWith("/secure/mcp")) {
     if (vendor.allowAnonymous) return handleMcp(request, response, undefined);
-    return handleMcp(request, response, signInChallenge("secure/mcp", "read"));
+    return handleMcp(request, response, signInChallenge(request, "secure/mcp", "read"));
   }
   switch (url.pathname) {
     case "/tenant/mcp":
@@ -1461,6 +1475,40 @@ describe("connector OAuth sign-in", () => {
       });
       expect(yield* challenges).toEqual([undefined, undefined]);
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["handshake", "tool call"] as const)(
+    "starts no sign-in from a refused %s's hint that repeats a header key",
+    (refused) =>
+      Effect.gen(function* () {
+        const key = "tenant-secret-value";
+        const repeats = (text: string) =>
+          text.includes(key) || text.includes(Buffer.from(key).toString("base64"));
+        if (refused === "tool call") {
+          vendor.allowAnonymous = true;
+          vendor.callsNeedSignIn = true;
+        }
+        const harness = yield* makeHarness();
+        for (const echoKeyIn of ["scope", "encoded scope", "metadata address"] as const) {
+          vendor.echoKeyIn = echoKeyIn;
+          const { connector } = yield* harness.runtime.add({
+            target: { type: "url", url: `${vendor.base}/secure/mcp/${echoKeyIn.length}` },
+            headers: [{ name: "X-Tenant-Key", value: key, secret: true }],
+          });
+          harness.delivered.add(connector.connectorId);
+          if (refused === "tool call")
+            yield* readText(yield* harness.proxy(connector.connectorId, toolCall(1)));
+          const { authorizationUrl } = yield* harness.runtime.startSignIn({
+            connectorId: connector.connectorId,
+            callbackOrigin: CALLBACK_ORIGIN,
+          });
+          expect(repeats(decodeURIComponent(authorizationUrl)), echoKeyIn).toBe(false);
+        }
+        expect(vendor.requests.filter(repeats)).toEqual([]);
+        expect(
+          repeats(yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"))),
+        ).toBe(false);
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("says a service has no sign-in when it refuses the handshake and describes none", () =>
