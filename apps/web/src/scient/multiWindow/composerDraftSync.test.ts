@@ -473,8 +473,8 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it.each(["send", "flush before send", "undo and erase"])(
-    "keeps a second clear separate from the reply waiting for cleanup (%s)",
+  it.each(["send", "erase and type", "undo and erase", "undo after another reply"])(
+    "distinguishes a second send from editing the reply during cleanup (%s)",
     async (action) => {
       const storage = sharedLocalStorage();
       using sender = await openDraftWindow(storage);
@@ -488,14 +488,24 @@ describe("composer drafts across app windows", () => {
       editor.flush();
       sender.receiveStorageEvent();
       expect(sender.prompt("shared")).toBe("Original late");
-      if (action === "undo and erase") {
+      if (action === "undo after another reply") {
+        sender.setPrompt("shared", "");
+        editor.setPrompt("shared", "Original late 2");
+        editor.flush();
+        upload.resolve();
+        await upload.promise;
+        await Promise.resolve();
+        sender.receiveStorageEvent();
+        expect(sender.prompt("shared")).toBe("Original late 2");
+      }
+      if (action.startsWith("undo")) {
         editor.setPrompt("shared", "Original");
         editor.flush();
-        sender.receiveStorageEvent();
         sender.setPrompt("shared", "");
+        sender.receiveStorageEvent();
       } else {
-        if (action === "flush before send") sender.flush();
-        state.clearComposerContent(ref, { sent: true });
+        if (action === "send") state.clearComposerContent(ref, { sent: true });
+        else sender.setPrompt("shared", "");
         const remote = editor.store.getState();
         remote.addImage(ref, {
           ...other,
@@ -507,7 +517,7 @@ describe("composer drafts across app windows", () => {
         editor.flush();
         sender.setPrompt("shared", "Next");
       }
-      upload.resolve();
+      if (action !== "undo after another reply") upload.resolve();
       await upload.promise;
       sender.flush();
       await Promise.resolve();
@@ -515,7 +525,13 @@ describe("composer drafts across app windows", () => {
       using reopened = await openDraftWindow(storage);
       for (const app of [sender, editor, reopened]) {
         const draft = app.store.getState().getComposerDraft(ref);
-        if (action === "undo and erase") expect(draft).toBeNull();
+        if (action.startsWith("undo")) expect(draft).toBeNull();
+        else if (action === "erase and type")
+          expect(draft).toMatchObject({
+            prompt: "Next",
+            images: [{ id: other.id }],
+            persistedAttachments: [{ id: other.id, dataUrl: changed.dataUrl }],
+          });
         else expect(draft).toMatchObject({ prompt: "Next", images: [], persistedAttachments: [] });
       }
     },

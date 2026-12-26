@@ -332,7 +332,7 @@ export function createComposerDraftCrossWindowSync<
   readonly key: string;
   readonly version: number;
   readonly saveFallback: () => void;
-  readonly clearedKeys: ReadonlySet<string>;
+  readonly clearedKeys: Set<string>;
   readonly emptyDraft: () => ComposerThreadDraftState;
   readonly hasLiveContent: (draft: ComposerThreadDraftState | undefined) => boolean;
   readonly hasContent: (draft: P["draftsByThreadKey"][string]) => boolean;
@@ -1194,8 +1194,6 @@ export function createComposerDraftCrossWindowSync<
       if (applyingRemote) return;
       markChangedKeys(next.draftsByThreadKey, previous.draftsByThreadKey, (key) => {
         const adopted = adoptedReplies.get(key);
-        // A second clear starts a new message, even before the cleanup write.
-        if (adopted && !options.hasLiveContent(next.draftsByThreadKey[key])) adopted.active = false;
         if (adopted && deleteIfUnchanged.draftsByThreadKey.has(key)) {
           const { reply } = adopted;
           synced.draftsByThreadKey.set(key, reply);
@@ -1247,6 +1245,14 @@ export function createComposerDraftCrossWindowSync<
     takeBaseline(partialize(store.getState()));
   }
 
+  function markCleared(key: string) {
+    options.clearedKeys.add(key);
+    // Erasing while retyping still edits the same reply. Only an explicit
+    // clear starts a new message before cleanup has finished.
+    const adopted = adoptedReplies.get(key);
+    if (adopted) adopted.active = false;
+  }
+
   function releaseFallback(key: string) {
     dirty.draftsByThreadKey.add(key);
     deleteIfUnchanged.draftsByThreadKey.add(key);
@@ -1296,6 +1302,7 @@ export function createComposerDraftCrossWindowSync<
     readStored,
     restoreHydration,
     hasUnseenImages,
+    markCleared,
     releaseFallback,
     refreshDraft,
   };

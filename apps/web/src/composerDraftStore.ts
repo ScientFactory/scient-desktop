@@ -3629,7 +3629,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               return state;
             }
             // SCIENT-FORK: another window may be typing the first message in an empty session.
-            if (hasComposerDraft || hasDraftThread) composerDraftClearedKeys.add(threadKey);
+            if (hasComposerDraft || hasDraftThread) composerCrossWindowSync.markCleared(threadKey);
             return removeDraftThreadReferences(state, threadKey);
           });
         },
@@ -5003,7 +5003,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (!current) {
             return;
           }
-          composerDraftClearedKeys.add(threadKey);
+          composerCrossWindowSync.markCleared(threadKey);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
             ...composerDraftContent(createEmptyThreadDraft()),
@@ -5050,7 +5050,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!current) {
               return state;
             }
-            composerDraftClearedKeys.add(threadKey);
+            composerCrossWindowSync.markCleared(threadKey);
             for (const image of current.images) {
               revokeObjectPreviewUrl(image.previewUrl);
             }
