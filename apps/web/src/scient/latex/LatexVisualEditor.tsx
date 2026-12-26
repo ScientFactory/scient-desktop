@@ -9778,7 +9778,12 @@ function LatexVisualEditorReady(
           setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
         if (entered !== "none") return true;
         const editor = editorRef.current;
-        const payload = bytes || event.clipboardData?.getData("text/plain");
+        const copied = bytes || event.clipboardData?.getData("text/plain");
+        // Another program's line ends are not this file's: a paste never mixes the two.
+        const payload =
+          copied && !currentSource.current.includes("\r\n")
+            ? copied.replace(/\r\n?/gu, "\n")
+            : copied;
         const trimmed = payload?.trim();
         if (!payload || !trimmed) return false;
         const source = latexEquationPasteSource(
@@ -12422,7 +12427,10 @@ function LatexVisualEditorReady(
     if (node.type.name === "latexRichPreview") {
       const kind = String(node.attrs.kind ?? "object");
       if (kind !== "scientific") {
-        const name = kind[0]!.toUpperCase() + kind.slice(1);
+        // An internal name is not a label: "figureLayout" is a figure.
+        const words =
+          kind === "figureLayout" ? "figure" : kind.replace(/([a-z])([A-Z])/gu, "$1 $2");
+        const name = words[0]!.toUpperCase() + words.slice(1).toLowerCase();
         return at(name, name);
       }
       const environment = node.attrs.environment;
