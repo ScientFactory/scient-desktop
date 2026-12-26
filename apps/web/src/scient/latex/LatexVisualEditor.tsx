@@ -10938,6 +10938,16 @@ function LatexVisualEditorReady(
       const typingFinished = flushTyping();
       const sourceFinished = flushSourceEdit();
       const rawFinished = finishRawCheckpoint.current();
+      // Save committed the field by blurring it. The writer is still in it:
+      // without the focus the next keys would go to the page.
+      if (
+        reason === "save" &&
+        field instanceof HTMLElement &&
+        field !== editor?.view.dom &&
+        field.isConnected &&
+        document.activeElement === document.body
+      )
+        field.focus({ preventScroll: true });
       return typingFinished && sourceFinished && rawFinished && pendingFields.current.size === 0;
     });
     registerBackgroundCommit?.({
