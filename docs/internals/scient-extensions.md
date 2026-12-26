@@ -282,9 +282,12 @@ vendor MCP endpoint (https)
 
 ### Persistent state
 
-`<stateDir>/scient-extensions.json` (versioned schema, formats 2–4,
+`<stateDir>/scient-extensions.json` (versioned schema, formats 2–5,
 atomic write; unreadable entries preserved and written back; a failed load
-never overwrites the file). The reader refuses a file over 4 MiB, so every
+never overwrites the file). The file is written in the oldest format that keeps
+what it holds, so an older build refuses a file it would misread: 3 once a
+connector names its agents, 4 with account labels or project choices, 5 with
+extra request headers. The reader refuses a file over 4 MiB, so every
 write is checked first: a change whose complete encoded file (preserved
 entries included) would exceed 4 MiB fails with `limit-reached` and nothing
 changes, and a format-1 migration that would exceed it is kept in memory
