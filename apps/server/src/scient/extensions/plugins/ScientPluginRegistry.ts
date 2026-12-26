@@ -842,6 +842,12 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     const current = yield* Ref.get(state);
     const records = yield* Effect.forEach(plugins, ({ record }) =>
       encodeInstalledPluginRecord(record).pipe(
+        Effect.tapError((issue) =>
+          Effect.logWarning("A Scient plugin record does not match its schema.", {
+            pluginId: record.pluginId,
+            issue: issue.message,
+          }),
+        ),
         Effect.mapError(() =>
           invalidInput(
             `Scient cannot save the details of plugin '${record.pluginId}', so nothing was changed.`,
