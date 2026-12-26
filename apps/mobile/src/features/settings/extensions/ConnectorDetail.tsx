@@ -139,6 +139,7 @@ export function ConnectorDetail({
   const [key, setKey] = useState("");
   const [savedRevision, setSavedRevision] = useState<number>();
   const result = tested?.revision === authRevision ? tested.result : undefined;
+  const movedTo = result?.movedTo;
   const allowed = connectorActions(connector);
   const problem = (section: string) => (error?.at === section ? error.message : undefined);
   const updateSettings = async (
@@ -167,6 +168,14 @@ export function ConnectorDetail({
     setTested(undefined);
     const answer = await run("test", () => test(target), "connection");
     if (answer?.connectorId === connectorId) setTested({ revision: authRevision, result: answer });
+  };
+  const saveAddress = async (url: string) => {
+    const saved = await run(
+      "move",
+      () => update({ environmentId, input: { connectorId, url } }),
+      "connection",
+    );
+    if (saved) setTested(undefined);
   };
   const open = async (callbackOrigin: string) => {
     setOpening(undefined);
@@ -217,6 +226,14 @@ export function ConnectorDetail({
           <ListRowLayout
             label={m(TEST_OUTCOME_LABELS[result.outcome])}
             {...(result.message ? { description: result.message } : {})}
+          />
+        )}
+        {movedTo && canWrite && (
+          <ListActionRow
+            label={gt`Save new address`}
+            disabled={locked}
+            loading={pending === "move"}
+            onPress={() => void saveAddress(movedTo)}
           />
         )}
         {auth.type === "oauth" && canSignIn && canWrite && origin && (
