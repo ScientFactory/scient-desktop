@@ -113,22 +113,48 @@ function draftImages(draft: Entries): unknown[] {
   return Array.isArray(draft.attachments) ? draft.attachments : [];
 }
 
-// Apply only local edits to the saved list. An unseen picture keeps its place,
-// and a pending replacement uses the saved bytes if they have arrived.
-function mergeDraftImages(local: unknown[], seen: unknown[], saved: unknown[]) {
+function draftFiles(draft: Entries): unknown[] {
+  return Array.isArray(draft.files) ? draft.files : [];
+}
+
+// Apply only local edits to the saved list. A picture replacement supplies new
+// bytes. A file upload only fills in the marker it started from, so it cannot
+// undo another window's removal or replace its newer upload.
+function mergeAttachments(
+  kind: "image" | "file",
+  local: unknown[],
+  seen: unknown[],
+  saved: unknown[],
+) {
   if (sameJson(local, seen)) return saved;
+  if (kind === "file" && sameJson(saved, seen)) return local;
   const byId = (items: unknown[]) => new Map(items.map((item) => [entriesOf(item).id, item]));
   const merged = byId(saved);
   const edits = byId(local);
-  for (const image of seen) {
-    const id = entriesOf(image).id;
+  for (const item of seen) {
+    const id = entriesOf(item).id;
     if (!edits.has(id)) merged.delete(id);
-    else if (sameJson(edits.get(id), image)) edits.delete(id);
+    else if (sameJson(edits.get(id), item) || (kind === "file" && !sameJson(merged.get(id), item)))
+      edits.delete(id);
   }
-  for (const [id, image] of edits) {
-    if (!missingImage(image)) merged.set(id, image);
+  for (const [id, item] of edits) {
+    if (kind === "file" || !missingImage(item)) merged.set(id, item);
   }
   return [...merged.values()];
+}
+
+function withoutRemovedFiles(draft: Entries, files: unknown[]) {
+  let prompt = typeof draft.prompt === "string" ? draft.prompt : "";
+  for (const file of draftFiles(draft)) {
+    const id = entriesOf(file).id;
+    if (typeof id === "string" && !files.some((item) => entriesOf(item).id === id)) {
+      prompt = removeInlineContextReference(
+        prompt,
+        toKindScopedComposerContextId("file", id),
+      ).prompt;
+    }
+  }
+  return prompt;
 }
 
 function retainsIds(current: unknown, previous: unknown): boolean {
@@ -571,12 +597,18 @@ export function createComposerDraftCrossWindowSync<
     const restored =
       cleared &&
       local.some((image) => images.some((seen) => entriesOf(seen).id === entriesOf(image).id));
-    const attachments = mergeDraftImages(
+    const attachments = mergeAttachments(
+      "image",
       local,
       cleared && !restored ? savedImages : images,
       savedImages,
     );
-    if (!hasContent(draft)) {
+    const localFiles = draftFiles(draft);
+    const previousFiles = draftFiles(previous);
+    const files = cleared
+      ? localFiles
+      : mergeAttachments("file", localFiles, previousFiles, draftFiles(saved));
+    if (!hasContent(draft) && !files.length) {
       if (
         !attachments.length &&
         !draft.prompt &&
@@ -585,28 +617,33 @@ export function createComposerDraftCrossWindowSync<
         return own;
       return { prompt: "", ...draft, ...settings, attachments };
     }
-    // An encoder or upload finished while another window edited the draft. Only
-    // carry those records over when both versions still describe the same draft.
-    // Removing an attachment could leave an inline reference in the newer text.
-    if (
+    // An encoder or upload can finish while another window edits the message.
+    // Keep that edit even when the other window also changed the file list.
+    const lostUpload = localFiles.length > 0 && !files.length && !attachments.length;
+    const useSaved =
       !cleared &&
-      hasContent(saved) &&
-      sameJson(saved.files, previous.files) &&
-      sameMessage(
-        { ...previous, attachments: [], files: undefined },
-        { ...draft, attachments: [], files: undefined },
-      ) &&
+      (hasContent(saved) || lostUpload) &&
       retainsIds(draft.attachments, images) &&
-      retainsIds(draft.files, previous.files)
-    ) {
-      return {
-        ...saved,
-        ...settings,
-        attachments,
-        files: draft.files,
-      };
-    }
-    return { ...draft, ...settings, attachments };
+      retainsIds(draft.files, previous.files) &&
+      sameMessage(previous, {
+        ...draft,
+        // Attaching a file can append a reference without editing the text.
+        prompt:
+          saved.prompt === previous.prompt
+            ? draft.prompt
+            : withoutRemovedFiles(draft, previousFiles),
+        attachments: previous.attachments ?? [],
+        files: previous.files,
+      });
+    if (useSaved && !stored) return undefined;
+    const message = useSaved ? saved : draft;
+    return {
+      ...message,
+      ...settings,
+      prompt: withoutRemovedFiles(message, files),
+      attachments,
+      files: files.length ? files : undefined,
+    };
   }
 
   /** Throws when storage cannot be read: a full write then could drop other windows' drafts. */

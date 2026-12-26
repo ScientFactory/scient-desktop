@@ -1504,28 +1504,146 @@ describe("composer drafts across app windows", () => {
     expect(first.store.getState().getComposerDraft(ref)?.runtimeMode).toBe("approval-required");
   });
 
+  function draftFile(id: string): ComposerFileAttachment {
+    const file = new File(["text"], id + ".txt", { type: "text/plain" });
+    return { type: "file", id, name: file.name, mimeType: file.type, sizeBytes: file.size, file };
+  }
+
+  it("keeps sent files and their references out of a reply edited during cleanup", async () => {
+    const storage = sharedLocalStorage();
+    using sender = await openDraftWindow(storage);
+    const ref = threadRef("shared");
+    const state = sender.store.getState();
+    sender.setPrompt("shared", "Original");
+    state.addFiles(ref, [draftFile("pending"), draftFile("uploaded")], { appendReference: true });
+    state.setFileUpload(ref, "uploaded", ENVIRONMENT_ID, "sent");
+    sender.flush();
+    using editor = await openDraftWindow(storage);
+    const upload = Promise.withResolvers<void>();
+    state.clearComposerContent(ref, { sent: true, keepSavedUntil: upload.promise });
+    sender.flush();
+    editor.setPrompt("shared", editor.prompt("shared") + "late");
+    editor.flush();
+    sender.receiveStorageEvent();
+    expect(state.getComposerDraft(ref)?.files).toEqual([]);
+
+    editor.setPrompt("shared", editor.prompt("shared") + "r");
+    sender.flush();
+    editor.receiveStorageEvent();
+    editor.flush();
+    await Promise.resolve();
+    sender.receiveStorageEvent();
+    upload.resolve();
+    await upload.promise;
+    sender.flush();
+    editor.receiveStorageEvent();
+    using reopened = await openDraftWindow(storage);
+    for (const app of [sender, editor, reopened]) {
+      expect(app.store.getState().getComposerDraft(ref)).toMatchObject({
+        prompt: "Original later",
+        files: [],
+      });
+    }
+  });
+
+  it.each(["typing", "erasing", "encoding"])(
+    "keeps another window's new file while %s",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const ref = threadRef("shared");
+      if (action !== "typing") first.setPrompt("shared", "one");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      const file = draftFile("notes");
+      second.store.getState().addFiles(ref, [file]);
+      second.store.getState().setFileUpload(ref, file.id, ENVIRONMENT_ID, "new");
+      if (action === "encoding") second.setPrompt("shared", "two");
+      second.flush();
+      const text = action === "erasing" ? "" : "two";
+      if (action === "encoding") await savePhoto(first, "");
+      else first.setPrompt("shared", text);
+      first.flush();
+      await Promise.resolve();
+      second.receiveStorageEvent();
+      expect(storedPrompts(storage)[threadKey("shared")]).toBe(text);
+      expect(second.store.getState().getComposerDraft(ref)?.files[0]?.file).toBe(file.file);
+      using reopened = await openDraftWindow(storage);
+      for (const app of [first, second, reopened]) {
+        const draft = app.store.getState().getComposerDraft(ref);
+        expect(draft?.files).toMatchObject([{ id: "notes", uploadedAttachmentId: "new" }]);
+        expect(draft?.images).toHaveLength(action === "encoding" ? 1 : 0);
+      }
+    },
+  );
+
+  it("does not restore a sent message when its last file finishes uploading", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    const ref = threadRef("shared");
+    first.setPrompt("shared", "sent");
+    first.store.getState().addFiles(ref, [draftFile("late")], { appendReference: true });
+    first.flush();
+    using second = await openDraftWindow(storage);
+    second.store.getState().clearComposerContent(ref, { sent: true });
+    second.flush();
+    first.store.getState().setFileUpload(ref, "late", ENVIRONMENT_ID, "done");
+    first.flush();
+    expect(readStored(storage).state.draftsByThreadKey[threadKey("shared")]).toBeUndefined();
+  });
+
+  it("keeps both files and the newer text when each window attaches a file", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    const ref = threadRef("shared");
+    using second = await openDraftWindow(storage);
+    const local = draftFile("local");
+    first.store.getState().addFiles(ref, [local], { appendReference: true });
+    second.setPrompt("shared", "newer");
+    second.store.getState().addFiles(ref, [draftFile("remote")], { appendReference: true });
+    second.flush();
+    first.flush();
+    await Promise.resolve();
+    const draft = first.store.getState().getComposerDraft(ref);
+    expect(draft?.prompt).toMatch(/^newer /);
+    expect(draft?.files.map(({ id }) => id)).toEqual(["remote", "local"]);
+    expect(draft?.files[1]?.file).toBe(local.file);
+  });
+
+  it("does not undo a removal when another file upload completes", async () => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    const ref = threadRef("shared");
+    const state = first.store.getState();
+    first.setPrompt("shared", "one");
+    const pending = draftFile("keep");
+    state.addFiles(ref, [draftFile("remove"), pending], { appendReference: true });
+    first.flush();
+    using second = await openDraftWindow(storage);
+    second.store.getState().removeFile(ref, "remove");
+    second.setPrompt("shared", second.prompt("shared") + "two");
+    second.flush();
+    state.setFileUpload(ref, "remove", ENVIRONMENT_ID, "late");
+    state.setFileUpload(ref, "keep", ENVIRONMENT_ID, "done");
+    first.flush();
+    await Promise.resolve();
+    expect(state.getComposerDraft(ref)?.files[0]?.file).toBe(pending.file);
+    using reopened = await openDraftWindow(storage);
+    expect(reopened.store.getState().getComposerDraft(ref)).toMatchObject({
+      prompt: second.prompt("shared"),
+      files: [{ id: "keep", uploadedAttachmentId: "done" }],
+    });
+  });
+
   it.each([true, false])(
     "keeps remote settings and the local file on upload (prompt edit: %s)",
     async (edit) => {
       const storage = sharedLocalStorage();
       using first = await openDraftWindow(storage);
       const ref = threadRef("shared");
-      const file = new File(["text"], "notes.txt", { type: "text/plain" });
+      const attachment = draftFile("notes");
       first.setPrompt("shared", "initial");
-      first.store.getState().addFiles(
-        ref,
-        [
-          {
-            type: "file",
-            id: "notes",
-            name: file.name,
-            mimeType: file.type,
-            sizeBytes: file.size,
-            file,
-          },
-        ],
-        { appendReference: true },
-      );
+      first.store.getState().addFiles(ref, [attachment], { appendReference: true });
       first.flush();
       using second = await openDraftWindow(storage);
       const revised = second.prompt("shared") + (edit ? " revised" : "");
@@ -1538,7 +1656,7 @@ describe("composer drafts across app windows", () => {
       await Promise.resolve();
       second.receiveStorageEvent();
       expect(storedPrompts(storage)[threadKey("shared")]).toBe(revised);
-      expect(first.store.getState().getComposerDraft(ref)?.files[0]?.file).toBe(file);
+      expect(first.store.getState().getComposerDraft(ref)?.files[0]?.file).toBe(attachment.file);
       for (const app of [first, second]) {
         expect(app.prompt("shared")).toBe(revised);
         expect(app.store.getState().getComposerDraft(ref)?.runtimeMode).toBe("approval-required");
