@@ -2653,7 +2653,10 @@ export function partializeComposerDraftStoreState(
     const sending = state.sendingDraftsByThreadKey[threadKey];
     // A reload before the upload finishes would otherwise lose the message the server never got.
     const draft =
-      sending && !composerDraftHasUserContent(live)
+      sending &&
+      !composerDraftHasUserContent(live) &&
+      // SCIENT-FORK: another window may have erased the saved upload.
+      composerCrossWindowSync.shouldSaveFallback(threadKey)
         ? { ...(live ?? sending), ...composerDraftContent(sending) }
         : live;
     if (!draft) continue;

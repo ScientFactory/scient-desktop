@@ -555,6 +555,7 @@ describe("composer drafts across app windows", () => {
 
   it.each([
     { access: "approval-required", picture: true, failed: false },
+    { access: "approval-required", picture: true, failed: false, append: true },
     { access: "approval-required", picture: false, failed: false },
     { access: "full-access", picture: true, failed: false },
     { access: "full-access", picture: false, failed: false },
@@ -562,7 +563,9 @@ describe("composer drafts across app windows", () => {
     { access: "full-access", picture: true, failed: true },
   ] as const)(
     "adopts access chosen in the erasing window before the sender saves again %j",
-    async ({ access, picture, failed }) => {
+    async (scenario) => {
+      const { access, picture, failed } = scenario;
+      const append = "append" in scenario;
       const storage = sharedLocalStorage();
       using sender = await openDraftWindow(storage);
       startDraft(sender);
@@ -587,6 +590,16 @@ describe("composer drafts across app windows", () => {
         runtimeMode: access,
       });
       expect.soft(state.getDraftSession(draftId)?.runtimeMode).toBe(access);
+      if (append) {
+        state.setInteractionMode(draftId, "plan");
+        sender.flush();
+        editor.receiveStorageEvent();
+        const draft = remote.getComposerDraft(draftId)!;
+        expect(draft).toMatchObject({ prompt: "", images: [], interactionMode: "plan" });
+        remote.setPrompt(draftId, draft.prompt + " more");
+        editor.flush();
+        sender.receiveStorageEvent();
+      }
 
       if (failed) {
         expect(sender.canRestore(draftId)).toBe(true);
@@ -606,7 +619,7 @@ describe("composer drafts across app windows", () => {
       using reopened = await openDraftWindow(storage);
       for (const { store } of [sender, reopened]) {
         expect(store.getState().getComposerDraft(failed ? draftId : reserved)).toMatchObject({
-          prompt: failed ? caption : "",
+          prompt: failed ? caption : append ? " more" : "",
           runtimeMode: access,
           images: failed ? [{ id: photo.id }] : [],
           persistedAttachments: failed ? [original] : [],

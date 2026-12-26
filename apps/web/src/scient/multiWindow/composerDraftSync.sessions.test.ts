@@ -1197,7 +1197,7 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it.each(["no flush", "discard first", "upload first", "discard twice", "with picture"])(
+  it.each(["no flush", "discard first", "upload first", "erase", "discard twice", "with picture"])(
     "restores a failed send without the released upload (%s)",
     async (order) => {
       const storage = sharedLocalStorage();
@@ -1210,7 +1210,8 @@ describe("composer drafts across app windows", () => {
         first.flush();
       }
       using editor = await openDraftWindow(storage);
-      if (order !== "upload first") discard(first);
+      const discardDuringUpload = order === "upload first" || order === "erase";
+      if (!discardDuringUpload) discard(first);
       const state = editor.store.getState();
       const snapshot = state.getComposerDraft(draftId)!;
       const upload = Promise.withResolvers<void>();
@@ -1221,7 +1222,13 @@ describe("composer drafts across app windows", () => {
         expect(first.store.getState().getDraftSession(draftId)).not.toBeNull();
         discard(first);
       }
-      if (order === "upload first") {
+      if (order === "erase") {
+        first.store.getState().removeFile(draftId, snapshot.files[0]!.id);
+        first.store.getState().setPrompt(draftId, "");
+        first.flush();
+        editor.receiveStorageEvent();
+      }
+      if (discardDuringUpload) {
         discard(first);
         editor.receiveStorageEvent();
         await Promise.resolve();

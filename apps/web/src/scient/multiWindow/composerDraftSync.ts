@@ -471,6 +471,9 @@ export function createComposerDraftCrossWindowSync<
   // Until the editor adopts the cleaned draft, another keystroke or a failed
   // send can reserialize the original snapshot, including its released uploads.
   const discarded = new Map<string, Entries>();
+  // Once another window erases the saved upload, keep its old file ids for a
+  // subsequent discard without writing the upload back on a settings change.
+  const erasedFallbacks = new Map<string, Entries>();
   let pullFromStorage:
     | ((only?: RefreshKeys, stored?: P | null, recovering?: boolean) => void)
     | undefined;
@@ -538,6 +541,7 @@ export function createComposerDraftCrossWindowSync<
       synced[section].clear();
     }
     discarded.clear();
+    erasedFallbacks.clear();
     dirtyWhole.clear();
     syncedWhole.clear();
     syncedImages.clear();
@@ -727,6 +731,14 @@ export function createComposerDraftCrossWindowSync<
     return sameJson(settings, draftSettings(saved)) ? saved : { ...saved, ...settings };
   }
 
+  function rememberDiscard(key: string) {
+    // A second discard must not replace the original list of released uploads.
+    if (!discarded.has(key)) {
+      discarded.set(key, erasedFallbacks.get(key) ?? entriesOf(synced.draftsByThreadKey.get(key)));
+    }
+    erasedFallbacks.delete(key);
+  }
+
   function wasDiscarded(key: string, stored: P): boolean {
     return (
       synced.draftThreadsByThreadKey.has(key) &&
@@ -745,6 +757,7 @@ export function createComposerDraftCrossWindowSync<
         !options.hasLiveContent(state.draftsByThreadKey[key]) &&
         wasDiscarded(key, stored)
       ) {
+        if (erasedFallbacks.has(key)) rememberDiscard(key);
         markThreadKey(key);
         restore = true;
       }
@@ -856,9 +869,9 @@ export function createComposerDraftCrossWindowSync<
     state: ComposerDraftMemorySections,
   ): P {
     const stored = readStoredOrThrow();
+    if (stored && pullFromStorage) protectSendingDrafts(state, stored);
     const ours = partialize(lastOurs, stored);
     if (!pullFromStorage) return ours;
-    if (stored) protectSendingDrafts(state, stored);
     const snapshot = {
       dirty: Object.fromEntries(
         KEYED_SECTIONS.map((section) => [section, locallyChangedKeys(ours, section)]),
@@ -1329,6 +1342,9 @@ export function createComposerDraftCrossWindowSync<
           // Removing a picture leaves the sent caption in storage. Only adopt it on failure.
           const draft = emptyDraft && !settings && savedDraftAfterClear(key, stored);
           if (draft && !recovering && hasContent(remote[key]) && !savedEdit(key, draft)) continue;
+          if (draft && !hasContent(remote[key]) && current.sendingDraftsByThreadKey[key]) {
+            erasedFallbacks.set(key, entriesOf(synced.draftsByThreadKey.get(key)));
+          }
           // Show the reply before the upload settles so typing appends to it.
           // Keep the cleanup pending if storage still lists the sent attachments.
           let value = remote[key];
@@ -1498,6 +1514,9 @@ export function createComposerDraftCrossWindowSync<
     // Drafts track changes by identity; stringifying image data URLs per change costs too much.
     store.subscribe((next, previous) => {
       if (applyingRemote) return;
+      markChangedKeys(next.sendingDraftsByThreadKey, previous.sendingDraftsByThreadKey, (key) => {
+        erasedFallbacks.delete(key);
+      });
       const markEdit = (key: string) => {
         const session = previous.draftThreadsByThreadKey[key];
         if (
@@ -1584,8 +1603,7 @@ export function createComposerDraftCrossWindowSync<
     if (recovering) {
       // Failure before the first flush still needs the old draft to strip released uploads.
       if (stored && wasDiscarded(key, stored)) {
-        // A second discard must not replace the original list of released uploads.
-        if (!discarded.has(key)) discarded.set(key, entriesOf(synced.draftsByThreadKey.get(key)));
+        rememberDiscard(key);
         return stored;
       }
       releaseFallback(key);
@@ -1623,6 +1641,7 @@ export function createComposerDraftCrossWindowSync<
     readStored,
     restoreHydration,
     shouldKeepDraftSession,
+    shouldSaveFallback: (key: string) => !erasedFallbacks.has(key),
     markCleared,
     releaseFallback,
     refreshDraft,
