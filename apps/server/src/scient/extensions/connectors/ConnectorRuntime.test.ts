@@ -1481,11 +1481,19 @@ describe("connector OAuth sign-in", () => {
       expect(failed.message).toBe(
         "This service has no sign-in that Scient can find. If it needs a key, add it as a request header, or add the service again with an API key.",
       );
-      // The route it names: once the header is saved the service answers, so it is connected.
-      yield* harness.runtime.update({
+      // The route it names. A check that meets a move says so: the save cleared the last error.
+      const save = harness.runtime.update({
         connectorId: added.connector.connectorId,
         headers: [{ name: "X-Tenant-Key", value: "tenant-secret-value", secret: true }],
       });
+      vendor.moves.set("/tenant/mcp", { status: 307, location: "/tenant/mcp/next" });
+      yield* save;
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { status: "needs-auth", lastError: `127.0.0.1 moved to ${vendor.base}/tenant/mcp/next.` },
+      ]);
+      // Once the header is saved and the service answers, it is connected.
+      vendor.moves.delete("/tenant/mcp");
+      yield* save;
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { auth: { type: "none" }, status: "connected" },
       ]);

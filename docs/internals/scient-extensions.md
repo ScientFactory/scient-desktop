@@ -571,12 +571,13 @@ characters (`CONNECTOR_HEADER_NAME` in the contract): the forms, the contract an
 apply that one rule, so a form refuses a name before it sends anything. No redirect carries
 them. Changing them
 cuts running calls and sessions, since they can name another tenant; it is saved on its own,
-never with other changes. Saved values that can't be read can still be replaced, each by a
-typed one. After the save a connector that is not connected is
+never with other changes. Saved values are read only for a header sent without a value, so
+unreadable ones can still be replaced. After the save a connector that is not connected is
 checked once with the new headers: a key connector as Test does, which connects it when the
 service answers or records the refusal again, and one that never signed in by its handshake,
 which connects it without a sign-in if the headers open it. The save stands either way, and
-a check that could not be made (a timeout, a move) becomes the connector's error.
+a check that could not be made becomes the connector's error, for both kinds: a timeout, a
+busy or non-MCP answer, or a move (its new address is left out when it repeats a header key).
 A connector that has them is never taken for a duplicate of another
 connection to its address. State with headers has format 5, which older builds refuse to load
 or write, so none drops them.

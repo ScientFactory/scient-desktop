@@ -4054,7 +4054,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }),
     );
     if (probe.type === "open") yield* connectWithoutSignIn(record);
-    else if (probe.type !== "auth-required" && probe.type !== "moved") yield* failed(probe.message);
+    else if (probe.type !== "auth-required")
+      yield* failed(probeFailure(probe, record.displayName, headerSecrets(extra)).message);
   });
 
   const test: ConnectorRuntimeShape["test"] = (input) => runTest(input);
