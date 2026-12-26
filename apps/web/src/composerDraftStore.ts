@@ -188,6 +188,10 @@ let composerDraftPendingWrite: {
 const composerCrossWindowSync =
   createComposerDraftCrossWindowSync<PersistedComposerDraftStoreState>({
     storage: composerDraftBaseStorage,
+    clearedKeys: composerDraftClearedKeys,
+    hasContent: persistedComposerDraftHasUserContent,
+    hasLiveContent: composerDraftHasUserContent,
+    emptyDraft: createEmptyThreadDraft,
     restore: (state) => composerDraftImages.restore({ state }),
     write: (name, text) => {
       if (composerDraftPendingWrite?.text !== text) {
@@ -212,23 +216,15 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   const { capturedState } = value.state;
   const { draftsByThreadKey, sendingDraftsByThreadKey } = capturedState;
   // While only the uploading message is saved, its clear stays pending for what replaces it.
-  const cleared = new Set(
-    [...composerDraftClearedKeys].filter(
-      (key) =>
-        sendingDraftsByThreadKey[key] === undefined ||
-        composerDraftHasUserContent(draftsByThreadKey[key]),
-    ),
-  );
+  const savingFallback = (key: string) =>
+    sendingDraftsByThreadKey[key] !== undefined &&
+    !composerDraftHasUserContent(draftsByThreadKey[key]);
+  const cleared = new Set([...composerDraftClearedKeys].filter((key) => !savingFallback(key)));
   let merged: PersistedComposerDraftStoreState;
   try {
     merged = composerCrossWindowSync.mergeForWrite(
       (baseline, stored) => partializeComposerDraftStoreState(capturedState, baseline, stored),
-      // An edit that leaves this window's images alone keeps the ones another window added,
-      // replaced or removed. A message typed after a send has no images of its own.
-      (key, draft, previous) =>
-        (draft.attachments.length > 0 || !cleared.has(key)) &&
-        persistedComposerDraftHasUserContent(previous) &&
-        persistedComposerDraftHasUserContent(draft),
+      savingFallback,
     );
   } catch {
     // A failed read can hide drafts saved by other windows. Retry the merge on the next flush.
@@ -2841,7 +2837,11 @@ function readPersistedAttachmentsFromStorage(
     return [];
   }
   try {
-    return composerCrossWindowSync.readStored()?.draftsByThreadKey[threadKey]?.attachments ?? [];
+    // SCIENT-FORK: Reconcile replacements before a stale cache entry can look like a local edit.
+    return (
+      composerCrossWindowSync.refreshDraft(threadKey)?.draftsByThreadKey[threadKey]?.attachments ??
+      []
+    );
   } catch {
     return [];
   }
@@ -4940,6 +4940,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const release = () =>
             set((state) => {
               if (state.sendingDraftsByThreadKey[threadKey] !== current) return state;
+              // SCIENT-FORK:START — the upload fallback may have been replaced in another window.
+              if (!composerDraftHasUserContent(state.draftsByThreadKey[threadKey])) {
+                composerCrossWindowSync.releaseFallback(threadKey);
+              }
+              // SCIENT-FORK:END
               const { [threadKey]: _released, ...rest } = state.sendingDraftsByThreadKey;
               return { sendingDraftsByThreadKey: rest };
             });
@@ -5097,6 +5102,19 @@ export const useComposerDraftStore = composerDraftStore;
 
 // SCIENT-FORK:START — apply other app windows' draft writes.
 composerCrossWindowSync.attach(composerDraftStore, partializeComposerDraftStoreState);
+
+export function canRestoreFailedComposerDraft(target: ComposerThreadTarget): boolean {
+  const state = composerDraftStore.getState();
+  const key = resolveComposerDraftKey(state, target);
+  if (!key || composerDraftHasUserContent(state.draftsByThreadKey[key])) return false;
+  // Failure recovery runs before the upload promise settles. Check for a newer message
+  // synchronously so the existing recovery toast can keep the failed snapshot.
+  if (state.sendingDraftsByThreadKey[key] || composerDraftClearedKeys.has(key)) {
+    composerCrossWindowSync.releaseFallback(key);
+  }
+  composerCrossWindowSync.refreshDraft(key);
+  return !composerDraftHasUserContent(composerDraftStore.getState().draftsByThreadKey[key]);
+}
 // SCIENT-FORK:END
 
 /** Flush a deliberately staged composer draft before a cross-thread action. */
