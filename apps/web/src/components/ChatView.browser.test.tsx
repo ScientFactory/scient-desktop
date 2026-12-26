@@ -1729,6 +1729,9 @@ it("a tool call's start and finish reach the timeline without rendering the chat
   using _environment = installFakeEnvironment([thread]);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+  // SCIENT-FORK:START — the thread shell can show Stop before the detail subscription is ready.
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  // SCIENT-FORK:END
   const command = (id: string, ordinal: number, status: "running" | "completed") =>
     pushThreadEvent({
       id: EventId.make(`event-${id}-${status}`),
