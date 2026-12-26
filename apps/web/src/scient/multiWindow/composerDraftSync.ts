@@ -835,7 +835,8 @@ export function createComposerDraftCrossWindowSync<
       // promote the late edit over that follow-up when the server shell arrives.
       if (!promoting) {
         const target = local.promotedTo ?? scopeThreadRef(local.environmentId, local.threadId);
-        const followUp = drafts[scopedThreadKey(target)];
+        const destination = scopedThreadKey(target);
+        const followUp = drafts[destination];
         const occupied = hasContent(followUp);
         // An editor still waiting for its shell can save the same follow-up again.
         // Pending bytes are not represented by the persisted snapshot.
@@ -852,6 +853,23 @@ export function createComposerDraftCrossWindowSync<
               }
             : session;
         } else delete sessions[key];
+
+        // The other window can save the thread before its shell reaches us.
+        // With neither signal the session may simply have been discarded.
+        const moved = local.promotedTo || stored.draftsByThreadKey?.[destination];
+        if (!sessions[key] && moved && draft) {
+          const settings = mergeDraftSettings(draft, previous, followUp);
+          if (followUp || hasSettings(settings)) {
+            drafts[destination] = {
+              ...(followUp ?? { prompt: "", attachments: [] }),
+              ...settings,
+            } as PersistedDraft;
+          }
+          // Include the thread in both change detection and the post-write refresh.
+          if (!snapshot.dirty.draftsByThreadKey.includes(destination)) {
+            snapshot.dirty.draftsByThreadKey.push(destination);
+          }
+        }
       }
 
       // A concurrent project move must not replace another window's newer selection.
@@ -1085,10 +1103,34 @@ export function createComposerDraftCrossWindowSync<
       // session becomes a live draft again, even in the window that sent it.
       if (changed.draftThreadsByThreadKey.length) {
         const redirects = { ...current.promotedDraftRedirects };
+        const drafts = patch.draftsByThreadKey as
+          | Record<string, ComposerThreadDraftState>
+          | undefined;
         for (const key of changed.draftThreadsByThreadKey) {
           const target = current.draftThreadsByThreadKey[key]?.promotedTo;
           if (hydrated.draftThreadsByThreadKey[key]) delete redirects[key];
-          else if (target) redirects[key] = target;
+          else if (target) {
+            redirects[key] = target;
+            // A save can retire the source before local finalization moves its File objects.
+            // Only carry bytes to the very same completed upload.
+            const destination = scopedThreadKey(target);
+            const moved = drafts?.[destination];
+            const files = current.draftsByThreadKey[key]?.files;
+            if (!drafts || drafts[key] || !moved?.files.length || !files?.length) continue;
+            drafts[destination] = {
+              ...moved,
+              files: moved.files.map((file) => {
+                if (file.file || !file.uploadedAttachmentId) return file;
+                const local = files.find(
+                  (source) =>
+                    source.id === file.id &&
+                    source.uploadedAttachmentId === file.uploadedAttachmentId &&
+                    source.uploadEnvironmentId === file.uploadEnvironmentId,
+                );
+                return local?.file ? { ...file, file: local.file } : file;
+              }),
+            };
+          }
         }
         patch.promotedDraftRedirects = redirects;
       }
