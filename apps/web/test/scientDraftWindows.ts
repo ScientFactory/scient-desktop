@@ -15,16 +15,15 @@ import {
 } from "../src/composerDraftStore";
 
 // Each suite gets its own worker so fresh window imports fit in the Node heap.
-// Cache only the real immutable schemas here. The generic app window helper
-// also runs in Chromium, where mocking an already loaded module fails.
-const schemas = vi.hoisted(() => ({
-  orchestration: undefined as
-    | Promise<typeof import("@t3tools/contracts/orchestrationV2")>
-    | undefined,
-  settings: undefined as Promise<typeof import("@t3tools/contracts/settings")> | undefined,
-}));
-vi.mock(import("@t3tools/contracts/orchestrationV2"), (load) => (schemas.orchestration ??= load()));
-vi.mock(import("@t3tools/contracts/settings"), (load) => (schemas.settings ??= load()));
+// Vitest keeps factory results across vi.resetModules(). Load these real contracts
+// once per suite while each window gets fresh stores and listeners. Keep this
+// here because Chromium cannot mock loaded modules in the shared window helper.
+vi.mock(import("@t3tools/contracts/environmentHttp"), (load) => load());
+vi.mock(import("@t3tools/contracts/orchestrationV2"), (load) => load());
+vi.mock(import("@t3tools/contracts/relay"), (load) => load());
+vi.mock(import("@t3tools/contracts/rpc"), (load) => load());
+vi.mock(import("@t3tools/contracts/server"), (load) => load());
+vi.mock(import("@t3tools/contracts/settings"), (load) => load());
 
 export const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 
