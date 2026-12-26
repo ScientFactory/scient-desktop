@@ -26,6 +26,7 @@ import {
   REFUSED_MARKER,
   refusingLedgerParser,
 } from "./refusingLedgerParser.testkit";
+import { typeInOneBurst } from "./typeInOneBurst.testkit";
 import type { UploadedImagePlacement } from "./uploadedImagePlacement";
 
 /** Both real views of one document: the rich editor and the Pierre source editor. */
@@ -552,9 +553,9 @@ describe("paired Markdown views with the rich editor", () => {
       const view = screen.rich()!.view!;
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 6)));
       view.focus();
-      await userEvent.keyboard("Ux0");
-      await expect.poll(() => lease.getSnapshot().draftSource).toContain("FirstUx0 paragraph.");
-      await expect.poll(() => lease.getSnapshot().baselineSource).toContain("FirstUx0");
+      const edited = "FirstUx0 paragraph.\n\nSecond paragraph.\n";
+      await typeInOneBurst(lease, "Ux0", edited);
+      await expect.poll(() => lease.getSnapshot().baselineSource).toBe(edited);
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
       await expect.poll(() => lease.getSnapshot().draftSource).toBe(original);
       await expect.poll(() => lease.getSnapshot().baselineSource).toBe(original);
@@ -582,8 +583,10 @@ describe("paired Markdown views with the rich editor", () => {
     await expect.poll(screen.rich).not.toBeNull();
     await show(screen.viewSwitch(), "source");
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}Ux0");
-    await expect.poll(() => lease.getSnapshot().baselineSource).toContain("paragraph.Ux0");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}");
+    const edited = "First paragraph.Ux0\n\nSecond paragraph.\n";
+    await typeInOneBurst(lease, "Ux0", edited);
+    await expect.poll(() => lease.getSnapshot().baselineSource).toBe(edited);
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(original);
     await expect.poll(() => lease.getSnapshot().baselineSource).toBe(original);

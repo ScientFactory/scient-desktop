@@ -4449,9 +4449,8 @@ evaluation measured (`reviews/sources-roadmap-20261110/ask-my-library` in the
 workspace): with them, 19 of 19 paper questions got a correct page per claim
 against 4 of 19 without, and the quote checker ran in 26 of 30 runs against 0.
 Every driver composition builds its text through `buildScientAwareness`, so no
-provider carries its own copy. They cost 299 bytes in the canonical tool names
-(`scientAwarenessAllCapabilitiesBytes` 4,940 to 5,239), more where the provider
-prefixes tool names.
+provider carries its own copy. At the time of the evaluation, the instructions added
+299 bytes with canonical tool names and more when the provider prefixed them.
 
 For reference checks, the turn's active skill catalog now routes to `references`.
 The earlier count-only pilot loaded the skill in 0 of 3 runs without a name in

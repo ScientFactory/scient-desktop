@@ -108,6 +108,7 @@ import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   beginBackgroundDraftSubmissionByRef,
+  canRestoreFailedComposerDraft,
   clearBackgroundDraftSubmissionByRef,
   finalizePromotedDraftThreadByRef,
   markPromotedDraftThreadByRef,
@@ -1871,10 +1872,6 @@ export function useComposerSend(input: ComposerSendInput) {
             });
             writeToEditor("");
             draftClearedForSend = true;
-            const composerHasDraft = () =>
-              composerDraftHasUserContent(
-                useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-              );
             const putDraftBack = () => {
               restoreComposerDraft(composerDraftTarget, sendSnapshot);
               if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
@@ -1887,7 +1884,7 @@ export function useComposerSend(input: ComposerSendInput) {
             unadmittedDraft.restore = (interrupted) => {
               // A restored draft clones its images, so the sent copies are no longer used.
               optimisticBlobPreviews.release(optimisticMessage);
-              if (!composerHasDraft()) {
+              if (canRestoreFailedComposerDraft(composerDraftTarget)) {
                 putDraftBack();
                 return;
               }
@@ -1908,7 +1905,10 @@ export function useComposerSend(input: ComposerSendInput) {
                     children: m(msg("Restore message")),
                     // Reads only state that outlives this composer, so it still works after a remount.
                     onClick: () => {
-                      if (sendInFlightRef.current || composerHasDraft()) {
+                      if (
+                        sendInFlightRef.current ||
+                        !canRestoreFailedComposerDraft(composerDraftTarget)
+                      ) {
                         toastManager.update(recoveryToastId, {
                           description: m(
                             msg("Send, stash or clear that conversation's current draft first."),

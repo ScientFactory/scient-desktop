@@ -21,6 +21,7 @@ import type {
   MarkdownViewRequestOptions,
   MarkdownViewSwitch,
 } from "./markdownViewSwitch";
+import { typeInOneBurst } from "./typeInOneBurst.testkit";
 
 /** The whole of `text`, as Source draws it, is in Source's viewport. */
 function textInView(text: string): boolean {
@@ -211,16 +212,6 @@ function sourceEditor() {
 /** The text the Source editor shows, read from the editor itself. */
 function shownText() {
   return sourceEditor().element().textContent ?? "";
-}
-
-/**
- * Types `keys` as one burst, as a writer does: the history clock stands still
- * until the document has them, so a slow machine cannot split the word.
- */
-async function typeInOneBurst(lease: MarkdownPersistenceLease, keys: string, expected: string) {
-  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
-  await userEvent.keyboard(keys);
-  await expect.poll(() => lease.getSnapshot().draftSource).toBe(expected);
 }
 
 /** Mod+Z (Shift for redo) as a non-Latin layout sends it: the typed letter is not "z". */
