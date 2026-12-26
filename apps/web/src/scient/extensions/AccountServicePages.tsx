@@ -76,8 +76,13 @@ function AgentAccountServiceSetup({ service }: { readonly service: AccountServic
   if (!routes.length && accountServiceAlternatives(service, providers).length) return null;
 
   const accountRoutes = routes.filter(isAccountRoute);
-  const chatgptPage = accountRoutes.find((route) => route.family === "chatgpt")?.page;
-  const claudePage = accountRoutes.find((route) => route.family === "claude")?.page;
+  // An unavailable agent's row offers its account's page itself, so it is not offered twice.
+  const pageOf = (family: "chatgpt" | "claude") => {
+    const ofFamily = accountRoutes.filter((route) => route.family === family);
+    return ofFamily.some((route) => route.state === "unavailable") ? undefined : ofFamily[0]?.page;
+  };
+  const chatgptPage = pageOf("chatgpt");
+  const claudePage = pageOf("claude");
   return (
     <DetailSection title={gt`Your agents`}>
       <ServiceAgents service={service} showPluginLink />
