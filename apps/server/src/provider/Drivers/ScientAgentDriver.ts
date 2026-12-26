@@ -63,6 +63,7 @@ import {
   writeScientAgentHostConfig,
 } from "../scient/ScientAgentHostConfig.ts";
 import type { ScientProviderDriver, ScientProviderInstance } from "../ScientProviderInstance.ts";
+import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import {
   makeScientAgentPluginInventory,
   runScientAgentPluginCommand,
@@ -338,10 +339,33 @@ export const ScientAgentDriver: ScientProviderDriver<
         Effect.provideService(Path.Path, path),
       );
     // What this build last reported it can do, so one failed runtime-info read changes nothing.
+    // After a restart that is what the saved status says: without it, a first read that fails
+    // would report no Agent Plugins support and take plugin hooks from sessions that have them.
+    const saved = yield* resolveProviderStatusCachePath({
+      cacheDir: serverConfig.providerStatusCacheDir,
+      instanceId,
+    }).pipe(
+      Effect.flatMap(readProviderStatusCache),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
     const lastCapabilities = yield* Ref.make<
       | { readonly version: string | null; readonly capabilities: ScientAgentCapabilities }
       | undefined
-    >(undefined);
+    >(
+      saved?.instanceId === instanceId && saved.driver === DRIVER_KIND
+        ? {
+            version: saved.version,
+            capabilities: {
+              ...(saved.agentPlugins === undefined ? {} : { agentPlugins: saved.agentPlugins }),
+              // Saved only together with a ChatGPT account; without one it shows nothing anyway.
+              runsApps: saved.accountAppsAvailable === true,
+              codexPlugins: saved.usesCodexPlugins === true,
+              codexRemotePlugins: saved.usesCodexRemotePlugins === true,
+            },
+          }
+        : undefined,
+    );
     const checkProvider = (cwd?: string) =>
       checkOmpProviderStatus(
         scientAgentTarget,

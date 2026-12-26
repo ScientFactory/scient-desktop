@@ -1630,7 +1630,9 @@ hosted HTTPS connectors. Their records omit `format` and refer to
   Each comparison reads the agent's `agentPlugins` again. After a restart a
   session can start before the first check of the agent; the provider status
   cache restores `agentPlugins` with the version it was read from, and a session
-  that started without it is replaced once the check reports hook support.
+  that started without it is replaced once the check reports hook support. The
+  driver starts from the same saved status, so a first runtime-info read that fails
+  keeps what that version reported, and working hooks are not taken away.
   The existing replacement path waits for active and background work to finish.
   Independent native installations remain under the provider's control.
 - Hook events are kept by format. A provider row's `hookEvents` are those in Claude
