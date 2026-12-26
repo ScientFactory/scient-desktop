@@ -206,6 +206,8 @@ describe("pasted LaTeX", () => {
     // The review's probe: the percent sign started a comment and hid the rest.
     expect(latexClipboardContent("Save 10% on $50", setup, true)).toBeNull();
     expect(latexClipboardContent("From $5 to $10", setup, true)).toBeNull();
+    // A path after the percent sign: as LaTeX the page would show only "the 5".
+    expect(latexClipboardContent(" the 5% level of C:\\data and more", setup, true)).toBeNull();
     expect(latexClipboardContent("Area $x^2$ here", setup, true)).toEqual([
       expect.objectContaining({ type: "paragraph" }),
     ]);
