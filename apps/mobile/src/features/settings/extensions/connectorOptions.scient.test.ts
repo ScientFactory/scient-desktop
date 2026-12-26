@@ -2,14 +2,19 @@ import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ConnectorSummary, ExtensionsInventory } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import * as Effect from "effect/Effect";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
 
 import {
   connectorAgents,
+  keepAnswer,
   latestInventory,
   needsComputerSignIn,
   phoneCallbackOrigin,
   projectChange,
+  type SavedAnswer,
   toggleSelection,
 } from "./connectorOptions";
 
@@ -61,23 +66,82 @@ it("builds a second project or agent change on the first while the list is still
       revision,
       connectors: [{ availability: { type: "projects", projectIds }, agents: selected }],
     }) as unknown as ExtensionsInventory;
-  // The computer replaces the list it is sent. Its answer can carry the revision the phone has.
+  // The computer replaces the list it is sent; the phone still shows the read from before.
   const read = list(4, [a, b]);
-  const turnOff = (answer: ExtensionsInventory | undefined, project: ProjectId) =>
-    projectChange(latestInventory(read, answer).connectors[0]!, [a, b], project, false);
+  const shown = (answer: ExtensionsInventory | undefined) =>
+    latestInventory(read, answer && { inventory: answer, session: 1 }, 1)!.connectors[0]!;
 
-  expect(turnOff(undefined, a).availability).toEqual({ type: "projects", projectIds: [b] });
-  const first = list(4, [b]);
-  expect(turnOff(first, b).availability).toEqual({ type: "projects", projectIds: [] });
-
+  expect(projectChange(shown(undefined), [a, b], a, false).availability).toEqual({
+    type: "projects",
+    projectIds: [b],
+  });
+  expect(projectChange(shown(list(4, [b])), [a, b], b, false).availability).toEqual({
+    type: "projects",
+    projectIds: [],
+  });
   const withoutCodex = list(5, [], toggleSelection(agents, agents[0]!, false));
-  expect(
-    toggleSelection(latestInventory(read, withoutCodex).connectors[0]!.agents!, agents[1]!, false),
-  ).toEqual([agents[2]]);
+  expect(toggleSelection(shown(withoutCodex).agents!, agents[1]!, false)).toEqual([agents[2]]);
+});
 
-  // A later read wins, such as a change made on the computer meanwhile.
-  const later = list(6, [a]);
-  expect(latestInventory(later, withoutCodex)).toBe(later);
+it("replaces a change's answer with the first read that began after it, whatever their revisions", async () => {
+  const [a, b, c] = [ProjectId.make("a"), ProjectId.make("b"), ProjectId.make("c")];
+  const list = (revision: number, projectIds: readonly ProjectId[]) =>
+    ({
+      revision,
+      connectors: [{ availability: { type: "projects", projectIds } }],
+    }) as unknown as ExtensionsInventory;
+  // Each read of the list waits here for the computer's answer.
+  const reads: Array<(inventory: ExtensionsInventory) => void> = [];
+  const read = Atom.make(() =>
+    Effect.promise(() => {
+      const answer = Promise.withResolvers<ExtensionsInventory>();
+      reads.push(answer.resolve);
+      return answer.promise;
+    }),
+  );
+  const kept = Atom.make<SavedAnswer | undefined>(undefined);
+  const registry = AtomRegistry.make();
+  const landed: ExtensionsInventory[] = [];
+  let onLanding = () => {};
+  registry.subscribe(read, (result) => {
+    if (result._tag !== "Success" || result.waiting) return;
+    landed.push(result.value);
+    onLanding();
+  });
+  const land = (index: number, inventory: ExtensionsInventory) => {
+    const landing = Promise.withResolvers<void>();
+    onLanding = landing.resolve;
+    reads[index]!(inventory);
+    return landing.promise;
+  };
+  const turnOffB = () =>
+    projectChange(
+      latestInventory(landed.at(-1)!, registry.get(kept), 1)!.connectors[0]!,
+      [a, b, c],
+      b,
+      false,
+    ).availability;
+
+  await land(0, list(5, [a, b, c]));
+  // A background read is in flight when the phone turns A off.
+  registry.refresh(read);
+  // The computer turned C off before the answer read its revision: an older list, the same number.
+  keepAnswer(registry, read, kept, { inventory: list(6, [b, c]), session: 1 });
+  reads[1]!(list(5, [a, b, c]));
+  expect(turnOffB()).toEqual({ type: "projects", projectIds: [c] });
+  await land(2, list(6, [b]));
+  // The read from before the change never landed, and C stays off.
+  expect(landed.map((inventory) => inventory.revision)).toEqual([5, 6]);
+  expect(turnOffB()).toEqual({ type: "projects", projectIds: [] });
+
+  // The computer restarted: its revisions begin again below the answer's.
+  const answer = { inventory: list(9, [a, b]), session: 1 };
+  keepAnswer(registry, read, kept, answer);
+  expect(turnOffB()).toEqual({ type: "projects", projectIds: [a] });
+  // Over a new connection the answer is not built on, nor the older read.
+  expect(latestInventory(landed.at(-1)!, answer, 2)).toBeNull();
+  await land(3, list(0, [b, c]));
+  expect(turnOffB()).toEqual({ type: "projects", projectIds: [c] });
 });
 
 it("sends the person to the computer only for a sign-in the connector is waiting for", () => {

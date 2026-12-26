@@ -8,6 +8,9 @@ import type {
 } from "@t3tools/contracts/scient/extensions";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 
 /**
@@ -52,16 +55,47 @@ export function needsComputerSignIn(
   );
 }
 
+/** The computer's answer to this phone's last change, and the connection it arrived over. */
+export interface SavedAnswer {
+  readonly inventory: ExtensionsInventory;
+  /** The count of connections to the computer when it arrived. */
+  readonly session: number;
+}
+
 /**
- * What the next change is built from: the list as last read, or the answer to this page's own
- * change when the read is older. A change's answer can carry the revision the list already had,
- * because the computer counts revisions after it saves, so an equal revision keeps the answer.
+ * Keeps a change's answer until a read that began after it lands. Refreshing drops every read
+ * in flight, so the next one to land began here; one that began before the change can be older
+ * than it. Revisions can't order the two: the computer reads its list before its revision, so
+ * an answer can carry the revision of a later list, and the count restarts with the computer.
+ */
+export function keepAnswer(
+  registry: AtomRegistry.AtomRegistry,
+  read: Atom.Atom<AsyncResult.AsyncResult<ExtensionsInventory, unknown>>,
+  kept: Atom.Writable<SavedAnswer | undefined>,
+  answer: SavedAnswer,
+): void {
+  registry.refresh(read);
+  registry.set(kept, answer);
+  const stop = registry.subscribe(read, (result) => {
+    if (result._tag !== "Success" || result.waiting) return;
+    stop();
+    // A later change's answer waits for its own read.
+    if (registry.get(kept) === answer) registry.set(kept, undefined);
+  });
+}
+
+/**
+ * The list to show and to build the next change from: the last read, or a change's answer while
+ * it is kept. Over a new connection there is neither until its first read lands: the read is
+ * older than the change, and the computer may have changed since the answer.
  */
 export function latestInventory(
   read: ExtensionsInventory,
-  answer: ExtensionsInventory | undefined,
-): ExtensionsInventory {
-  return answer !== undefined && answer.revision >= read.revision ? answer : read;
+  answer: SavedAnswer | undefined,
+  session: number,
+): ExtensionsInventory | null {
+  if (answer === undefined) return read;
+  return answer.session === session ? answer.inventory : null;
 }
 
 export function connectorAgents(

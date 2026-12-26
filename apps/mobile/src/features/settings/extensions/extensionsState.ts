@@ -6,10 +6,14 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ExtensionsInventory } from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
+import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { environmentCatalog } from "../../../connection/catalog";
 import { connectionAtomRuntime as runtime } from "../../../connection/runtime";
+import { keepAnswer, type SavedAnswer } from "./connectorOptions";
 
 type Target = { readonly environmentId: EnvironmentId };
 
@@ -26,11 +30,26 @@ export const inventory = createEnvironmentRpcQueryAtomFamily(runtime, {
   refreshTrigger: ({ environmentId }: Target) => changes({ environmentId, input: {} }),
 });
 
+/** The computer's answer to this phone's last change to an environment, while it is kept. */
+export const savedAnswer = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<SavedAnswer | undefined>(undefined).pipe(Atom.keepAlive),
+);
+
 const writes = {
   scheduler: createAtomCommandScheduler(),
   concurrency: { mode: "serial", key: ({ environmentId }: Target) => environmentId },
-  onSuccess: ({ environmentId }: Target, registry: AtomRegistry.AtomRegistry) =>
-    Effect.sync(() => registry.refresh(inventory({ environmentId, input: {} }))),
+  /** Every change answers with the list as it left it. */
+  onSuccess: (
+    { environmentId }: Target,
+    registry: AtomRegistry.AtomRegistry,
+    answer: ExtensionsInventory,
+  ) =>
+    Effect.sync(() =>
+      keepAnswer(registry, inventory({ environmentId, input: {} }), savedAnswer(environmentId), {
+        inventory: answer,
+        session: registry.get(environmentCatalog.sessionGenerationAtom(environmentId)),
+      }),
+    ),
 } as const;
 
 export const extensions = {

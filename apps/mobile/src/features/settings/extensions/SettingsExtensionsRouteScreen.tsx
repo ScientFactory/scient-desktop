@@ -13,6 +13,7 @@ import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
+import { environmentCatalog } from "../../../connection/catalog";
 import { environmentPresentations } from "../../../state/presentation";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
@@ -21,7 +22,8 @@ import { useRemoteConnections } from "../../../state/use-remote-environment-regi
 import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
 import { ConnectorDetail, RemovedConnector } from "./ConnectorDetail";
-import { extensions, inventory } from "./extensionsState";
+import { latestInventory } from "./connectorOptions";
+import { extensions, inventory, savedAnswer } from "./extensionsState";
 
 type Environment = { readonly environmentId: EnvironmentId };
 type Detail = Environment & { readonly connectorId: ConnectorId };
@@ -57,7 +59,9 @@ function ExtensionsPage({
           ? gt`This connection can't read extensions.`
           : null;
   const query = useEnvironmentQuery(unavailable ? null : inventory({ environmentId, input: {} }));
-  const data = query.data;
+  const session = useAtomValue(environmentCatalog.sessionGenerationAtom(environmentId));
+  const answer = useAtomValue(savedAnswer(environmentId));
+  const data = query.data && latestInventory(query.data, answer, session);
   const connector = data?.connectors.find((item) => item.connectorId === connectorId);
   const removed = data?.removed?.find((item) => item.connectorId === connectorId);
   const title =
