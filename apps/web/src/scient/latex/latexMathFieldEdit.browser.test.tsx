@@ -112,6 +112,9 @@ describe("an edit in the mounted math field", () => {
     ["a + b", "+b", "a + b+b"],
     ["a + a", "+a", "a + a+a"],
     ["x^{2}", "+1", "x^{2}+1"],
+    // A command typed in full stays itself, though the menu lists longer ones (\top, \leftarrow).
+    ["x", "\\to 0", "x\\to0"],
+    ["x", "\\le 0", "x\\le0"],
   ])("saves %s typed at the end with %s", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
