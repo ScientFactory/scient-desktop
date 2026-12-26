@@ -103,10 +103,6 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   The [queue job for #1629](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159672437553) hit its 10-minute limit during this step. GitHub retained the timeout annotation but no job log.
   The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159681000874) passed on the same queue commit (`3f948f5a5a8`). The step took 2 min 46 s and the full job took 6 min 43 s.
   CI owns investigating the slowdown if it recurs. The cause is still open.
-- Test Web 2 › Test › `ChatView.previewState.scient.browser.test.tsx` › recovers again when a retry reuses the run and its ending is missed too.
-  After the Stop button disappeared, line 263 expected three subscriptions to `reply-retried` and saw two in the [queue run for #1650](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159586069327).
-  The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159600003446) passed on the same merge commit (`d942775f68b`), as did all ten tests in the file on three local Chromium runs.
-  Chat owns tracing when the retry subscribes relative to the Stop button disappearing. The cause is still open.
 
 ### December 18, 2026
 
@@ -169,6 +165,15 @@ Seven distinct runs with the pack error, nine with the object. The object is the
 the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not establish corruption.
 
 ## Fixed
+
+### December 26, 2026
+
+- Test Web 2 › Test › `ChatView.previewState.scient.browser.test.tsx` › recovers again when a retry reuses the run and its ending is missed too.
+  After the Stop button disappeared, line 263 expected three subscriptions to `reply-retried` and saw two in the [queue run for #1650](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159586069327).
+  The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159600003446) passed on the same merge commit (`d942775f68b`), as did all ten tests in the file on three local Chromium runs.
+  The [PR #1668 run](https://github.com/ScientFactory/scient-desktop/actions/runs/51889162191/job/160426346483) failed with `No live subscription for reply-then-queued`.
+  Stop can appear from the sidebar before the chat subscribes. Delaying registration by 750 ms reproduced both failures and the held-message case.
+  All three now wait for the first answer from the chat before publishing updates. The same delay passed with the subscription counts unchanged.
 
 ### December 24, 2026
 
