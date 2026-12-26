@@ -782,7 +782,10 @@ Streamable HTTP:
   shorter server TTL. A changed launch, list change notice, startup failure,
   Restart, setup edit, Turn off or Remove invalidates discovery. A program that
   stopped or could not start invalidates it without the change notice: a chat
-  answered from memory starts no copy until its own next request. When the
+  answered from memory starts no copy until its own next request. Its lists stay
+  on disk without their fingerprint, for comparison only, and those chats stay on
+  record, so a later tool change or Restart still advances the revision and
+  reaches them. When the
   saved list is unusable, the program starts and its real list is compared with
   the old one: only a different list counts as a tool change, and the order of
   the tools does not.
@@ -806,7 +809,8 @@ Streamable HTTP:
 - Restart, setup changes, a crash or 30 minutes without requests (swept every
   minute) stop the process tree. Copies set to start with every chat skip the idle sweep.
   A revoked provider session stops every copy its agent opened, those included
-  (`endProviderSession`, from the session registry's `onRevoke`); an expired one
+  and all together (`endProviderSession`, from the session registry's `onRevoke`),
+  and a request of that session still on its way opens nothing; an expired one
   stops none, since it can be revived. Up to 8 processes per connector and 32 total
   can run. The host stops the least recently used idle process to make room.
   After any of these, the first tool result includes a warning that the

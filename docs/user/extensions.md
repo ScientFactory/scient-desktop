@@ -151,10 +151,13 @@ what it still needs, or the program's own error.
 
 ### How it runs
 
-- Each chat gets its own copy of the program. The first chat with each agent
-  starts it once to read its tools; so does the first chat in each project, for a
-  program that runs in the project folder. Later chats show the tools at once and
-  start it when the agent first uses it. Some programs need to run from the start.
+- Each chat gets its own copy of the program. Scient starts it once to read its
+  tools and remembers them for a few hours. Later chats show the tools at once
+  and start the program when the agent first uses it. Agents that connect to it
+  in the same way share what is remembered. An agent that connects differently
+  starts it once more to read the tools, and so does a chat in another project
+  when the program runs in the project folder. Some programs start with every
+  chat, such as one that offers more than tools or one that did not start.
 - For a program that watches files, listens for events or waits for another app
   to connect to it (such as a browser extension), choose **Edit setup**
   and turn on **Start with every chat**. This also keeps it running during long
