@@ -21,20 +21,6 @@ export function parseWithContext(source: string, environment: MarkdownParseEnvir
   return scientMarkdownParser.parse(source, scientMarkdownParseContext(environment));
 }
 
-/**
- * The reference definitions markdown-it collects from a whole document. Definitions are block
- * syntax, so only markdown-it's normalization and block pass run (the same rules and order as
- * `parse`, without the inline pass, which never defines references).
- */
-export function scientMarkdownReferenceDefinitions(source: string): MarkdownParseEnvironment {
-  const tokenizer = scientMarkdownParser.tokenizer;
-  const environment: MarkdownParseEnvironment = {};
-  // markdown-it's `normalize` core rule.
-  const normalized = source.replace(/\r\n?|\n/gu, "\n").replace(/\0/gu, "\uFFFD");
-  tokenizer.block.parse(normalized, tokenizer, environment, []);
-  return environment;
-}
-
 export function sourceIdOf(node: ProseMirrorNode): string | null {
   const sourceId = node.attrs.sourceId;
   return typeof sourceId === "string" && sourceId.length > 0 ? sourceId : null;
@@ -81,14 +67,18 @@ export function serializeNode(node: ProseMirrorNode, lineEnding: "\n" | "\r\n"):
   return scientMarkdownSerializer.serialize(document).replace(/\r\n?|\n/gu, lineEnding);
 }
 
-/** Attributes but source ids; with `readAlike`, inline math written `\(` as if written `$`. */
-function comparableAttrs(node: ProseMirrorNode, readAlike = false): string {
+/**
+ * Attributes but source ids; with `readAlike`, inline math written `\(` as if written `$`; with
+ * `tasksAlike`, a ticked task as if unticked.
+ */
+function comparableAttrs(node: ProseMirrorNode, readAlike = false, tasksAlike = false): string {
   const attrs = Object.fromEntries(
     Object.entries(node.attrs).filter(([name]) => name !== "sourceId" && name !== "sourceCopyId"),
   );
   if (readAlike && node.type.name === "inline_math" && attrs.delimiter === "\\(") {
     attrs.delimiter = "$";
   }
+  if (tasksAlike && attrs.taskChecked === true) attrs.taskChecked = false;
   return JSON.stringify(attrs);
 }
 
@@ -118,7 +108,7 @@ function sameTextStructure(before: ProseMirrorNode, after: ProseMirrorNode): boo
   if (
     before.type !== after.type ||
     before.childCount !== after.childCount ||
-    comparableAttrs(before) !== comparableAttrs(after) ||
+    comparableAttrs(before, false, true) !== comparableAttrs(after, false, true) ||
     JSON.stringify(before.marks) !== JSON.stringify(after.marks)
   )
     return false;
@@ -163,6 +153,8 @@ interface TextPatchEdit {
   readonly end: number;
   /** The source text it replaced. */
   readonly removed: string;
+  /** The character between a task marker's brackets. */
+  readonly task: boolean;
 }
 
 /** A block's source patched narrowly to read as a node, and the edits not proven before. */
@@ -199,6 +191,33 @@ interface CellEdgeChange {
   readonly closedMath: string | null;
 }
 
+/** A task item ticked or unticked. */
+interface TaskToggle {
+  /** The block's child holding it. */
+  readonly child: number;
+  readonly before: ProseMirrorNode;
+  readonly checked: boolean;
+}
+
+function lineStartsOf(source: string): number[] {
+  return [0, ...Array.from(source.matchAll(/\r\n?|\n/gu), (end) => end.index + end[0].length)];
+}
+
+/** Where the character between the brackets of each task item of a block is, in order. */
+function taskMarkers(source: string, environment: MarkdownParseEnvironment): number[] {
+  const tokens = scientMarkdownParser.tokenizer.parse(
+    source,
+    scientMarkdownParseContext(environment),
+  );
+  const lineStarts = lineStartsOf(source);
+  return tokens.flatMap((token, index) => {
+    if (typeof token.meta?.scientTaskChecked !== "boolean") return [];
+    // The item's first text: only list and quote markers come before its bracket on that line.
+    const [line] = tokens[index + 2]!.map!;
+    return [source.indexOf("[", lineStarts[line]) + 1];
+  });
+}
+
 /**
  * The cell's children aligned with `before`'s, and the one unmarked text node at either end
  * that only one side has; null when they differ otherwise.
@@ -221,14 +240,15 @@ function cellEdge(before: ProseMirrorNode, after: ProseMirrorNode) {
 }
 
 /**
- * The changes between corresponding text nodes of two blocks of the same structure, and, in a
- * table, text nodes added or removed at a cell's ends.
+ * The changes between corresponding text nodes of two blocks of the same structure, the task
+ * items ticked or unticked, and, in a table, text nodes added or removed at a cell's ends.
  */
 function textChanges(
   baseline: ProseMirrorNode,
   next: ProseMirrorNode,
-): { changes: TextChange[]; edges: CellEdgeChange[] } | null {
+): { changes: TextChange[]; edges: CellEdgeChange[]; toggles: TaskToggle[] } | null {
   const changes: TextChange[] = [];
+  const toggles: TaskToggle[] = [];
   const edges: CellEdgeChange[] = [];
   let offset = 0;
   const following = (parent: ProseMirrorNode, index: number) =>
@@ -263,6 +283,8 @@ function textChanges(
       offset += text.length;
     } else if (before === after || before.isLeaf) offset += before.textContent.length;
     else {
+      if (before.attrs.taskChecked !== after.attrs.taskChecked)
+        toggles.push({ child, before, checked: after.attrs.taskChecked === true });
       before.forEach((node, _pos, index) =>
         visit(node, after.child(index), child, following(after, index)),
       );
@@ -328,13 +350,13 @@ function textChanges(
         if (!visitCell(before.child(cell), after.child(cell), row, cell)) return null;
       }
     }
-    return { changes, edges };
+    return { changes, edges, toggles };
   }
   if (!sameTextStructure(baseline, next)) return null;
   baseline.forEach((node, _pos, index) =>
     visit(node, next.child(index), index, following(next, index)),
   );
-  return { changes, edges };
+  return { changes, edges, toggles };
 }
 
 /**
@@ -370,21 +392,14 @@ interface PatchPart {
   readonly end: number;
   readonly replacement: string;
   readonly removed: string;
+  readonly task?: boolean;
   readonly row: number;
 }
 
 /** The source replacement for a cell edge change in `block`, or null. */
 function cellEdgePart(block: MarkdownSourceBlock, edge: CellEdgeChange): PatchPart | null {
   const source = block.source;
-  const lineStarts = [0];
-  for (let at = 0; at < source.length; at += 1) {
-    const code = source.charCodeAt(at);
-    if (code === 0x0a || (code === 0x0d && source.charCodeAt(at + 1) !== 0x0a)) {
-      lineStarts.push(at + 1);
-    }
-  }
-  const lineIndex = edge.row === 0 ? 0 : edge.row + 1;
-  const lineStart = lineStarts[lineIndex];
+  const lineStart = lineStartsOf(source)[edge.row === 0 ? 0 : edge.row + 1];
   if (lineStart === undefined) return null;
   let lineEnd = lineStart;
   while (lineEnd < source.length && !/[\r\n]/u.test(source[lineEnd]!)) lineEnd += 1;
@@ -492,9 +507,10 @@ function hasSamePatchedTableRows(
 }
 
 /**
- * The block's source with only the text inside exact mdast spans changed, proven to read as
- * `next` (a table row by row), or null: the serializer writes it. A function of the block and
- * `next`; children `next` shares with `proven`, a version already proven, are not proven again.
+ * The block's source with only checkboxes and the text inside exact mdast spans changed, proven
+ * to read as `next` (a table row by row), or null: the serializer writes it. A function of the
+ * block and `next`; children `next` shares with `proven`, a version already proven, are not
+ * proven again.
  */
 export function patchTextBlock(
   block: MarkdownSourceBlock,
@@ -505,15 +521,15 @@ export function patchTextBlock(
 ): PatchedTextBlock | null {
   const found = textChanges(baseline, next);
   if (found === null) return null;
-  const { changes, edges } = found;
-  if (changes.length + edges.length === 0) return null;
+  const { changes, edges, toggles } = found;
+  if (changes.length + edges.length + toggles.length === 0) return null;
   // Soft breaks become spaces but retain UTF-16 width, preserving narrow source mapping without
   // reflow. Atoms with different display text need the conservative unique-span fallback.
   const aligned = block.logicalText.replace(/\n/gu, " ") === baseline.textContent;
   let located = -1;
   const patches: Array<{ start: number; end: number; replacement: string }> = [];
   if (changes.length === 0) {
-    // Only cell edges: located by their cells.
+    // Only cell edges or checkboxes: located by their cells and markers.
   } else if (aligned) {
     let from = 0;
     for (const change of changes) {
@@ -577,6 +593,19 @@ export function patchTextBlock(
     if (!part) return null;
     parts.push(part);
   }
+  if (toggles.length > 0) {
+    const markers = taskMarkers(block.source, environment);
+    const tasks: ProseMirrorNode[] = [];
+    baseline.descendants((node) => {
+      if (typeof node.attrs.taskChecked === "boolean") tasks.push(node);
+    });
+    for (const { child, before, checked } of toggles) {
+      const start = markers[tasks.indexOf(before)]!;
+      const removed = block.source[start]!;
+      const replacement = checked ? "x" : " ";
+      parts.push({ start, end: start + 1, replacement, removed, task: true, row: child });
+    }
+  }
   parts.sort((a, b) => a.start - b.start || a.end - b.end);
   for (let index = 1; index < parts.length; index += 1) {
     const previous = parts[index - 1]!;
@@ -595,6 +624,7 @@ export function patchTextBlock(
         start: part.start + shift,
         end: part.start + shift + part.replacement.length,
         removed: part.removed,
+        task: part.task === true,
         row: part.row,
       });
     }

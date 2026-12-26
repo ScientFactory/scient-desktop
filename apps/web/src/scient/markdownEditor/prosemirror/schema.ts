@@ -45,6 +45,7 @@ import {
   isScientShellConcatenation,
 } from "~/scient/math/scientSingleDollarMath";
 import {
+  MARKDOWN_NESTING,
   parsedReferenceAttributes,
   preserveMarkdownReferences,
   referenceAttributes,
@@ -790,11 +791,11 @@ function listIsTight(
   return false;
 }
 
-const gfmTokenizer = MarkdownIt("commonmark", { html: false, linkify: true }).enable([
-  "linkify",
-  "strikethrough",
-  "table",
-]);
+const gfmTokenizer = MarkdownIt("commonmark", {
+  html: false,
+  linkify: true,
+  ...MARKDOWN_NESTING,
+}).enable(["linkify", "strikethrough", "table"]);
 // GFM autolinks protocol URLs, email addresses, and `www.` links, but does not
 // treat every domain-like filename (for example `file.md`) as a link. Keep the
 // editor on that narrower contract so saving literal Markdown cannot acquire an
@@ -1001,19 +1002,29 @@ gfmTokenizer.inline.ruler.after("escape", "scient_inline_math", (state, silent) 
   return true;
 });
 
+// Content past the nesting limit is dropped without a token, so a container that reaches it is
+// reported in `env.nestedTooDeep`, for the projection to keep the block as source.
+gfmTokenizer.core.ruler.after("block", "scient_nesting_limit", (state) => {
+  if (
+    state.tokens.some(
+      ({ type, level }) =>
+        level + 1 >= MARKDOWN_NESTING.maxNesting &&
+        (type === "list_item_open" || type === "blockquote_open"),
+    )
+  )
+    state.env.nestedTooDeep = true;
+});
+
 gfmTokenizer.core.ruler.after("inline", "scient_task_lists", (state) => {
   for (let index = 0; index < state.tokens.length; index += 1) {
     const listItem = state.tokens[index];
     if (listItem?.type !== "list_item_open") continue;
-    const itemEnd = state.tokens.findIndex(
-      (token, tokenIndex) => tokenIndex > index && token.type === "list_item_close",
-    );
-    const inline = state.tokens
-      .slice(index + 1, itemEnd < 0 ? undefined : itemEnd)
-      .find((token) => token.type === "inline");
-    if (!inline) continue;
+    // As in GFM, only a paragraph that opens the item: not a nested list's, a quote's or a later one.
+    if (state.tokens[index + 1]?.type !== "paragraph_open") continue;
+    const inline = state.tokens[index + 2];
+    if (inline?.type !== "inline") continue;
     const match = /^\[([ xX])\](?:\s+|$)/u.exec(inline.content);
-    const firstChild = inline?.children?.[0];
+    const firstChild = inline.children?.[0];
     if (!match || firstChild?.type !== "text" || !firstChild.content.startsWith(match[0])) {
       continue;
     }

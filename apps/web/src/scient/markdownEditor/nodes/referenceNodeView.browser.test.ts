@@ -65,7 +65,7 @@ function footnoteFixture(
     ),
   } as unknown as EditorView;
   const register: ScientMarkdownFootnoteNodeViewRegistrar = (registration) => {
-    registration.refresh(() => scientMarkdownFootnotePresentation(doc));
+    registration.refresh(() => scientMarkdownFootnotePresentation(state.doc));
     return vi.fn();
   };
   const nodeView = createScientReferenceNodeView(
@@ -135,7 +135,7 @@ describe("Scient reference node view", () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
-    const { nodeView, state, definitionPosition } = footnoteFixture(_fixture, {
+    const { dispatch, nodeView, state, definitionPosition } = footnoteFixture(_fixture, {
       viewDefinition: true,
     });
     const editor = nodeView.dom.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -166,13 +166,23 @@ describe("Scient reference node view", () => {
     nodeView.deselectNode?.();
     expect(editor.hidden).toBe(false);
 
+    // regression: text typed above the reference sent "Back to text" to where it had been.
+    dispatch(state().tr.insertText("Typed above. ", 1));
+    nodeView.dom.querySelector<HTMLButtonElement>(".scient-markdown-footnote-backlink")!.click();
+    expect(state().selection).toBeInstanceOf(NodeSelection);
+    expect(state().selection.$from.nodeAfter?.type.name).toBe("footnote_reference");
+
     nodeView.destroy?.();
   });
 
   it.each([
     ["apart from it", "see @old", "see @oldש", 9, "see @old, p. 2", "see @oldש, p. 2", 9],
     ["before it", "@old", "@oldש", 5, "see @old", "see @oldש", 9],
+    ["right before what it typed over", "see old", "see ש", 5, "see my old", "see my ש", 8],
+    ["before it, starting alike", "see old", "see ש", 5, "see ol/old", "see ol/ש", 8],
     ["over it", "@old", "@oשld", 3, "@new", "@שnew", 2],
+    ["over the start of what it typed over", "cat", "ש", 1, "car", "שcar", 1],
+    ["over all but the end of what it typed over", "cat", "ש", 1, "out", "שout", 1],
     ["to nothing it typed over", "@old", "@old", 4, "@new", "@new", 4],
   ])(
     "keeps IME text and a change that came while it composed, %s",

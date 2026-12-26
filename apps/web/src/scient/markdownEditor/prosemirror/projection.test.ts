@@ -1,3 +1,4 @@
+import { createMarkdownSourceLedger } from "@scientfactory/scient-markdown";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createScientMarkdownProjection, projectScientMarkdownSource } from "./projection";
@@ -20,6 +21,11 @@ const SOURCE = [
   "| A | 2.4 |",
   "",
 ].join("\n");
+
+/** One item per level, each inside the one before. */
+function nestedBullets(levels: number): string {
+  return Array.from({ length: levels }, (_, i) => `${"  ".repeat(i)}- item ${i + 1}\n`).join("");
+}
 
 describe("Scient ProseMirror projection", () => {
   it("projects an empty file as one writable paragraph without changing its bytes", () => {
@@ -197,21 +203,108 @@ describe("Scient ProseMirror projection", () => {
     );
   });
 
-  it("serializes a task checkbox change without touching the following block", () => {
-    const source = "- [x] Complete\n- [ ] Pending\n\nFollowing  bytes.\n";
+  // regression: a line in code that looks like a task item had the whole list rewritten.
+  it.each([
+    ["- [x] Complete\n- [X]  _Pending_\n\nFollowing  bytes.\n", "[x]", "[ ]"],
+    ["- - [ ] a\n- ~~~\n  - [ ] fake\n  ~~~\n- [X]  _it_\n", "[ ]", "[x]"],
+    ["* ~~~\r\n  - [ ] fake\r\n  ~~~\r\n* \r\n  [ ]  _real_\r\n", "[ ]  ", "[x]  "],
+  ])("changes one character of %j for a task checkbox", (source, marker, ticked) => {
     const state = new ScientProseMirrorSession({ source, revision: "sha256:before" });
-    const list = state.state.doc.firstChild!;
-    const firstItemPosition = 1;
+    let task = -1;
+    state.state.doc.descendants((node, position) => {
+      if (task < 0 && typeof node.attrs.taskChecked === "boolean") task = position;
+    });
+    const checked = state.state.doc.nodeAt(task)!.attrs.taskChecked;
+    state.applyTransaction(state.state.tr.setNodeAttribute(task, "taskChecked", !checked), "user");
+
+    expect(state.session.draftSource).toBe(source.replace(marker, ticked));
+  });
+
+  // regression: the outer item of `- - [ ] task` got the checkbox.
+  it("gives a checkbox only to the item whose first paragraph has the task marker", () => {
+    const itemsOf = (session: ScientProseMirrorSession) => {
+      const items: { position: number; taskChecked: unknown }[] = [];
+      session.state.doc.descendants((node, position) => {
+        if (node.type.name === "list_item")
+          items.push({ position, taskChecked: node.attrs.taskChecked });
+      });
+      return items;
+    };
+    const state = new ScientProseMirrorSession({
+      source: "- - [ ] task\n- [X] next\n",
+      revision: "r",
+    });
+    const [outer, inner] = itemsOf(state);
+    expect([outer!.taskChecked, inner!.taskChecked]).toEqual([null, false]);
     state.applyTransaction(
-      state.state.tr.setNodeMarkup(firstItemPosition, undefined, {
-        ...list.child(0).attrs,
-        taskChecked: false,
-      }),
+      state.state.tr.setNodeMarkup(inner!.position, undefined, { taskChecked: true }),
       "user",
     );
+    expect(state.session.draftSource).toBe("- - [x] task\n- [X] next\n");
 
-    expect(state.session.draftSource).toContain("- [ ] Complete\n- [ ] Pending");
-    expect(state.session.draftSource.endsWith("\n\nFollowing  bytes.\n")).toBe(true);
+    for (const source of [
+      "- > [ ] quoted\n",
+      "- # [ ] heading\n",
+      "- ```\n  a\n  ```\n\n  [ ] later\n",
+    ])
+      expect(
+        itemsOf(new ScientProseMirrorSession({ source, revision: "r" }))[0]!.taskChecked,
+      ).toBeNull();
+  });
+
+  it("shows the structure and text the source ledger reads", () => {
+    const kinds: Record<string, string> = {
+      bullet_list: "list",
+      ordered_list: "list",
+      list_item: "listItem",
+      code_block: "code",
+      horizontal_rule: "thematicBreak",
+    };
+    const compact = (text: string) => text.replace(/\s+/gu, "");
+    for (const source of [
+      "Text **bold** `code` [link](u)  \nnext line\n",
+      "Title\n===\n\n- a\n- b\n\n1. c\n2) d\n",
+      "- [ ] a\n  - [x] b\n\n    more\n  - - [ ] c\n",
+      "> # Head\n>\n> - a\nlazy\n>   ***\n>\n> 1. x\n>\n>        code\n",
+      "- ~~~r\n  x <- 1\n  ~~~\n- | a | b |\n  |---|---|\n  | 1 | 2 |\n",
+      nestedBullets(10),
+      nestedBullets(49),
+      `${"> ".repeat(99)}deep\n`,
+    ]) {
+      const session = new ScientProseMirrorSession({ source, revision: "r" });
+      const { blocks } = createMarkdownSourceLedger(source);
+      expect(session.state.doc.childCount).toBe(blocks.length);
+      blocks.forEach((block, index) => {
+        const node = session.state.doc.child(index);
+        const nested = new Set<string>();
+        node.descendants((child) => {
+          if (child.isBlock) nested.add(kinds[child.type.name] ?? child.type.name);
+          return child.type.name !== "table";
+        });
+        expect([kinds[node.type.name] ?? node.type.name, nested]).toEqual([
+          block.kind,
+          new Set(block.nestedBlockKinds),
+        ]);
+        expect(compact(node.textContent)).toBe(compact(block.logicalText));
+      });
+    }
+  });
+
+  // regression: from ten levels the deepest items were hidden and the whole list refused edits.
+  it("edits the deepest item of a nested list, and keeps one past the limit as source", () => {
+    const source = nestedBullets(49);
+    const state = new ScientProseMirrorSession({ source, revision: "r" });
+    let deepest = 0;
+    state.state.doc.descendants((node, position) => {
+      if (node.isText) deepest = position;
+    });
+    state.applyTransaction(state.state.tr.insertText("My ", deepest), "user");
+    expect(state.session.draftSource).toBe(source.replace("item 49", "My item 49"));
+
+    const tooDeep = nestedBullets(50);
+    const island = createScientMarkdownProjection(tooDeep).document.firstChild!;
+    expect(island.type.name).toBe("raw_block");
+    expect(island.attrs.source).toBe(tooDeep.trimEnd());
   });
 
   it("projects citations and footnotes as rich references with editable source", () => {

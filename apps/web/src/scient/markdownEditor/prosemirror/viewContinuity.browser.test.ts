@@ -232,6 +232,15 @@ describe("rich view continuity", () => {
     expect(controller.execute("bold")).toBe(false);
     expect(controller.executeKeyboardCommand("markdown.undo")).toBe(false);
     expect(controller.selectAll()).toBe(false);
+    // A result that arrives late is refused, so its caller can say so; it once reported success.
+    expect(
+      controller.insertResult({
+        kind: "figure",
+        href: "scient-result:r/plot.png",
+        src: "assets/plot.png",
+        alt: "Plot",
+      }),
+    ).toBe(false);
     // A late callback from a nested field or upload cannot write.
     await act(() => view.dispatch(view.state.tr.insertText("late ", 1)));
     expect(view.state.doc.textContent).toBe("Alpha beta.");
@@ -467,6 +476,20 @@ describe("composition in nested fields", () => {
     );
     expect(controller.session.session.draftSource).toBe(update.source);
     expect(view.state).toBe(controller.session.state);
+  });
+
+  it("merges composed text with an outside insertion right before what it typed over", async () => {
+    await using fixture = createFixture();
+    const { controller, view, field } = await composingInEquation(fixture);
+    field.setRangeText("3", 2, 3);
+    controller.applyTransaction(
+      view.state.tr
+        .setNodeAttribute(mathPositions(view)[0]!, "tex", "x^y2")
+        .setMeta(scientMarkdownTransactionOriginKey, "external"),
+      "external",
+    );
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "3" }));
+    expect(controller.session.session.draftSource).toContain("$x^y3$");
   });
 
   it("ends a nested field's composition when an outside update removes the field", async () => {

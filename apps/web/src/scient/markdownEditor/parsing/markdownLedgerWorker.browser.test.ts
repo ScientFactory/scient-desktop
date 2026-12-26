@@ -23,7 +23,7 @@ import {
 function comparable(ledger: MarkdownSourceLedger) {
   return {
     prefix: ledger.prefix,
-    hasReferenceDefinitions: ledger.hasReferenceDefinitions,
+    linkDefinitions: ledger.linkDefinitions,
     contextSources: [...ledger.contextSources],
     blocks: ledger.blocks.map((block) => ({
       id: block.id,

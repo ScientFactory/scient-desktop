@@ -1,3 +1,4 @@
+import { diffSourceLines } from "@scientfactory/scient-document";
 import type { MarkdownDocumentMode, MarkdownExternalUpdate } from "@scientfactory/scient-markdown";
 import * as Schema from "effect/Schema";
 import { markdownLinkAtPosition, selectedMarkdownLink } from "./links";
@@ -5,10 +6,10 @@ import { closeHistory, redoDepth, undoDepth } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import {
   AllSelection,
+  EditorState,
   NodeSelection,
   Selection,
   TextSelection,
-  type EditorState,
   type Transaction,
 } from "prosemirror-state";
 import { CellSelection, cellAround, findTable } from "prosemirror-tables";
@@ -67,6 +68,7 @@ import {
   clearScientMarkdownSearch,
   configureScientMarkdownSearch,
   navigateScientMarkdownSearch,
+  replaceScientMarkdownSearchMatches,
   scientMarkdownSearchState,
 } from "./search";
 import {
@@ -88,6 +90,7 @@ import { destroyLazyViewport, scrollRootOf, setLazyViewportActive } from "../nod
 import { scientMarkdownHistoryIntentKey } from "./historyIntent";
 import { SCIENT_MARKDOWN_LONG_DOCUMENT_CLASS } from "./viewportPins";
 import { ScientNestedFieldCarets } from "./nestedFieldCarets";
+import { mapSourceSelection } from "./nestedFieldSource";
 import { documentEdgeSelection, documentEdgeText, edgeExtensionAnchor } from "./safeSelection";
 import type {
   ScientMarkdownLinkCopyRequest,
@@ -562,7 +565,8 @@ export class ScientMarkdownEditorView {
   private slashActiveIndex = 0;
   private citationCandidates: ReadonlyArray<LibraryCitationCandidate> = [];
   private citationActiveIndex = 0;
-  private citationDismissedFrom: number | null = null;
+  /** Where the `/` or `[@` starts whose menu Escape closed, for as long as the caret stays in it. */
+  private menuDismissedFrom: number | null = null;
   private findOpen = false;
   private findFocusRequest = 0;
   private findReturnFocus: HTMLElement | null = null;
@@ -913,13 +917,18 @@ export class ScientMarkdownEditorView {
   /**
    * Viewport anchor for the floating selection toolbar: the horizontal center
    * of the first selected line plus the selection's outer top and bottom, or
-   * null when the selection is not inline text (empty, node, or cell).
+   * null when the selection is not inline text (empty, node, or cell), or is only
+   * the match the open find bar shows: the toolbar would cover that bar.
    */
   selectionToolbarAnchor(): { left: number; top: number; bottom: number } | null {
     const view = this.editorView;
     if (!view) return null;
     const { selection } = view.state;
     if (selection.empty || !(selection instanceof TextSelection)) return null;
+    if (this.findOpen) {
+      const { target: match } = scientMarkdownSearchState(view.state);
+      if (match?.from === selection.from && match.to === selection.to) return null;
+    }
     const fromCoords = view.coordsAtPos(selection.from);
     const toCoords = view.coordsAtPos(selection.to);
     const sameLine = Math.abs(fromCoords.top - toCoords.top) < 4;
@@ -1145,6 +1154,8 @@ export class ScientMarkdownEditorView {
     const wasEmpty = documentIsEmpty(previousDoc);
     const state = this.session.applyTransaction(transaction, origin);
     this.editorView.updateState(state);
+    if (this.menuDismissedFrom !== null)
+      this.menuDismissedFrom = transaction.mapping.map(this.menuDismissedFrom);
     if (state.doc !== transaction.before) {
       this.refreshImageContexts();
       // Node views read positions lazily; only a change to which footnotes exist, or their order,
@@ -1189,7 +1200,7 @@ export class ScientMarkdownEditorView {
   }
 
   synchronizePersistence(snapshot: ScientProseMirrorSession["session"]): void {
-    if (!this.session.synchronizePersistence(snapshot)) return;
+    if (!this.applyOutside(() => this.session.synchronizePersistence(snapshot))) return;
     this.invalidateImageEditing();
     this.editorView?.updateState(this.session.state);
     this.refreshImageContexts();
@@ -1219,10 +1230,11 @@ export class ScientMarkdownEditorView {
   ): boolean {
     const view = this.editorView;
     const working = view ? this.nestedCarets.captureFocused(view) : null;
-    if (!apply()) return false;
+    const text = this.session.session.draftSource;
+    if (!this.applyOutside(apply, patches)) return false;
     this.showSessionState();
     if (view && working && view === this.editorView && modeIsEditable(this.mode))
-      this.nestedCarets.keepWorking(view, working, patches);
+      this.nestedCarets.keepWorking(view, text, working, patches);
     return true;
   }
 
@@ -1280,7 +1292,7 @@ export class ScientMarkdownEditorView {
     at: ResultInsertionPoint | null = null,
   ): boolean {
     const view = this.editorView;
-    if (!view || !modeIsEditable(this.mode)) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode)) return false;
     if (input.kind === "table") {
       const slice = resultTableSlice(input);
       if (slice === null) return false;
@@ -1322,7 +1334,7 @@ export class ScientMarkdownEditorView {
 
   updateResults(updates: ReadonlyArray<ResultUpdate>): boolean {
     const view = this.editorView;
-    if (!view || !modeIsEditable(this.mode)) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode)) return false;
     const transaction = updateResults(view.state, updates);
     if (transaction === null) return false;
     view.dispatch(transaction);
@@ -1346,7 +1358,19 @@ export class ScientMarkdownEditorView {
       this.options.selectResult?.();
       return this.options.selectResult !== undefined;
     }
-    const handled = runScientMarkdownCommand(command, view.state, view.dispatch);
+    return this.finishCommand(
+      view,
+      command,
+      runScientMarkdownCommand(command, view.state, view.dispatch),
+    );
+  }
+
+  /** Puts focus where writing goes on after a command. */
+  private finishCommand(
+    view: EditorView,
+    command: ScientMarkdownCommand,
+    handled: boolean,
+  ): boolean {
     if (handled) {
       if (command === "footnote") this.focusSelectedFootnoteDefinition();
       else view.focus();
@@ -1643,8 +1667,11 @@ export class ScientMarkdownEditorView {
         .setMeta(scientMarkdownTransactionOriginKey, "system")
         .setMeta("addToHistory", false),
     );
-    const search = scientMarkdownSearchState(view.state);
-    const match = search.matches[search.activeIndex];
+    this.selectActiveFindMatch(view);
+  }
+
+  private selectActiveFindMatch(view: EditorView): void {
+    const { target: match } = scientMarkdownSearchState(view.state);
     if (!match) return;
     view.dispatch(
       view.state.tr
@@ -1658,20 +1685,13 @@ export class ScientMarkdownEditorView {
   replaceFind(replacement: string, all: boolean): boolean {
     const view = this.editorView;
     if (!view || !modeIsEditable(this.mode)) return false;
-    const search = scientMarkdownSearchState(view.state);
-    if (search.matches.length === 0) return false;
-    let transaction = view.state.tr;
-    if (all) {
-      for (let index = search.matches.length - 1; index >= 0; index -= 1) {
-        const match = search.matches[index];
-        if (match) transaction = transaction.insertText(replacement, match.from, match.to);
-      }
-    } else {
-      const match = search.matches[search.activeIndex];
-      if (!match) return false;
-      transaction = transaction.insertText(replacement, match.from, match.to);
-    }
-    view.dispatch(transaction.scrollIntoView());
+    const { matches, target } = scientMarkdownSearchState(view.state);
+    const targets = all ? matches : target ? [target] : [];
+    if (targets.length === 0) return false;
+    view.dispatch(
+      replaceScientMarkdownSearchMatches(view.state.tr, targets, replacement).scrollIntoView(),
+    );
+    if (!all) this.selectActiveFindMatch(view);
     return true;
   }
 
@@ -2689,13 +2709,25 @@ export class ScientMarkdownEditorView {
       return;
     }
     this.snapshotStale = false;
+    this.forgetDismissedMenu();
     this.snapshotVersion += 1;
     this.snapshot = this.createSnapshot();
     this.listeners.forEach((listener) => listener());
   }
 
+  /** What the writer typed after `/`, while its menu is open. */
   private slashQuery(): string | null {
-    const state = this.editorView?.state ?? this.session.state;
+    const query = this.slashQueryAtCaret();
+    if (query === null || this.slashStart(query) === this.menuDismissedFrom) return null;
+    return query;
+  }
+
+  /** Where the `/` of the query before the caret is. */
+  private slashStart(query: string, state = this.editorView?.state ?? this.session.state): number {
+    return state.selection.from - query.length - 1;
+  }
+
+  private slashQueryAtCaret(state = this.editorView?.state ?? this.session.state): string | null {
     const { selection } = state;
     if (!selection.empty || selection.$from.parent.type.name !== "paragraph") return null;
     const before = selection.$from.parent.textBetween(0, selection.$from.parentOffset, "\0", "\0");
@@ -2730,13 +2762,51 @@ export class ScientMarkdownEditorView {
     return request !== null && open(request);
   }
 
+  /** The caret left the dismissed text: one typed there later, or a return to it, asks again. */
+  private forgetDismissedMenu(): void {
+    if (this.menuDismissedFrom === null) return;
+    const from = this.menuStartAtCaret(this.editorView?.state ?? this.session.state);
+    if (from !== this.menuDismissedFrom) this.menuDismissedFrom = null;
+  }
+
+  /** Applies an outside change; a dismissed menu stays closed where its `/` or `[` is still there. */
+  private applyOutside(apply: () => boolean, patches?: MarkdownExternalUpdate["patches"]): boolean {
+    const dismissed = this.menuDismissedFrom;
+    if (dismissed === null) return apply();
+    const inSource = (from: number) =>
+      this.session.sourceSelectionForDocumentSelection(from, from + 1);
+    const text = this.session.session.draftSource;
+    const before = inSource(dismissed);
+    if (!apply()) return false;
+    this.menuDismissedFrom = null;
+    const from = this.menuStartAtCaret(this.session.state);
+    const after = from === null ? null : inSource(from);
+    if (!before || !after) return true;
+    const source = this.session.session.draftSource;
+    const moved = mapSourceSelection(text, before, patches ?? diffSourceLines(text, source));
+    if (
+      moved.anchor === after.anchor &&
+      moved.head === after.head &&
+      text.slice(before.anchor, before.head) === source.slice(after.anchor, after.head)
+    )
+      this.menuDismissedFrom = from;
+    return true;
+  }
+
+  /** Where the `/` or `[@` of the menu text before the caret starts. */
+  private menuStartAtCaret(state: EditorState): number | null {
+    const slash = this.slashQueryAtCaret(state);
+    if (slash !== null) return this.slashStart(slash, state);
+    return libraryCitationQuery(state)?.from ?? null;
+  }
+
   private citationMenu(): {
     readonly query: LibraryCitationQuery;
     readonly items: ReadonlyArray<LibraryCitationCandidate>;
   } | null {
     if (!modeIsEditable(this.mode) || this.citationCandidates.length === 0) return null;
     const query = libraryCitationQuery(this.editorView?.state ?? this.session.state);
-    if (!query || query.from === this.citationDismissedFrom) return null;
+    if (!query || query.from === this.menuDismissedFrom) return null;
     const items = filterLibraryCitations(this.citationCandidates, query.query);
     return items.length > 0 ? { query, items } : null;
   }
@@ -2750,7 +2820,8 @@ export class ScientMarkdownEditorView {
   }): boolean {
     const view = this.editorView;
     const { blockquote, paragraph, citation } = scientMarkdownSchema.nodes;
-    if (!view || !modeIsEditable(this.mode) || !blockquote || !paragraph) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode) || !blockquote || !paragraph)
+      return false;
     const inline =
       quote.citation && citation
         ? [scientMarkdownSchema.text(`${quote.text} `), citation.create({ source: quote.citation })]
@@ -2791,7 +2862,7 @@ export class ScientMarkdownEditorView {
     }
     if (event.key === "Escape") {
       event.preventDefault();
-      this.citationDismissedFrom = menu.query.from;
+      this.menuDismissedFrom = menu.query.from;
       this.publishSnapshot();
       return true;
     }
@@ -2815,6 +2886,12 @@ export class ScientMarkdownEditorView {
       event.preventDefault();
       const direction = event.key === "ArrowDown" ? 1 : -1;
       this.slashActiveIndex = (this.slashActiveIndex + direction + items.length) % items.length;
+      this.publishSnapshot();
+      return true;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      this.menuDismissedFrom = this.slashStart(query);
       this.publishSnapshot();
       return true;
     }
@@ -3008,12 +3085,28 @@ export class ScientMarkdownEditorView {
   executeSlashCommand(command: ScientMarkdownCommand): boolean {
     const view = this.editorView;
     const query = this.slashQuery();
-    if (!view || query === null || !modeIsEditable(this.mode)) return false;
+    if (!view || !this.active || query === null || !modeIsEditable(this.mode)) return false;
     const { selection } = view.state;
-    const from = selection.from - query.length - 1;
+    const from = this.slashStart(query);
     if (from > selection.$from.start() && command !== "result") return false;
-    view.dispatch(view.state.tr.delete(from, selection.from));
-    this.slashActiveIndex = 0;
-    return this.execute(command);
+    const transaction = view.state.tr.delete(from, selection.from);
+    const picks =
+      command === "result" || (command === "image" && this.options.selectImage !== undefined);
+    // Without the query and with the command's change in one transaction, one undo brings the
+    // query back. A picker changes the document later, on its own.
+    const handled =
+      !picks &&
+      runScientMarkdownCommand(
+        command,
+        EditorState.create({ doc: transaction.doc, selection: transaction.selection }),
+        (change) => {
+          for (const step of change.steps) transaction.step(step);
+          transaction.setSelection(change.selection.getBookmark().resolve(transaction.doc));
+          if (change.scrolledIntoView) transaction.scrollIntoView();
+        },
+      );
+    view.focus();
+    view.dispatch(separateUndoStep(transaction));
+    return picks ? this.execute(command) : this.finishCommand(view, command, handled);
   }
 }

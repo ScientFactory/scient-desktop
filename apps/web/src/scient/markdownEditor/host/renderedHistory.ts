@@ -94,8 +94,8 @@ const MAX_REPLANS = 1;
 /**
  * Rendered's undo and redo in the document's one history (shared with Source). A step is planned,
  * prepared in Rendered and taken only once Rendered shows it; refused text goes to Source
- * (`handOff`). An edit made while steps wait or are queued gives them up; an outside change
- * waits for them (`holdsOutsideChange`).
+ * (`handOff`). An edit, undo or redo made elsewhere while steps wait or are queued gives them up;
+ * an outside change waits for them (`holdsOutsideChange`).
  */
 export function renderedViewHistory(bindings: RenderedViewHistoryBindings): RenderedViewHistory {
   /** Presses not yet planned, in order. */
@@ -104,6 +104,8 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
   let waiting: { readonly cancel: () => void } | null = null;
   let drain: ReturnType<typeof setTimeout> | null = null;
   let stopListening: (() => void) | null = null;
+  /** The document is taking a step of ours. */
+  let taking = false;
   /** An outside change was held for the steps: the document is asked again once they end. */
   let outsideChangeHeld = false;
 
@@ -126,10 +128,13 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
   };
   const busy = () => waiting !== null || drain !== null;
 
-  /** Anything edited while steps wait or are queued goes to the text on screen; they give way. */
+  /**
+   * Anything edited, undone or redone elsewhere while steps wait or are queued gives them up: a
+   * press is for the step it was made at, never another one.
+   */
   const listen = (lease: MarkdownPersistenceLease) => {
     stopListening ??= lease.subscribeChanges((change: DocumentSourceChange) => {
-      if (change.kind === "edit") stop();
+      if (change.kind === "edit" || (change.kind !== "external" && !taking)) stop();
     });
   };
 
@@ -185,7 +190,9 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
       return false;
     // The document first, at the plan's version: a stale plan takes nothing (it is planned again).
     const options = { origin: "rendered", basedOnVersion: plan.basedOnVersion };
+    taking = true;
     const outcome = direction === "undo" ? lease.undo(options) : lease.redo(options);
+    taking = false;
     if (!outcome.applied) return false;
     // Then the view. Its observers, and the document's, may edit; neither makes the step undone.
     if (!controller.applyPreparedSourceUpdate(ready)) return true;

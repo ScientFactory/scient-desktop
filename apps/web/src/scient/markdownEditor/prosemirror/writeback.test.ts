@@ -23,6 +23,7 @@ import {
   type ScientMarkdownProjection,
 } from "./projection";
 import { scientMarkdownParser, scientMarkdownSchema } from "./schema";
+import { ScientProseMirrorSession } from "./session";
 import { ScientMarkdownWriteback } from "./writeback";
 import {
   hasSameProjectedContent,
@@ -740,6 +741,36 @@ describe("incremental rich → source writeback", () => {
         ).toBe(true);
       }
     }
+  });
+
+  it.each([
+    ["text", "Text a]: b"],
+    ["code", "```\n[m]: /code\n```"],
+    ["a footnote", "Note[^1]\n\n[^1]: a note"],
+    ["a quote", "> [m]: /quoted"],
+    ["a definition", "[m]: /real"],
+  ])("types without reading the whole text for the `]:` in %s", (_name, written) => {
+    // Longer than the piece an earlier ledger is updated in.
+    const long = "plain words ".repeat(800);
+    const session = new ScientProseMirrorSession({
+      source: `${long}\n\nSee [this][m].\n\n${written}\n\n${long}\n`,
+      revision: "r",
+    });
+    using parses = vi.spyOn(scientMarkdown, "createMarkdownSourceLedger");
+    const type = () => session.applyTransaction(session.state.tr.insertText("w", 2), "user");
+    type();
+    expect(parses).not.toHaveBeenCalled();
+    session.state.doc.forEach((node, offset) => {
+      if (node.type.name !== "raw_block") return;
+      const source = `${String(node.attrs.source)}/moved`;
+      session.applyTransaction(session.state.tr.setNodeAttribute(offset, "source", source), "user");
+      expect(session.session.draftSource).toContain("/moved");
+      // An edited source is looked at once; typing after it is not.
+      expect(parses).toHaveBeenCalled();
+      parses.mockClear();
+      type();
+      expect(parses).not.toHaveBeenCalled();
+    });
   });
 
   it("reads a header edit alone: a `$` pair across its `|` makes the ledger miscount its cells", () => {

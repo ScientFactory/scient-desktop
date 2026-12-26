@@ -9,8 +9,8 @@ import { type Node as ProseMirrorNode } from "prosemirror-model";
 import { findScientBackslashMathSpans } from "~/scient/math/scientMathText";
 import { makeFaithfulMarkdownParse } from "./faithfulParse";
 import { scientMarkdownEnvironmentId, scientMarkdownParseContext } from "./parseContext";
+import { scientMarkdownParseEnvironment } from "./referenceLinks";
 import { scientMarkdownParser, scientMarkdownSchema, withMarkdownSourceId } from "./schema";
-import { scientMarkdownReferenceDefinitions } from "./writebackBlocks";
 import {
   ScientMarkdownWriteback,
   writebackSnapshotOf,
@@ -37,15 +37,6 @@ export interface ScientMarkdownProjection {
 
 export interface MarkdownParseEnvironment {
   readonly references?: Readonly<Record<string, { readonly href: string; readonly title: string }>>;
-}
-
-/** Reference definitions of a whole document, as markdown-it collects them while parsing. */
-export function scientMarkdownParseEnvironment(
-  source: string,
-  ledger: MarkdownSourceLedger,
-): MarkdownParseEnvironment {
-  // References belong to the document, not the paragraph using them.
-  return ledger.hasReferenceDefinitions ? scientMarkdownReferenceDefinitions(source) : {};
 }
 
 /** Whether two environments resolve every reference label the same way. */
@@ -195,9 +186,13 @@ function parseBlockUncached(
     return rawBlock(block);
   }
   if (block.styleTags === "unreadable") return rawBlock(block);
-  const context = { ...scientMarkdownParseContext(environment), styleTags: [] as string[] };
+  const context = {
+    ...scientMarkdownParseContext(environment),
+    nestedTooDeep: false,
+    styleTags: [] as string[],
+  };
   const parsed = parseFaithfully(block.source, context);
-  if (!parsed || parsed.childCount !== 1) return rawBlock(block);
+  if (!parsed || parsed.childCount !== 1 || context.nestedTooDeep) return rawBlock(block);
   // The editor's reader pairs style tags itself, and its math and code rules differ from the
   // ledger's: a pair read differently would be rewritten with another meaning.
   const pairs = block.styleTags;
@@ -374,10 +369,7 @@ export function scientMarkdownDocument(children: ProseMirrorNode[]): ProseMirror
 /** A projection of a ledger parsed elsewhere (a worker, or an incremental update). */
 export function createScientMarkdownProjectionFromLedger(
   ledger: MarkdownSourceLedger,
-  parseEnvironment: MarkdownParseEnvironment = scientMarkdownParseEnvironment(
-    ledger.source,
-    ledger,
-  ),
+  parseEnvironment: MarkdownParseEnvironment = scientMarkdownParseEnvironment(ledger),
 ): ScientMarkdownProjection {
   const document = scientMarkdownDocument(
     ledger.blocks.map((block) => parseBlock(block, parseEnvironment)),
