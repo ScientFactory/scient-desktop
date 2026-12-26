@@ -662,6 +662,38 @@ describe("local connectors", () => {
       },
     });
   });
+
+  it("starts the next item without the project chosen for the one left with Back", async () => {
+    await using _mocks = setup();
+    ready();
+    state.projects = [{ id: "project-lab", title: "Lab", environmentId: "local" }];
+    const server = {
+      source: "claude-desktop",
+      sourceLabel: "Claude Desktop",
+      name: "notes",
+      commandLine: "uvx notes",
+      keys: [],
+    };
+    state.importable.mockResolvedValue({ _tag: "Success", value: { servers: [server] } });
+    await using _screen = await renderScreen(
+      <AddLocalConnectorDialog
+        open
+        onOpenChange={state.onOpenChange}
+        environmentId={environmentId}
+        entry={null}
+      />,
+    );
+    await press("Run a command…");
+    await userEvent.selectOptions(field<HTMLSelectElement>("local-project"), "project-lab");
+    await press("Back");
+    // An imported server shows no project field, so a kept choice would limit it unseen.
+    await press("From your other apps · 1");
+    await press("Add notes from Claude Desktop");
+    expect(state.add).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { target: { type: "local-import", source: "claude-desktop", name: "notes" } },
+    });
+  });
 });
 
 describe("AddConnectorDialog accounts and projects", () => {

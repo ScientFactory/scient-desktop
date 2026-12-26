@@ -973,6 +973,9 @@ export function AddLocalConnectorDialog({
                   variant="outline"
                   onClick={() => {
                     setError(null);
+                    // They belong to the item just left. The next one may show neither field.
+                    setDisplayName("");
+                    setProjectId(null);
                     setStep({ name: "choose" });
                   }}
                 >
