@@ -421,7 +421,12 @@ client, so the callback is always reachable without a desktop-side relay. The
 `state` is the only authority on the callback; the PKCE verifier never leaves
 the server, so a leaked code is useless. DCR registrations are stored per
 `(issuer, redirect_uri)` and re-registered when the origin changes (this avoids
-Synara's port-change breakage).
+Synara's port-change breakage). A registration is reused, and a new one kept,
+only when the metadata names as issuer the server it was fetched for (RFC 8414
+§3.3, ignoring a trailing slash). The service chooses that server, and the SDK
+does not compare the two, so a claimed issuer alone would send one server's
+client secret to another server's token endpoint. A server whose metadata
+names another issuer still signs in, with a new registration each time.
 
 ### Outbound safety
 

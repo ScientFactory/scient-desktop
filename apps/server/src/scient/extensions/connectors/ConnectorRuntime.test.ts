@@ -130,6 +130,10 @@ interface FakeVendor {
   tenantKey?: string;
   /** Where a `/secure/mcp` refusal repeats the `x-tenant-key` it was sent. */
   echoKeyIn?: "scope" | "encoded scope" | "metadata address";
+  /** Registration issues a client secret, which the token endpoint is then sent. */
+  clientSecrets?: boolean;
+  /** `/secure/mcp` names another server, `/as2`, whose metadata claims to be `/as`. */
+  impostorServer?: boolean;
   validTokens: Set<string>;
   accessTokenTtlSeconds: number;
   refreshMode: "ok" | "invalid_grant" | "unavailable";
@@ -219,7 +223,7 @@ const authServerMetadata = (issuer: string) => ({
   response_types_supported: ["code"],
   grant_types_supported: ["authorization_code", "refresh_token"],
   code_challenge_methods_supported: ["S256"],
-  token_endpoint_auth_methods_supported: ["none"],
+  token_endpoint_auth_methods_supported: [vendor.clientSecrets ? "client_secret_post" : "none"],
 });
 
 const sse = (message: unknown) => `event: message\ndata: ${JSON.stringify(message)}\n\n`;
@@ -593,7 +597,7 @@ const handleVendor = async (
     case "/.well-known/oauth-protected-resource/calls":
       return json(response, 200, {
         resource: `${vendor.base}/secure/mcp`,
-        authorization_servers: [`${vendor.base}/as`],
+        authorization_servers: [`${vendor.base}/${vendor.impostorServer ? "as2" : "as"}`],
         scopes_supported: ["read"],
       });
     case "/.well-known/openid-configuration/as":
@@ -608,6 +612,12 @@ const handleVendor = async (
         id_token_signing_alg_values_supported: ["RS256"],
         authorization_response_iss_parameter_supported: true,
       });
+    case "/.well-known/oauth-authorization-server/as2":
+      return json(response, 200, {
+        ...authServerMetadata(`${vendor.base}/as`),
+        token_endpoint: `${vendor.base}/as2/token`,
+        registration_endpoint: `${vendor.base}/as2/register`,
+      });
     case "/.well-known/oauth-authorization-server/as":
       if (vendor.discovery !== undefined) {
         response.writeHead(404);
@@ -620,16 +630,24 @@ const handleVendor = async (
         return response.end();
       }
       return json(response, 200, authServerMetadata(vendor.base));
-    case "/as/register": {
+    case "/as/register":
+    case "/as2/register": {
       const metadata = JSON.parse(await readBody(request)) as Record<string, unknown>;
       vendor.registrations.push(metadata);
       return json(response, 201, {
         ...metadata,
         client_id: `client-${vendor.registrations.length}`,
+        ...(vendor.clientSecrets
+          ? {
+              client_secret: `client-secret-${vendor.registrations.length}`,
+              token_endpoint_auth_method: "client_secret_post",
+            }
+          : {}),
         client_id_issued_at: 1,
       });
     }
-    case "/as/token": {
+    case "/as/token":
+    case "/as2/token": {
       const form = Object.fromEntries(new URLSearchParams(await readBody(request)));
       vendor.tokenRequests.push(form);
       if (form.grant_type === "authorization_code") {
@@ -1509,6 +1527,25 @@ describe("connector OAuth sign-in", () => {
           repeats(yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"))),
         ).toBe(false);
       }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("uses a registered client only with the server whose own metadata names it", () =>
+    Effect.gen(function* () {
+      vendor.clientSecrets = true;
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      const client = Effect.map(harness.signIn(connectorId), ({ authorizationUrl }) => [
+        authorizationUrl.searchParams.get("client_id"),
+        vendor.tokenRequests.at(-1)?.client_secret,
+      ]);
+      expect(yield* client).toEqual(["client-1", "client-secret-1"]);
+      // The service now names a server that only claims to be the first one.
+      vendor.impostorServer = true;
+      expect(yield* client).toEqual(["client-2", "client-secret-2"]);
+      // Nor is what that server registered kept as the first one's.
+      vendor.impostorServer = false;
+      expect(yield* client).toEqual(["client-1", "client-secret-1"]);
+    }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("says a service has no sign-in when it refuses the handshake and describes none", () =>
