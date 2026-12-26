@@ -86,7 +86,7 @@ async function withDocument(
   await run(editor!, container, () => shown.source);
 }
 
-it("keeps a long unsupported block scrollable and opens all its source", async () => {
+it("keeps a long unsupported block scrollable, shows protected prose whole and opens all its source", async () => {
   const raw = `\\mystery{${"Very long content ".repeat(300)}}`;
   const source = SOURCE.replace("\\[\\mesh{(1,1)}\\]", raw);
   await withDocument(source, async (_editor, container, read) => {
@@ -114,6 +114,13 @@ it("keeps a long unsupported block scrollable and opens all its source", async (
     await userEvent.keyboard("{Escape}");
     expect(viewport.clientHeight).toBe(before[0]);
     expect(read()).toBe(source);
+  });
+  // Prose around a command Visual does not know reads in full, with no inner scrolling.
+  const prose = `${"Readable words ".repeat(200)}\\mystery{x}`;
+  await withDocument(SOURCE.replace("\\[\\mesh{(1,1)}\\]", prose), async (_editor, container) => {
+    const pre = container.querySelector<HTMLElement>('[data-reading-layout="paragraph"] pre')!;
+    expect(pre.clientHeight).toBeGreaterThan(300);
+    expect(pre.scrollHeight).toBe(pre.clientHeight);
   });
 });
 
