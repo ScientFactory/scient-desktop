@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   connectorActions,
   connectorStatusText,
@@ -145,8 +146,8 @@ export function ConnectorDetail({
   const canSignIn = useAtomValue(extensions.signIn.permissionAtom(environmentId));
   const { run, pending, locked, error, setError } = useAction(!canWrite);
   const [tested, setTested] = useState<{ revision: number; result: ConnectorTestResult }>();
-  // `at` is the connector's `updatedAt`: the server reports a change once the sign-in finishes.
-  const [opening, setOpening] = useState<{ readonly at: string; readonly until: number }>();
+  // Every finished sign-in moves `authRevision`; other changes to the connector leave it.
+  const [opening, setOpening] = useState<{ readonly revision: number; readonly until: number }>();
   const signInExpired = useDeadlinePassed(opening?.until ?? null);
   const [key, setKey] = useState("");
   const [savedRevision, setSavedRevision] = useState<number>();
@@ -197,14 +198,18 @@ export function ConnectorDetail({
       /^https:\/\//i.test(answer.authorizationUrl) &&
       (await tryOpenExternalUrl(answer.authorizationUrl, "provider-auth"))
     )
-      setOpening({ at: connector.updatedAt, until: Date.parse(answer.expiresAt) });
+      setOpening({
+        revision: authRevision,
+        // The computer's deadline, on this phone's clock.
+        until: Date.parse(answer.expiresAt) - toServerClock(environmentId, 0),
+      });
     else
       setError({
         at: "connection",
         message: gt`Couldn't open sign-in. Sign in on the computer.`,
       });
   };
-  const waitingForSignIn = opening?.at === connector.updatedAt && !signInExpired;
+  const waitingForSignIn = opening?.revision === authRevision && !signInExpired;
   const cannotStart = local?.problem ?? local?.missingProgram;
   return (
     <>
