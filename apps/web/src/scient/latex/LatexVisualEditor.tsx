@@ -7340,6 +7340,19 @@ function TextBlockMenuItems({
 
 const PAGE_JUMP_INSET = 24;
 
+/** The word at a document position, in document offsets; null outside a word or a text block. */
+function wordRangeAt(doc: ProseMirrorNode, pos: number): { from: number; to: number } | null {
+  const at = doc.resolve(pos);
+  if (!at.parent.isTextblock) return null;
+  const text = at.parent.textBetween(0, at.parent.content.size, "", "\uFFFC");
+  const segments = new Intl.Segmenter(undefined, { granularity: "word" }).segment(text);
+  const here = segments.containing(at.parentOffset);
+  const segment = here?.isWordLike ? here : segments.containing(at.parentOffset - 1);
+  if (!segment?.isWordLike) return null;
+  const from = at.start() + segment.index;
+  return { from, to: from + segment.segment.length };
+}
+
 // A scroll can advance the page counter many times during one draft edit.
 // Only reader controls subscribe. The scroll owner still validates the current
 // plan and resolves a requested page against the current editor.
@@ -9576,20 +9589,35 @@ function LatexVisualEditorReady(
           event.target.closest('[contenteditable="false"], a, math-field')
         )
           return false;
-        const at = view.state.doc.resolve(pos);
-        if (!at.parent.isTextblock) return false;
-        const text = at.parent.textBetween(0, at.parent.content.size, "", "\uFFFC");
-        const segments = new Intl.Segmenter(undefined, { granularity: "word" }).segment(text);
-        const here = segments.containing(at.parentOffset);
-        const segment = here?.isWordLike ? here : segments.containing(at.parentOffset - 1);
-        if (!segment?.isWordLike) return false;
-        const start = at.start() + segment.index;
+        const word = wordRangeAt(view.state.doc, pos);
+        if (!word) return false;
         view.dispatch(
-          view.state.tr.setSelection(
-            TextSelection.create(view.state.doc, start, start + segment.segment.length),
-          ),
+          view.state.tr.setSelection(TextSelection.create(view.state.doc, word.from, word.to)),
         );
         view.focus();
+        // Taking the press also takes the browser's drag, so a drag from the
+        // second press extends the selection here, a word at a time.
+        const page = view.dom.ownerDocument;
+        const extend = (move: globalThis.MouseEvent) => {
+          const hit = view.isDestroyed
+            ? null
+            : view.posAtCoords({ left: move.clientX, top: move.clientY });
+          if (!hit || word.to > view.state.doc.content.size) return;
+          const under = wordRangeAt(view.state.doc, hit.pos) ?? { from: hit.pos, to: hit.pos };
+          const forward = under.from >= word.from;
+          const selection = TextSelection.between(
+            view.state.doc.resolve(forward ? word.from : word.to),
+            view.state.doc.resolve(forward ? Math.max(under.to, word.to) : under.from),
+          );
+          if (!selection.eq(view.state.selection))
+            view.dispatch(view.state.tr.setSelection(selection).setMeta("pointer", true));
+        };
+        const stop = () => {
+          page.removeEventListener("mousemove", extend);
+          page.removeEventListener("mouseup", stop);
+        };
+        page.addEventListener("mousemove", extend);
+        page.addEventListener("mouseup", stop);
         return true;
       },
       handleKeyPress: (view, event) => {
