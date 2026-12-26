@@ -42,10 +42,7 @@ describe("managed provider runtime update workflow", () => {
     );
     expect(steps.map((step: { if: string }) => step.if)).toEqual([
       "inputs.provider == 'antigravity'",
-      "inputs.provider == 'antigravity' && runner.os == 'Linux'",
     ]);
-    expect(steps[1].run).toContain("alpine@sha256:");
-    expect(steps[1].run).toContain("qualify-managed-runtime-catalog.ts --provider antigravity");
   });
 
   it("keeps feature-branch qualification read-only and pins the caller's exact source", () => {

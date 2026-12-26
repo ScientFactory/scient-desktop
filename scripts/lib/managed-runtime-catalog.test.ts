@@ -416,7 +416,10 @@ function nextPatch(version: string): string {
   return `${match[1]}${Number(match[2]) + 1}`;
 }
 
-function stableChannelFetch(codexVersion = bundledCatalogJson.providers.codex.version) {
+function stableChannelFetch(
+  codexVersion = bundledCatalogJson.providers.codex.version,
+  antigravityVersion = bundledCatalogJson.providers.antigravity.version,
+) {
   const requested: string[] = [];
   const fetch_ = async (input: URL) => {
     const url = input.toString();
@@ -437,22 +440,19 @@ function stableChannelFetch(codexVersion = bundledCatalogJson.providers.codex.ve
         .replaceAll("_", "-");
       const release = bundledCatalogJson.providers.antigravity;
       const artifact = Object.entries(release.artifacts).find(
-        ([name]) => name === (key.startsWith("linux-") ? key.replace("-musl", "") + "-glibc" : key),
+        ([name]) => name === (key.startsWith("linux-") ? `${key}-glibc` : key),
       )?.[1];
-      if (!artifact) throw new Error("Unknown CLI manifest " + key);
-      const download = key.endsWith("-musl")
-        ? artifact.url.replace("/cli_linux", "-musl/cli_linux").replace(".tar.gz", "_musl.tar.gz")
-        : artifact.url;
+      // Google answers 404 for the musl manifests it stopped publishing.
+      if (!artifact) return new Response(null, { status: 404 });
       return Response.json({
-        version: release.version,
-        url: download,
+        version: antigravityVersion,
+        url: artifact.url,
         sha512: artifact.checksum.digest,
       });
     }
     if (url.startsWith("https://storage.googleapis.com/antigravity-public/")) {
-      const original = url.replace("-musl/", "/").replace("_musl.tar.gz", ".tar.gz");
       const artifact = Object.values(bundledCatalogJson.providers.antigravity.artifacts).find(
-        (entry) => entry.url === original,
+        (entry) => entry.url === url,
       );
       if (!artifact) throw new Error("Unknown CLI artifact " + url);
       return new Response(null, { headers: { "content-length": String(artifact.size) } });
@@ -763,22 +763,56 @@ describe("managed runtime release discovery", () => {
     expect(requested.some((url) => url.includes("agentclientprotocol"))).toBe(false);
   });
 
-  it("expands the CLI release to musl and preserves the historical pair", async () => {
-    const { fetch_, requested } = stableChannelFetch();
-    const result = await refreshManagedRuntimeProvider(currentCatalog, "antigravity", fetch_);
+  it("moves a CLI release that lists musl to one Google no longer builds for musl", async () => {
+    const antigravity = currentCatalog.providers.antigravity!;
+    const musl = Object.fromEntries(
+      ["arm64", "x64"].map((arch) => {
+        const glibc = antigravity.artifacts[`linux-${arch}-glibc`]!;
+        return [
+          `linux-${arch}-musl`,
+          {
+            ...glibc,
+            artifactName: `cli_linux_${arch}_musl.tar.gz`,
+            url: glibc.url
+              .replace("/cli_linux", "-musl/cli_linux")
+              .replace(".tar.gz", "_musl.tar.gz"),
+          },
+        ];
+      }),
+    );
+    const published = {
+      ...currentCatalog,
+      providers: {
+        ...currentCatalog.providers,
+        antigravity: { ...antigravity, artifacts: { ...antigravity.artifacts, ...musl } },
+      },
+    };
+    // The published release stays readable and can still be bundled.
+    expect(validateManagedRuntimeCandidate(published, "antigravity")).toEqual(
+      published.providers.antigravity,
+    );
+    const next = nextPatch(antigravity.version);
+    const { fetch_, requested } = stableChannelFetch(undefined, next);
+    const result = await refreshManagedRuntimeProvider(published, "antigravity", fetch_);
     expect(requested.some((url) => url.includes("agentclientprotocol"))).toBe(false);
     const migrated = mergeQualifiedManagedRuntimeProvider({
-      current: currentCatalog,
+      current: published,
       candidate: result.catalog,
       provider: "antigravity",
     });
     expect(migrated.providers.antigravityAcp).toEqual(currentCatalog.providers.antigravityAcp);
-    expect(Object.keys(migrated.providers.antigravity!.artifacts)).toHaveLength(8);
-    for (const arch of ["x64", "arm64"]) {
-      expect(
-        migrated.providers.antigravity!.artifacts["linux-" + arch + "-musl"]?.artifactName,
-      ).toBe("cli_linux_" + arch + "_musl.tar.gz");
-    }
+    expect(migrated.providers.antigravity).toEqual({ ...antigravity, version: next });
+  });
+
+  it("still requires every CLI target Google publishes", () => {
+    const antigravity = currentCatalog.providers.antigravity!;
+    const { "linux-x64-glibc": _missing, ...artifacts } = antigravity.artifacts;
+    expect(() =>
+      validateManagedRuntimeCandidate(
+        { ...currentCatalog, providers: { antigravity: { ...antigravity, artifacts } } },
+        "antigravity",
+      ),
+    ).toThrow(/every app-approved target/u);
   });
 });
 
