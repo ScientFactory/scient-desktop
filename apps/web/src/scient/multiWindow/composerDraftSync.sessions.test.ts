@@ -1258,12 +1258,122 @@ describe("composer drafts across app windows", () => {
     await retry.promise;
   });
 
+  it.each(["erased reply", "still typing", "reply then original", "undo file removal"])(
+    "releases only files in the discarded message during upload (%s)",
+    async (order) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      startWithUpload(sender);
+      using editor = await openDraftWindow(storage);
+      const state = sender.store.getState();
+      const snapshot = state.getComposerDraft(draftId)!;
+      const upload = Promise.withResolvers<void>();
+      state.clearComposerContent(draftId, { sent: true, keepSavedUntil: upload.promise });
+      sender.flush();
+      const remote = editor.store.getState();
+      if (order === "undo file removal") {
+        remote.removeFile(draftId, snapshot.files[0]!.id);
+        editor.flush();
+        sender.receiveStorageEvent();
+        remote.setPrompt(draftId, snapshot.prompt);
+        remote.addFiles(draftId, snapshot.files);
+        editor.flush();
+        sender.receiveStorageEvent();
+      }
+      state.setPrompt(draftId, "Next");
+      sender.flush();
+      editor.receiveStorageEvent();
+      expect(remote.getComposerDraft(draftId)).toMatchObject({ prompt: "Next", files: [] });
+      if (order !== "still typing") {
+        remote.setPrompt(draftId, "");
+        editor.flush();
+        sender.receiveStorageEvent();
+      } else state.setPrompt(draftId, "Next message");
+      discard(editor);
+      sender.receiveStorageEvent();
+      sender.flush();
+      if (order === "still typing") {
+        state.setPrompt(draftId, "");
+        sender.flush();
+      }
+      editor.receiveStorageEvent();
+      expect(remote.getComposerDraft(draftId)?.files).toEqual(snapshot.files);
+      if (order === "reply then original") {
+        discard(editor);
+        sender.receiveStorageEvent();
+      }
+      expect(sender.canRestore(draftId)).toBe(true);
+      state.setPrompt(draftId, snapshot.prompt);
+      state.addFiles(draftId, snapshot.files);
+      upload.resolve();
+      await upload.promise;
+      sender.flush();
+      await Promise.resolve();
+      using reopened = await openDraftWindow(storage);
+      for (const { store } of [sender, reopened]) {
+        expect(store.getState().getComposerDraft(draftId)).toMatchObject(
+          order === "reply then original"
+            ? { prompt: "Original", files: [] }
+            : { prompt: snapshot.prompt, files: snapshot.files },
+        );
+      }
+    },
+  );
+
+  it.each(["relink after discard", "undo erase", "unsaved reply"])(
+    "keeps the editor's caption when the sender saves a setting during upload (%s)",
+    async (action) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      startDraft(sender);
+      using editor = await openDraftWindow(storage);
+      const state = sender.store.getState();
+      const remote = editor.store.getState();
+      const upload = Promise.withResolvers<void>();
+      state.clearComposerContent(draftId, { sent: true, keepSavedUntil: upload.promise });
+      sender.flush();
+      if (action === "relink after discard") {
+        discard(editor);
+        sender.receiveStorageEvent();
+        editor.receiveStorageEvent();
+        remote.setProjectDraftThreadId(scratch, draftId, { threadId: reserved.threadId });
+      }
+      if (action === "unsaved reply") state.setPrompt(draftId, "Next");
+      if (action === "undo erase") state.setInteractionMode(draftId, "plan");
+      expect(remote.getComposerDraft(draftId)?.prompt).toBe("Original");
+      remote.setPrompt(draftId, "");
+      editor.flush();
+      sender.receiveStorageEvent();
+      if (action === "undo erase") {
+        remote.setPrompt(draftId, "Original");
+        editor.flush();
+        sender.receiveStorageEvent();
+      } else {
+        if (action === "unsaved reply") {
+          sender.flush();
+          expect(storedPrompts(storage)[draftId]).toBe("Next");
+          state.setPrompt(draftId, "");
+        }
+        state.setInteractionMode(draftId, "plan");
+      }
+      sender.flush();
+      editor.receiveStorageEvent();
+      const prompt = action === "undo erase" ? "Original" : "";
+      expect(storedPrompts(storage)[draftId]).toBe(prompt);
+      expect(remote.getComposerDraft(draftId)).toMatchObject({ prompt, interactionMode: "plan" });
+      upload.resolve();
+      await upload.promise;
+    },
+  );
+
   const discardOrders = [
     "no flush",
     "discard first",
     "upload first",
     "erase",
     "erase in steps",
+    "erase before a follow-up",
+    "erase only the file before a follow-up",
     "discard twice",
     "with picture",
   ];
@@ -1301,9 +1411,19 @@ describe("composer drafts across app windows", () => {
           editor.receiveStorageEvent();
           expect(state.getComposerDraft(draftId)?.prompt).toBe("Orig");
         }
-        first.store.getState().setPrompt(draftId, "");
+        const fileOnly = order === "erase only the file before a follow-up";
+        if (!fileOnly) first.store.getState().setPrompt(draftId, "");
         first.flush();
         editor.receiveStorageEvent();
+        if (order.endsWith("before a follow-up")) {
+          state.setPrompt(draftId, "Next");
+          editor.flush();
+          first.receiveStorageEvent();
+          const [writer, reader] = fileOnly ? [first, editor] : [editor, first];
+          writer.store.getState().setPrompt(draftId, "");
+          writer.flush();
+          reader.receiveStorageEvent();
+        }
       }
       if (discardDuringUpload) {
         discard(first);

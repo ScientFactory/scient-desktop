@@ -471,9 +471,17 @@ export function createComposerDraftCrossWindowSync<
   // Until the editor adopts the cleaned draft, another keystroke or a failed
   // send can reserialize the original snapshot, including its released uploads.
   const discarded = new Map<string, Entries>();
-  // The synced row follows every keystroke. Keep the upload's own file ids until
-  // release, and distinguish erasing its caption from erasing a separate reply.
-  const uploads = new Map<string, { files: unknown[]; status: "upload" | "reply" | "erased" }>();
+  // Discard releases the files in the editor's message. A new reply replaces
+  // the upload there only once the sender saves it.
+  const uploads = new Map<
+    string,
+    {
+      files: unknown[];
+      removedFiles: Set<unknown>;
+      status: "upload" | "typing" | "reply";
+      erased: boolean;
+    }
+  >();
   let pullFromStorage:
     | ((only?: RefreshKeys, stored?: P | null, recovering?: boolean) => void)
     | undefined;
@@ -735,16 +743,19 @@ export function createComposerDraftCrossWindowSync<
   }
 
   function rememberDiscard(key: string) {
-    // A second discard must not replace the original list of released uploads.
-    if (!discarded.has(key)) {
-      const previous = entriesOf(synced.draftsByThreadKey.get(key));
-      const files = uploads.get(key)?.files;
-      discarded.set(
-        key,
-        files?.length ? { ...previous, files: [...files, ...draftFiles(previous)] } : previous,
-      );
-    }
-    uploads.delete(key);
+    // A later discard can release the restored upload after discarding a reply.
+    const upload = uploads.get(key);
+    const previous = entriesOf(synced.draftsByThreadKey.get(key));
+    const released = discarded.get(key) ?? previous;
+    const files = new Set([
+      ...draftFiles(released),
+      ...(upload?.removedFiles ?? []),
+      ...(upload?.files ?? []),
+      ...draftFiles(previous),
+    ]);
+    discarded.set(key, files.size ? { ...released, files: [...files] } : released);
+    // Saving the cleaned fallback starts tracking its caption again.
+    if (upload) upload.erased = false;
   }
 
   function wasDiscarded(key: string, stored: P): boolean {
@@ -753,6 +764,29 @@ export function createComposerDraftCrossWindowSync<
       !stored.draftThreadsByThreadKey?.[key] &&
       !hasContent(stored.draftsByThreadKey?.[key])
     );
+  }
+
+  function observeUploadErase(key: string, stored: P) {
+    const upload = uploads.get(key);
+    if (!upload || upload.status === "reply" || wasDiscarded(key, stored)) return;
+    const saved = stored.draftsByThreadKey?.[key];
+    // A later reply replaces the file list. Keep removals across that save,
+    // but recognize a chip restored by undo in the other window. Our own
+    // fallback writes already updated upload.files and don't count as undo.
+    const files = draftFiles(entriesOf(saved));
+    const previous = upload.files;
+    for (const file of previous) {
+      if (!retainsIds(files, [file])) upload.removedFiles.add(file);
+    }
+    for (const removed of upload.removedFiles) {
+      if (retainsIds(files, [removed]) && !retainsIds(previous, [removed])) {
+        upload.removedFiles.delete(removed);
+      }
+    }
+    upload.files = files;
+    if (hasContent(synced.draftsByThreadKey.get(key)) && !hasContent(saved)) {
+      upload.erased = true;
+    }
   }
 
   // After the first flush an upload is no longer dirty. A discard can still remove
@@ -874,7 +908,12 @@ export function createComposerDraftCrossWindowSync<
     state: ComposerDraftMemorySections,
   ): P {
     const stored = readStoredOrThrow();
-    if (stored && pullFromStorage) protectSendingDrafts(state, stored);
+    if (stored && pullFromStorage) {
+      protectSendingDrafts(state, stored);
+      // A pending local edit postponed adoption. The editor may have undone
+      // an erase before this save, so check the current message.
+      for (const key of uploads.keys()) observeUploadErase(key, stored);
+    }
     const ours = partialize(lastOurs, stored);
     if (!pullFromStorage) return ours;
     const snapshot = {
@@ -895,7 +934,7 @@ export function createComposerDraftCrossWindowSync<
     snapshot.dirty.draftsByThreadKey = snapshot.dirty.draftsByThreadKey.filter((key) => {
       if (!savingFallback(key) || wasDiscarded(key, stored)) return true;
       const saved = entriesOf(stored.draftsByThreadKey)[key];
-      if (uploads.get(key)?.status === "erased" && !hasContent(saved)) return true;
+      if (uploads.get(key)?.erased && !hasContent(saved)) return true;
       const previous = sendBaseline(key, saved, state);
       if (sameJson(previous, saved) || onlySettingsChanged(previous, saved)) return true;
       // Committing the draft id retires its baseline even when we skip the thread.
@@ -1252,9 +1291,12 @@ export function createComposerDraftCrossWindowSync<
           write.ours.draftThreadsByThreadKey[key] &&
           shouldKeepDraftSession(key, write.merged);
         const upload = section === "draftsByThreadKey" ? uploads.get(key) : undefined;
-        if (upload && upload.status !== "erased" && write.savingFallback(key)) {
-          upload.files = draftFiles(entriesOf(baseline[key]));
-          upload.status = "upload";
+        if (upload) {
+          const fallback = write.savingFallback(key);
+          if (fallback ? !upload.erased : upload.status === "typing") {
+            upload.files = draftFiles(entriesOf(write.merged.draftsByThreadKey[key]));
+            upload.status = fallback ? "upload" : "reply";
+          }
         }
         recordSync(section, key, baseline, write.ours);
         if (keepSession) refreshingSessions.add(key);
@@ -1343,18 +1385,8 @@ export function createComposerDraftCrossWindowSync<
           : new Set([...Object.keys(remote), ...synced[section].keys()]);
         for (const key of keys) {
           if (sameJson(remote[key], synced[section].get(key))) continue;
-          // A pending local setting can postpone adoption, but the next save must
-          // already respect an erase of the upload in the other window.
-          const upload = section === "draftsByThreadKey" ? uploads.get(key) : undefined;
-          if (
-            upload?.status === "upload" &&
-            hasContent(synced.draftsByThreadKey.get(key)) &&
-            !hasContent(remote[key]) &&
-            !wasDiscarded(key, stored)
-          ) {
-            upload.status = "erased";
-          }
           if (dirty[section].has(key) && !deleteIfUnchanged[section].has(key)) continue;
+          if (section === "draftsByThreadKey") observeUploadErase(key, stored);
           // A settings change does not put a cleared message back. Keep the release
           // pending until the fallback is removed from storage, even on a late event.
           const emptyDraft =
@@ -1550,6 +1582,8 @@ export function createComposerDraftCrossWindowSync<
           uploads.set(key, {
             files: draftFiles(entriesOf(synced.draftsByThreadKey.get(key))),
             status: "upload",
+            removedFiles: new Set(),
+            erased: false,
           });
         } else uploads.delete(key);
       });
@@ -1579,7 +1613,7 @@ export function createComposerDraftCrossWindowSync<
           !options.hasLiveContent(previous.draftsByThreadKey[key]) &&
           options.hasLiveContent(next.draftsByThreadKey[key])
         ) {
-          upload.status = "reply";
+          upload.status = "typing";
         }
         const adopted = adoptedReplies.get(key);
         if (adopted && deleteIfUnchanged.draftsByThreadKey.has(key)) {
@@ -1685,7 +1719,7 @@ export function createComposerDraftCrossWindowSync<
     readStored,
     restoreHydration,
     shouldKeepDraftSession,
-    shouldSaveFallback: (key: string) => uploads.get(key)?.status !== "erased",
+    shouldSaveFallback: (key: string) => !uploads.get(key)?.erased,
     markCleared,
     releaseFallback,
     refreshDraft,
