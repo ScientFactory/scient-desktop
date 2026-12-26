@@ -289,3 +289,29 @@ export function withMathReferenceLabel(source: string, label: string): string | 
     : equation.row.source + (command ? `\n${command}\n` : "");
   return equation.head + body + equation.tail;
 }
+
+/** MathLive pads a one-cell prose row to the width of the alignment.
+ * Drop only empty cells after the exact same prose in both field readings. */
+export function unpadMathProse(authored: string, baseline: string, next: string) {
+  const rows = mathRows(authored);
+  const before = mathRows(baseline);
+  const after = mathRows(next);
+  if (!rows || !before || !after || rows.length !== before.length || rows.length !== after.length)
+    return null;
+  let changed = false;
+  for (const [i, row] of rows.entries()) {
+    const text = row.source.trim();
+    if (!text.startsWith("\\text{") || argumentEnd(text, 5) !== text.length) continue;
+    const old = before[i]!.source.trim();
+    if (
+      old !== after[i]!.source.trim() ||
+      !old.startsWith(text) ||
+      !/^(?:\s*&)+$/u.test(old.slice(text.length))
+    )
+      continue;
+    before[i]!.source = after[i]!.source = text;
+    changed = true;
+  }
+  const join = (list: MathRow[]) => list.map((row) => row.source + row.separator).join("");
+  return changed ? { baseline: join(before), next: join(after) } : null;
+}
