@@ -228,6 +228,35 @@ service too. For 30 days a removed service is listed under **Recently removed**
 in **Installed**, where **Undo** brings it back with its sign-in or key. After
 that its stored sign-in or key is deleted. A key from Accounts stays in Accounts.
 
+## Manage connectors on your phone
+
+Open **Settings → Environments**, choose a computer, then tap **Extensions**.
+Connectors that need you appear first. Tap one to see its last error, test it,
+replace a key, or turn it on or off. For a service with a key, Scient checks
+the new key before replacing the old one. If **Test** finds that the service
+moved to another path on the same site, tap **Save new address**. A local
+connector whose program is missing says what to install on the computer.
+
+- Turn off **All projects** and select the projects that can use the connector.
+  **Account by project** lets a project use just this account for the service.
+- Turn off **All agents** to choose individual agents. Keep at least one
+  selected, or turn off **Use with agents** to pause the connector.
+- Tap **Remove** to stop sharing the connector. Tap **Undo removal** on its
+  page or under **Recently removed** within 30 days. If the computer doesn't
+  support Undo, update Scient there first.
+
+**Sign in** and **Reconnect** open your phone's browser on a direct HTTPS
+connection or through a Scient Connect HTTPS tunnel. Finish within 10 minutes,
+then return to Scient. If the connection uses plain HTTP or SSH, a connector
+that needs a sign-in says **Sign in on the computer**.
+
+Use the computer to add connectors, set up local programs, sign in to GitHub
+and edit request headers.
+
+A read-only connection shows the extensions without letting you change them.
+Scient plugins, agents' own plugins and servers from settings are listed for
+reference. Turn a plugin on or off on the computer.
+
 ## Works with
 
 An item's page says who can use it beside **Works with**: **All your agents**,
@@ -547,8 +576,7 @@ Choose **All available accounts** to use each connection’s project settings ag
 ## Remote environments
 
 When **Tools on** names a remote environment, services are added to and used
-from that environment. Signing in still happens in the browser on your
-computer, and the sign-in page returns to that environment when you finish.
+from that environment. The sign-in page returns to that environment when you finish in your browser.
 
 ## Current limits
 
