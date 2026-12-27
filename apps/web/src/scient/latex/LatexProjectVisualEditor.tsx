@@ -127,7 +127,7 @@ function applyOwnedEdit(
 ): DocumentSourceEditOutcome {
   if (!lease || lease.documentId !== edit.documentId) return refuseEdit();
   const current = lease.getSnapshot();
-  if (current.editingBlocked || current.conflict !== null) return refuseEdit();
+  if (current.editingBlocked) return refuseEdit();
   return lease.applyEdit(edit);
 }
 const nothingToFlush = () => Promise.resolve(true);
@@ -387,7 +387,7 @@ function ProjectFileSession(props: {
       ? notLive
       : () => {
           const current = sourceLease.getSnapshot();
-          return current.editingBlocked || current.conflict !== null
+          return current.editingBlocked
             ? null
             : {
                 contents: current.draftSource,
