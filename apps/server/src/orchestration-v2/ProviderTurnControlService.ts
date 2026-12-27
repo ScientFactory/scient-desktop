@@ -35,8 +35,8 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { ServerConfig } from "../config.ts";
 import {
   ImmediateStartInterrupts,
-  makeInterruptPendingStart,
-  type InterruptPendingStart,
+  makePendingStartInterruptResolver,
+  type ResolvePendingStartInterrupt,
 } from "./scient-fork/PendingStartInterrupt.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -69,7 +69,7 @@ export { ProviderRunInterruptError } from "./scient-fork/PendingStartInterrupt.t
 
 export interface ProviderTurnControlServiceV2Shape {
   // SCIENT-FORK:START — interrupt a run whose native start receipt is pending.
-  readonly interruptPendingStart: InterruptPendingStart;
+  readonly resolvePendingStartInterrupt: ResolvePendingStartInterrupt;
   // SCIENT-FORK:END
   readonly interrupt: (input: {
     readonly subagent?: {
@@ -387,9 +387,8 @@ export const layer: Layer.Layer<
       }),
       interrupt,
       // SCIENT-FORK:START — interrupt a run whose native start receipt is pending.
-      interruptPendingStart: makeInterruptPendingStart({
+      resolvePendingStartInterrupt: makePendingStartInterruptResolver({
         projections,
-        interrupt,
         immediate: yield* ImmediateStartInterrupts,
         awaitConfirmation: (threadId, target, response) =>
           awaitSettled(threadId, target).pipe(
