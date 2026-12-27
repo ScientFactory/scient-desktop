@@ -379,7 +379,10 @@ backed by the credential port, following MCP authorization 2025-11-25:
      still asks for sign-in but leaves no challenge. A saved move drops it.
    - Hints go on to discovery and into the sign-in page's address, so one
      that repeats a header marked as a key, plain or encoded, is dropped
-     before it is stored, and again when a header save marks a key.
+     before it is stored, and again when a header save marks a key. An issuer
+     may grant the scope it was asked for, so the scopes a sign-in is shown
+     with (`auth.scopes`) drop such a scope too, at the callback and at a
+     header save.
    - While a challenge is kept, an open handshake does not connect it again,
      whatever a header save changes: a save never compares typed values with
      saved ones. The summary says `refusedCall` while it has no sign-in, and

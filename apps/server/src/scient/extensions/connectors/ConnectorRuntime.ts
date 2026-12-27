@@ -622,6 +622,19 @@ const signInChallengeOf = (
   };
 };
 
+/**
+ * The scopes a sign-in is shown with, in summaries and the state file: none that repeats a header
+ * key. An issuer may grant the very scope a refused request named, a header's value included.
+ */
+const shownScopesOf = <Scope extends string>(
+  scopes: ReadonlyArray<Scope> | undefined,
+  secrets: ReadonlyArray<string | undefined>,
+) => {
+  const sent = credentialSet(secrets);
+  const shown = (scopes ?? []).filter((scope) => scope.length > 0 && !isTainted(scope, sent));
+  return shown.length === 0 || isTainted(shown.join(" "), sent) ? undefined : shown;
+};
+
 /** A hosted request that could not be sent: what to say, and a same-origin move to offer. */
 const egressFailed = (
   record: Pick<ConnectorRecord, "displayName">,
@@ -3570,7 +3583,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           return yield* fail("The sign-in could not be saved.", "save_failed");
         }
         const session = result.session;
-        const scopes = session.scope?.split(/\s+/).filter((scope) => scope.length > 0);
+        // The keys of the headers it has now: a header save waits for the lock held here.
+        const keys = yield* extraHeadersOf(current).pipe(Effect.map(headerSecrets), Effect.option);
+        const scopes = Option.isNone(keys)
+          ? undefined
+          : shownScopesOf(session.scope?.split(/\s+/), keys.value);
         const updated = yield* updateRecord(record.connectorId, (latest, updatedAt) => ({
           ...latest,
           auth: {
@@ -3578,7 +3595,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             credentialRef: saved.value.ref,
             usesOwnClient: material.ownClient !== undefined,
             issuer: session.issuer,
-            ...(scopes === undefined || scopes.length === 0 ? {} : { scopes }),
+            ...(scopes === undefined ? {} : { scopes }),
             // Its handshake still asks for no sign-in, so the next sign-in starts there too.
             ...(latest.auth.type === "oauth" && latest.auth.challenge !== undefined
               ? { challenge: latest.auth.challenge }
@@ -3808,19 +3825,24 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           saved,
         );
         const headers = yield* storeHeaders(record, next);
+        const keys = headerSecrets(next);
         let committed = record;
         yield* updateRecord(connectorId, ({ headers: _previous, ...latest }, updatedAt) => {
+          let auth = latest.auth;
+          // A sign-in's scopes and what a refused request said stay, less what repeats a header
+          // that is now a key.
+          if (auth.type === "oauth") {
+            const { scopes: _granted, challenge, ...kept } = auth;
+            const scopes = shownScopesOf(auth.scopes, keys);
+            auth = {
+              ...kept,
+              ...(scopes === undefined ? {} : { scopes }),
+              ...(challenge === undefined ? {} : { challenge: signInChallengeOf(challenge, keys) }),
+            };
+          }
           committed = {
             ...latest,
-            // What a refused request said stays, less what repeats a header that is now a key.
-            ...(latest.auth.type === "oauth" && latest.auth.challenge !== undefined
-              ? {
-                  auth: {
-                    ...latest.auth,
-                    challenge: signInChallengeOf(latest.auth.challenge, headerSecrets(next)),
-                  },
-                }
-              : {}),
+            auth,
             ...(headers === undefined ? {} : { headers }),
             authRevision: latest.authRevision + 1,
             lastError: undefined,

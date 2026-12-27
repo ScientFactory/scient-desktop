@@ -135,6 +135,8 @@ interface FakeVendor {
   tenantKey?: string;
   /** Where a `/secure/mcp` refusal repeats the `x-tenant-key` it was sent. */
   echoKeyIn?: "scope" | "encoded scope" | "metadata address";
+  /** The token endpoint grants the scope the sign-in page was asked for, not `read`. */
+  grantsAskedScope?: boolean;
   /** Registration issues a client secret, which the token endpoint is then sent. */
   clientSecrets?: boolean;
   /** `/secure/mcp` names another server, `/as2`, whose metadata claims to be `/as`. */
@@ -153,7 +155,10 @@ interface FakeVendor {
   refreshCount: number;
   registrations: Array<Record<string, unknown>>;
   tokenRequests: Array<Record<string, string>>;
-  codes: Map<string, { challenge: string; redirectUri: string; resource: string | null }>;
+  codes: Map<
+    string,
+    { challenge: string; redirectUri: string; resource: string | null; scope: string | null }
+  >;
   /** Requests that reached an authenticated MCP endpoint. */
   upstream: UpstreamRequest[];
   revocations: string[];
@@ -198,7 +203,12 @@ const json = (response: NodeHttp.ServerResponse, status: number, body: unknown, 
   response.end(JSON.stringify(body));
 };
 
-const issueTokens = (response: NodeHttp.ServerResponse, ttl: number, grant: string) => {
+const issueTokens = (
+  response: NodeHttp.ServerResponse,
+  ttl: number,
+  grant: string,
+  scope = "read",
+) => {
   vendor.tokenSerial += 1;
   const accessToken = vendor.shortTokens
     ? `short-${vendor.tokenSerial}`
@@ -212,7 +222,7 @@ const issueTokens = (response: NodeHttp.ServerResponse, ttl: number, grant: stri
     refresh_token: vendor.shortTokens
       ? `rshort-${vendor.tokenSerial}`
       : `vendor-refresh-token-${vendor.tokenSerial}`,
-    scope: "read",
+    scope,
   });
 };
 
@@ -693,7 +703,12 @@ const handleVendor = async (
         ) {
           return json(response, 400, { error: "invalid_grant" });
         }
-        return issueTokens(response, vendor.accessTokenTtlSeconds, "authorization_code");
+        return issueTokens(
+          response,
+          vendor.accessTokenTtlSeconds,
+          "authorization_code",
+          (vendor.grantsAskedScope ? issued.scope : null) ?? undefined,
+        );
       }
       if (form.grant_type === "refresh_token") {
         vendor.refreshCount += 1;
@@ -1015,6 +1030,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       challenge: authorizationUrl.searchParams.get("code_challenge") ?? "",
       redirectUri: authorizationUrl.searchParams.get("redirect_uri") ?? "",
       resource: authorizationUrl.searchParams.get("resource"),
+      scope: authorizationUrl.searchParams.get("scope"),
     });
     const callback = new URL(authorizationUrl.searchParams.get("redirect_uri") ?? "");
     callback.searchParams.set("state", authorizationUrl.searchParams.get("state") ?? "");
@@ -1568,6 +1584,47 @@ describe("connector OAuth sign-in", () => {
         id: 2,
         result: { content: [{ text: "found" }] },
       });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("shows a sign-in's scopes without a header key, marked before or after it", () =>
+    Effect.gen(function* () {
+      const key = "tenant-secret-value";
+      vendor.allowAnonymous = true;
+      vendor.callsNeedSignIn = true;
+      vendor.echoKeyIn = "scope";
+      vendor.grantsAskedScope = true;
+      const harness = yield* makeHarness();
+      for (const first of ["save", "sign-in"] as const) {
+        const { connector } = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp/${first}` },
+          headers: [{ name: "X-Tenant-Key", value: key, secret: false }],
+        });
+        const { connectorId } = connector;
+        harness.delivered.add(connectorId);
+        // The refusal names a scope that repeats the header, which is no key yet, and the
+        // sign-in page is asked for it.
+        yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+        const { callback } = yield* harness.authorize(connectorId);
+        const markKey = harness.runtime.update({
+          connectorId,
+          headers: [{ name: "X-Tenant-Key", secret: true }],
+        });
+        const scopes = Effect.map(harness.runtime.list(), ({ connectors }) => {
+          const { auth } = connectors.find((listed) => listed.connectorId === connectorId)!;
+          return auth.type === "oauth" ? auth.scopes : undefined;
+        });
+        if (first === "save") yield* markKey;
+        expect((yield* harness.send(new Request(callback.href))).status, first).toBe(200);
+        if (first === "sign-in") {
+          expect(yield* scopes).toEqual(["calls", key]);
+          yield* markKey;
+        }
+        expect(yield* scopes, first).toEqual(["calls"]);
+      }
+      expect(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ).not.toContain(key);
     }).pipe(Effect.provide(testLayer)),
   );
 
