@@ -572,8 +572,9 @@ apply that one rule, so a form refuses a name before it sends anything. No redir
 them. Changing them
 cuts running calls and sessions, since they can name another tenant; it is saved on its own,
 never with other changes. Saved values are read only for a header sent without a value, so
-unreadable ones can still be replaced. After the save a connector that is not connected is
-checked once with the new headers: a key connector as Test does, which connects it when the
+unreadable ones can still be replaced. After the save a connector that it left not connected is
+checked once with the new headers, unless the record has changed since (a call may use them
+before the check, and its refusal stands): a key connector as Test does, which connects it when the
 service answers or records the refusal again, and one that never signed in by its handshake,
 which connects it without a sign-in if the headers open it. The save stands either way, and
 a check that could not be made becomes the connector's error, for both kinds: a timeout, a

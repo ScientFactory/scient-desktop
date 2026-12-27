@@ -126,6 +126,8 @@ interface FakeVendor {
   allowAnonymous?: boolean;
   /** The `x-tenant-key` a key service at `/gh/mcp` also asks for. */
   tenantKey?: string;
+  /** With `allowAnonymous`: only the handshake and listing are open; a tool call is refused. */
+  callsNeedSignIn?: boolean;
   /** Where a `/secure/mcp` refusal repeats the `x-tenant-key` it was sent. */
   echoKeyIn?: "scope" | "encoded scope" | "metadata address";
   /** Registration issues a client secret, which the token endpoint is then sent. */
@@ -301,6 +303,10 @@ const handleMcp = async (
     return;
   }
   const result = (value: unknown) => ({ jsonrpc: "2.0", id: message.id, result: value });
+  if (vendor.callsNeedSignIn && message.method === "tools/call") {
+    response.writeHead(401, { "www-authenticate": signInChallenge(request) });
+    return void response.end();
+  }
   switch (message.method) {
     case "initialize":
       await passGate(vendor.handshake);
@@ -1885,6 +1891,48 @@ describe("connector extra headers", () => {
       yield* Fiber.join(saved);
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { auth: { type: "oauth", issuer: `${vendor.base}/as` }, status: "connected" },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps a refusal that arrives while a header save puts the old values away", () =>
+    Effect.gen(function* () {
+      vendor.allowAnonymous = true;
+      const reached = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let hold = false;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          remove: (ref) =>
+            hold
+              ? Deferred.succeed(reached, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(store.remove(ref)),
+                )
+              : store.remove(ref),
+        }),
+      });
+      const org = (value: string) => [{ name: "X-Org", value, secret: false }];
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp` },
+        headers: org("acme"),
+      });
+      const { connectorId } = connector;
+      harness.delivered.add(connectorId);
+      hold = true;
+      const saved = yield* harness.runtime
+        .update({ connectorId, headers: org("globex") })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(reached);
+      // The new headers are in use already, and a call made with them is refused.
+      vendor.callsNeedSignIn = true;
+      expect(yield* readText(yield* harness.proxy(connectorId, toolCall(1)))).toContain("sign in");
+      hold = false;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(saved);
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth" }, status: "needs-auth" },
       ]);
     }).pipe(Effect.provide(testLayer)),
   );

@@ -3673,12 +3673,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     rejectedCredentialFingerprints.delete(connectorId);
   });
 
-  /** Replaces a hosted connector's extra headers; one sent without a value keeps its saved one. */
+  /**
+   * Replaces a hosted connector's extra headers; one sent without a value keeps its saved one.
+   * Returns the record as saved: calls use it while the old values are still being put away.
+   */
   const setHeaders = Effect.fn("ConnectorRuntime.setHeaders")(function* (
     connectorId: ConnectorId,
     input: ReadonlyArray<ConnectorHeaderInput>,
   ) {
-    yield* lifecycle(connectorId).withPermits(1)(
+    return yield* lifecycle(connectorId).withPermits(1)(
       Effect.gen(function* () {
         const record = yield* requireRecord(connectorId);
         if (
@@ -3700,13 +3703,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           saved,
         );
         const headers = yield* storeHeaders(record, next);
-        yield* updateRecord(connectorId, ({ headers: _previous, ...latest }, updatedAt) => ({
-          ...latest,
-          ...(headers === undefined ? {} : { headers }),
-          authRevision: latest.authRevision + 1,
-          lastError: undefined,
-          updatedAt,
-        })).pipe(
+        let committed = record;
+        yield* updateRecord(connectorId, ({ headers: _previous, ...latest }, updatedAt) => {
+          committed = {
+            ...latest,
+            ...(headers === undefined ? {} : { headers }),
+            authRevision: latest.authRevision + 1,
+            lastError: undefined,
+            updatedAt,
+          };
+          return committed;
+        }).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               sessions.dropConnector(connectorId);
@@ -3721,6 +3728,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         );
         if (record.headers !== undefined)
           yield* credentials.remove(record.headers.ref).pipe(Effect.ignore);
+        return committed;
       }),
     );
   });
@@ -4020,11 +4028,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
    * New headers may be all a refused connector lacked, so it is checked once with them: a key
    * connector as Test does, and one that never signed in by its handshake, which they may open.
    * A check that could not be made is the connector's error, as the save cleared the last one.
+   * Only the record the save committed: a refusal or other change since has its own answer.
    */
   const recheckWithHeaders = Effect.fn("ConnectorRuntime.recheckWithHeaders")(function* (
-    connectorId: ConnectorId,
+    record: ConnectorRecord,
   ) {
-    const record = yield* requireRecord(connectorId);
+    const { connectorId } = record;
+    if ((yield* requireRecord(connectorId)).authRevision !== record.authRevision) return;
     const failed = (message: string | undefined) =>
       updateRecord(connectorId, (current, updatedAt) =>
         message === undefined ||
@@ -4955,9 +4965,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             "invalid-input",
             "Save request headers separately from other changes.",
           );
-        yield* setHeaders(input.connectorId, input.headers);
+        const saved = yield* setHeaders(input.connectorId, input.headers);
         // The headers are saved whatever the service says of them now.
-        return yield* recheckWithHeaders(input.connectorId).pipe(Effect.ignore);
+        return yield* recheckWithHeaders(saved).pipe(Effect.ignore);
       }
       if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {
