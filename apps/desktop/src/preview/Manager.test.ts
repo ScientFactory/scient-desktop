@@ -1,4 +1,10 @@
 import * as NodeEvents from "node:events";
+// SCIENT-FORK:START — Windows: a junction and the host's own paths for the tests on real files.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's FileSystem cannot make a junction.
+import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the product joins download paths with node:path.
+import * as NodePath from "node:path";
+// SCIENT-FORK:END
 
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -11,6 +17,8 @@ import type {
 } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+// SCIENT-FORK
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Cause from "effect/Cause";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Deferred from "effect/Deferred";
@@ -223,7 +231,9 @@ const managerLayer = (
         ? layerFileSystem
         : Layer.succeed(FileSystem.FileSystem, artifacts.fileSystem),
     ),
-    Layer.provideMerge(Path.layer),
+    // SCIENT-FORK — real files need the host's own paths (Path.layer is POSIX-only, so "C:\\…" is
+    // not absolute to it); the stubs use POSIX paths on every platform.
+    Layer.provideMerge(artifacts === undefined ? Path.layer : NodeServices.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
   );
@@ -3027,30 +3037,40 @@ describe("PreviewManager", () => {
       ),
     );
 
-    effectIt.effect("refuses a saved capture replaced by a symlink or another file", () =>
+    // SCIENT-FORK:START — two tests, so the half that needs no symlink right runs on Windows.
+    effectIt.effect.skipIf(!symlinksSupported)(
+      "refuses a saved capture replaced by a symlink",
+      () =>
+        withArtifactManager((manager, dir, fs) =>
+          Effect.gen(function* () {
+            // The link points at the saved file itself, so only refusing the link can reject it.
+            const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
+            yield* fs.rename(linked.path, `${dir}/saved-capture`);
+            yield* fs.symlink(`${dir}/saved-capture`, linked.path);
+            expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
+              _tag: "PreviewArtifactUnavailableError",
+            });
+          }),
+        ),
+    );
+
+    effectIt.effect("refuses another file reached through a replaced artifact folder", () =>
       withArtifactManager((manager, dir, fs) =>
         Effect.gen(function* () {
           const outside = `${dir}/outside`;
           yield* fs.makeDirectory(outside);
-          // The link points at the saved file itself, so only refusing the link can reject it.
-          const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
-          yield* fs.rename(linked.path, `${dir}/saved-capture`);
-          yield* fs.symlink(`${dir}/saved-capture`, linked.path);
-          expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
-            _tag: "PreviewArtifactUnavailableError",
-          });
-
           const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
-          const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
-          yield* fs.writeFileString(`${outside}/${name}`, "secret");
+          yield* fs.writeFileString(`${outside}/${NodePath.basename(moved.path)}`, "secret");
           yield* fs.rename(`${dir}/artifacts`, `${dir}/artifacts-old`);
-          yield* fs.symlink(outside, `${dir}/artifacts`);
+          // A junction on Windows, where a plain account may not create symlinks.
+          yield* Effect.promise(() => NodeFSP.symlink(outside, `${dir}/artifacts`, "junction"));
           expect(yield* failureOf(manager.readArtifact(moved.id, 1024))).toMatchObject({
             _tag: "PreviewArtifactUnavailableError",
           });
         }),
       ),
     );
+    // SCIENT-FORK:END
 
     effectIt.effect(
       "rejects captures over the requested limit or the app ceiling before reading",
@@ -3179,7 +3199,9 @@ describe("PreviewManager", () => {
         // Chrome's PDF viewer saves from a frame the guest preload never sees,
         // so a download with no recent agent input must count as the person's.
         const personal = download("person-report");
-        expect(personal.setSavePath).toHaveBeenCalledWith("/srv/downloads/person-report");
+        expect(personal.setSavePath).toHaveBeenCalledWith(
+          NodePath.join("/srv/downloads", "person-report"),
+        );
         expect(personal.once).toHaveBeenCalledWith("done", expect.any(Function));
 
         yield* command({
@@ -3200,7 +3222,9 @@ describe("PreviewManager", () => {
         );
         // SCIENT-FORK:END
         const agents = download("agent-report");
-        expect(agents.setSavePath).toHaveBeenCalledWith("/srv/downloads/agent-report");
+        expect(agents.setSavePath).toHaveBeenCalledWith(
+          NodePath.join("/srv/downloads", "agent-report"),
+        );
         expect(agents.once).not.toHaveBeenCalled();
       }),
     ),
