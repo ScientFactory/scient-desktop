@@ -1226,6 +1226,21 @@ describe("Markdown source persistence integration", () => {
     expect(tex.draft()).toBe("!First line.\n\nLast line. Y\n");
   });
 
+  // regression: the version moved on while the offsets were still read against the old text
+  it("types at the caret after another program changed only the line endings", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openTex(_fixture, "A\nBC\n", true);
+    await userEvent.keyboard("{ArrowDown}{Home}{ArrowRight}");
+    await tex.outside("A\r\nBC\r\n");
+    await userEvent.keyboard("X");
+    expect(tex.draft()).toBe("A\r\nBXC\r\n");
+    await tex.save();
+    // Mixed endings, which the editor cannot show as they are.
+    await tex.outside("A\nBXC\r\n");
+    await userEvent.keyboard("Y");
+    expect(tex.draft()).toBe("A\nBXYC\r\n");
+  });
+
   it("does not dismiss a detached source editor during a rename hold", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

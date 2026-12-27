@@ -1395,10 +1395,10 @@ export function EditableFileEditor({
   const projectedSource = useRef<string | null>(null);
   const projectionReady = useRef(false);
   const [restorationBlocked, setRestorationBlocked] = useState(false);
-  const externalBindings = useRef({ externalPersistence, onExternalVersionApplied });
+  const externalBindings = useRef({ externalPersistence });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the latest document bindings for editor event handlers
   useLayoutEffect(() => {
-    externalBindings.current = { externalPersistence, onExternalVersionApplied };
+    externalBindings.current = { externalPersistence };
   });
   // SCIENT-FORK:END
   const [externalFile, setExternalFile] = useState(() =>
@@ -1474,6 +1474,7 @@ export function EditableFileEditor({
   if (
     outsideChange &&
     updatesInPlace &&
+    externalPersistence === undefined &&
     normalizeLineBreaks(contents) === normalizeLineBreaks(editedContents ?? externalFile.contents)
   ) {
     setEditedContents(contents);
@@ -1752,6 +1753,13 @@ export function EditableFileEditor({
     }
     queueMicrotask(() => reportEditorSelectionRef.current());
   };
+  // Text, offsets and version move together, or the next edit is read against the wrong text.
+  const onShown = (source: string, version: number) => {
+    lastEditorSource.current = { file: externalFileRef.current, contents: source };
+    setEditedContents(source);
+    setRestorationBlocked(false);
+    onExternalVersionApplied?.(version);
+  };
   const { mathInput, onCompositionEnd, onKeyDownCapture } = useScientFileEditorBindings({
     editor,
     environmentId,
@@ -1772,6 +1780,7 @@ export function EditableFileEditor({
     viewActive,
     projectedSource,
     shownSource,
+    onShown,
     onCompositionSettled: () => viewBinding?.viewSwitch.compositionEnded(),
   });
   // SCIENT-FORK:START — a paired Source view takes part in its document's view switch.
@@ -1792,12 +1801,7 @@ export function EditableFileEditor({
       file.scrollToLine(lineNumber, align, onDone);
       return () => file.cancelScroll(onDone);
     },
-    onShown: (source, version) => {
-      lastEditorSource.current = { file: externalFileRef.current, contents: source };
-      setEditedContents(source);
-      setRestorationBlocked(false);
-      onExternalVersionApplied?.(version);
-    },
+    onShown,
   });
   // SCIENT-FORK:END
   const readCitationBaseline = () =>
