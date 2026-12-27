@@ -247,9 +247,10 @@ function readQueue(key: string) {
     const entries = stored
       .filter(isParkedEntry)
       .map((entry) => ({ entry, identity: serialize(entry) }));
-    // Valid neighbors are still readable. Rewriting a partial decode would
-    // destroy the only copy of the entries we did not understand.
-    return { entries, expected: entries.length === stored.length ? raw : undefined };
+    // An entry this version cannot read is carried through every rewrite as it
+    // was stored, so the readable ones beside it can still be settled.
+    const unread = stored.filter((entry) => !isParkedEntry(entry)).map((e) => JSON.stringify(e));
+    return { entries, expected: raw, unread };
   } catch {
     return null;
   }
@@ -263,9 +264,11 @@ function writeParked(
   key: string,
   expected: string | null | undefined,
   identities: readonly string[],
+  unread: readonly string[] = [],
 ): boolean {
   try {
-    const value = identities.length === 0 ? null : `[${identities.join(",")}]`;
+    const all = [...identities, ...unread];
+    const value = all.length === 0 ? null : `[${all.join(",")}]`;
     if (expected === undefined || localStorage.getItem(parkedKey(key)) !== expected) return false;
     if (value === null) localStorage.removeItem(parkedKey(key));
     else localStorage.setItem(parkedKey(key), value);
@@ -289,7 +292,12 @@ function park(key: string, entry: ParkedEntry): boolean {
     )
   )
     return true;
-  return writeParked(key, queue.expected, [identity, ...existing.map((item) => item.identity)]);
+  return writeParked(
+    key,
+    queue.expected,
+    [identity, ...existing.map((item) => item.identity)],
+    queue.unread,
+  );
 }
 
 /** A typing snapshot holds editor content over an older source; recover it as source when possible. */
@@ -535,7 +543,7 @@ export function parkUnconvertedInput(
   const remaining = (queue?.entries ?? [])
     .map((item) => item.identity)
     .filter((item) => item !== identity && item !== previous?.identity);
-  if (!writeParked(key, queue?.expected, [identity, ...remaining])) {
+  if (!writeParked(key, queue?.expected, [identity, ...remaining], queue?.unread)) {
     window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
     return offered(entry, UNSTORED + serialize(entry), false);
   }
@@ -597,6 +605,7 @@ export function removeRecovery(key: string, recovery: LatexVisualRecovery): bool
       key,
       queue.expected,
       identities.filter((identity) => identity !== recovery.identity),
+      queue.unread,
     );
   }
   if (recovery.identity.startsWith(UNSTORED)) return true;

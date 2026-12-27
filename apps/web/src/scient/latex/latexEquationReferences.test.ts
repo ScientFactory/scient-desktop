@@ -1,6 +1,6 @@
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { LATEX_VISUAL_LOADING } from "./latexProgressiveLoading";
 import { bibtexEntries } from "./latexBibliographyModel";
 import {
@@ -157,36 +157,32 @@ describe("reference counter dependencies", () => {
     expect(number("\\setcounter{claim}{8}")).toBeNull();
   });
 
-  it("counts a cited raw theorem across a drawing and stops at an unknown command", () => {
-    vi.stubGlobal("localStorage", { getItem: () => "on" });
-    try {
-      const raw = (value: string) => schema.node("latexRawBlock", { raw: value });
-      const first = "\\begin{thm}[{\\cite[p.3]{book}}]\\label{one}X\\end{thm}";
-      const picture =
-        "\\begin{figure}\\begin{tikzpicture}\\draw (0,0);\\end{tikzpicture}\\end{figure}";
-      const second = schema.node("latexScientific", { environment: "thm" }, [
-        schema.node("paragraph", null, [schema.node("latexInlineCommand", { argument: "two" })]),
-      ]);
-      for (const [middle, expected] of [
-        [picture, "2"],
-        ["\\unknown", null],
-      ] as const) {
-        const native =
-          "\\documentclass{article}\\newtheorem{thm}{Theorem}\\begin{document}" +
-          first +
-          middle +
-          "\\begin{thm}\\label{two}\\end{thm}\\end{document}";
-        const state = EditorState.create({
-          schema,
-          doc: schema.node("doc", null, [raw(first), raw(middle), second]),
-          plugins: [latexEquationReferences(() => native)],
-        });
-        const refs = latexEquationReferencesKey.getState(state);
-        expect(refs?.labels.get("one")?.number).toBe("1");
-        expect(refs?.labels.get("two")?.number).toBe(expected);
-      }
-    } finally {
-      vi.unstubAllGlobals();
+  // The shipped editor does not do this: only a removed experiment did.
+  it.fails("counts a cited raw theorem across a drawing and stops at an unknown command", () => {
+    const raw = (value: string) => schema.node("latexRawBlock", { raw: value });
+    const first = "\\begin{thm}[{\\cite[p.3]{book}}]\\label{one}X\\end{thm}";
+    const picture =
+      "\\begin{figure}\\begin{tikzpicture}\\draw (0,0);\\end{tikzpicture}\\end{figure}";
+    const second = schema.node("latexScientific", { environment: "thm" }, [
+      schema.node("paragraph", null, [schema.node("latexInlineCommand", { argument: "two" })]),
+    ]);
+    for (const [middle, expected] of [
+      [picture, "2"],
+      ["\\unknown", null],
+    ] as const) {
+      const native =
+        "\\documentclass{article}\\newtheorem{thm}{Theorem}\\begin{document}" +
+        first +
+        middle +
+        "\\begin{thm}\\label{two}\\end{thm}\\end{document}";
+      const state = EditorState.create({
+        schema,
+        doc: schema.node("doc", null, [raw(first), raw(middle), second]),
+        plugins: [latexEquationReferences(() => native)],
+      });
+      const refs = latexEquationReferencesKey.getState(state);
+      expect(refs?.labels.get("one")?.number).toBe("1");
+      expect(refs?.labels.get("two")?.number).toBe(expected);
     }
   });
 
@@ -374,7 +370,7 @@ describe("linked bibliography presentation", () => {
     expect(read(body, updated).items?.[0]?.body).toContain("2026");
   });
 
-  it("uses the compiler's printed text until the cited keys change", () => {
+  it("uses the compiler's printed list while it covers the cited keys", () => {
     const compiled =
       "\\begin{thebibliography}{1}\n\\bibitem{a} Printed text.\n\\end{thebibliography}";
     const style = "\\bibliographystyle{unsrt}\\bibliography{first,second}";
@@ -383,6 +379,11 @@ describe("linked bibliography presentation", () => {
     const next = read("\\cite{b}" + style);
     expect(next.citations.has("a")).toBe(false);
     expect(next.citations.get("b")?.number).toBe("1");
+    // The build also numbers what the text does not show: a citation made
+    // through the author's macro, or a cross-referenced parent.
+    const both =
+      "\\begin{thebibliography}{2}\n\\bibitem{a} First.\n\\bibitem{b} Second.\n\\end{thebibliography}";
+    expect(make("\\cite{b}" + style, both)().citations.get("b")?.number).toBe("2");
   });
 });
 

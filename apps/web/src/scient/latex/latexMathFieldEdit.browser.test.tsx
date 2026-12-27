@@ -281,7 +281,7 @@ describe("an edit in the mounted math field", () => {
     });
   });
 
-  it("changes an equation's label from its Label field and leaves the formula", async () => {
+  it("changes an equation's label from its Label field, and Numbered off removes number and label", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     await mount(
@@ -301,23 +301,26 @@ describe("an edit in the mounted math field", () => {
       await advanceAdmissionClock(100);
       expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
     });
+    // Nothing can refer to an equation without a number, so its label goes with it.
+    editor(_fixture).commands.setTextSelection(1);
+    await openField(_fixture);
+    await userEvent.click(_fixture.host.querySelector("[data-latex-number-toggle]")!);
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock(100);
+      expect(_fixture.source).toMatch(/Before\.\n\n\\\[\s*c = d\s*\\\]\n\nAfter\./u);
+    });
   });
 });
 
 // SCIENT-FORK:START ? use the mounted owner and admission clock above.
 describe("live math history", () => {
   async function start(fixture: _Fixture) {
-    const previous = localStorage.getItem("scient.live");
-    localStorage.setItem("scient.live", "on");
-    fixture.cleanup.defer(() => {
-      if (previous === null) localStorage.removeItem("scient.live");
-      else localStorage.setItem("scient.live", previous);
-    });
     fixture.cleanup.defer(() => _cleanupFixture0(fixture));
     await mount(fixture, "Twin $\\frac{1}{2}$.\n\n\\[\\frac{1}{2}\\]\n\nAfter.");
   }
 
-  it.each(["immediate", "published", "backward", "forward"])(
+  // The shipped editor does not do this: only a removed experiment did.
+  it.fails.each(["immediate", "published", "backward", "forward"])(
     "restores the same denominator before the next key (%s)",
     async (mode) => {
       await using fixture = _createFixture();
@@ -347,7 +350,8 @@ describe("live math history", () => {
     },
   );
 
-  it("enters inline math from the near edge in both directions", async () => {
+  // The shipped editor does not do this: only a removed experiment did.
+  it.fails("enters inline math from the near edge in both directions", async () => {
     await using fixture = _createFixture();
     await start(fixture);
     const initial = fixture.source;
@@ -369,7 +373,8 @@ describe("live math history", () => {
     expect(fixture.source).toBe(initial);
   });
 
-  it("hands the keyboard to the mounted field in the pointer task", async () => {
+  // The shipped editor does not do this: only a removed experiment did.
+  it.fails("hands the keyboard to the mounted field in the pointer task", async () => {
     await using fixture = _createFixture();
     await start(fixture);
     const field = await openField(fixture);

@@ -16,6 +16,9 @@ import "./scient-latex.css";
 const mount = (source: string, width = 1200) =>
   mountVisual("browser-experience", source, { width });
 
+const TABLE =
+  "\\begin{table}\n\\caption{A table.}\n\\label{tab:one}\n\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}\n\\end{table}";
+
 it.each([
   ["inside a word", "runs lo", ""],
   ["at a space", "runs long", ""],
@@ -89,6 +92,51 @@ it.each(["Backspace", "Delete"])(
     await vi.waitFor(() => expect(visual.source).toBe(original));
   },
 );
+
+it.each([
+  ["Backspace", "table", TABLE],
+  ["Delete", "table", TABLE],
+  ["Backspace", "display equation", "\\[\nF = m a\n\\]"],
+  ["Delete", "verbatim block", "\\begin{verbatim}\nraw text\n\\end{verbatim}"],
+])("%s beside a %s selects it, and only a second press removes it", async (key, _kind, block) => {
+  const original = doc(`Before.\n\n${block}\n\nAfter.`);
+  await using visual = await mount(original);
+  const { editor } = visual;
+  if (key === "Delete") caretAfter(editor, "Before.");
+  else {
+    caretAfter(editor, "After.");
+    editor.commands.setTextSelection(editor.state.selection.$from.start());
+  }
+  const { doc: shown } = editor.state;
+  await userEvent.keyboard(`{${key}}`);
+  // A held key never deletes what it selected.
+  editor.view.dom.dispatchEvent(
+    new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+  );
+  expect(editor.state.doc.eq(shown)).toBe(true);
+  expect(editor.state.selection).toMatchObject({ from: shown.firstChild!.nodeSize });
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  await userEvent.keyboard(`{${key}}`);
+  await vi.waitFor(() => expect(visual.source).not.toContain(block));
+  expect(visual.source).toContain("Before.");
+  expect(visual.source).toContain("After.");
+  editor.commands.undo();
+  await vi.waitFor(() => expect(visual.source).toBe(original));
+});
+
+it("a click in a paragraph after selecting table cells puts the caret there", async () => {
+  const original = doc(`Before.\n\n${TABLE}\n\nAfter.`);
+  await using visual = await mount(original);
+  const { editor, container } = visual;
+  const cell = (at: string) => container.querySelector(`[data-table-cell="${at}"]`)!;
+  caretAfter(editor, "Before.");
+  await userEvent.dragAndDrop(cell("0-0"), cell("0-1"));
+  expect(container.querySelector('[data-table-selection="cells"]')).not.toBeNull();
+  await userEvent.click(page.getByText("After.", { exact: true }));
+  await vi.waitFor(() => expect(editor.state.selection.$from.parent.textContent).toBe("After."));
+  await userEvent.keyboard("{End}x");
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace("After.", "After.x")));
+});
 
 it("keeps a saved verbatim block read-only under keyboard deletion", async () => {
   const original = doc(

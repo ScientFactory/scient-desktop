@@ -27,7 +27,6 @@ import { readStoredRecovery, removeRecovery } from "./visualRecovery";
 import { pagedLayoutSettled } from "./latexPagedGeometry";
 import { clearVisualDraft } from "./visualDrafts";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
-import { viewportInk } from "./latexViewportInk";
 import "./scient-latex.css";
 
 const draftKey = "synthetic-math-reading-node-qualification";
@@ -573,7 +572,8 @@ it("orders pending plain paste, composition and a left arrow at the clicked deno
   await vi.waitFor(() => expect(fixture.source).toBe(original.replace("{2}", "{23485}")));
 });
 
-it("parks only committed receiver text on page exit before the field is ready", async () => {
+// The shipped editor does not do this: only a removed experiment did.
+it.fails("parks only committed receiver text on page exit before the field is ready", async () => {
   await using f = localFixture();
   await mount(f, "Before $\\frac{1}{2}$ after.");
   const original = f.source;
@@ -739,12 +739,8 @@ vi.mock("./mathReadingPreview", async (load) => {
 });
 function localFixture() {
   const f = _createFixture();
-  const previous = localStorage.getItem("scient.live");
-  localStorage.setItem("scient.live", "on");
   f.cleanup.defer(() => {
     heldInk.pending = undefined;
-    if (previous === null) localStorage.removeItem("scient.live");
-    else localStorage.setItem("scient.live", previous);
   });
   f.cleanup.defer(() => _cleanupFixture0(f));
   return f;
@@ -786,56 +782,36 @@ it.each([true, false])(
   },
 );
 
-it.each(["off", "on"])(
-  "routes the immediate twin digit and undoes exactly with compact math %s",
-  async (mode) => {
-    await using f = _createFixture();
-    const previous = localStorage.getItem("scient.compactMath");
-    localStorage.setItem("scient.compactMath", mode);
-    f.cleanup.defer(() => {
-      if (previous === null) localStorage.removeItem("scient.compactMath");
-      else localStorage.setItem("scient.compactMath", previous);
-    });
-    f.cleanup.defer(() => _cleanupFixture0(f));
-    await mount(f, String.raw`Lead $\frac{x}{2}$ and $\frac{x}{2}$ next to $x^2$ and $x$.`);
-    const original = f.source;
-    const first = contentAt(f, 0);
-    const twin = contentAt(f, 1);
-    for (const content of [first, twin, contentAt(f, 2)]) {
-      expect(!!content.querySelector('[data-compact-ink="stack"]')).toBe(mode === "on");
-    }
-    expect(contentAt(f, 3).querySelector("[data-compact-ink]")).toBeNull();
-    const digit = [...twin.querySelectorAll("span")].find(
-      (node) => !node.children.length && node.textContent === "2",
-    )!;
-    const { rect, hit } = await denominator(f, digit);
-    await batch([
-      ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
-      ...press("7", "Digit7", 55, { text: "7" }),
-    ]);
-    expect(hit()).toBe(true);
-    await advanceAdmissionClock(600);
-    await vi.waitFor(() => expect(f.source).toBe(original.replace("{2}$ next", "{27}$ next")));
-    expect(await heldKeys(draftKey)).toEqual([]);
-    expect(readStoredRecovery(draftKey)).toBeNull();
-    await batch(press("Escape", "Escape", 27));
-    await advanceAdmissionClock(300);
-    await act(() => {
-      editor(f).commands.undo();
-    });
-    await advanceAdmissionClock(300);
-    await vi.waitFor(() => expect(f.source).toBe(original));
-  },
-);
-
-it("keeps display ink, accessible labels and keyboard entry with compact math", async () => {
+it("routes the immediate twin digit and undoes exactly", async () => {
   await using f = _createFixture();
-  const previous = localStorage.getItem("scient.compactMath");
-  localStorage.setItem("scient.compactMath", "on");
-  f.cleanup.defer(() => {
-    if (previous === null) localStorage.removeItem("scient.compactMath");
-    else localStorage.setItem("scient.compactMath", previous);
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  await mount(f, String.raw`Lead $\frac{x}{2}$ and $\frac{x}{2}$ next to $x^2$ and $x$.`);
+  const original = f.source;
+  const twin = contentAt(f, 1);
+  const digit = [...twin.querySelectorAll("span")].find(
+    (node) => !node.children.length && node.textContent === "2",
+  )!;
+  const { rect, hit } = await denominator(f, digit);
+  await batch([
+    ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
+    ...press("7", "Digit7", 55, { text: "7" }),
+  ]);
+  expect(hit()).toBe(true);
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() => expect(f.source).toBe(original.replace("{2}$ next", "{27}$ next")));
+  expect(await heldKeys(draftKey)).toEqual([]);
+  expect(readStoredRecovery(draftKey)).toBeNull();
+  await batch(press("Escape", "Escape", 27));
+  await advanceAdmissionClock(300);
+  await act(() => {
+    editor(f).commands.undo();
   });
+  await advanceAdmissionClock(300);
+  await vi.waitFor(() => expect(f.source).toBe(original));
+});
+
+it("keeps display ink, accessible labels and keyboard entry", async () => {
+  await using f = _createFixture();
   f.cleanup.defer(() => _cleanupFixture0(f));
   await mount(
     f,
@@ -844,12 +820,9 @@ it("keeps display ink, accessible labels and keyboard entry with compact math", 
   );
   const original = f.source;
   const ink = contentAt(f, 0);
-  expect(ink.querySelector("[data-compact-ink]")).not.toBeNull();
   expect((ink.getRootNode() as ShadowRoot).host.getAttribute("aria-label")).toBe("x^2");
-  for (const index of [1, 2]) {
-    expect(contentAt(f, index).querySelector("[data-compact-ink]")).toBeNull();
+  for (const index of [1, 2])
     expect(contentAt(f, index).querySelector(".ML__frac-line")).not.toBeNull();
-  }
   const reading = readers(f)[0]!;
   selectFormula(f, 0);
   await advanceAdmissionClock(600);
@@ -861,7 +834,8 @@ it("keeps display ink, accessible labels and keyboard entry with compact math", 
   expect(f.source).toBe(original);
 });
 
-it("keeps overlapping MathLive alignment boxes out of live fraction hit testing", async () => {
+// The shipped editor does not do this: only a removed experiment did.
+it.fails("keeps overlapping MathLive alignment boxes out of live fraction hit testing", async () => {
   await using f = localFixture();
   await mount(f, "First $\\frac{1}{2}$.\n\nSecond $\\frac{1}{2}$.");
   for (const index of [0, 1]) {
@@ -872,7 +846,8 @@ it("keeps overlapping MathLive alignment boxes out of live fraction hit testing"
   }
 });
 
-it("carries the clicked denominator through translation during admission", async () => {
+// The shipped editor does not do this: only a removed experiment did.
+it.fails("carries the clicked denominator through translation during admission", async () => {
   await using f = localFixture();
   await mount(f, "A.\n\nB.\n\nC.\n\nD.\n\\[T=\\frac{1}{2}.\\]\nAfter.");
   const digit = [...contentAt(f, 0).querySelectorAll("span")].find(
@@ -958,7 +933,8 @@ it("isolates passive twin styles, geometry and readiness across roots", async ()
   expect(shape(b)).toEqual(before);
 });
 
-it("keeps the twin's ink through a preceding edit, equal and wider replacements, and late results", async () => {
+// The shipped editor does not do this: only a removed experiment did.
+it.fails("keeps the twin's ink through a preceding edit, equal and wider replacements, and late results", async () => {
   await using f = localFixture();
   await mount(
     f,
@@ -1025,7 +1001,8 @@ First $\frac{1}{2}$ and second $\frac{1}{2}$.`,
   expect(second.textContent).not.toContain("detached");
 });
 
-it("refreshes a changed definition without replacing adjacent literal ink", async () => {
+// The shipped editor does not do this: only a removed experiment did.
+it.fails("refreshes a changed definition without replacing adjacent literal ink", async () => {
   await using f = localFixture();
   await mount(f, "First $\\localvar$ then $\\frac{1}{2}$.", "\\newcommand{\\localvar}{a}");
   const literal = contentAt(f, 1).firstChild;
@@ -1035,37 +1012,6 @@ it("refreshes a changed definition without replacing adjacent literal ink", asyn
   await vi.waitFor(() => expect(contentAt(f, 0).textContent).toContain("b"));
   expect(contentAt(f, 1).firstChild).toBe(literal);
   expect(f.source).toContain("$\\localvar$");
-});
-
-it("keeps the full PM document but mounts passive styles only on reveal", async () => {
-  await using f = localFixture();
-  const paragraphs = Array.from({ length: 240 }, (_, i) => "Item " + i + " $\\frac{1}{2}$.");
-  await mount(f, paragraphs.join("\n\n"), "", true);
-  const ed = editor(f);
-  const before = ed.state.doc;
-  const original = f.source;
-  const owners = readers(f);
-  expect(before.childCount).toBe(240);
-  expect(owners).toHaveLength(240);
-  const previews = owners.map((e) => e.querySelector(".scient-latex-math-preview")!);
-  const count = () => previews.filter((e) => e.shadowRoot?.querySelector("style")).length;
-  const distant = owners[217]!.closest("p")!;
-  const owner = previews[217]!;
-  viewportInk(distant, false);
-  const expected = contentAt(f, 217).innerHTML;
-  expect(expected).toContain("ML__");
-  const prior = count();
-  viewportInk(distant, true);
-  expect(count()).toBe(prior - 1);
-  expect(owner.getAttribute("aria-label")).toContain("frac");
-  expect(owner.shadowRoot?.querySelector("style")).toBeNull();
-  expect(mathReadingPreviewReady(owner)).toBe(true);
-  viewportInk(distant, false);
-  expect(contentAt(f, 217).innerHTML).toBe(expected);
-  expect(previews[217]!.isConnected).toBe(true);
-  expect(count()).toBe(prior);
-  expect(ed.state.doc).toBe(before);
-  expect(f.source).toBe(original);
 });
 
 it("renumbers a surviving display without reparsing its formula", async () => {
@@ -1088,7 +1034,7 @@ it("renumbers a surviving display without reparsing its formula", async () => {
 });
 // SCIENT-FORK:END
 
-async function mount(_fixture: _Fixture, body: string, preamble = "", whole = false) {
+async function mount(_fixture: _Fixture, body: string, preamble = "") {
   await page.viewport(1400, 900);
   _fixture.publishSource(
     `\\documentclass{article}\n\\usepackage{amsmath}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`,
@@ -1129,14 +1075,6 @@ async function mount(_fixture: _Fixture, body: string, preamble = "", whole = fa
   }
   await _fixture.root0.rerender(<Harness />);
   await vi.waitFor(() => expect(readMountedLatexVisualTestEditor(_fixture.host)).not.toBeNull());
-  if (whole) {
-    await vi.waitFor(
-      () => expect(editor(_fixture).view.dom.hasAttribute("data-latex-loading")).toBe(false),
-      {
-        timeout: 15000,
-      },
-    );
-  }
   await vi.waitFor(async () => expect(readers(_fixture).length).toBeGreaterThan(0));
   await vi.waitFor(
     async () =>

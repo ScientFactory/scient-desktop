@@ -787,7 +787,10 @@ describe("the LaTeX surface on a document session", () => {
       report(true, true);
       await vi.advanceTimersByTimeAsync(32);
     });
-    expect(protection).toHaveBeenLastCalledWith(expect.objectContaining({ label: "Draft" }));
+    // Ordinary typing on its way to the file is not a warning.
+    expect(protection).toHaveBeenLastCalledWith(
+      expect.objectContaining({ label: "Draft", quiet: true }),
+    );
     expect(downloads).toHaveBeenLastCalledWith(
       expect.objectContaining({ wordDisabled: true, pdfDisabled: true }),
     );

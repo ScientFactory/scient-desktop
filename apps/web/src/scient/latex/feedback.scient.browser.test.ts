@@ -5,7 +5,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { latexOpeningPlan, loadLatexVisualDocument } from "./latexProgressiveLoading";
 
 it("yields to adjacent input but completes once before editing and releases its listeners", () => {
-  const previous = localStorage.getItem("scient.live");
   const plan = latexOpeningPlan({
     type: "doc",
     content: Array.from({ length: 250 }, (_, i) => ({
@@ -16,7 +15,9 @@ it("yields to adjacent input but completes once before editing and releases its 
   const editor = new Editor({ extensions: [StarterKit], content: plan.content });
   const done = vi.fn();
   try {
-    localStorage.setItem("scient.live", "on");
+    editor.view.dom.setAttribute("data-stable-opening", "");
+    // Without scheduler.yield the opening waits for frames, which the fake timers drive.
+    vi.stubGlobal("scheduler", undefined);
     using _timers = fakeTimers();
     using listen = vi.spyOn(document, "addEventListener");
     const loader = loadLatexVisualDocument(editor, plan, { onDone: done });
@@ -40,8 +41,7 @@ it("yields to adjacent input but completes once before editing and releases its 
     vi.advanceTimersByTime(500);
     expect(done).toHaveBeenCalledExactlyOnceWith(true);
   } finally {
-    if (previous === null) localStorage.removeItem("scient.live");
-    else localStorage.setItem("scient.live", previous);
+    vi.unstubAllGlobals();
     editor.destroy();
   }
 });

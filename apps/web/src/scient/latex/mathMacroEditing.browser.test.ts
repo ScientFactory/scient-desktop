@@ -190,9 +190,13 @@ it.each([
 // MathLive writes a call from the arguments it was created with, so a built-in
 // macro is either one unit or has an adapter that reads what is on screen.
 it("writes what is typed into every built-in macro the caret can enter", () => {
-  const names = Object.entries(new MathfieldElement().macros)
+  // A field knows its macros only once it is mounted.
+  const mounted = new MathfieldElement();
+  document.body.append(mounted);
+  const names = Object.entries(mounted.macros)
     .filter(([, macro]) => typeof macro === "object" && "args" in macro && macro.args === 1)
     .map(([name]) => name);
+  mounted.remove();
   const editable: string[] = [];
   for (const name of names) {
     const math = new MathfieldElement();

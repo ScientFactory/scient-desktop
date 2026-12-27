@@ -219,13 +219,17 @@ describe("recovery when a document opens", () => {
     expect(parked()).toHaveLength(1);
   });
 
-  test("offers the newest work first and keeps the rest", () => {
+  test("offers the newest work first and keeps the rest, also beside an entry it cannot read", () => {
     typing(tex("Base"), "Typed later");
     storeCheckpoint("Source copy", "r1");
     const { recovery } = openFile();
     expect(parked()).toHaveLength(2);
     expect(recovery).toMatchObject({ origin: "source", source: tex("Source copy") });
-    removeRecovery(KEY, recovery!);
+    // Damaged storage: the entry stays as stored and the others can still be discarded.
+    localStorage.setItem(PARKED, JSON.stringify([null, ...parked()]));
+    expect(removeRecovery(KEY, recovery!)).toBe(true);
+    expect(parked()).toHaveLength(2);
+    expect(parked()).toContain(null);
     expect(readStoredRecovery(KEY)).toMatchObject({ origin: "typing", source: tex("Typed later") });
   });
 

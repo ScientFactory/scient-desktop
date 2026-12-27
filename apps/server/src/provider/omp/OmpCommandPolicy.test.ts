@@ -75,7 +75,7 @@ describe("Oh My Pi command policy", () => {
     expect(ompCommandDecision("/scient-status", skill)).toBe("mutator");
   });
 
-  it("runs the text tool call switch and names the builtins Scient does not run", () => {
+  it("runs the text tool call switch and loop mode, and names the builtins Scient does not run", () => {
     // Oh My Pi 19.8.14 offers these to RPC hosts.
     const current = compileOmpCommandCatalog([
       { name: "help", source: "builtin" },
@@ -85,11 +85,15 @@ describe("Oh My Pi command policy", () => {
       { name: "dose", source: "builtin" },
       { name: "effort", source: "builtin" },
     ]);
-    expect(current.advertised.map((command) => command.name)).toEqual(["help", "text-tools"]);
+    expect(current.advertised.map((command) => command.name)).toEqual([
+      "help",
+      "text-tools",
+      "loop",
+    ]);
     expect(ompCommandDecision("/text-tools on", current)).toBe("allowed");
     expect(ompCommandDecision("/text-tools", current)).toBe("allowed");
-    expect(ompCommandDecision("/loop 3 run the tests", current)).toBe("unavailable");
-    expect(ompCommandDecision("/loop:off", current)).toBe("unavailable");
+    expect(ompCommandDecision("/loop 3 run the tests", current)).toBe("allowed");
+    expect(ompCommandDecision("/loop:off", current)).toBe("allowed");
     expect(ompCommandDecision("/guided-goal ship it", current)).toBe("unavailable");
     expect(ompCommandDecision("/dose off", current)).toBe("unavailable");
     // Other unqualified builtins still read as configuration.

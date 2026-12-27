@@ -24,19 +24,6 @@ export function resetNaturalMeasurement(view: EditorView) {
 }
 
 const breakHints = new Map<number, number[]>();
-export interface OpeningLines {
-  previous: Map<number, number[]>;
-  measured: Map<number, number[]>;
-  reused: number;
-}
-const sessions = new WeakMap<EditorView, OpeningLines>();
-export function trackOpeningLines(view: EditorView, lines: OpeningLines) {
-  sessions.set(view, lines);
-  return () => {
-    if (sessions.get(view) === lines) sessions.delete(view);
-  };
-}
-
 function runKey(text: string) {
   let key = text.length;
   for (let index = 0; index < text.length; index++)
@@ -48,7 +35,6 @@ function runKey(text: string) {
 export function naturalTextLines(
   text: globalThis.Node,
   range: Range,
-  view?: EditorView,
 ): { offset: number; top: number; bottom: number; right: number; hyphenated: boolean }[] {
   const value = text.textContent ?? "";
   const length = value.length;
@@ -59,10 +45,7 @@ export function naturalTextLines(
   );
   const key =
     length >= 48 && rectangles.length > 1 && rectangles.length <= 128 ? runKey(value) : undefined;
-  const session = view && key !== undefined ? sessions.get(view) : undefined;
   const memory = key === undefined ? undefined : breakHints.get(key);
-  const restored = memory || key === undefined ? undefined : session?.previous.get(key);
-  let candidate = 1;
   const glyphs = (offset: number) => {
     range.setStart(text, offset);
     range.setEnd(text, offset + 1);
@@ -86,9 +69,7 @@ export function naturalTextLines(
         ];
     }
     // Recheck the first glyph and its predecessor against current layout.
-    // Multiple rectangles can share a line, so advance by text position.
-    while (restored && candidate < restored.length && restored[candidate]! <= start) candidate++;
-    const hint = memory?.[index] ?? restored?.[candidate];
+    const hint = memory?.[index];
     if (hint !== undefined && hint > start && hint < length && index > 0) {
       const current = glyphs(hint);
       const top = current.at(-1)?.top;
@@ -99,7 +80,6 @@ export function naturalTextLines(
         Math.abs(top - rect.top) < 0.5 &&
         (glyphs(hint - 1).at(-1)?.top ?? range.getBoundingClientRect().top) < rect.top - 0.5
       ) {
-        if (!memory && session) session.reused++;
         start = hint;
         return [
           {
@@ -147,13 +127,10 @@ export function naturalTextLines(
   });
   if (key !== undefined && lines.length === rectangles.length) {
     if (breakHints.size >= 2048 && !memory) breakHints.delete(breakHints.keys().next().value!);
-    const offsets = lines.map((line) => line.offset);
-    breakHints.set(key, offsets);
-    if (session && session.measured.size < 2048 && offsets[0] === 0) {
-      const starts = offsets.filter((offset, i) => !i || offset !== offsets[i - 1]);
-      if (starts.length > 1 && starts.every((offset, i) => !i || offset > starts[i - 1]!))
-        session.measured.set(key, starts);
-    }
+    breakHints.set(
+      key,
+      lines.map((line) => line.offset),
+    );
   }
   return lines;
 }

@@ -2202,6 +2202,61 @@ class TestRunLoop(unittest.IsolatedAsyncioTestCase):
             b._request_stop()
             self.assertEqual(await asyncio.wait_for(running, timeout=5), 0)
 
+    async def _stop_while_the_kernel_hangs(self, alive_after_kill):
+        waiting = asyncio.Event()
+
+        class HungClient(FakeKernelClient):
+            def start_channels(self):
+                pass
+
+            async def wait_for_ready(self, timeout=None):
+                waiting.set()
+                await asyncio.Event().wait()
+
+        class HungManager(FakeKernelManager):
+            provisioner = types.SimpleNamespace(pid=4321)
+
+            async def start_kernel(self, **_kwargs):
+                pass
+
+            def client(self):
+                return HungClient()
+
+            async def shutdown_kernel(self, now=False):
+                self.shutdowns.append(now)
+                self.alive = alive_after_kill
+
+        manager = HungManager()
+        hello = {
+            "protocolVersion": 1,
+            "type": "hello",
+            "sessionId": "s-1",
+            "generation": 1,
+            "requestId": None,
+            "sequence": 0,
+            "payload": {
+                "ownerToken": "tok",
+                "frameLimit": bridge.MAX_FRAME,
+                "requiredCapabilities": ["execute"],
+            },
+        }
+        start = {**hello, "type": "start-kernel", "sequence": 1, "payload": {}}
+        b = bridge.ScientBridge(self._script(hello, start), io.BytesIO(), io.StringIO())
+        b._make_kernel_manager = lambda *_args: manager
+        running = asyncio.create_task(b.run())
+        await asyncio.wait_for(waiting.wait(), timeout=5)
+        b._request_stop()
+        return manager, await asyncio.wait_for(running, timeout=5)
+
+    async def test_a_stop_request_ends_a_kernel_that_hangs_while_starting(self):
+        manager, exit_code = await self._stop_while_the_kernel_hangs(alive_after_kill=False)
+        self.assertEqual(manager.shutdowns, [True])
+        self.assertEqual(exit_code, 0)
+
+    async def test_the_exit_code_admits_a_kernel_that_would_not_stop(self):
+        _, exit_code = await self._stop_while_the_kernel_hangs(alive_after_kill=True)
+        self.assertEqual(exit_code, 1)
+
 
 class TestProcessExit(unittest.TestCase):
     """Stopping the bridge must exit the process, not abort it.

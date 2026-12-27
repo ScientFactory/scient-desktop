@@ -1,14 +1,9 @@
-import { compactMathEnabled, compactMathMarkup } from "./compactMathReading";
 import "./mathReadingAdmission.css";
 import type { EquationReceiver } from "./equationCheckpoint";
-import { deferViewportInk, watchViewportInk } from "./latexViewportInk";
-import { mountingLongDocument } from "./latexProgressiveLoading";
-import { liveEnabled } from "./scientTeXSchedule";
-import { recordEquationHandoff } from "./visualTiming";
 import type { Editor, NodeViewRenderer, NodeViewRendererProps } from "@tiptap/core";
-import type { EditorView, NodeView } from "@tiptap/pm/view";
+import type { NodeView } from "@tiptap/pm/view";
 import { LatexWholeObjectSelection } from "./latexObjectSelection";
-import { firstMathCell, mathCaretAtHit } from "./mathLiveSelection";
+import { mathCaretAtHit } from "./mathLiveSelection";
 import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import { flushSync } from "react-dom";
 import type { MathfieldElement } from "mathlive";
@@ -168,68 +163,11 @@ interface Reader {
   readonly dom: HTMLElement;
   readonly numbers: (() => void) | undefined;
   refresh(): void;
-  enter(event?: PointerEvent, edge?: Edge, overhang?: Element): void;
-  reveal(): void;
+  enter(event?: PointerEvent, overhang?: Element): void;
 }
 
 const owners = new WeakMap<Editor, ReturnType<typeof createOwner>>();
 const noMacros = {};
-
-// The static worker adds a style command. For short literal expressions the
-// only other control word allowed here is the built-in fraction. In every
-// other case keep the complete dictionary, including indirect definitions.
-function readingMacros(configuration: LatexCompletionContext, value: string, local: boolean) {
-  const macros = configuration.macros;
-  if (!macros) return noMacros;
-  if (
-    local &&
-    value.length <= 2048 &&
-    !macros.textstyle &&
-    !macros.displaystyle &&
-    !macros.frac &&
-    !/[^A-Za-z0-9_ +*/=^().,{}-]/u.test(value.replace(/\\frac(?![A-Za-z])/gu, ""))
-  )
-    return noMacros;
-  return macros;
-}
-// PM owns arrow navigation. Keep its direction for the adjacent atom only
-// during this keydown. History, programmatic jumps and pointer opens have
-// separate placement rules, even for the very same node.
-type Edge = "start" | "end";
-const entry = new WeakMap<
-  EditorView,
-  { doc: EditorView["state"]["doc"]; pos: number; edge: Edge }
->();
-
-export function noteMathArrow(view: EditorView, event: KeyboardEvent) {
-  const { selection, doc } = view.state;
-  if (
-    event.shiftKey ||
-    event.altKey ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.target !== view.dom ||
-    !selection.empty ||
-    (event.key !== "ArrowRight" && event.key !== "ArrowLeft")
-  )
-    return;
-  const forward = event.key === "ArrowRight";
-  const adjacent = forward ? selection.$from.nodeAfter : selection.$from.nodeBefore;
-  if (adjacent?.type.name !== "latexInlineMath") return;
-  const intent = {
-    doc,
-    pos: forward ? selection.from : selection.from - adjacent.nodeSize,
-    edge: forward ? ("start" as const) : ("end" as const),
-  };
-  entry.set(view, intent);
-  queueMicrotask(() => {
-    if (entry.get(view) === intent) entry.delete(view);
-  });
-}
-
-function placeAtEdge(math: MathfieldElement, edge: Edge) {
-  math.position = edge === "start" ? (firstMathCell(math)?.cell[0] ?? 0) : math.lastOffset;
-}
 
 const terminalFallbacks = new WeakMap<NodeViewRendererProps["node"], number>();
 
@@ -304,69 +242,13 @@ export function mathReadingNodeView(
   const preview = field.firstElementChild as HTMLSpanElement;
   const owner = owners.get(props.editor) ?? createOwner(props.editor, props.view.dom);
   owners.set(props.editor, owner);
-  // Keep the atom and its source in PM. During a large insertion even creating
-  // the empty shadow and its stylesheet for every passive formula is expensive.
-  // Keep display struts available for layout and equation numbering.
-  const bounded = owner.local && !display && typeof IntersectionObserver !== "undefined";
-  let loading = bounded && mountingLongDocument(props.editor);
-  const mount = () =>
-    installMathReadingPreview(preview).querySelector<HTMLElement>("[data-math-preview-content]")!;
-  let content = loading ? undefined : mount();
-  let parkedAt: Element | undefined = loading ? dom : undefined;
-  let readyMarkup: string | undefined;
-  const reveal = () => {
-    if (!parkedAt || disposed) return;
-    parkedAt = undefined;
-    if (!content) {
-      // The light placeholder is outside the shadow and must not become
-      // duplicate text for copy, search or a subsequent PM DOM read.
-      preview.replaceChildren();
-      preview.shadowRoot?.replaceChildren();
-      content = mount();
-    }
-    if (readyMarkup !== undefined) content.innerHTML = readyMarkup;
-    else content.textContent = preview.getAttribute("aria-label");
-    if (preview.hasAttribute("data-math-preview-ready")) {
-      content.dataset.mathPreviewReady = "true";
-      delete preview.dataset.mathPreviewReady;
-    }
-  };
+  let content: HTMLElement | undefined = installMathReadingPreview(
+    preview,
+  ).querySelector<HTMLElement>("[data-math-preview-content]")!;
   const stopObserving = observeMathReadingPriority(field, () => {
     // Retain under the inputs that produced this ink, never a newer context.
-    if (!disposed && !full) {
-      reveal();
-      retainRendered?.();
-    }
+    if (!disposed && !full) retainRendered?.();
   });
-  const unwatch = owner.local
-    ? watchViewportInk(dom, (skipped) => {
-        if (disposed || full || staged) return;
-        // Number bands depend on the shadow struts. Retain numbered displays.
-        if (!skipped || wrapper.hasAttribute("data-equation-numbered")) return reveal();
-        if (parkedAt) return;
-        parkedAt = dom.parentElement ?? undefined;
-        if (parkedAt && content) {
-          if (bounded && props.view.state.doc.childCount > 200) {
-            // A skipped paragraph retains its browser intrinsic size. Keep only
-            // the accessible host, conversion result and readiness until wake.
-            if (content.dataset.mathPreviewReady) preview.dataset.mathPreviewReady = "true";
-            preview.shadowRoot?.replaceChildren(preview.getAttribute("aria-label") ?? "");
-            content = undefined;
-          } else if (readyMarkup !== undefined) {
-            content.textContent = preview.getAttribute("aria-label");
-          }
-        }
-      })
-    : undefined;
-  // Confirm actual parentage after PM attaches the insertion. Nested owners
-  // without a top-level viewport hook always use ordinary presentation.
-  if (loading)
-    queueMicrotask(() => {
-      loading = false;
-      if (disposed || full || !parkedAt) return;
-      if (deferViewportInk(dom, props.view.dom)) parkedAt = dom.parentElement ?? undefined;
-      else reveal();
-    });
   const numbers = () => {
     if (!display) return;
     const position = props.getPos();
@@ -374,7 +256,6 @@ export function mathReadingNodeView(
       typeof position === "number"
         ? (latexEquationReferencesKey.getState(props.editor.state)?.equations.get(position) ?? [])
         : [];
-    if (rows.some((row) => row.display !== null)) reveal();
     const next = JSON.stringify(rows);
     if (next === numberSignature) return;
     numberSignature = next;
@@ -403,10 +284,9 @@ export function mathReadingNodeView(
     // A refresh the staged editor's own construction caused (a package the insert added)
     // leaves the admission alone; the editor reads the new setup itself.
     if (full && (!staged || creating)) return;
-    if (!loading && parkedAt && dom.parentElement !== parkedAt) reveal();
     const configuration = context();
     const value = sourceFor(props.node);
-    const macros = readingMacros(configuration, value, owner.local);
+    const macros = configuration.macros ?? noMacros;
     const colors = configuration.colors;
     const contextId = mathReadingPreviewContextId(macros, colors);
     const next = JSON.stringify([value, display, contextId]);
@@ -414,8 +294,8 @@ export function mathReadingNodeView(
       // Replacing a display with an inline equation changes the reference
       // presentation. Its own transaction must not cancel keyboard admission
       // when the selected node and its ink inputs are still identical.
-      if ((owner.local || keyboardEntry) && next === signature) {
-        if (!owner.local && display) numbers();
+      if (keyboardEntry && next === signature) {
+        if (display) numbers();
         return;
       }
       cancelAdmission?.();
@@ -432,7 +312,6 @@ export function mathReadingNodeView(
     clearTimeout(retryPreview);
     signature = next;
     retainRendered = undefined;
-    readyMarkup = undefined;
     const version = ++epoch;
     cancelPreview?.();
     queued?.cancel();
@@ -443,24 +322,13 @@ export function mathReadingNodeView(
       new CustomEvent("scient-latex-math-preview", { bubbles: true, detail: { pending: true } }),
     );
     preview.setAttribute("aria-label", value);
-    if (!content) (preview.shadowRoot ?? preview).textContent = value;
     const apply = (markup: string | null, cached = false, transient = false) => {
       if (disposed || version !== epoch) return;
       const present = () => {
-        if (disposed || (full && !(owner.local && staged)) || version !== epoch) return;
-        if (owner.local) readyMarkup = markup ?? undefined;
-        // reveal() itself installs this result when a parked host has moved.
-        if (!loading && parkedAt && dom.parentElement !== parkedAt) reveal();
-        else if (content) {
-          if (markup === null || parkedAt) content.textContent = value;
-          else if (
-            owner.compact &&
-            !display &&
-            !configuration.macros?.frac &&
-            !configuration.macros?.textstyle
-          ) {
-            content.innerHTML = compactMathMarkup(value, markup);
-          } else content.innerHTML = markup;
+        if (disposed || full || version !== epoch) return;
+        if (content) {
+          if (markup === null) content.textContent = value;
+          else content.innerHTML = markup;
         }
         preview.toggleAttribute("data-math-preview-fallback", markup === null);
         if (markup === null && !transient) {
@@ -496,8 +364,6 @@ export function mathReadingNodeView(
     } catch {
       apply(null, false, true);
     }
-    // A delayed conversion cannot leave the previous formula on screen.
-    if (owner.local && content && !content.dataset.mathPreviewReady) content.textContent = value;
   };
   const releaseReading = () => {
     epoch++;
@@ -505,16 +371,13 @@ export function mathReadingNodeView(
     cancelPreview?.();
     queued?.cancel();
     cancelNumbers?.();
-    unwatch?.();
-    readyMarkup = undefined;
     retainRendered = undefined;
     stopObserving();
     owner.remove(reader);
     delete dom.dataset.mathReadingView;
   };
-  const enter = (event?: PointerEvent, edge?: Edge, overhang?: Element) => {
+  const enter = (event?: PointerEvent, overhang?: Element) => {
     if (disposed || full || !props.editor.isEditable) return;
-    reveal();
     const position = props.getPos();
     if (typeof position !== "number" || !props.editor.state.doc.nodeAt(position)) return;
     // The whitespace beside a display belongs to the surrounding text flow.
@@ -522,14 +385,6 @@ export function mathReadingNodeView(
     const bounds =
       event && mathReadingPreviewReady(preview) ? preview.getBoundingClientRect() : null;
     if (event && display && bounds) {
-      // A native scrollbar drag is not an insertion beside the equation.
-      if (owner.local && event.target === field && field.offsetHeight > field.clientHeight) {
-        const box = field.getBoundingClientRect();
-        if (event.clientY >= box.top + (box.height * field.clientHeight) / field.offsetHeight) {
-          event.stopPropagation();
-          return;
-        }
-      }
       const direction =
         event.clientX < bounds.left - 4 ? -1 : event.clientX > bounds.right + 4 ? 1 : 0;
       if (direction) {
@@ -835,15 +690,6 @@ export function mathReadingNodeView(
       }
     };
     cancelAdmission = () => rollback();
-    // A reload need not blur or destroy the provisional receiver. The field
-    // journal cannot see committed keystrokes until MathLive takes ownership.
-    // Use the normal cancellation path so a restored page cannot replay them.
-    if (owner.local) {
-      admissionDocument.defaultView?.addEventListener("pagehide", () => cancelAdmission?.(), {
-        once: true,
-        signal: intent.signal,
-      });
-    }
     try {
       creating = true;
       full = interactive(props);
@@ -878,10 +724,7 @@ export function mathReadingNodeView(
             JSON.stringify([
               value,
               display,
-              mathReadingPreviewContextId(
-                readingMacros(configuration, value, owner.local),
-                configuration.colors,
-              ),
+              mathReadingPreviewContextId(configuration.macros ?? noMacros, configuration.colors),
             ]))
       ) {
         rollback();
@@ -914,16 +757,9 @@ export function mathReadingNodeView(
         }
         // The staged custom element is already connected. Moving it through
         // replaceChildren would disconnect MathLive and destroy its input model.
-        if (owner.local && display && event && field.scrollLeft) {
-          // The reading and editing hosts are distinct. Keep the clicked portion
-          // exposed for MathLive's shadow hit test on this occurrence only.
-          const viewport = math.closest<HTMLElement>(".scient-latex-mathfield");
-          if (viewport) viewport.scrollLeft = field.scrollLeft;
-        }
         wrapper.remove();
         full.selectNode?.();
         cancelFocus = focusAdmittedMathField(math, props.view.dom);
-        if (edge) placeAtEdge(math, edge);
         if (!now && !event) typeKept(math);
         dom.dispatchEvent(new CustomEvent("scient-latex-math-ready", { bubbles: true }));
         // Both the ready event and the composition/timeout poll use this
@@ -1164,11 +1000,10 @@ export function mathReadingNodeView(
         return;
       }
       typeKept(math);
-      if (import.meta.env.DEV) recordEquationHandoff(event, queued, math);
     };
     readyPointer = relay;
   };
-  const reader: Reader = { dom, refresh, enter, reveal, numbers: display ? numbers : undefined };
+  const reader: Reader = { dom, refresh, enter, numbers: display ? numbers : undefined };
   owner.add(reader);
   refresh();
   const open = (event: Event) => {
@@ -1194,20 +1029,8 @@ export function mathReadingNodeView(
         full?.selectNode?.();
         return;
       }
-      const intent = entry.get(props.view);
-      const edge =
-        intent && intent.doc === props.view.state.doc && intent.pos === props.getPos()
-          ? intent.edge
-          : undefined;
-      if (edge) entry.delete(props.view);
-      const mounted = edge && !staged && full?.dom.querySelector<MathfieldElement>("math-field");
-      enter(undefined, edge);
+      enter();
       full?.selectNode?.();
-      if (edge && mounted && mounted.isConnected && !mounted.readOnly) {
-        placeAtEdge(mounted, edge);
-        cancelFocus?.();
-        cancelFocus = focusAdmittedMathField(mounted, props.view.dom);
-      }
     },
     deselectNode() {
       wrapper.toggleAttribute(
@@ -1260,7 +1083,6 @@ function pointerInput(event: PointerEvent, dx: number, dy: number): PointerEvent
 }
 
 function createOwner(editor: Editor, root: HTMLElement) {
-  const local = liveEnabled();
   const members = new Set<Reader>();
   const displays = new Set<Reader>();
   const nodes = new WeakMap<Element, Reader>();
@@ -1316,7 +1138,7 @@ function createOwner(editor: Editor, root: HTMLElement) {
               ? nodes.get(other)
               : undefined;
           if (owner) {
-            owner.enter(event, undefined, preview);
+            owner.enter(event, preview);
             return;
           }
         }
@@ -1325,16 +1147,10 @@ function createOwner(editor: Editor, root: HTMLElement) {
       return;
     }
   };
-  const revealAll = () => {
-    for (const member of members) member.reveal();
-  };
-  if (local) root.ownerDocument.defaultView?.addEventListener("beforeprint", revealAll);
   root.addEventListener("pointerdown", pointer, true);
   editor.on("transaction", transaction);
   return {
     refresh,
-    local,
-    compact: !local && compactMathEnabled(),
     add(member: Reader) {
       members.add(member);
       if (member.numbers) displays.add(member);
@@ -1345,7 +1161,6 @@ function createOwner(editor: Editor, root: HTMLElement) {
       displays.delete(member);
       nodes.delete(member.dom);
       if (members.size) return;
-      if (local) root.ownerDocument.defaultView?.removeEventListener("beforeprint", revealAll);
       root.removeEventListener("pointerdown", pointer, true);
       editor.off("transaction", transaction);
       owners.delete(editor);

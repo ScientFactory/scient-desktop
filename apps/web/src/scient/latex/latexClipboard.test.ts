@@ -163,6 +163,18 @@ describe("whole blocks on the clipboard", () => {
 
   it("copies the source between whole blocks", () => {
     expect(latexSelectedBlocksSource(doc, 0, doc.content.size, projection, source)).toBe(source);
+    // A paragraph and the list after it, selected to the last item's last character: the
+    // copy held four plain paragraphs and no list.
+    const listed = "Before.\n\n\\begin{itemize}\n\\item One\n\\item Two\n\\end{itemize}";
+    const listProjection = projectLatexVisualDocument(listed);
+    const listDoc = schema.nodeFromJSON(listProjection.content);
+    let lastCharacter = 0;
+    listDoc.descendants((node, position) => {
+      if (node.isText) lastCharacter = position + node.nodeSize;
+    });
+    expect(latexSelectedBlocksSource(listDoc, 1, lastCharacter, listProjection, listed)).toBe(
+      listed,
+    );
   });
 
   it("leaves a selection that cuts into a block to the serializer", () => {
@@ -206,6 +218,8 @@ describe("pasted LaTeX", () => {
     // The review's probe: the percent sign started a comment and hid the rest.
     expect(latexClipboardContent("Save 10% on $50", setup, true)).toBeNull();
     expect(latexClipboardContent("From $5 to $10", setup, true)).toBeNull();
+    // A path after the percent sign: as LaTeX the page would show only "the 5".
+    expect(latexClipboardContent(" the 5% level of C:\\data and more", setup, true)).toBeNull();
     expect(latexClipboardContent("Area $x^2$ here", setup, true)).toEqual([
       expect.objectContaining({ type: "paragraph" }),
     ]);

@@ -434,15 +434,6 @@ const make = Effect.gen(function* () {
         };
         const conversionWarnings = [
           ...(input.latex?.warnings ?? []),
-          ...(input.latex
-            ? [
-                {
-                  code: "unsupported-construct" as const,
-                  message:
-                    "Unsupported LaTeX commands can disappear along with their contents. Compare the Word copy with the original before sharing.",
-                },
-              ]
-            : []),
           ...structure.warnings,
           ...bibliographyWarnings,
           ...citations.warnings,

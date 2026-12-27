@@ -20,6 +20,8 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -182,7 +184,9 @@ const takeMatching = (
     }
   });
 
-const integration = Effect.fn("PythonKernel.integration")(function* () {
+const integration = Effect.fn("PythonKernel.integration")(function* (
+  kernelArgv?: ReadonlyArray<string>,
+) {
   if (!TEST_PYTHON) return yield* Effect.die("SCIENT_TEST_PYTHON is not set.");
   const processes = yield* DuplexProcess;
   const ownedLocalEndpoints = yield* OwnedLocalEndpoints.OwnedLocalEndpointRegistry;
@@ -233,7 +237,19 @@ const integration = Effect.fn("PythonKernel.integration")(function* () {
     generation: INITIAL_COMPUTE_SESSION_GENERATION,
     languageId: python,
     transportKind,
-    launch,
+    launch:
+      kernelArgv === undefined
+        ? launch
+        : {
+            ...launch,
+            kernel: {
+              argv: kernelArgv,
+              language: "python",
+              interruptMode: "signal",
+              variablesExpression: null,
+              pythonFeatures: true,
+            },
+          },
     requiredCapabilities: ["execute", "interrupt", "restart", "shutdown"],
   });
   const events = yield* Queue.unbounded<ComputeTransportEvent>();
@@ -479,6 +495,39 @@ describe.runIf(Boolean(TEST_PYTHON))("Python kernel integration", () => {
         yield* awaitProcessGone(result.bridgePid);
         yield* awaitProcessGone(result.kernelPid);
       }),
+    );
+
+    it.effect("kills a kernel that hung on a taken port before starting another", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-hung-kernel-" });
+          const pidFile = NodePath.join(directory, "pid");
+          const start = yield* Effect.exit(
+            integration([
+              TEST_PYTHON!,
+              NodePath.join(here, "PythonKernel.hung-first-start.py"),
+              pidFile,
+            ]),
+          );
+          const hungPid = Number(yield* fs.readFileString(pidFile));
+          expect(hungPid).toBeGreaterThan(0);
+          expect(processExists(hungPid)).toBe(false);
+          // Windows can only kill a bridge that waits for a hung kernel, and a killed bridge
+          // cannot confirm the kernel is gone. The start then fails instead of trying again.
+          if (NodeProcess.platform === "win32") {
+            expect(Exit.isFailure(start)).toBe(true);
+            return;
+          }
+          const harness = yield* start;
+          expect(hungPid).not.toBe(harness.ready.runtime.runtimeProcessId);
+          const events = yield* execute(harness, "after-hung-start", "6 * 7");
+          expect(events.at(-1)).toMatchObject({ _tag: "completed", outcome: "succeeded" });
+          yield* harness.channel.shutdown({
+            expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
+          });
+        }),
+      ).pipe(Effect.provide(Live), Effect.timeout("60 seconds")),
     );
 
     it.effect("survives a grandchild writing straight to the bridge's stdout", () =>

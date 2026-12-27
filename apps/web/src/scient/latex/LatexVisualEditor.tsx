@@ -1,8 +1,4 @@
 import { useLatexWorkspaceDock } from "./useLatexWorkspaceDock";
-import { LatexLocalSuggestions } from "./LatexLocalSuggestions";
-import { LatexLocalReview } from "./LatexLocalReview";
-import { reviewMapping } from "./latexReviewMapping";
-import { LatexWritingChecks } from "./LatexWritingChecks";
 import { LocalArtworkContext, LatexLocalSourcePanel } from "./LatexLocalSourcePanel";
 import {
   literalParameters,
@@ -17,7 +13,6 @@ import { fieldNavigation, latexTableCellVertically } from "./latexFieldNavigatio
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { createLayoutMarkers, isLayoutMarker, useLayoutMarkerLabels } from "./latexLayoutMarkers";
-import { beginOpeningLines } from "./latexOpeningLines";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import type { PagedTableLayout } from "./latexPagedGeometry";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
@@ -300,7 +295,11 @@ import {
   useLatexEditingPresentation,
 } from "./latexEditingTarget";
 import { LatexWritingKeys } from "./latexWritingKeys";
-import { LatexSourcePieceKeys, registerLatexSourcePieceApply } from "./latexSourcePieces";
+import {
+  LatexBlockJoin,
+  LatexSourcePieceKeys,
+  registerLatexSourcePieceApply,
+} from "./latexSourcePieces";
 import { withOccurrenceKeys } from "./latexOccurrenceKeys";
 import { coordinateSketch, drawingPreview, figureSummary } from "./LatexDrawingPreview";
 import { readProtectedBlock } from "./latexReadingBlock";
@@ -322,7 +321,6 @@ import { LatexMathField, type LatexMathFieldHandle } from "./LatexMathField";
 import {
   LATEX_OPEN_MATH,
   mathReadingNodeView,
-  noteMathArrow,
   refreshMathReadingContext,
   type MathReadingNodeOptions,
 } from "./mathReadingNodeView";
@@ -673,7 +671,8 @@ const LatexSourceAttributes = Extension.create({
       {
         types: ["paragraph", "heading", "bulletList", "orderedList", "blockquote"],
         attributes: {
-          referenceLabel: { default: null, rendered: false },
+          // A label, like a star, is one heading's: the paragraph Enter starts below has neither.
+          referenceLabel: { default: null, rendered: false, keepOnSplit: false },
           sourceId: { default: null, rendered: false },
           latexCommand: {
             default: null,
@@ -689,6 +688,7 @@ const LatexSourceAttributes = Extension.create({
           unnumbered: {
             default: false,
             rendered: true,
+            keepOnSplit: false,
             renderHTML: (attributes: Record<string, unknown>) =>
               attributes.unnumbered === true ? { "data-latex-unnumbered": "" } : {},
           },
@@ -1422,7 +1422,14 @@ function LatexMathView({
     if (sourceError || numberingProtected) return;
     const source = flushEquationSource();
     if (source === null) return;
-    const next = withMathNumbering(source, !numbered);
+    // An equation without a number has nothing to refer to: its label goes with the
+    // number, unless the text still refers to it.
+    if (numbered && referenceLabel && labelReferenced(editor.state.doc, referenceLabel)) {
+      setShortcutHint(gt`The text refers to this equation. Remove those references first.`);
+      return;
+    }
+    const plain = numbered && referenceLabel ? withMathReferenceLabel(source, "") : source;
+    const next = plain === null ? null : withMathNumbering(plain, !numbered);
     const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
     if (parsed) {
       updateAttributes({ numbering: null, numberingSource: null, environment: null, ...parsed });
@@ -1666,19 +1673,7 @@ function LatexMathView({
         onExtendOutside={extendOutside}
         onUndo={(redo) => {
           if (!mathField.current?.flush()) return false;
-          const handled = redo ? editor.commands.redo() : editor.commands.undo();
-          if (handled && liveEnabled() && !editor.isDestroyed) {
-            const pos = getPos();
-            const doc = editor.state.doc;
-            if (pos !== undefined && hasMathSelection(doc, pos)) {
-              const restored = doc.nodeAt(pos);
-              if (restored?.type === node.type)
-                mathField.current?.syncHistory(
-                  mathFieldSource(restored.attrs.tex, restored.attrs.environment),
-                );
-            }
-          }
-          return handled;
+          return redo ? editor.commands.redo() : editor.commands.undo();
         }}
         onRemoveEmpty={(direction) => {
           if (!mathField.current?.isEmpty()) return false;
@@ -1702,11 +1697,7 @@ function LatexMathView({
           moveFocus(() => (editor.isDestroyed ? null : editor.view));
           return true;
         }}
-        historySelection={(field, signature) => {
-          if (!editable || editor.isDestroyed || !liveEnabled()) return;
-          return takeMathSelection(editor.state.doc, getPos(), field, signature);
-        }}
-        onChange={(tex, baseline, kept, selection) => {
+        onChange={(tex, baseline, kept) => {
           const published = mathEnvironmentBody(tex, attributes.environment);
           // The field wraps an environment's body: what the user kept of the body.
           const wrapper = latexDisplayMathKind(attributes.environment)?.field;
@@ -1726,18 +1717,9 @@ function LatexMathView({
             mathEnvironmentBody(baseline, attributes.environment),
             published,
             keptBody,
-            liveEnabled(),
           );
           if (body !== null && editor.isEditable && live?.type === node.type) {
-            if (body !== live.attrs.tex) {
-              if (selection && position !== undefined && liveEnabled()) {
-                const tr = editor.state.tr.setNodeMarkup(position, undefined, {
-                  ...live.attrs,
-                  tex: body,
-                });
-                editor.view.dispatch(markMathEdit(tr, position, selection));
-              } else updateAttributes({ tex: body });
-            }
+            if (body !== live.attrs.tex) updateAttributes({ tex: body });
           }
           const accepted = String(
             (position === undefined ? node : editor.state.doc.nodeAt(position))?.attrs.tex ??
@@ -2726,7 +2708,7 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
   const raw = String(node.attrs.raw ?? "");
   const caption = figureSummary(raw);
   const reading = caption ? null : protectedPreview(raw);
-  const regions = caption || liveEnabled() ? scientificParts(raw) : [];
+  const regions = caption ? scientificParts(raw) : [];
   const sketches = (() => {
     if (!caption) return null;
     const pictures = regions.filter((part) => part.role === "drawing");
@@ -2794,14 +2776,14 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
                 regions
                   .filter((part) => part.role === "drawing")
                   .map((part) => (
-                    <span className="block" key={part.key}>
+                    <span className="block" key={part.from}>
                       {raw.slice(part.from, part.to)}
                     </span>
                   ))}
               {captions.map((part) => {
                 const text = raw.slice(part.from, part.to).replace(/\s+/g, " ").trim();
                 return text && text !== caption ? (
-                  <span className="block" key={part.key}>
+                  <span className="block" key={part.from}>
                     {text}
                   </span>
                 ) : null;
@@ -3922,7 +3904,7 @@ function LatexRichPreviewView({
         contentEditable={false}
       >
         <h2>{languageLabels.abstract}</h2>
-        <LatexTextField aria-label={gt`Abstract`} prose {...bodyField()} />
+        <LatexTextField aria-label={gt`Abstract`} prose="paragraphs" {...bodyField()} />
       </NodeViewWrapper>
     );
   }
@@ -6562,6 +6544,7 @@ const baseExtensions = [
   }),
   LatexWritingKeys,
   LatexSourcePieceKeys,
+  LatexBlockJoin,
   StarterKit.configure({
     heading: { levels: [1, 2, 3, 4, 5, 6] },
     codeBlock: false,
@@ -6647,10 +6630,10 @@ function sameAttribute(before: unknown, after: unknown): boolean {
 
 // A click in the same batch as the keys has moved the browser's caret, but
 // the editor reads it only after this listener; loading maps the old one.
-function readLiveSelection(view: EditorView, rangeOnly = false) {
+function readLiveSelection(view: EditorView) {
   const live = (view.root as Document).getSelection?.();
   const { anchorNode, focusNode } = live ?? {};
-  if ((rangeOnly && live?.isCollapsed) || !live || !anchorNode || !focusNode) return;
+  if (!live || !anchorNode || !focusNode) return;
   const inside = (node: globalThis.Node) => {
     const element = node instanceof HTMLElement ? node : node.parentElement;
     return element?.closest("[contenteditable]") === view.dom;
@@ -6854,113 +6837,8 @@ function projectWithoutWorker(source: string, setup: string): LatexVisualDocumen
   }
 }
 
-import {
-  compileScientTeXReading,
-  LiveIndex,
-  scientificParts,
-  stableCompilerEnabled,
-} from "./scientTeXLive";
-import {
-  hasMathSelection,
-  markMathEdit,
-  takeMathSelection,
-  trackMathHistory,
-} from "./mathFieldHistory";
+import { scientificParts } from "./latexScientificParts";
 import type { SourceSessionHistory, SourceOwner } from "./sourceSessionHistory";
-import { liveEnabled, traceLive } from "./scientTeXSchedule";
-
-// Only the committed project can authorize caching a parse of saved bytes.
-// The cache has no role in applying changes, recovering drafts or saving files.
-function compiledScope(props: LatexVisualEditorProps) {
-  if (
-    !props.stableOpening ||
-    !stableCompilerEnabled() ||
-    props.projectIncomplete ||
-    !props.relativePath ||
-    props.sourceSnapshot.setupSource !== props.source
-  )
-    return;
-  const project = props.readLiveProject?.();
-  if (
-    !project ||
-    project.editorSnapshot !== props.sourceSnapshot ||
-    project.editorSnapshot.source !== props.source ||
-    project.files.get(props.relativePath)?.contents !== project.editorSnapshot.rootSource
-  )
-    return;
-  const { document, files } = project;
-  if (
-    document.source !== props.source ||
-    document.incomplete ||
-    document.changesIncludes ||
-    document.errors.length ||
-    document.missing.length ||
-    !document.paths.includes(props.relativePath)
-  )
-    return;
-  const leases = new Map<string, MarkdownPersistenceLease>();
-  for (const lease of props.documentPersistence ?? []) {
-    const { environmentId, cwd, relativePath } = lease.target;
-    if (
-      props.draftKey !== `${environmentId}\0${cwd}\0project-visual:${props.relativePath}` ||
-      leases.has(relativePath)
-    )
-      return;
-    leases.set(relativePath, lease);
-  }
-  for (const path of document.paths) {
-    const file = files.get(path);
-    const lease = leases.get(path);
-    if (
-      !file?.owner ||
-      file.truncated ||
-      !lease ||
-      lease.documentId !== file.owner.documentId ||
-      lease.getPendingInput() ||
-      lease.getRenameIntent()
-    )
-      return;
-    const saved = lease.getSnapshot();
-    if (
-      saved.pending ||
-      saved.inFlight ||
-      saved.reading ||
-      saved.retrying ||
-      saved.publicationIntent ||
-      saved.conflict ||
-      saved.error ||
-      saved.attention ||
-      saved.publicationAttention ||
-      saved.currentMissing ||
-      saved.editingBlocked ||
-      saved.restoredDraft ||
-      saved.editVersion !== file.owner.editVersion ||
-      !file.revision ||
-      saved.baselineRevision !== file.revision ||
-      saved.baselineSource !== file.contents ||
-      saved.draftSource !== file.contents
-    )
-      return;
-  }
-  return JSON.stringify([props.draftKey, document.paths]);
-}
-
-function scientTeXMode(props: LatexVisualEditorProps) {
-  if (
-    !import.meta.env.DEV ||
-    !props.singleFileDocument ||
-    props.projectIncomplete ||
-    props.source.length > 608 ||
-    props.relativePath !== "Visual sample.tex"
-  )
-    return;
-  try {
-    const mode = localStorage.getItem("scient.scienttex");
-    if (mode === "compare" || mode === "restore" || mode === "fresh") return mode;
-  } catch {
-    // Private storage unavailable. Continue through the ordinary editor path.
-  }
-}
 
 /**
  * One row of a fixed height, which the reading area takes out of its end space, so the paper never
@@ -6998,8 +6876,7 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
     const cached = visualProjectionCache.get(source, setupSource);
     if (cached) return { key: identity, projection: cached };
     const threshold = props.stableOpening ? 4_096 : 12_000;
-    if ((source.length >= threshold || scientTeXMode(props)) && typeof Worker !== "undefined")
-      return null;
+    if (source.length >= threshold && typeof Worker !== "undefined") return null;
     const projection = projectLatexVisualDocument(source, 0, setupSource);
     visualProjectionCache.put(source, setupSource, projection);
     return { key: identity, projection };
@@ -7338,6 +7215,37 @@ function TextBlockMenuItems({
 
 const PAGE_JUMP_INSET = 24;
 
+/** Whether any object in the document refers to this label (`\ref`, `\eqref`, `\cref` and the like). */
+function labelReferenced(doc: ProseMirrorNode, label: string): boolean {
+  const key = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const use = new RegExp(
+    "\\\\[A-Za-z]*ref\\*?(?:\\[[^\\]]*\\])?\\{(?:[^{}]*,)?\\s*" + key + "\\s*(?:,[^{}]*)?\\}",
+    "u",
+  );
+  let found = false;
+  doc.descendants((node) => {
+    if (!found)
+      found = Object.values(node.attrs).some(
+        (value) => typeof value === "string" && use.test(value),
+      );
+    return !found;
+  });
+  return found;
+}
+
+/** The word at a document position, in document offsets; null outside a word or a text block. */
+function wordRangeAt(doc: ProseMirrorNode, pos: number): { from: number; to: number } | null {
+  const at = doc.resolve(pos);
+  if (!at.parent.isTextblock) return null;
+  const text = at.parent.textBetween(0, at.parent.content.size, "", "\uFFFC");
+  const segments = new Intl.Segmenter(undefined, { granularity: "word" }).segment(text);
+  const here = segments.containing(at.parentOffset);
+  const segment = here?.isWordLike ? here : segments.containing(at.parentOffset - 1);
+  if (!segment?.isWordLike) return null;
+  const from = at.start() + segment.index;
+  return { from, to: from + segment.segment.length };
+}
+
 // A scroll can advance the page counter many times during one draft edit.
 // Only reader controls subscribe. The scroll owner still validates the current
 // plan and resolves a requested page against the current editor.
@@ -7515,10 +7423,6 @@ function VisualHistoryTools({
       <DockDivider />
     </>
   );
-}
-
-function traceSyncCompiler(...detail: (string | number | boolean)[]) {
-  traceLive("sync-compiler", detail);
 }
 
 function protectedPreview(raw: string) {
@@ -7761,36 +7665,6 @@ function LatexVisualEditorReady(
     (!renderedMathTarget?.formattingAvailable || mathFormattingState.endsWith(":latex"));
   const [initial] = useState(props.initialProjection);
   const projection = useRef<LatexVisualDocument>(initial);
-  const [live] = useState(() => (liveEnabled() ? new LiveIndex() : null));
-  const { readLiveProject } = props;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Install the live compiler projection and cancel stale idle discovery.
-  useEffect(() => {
-    if (!live || props.projectIncomplete) return;
-    const project = readLiveProject?.();
-    if (!project || project.editorSnapshot.id !== props.sourceSnapshot.id) return;
-    live.install(projection.current, project);
-    // Discovery is optional. Never block a key or assume unvisited blocks
-    // are independent. Large papers require explicit preparation.
-    if (
-      !live.needsDiscovery ||
-      live.revision !== project.editorSnapshot.id ||
-      live.entries.length > 128 ||
-      project.document.source.length > 12000 ||
-      typeof requestIdleCallback !== "function"
-    )
-      return;
-    // Coalesce unsupported edits and discard work for a superseded revision.
-    let handle: number | undefined;
-    const quiet = window.setTimeout(() => {
-      handle = window.requestIdleCallback((deadline) => {
-        if (deadline.timeRemaining() >= 8) live.prepareDependencies(project.editorSnapshot.id);
-      });
-    }, 500);
-    return () => {
-      window.clearTimeout(quiet);
-      if (handle !== undefined) window.cancelIdleCallback(handle);
-    };
-  }, [live, props.sourceSnapshot.id, props.projectIncomplete, readLiveProject]);
   // While the document loads, its references are numbered from all of it.
   const loadingReferences = useStableCallback(() =>
     loadingPlan.current ? { document: initial.content, start: loadingPlan.current.start } : null,
@@ -8050,59 +7924,6 @@ function LatexVisualEditorReady(
       ? gt`Adding image to the project…`
       : noticeState;
   const canEditRoot = props.canEditRoot === true;
-  const [stableCompiler] = useState(() => !live && stableCompilerEnabled());
-  const reading = useRef<ReturnType<typeof compileScientTeXReading>>(null);
-  const stableBase = useStableCallback(
-    (doc: LatexVisualDocument, snapshot: LatexEditorSourceSnapshot) => {
-      if (
-        !reading.current ||
-        !props.stableOpening ||
-        !props.singleFileDocument ||
-        props.projectIncomplete ||
-        !props.canEditRoot ||
-        !props.relativePath ||
-        editBlocked.current ||
-        deferredSource.current ||
-        snapshot !== currentSnapshot.current ||
-        doc !== projection.current ||
-        doc.source !== currentSource.current ||
-        currentSetupSource.current !== doc.source
-      )
-        return;
-      const project = props.readLiveProject?.();
-      const base = reading.current.compilationBase(doc, snapshot, project);
-      if (!base || !project) return;
-      // The project ref can lag a lease transition. Unsaved drafts qualify
-      // only when the exact working bytes and their owner are still current.
-      const file = project.files.get(props.relativePath);
-      const leases = props.documentPersistence;
-      const lease = leases?.length === 1 ? leases[0] : undefined;
-      if (
-        !lease ||
-        !file?.owner ||
-        lease.target.relativePath !== props.relativePath ||
-        lease.documentId !== file.owner.documentId ||
-        lease.getRenameIntent() ||
-        lease.getPendingInput()
-      )
-        return;
-      const state = lease.getSnapshot();
-      if (
-        state.editVersion !== file.owner.editVersion ||
-        state.baselineRevision !== file.revision ||
-        state.draftSource !== file.contents ||
-        state.conflict ||
-        state.error ||
-        state.attention ||
-        state.publicationAttention ||
-        state.currentMissing ||
-        state.editingBlocked ||
-        state.restoredDraft
-      )
-        return;
-      return base;
-    },
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the source-edit projection functions for the editor to call
   useLayoutEffect(() => {
     explicitSourceChange.current = (edit, content) =>
@@ -8124,8 +7945,6 @@ function LatexVisualEditorReady(
             )
           : undefined;
       if (lift !== undefined) return lift;
-      const local =
-        !live && source === document.source && stableBase(document, currentSnapshot.current);
       // Shift-Tab on a middle item keeps the numbers of the items after it.
       return applyLatexVisualDocumentChange(
         source,
@@ -8135,22 +7954,6 @@ function LatexVisualEditorReady(
           rootSource: currentSnapshot.current.rootSource ?? null,
           setupSource: currentSetupSource.current,
           allowRootUpdates: canEditRoot,
-          ...(live
-            ? {
-                localRoot: !!live.compilationBase(
-                  props.readLiveProject?.(),
-                  currentSnapshot.current.id,
-                ),
-                onCompile: traceSyncCompiler,
-              }
-            : local
-              ? {
-                  localRoot: true,
-                  stableLocalBase: true,
-                  liveDefinitions: false,
-                  onCompile: traceSyncCompiler,
-                }
-              : {}),
           onMissingRequirement: (message) => setNotice(message),
           ...(hint?.pasted ? { pasted: true } : {}),
           ...(hint?.items ? { items: hint.items } : {}),
@@ -8396,37 +8199,12 @@ function LatexVisualEditorReady(
           accepted: false,
           reason: gt`The source snapshot is no longer current.`,
         };
-      const project = live && props.readLiveProject?.();
-      const target = project && live.target(project, edit);
-      if (target)
-        traceLive("slot", [
-          target.role,
-          target.offset,
-          target.start,
-          target.end,
-          target.blockId,
-          target.origin.id,
-        ]);
       const outcome = onEdit.current({
         snapshot,
         edit,
-        ...(target?.origin.physical.owner
-          ? {
-              expectedTarget: {
-                path: target.origin.physical.path,
-                documentId: target.origin.physical.owner.documentId,
-                revision: target.origin.physical.revision,
-                editVersion: target.origin.physical.owner.editVersion,
-                occurrence: target.origin.physical.occurrence,
-                start: target.start,
-                end: target.end,
-              },
-            }
-          : {}),
         ...(quietAdmission.current ? { quiet: true } : {}),
       });
       if (outcome.accepted) {
-        live?.accepted(snapshot.id, outcome.snapshot.id, edit);
         ownedSnapshots.current.add(outcome.snapshot.id);
         const physical = outcome.inverseEdit.physical;
         latestWrite.current =
@@ -8918,10 +8696,6 @@ function LatexVisualEditorReady(
             kind: "change",
             source: expected,
             snapshotId: snapshot.id,
-            liveDefinitions: !!live,
-            localBase: live
-              ? live.compilationBase(props.readLiveProject?.(), snapshot.id)
-              : stableBase(document, snapshot),
             projection: document,
             content: latexEditedContent(editRanges.current, doc, content),
             origins: latexBlockOrigins(editRanges.current, doc, document.blocks.length),
@@ -9281,7 +9055,6 @@ function LatexVisualEditorReady(
         transaction.step(new LatexSourceStep(0, 0, Slice.empty, history));
       }
       accepted.current = { doc: transaction.doc, published: true };
-      if (live) trackMathHistory(transaction);
       adoptAcceptedProjection(
         change,
         outcome,
@@ -9574,20 +9347,35 @@ function LatexVisualEditorReady(
           event.target.closest('[contenteditable="false"], a, math-field')
         )
           return false;
-        const at = view.state.doc.resolve(pos);
-        if (!at.parent.isTextblock) return false;
-        const text = at.parent.textBetween(0, at.parent.content.size, "", "\uFFFC");
-        const segments = new Intl.Segmenter(undefined, { granularity: "word" }).segment(text);
-        const here = segments.containing(at.parentOffset);
-        const segment = here?.isWordLike ? here : segments.containing(at.parentOffset - 1);
-        if (!segment?.isWordLike) return false;
-        const start = at.start() + segment.index;
+        const word = wordRangeAt(view.state.doc, pos);
+        if (!word) return false;
         view.dispatch(
-          view.state.tr.setSelection(
-            TextSelection.create(view.state.doc, start, start + segment.segment.length),
-          ),
+          view.state.tr.setSelection(TextSelection.create(view.state.doc, word.from, word.to)),
         );
         view.focus();
+        // Taking the press also takes the browser's drag, so a drag from the
+        // second press extends the selection here, a word at a time.
+        const page = view.dom.ownerDocument;
+        const extend = (move: globalThis.MouseEvent) => {
+          const hit = view.isDestroyed
+            ? null
+            : view.posAtCoords({ left: move.clientX, top: move.clientY });
+          if (!hit || word.to > view.state.doc.content.size) return;
+          const under = wordRangeAt(view.state.doc, hit.pos) ?? { from: hit.pos, to: hit.pos };
+          const forward = under.from >= word.from;
+          const selection = TextSelection.between(
+            view.state.doc.resolve(forward ? word.from : word.to),
+            view.state.doc.resolve(forward ? Math.max(under.to, word.to) : under.from),
+          );
+          if (!selection.eq(view.state.selection))
+            view.dispatch(view.state.tr.setSelection(selection).setMeta("pointer", true));
+        };
+        const stop = () => {
+          page.removeEventListener("mousemove", extend);
+          page.removeEventListener("mouseup", stop);
+        };
+        page.addEventListener("mousemove", extend);
+        page.addEventListener("mouseup", stop);
         return true;
       },
       handleKeyPress: (view, event) => {
@@ -9725,7 +9513,12 @@ function LatexVisualEditorReady(
           setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
         if (entered !== "none") return true;
         const editor = editorRef.current;
-        const payload = bytes || event.clipboardData?.getData("text/plain");
+        const copied = bytes || event.clipboardData?.getData("text/plain");
+        // Another program's line ends are not this file's: a paste never mixes the two.
+        const payload =
+          copied && !currentSource.current.includes("\r\n")
+            ? copied.replace(/\r\n?/gu, "\n")
+            : copied;
         const trimmed = payload?.trim();
         if (!payload || !trimmed) return false;
         const source = latexEquationPasteSource(
@@ -9838,10 +9631,22 @@ function LatexVisualEditorReady(
             .run();
         // Paste a complete display as a block. Admitting its live editor here would
         // measure the transient field and redirect subsequent typing into the paste.
-        return editor.commands.insertContent({
+        const done = editor.commands.insertContent({
           type: "latexDisplayMath",
           attrs: pasted.attributes,
         });
+        // At a paragraph's end the insertion leaves the new display selected, which
+        // opens its field: the caret goes after it instead.
+        const { selection, doc } = editor.state;
+        if (
+          done &&
+          selection instanceof NodeSelection &&
+          selection.node.type.name === "latexDisplayMath"
+        )
+          editor.view.dispatch(
+            editor.state.tr.setSelection(afterLocalEdit(doc, selection.from)).scrollIntoView(),
+          );
+        return done;
       },
       handleDrop(view, event, slice, moved) {
         const items = view.dragging && view.editable ? selectedItems(view.state) : null;
@@ -9879,16 +9684,6 @@ function LatexVisualEditorReady(
           const boundary = latexDocumentBoundaryKey(event);
           if (boundary) return moveToLatexDocumentBoundary(view, boundary, event.shiftKey);
         }
-        // Shift+Arrow moves the native selection immediately. A deletion can
-        // arrive before selectionchange publishes the last endpoint to PM.
-        if (
-          live &&
-          (event.key === "Backspace" || event.key === "Delete") &&
-          view.hasFocus() &&
-          view.state.selection instanceof TextSelection
-        )
-          readLiveSelection(view, true);
-        if (live) noteMathArrow(view, event);
         if (
           event.key === "Tab" &&
           !event.altKey &&
@@ -9908,6 +9703,21 @@ function LatexVisualEditorReady(
             focusInlineField(cell, event.shiftKey ? "end" : "start");
             return true;
           }
+        }
+        // Two paragraphs are a blank line, which ends an argument TeX reads as short.
+        const { $from } = view.state.selection;
+        if (
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          $from.depth > 1 &&
+          $from.node(-1).attrs.layout?.short === true
+        ) {
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          return true;
         }
         // Enter before an interword space consumes it under TeX paragraph
         // rules. Restore just that separator on immediate Backspace, only
@@ -10116,88 +9926,6 @@ function LatexVisualEditorReady(
   });
 
   const opening = useStableLatexOpening(editor, loading, !!props.stableOpening);
-  const readLineScope = useEffectEvent((preparing: boolean) =>
-    opening.preparing === preparing ? compiledScope(props) : undefined,
-  );
-  const lineSession = useRef<{
-    scope: string;
-    editor: Editor;
-    source: string;
-    session: ReturnType<typeof beginOpeningLines>;
-  } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Attach line measurement to the editor and cancel on replacement.
-  useEffect(() => {
-    if (
-      !editor ||
-      editor.isDestroyed ||
-      !stableCompiler ||
-      !props.stableOpening ||
-      props.source.length < 4096
-    )
-      return;
-    const scope = readLineScope(true);
-    if (!scope) return;
-    const session = beginOpeningLines(editor.view, scope, props.source);
-    lineSession.current = { scope, editor, source: props.source, session };
-    return () => {
-      session.stop();
-      if (lineSession.current?.session === session) lineSession.current = null;
-    };
-  }, [editor, stableCompiler, props.stableOpening, props.source]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop opening measurements and persist the snapshot during idle time.
-  useEffect(() => {
-    const active = lineSession.current;
-    if (!opening.ready || !active || active.editor !== editor || active.source !== props.source)
-      return;
-    active.session.stop();
-    const save = () => {
-      if (active.scope === readLineScope(false)) void active.session.save();
-    };
-    const idle = typeof requestIdleCallback === "function";
-    const handle = idle ? requestIdleCallback(save) : window.setTimeout(save, 0);
-    return () => (idle ? cancelIdleCallback(handle) : window.clearTimeout(handle));
-  }, [opening.ready, editor, props.source]);
-  // Keep the ordinary writing path independent of experimental live editing.
-  // Do no directory or dependency work before reveal. Coalesce edits while
-  // the browser is busy, then bind only the currently displayed snapshot.
-  const prepareReading = useEffectEvent((..._changes: readonly unknown[]) => {
-    if (
-      !props.relativePath ||
-      currentSnapshot.current !== props.sourceSnapshot ||
-      currentSetupSource.current !== props.sourceSnapshot.setupSource ||
-      currentSource.current !== props.sourceSnapshot.source ||
-      deferredSource.current
-    )
-      return;
-    reading.current = compileScientTeXReading(
-      projection.current,
-      props.sourceSnapshot,
-      props.relativePath,
-      props.readLiveProject?.(),
-    );
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedule reading preparation on the browser idle queue.
-  useEffect(() => {
-    if (!stableCompiler || !props.stableOpening || !opening.ready || props.projectIncomplete)
-      return;
-    const idle = typeof requestIdleCallback === "function";
-    const prepare = () =>
-      prepareReading(props.relativePath, props.sourceSnapshot, props.fileRevision);
-    const handle = idle ? requestIdleCallback(prepare) : window.setTimeout(prepare, 0);
-    return () => {
-      if (idle) cancelIdleCallback(handle);
-      else window.clearTimeout(handle);
-      reading.current = null;
-    };
-  }, [
-    stableCompiler,
-    props.stableOpening,
-    opening.ready,
-    props.projectIncomplete,
-    props.relativePath,
-    props.sourceSnapshot,
-    props.fileRevision,
-  ]);
   const reportReadyOpen = useEffectEvent(() => {
     props.onOpenResult?.({
       outcome: projection.current.rawBlocks > 0 ? "source-only-content" : "editable",
@@ -10908,6 +10636,16 @@ function LatexVisualEditorReady(
       const typingFinished = flushTyping();
       const sourceFinished = flushSourceEdit();
       const rawFinished = finishRawCheckpoint.current();
+      // Save committed the field by blurring it. The writer is still in it:
+      // without the focus the next keys would go to the page.
+      if (
+        reason === "save" &&
+        field instanceof HTMLElement &&
+        field !== editor?.view.dom &&
+        field.isConnected &&
+        document.activeElement === document.body
+      )
+        field.focus({ preventScroll: true });
       return typingFinished && sourceFinished && rawFinished && pendingFields.current.size === 0;
     });
     registerBackgroundCommit?.({
@@ -12337,7 +12075,7 @@ function LatexVisualEditorReady(
           ? at("Heading", caretGt`Heading`)
           : kind === "fullWidthTitle"
             ? at("Title", caretGt`Title`)
-            : kind === "contentGroup"
+            : kind === "contentGroup" || kind === "macroLayout" || kind === "macroField"
               ? at("Text", caretGt`Text`)
               : kind === "contentFloat"
                 ? item.attrs.layout.floatType === "table"
@@ -12349,7 +12087,10 @@ function LatexVisualEditorReady(
     if (node.type.name === "latexRichPreview") {
       const kind = String(node.attrs.kind ?? "object");
       if (kind !== "scientific") {
-        const name = kind[0]!.toUpperCase() + kind.slice(1);
+        // An internal name is not a label: "figureLayout" is a figure.
+        const words =
+          kind === "figureLayout" ? "figure" : kind.replace(/([a-z])([A-Z])/gu, "$1 $2");
+        const name = words[0]!.toUpperCase() + words.slice(1).toLowerCase();
         return at(name, name);
       }
       const environment = node.attrs.environment;
@@ -12725,9 +12466,7 @@ function LatexVisualEditorReady(
             top: Math.max(box.top, paper.top) + 8,
           });
       const scale = paper.width / editor.view.dom.offsetWidth;
-      // Page jumps leave a gap above the requested sheet. Sample just
-      // inside it even when scrollTop rounds to the nearest device pixel.
-      const top = box.top - paper.top + (live ? PAGE_JUMP_INSET + 1 : 0);
+      const top = box.top - paper.top;
       const pages = planned
         ? [Math.max(1, Math.min(planned.pages, pagedSheetAt(planned, top / scale) + 1))]
         : hit
@@ -12757,7 +12496,7 @@ function LatexVisualEditorReady(
       editor.off("transaction", rebuilt);
       cancelAnimationFrame(frame);
     };
-  }, [editor, pageCount, live, livePage, opening.preparing]);
+  }, [editor, pageCount, livePage, opening.preparing]);
 
   // The same character styles, in the same order, as the Markdown Formatting card. Bold, italic
   // and code also act inside math; the others apply to prose only.
@@ -12958,7 +12697,12 @@ function LatexVisualEditorReady(
       const hit = event.target;
       if (!(hit instanceof Element) || hit.closest(".scient-local-action,.scient-local-panel"))
         return;
-      if (!dom.contains(hit)) return selectTarget(null);
+      // A press on the editor's own tools acts on the selected object. Clearing
+      // it there would move the tools under the pointer before the click lands.
+      if (!dom.contains(hit)) {
+        if (!workspaceRef.current?.contains(hit)) selectTarget(null);
+        return;
+      }
       const object = hit.closest<HTMLElement>(
         ".node-latexInlineMath,.node-latexDisplayMath,[data-local-drawing],[data-table-cell]," +
           "[data-source-piece-chip],.scient-latex-tikz,[data-latex-preview-state],.scient-latex-visual-raw pre," +
@@ -13011,7 +12755,8 @@ function LatexVisualEditorReady(
     return {
       path: mapped.path,
       from: mapped.from,
-      key: JSON.stringify([props.draftKey, props.fileRevision, mapped]),
+      // A save changes the revision on disk and nothing an open draft was read from.
+      key: JSON.stringify([props.draftKey, { ...mapped, revision: undefined }]),
     };
   };
   const localSelection = (forced?: number, target?: HTMLElement | null) => {
@@ -13166,21 +12911,6 @@ function LatexVisualEditorReady(
       anchor,
       schematic,
     } = target;
-    // Compare only on explicit inspection. Never replace the checked binding
-    // or put a filename, document text or owner id in the performance trace.
-    if (reading.current) {
-      const link = reading.current.sourceLink(
-        projection.current,
-        props.readLiveProject?.(),
-        from,
-        to,
-      );
-      traceLive("source-link", [
-        !!link,
-        !!link && link.physical.path === binding?.path && link.physical.from === binding.from,
-        link?.physical.occurrence ?? -1,
-      ]);
-    }
     setLocalError(null);
     rawInputInteraction.current = randomUUID();
     rawInputRecovery.current = null;
@@ -13981,40 +13711,6 @@ function LatexVisualEditorReady(
     setSettingsOpen(true);
   };
   const readerHost = useContext(ReaderBarHostContext);
-  const mapReview = () => {
-    if (
-      !editor ||
-      readOnly ||
-      editor.isDestroyed ||
-      editor.view.composing ||
-      opening.preparing ||
-      props.projectIncomplete ||
-      blockSource ||
-      !commitTyping() ||
-      deferredSource.current ||
-      currentSnapshot.current.id !== props.sourceSnapshot.id ||
-      projection.current.generated ||
-      currentSource.current !== projection.current.source
-    )
-      return null;
-    const project = props.readLiveProject?.() ?? null;
-    if (props.readLiveProject && !project) return null;
-    return reviewMapping(
-      editor,
-      projection.current,
-      (index) => projectedBlockAt(editor.state.doc, index),
-      currentSnapshot.current.id,
-      project,
-      singleFile ? props.sourceOwner : undefined,
-      props.documentPersistence,
-    );
-  };
-  const [suggestionFocus, setSuggestionFocus] = useState(0);
-  const [reviewFocus, setReviewFocus] = useState(0);
-  const [reviewState, setReviewState] = useState<"idle" | "open" | "hidden" | "suggestions">(
-    "idle",
-  );
-  const [checking, setChecking] = useState(false);
   const renderDocumentItems = () => (
     <>
       <MenuSub onOpenChange={setTitleMenuOpen}>
@@ -14081,10 +13777,7 @@ function LatexVisualEditorReady(
       {readOnly ? null : (
         <DockCommandItem
           aria-keyshortcuts={menuShortcut("pdf.find")?.ariaKeyShortcuts}
-          onClick={() => {
-            setChecking(false);
-            find.show();
-          }}
+          onClick={() => find.show()}
         >
           <span>
             <T>Find & Replace</T>
@@ -14092,42 +13785,6 @@ function LatexVisualEditorReady(
           <MenuShortcut aria-hidden="true" dir="ltr">
             {menuShortcut("pdf.find")?.display}
           </MenuShortcut>
-        </DockCommandItem>
-      )}
-      {!readOnly && (
-        <DockCommandItem
-          onClick={() => {
-            if (find.open) find.close();
-            setChecking(true);
-          }}
-        >
-          <T>Writing checks</T>
-        </DockCommandItem>
-      )}
-      {!readOnly && (
-        <DockCommandItem
-          disabled={!!blockSource}
-          onClick={() => {
-            if (find.open) find.close();
-            setChecking(false);
-            setReviewFocus((n) => n + 1);
-            setReviewState("open");
-          }}
-        >
-          <T>Local review</T>
-        </DockCommandItem>
-      )}
-      {!readOnly && (
-        <DockCommandItem
-          disabled={!!blockSource}
-          onClick={() => {
-            if (find.open) find.close();
-            setChecking(false);
-            setSuggestionFocus((n) => n + 1);
-            setReviewState("suggestions");
-          }}
-        >
-          <T>Local suggestions</T>
         </DockCommandItem>
       )}
       {readerHost?.documentActions}
@@ -14173,76 +13830,9 @@ function LatexVisualEditorReady(
     selected: selectedWords,
   };
   // The same find and replace bar as the Markdown editor.
-  const searchBar =
-    checking && !find.open && editor && !readOnly ? (
-      <LatexWritingChecks
-        editor={editor}
-        prepare={() => !editor.view.composing && commitTyping()}
-        inspect={(hit, math) => {
-          const { doc, tr } = editor.state;
-          const start = doc.resolve(hit.from);
-          const block = projectedBlockAt(doc, start.index(0));
-          const setup = projection.current.setup;
-          if (
-            !block?.editable ||
-            !setup ||
-            projection.current.generated ||
-            projection.current.source !== currentSource.current
-          )
-            return null;
-          const pos = start.posAtIndex(start.index(0), 0);
-          const span = latexVisualNodeSourceRange(block, hit.from - pos, hit.to - pos, setup);
-          if (!span?.precise) return null;
-          let { from, to } = span;
-          if (math) {
-            const raw = currentSource.current.slice(from, to);
-            if (raw === "$" + hit.original + "$") {
-              from++;
-              to--;
-            } else if (raw === "\\(" + hit.original + "\\)") {
-              from += 2;
-              to -= 2;
-            } else return null;
-          }
-          const owner = bindLocal(from, to);
-          if (!owner || currentSource.current.slice(from, to) !== hit.original) return null;
-          // A search range must not activate a MathLive receiver.
-          const selection = TextSelection.create(doc, hit.from, hit.to);
-          editor.view.dispatch(tr.setSelection(selection).setMeta("addToHistory", false));
-          const dom = editor.view.domAtPos(hit.from);
-          const node = math ? editor.view.nodeDOM(hit.from) : dom.node;
-          (node instanceof HTMLElement ? node : node?.parentElement)?.scrollIntoView({
-            block: "nearest",
-          });
-          return { path: owner.path, key: owner.key, from, to };
-        }}
-        replace={({ from, to, key }, value, hit) => {
-          if (editor.view.composing || !commitTyping()) return gt`Finish typing first.`;
-          const selection = editor.state.selection;
-          if (selection.from !== hit.from || selection.to !== hit.to)
-            return gt`The selection changed. Check again.`;
-          if (
-            bindLocal(from, to)?.key !== key ||
-            currentSource.current.slice(from, to) !== hit.original
-          )
-            return gt`The source changed. Check again.`;
-          const edit = latexVisualBlockSourceEdit(
-            currentSource.current,
-            { from, to, source: hit.original },
-            value,
-          );
-          return edit && commitDocumentSource(edit, undefined, hit.from)
-            ? null
-            : gt`This edit needs Source.`;
-        }}
-        close={() => {
-          setChecking(false);
-          editor.view.focus();
-        }}
-      />
-    ) : find.open ? (
-      <ScientFindBar controller={find.controller} snapshot={find.snapshot} />
-    ) : null;
+  const searchBar = find.open ? (
+    <ScientFindBar controller={find.controller} snapshot={find.snapshot} />
+  ) : null;
   const localAction = (
     <VisualLocalAction
       target={localObject}
@@ -14251,16 +13841,7 @@ function LatexVisualEditorReady(
       open={() => openBlockSource()}
     />
   );
-  const dock = blockSource
-    ? "source"
-    : readOnly || find.open || checking
-      ? undefined
-      : reviewState === "open"
-        ? "review"
-        : reviewState === "suggestions"
-          ? "suggestions"
-          : undefined;
-  useLatexWorkspaceDock(editor, visualScroll, dock, blockSource?.anchor);
+  useLatexWorkspaceDock(editor, visualScroll, !!blockSource, blockSource?.anchor);
   const restoreLocal = () => {
     if (!editor || editor.isDestroyed) return;
     if (blockSource?.anchor?.isConnected && blockSource.anchor.tabIndex >= 0)
@@ -14740,26 +14321,41 @@ function LatexVisualEditorReady(
                                 relativePath={props.rootRelativePath ?? props.relativePath}
                                 targets={
                                   targetIndex && editor
-                                    ? Array.from(targetIndex.labels, ([key, target]) => {
-                                        const node = editor.state.doc.nodeAt(target.position);
-                                        const title =
-                                          target.kind === "heading"
-                                            ? node?.textContent
-                                            : targetIndex.floatContents.find(
-                                                (entry) => entry.position === target.position,
-                                              )?.title;
-                                        return {
-                                          key,
-                                          title: [target.title ?? gt`Equation`, target.number]
-                                            .filter(Boolean)
-                                            .join(" "),
-                                          detail: [title, key].filter(Boolean).join(" · "),
-                                          command:
-                                            target.kind === "equation"
-                                              ? ("eqref" as const)
-                                              : ("ref" as const),
-                                        };
-                                      })
+                                    ? [
+                                        ...Array.from(targetIndex.labels, ([key, target]) => {
+                                          const node = editor.state.doc.nodeAt(target.position);
+                                          const title =
+                                            target.kind === "heading"
+                                              ? node?.textContent
+                                              : targetIndex.floatContents.find(
+                                                  (entry) => entry.position === target.position,
+                                                )?.title;
+                                          return {
+                                            key,
+                                            title: [target.title ?? gt`Equation`, target.number]
+                                              .filter(Boolean)
+                                              .join(" "),
+                                            detail: [title, key].filter(Boolean).join(" · "),
+                                            command:
+                                              target.kind === "equation"
+                                                ? ("eqref" as const)
+                                                : ("ref" as const),
+                                          };
+                                        }),
+                                        // A label on a list item or in a sentence is a target too.
+                                        ...(targetInventory?.targets ?? [])
+                                          .filter(
+                                            (target) =>
+                                              !target.duplicate &&
+                                              !targetIndex.labels.has(target.key),
+                                          )
+                                          .map((target) => ({
+                                            key: target.key,
+                                            title: target.key,
+                                            detail: "",
+                                            command: "ref" as const,
+                                          })),
+                                      ]
                                     : undefined
                                 }
                                 unresolved={
@@ -14768,9 +14364,7 @@ function LatexVisualEditorReady(
                                         ...new Set([
                                           ...targetInventory.unresolved,
                                           ...targetInventory.targets
-                                            .filter(
-                                              (t) => t.duplicate || !targetIndex.labels.has(t.key),
-                                            )
+                                            .filter((t) => t.duplicate)
                                             .map((t) => t.key),
                                         ]),
                                       ]
@@ -14954,14 +14548,6 @@ function LatexVisualEditorReady(
                                     >
                                       <div
                                         className="scient-latex-visual-paper"
-                                        data-live-typesetting={live ? "" : undefined}
-                                        data-cm-twelve={
-                                          live &&
-                                          layout.fontSizePt === 12 &&
-                                          layout.fontFamily.startsWith('"KaTeX_Main"')
-                                            ? ""
-                                            : undefined
-                                        }
                                         dir={
                                           documentLanguage.directionKnown
                                             ? documentLanguage.direction
@@ -15064,67 +14650,8 @@ function LatexVisualEditorReady(
                                   }}
                                 />
                               </div>
-                              <div
-                                className="scient-latex-workspace-dock"
-                                hidden={!dock}
-                                data-tool={dock}
-                              >
+                              <div className="scient-latex-workspace-dock" hidden={!blockSource}>
                                 {localPanel}
-                                {suggestionFocus > 0 && editor && (
-                                  <LatexLocalSuggestions
-                                    key={"suggestions:" + props.draftKey}
-                                    focusRequest={suggestionFocus}
-                                    editor={editor}
-                                    version={props.sourceSnapshot.id}
-                                    visible={dock === "suggestions"}
-                                    mapping={mapReview}
-                                    apply={(edit) => commitDocumentSource(edit)}
-                                    source={({ from, to, anchor }) => {
-                                      const owner = props.resolveSourceOwner?.(
-                                        currentSource.current,
-                                        from,
-                                        to,
-                                      );
-                                      if (
-                                        owner &&
-                                        props.onRevealSource &&
-                                        owner.path === anchor.path &&
-                                        owner.from === anchor.from &&
-                                        owner.to === anchor.to &&
-                                        owner.source.slice(owner.from, owner.to) ===
-                                          currentSource.current.slice(from, to)
-                                      ) {
-                                        props.onRevealSource({ ...owner, precise: true });
-                                      } else if (
-                                        !props.resolveSourceOwner &&
-                                        singleFile &&
-                                        props.onOpenSourceAt
-                                      ) {
-                                        props.onOpenSourceAt(from);
-                                      } else return false;
-                                      return true;
-                                    }}
-                                    close={() => {
-                                      setReviewState("hidden");
-                                      editor.view.focus();
-                                    }}
-                                  />
-                                )}
-                                {reviewFocus > 0 && editor && (
-                                  <LatexLocalReview
-                                    key={props.draftKey}
-                                    scope={props.draftKey}
-                                    focusRequest={reviewFocus}
-                                    editor={editor}
-                                    visible={dock === "review"}
-                                    mapping={mapReview}
-                                    apply={(edit) => commitDocumentSource(edit)}
-                                    close={() => {
-                                      setReviewState("hidden");
-                                      editor.view.focus();
-                                    }}
-                                  />
-                                )}
                               </div>
                               {(props.sourceError ?? notice) !== null ? (
                                 <LatexVisualNotice message={props.sourceError ?? notice}>
@@ -15333,52 +14860,6 @@ function ReferenceReturn({ editor }: { editor: Editor }) {
       editor.off("update", clear);
     };
   }, [editor]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Track the jump destination while delayed page layout settles.
-  useLayoutEffect(() => {
-    if (!hop || hop.back || !liveEnabled()) return;
-    const dom = editor.view.dom;
-    const scroller = dom.closest<HTMLElement>(".scient-latex-visual-scroll");
-    if (!scroller) return;
-    // Revealing a distant virtual page can change its measured height after
-    // the initial scroll. Keep the same reference anchored until input resumes.
-    const controller = new AbortController();
-    const { signal } = controller;
-    let frame = 0;
-    const stop = () => {
-      controller.abort();
-      cancelAnimationFrame(frame);
-    };
-    const correct = () => {
-      if (
-        signal.aborted ||
-        editor.isDestroyed ||
-        !dom.contains(hop.origin) ||
-        editor.state.doc !== hop.selection.$from.doc ||
-        !editor.state.selection.eq(hop.selection)
-      )
-        return stop();
-      const rect = hop.origin.getBoundingClientRect();
-      const bounds = scroller.getBoundingClientRect();
-      if (hop.originTop < bounds.top || hop.originTop + rect.height > bounds.bottom) return stop();
-      const drift = rect.top - hop.originTop;
-      if (Math.abs(drift) >= 1) scroller.scrollBy({ top: drift, behavior: "instant" });
-    };
-    const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(correct);
-    };
-    for (const event of ["wheel", "pointerdown", "keydown", "touchstart", "beforeinput"])
-      dom.ownerDocument.addEventListener(event, stop, { capture: true, passive: true, signal });
-    dom.addEventListener("scient-latex-layout", schedule, { signal });
-    const stopResize = observeResize(dom, schedule);
-    signal.addEventListener("abort", stopResize, { once: true });
-    schedule();
-    const timeout = setTimeout(stop, 4000);
-    return () => {
-      clearTimeout(timeout);
-      stop();
-    };
-  }, [editor, hop]);
   if (!hop?.back) return null;
   return (
     <button

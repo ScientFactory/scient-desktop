@@ -1,4 +1,3 @@
-import { liveEnabled, traceLive } from "./scientTeXSchedule";
 import { isLatexListCompared } from "./latexListAttributes";
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
@@ -1870,8 +1869,6 @@ interface DefinitionContext {
   readonly setup: LatexVisualSetup;
   readonly bodyFrom: number;
   readonly names: LatexDocumentNames;
-  readonly own: ReturnType<typeof documentOwnDefinitions>;
-  readonly plainFrom: number;
   readings?: (() => LatexVisualSetup)[];
   unread?: ReturnType<typeof latexUnreadEffects>;
 }
@@ -1884,70 +1881,13 @@ function definitionContext(doc: LatexVisualDocument, setup: LatexVisualSetup) {
   const bodyFrom = boundary?.bodyFrom ?? 0;
   const body = doc.source.slice(bodyFrom, boundary?.bodyTo);
   const names = latexDocumentNames(setup.math.packages.preamble, body);
-  // Only carry a context past edits in plain paragraphs following the
-  // final control sequence and group. No definitions or offsets can move.
-  let plainFrom = Infinity;
-  if (boundary && !names.hasLocalSites && !setup.opaque && !doc.generated) {
-    let i = body.length;
-    // Cap cold discovery even in all-prose files. Earlier edits widen.
-    const limit = Math.max(0, i - 32768);
-    while (i > limit && /[A-Za-z0-9 .,!?\r\n\t]/u.test(body[i - 1]!)) i--;
-    const separation = /\r?\n[ \t]*\r?\n/u.exec(body.slice(i));
-    if (separation) plainFrom = bodyFrom + i + separation.index + separation[0].length;
-  }
   const context: DefinitionContext = {
     setup,
     bodyFrom,
     names,
-    plainFrom,
-    own: documentOwnDefinitions(doc.source, setup),
   };
   definitionContexts.set(doc, context);
   return context;
-}
-
-function carryDefinitionContext(
-  before: LatexVisualDocument,
-  change: LatexVisualDocumentChange,
-  context: DefinitionContext,
-) {
-  const { projection: after, edit } = change;
-  if (
-    change.structural ||
-    edit.root ||
-    edit.physical?.length ||
-    edit.patches.length !== 1 ||
-    after.setup !== context.setup ||
-    after.blocks.length !== before.blocks.length ||
-    after.source !== change.source ||
-    edit.source !== before.source
-  )
-    return;
-  const patch = edit.patches[0]!;
-  const start = patch.start - context.bodyFrom,
-    end = patch.end - context.bodyFrom;
-  const body = context.names.body;
-  if (
-    patch.expected === undefined ||
-    patch.start < context.plainFrom ||
-    end > body.length ||
-    !/^[A-Za-z0-9 ]*$/u.test(patch.replacement) ||
-    !/^[A-Za-z0-9 ]*$/u.test(patch.expected) ||
-    body.slice(start, end) !== patch.expected
-  )
-    return;
-  traceLive("definition-reuse", [after.blocks.length, context.names.names.size]);
-  definitionContexts.set(after, {
-    ...context,
-    names: { ...context.names, body: body.slice(0, start) + patch.replacement + body.slice(end) },
-  });
-}
-
-/** Read the same sites as the scoped lookup, without touching any math fields. */
-export function visualDefinitionReading(doc: LatexVisualDocument) {
-  if (!doc.setup || doc.generated || doc.setup.standaloneFragment || doc.setup.opaque) return null;
-  const { names, bodyFrom } = definitionContext(doc, doc.setup);
-  return { names, bodyFrom };
 }
 
 /** Exact assembled UTF-16 position, read-only. Unknown effects stop lookup. */
@@ -7672,41 +7612,6 @@ function writtenDisplay(node: JSONContent, body: LatexVisualDocument): { lockedS
     : {};
 }
 
-/** Review may target literal prose in a statement with locked math siblings.
- * Reproduce the statement reader's locks before comparing the entire body.
- * Only the unmodified paragraph reader determines the character offsets. */
-export function statementReviewRange(
-  block: LatexVisualSourceBlock,
-  from: number,
-  to: number,
-  setup: LatexVisualSetup,
-) {
-  if (block.node.type !== "latexScientific" || block.node.attrs?.layout) return null;
-  const range = scientificSourceRanges(block.source, setup);
-  if (!range) return null;
-  const body = projectLatexVisualDocument(block.source.slice(range.from, range.to), 1, setup);
-  const locked = lockUnsupportedMath(body.content.content ?? [], setup, body);
-  const nodes = block.node.content;
-  if (
-    body.rawBlocks ||
-    !nodes ||
-    nodes.length !== body.blocks.length ||
-    locked.length !== nodes.length ||
-    nodes.some((node, i) => latexVisualNodeSignature(node) !== latexVisualNodeSignature(locked[i]!))
-  )
-    return null;
-  const paragraph = body.blocks[0];
-  if (nodes.length !== 1 || !paragraph || paragraph.node.type !== "paragraph") return null;
-  const start = block.from + range.from;
-  return latexVisualNodeSourceRange(
-    { ...paragraph, from: start + paragraph.from, to: start + paragraph.to },
-    from - 1,
-    to - 1,
-    setup,
-    1,
-  );
-}
-
 interface StatementUnit {
   readonly key: string;
   readonly locked: boolean;
@@ -8744,23 +8649,6 @@ export function projectLatexVisualDocument(
   } finally {
     documentOwn = null;
   }
-}
-
-/** A restored ScientTeX tree owns only parsed blocks. Rebuild the setup
- * from the current inputs, including Maps, Sets and fragment semantics. */
-export function bindCompiledLatexBlocks(
-  source: string,
-  root: string,
-  blocks: LatexVisualSourceBlock[],
-): LatexVisualDocument {
-  const setup = visualSetup(root);
-  return documentFromBlocks(
-    source,
-    root === source && !latexDocumentBoundary(source)
-      ? { ...setup, standaloneFragment: true }
-      : setup,
-    blocks,
-  );
 }
 
 function projectWithSettings(
@@ -14828,20 +14716,8 @@ const extendedSetups = new WeakMap<LatexVisualSetup, Map<string, LatexVisualSetu
 
 /** The setup each block was read with: the preamble's, extended by earlier body definitions. */
 function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisualSetup)[] {
-  const context =
-    definitionContexts.get(projection) ??
-    (projection.setup &&
-    !projection.generated &&
-    !projection.setup.standaloneFragment &&
-    !projection.setup.opaque &&
-    liveEnabled() &&
-    projection.blocks.some((b) => isLatexBodyDefinition(b.node))
-      ? definitionContext(projection, projection.setup)
-      : null);
-  if (context?.readings) {
-    traceLive("definition-readings-hit", [context.readings.length]);
-    return context.readings;
-  }
+  const context = definitionContexts.get(projection);
+  if (context?.readings) return context.readings;
   let setup: LatexVisualSetup | null = null;
   let current = () => (setup ??= projection.setup ?? visualSetup(projection.source));
   const readings = projection.blocks.map((block) => {
@@ -15258,97 +15134,6 @@ function sourceEditLocks(projection: LatexVisualDocument, source: string): Latex
   ];
 }
 
-// Evidence about one immutable reading, never about a source string or a
-// block ID alone. A worker delta preserves the untouched content references.
-// A full transfer must establish these facts again.
-const plainReadings = new WeakMap<LatexVisualDocument, boolean>();
-
-function plainParagraph(node: JSONContent) {
-  return (
-    node.type === "paragraph" &&
-    !node.attrs?.lockedSource &&
-    !!node.content?.length &&
-    node.content.every(
-      (part) =>
-        (part.type === "text" || part.type === "latexInlineMath") &&
-        !part.marks?.length &&
-        !part.content?.length &&
-        !guardedAtom(part),
-    )
-  );
-}
-
-function plainBlock(block: LatexVisualSourceBlock) {
-  return (
-    block.editable &&
-    plainParagraph(block.node) &&
-    (!block.sourceNode || plainParagraph(block.sourceNode))
-  );
-}
-
-// A positive result proves there is no emptied paragraph to normalize,
-// no body definition, no locked atom and no caption anywhere in this base.
-// Still run the ordinary writer, scope, label and command-boundary checks.
-// Only the writer can determine the changed block or approve a source patch.
-function plainReading(
-  before: LatexVisualDocument,
-  content: JSONContent,
-  context: NonNullable<Parameters<typeof planLatexVisualDocumentChange>[4]>,
-) {
-  const { source, blocks } = before;
-  const { rootSource: root, origins } = context;
-  if (
-    !context.localRoot ||
-    !root ||
-    context.setupSource !== source ||
-    !root.startsWith(source) ||
-    !/^[\r\n]*$/u.test(root.slice(source.length)) ||
-    before.generated ||
-    before.setup?.standaloneFragment ||
-    before.setup?.opaque
-  )
-    return "unverified owner, setup or assembly";
-  const next = content.content;
-  // MathLive supplies an empty list proof even outside a list.
-  if (
-    context.pasted ||
-    context.read ||
-    context.items?.removed.length ||
-    context.items?.edited.size ||
-    !next?.length ||
-    next.length !== blocks.length ||
-    (origins &&
-      (origins.at.length !== blocks.length ||
-        origins.inner.length !== blocks.length ||
-        origins.place.length !== blocks.length))
-  )
-    return "structure or transaction";
-  // The submitted JSON and parsed block nodes may differ after adoption.
-  // Reuse submitted nodes only when that exact array was checked.
-  const submitted = plainReadings.get(before);
-  const warm = submitted !== undefined;
-  if (
-    !warm &&
-    /\\(?:[egx]?def|(?:re)?newcommand|providecommand|let|input|include|global|csname|catcode|[a-zA-Z@]*(?:counter|ref|cite|label))/iu.test(
-      source,
-    )
-  )
-    return "scope, binding, counter or reference";
-  let checked = 0;
-  for (let i = 0; i < blocks.length; i++) {
-    const block = blocks[i]!;
-    if (origins?.inner[i] != null || (origins && origins.place[i] !== i))
-      return "changed correspondence";
-    if (!warm && !plainBlock(block)) return "nonliteral or protected block";
-    if (next[i] !== block.node && !(submitted && next[i] === before.content.content?.[i])) {
-      if (!plainParagraph(next[i]!)) return "empty or structured paragraph";
-      checked++;
-    }
-  }
-  context.onCompile?.("validation", blocks.length, warm ? 0 : blocks.length, checked);
-  return warm ? "retained" : "checked";
-}
-
 export function applyLatexVisualDocumentChange(
   source: string,
   projection: LatexVisualDocument,
@@ -15356,99 +15141,38 @@ export function applyLatexVisualDocumentChange(
   context?: Parameters<typeof planLatexVisualDocumentChange>[4],
 ): LatexVisualDocumentChange | null {
   // A list item's body, read its own way, always has its first slot.
-  const live = import.meta.env.DEV && context && (context.liveDefinitions ?? liveEnabled());
-  // A stable reading may prove plain prose, independently of the live
-  // experiment's definition cache and empty-paragraph normalization.
-  const checkPlain = live || (import.meta.env.DEV && context?.stableLocalBase);
-  const reason =
-    checkPlain && context && source === projection.source
-      ? plainReading(projection, nextContent, context)
-      : null;
-  const plain = reason === "checked" || reason === "retained";
-  if (reason) context?.onCompile?.(reason);
-  if (!plain) {
-    const emptied = latexWithoutEmptiedParagraphs(
-      nextContent,
-      projection.content,
-      !!context?.read,
-      context?.origins ?? null,
-    );
-    nextContent = emptied.content;
-    if (context?.origins) context = { ...context, origins: emptied.origins };
-  }
+  const emptied = latexWithoutEmptiedParagraphs(
+    nextContent,
+    projection.content,
+    !!context?.read,
+    context?.origins ?? null,
+  );
+  nextContent = emptied.content;
+  if (context?.origins) context = { ...context, origins: emptied.origins };
   const declarations = context?.setupSource ?? context?.rootSource;
   const setup = declarations
     ? visualSetup(declarations)
     : (projection.setup ?? visualSetup(source));
-  const scoped =
-    source === projection.source &&
-    setup === projection.setup &&
-    !projection.generated &&
-    !setup.standaloneFragment &&
-    !setup.opaque &&
-    (context?.liveDefinitions ?? liveEnabled())
-      ? definitionContext(projection, setup)
-      : null;
-  const read = (run: (boundary: DocumentBoundary) => LatexVisualDocumentChange | null) =>
-    scoped
-      ? withLatexDocumentDefinitions(
-          scoped.own.definitions,
-          () => run(latexDocumentBoundary(source)),
-          scoped.names,
-        )
-      : withDocumentDefinitions(source, setup, run);
   // Inline readers do not carry the document setup: the deck and code settings are set for this run.
-  const result = withLatexBeamerSetup(setup.beamer, () =>
-    read((boundary) =>
+  return withLatexBeamerSetup(setup.beamer, () =>
+    withDocumentDefinitions(source, setup, (boundary) =>
       withLatexLiteralSettings(
         setup.math.packages.preamble,
         literalSettingsBody(source, declarations ?? source),
         () => {
-          const start = context?.onCompile ? performance.now() : 0;
-          let single = -1;
           const change = planLatexVisualDocumentChange(
             source,
             projection,
             nextContent,
             boundary,
             context,
-            (index) => {
-              single = index;
-            },
           );
-          context?.onCompile?.("plan", performance.now() - start, !!change);
           if (!change) return null;
-          if (
-            plain &&
-            single >= 0 &&
-            !change.edit.root &&
-            !change.edit.physical &&
-            change.edit.patches.length === 1 &&
-            change.projection.blocks.length === projection.blocks.length &&
-            plainBlock(change.projection.blocks[single]!)
-          ) {
-            const patch = change.edit.patches[0]!;
-            const block = projection.blocks[single]!;
-            if (
-              patch.start >= block.from &&
-              patch.end <= block.to &&
-              patch.expected !== undefined &&
-              /^[\p{L}\p{M}\d .,!?]*$/u.test(patch.expected) &&
-              /^[\p{L}\p{M}\d .,!?]*$/u.test(patch.replacement)
-            ) {
-              plainReadings.set(
-                change.projection,
-                change.projection.content.content === nextContent.content,
-              );
-              context?.onCompile?.("carry", single);
-            }
-          }
           const patches =
-            !plain && change.edit.source === projection.source
+            change.edit.source === projection.source
               ? splitAroundLockedCaptions(projection, change.edit.patches)
               : change.edit.patches;
           if (
-            !plain &&
             !keepsLockedSpans(lockedSourceSpans(projection), patches, source, change.source, true)
           )
             return null;
@@ -15474,8 +15198,6 @@ export function applyLatexVisualDocumentChange(
       ),
     ),
   );
-  if (scoped && result) carryDefinitionContext(projection, result, scoped);
-  return result;
 }
 
 /**
@@ -15543,11 +15265,6 @@ function planLatexVisualDocumentChange(
     setupSource?: string | null;
     allowRootUpdates?: boolean;
     onMissingRequirement?: (message: string) => void;
-    localRoot?: boolean;
-    stableLocalBase?: boolean;
-    onCompile?: (...detail: (string | number | boolean)[]) => void;
-    /** Dedicated workers cannot read the renderer's opt-in setting. */
-    liveDefinitions?: boolean;
     /** A paste or drop: the locked pieces it brings may be new here. */
     pasted?: boolean;
     items?: LatexItemProof;
@@ -15558,7 +15275,6 @@ function planLatexVisualDocumentChange(
     /** What follows this container's source in its file. */
     after?: string;
   },
-  singleBlock?: (index: number) => void,
 ): LatexVisualDocumentChange | null {
   if (projection.source !== source) return null;
   // Reopening the entire document must read the new offsets. A nested fragment still
@@ -16377,8 +16093,6 @@ function planLatexVisualDocumentChange(
       !isLatexBodyDefinition(parsed.blocks[0]!.node) &&
       roundTripSignature(parsed.blocks[0]!.node) === roundTripSignature(newChanged[0]!)
     ) {
-      singleBlock?.(prefix);
-      context?.onCompile?.("single", prefix);
       const parsedBlock = parsed.blocks[0]!;
       const live = adoptLatexNode(newChanged[0]!, parsedBlock.node, false);
       const blocks = replaceBlock({
@@ -16426,7 +16140,6 @@ function planLatexVisualDocumentChange(
       edit.patches,
       setupSource ?? setup,
     );
-    context?.onCompile?.(local ? "window" : "reopen", prefix);
     if (local)
       return {
         source: changedSource,

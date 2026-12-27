@@ -490,10 +490,6 @@ export interface LatexDocumentNames {
   meaning(name: string, at: number | null, text?: string): LatexNameMeaning;
   /** Exact-place evidence only. Never changes the writer's unknown-local rule. */
   scopedMeaning(name: string, at: number): LatexNameMeaning;
-  readonly hasLocalSites: boolean;
-  /** Discovery only. Sites are local to this reading and do not grant write access. */
-  readonly sites: readonly Site[];
-  siteAt(name: string, at: number): Site | undefined;
 }
 
 const namesCache = new Map<string, LatexDocumentNames>();
@@ -806,11 +802,6 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
       const key = short ? name + "[]" : name;
       if (!forwarding.has(key)) forwarding.set(key, forwards(name, short));
       return forwarding.get(key)!;
-    },
-    sites,
-    hasLocalSites: local.size > 0,
-    siteAt(name, at) {
-      return contained(name, at) ?? preceding(name, 1, at);
     },
     scopedMeaning(name, at) {
       if (!Number.isSafeInteger(at) || at < 0 || at > this.body.length || names.get(name) === false)

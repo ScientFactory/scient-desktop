@@ -15,6 +15,7 @@ import {
   setLatexObjectDragSelection,
 } from "./latexObjectSelection";
 import { clearLatexEditingTarget } from "./latexEditingTarget";
+import { pagedPositionAtPoint } from "./latexPagedGeometry";
 
 export interface LatexTableCell {
   readonly row: number;
@@ -352,11 +353,28 @@ export function useLatexTableSelection(props: {
     };
     const outside = (event: PointerEvent) => {
       if (
-        event.target instanceof Element &&
-        !root.contains(event.target) &&
-        !isLatexEditingMenuEvent(event, root)
+        !(event.target instanceof Element) ||
+        root.contains(event.target) ||
+        isLatexEditingMenuEvent(event, root)
       )
-        storeRef.current(null);
+        return;
+      const { view, state } = current.current.editor;
+      // The press focuses the document before it places the caret, and a redraw on that focus would
+      // put the table's selection back over the caret. The document's selection goes there first.
+      if (
+        selected.current &&
+        !event.shiftKey &&
+        !view.hasFocus() &&
+        view.dom.contains(event.target) &&
+        !event.target.closest('input,textarea,button,[contenteditable="false"]')
+      ) {
+        const at = pagedPositionAtPoint(view, event.clientX, event.clientY);
+        if (at !== null)
+          view.dispatch(
+            state.tr.setSelection(Selection.near(state.doc.resolve(at))).setMeta("pointer", true),
+          );
+      }
+      storeRef.current(null);
     };
     const focused = (event: FocusEvent) => {
       if (event.target instanceof Element) revealTableCell(event.target);

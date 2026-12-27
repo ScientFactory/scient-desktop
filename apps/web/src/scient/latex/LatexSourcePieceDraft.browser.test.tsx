@@ -48,23 +48,28 @@ const SOURCE = document_(String.raw`Alpha \todo{check this} beta.`);
 const OUTSIDE = document_(String.raw`Alpha \todo{outside} beta.`);
 let latest = SOURCE;
 /** Delivers a source change from outside Visual, as the file owner would. */
-const outside: { deliver: (source: string) => void } = { deliver: () => {} };
+const outside: { deliver: (source: string) => void; save: () => void } = {
+  deliver: () => {},
+  save: () => {},
+};
 const deliver = (source: string) => outside.deliver(source);
 
 function Harness() {
   const [source, setSource] = useState(SOURCE);
+  const [revision, setRevision] = useState("r1");
   const owner = useLatexVisualTestOwner(source);
   useLayoutEffect(() => {
     outside.deliver = (next) => {
       latest = next;
       setSource(next);
     };
+    outside.save = () => setRevision("r2");
   }, []);
   return (
     <LatexVisualEditor
       sourceSnapshot={owner.snapshot}
       draftKey={KEY}
-      fileRevision="r1"
+      fileRevision={revision}
       source={source}
       disabled={false}
       environmentId={environmentId}
@@ -163,7 +168,11 @@ it("keeps the reason Apply was refused when the draft is reported late", async (
   deliver(OUTSIDE);
   await expect.element(page.getByText(/^The source changed elsewhere\./)).toBeVisible();
   await applyKeys();
-  const refusal = page.getByText("This LaTeX changed. Copy your draft, then open it again.");
+  const refusal = page
+    .getByRole("alert")
+    .getByText(
+      "The source or its owner changed. Copy this draft before reopening the current selection.",
+    );
   await expect.element(refusal).toBeVisible();
   // The paint arrives, and with it the report that a draft is open.
   await expect.element(page.getByText(/Editing draft/)).not.toBeInTheDocument();
@@ -175,7 +184,7 @@ it("keeps the reason Apply was refused when the draft is reported late", async (
   expect(latest).toBe(OUTSIDE);
 });
 
-it("opens a chip with its current source, also after an outside change and Undo", async () => {
+it("opens a chip with its current source and applies it after a save, also after an outside change and Undo", async () => {
   await using stack = new AsyncDisposableStack();
   const { editor } = await renderHarness(stack);
   deliver(OUTSIDE);
@@ -184,6 +193,8 @@ it("opens a chip with its current source, also after an outside change and Undo"
   let field = await openChip(editor);
   await expect.element(field).toHaveValue(String.raw`\todo{outside}`);
   await userEvent.fill(field, String.raw`\todo{new}`);
+  // An autosave lands while the field is open: the file's revision moves, its text does not.
+  outside.save();
   await applyKeys();
   await vi.waitFor(() => expect(latest).toBe(document_(String.raw`Alpha \todo{new} beta.`)));
   await expect.element(field).not.toBeInTheDocument();

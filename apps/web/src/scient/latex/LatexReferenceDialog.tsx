@@ -285,24 +285,20 @@ export function LatexReferenceDialogView(
     finishNow(false, { command, key });
     props.onOpenChange(false);
   };
+  // BibTeX and LaTeX take `&`, `$` and `^` in a key (ADS keys have them); not these.
   const validKeys = (value: string) =>
     value
       .split(",")
       .every(
-        (item) => Boolean(item.trim()) && !/[{}\\%\s#$&~^\u0000-\u001f\u007f]/u.test(item.trim()),
+        (item) => Boolean(item.trim()) && !/[{}\\%\s#~\u0000-\u001f\u007f]/u.test(item.trim()),
       );
   const blocked = (value: string) =>
     pending ||
     objectsPending ||
     !validKeys(value) ||
     new Set(value.split(",").map((k) => k.trim())).size !== value.split(",").length ||
-    value
-      .split(",")
-      .some(
-        (k) =>
-          (counts.get(k.trim()) ?? 0) > 1 ||
-          (mode === "reference" && props.targets && !counts.has(k.trim())),
-      );
+    // A label may be referenced before it is written: only an ambiguous one is refused.
+    value.split(",").some((k) => (counts.get(k.trim()) ?? 0) > 1);
   const selectedChoice = candidates.find((entry) => entry.key === selected[0]);
   const command =
     mode === "citation"

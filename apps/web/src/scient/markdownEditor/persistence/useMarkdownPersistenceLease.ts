@@ -1,5 +1,4 @@
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import { documentViewSubscription } from "./documentViewNotifications";
 import type { ProjectReadFileError, ProjectReadFileResult } from "@t3tools/contracts/project";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import {
@@ -47,7 +46,6 @@ export function useMarkdownPersistenceLease(input: {
     readonly key: string | null;
     readonly attempt: number;
     readonly lease: MarkdownPersistenceLease | null;
-    readonly viewSubscribe?: MarkdownPersistenceLease["subscribe"];
     readonly error: unknown | null;
   } | null>(null);
   const [admissionAttempt, setAdmissionAttempt] = useState(0);
@@ -108,13 +106,7 @@ export function useMarkdownPersistenceLease(input: {
       handoff.current = null;
       const lease = moved.lease;
       boundLease.current = lease;
-      setBinding({
-        key,
-        attempt: admissionAttempt,
-        lease,
-        viewSubscribe: documentViewSubscription(lease.subscribe),
-        error: null,
-      });
+      setBinding({ key, attempt: admissionAttempt, lease, error: null });
       return () => {
         if (handoff.current?.lease === lease) return;
         if (boundLease.current === lease) boundLease.current = null;
@@ -129,13 +121,7 @@ export function useMarkdownPersistenceLease(input: {
           else {
             retained = lease;
             boundLease.current = lease;
-            setBinding({
-              key,
-              attempt: admissionAttempt,
-              lease,
-              viewSubscribe: documentViewSubscription(lease.subscribe),
-              error: null,
-            });
+            setBinding({ key, attempt: admissionAttempt, lease, error: null });
           }
         },
         (error: unknown) => {
@@ -198,7 +184,7 @@ export function useMarkdownPersistenceLease(input: {
     }
   }, [lease, input.workspaceMutationId]);
   const snapshot = useSyncExternalStore(
-    currentBinding?.viewSubscribe ?? emptySubscribe,
+    lease?.subscribe ?? emptySubscribe,
     lease?.getSnapshot ?? emptySnapshot,
     lease?.getSnapshot ?? emptySnapshot,
   );

@@ -106,10 +106,6 @@ function clearFit(root: HTMLElement) {
 
 /** Match outer equation rows to MathLive's rendered baselines without changing math. */
 export function positionEquationNumbers(root: HTMLElement, rowCount: number): () => void {
-  // Live paper gives each tag a grid row. A top measured against the whole
-  // display would be applied again relative to that row. Node views can be
-  // detached here, so check the paper again when layout is delivered.
-  if (root.closest("[data-live-typesetting]")) return () => {};
   // Passive single equations expose their ascent/depth in the rendered struts.
   // Use those metrics without reading layout; only the line's width is observed.
   if (rowCount <= 1) {
@@ -124,9 +120,7 @@ export function positionEquationNumbers(root: HTMLElement, rowCount: number): ()
       const extent = shadow?.querySelector<HTMLElement>(".ML__latex > .ML__strut--bottom");
       const height = parseFloat(ascent?.style.height ?? ""),
         total = parseFloat(extent?.style.height ?? "");
-      const below =
-        root.getAttribute("data-equation-fit") === "below" ||
-        !!root.closest("[data-live-typesetting]");
+      const below = root.getAttribute("data-equation-fit") === "below";
       for (const number of root.querySelectorAll<HTMLElement>("[data-latex-equation-row]")) {
         if (!below && Number.isFinite(height) && Number.isFinite(total)) {
           number.style.top = `calc(50% + ${height - total / 2}em)`;
@@ -153,10 +147,6 @@ export function positionEquationNumbers(root: HTMLElement, rowCount: number): ()
       stopFit = observeResize(root, (entries) => {
         const size = entries.at(-1)?.contentRect;
         if (!size || size.width === 0) return;
-        if (root.closest("[data-live-typesetting]")) {
-          place();
-          return;
-        }
         if (tags?.height !== size.height) tags = { value: readTags(root), height: size.height };
         const measure = measureFit(
           root,
@@ -206,7 +196,7 @@ const pendingRows = new Set<RowLayout>();
 let rowFrame = 0;
 function flushRows() {
   rowFrame = 0;
-  const batch = [...pendingRows].filter(({ root }) => !root.closest("[data-live-typesetting]"));
+  const batch = [...pendingRows];
   pendingRows.clear();
   const fits = batch.map(({ root, formula }) => measureFit(root, formula));
   const resized = new Set<HTMLElement>();

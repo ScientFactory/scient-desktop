@@ -5878,6 +5878,8 @@ function ChatViewContent(props: ChatViewProps) {
                                 modeChips={{
                                   goal: activeThreadShell?.goal ?? null,
                                   planMode: activeProviderThread?.planMode === true,
+                                  loop: activeProviderThread?.loop ?? null,
+                                  timestampFormat,
                                   driver: lockedProvider,
                                   onSendCommand: activeThread ? sendModeChipCommand : undefined,
                                 }}
