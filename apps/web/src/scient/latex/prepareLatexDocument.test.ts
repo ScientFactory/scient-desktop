@@ -304,7 +304,7 @@ describe("document preparation without a mounted Visual editor", () => {
     }
   });
 
-  it("stops without writing when a chapter moves on disk under its save", async () => {
+  it("takes in a chapter that moves on disk under its save", async () => {
     // The re-check's probe: only the first line is edited; the second changes on disk just
     // before the save compares revisions. The build writes nothing computed against the old.
     using h = setup({ "main.tex": "\\input{a}", "a.tex": "Old.\nEnd.\n" });
@@ -313,9 +313,8 @@ describe("document preparation without a mounted Visual editor", () => {
       h.disk.set("a.tex", "Old.\nOutside.\n");
     });
     const result = await h.prepare();
-    expect(result.ok).toBe(false);
-    expect(h.writes).toEqual([]);
-    expect(h.disk.get("a.tex")).toBe("Old.\nOutside.\n");
+    expect(result.ok).toBe(true);
+    expect(h.disk.get("a.tex")).toBe("Mine.\nOutside.\n");
   });
 
   it("writes nothing more once a save meets a conflict, and keeps no text over it", async () => {
