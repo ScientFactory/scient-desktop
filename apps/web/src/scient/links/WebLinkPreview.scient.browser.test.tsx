@@ -2,7 +2,8 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScientLinkPreview } from "@t3tools/contracts/scientSources";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
+import { advanceTestClock } from "../../../test/testClock";
 import "../../index.css";
 import { applyPreviewServerSnapshot, clearThreadPreviewState } from "~/previewStateStore";
 import { WebLinkPreview } from "./WebLinkPreview";
@@ -117,7 +118,18 @@ it("opens YouTube in preview only on an explicit play click", async () => {
   expect(onWatch).toHaveBeenCalledOnce();
 });
 
-it("reveals a complete paper once and switches cleanly to a blog", async () => {
+const point = (link: Element, type: string) =>
+  link.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+
+async function hoverPendingLink(link: Element, signal: AbortSignal) {
+  // Stop after the hover delay, before the one-second fallback clears aria-busy.
+  point(link, "pointerover");
+  point(link, "pointermove");
+  await advanceTestClock(signal, 300);
+  await vi.waitFor(() => expect(link.getAttribute("aria-busy")).toBe("true"));
+}
+
+it("reveals a complete paper once and switches cleanly to a blog", async ({ signal }) => {
   const threadRef = { environmentId: env, threadId: ThreadId.make("test-thread") };
   const urls = ["https://arxiv.org/pdf/1706.03762", "https://example.org/blog"];
   // The paper's address is open in a tab that has moved on to something else.
@@ -163,13 +175,15 @@ it("reveals a complete paper once and switches cleanly to a blog", async () => {
   const [paper, blog] = screen.container.querySelectorAll("a");
   const card = () => document.querySelector<HTMLElement>("[data-scient-link-preview]")!;
   expect(card()).toBeNull();
-  await userEvent.hover(paper!);
-  // The lookup is deliberately unresolved beyond the hover delay.
-  await vi.waitFor(() => expect(paper!.getAttribute("aria-busy")).toBe("true"));
-  expect(card()).toBeNull();
-  work.resolve({ ...result, kind: "Preprint", publication: { venue: "Scientific Reports" } });
-  await pending;
-  await vi.waitFor(() => expect(card().textContent).toContain("Scientific Reports"));
+  await import("./LinkPopup");
+  {
+    using _timers = fakeTimers();
+    await hoverPendingLink(paper!, signal);
+    expect(card()).toBeNull();
+    work.resolve({ ...result, kind: "Preprint", publication: { venue: "Scientific Reports" } });
+    await pending;
+    await vi.waitFor(() => expect(card().textContent).toContain("Scientific Reports"));
+  }
   const height = card().offsetHeight;
   expect(card().textContent).toContain("Author et al.");
   expect(card().textContent).toContain("2023");
@@ -184,6 +198,8 @@ it("reveals a complete paper once and switches cleanly to a blog", async () => {
   expect(card().textContent).not.toContain("https://");
   expect(card().textContent).not.toContain("10.1038/test");
   expect(card().textContent).not.toContain("Long abstract");
+  // The real pointer never entered the paper, so it cannot send the matching leave.
+  point(paper!, "pointerout");
   await userEvent.hover(blog!);
   await vi.waitFor(() => expect(card()?.textContent).toContain("Ordinary article"), {
     timeout: 2500,
@@ -232,7 +248,10 @@ it("fits a single line to its contents, leaves the title in place and dismisses 
   await vi.waitFor(() => expect(preview()).toBeNull());
 });
 
-it("discards a late lookup when a thread switch unmounts its anchor", async () => {
+it("discards a late lookup when a thread switch unmounts its anchor", async ({ signal }) => {
+  // Keep a cold import out of the interval between opening the popup and its fallback.
+  await import("./LinkPopup");
+  using _timers = fakeTimers();
   const url = "https://example.org/previous-thread";
   const work = Promise.withResolvers<ScientLinkPreview>();
   const pending = getLink(env, url, false, () => work.promise);
@@ -240,8 +259,7 @@ it("discards a late lookup when a thread switch unmounts its anchor", async () =
     <WebLinkPreview environmentId={env} href={url} link={<a href={url}>Previous</a>} />,
   );
   const link = screen.container.querySelector("a")!;
-  await userEvent.hover(link);
-  await vi.waitFor(() => expect(link.getAttribute("aria-busy")).toBe("true"));
+  await hoverPendingLink(link, signal);
   await screen.rerender(<div>New thread</div>);
   work.resolve({
     title: "Old title",
@@ -289,8 +307,6 @@ it("ignores a link that arrives under a resting pointer until the pointer moves"
     </div>,
   );
   const [resting, moved] = screen.container.querySelectorAll("a");
-  const point = (link: Element, type: string) =>
-    link.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
   const cards = () =>
     [...document.querySelectorAll("[data-scient-link-preview]")].map((card) => card.textContent);
   point(resting!, "pointerover");
