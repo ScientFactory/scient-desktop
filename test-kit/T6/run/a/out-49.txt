@@ -1,0 +1,16 @@
+Build failed · View details [button] 969,95,29,24
+1 error [button] 1004,97,21,21
+Source [button] 1127,96,53,22 st=false
+Split [button] 1181,96,40,22 st=false
+Visual [button] 1222,96,48,22 st=false
+PDF [button] 1270,96,37,22 st=true
+Rebuild PDF [button] 1434,95,28,24
+More actions [button] 1464,93,28,28
+Build failed · View details|1 error|Rebuild PDF
+ERROR locator.click: Timeout 3000ms exceeded.
+Call log:
+  - waiting for getByRole('button', { name: 'More Document actions' })
+
+    at eval (<anonymous>:6:63)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/driver.mjs:21:5
+-- 3.1 s

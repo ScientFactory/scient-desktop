@@ -1,0 +1,37 @@
+dir Error: menu failed Direction>/^Right to left/
+alerts 
+\documentclass{article}
+\begin{document}
+\section{Row0x alpha0 beta0 gamma0.}
+
+Row1x alpha1 beta1 gamma1.
+
+\begin{quote}
+Row2x alpha2 beta2 gamma2.
+\end{quote}
+
+\begin{quotation}
+Row3x alpha3 beta3 gamma3.
+\end{quotation}
+
+\begin{flushright}
+Row4x alpha4 beta4 gamma4.
+\end{flushright}
+
+Row5x \textbf{alpha5} beta5 gamma5.
+
+Row6x alpha6 beta6 gamma6.
+
+Row7x alpha7 beta7 gamma7.
+
+Row8x alpha8 beta8 gamma8.
+
+Row9x alpha9 beta9 gamma9.
+
+Row10x alpha10 beta10 gamma10.
+
+Row11x alpha11 beta11 gamma11.
+
+Row12x alpha12 beta12 gamma12.
+
+-- 14.6 s

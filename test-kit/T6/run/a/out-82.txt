@@ -1,0 +1,8 @@
+type 3 scroll 0 → 1276 field 2
+type 1 scroll 1276 → 0 field 1
+type 2 scroll 0 → 649 field 1
+99: scroll 649 field 1
+wheel → scroll 1276 field 2
+refs 1
+ref: scroll 709 → 657 sel <DIV.scient-pdf-page-control:0/2> foot=1
+-- 5.4 s

@@ -1,0 +1,9 @@
+// 30 separate edits, undo all, redo all. args: file
+import * as L from "./lib.mjs"; const { log } = L; const n=process.argv[2], F=L.f(n);
+await L.run({}, async ({ page }) => { await L.next(page,n,"Visual"); const pr=L.disk(L.pris(n)), k=(x)=>page.keyboard.press(x); const V=page.locator(".ProseMirror.scient-latex-visual-document"); let e=0;
+  for(const sp of ["Para alpha.","Alpha item with","Paragraph after the table","Second line of the same","Obvious."]){ await V.getByText(sp).first().click(); await k("Meta+ArrowRight");
+    await page.keyboard.type(" word",{delay:8}); await L.sleep(120); await k("Enter"); await L.sleep(120); await page.keyboard.type("next one",{delay:8}); await L.sleep(120); await k("Shift+Alt+ArrowLeft"); await k("Meta+b"); await k("ArrowRight"); await L.sleep(120); await k("Backspace"); await k("Backspace"); await L.sleep(120); await page.keyboard.type(" 5% & $x$",{delay:8}); await L.sleep(e%2?700:120); e+=6; }
+  await L.sleep(300); await L.saved(page,5000); const after=L.disk(F); log("30 edits done, changed lines",L.dn(n).split("\n").filter(x=>/^[<>]/.test(x)).length,"crashed",await L.crashed(page)); log(L.dn(n)); await L.shot(page,"p14-edited");
+  let u=0; for(;u<70;u++){ await k("Meta+z"); await L.sleep(110); if(await L.crashed(page)) break; if(u>=20&&u%4===0){ await L.sleep(300); await L.saved(page,1500); if(L.disk(F)===pr) break; } } await L.sleep(500); await L.saved(page,3000); log("undos",u+1,"crashed",await L.crashed(page),"| byte-identical to pristine:",L.disk(F)===pr, L.disk(F)===pr?"":L.dn(n)); await L.shot(page,"p14-undone");
+  let r=0; for(;r<70;r++){ await k("Meta+Shift+z"); await L.sleep(90); if(r>=20&&r%4===0){ await L.sleep(300); await L.saved(page,1500); if(L.disk(F)===after) break; } } await L.sleep(400); await L.saved(page,3000); log("redos",r+1,"| identical to the edited text:",L.disk(F)===after, L.disk(F)===after?"":L.df(L.pris(n),F)); log(await L.status(page));
+}, 88000);

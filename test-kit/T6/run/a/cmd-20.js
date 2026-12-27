@@ -1,0 +1,3 @@
+await sleep(1200); log("status now", await fileStatus(page)); const ta=page.getByLabel("Selection LaTeX"); log("tag", await ta.evaluate(e=>e.tagName+"/"+(e.value??e.innerText)));
+await ta.click(); await page.keyboard.press("Meta+a"); await page.keyboard.type("E = m c^3",{delay:10}); await sleep(300); await pshot(page,"21-changed");
+await page.getByRole("button",{name:"Apply",exact:true}).last().click(); await sleep(600); await pshot(page,"21-after-apply"); log("alerts", await page.evaluate(()=>[...document.querySelectorAll("[role=alert],[role=status]")].map(e=>e.innerText).filter(Boolean).join(" | "))); log("panel open?", await ta.count()); await sleep(1500); log(diff("edge/review.tex","review.tex"));

@@ -1,0 +1,11 @@
+ERROR locator.click: Timeout 3000ms exceeded.
+Call log:
+  - waiting for locator('[role=menuitem]').filter({ hasText: 'Formatting' }).first()
+    - locator resolved to <div tabindex="-1" role="menuitem" id="base-ui-_r_36e_" aria-haspopup="menu" aria-expanded="false" data-density="default" data-slot="menu-sub-trigger" class="[&>svg:not(:last-child)]:-mx-0.5 flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base text-foreground outline-none data-disabled:cursor-not-allowed data-disabled:pointer-events-none data-highlighted:bg-accent data-popup-open:bg-accent data-inset:ps-8 data-highlighted:text-accent-foreground data-popup-open:text-accent-f…>…</div>
+  - attempting click action
+    - waiting for element to be visible, enabled and stable
+    - element is not stable
+  - retrying click action
+    - waiting for element to be visible, enabled and stable
+  - element was detached
+-- 13.9 s

@@ -1,0 +1,53 @@
+Rename ins1.tex
+
+### footnote inside Onepara
+STEP ERROR Error: page.evaluate: TypeError: Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'.
+    at eval (eval at evaluate (:370:30), <anonymous>:1:123)
+    at UtilityScript.evaluate (<anonymous>:372:16)
+    at UtilityScrip
+(no change)
+status: File status: Saved
+messages: Saved
+
+### table 2x2 after Twopara
+STEP ERROR Error: page.evaluate: TypeError: Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'.
+    at eval (eval at evaluate (:370:30), <anonymous>:1:123)
+    at UtilityScript.evaluate (<anonymous>:372:16)
+    at UtilityScrip
+(no change)
+status: File status: Saved
+messages: Saved
+
+### display math after Threepara
+STEP ERROR Error: page.evaluate: TypeError: Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'.
+    at eval (eval at evaluate (:370:30), <anonymous>:1:123)
+    at UtilityScript.evaluate (<anonymous>:372:16)
+    at UtilityScrip
+(no change)
+status: File status: Saved
+messages: Saved
+
+### theorem after Fourpara
+STEP ERROR Error: page.evaluate: TypeError: Failed to execute 'createTreeWalker' on 'Document': parameter 1 is not of type 'Node'.
+    at eval (eval at evaluate (:370:30), <anonymous>:1:123)
+    at UtilityScript.evaluate (<anonymous>:372:16)
+    at UtilityScrip
+(no change)
+status: File status: Saved
+messages: Saved
+BUILD 21-pdf 5.86s Rebuild
+\documentclass{article}
+% preamble comment
+\begin{document}
+\section{Inserts}
+Onepara here. % c1
+
+Twopara here.
+
+Threepara here.
+
+Fourpara here.
+\end{document}
+
+errors [] seconds 41.194
+@@DONE

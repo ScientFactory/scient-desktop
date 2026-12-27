@@ -1,0 +1,13 @@
+export default async(page,[f="ed3.tex"])=>{const h=await import("./h.mjs?"+Date.now());const F=h.F(f);console.log(await h.go2(page,f));await h.revive(page,"open");await h.tools(page);
+ const S=(l,fn,o)=>h.S(page,F,l,fn,o);
+ await S("subsection -> subsubsection (Cmd+Opt+3)",async()=>{await h.caretAny(page,"Levelhead",3);await page.keyboard.press("Meta+Alt+3");});
+ await S("heading -> paragraph (Cmd+Opt+0)",async()=>{await page.keyboard.press("Meta+Alt+0");});
+ await S("paragraph -> subsection (Cmd+Opt+2)",async()=>{await page.keyboard.press("Meta+Alt+2");});
+ await S("edit a cell",async()=>{await h.caretAny(page,"Acell",-1);await page.keyboard.type("Q&%");await page.keyboard.press("Tab");},{snap:"14-cell"});
+ const tm=async(menu,item)=>{await h.btn(page,menu).click();await h.wait(page,400);const m=await h.menu(page);if(item){await page.locator("[role=menuitem]:visible").filter({hasText:item}).first().click();}return m;};
+ await S("insert row below",async()=>{await h.caretAny(page,"Bcell",1);return tm("Rows & columns",/row below|below/i);},{snap:"14-row"});
+ await S("delete that row",async()=>{await h.caretAny(page,"Bcell",1);await page.keyboard.press("ArrowDown");return tm("Rows & columns",/delete row|remove row/i);});
+ await S("insert column right",async()=>{await h.caretAny(page,"Bcell",1);return tm("Rows & columns",/right/i);},{snap:"14-col"});
+ await S("undo column",async()=>{await page.keyboard.press("Meta+z");});
+ await S("caption edit",async()=>{await h.field(page,"Capword",7);await page.keyboard.type(" R&D 5% a_b");await page.keyboard.press("Tab");},{snap:"14-cap"});
+};

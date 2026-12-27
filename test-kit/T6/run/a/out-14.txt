@@ -1,0 +1,4 @@
+divider to 1200 -> 1145 {"font":13.2835,"scale":0.382,"zoom":1,"shownFontPx":5.08,"rectH":6.14,"rectW":60.9,"panel":360,"zoomLabel":"Fit width, zoom 38%"}
+divider to 1450 -> 1145 {"font":13.2835,"scale":0.382,"zoom":1,"shownFontPx":5.08,"rectH":6.14,"rectW":60.9,"panel":360,"zoomLabel":"Fit width, zoom 38%"}
+divider to 700 -> 700 {"font":13.2835,"scale":0.925,"zoom":1,"shownFontPx":12.29,"rectH":14.86,"rectW":147.5,"panel":805,"zoomLabel":"Fit width, zoom 93%"}
+-- 3.4 s

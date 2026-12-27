@@ -1,0 +1,12 @@
+// close the window N ms after the last key; what survives? args: view how(kill|user) first delays...
+import * as L from "./lib.mjs"; const { log } = L; const [view,how,from,...ds]=process.argv.slice(2); const profile="/private/tmp/sclx/T7-profile-"+process.pid;
+const T=process.env.T7T||" abcdefghijklmnopqrstuvwxyz0123", KD=+(process.env.T7D||30); const kept=(s)=>{ let k=0; for(let i=1;i<=T.length;i++) if((s||"").includes("alpha."+T.slice(0,i))) k=i; return k; };
+await L.run({profile}, async ({ page, context }) => { let p=page, i=+from; p.setDefaultTimeout(8000);
+ for(const w of ds.map(Number)){ const n=`a${String(i++).padStart(2,"0")}.tex`; await L.next(p,n,view); await L.edEnd(p,view,"First paragraph alpha."); 
+  let dlg=0; p.on("dialog",d=>{dlg++;d.accept().catch(()=>{});}); await p.keyboard.type(T,{delay:KD}); if(w) await L.sleep(w); const url=p.url(); const t0=Date.now(); 
+  if(how==="user") await p.close({runBeforeUnload:true}); if(how==="kill") await p.close(); if(how==="crash"){ const cdp=await context.newCDPSession(p); const c=new Promise(r=>p.once("crash",r)); cdp.send("Page.crash").catch(()=>{}); await c; await p.close().catch(()=>{}); } const tc=Date.now()-t0; const q=await context.newPage(); await L.sleep(300); const dAt=kept(L.disk(L.f(n)));
+  await q.goto(url); q.__opened=true; q.setDefaultTimeout(8000); const back=await L.until(async()=>(await q.getByRole("button",{name:"Rename "+n}).isVisible().catch(()=>false)),7000); if(back<0) await L.next2?.(q,n); await L.until(async()=>((view==="Visual"?await L.vtext(q):await L.stext(q))||"").length>20,6000); await L.sleep(900);
+  const shown=kept(view==="Visual"?await L.vtext(q):await L.stext(q)); const bar=await L.rec(q); let off=0; if(bar){ await q.locator(".scient-latex-visual-recovery button:visible").first().click().catch(()=>{}); await L.sleep(400); off=kept(await q.locator(".scient-latex-visual-recovery-panel").innerText().catch(()=>"")); }
+  const st=await L.status(q); if(w===+ds[0]||(!shown&&!off)) await L.shot(q,`p08-${view}-${how}-${n.slice(0,3)}-${w}`);
+  log(`${view} ${how} wait ${w} ms | asked ${dlg} | on disk at close ${dAt} | after reopen: shown ${shown}, offered ${off}, disk ${kept(L.disk(L.f(n)))} | LOST ${T.length-Math.max(shown,off,kept(L.disk(L.f(n))))} of ${T.length} | ${st.slice(13,40)} | close took ${tc} ms`);
+  p=q; } }, 90000); L.fs.rmSync(profile,{recursive:true,force:true});

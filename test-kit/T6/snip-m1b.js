@@ -1,0 +1,9 @@
+const apply=()=>page.getByRole("button",{name:"Apply",exact:true}).last().click(); const cancel=async()=>{const c=page.getByRole("button",{name:"Cancel",exact:true}).last(); if(await c.isVisible().catch(()=>0)) await c.click(); await sleep(200);};
+const openEd=async()=>{ await page.getByRole("button",{name:"Edit LaTeX"}).last().click(); await page.getByLabel("Selection LaTeX").waitFor(); };
+await cancel(); await esc(page,1); await sleep(400);
+// A control: nothing pending
+await saved(page); await eq(page,0); await openEd(); await sleep(1500); await boxReplace(page,"c^2","c^3"); await apply(); await sleep(400); log("A control: open?",await page.getByLabel("Selection LaTeX").count(),"|",await alerts(page)); await sleep(1200); await saved(page); log(disk(FX+"edge/review.tex").split("\n").slice(10,14).join(" / "));
+// B: type, open at once, autosave lands while editing, Apply
+for (const r of [1,2]) { await cancel(); await typeAt(page,"Third paragraph"," B"+r+"."); await eq(page,1); await openEd(); const st=await fileStatus(page); await sleep(2000); await boxReplace(page,"m a","m a_"+r); await apply(); await sleep(400); log("B"+r,"status when opened:",st,"| open?",await page.getByLabel("Selection LaTeX").count(),"|",await alerts(page)); if(r===1) await pshot(page,"22-m1-refused"); await sleep(1000); log(disk(FX+"edge/review.tex").match(/F = .*/)[0]); }
+// C: apply first equation then immediately the second
+await cancel(); await saved(page); await eq(page,0); await openEd(); await boxReplace(page,"m c","M c"); await apply(); await sleep(150); await eq(page,1); await openEd(); await sleep(1500); await boxReplace(page,"m a","m b"); await apply(); await sleep(400); log("C second apply: open?",await page.getByLabel("Selection LaTeX").count(),"|",await alerts(page)); await sleep(1000); log(diff("edge/review.tex","review.tex"));

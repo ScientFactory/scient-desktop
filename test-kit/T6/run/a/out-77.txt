@@ -1,0 +1,7 @@
+1500 table no overlap
+1500 figure no overlap
+1300 table no overlap
+1300 figure no overlap
+1100 table no overlap
+1100 figure no overlap
+-- 4.1 s

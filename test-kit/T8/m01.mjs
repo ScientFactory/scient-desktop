@@ -1,0 +1,8 @@
+import * as X from "./x.mjs"; const { log } = X;
+await X.run({}, async ({ page }) => { let n = "space.tex"; await X.next(page, n, "Visual"); await X.big(page); await X.sleep(1000);
+  const tops = () => page.evaluate(() => [...document.querySelector(".ProseMirror.scient-latex-visual-document").children].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }).filter((a) => a[1] > a[0]).map((a) => a.join("-")).join(" ")); log("open", await tops()); await X.shot(page, "m01-space-open");
+  await X.step(page, n, "lasting edit", async () => { await X.click(page, "First line", { end: true }); await X.type(page, " new"); }); log("edited", await tops()); await X.shot(page, "m01-space-edit"); await X.step(page, n, "edit 2", async () => { await X.click(page, "Middle text", { end: true }); await X.type(page, " more"); }); log("edited2", await tops());
+  n = "hebrew.tex"; await X.next(page, n, "Visual"); await X.sleep(500); const st = () => page.evaluate(() => { const m = document.activeElement; return m?.tagName === "MATH-FIELD" ? "math@" + m.position : null; });
+  for (const [k, at, end] of [["ArrowLeft", "מתמטיקה ", true], ["ArrowRight", " ועם", false]]) { await X.click(page, at, { end }); const o = []; for (let i = 0; i < 13; i++) { o.push((await st()) ?? (await X.caret(page)).ctx); await X.key(page, k, 1, 90); } log("hebrew.tex", k, JSON.stringify(o)); }
+  n = "hebrew-long.tex"; await X.next(page, n, "Visual"); await X.sleep(500); await X.step(page, n, "Hebrew caption", async () => { const c = page.locator(X.V + " figcaption").first(); await c.click(); await X.sleep(300); await X.key(page, "Meta+ArrowLeft"); await X.type(page, " טובה"); }); await X.shot(page, "m01-heb-cap");
+}, 80000);

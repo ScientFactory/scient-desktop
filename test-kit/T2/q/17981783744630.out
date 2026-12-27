@@ -1,0 +1,21 @@
+
+### rename label in the footer
+
+(no change)
+status: File status: Saved
+messages: Saved || This edit also changes another file. Add the required declaration in Source, then retry the edit.
+Open Source || Heading 1
+main.tex change: (no change) | text now: Root / Root text, see 2 and Section 2. / One / Chapterone body text. / Twiceword
+
+### edit gone.tex, then Cmd+S at once
+
+-1: "Goneword body text."
++1: "GonewordQ body text."
+status: File status: Saved
+messages: Saved || Publishing… || Body text
+BUILD 28-pdf 4.677s Rebuild
+DBL Chapterone -> Rename main.tex | selected: " " | msg: Saved || Body text
+DBL Rowcell a -> Rename main.tex | selected: "Rowcell" | msg: Saved || Body text
+DBL End text -> Rename main.tex | selected: "text" | msg: Saved || Body text
+errors [] seconds 22.136
+@@DONE

@@ -1,0 +1,2 @@
+log("status at start",await reset(page,state,"text"),await saved(page,"text"));
+await caret(page,"target text.",12); await type(page," a\\b",60); await wait(page,400); await shot(page,"s-bs-menu"); log("menu:",await page.evaluate(()=>[...document.querySelectorAll("[role=listbox],[role=menu]")].map(e=>e.innerText.slice(0,120)))); await type(page," c",60); await wait(page,300); log("focus",brief(await sel(page)).slice(0,120)); log(await saved(page,"text"),change("text","s-bs"),"|",await note(page)); await shot(page,"s-bs");

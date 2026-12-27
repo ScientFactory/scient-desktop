@@ -1,0 +1,12 @@
+Rename unk.tex
+BUILD 26-unk 4.533s Build failed · View details | 2 errors | Rebuild | This document did not build | unk.tex:7 Undefined control sequence
+row unk.tex:7
+
+### Visual still edits after a failed build
+
+-9: "Tail paragraph."
++9: "TailX paragraph."
+status: File status: Saved
+messages: Saved || Body text
+errors [] seconds 39.715
+@@DONE

@@ -1,0 +1,15 @@
+Rename mvD.tex
+POSITIONS [left,top,bottom] {"captions":[]}
+
+### rename a label, same file
+STEP ERROR Error: text not found: First
+(no change)
+status: File status: Saved
+messages: Saved || Rebuild required || Heading 1
+built list: Setone / Setone text. / Tabthree / Tabthree text. / Acell / 	 / 1 / Bcell / 	 / 2 / Sixend / Sixend text. 
+FAILED page.waitForTimeout: Target page, context or browser has been closed
+    at Module.wait (/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/lib.mjs:7:29)
+    at Module.default (/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/j40.mjs?1798178413937:7:155)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/driver.mjs:15:5
+errors [] seconds 41.494
+@@DONE

@@ -1,0 +1,12 @@
+import * as L from "./lib.mjs"; const { log } = L; const n="simple.tex",F=L.f(n);
+L.reset(n); 
+await L.run({}, async ({ page }) => { const k=(x)=>page.keyboard.press(x);
+  await L.open(page, "T1-main", n, "Visual");
+  await L.clickEnd(page,"First paragraph alpha."); await page.keyboard.type(" ONE",{delay:20}); await L.sleep(300); await L.saved(page);
+  L.outside(n,"paragraph omega.","paragraph omega. OUT"); await L.until(async()=>(await L.vtext(page)).includes("OUT")); await L.sleep(400); log("caret focus",await L.active(page));
+  await k("Meta+z"); await L.sleep(700); await L.saved(page); log("V: undo after outside edit:",L.dn(n)); await L.state(page,"V"); await L.shot(page,"18-undo-after-outside");
+  await k("Meta+Shift+z"); await L.sleep(500); await L.saved(page); log("V: redo:",L.dn(n));
+  await L.mode(page,"Source"); await L.cmEnd(page,"Fourth paragraph delta."); await page.keyboard.type(" SRC",{delay:20}); await L.sleep(300); await L.saved(page);
+  L.outside(n,"Third paragraph gamma.","Third paragraph gamma. OUT2"); await L.until(async()=>(await L.stext(page)).includes("OUT2")); await L.sleep(400);
+  await L.cmEnd(page,"Closing"); await k("Meta+z"); await L.sleep(700); await L.saved(page); log("S: undo after outside:",L.dn(n)); await L.state(page,"S"); await L.shot(page,"18-src");
+}, 55000);

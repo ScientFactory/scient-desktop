@@ -1,0 +1,12 @@
+disk: SentenceK2K1M1M marker S1P1
+opened PDF
+   27ms [no status] pdf=(no text) pg=1
+   150ms [Building… · Previous PDF] pdf=SentenceM1M marker S1P1 pg=1
+   396ms [no status] pdf=SentenceM1M marker S1P1 pg=1
+Rebuild pressed
+   2ms [no status] pdf=SentenceM1M marker S1P1 pg=1
+   123ms [Building… · Previous PDF] pdf=SentenceM1M marker S1P1 pg=1
+   613ms [Publishing… · Previous PDF] pdf=SentenceM1M marker S1P1 pg=1
+   2203ms [Rebuild required] pdf=SentenceM1M marker S1P1 pg=1
+   2325ms [Rebuild required] pdf=SentenceK2K1M1M marker S1P1 pg=1
+-- 14.9 s

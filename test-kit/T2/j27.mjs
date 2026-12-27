@@ -1,0 +1,10 @@
+export default async(page)=>{const h=await import("./h.mjs?"+Date.now());await h.esc(page);console.log(await h.go2(page,"multi/main.tex",{settle:3000}));await h.revive(page,"open");await h.sidebar(page);
+ const A=h.F("multi/chapters/intro.tex"),B=h.F("multi/chapters/results.tex");const main0=h.disk(h.F("multi/main.tex"));
+ await h.S(page,A,"edit included chapter from the main file",async()=>{await h.caretAny(page,"Opening text",-1);await page.keyboard.type(" EDIT");});
+ await h.S(page,B,"edit \\input chapter",async()=>{await h.caretAny(page,"shows it",-1);await page.keyboard.type(" OK");});
+ await h.S(page,A,"rename section title; outline follows?",async()=>{await h.caretAny(page,"Background",-1,1).catch(()=>h.caretAny(page,"Background",-1));await page.keyboard.type("Z");});
+ console.log("outline has BackgroundZ:",await page.locator("button",{hasText:/^BackgroundZ$/}).count(),"main.tex untouched:",h.disk(h.F("multi/main.tex"))===main0);
+ await h.wait(page,2500);await h.shot(page,"23-multi-late");
+ await page.locator("button",{hasText:/^Results$/}).first().click();await h.wait(page,900);await h.shot(page,"23-jump");console.log("jump",JSON.stringify(await h.sel(page)));
+ await h.build(page,"23-pdf");await h.btn(page,"Visual").click();await h.wait(page,3000);console.log("AFTER BUILD",(await h.visual(page).innerText()).replace(/\n+/g," / ").slice(-1100));await h.shot(page,"23-after");
+};

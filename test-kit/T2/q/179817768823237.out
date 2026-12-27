@@ -1,0 +1,77 @@
+Rename ins1.tex
+
+### footnote inside Onepara
+""
+-5: "Onepara here. % c1"
++5: "Onepara\\footnote{Fn \\& text} here. % c1"
+status: File status: Saved
+messages: Saved || Rebuild required || Body text
+
+### table 2x2 after Twopara
+
++9: "\\begin{table}[htbp]"
++10: "\\centering"
++11: "\\begin{tabular}{|l|l|}"
++12: "\\hline"
++13: "\\textbf{} & \\textbf{} \\\\"
++14: "\\hline"
++15: " &  \\\\"
++16: "\\hline"
++17: "\\end{tabular}"
++18: "\\end{table}"
++19: ""
+status: File status: Saved
+messages: Saved || Rebuild required || Body text
+
+### display math after Threepara
+STEP ERROR TimeoutError: locator.click: Timeout 6000ms exceeded.
+Call log:
+  - waiting for locator('[role=menuitem]:visible').filter({ hasText: /^Display math/ })
+
+(no change)
+status: File status: Saved
+messages: Saved || Rebuild required || Body text
+
+### theorem after Fourpara
+
++3: "% Scient visual statement environments"
++4: "\\newtheorem{lemma}{Lemma}"
++25: ""
++26: "\\begin{lemma}"
++27: "Lem"
++28: "\\end{lemma}"
+status: File status: Saved
+messages: Saved || Rebuild required || lemma
+BUILD 21-pdf 4.554s Rebuild
+\documentclass{article}
+% preamble comment
+% Scient visual statement environments
+\newtheorem{lemma}{Lemma}
+\begin{document}
+\section{Inserts}
+Onepara\footnote{Fn \& text} here. % c1
+
+Twopara here.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{|l|l|}
+\hline
+\textbf{} & \textbf{} \\
+\hline
+ &  \\
+\hline
+\end{tabular}
+\end{table}
+
+Threepara here.
+
+Fourpara here.
+
+\begin{lemma}
+Lem
+\end{lemma}
+\end{document}
+
+errors [] seconds 34.362
+@@DONE

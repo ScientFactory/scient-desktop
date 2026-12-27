@@ -1,0 +1,1 @@
+await page.getByRole("button",{name:/View details/}).first().click(); await sleep(700); await shot(page,"52-build-details"); log(await items(page)); log((await page.evaluate(()=>[...document.querySelectorAll("[role=dialog],[class*=diagnostic],[class*=problems]")].map(e=>e.innerText).join("\n---\n"))).slice(0,1500));

@@ -1,0 +1,5 @@
+{ font: 13.2835, scale: 0.289, zoom: 1, shownFontPx: 3.84, rectH: 4.65, rectW: 23.3, panel: 540, zoomLabel: 'Fit width, zoom 29%' }
+Hide files [button] 1369,13,26,26 st=true
+Files menu [button] 1470,95,23,23
+{ font: 13.2835, scale: 0.602, zoom: 1, shownFontPx: 7.99, rectH: 9.67, rectW: 48.5, panel: 540, zoomLabel: 'Fit width, zoom 60%' }
+-- 0.9 s

@@ -1,0 +1,6 @@
+status File status: Saved
+n 3 [["react-renderer node-latexDisplayMath",335,11,"(1)"],["react-renderer node-latexDisplayMath",335,11,"(1)"],["react-renderer node-latexDisplayMath",367,10,"(2)"]]
+eq 1 footer label [["Equation reference label","eq:one"]] box "\\begin{equation}\\label{eq:one}\nE = M c^3\n\\end{equation}"
+eq 0 footer label [["Equation reference label","eq:one"]] box "\\begin{equation}\\label{eq:one}\nE = M c^3\n\\end{equation}"
+eq 1 footer label [["Equation reference label","eq:one"]] box "\\begin{equation}\\label{eq:one}\nE = M c^3\n\\end{equation}"
+-- 8.9 s

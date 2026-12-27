@@ -1,0 +1,4 @@
+edit 1 pause 700 built and shown at 2400 | 
+edit 2 pause 1400 FAILED: LaTeX sources changed while the document was compiling. Rebuild after the edits settle. | 
+edit 3 pause 2100 built and shown at 2250 | 
+-- 19.2 s

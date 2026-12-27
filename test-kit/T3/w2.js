@@ -1,0 +1,12 @@
+const go=async(id,label,start,ks,t="x")=>{ try{ await reset(page,state,"text"); await start(); await keys(page,...ks); if(t) await type(page,t); const st=await saved(page,"text"); log(`${label}${change("text",id)} | ${/Saved/.test(st)?"":st} ${await note(page)} | ${brief(await sel(page)).slice(0,90)}`);}catch(e){log(id,String(e).slice(0,150));} };
+const c=(t,o)=>()=>caret(page,t,o);
+await go("w-tab-li","Tab in item",c("Second item text",3),["Tab"]);
+await go("w-stab-li","Tab, Shift+Tab in item",c("Second item text",3),["Tab","Shift+Tab"],"");
+await go("w-tab-p","Tab in paragraph",c("Romeo sierra",3),["Tab"]);
+await go("w-tab-cell","Tab in cell",()=>clickCell(page,"Bob"),["Tab"]);
+await go("w-tab-last","Tab in last cell",()=>clickCell(page,"0.3"),["Tab"]);
+await go("w-stab-first","Shift+Tab in first cell",()=>clickCell(page,"Name"),["Shift+Tab"]);
+await go("w-enter-cell","Enter in cell",()=>clickCell(page,"Bob"),["Enter"]);
+await go("w-comment-end","type before trailing comment",c("mike november.",14),[],"x");
+await go("w-comment-next","type after comment lines",c("Oscar papa",0),[],"x");
+await go("w-comment-bs","Backspace over the comment join",c("Oscar papa",0),["Backspace"],"");

@@ -1,0 +1,9 @@
+empty alerts:  | status: File status: Saved | editable: true '
+'
+preamble alerts: Visual could not safely interpret this document. Edit the source or check the compiled PDF for the full layout.
+Open Source | status: File status: Saved | editable: true '\documentclass{article}
+\usepackage{amsmath}'
+nobody alerts:  | status: File status: Saved | editable: true '
+'
+nobody after typing: "\\documentclass{article}\n\\begin{document}\nHello there\\end{document}\n"
+-- 14.5 s

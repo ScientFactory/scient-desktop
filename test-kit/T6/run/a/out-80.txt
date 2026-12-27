@@ -1,0 +1,14 @@
+arrow names Move Blocks after display math down|; Move Section with  settings up|
+changed? false order [ '\\section{Blocks after display math', '\\section{Section with \\texorpdfstring{$\\alpha$', '\\subsection{Theorem', '\\section*{Unnumbered' ]
+alerts Cannot move this section safely. Check the structure in Source.
+Open Source
+Dismiss
+undo restores bytes: true
+<menu> 1342,125,150,149 :: Zoom out | Zoom in | Hide sidebar | Previous page (disabled) | Next page
+ERROR locator.click: Timeout 3000ms exceeded.
+Call log:
+  - waiting for getByRole('menuitem', { name: /Hide outline/ })
+
+    at eval (<anonymous>:6:169)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/driver.mjs:21:5
+-- 6.4 s

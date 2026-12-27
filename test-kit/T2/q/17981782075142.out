@@ -1,0 +1,19 @@
+Rename ms.tex
+
+### type in the included introduction
+
+-1: "Recurrent neural networks, long short-term memory \\citep{hochreiter1997} and gated recurrent \\citep{gruEval14} neural networks in particular, have been firmly established as state of the art approaches in sequence modeling and transduction problems such as language modeling and machine translation \\citep{sutskever14, bahdanau2014neural, cho2014learning}. Numerous efforts have since continued to push the boundaries of recurrent language models and encoder-decoder architectures \\citep{wu2016google,luong2015effective,jozefowicz2016exploring}."
++1: "Recurrent neural networks (RNNs), long short-term memory \\citep{hochreiter1997} and gated recurrent \\citep{gruEval14} neural networks in particular, have been firmly established as state of the art approaches in sequence modeling and transduction problems such as language modeling and machine translation \\citep{sutskever14, bahdanau2014neural, cho2014learning}. Numerous efforts have since continued to push the boundaries of recurrent language models and encoder-decoder architectures \\citep{wu2016google,luong2015effective,jozefowicz2016exploring}."
+status: File status: Saved
+messages: Saved || Rebuild required || Body text
+
+### bold on a word in it
+{"text":"Attention mechanisms","at":"|Attention mecha","active":"tiptap ProseMirror scient-latex-visual-document ProseMirror-"}
+-9: "Attention mechanisms have become an integral part of compelling sequence modeling and transduction models in various tasks, allowing modeling of dependencies without regard to their distance in the input or output sequences \\citep{bahdanau2014neural, structuredAttentionNetworks}. In all but a few cases \\citep{decomposableAttnModel}, however, such attention mechanisms are used in conjunction with a recurrent network."
++9: "\\textbf{Attention mechanisms} have become an integral part of compelling sequence modeling and transduction models in various tasks, allowing modeling of dependencies without regard to their distance in the input or output sequences \\citep{bahdanau2014neural, structuredAttentionNetworks}. In all but a few cases \\citep{decomposableAttnModel}, however, such attention mechanisms are used in conjunction with a recurrent network."
+status: File status: Saved
+messages: Saved || Rebuild required || Body text
+outline 0 
+files changed: introduction.tex
+errors [] seconds 23.306
+@@DONE

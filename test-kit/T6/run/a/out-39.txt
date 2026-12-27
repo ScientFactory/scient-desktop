@@ -1,0 +1,2 @@
+[] BUTTON||scient-latex-mode-button
+-- 0.1 s

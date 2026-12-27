@@ -1,0 +1,14 @@
+specials+backslash at paragraph end
+   before "Paragraph three is plain target text."
+   after  "Paragraph three is plain target text. 50% of A&B a_b #1 {x} a\\b ~ ^ <>" | Body text | "Paragraph three is plain target text. 50"
+shorter: 5% level \alpha at paragraph end
+   before "Paragraph three is plain target text."
+   after  "Paragraph three is plain target text. the 5% level of C:\\data and more" | Body text | "Paragraph three is plain target text. the 5"
+para+list by keyboard, copy
+   before "\\begin{thebibliography}{9}"
+   after  "\nHotel india juliet kilo lima.\n\nFirst item text\n\nSecond item text\n\nThird item text\n\\begin{thebibliography}{9}" | Body text | "Hotel india juliet kilo lima.\n\nFirst item text\n\nSecond item text\n\nThird item text"
+para+list+para, paste at a paragraph's endUNCHANGED (byte-identical) | This edit is unavailable in Visual. Edit this part in Source. · Open Source · Dismiss / Body text
+dbl-drag echo -> golf "echo"
+dbl-drag bravo -> delta "bravo"
+dbl-drag charlie -> foxtrot "charlie"
+-- 21.9 s

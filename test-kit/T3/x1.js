@@ -1,0 +1,12 @@
+const go=async(id,doc,label,start,ks,t="x")=>{ try{ await reset(page,state,doc); await start(); const b=brief(await sel(page)).slice(0,80); await keys(page,...ks); await wait(page,100); const m=brief(await sel(page)).slice(0,100); if(t) await type(page,t,40); const st=await saved(page,doc); log(`${label}\n   ${b} => ${m}${change(doc,id)} | ${/Saved/.test(st)?"":st} ${await note(page)}`);}catch(e){log(id,String(e).slice(0,150));} };
+const c=(t,o)=>()=>caret(page,t,o);
+await go("x-h1","text","Enter at end of heading WITHOUT label",c("First heading",13),["Enter"],"New text");
+await shot(page,"x-h1");
+await go("x-h2","text","Enter at end of heading WITH label",c("Second heading",14),["Enter"],"New text"); await shot(page,"x-h2");
+await go("x-h2b","text","  only Enter",c("Second heading",14),["Enter"],"");
+await go("x-h3","structure","Enter at end of subsection 'Theorem' (theorem follows)",c("Theorem",7),["Enter"],"New text");
+await go("x-bs-tab","text","Backspace after table",c("After the table",0),["Backspace"],"");
+await go("x-bs-eq","text","Backspace after equation",c("Romeo sierra",0),["Backspace"],"");
+await go("x-bs-eq2","text","Backspace after equation, then type",c("Romeo sierra",0),["Backspace"],"yy");
+await go("x-del-tab","text","Delete before table",c("list and table.",15),["Delete"],"");
+await go("x-del-eq","text","Delete before equation",c("papa quebec.",12),["Delete"],"");

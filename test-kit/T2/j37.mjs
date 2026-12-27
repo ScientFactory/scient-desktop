@@ -1,0 +1,10 @@
+export default async(page)=>{const h=await import("./h.mjs?"+Date.now());await h.esc(page);
+ if(!(await page.evaluate(()=>document.body.innerText.includes("T2-main"))))await h.open(page,"T2-main","inc/main.tex",{settleMs:2500}).catch(()=>{});await h.max(page);await h.wait(page,800);console.log(await h.go2(page,"inc/main.tex",{settle:3000}));await h.max(page);await h.sidebar(page,false);await h.revive(page,"open inc");await h.shot(page,"28-inc");
+ const D=h.F("inc/");const S=(f,l,fn,o)=>h.S(page,D+f,l,fn,o);
+ console.log((await h.visual(page).innerText()).replace(/\n+/g," / ").slice(0,500));
+ await S("one.tex","rename label sec:one in the footer",async()=>{await h.caretAny(page,"One",1);await h.wait(page,400);const l=page.locator("input:visible[aria-label*='abel' i],input:visible[placeholder*='abel' i]").first();if(!(await l.isVisible().catch(()=>false)))await page.getByRole("button",{name:/^Label/}).last().click();await h.wait(page,500);await h.shot(page,"28-label");const i=page.locator("input:visible[aria-label*='abel' i],input:visible[placeholder*='abel' i]").first();await i.fill("sec:uno");await i.press("Enter");return await i.inputValue().catch(()=>"closed");},{snap:"28-label2",save:2500});
+ console.log("main refs:",h.disk(D+"main.tex").split("\n")[4],"| messages",await h.toasts(page));
+ const tw=h.disk(D+"main.tex");
+ await S("twice.tex","edit a chapter included twice",async()=>{await h.caretAny(page,"Twiceword",-1);await page.keyboard.type("Y");},{snap:"28-twice"});
+ console.log("both places show it:",(await h.visual(page).innerText()).split("TwicewordY").length-1);
+};

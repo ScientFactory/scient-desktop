@@ -1,0 +1,12 @@
+BUILD 19-numC-pdf 4.491s Rebuild
+numC after build:  Cites / Beethoven [4], Carter [2], Ozer [3], Adams [1]. / References / [1] / A. Adams. Ad. J, 2001. / [2] / C. Carter. Cart. J, 2001. / [3] / O. Özer. Oz. J, 2001. / [4] / Ludwig van Beethoven. Song. J, 2001.
+
+numD before build: Cites / Dup [?], then [1]. / References / [1] / Later, L., Later paper, J, 2003
+BUILD 19-numD-pdf 4.505s Rebuild required | Rebuild
+numD after build:  Cites / Dup [?], then [1]. / References / [1] / Later, L., Later paper, J, 2003
+
+numE before build: One [2] and two [1] and [Zed99]. / References / [1] / A. Author, First listed. / [2] / B. Author, Second listed. / [Zed99] / Z. Zed, Labelled.
+BUILD 19-numE-pdf 4.467s Rebuild
+numE after build:  One [2] and two [1] and [Zed99]. / References / [1] / A. Author, First listed. / [2] / B. Author, Second listed. / [Zed99] / Z. Zed, Labelled.
+errors [] seconds 42.632
+@@DONE

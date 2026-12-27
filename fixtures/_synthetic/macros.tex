@@ -1,0 +1,31 @@
+\documentclass{article}
+\usepackage{amsmath,amssymb,siunitx}
+\newcommand{\ratio}[2]{\frac{#1}{#2}}
+\newcommand{\pair}[2]{({#1, #2})}
+\newcommand{\sq}[1]{\sqrt{#1}}
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\R}{\mathbb{R}}
+\DeclareMathOperator{\argmax}{arg\,max}
+\begin{document}
+\section{Macros in math}
+Ratio $\ratio{x}{y}$, pair $\pair{a}{b}$, root $\sq{2}$, vector $\vect{v}$, reals $\R$.
+
+Kinetic energy $\frac{1}{2}mv^2$ and temperature $\SI{300}{\kelvin}$ and $\argmax_x f(x)$.
+
+Formula one $a_1+b_1$. Formula two $a_2+b_2$. Formula three $a_3+b_3$. Formula four $a_4+b_4$.
+Formula five $a_5+b_5$. Formula six $a_6+b_6$. Formula seven $a_7+b_7$. Formula eight $a_8+b_8$.
+Formula nine $a_9+b_9$. Formula ten $a_{10}+b_{10}$. Formula eleven $a_{11}+b_{11}$.
+
+\begin{equation}\label{eq:energy}
+E = \ratio{1}{2} m \vect{v}^2 + \pair{p}{q}
+\end{equation}
+\begin{align}
+x &= \sq{y} + 1 \label{eq:a}\\
+z &= \int_0^\infty e^{-t^2}\,dt \nonumber
+\end{align}
+\[
+\begin{pmatrix} a & b \\ c & d \end{pmatrix}
+\begin{cases} 1 & x>0 \\ 0 & \text{otherwise} \end{cases}
+\]
+See \eqref{eq:energy} and \eqref{eq:a}.
+\end{document}

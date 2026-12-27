@@ -1,0 +1,12 @@
+import * as X from "./x.mjs"; const { log } = X;
+const st = (page) => page.evaluate(() => { const m = document.activeElement; return m?.tagName === "MATH-FIELD" ? "math@" + m.position + "/" + m.lastOffset : null; });
+const go = async (page, k, n) => { const o = []; for (let i = 0; i < n; i++) { const m = await st(page); const c = await X.caret(page); o.push(m ?? c.ctx); await X.key(page, k, 1, 110); } return JSON.stringify(o); };
+await X.run({}, async ({ page }) => { await X.next(page, "hebrew-long.tex", "Visual"); await X.big(page); await X.sleep(500);
+  await X.click(page, " באמצע", { end: false }); log("RTL: start left of math, Right", await go(page, "ArrowRight", 13));
+  await X.click(page, " באמצע", { end: false, nth: 1 }); log("RTL 2nd math: Right", await go(page, "ArrowRight", 13));
+  await X.click(page, "ונוסחה ", { end: true, nth: 1 }); log("RTL 2nd math: Left", await go(page, "ArrowLeft", 13)); await X.shot(page, "a04-stuck");
+  await X.click(page, "ונוסחה ", { end: true, nth: 1 }); log("RTL Opt+Left", await go(page, "Alt+ArrowLeft", 5)); await X.click(page, "ונוסחה ", { end: true, nth: 1 }); log("RTL Shift+Left", await go(page, "Shift+ArrowLeft", 5), JSON.stringify(await X.sel(page)));
+  await X.next(page, "crlf.tex", "Visual"); await X.sleep(400);
+  await X.click(page, "paragraph with ", { end: true }); log("LTR Right", await go(page, "ArrowRight", 8)); await X.click(page, " math.", { end: false }); log("LTR Left", await go(page, "ArrowLeft", 8));
+  log(X.d("hebrew-long.tex"), X.d("crlf.tex"));
+}, 80000);

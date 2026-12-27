@@ -1,0 +1,8 @@
+word1.tex dialog: Export to Word / find1.tex / Word export needs Pandoc (40 MB). Scient downloads the pinned release into its own folder; nothing is installed system-wide. / Install Pandoc (40 MB) / Cancel | toasts: Saved || Heading 1 || Word export needs Pandoc (40 MB). Scient downloads the pinned release into its own folder; nothing is installed system-wide.
+new files: 
+structure.tex dialog: Export to Word / structure.tex / Word export needs Pandoc (40 MB). Scient downloads the pinned release into its own folder; nothing is installed system-wide. / Install Pandoc (40 MB) / Cancel | toasts: Saved || abstract || Word export needs Pandoc (40 MB). Scient downloads the pinned release into its own folder; nothing is installed system-wide.
+new files: 
+BUILD 26-structure-error 4.632s Build failed · View details | 2 errors | 2 warnings | Rebuild | This document did not build | structure.tex:27 Unable to load picture or PDF file 'missing-figure.png'
+DETAILS structure.tex | structure.tex | 2 errors | 2 warnings | structure.tex:27 | structure.tex:27 Unable to load picture or PDF file 'missing-figure.png'
+errors [] seconds 67.049
+@@DONE

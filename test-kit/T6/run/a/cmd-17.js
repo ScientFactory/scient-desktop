@@ -1,0 +1,5 @@
+// Meta+wheel, Ctrl+wheel around pointer
+const T="Closing words after"; const b=await vis(page,T).boundingBox(); await page.mouse.move(b.x+40,b.y+8);
+const ypos=async()=>{const r=await vis(page,T).boundingBox(); return [Math.round(r.x),Math.round(r.y),Math.round(r.height)].join();};
+for (const key of ["Control","Meta"]) { log(key,"before",await zl(page),await ypos()); await page.keyboard.down(key); for(let i=0;i<5;i++){ await page.mouse.wheel(0,-40); await sleep(60);} await page.keyboard.up(key); await settle(page); log(key,"in",await zl(page),await ypos(),"browser zoom?",await page.evaluate(()=>devicePixelRatio)); await page.keyboard.down(key); for(let i=0;i<5;i++){ await page.mouse.wheel(0,40); await sleep(60);} await page.keyboard.up(key); await settle(page); log(key,"out",await zl(page),await ypos()); }
+log(await clickAt(page,"Second paragraph mentions turtles",17)); const z0=await zl(page); await page.keyboard.press("Alt+ArrowUp"); await sleep(300); log("alt+up",z0,await zl(page)); await page.keyboard.press("Alt+ArrowDown"); await sleep(300); log("alt+down",await zl(page)); await shot(page,"14-ctrlwheel");

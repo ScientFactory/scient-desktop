@@ -1,0 +1,18 @@
+caret S7P2 {"visual":[491,true]} «arker S7P2‸ opens» foot=1
+   Source {"source":[6136,false]} focus BUTTON||scient-latex-mode-butt pg -
+   Visual {"visual":[491,true]} focus BUTTON||scient-latex-mode-butt pg 5 caret none
+   typed Q lands? false
+caret S7P2 {"visual":[491,true]} «arker S7P2‸ opens» foot=1
+   PDF {} focus BUTTON||scient-latex-mode-butt pg 1
+   pdf has Z edit: false 
+   Visual {"visual":[491,true]} focus BUTTON||scient-latex-mode-butt pg 5 caret none
+   typed Q lands? false
+caret S4P2 {"visual":[492,true]} «arker S4P2‸ opens» foot=1
+   Split {"visual":[-420,false],"source":[6836,false]} focus BUTTON||scient-latex-mode-butt pg 5
+   Visual {"visual":[540,true]} focus BUTTON||scient-latex-mode-butt pg 3 caret none
+   typed Q lands? false
+caret S6P4 {"visual":[491,true]} «arker S6P4‸ opens» foot=1
+   Source {"source":[5456,false]} focus BUTTON||scient-latex-mode-butt pg -
+   Visual {"visual":[491,true]} focus BUTTON||scient-latex-mode-butt pg 5 caret none
+   typed Q lands? false
+-- 18.1 s

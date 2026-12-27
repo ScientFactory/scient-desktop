@@ -1,0 +1,1 @@
+page.setDefaultTimeout(5000); await shot(page,"z-state"); log(await note(page)); log(change("text","z")); log(await page.evaluate(()=>{const e=document.querySelector(".ProseMirror.scient-latex-visual-document"); return e?{inert:!!e.closest("[inert]"),ce:e.getAttribute("contenteditable"),t:e.innerText.slice(0,200)}:"no editor"}));

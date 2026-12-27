@@ -1,0 +1,13 @@
+baseline PDF:
+
+   1ms [Rebuild required] pdf=SentenceM1M marker S1P1 pg=1
+disk: SentenceK1M1M marker S1P1
+opened PDF
+   24ms [Rebuild required] pdf=(no text) pg=1
+   145ms [Building… · Previous PDF] pdf=SentenceM1M marker S1P1 pg=1
+   511ms [no status] pdf=SentenceM1M marker S1P1 pg=1
+Rebuild pressed
+   1ms [no status] pdf=SentenceM1M marker S1P1 pg=1
+   123ms [Building… · Previous PDF] pdf=SentenceM1M marker S1P1 pg=1
+   368ms [no status] pdf=SentenceM1M marker S1P1 pg=1
+-- 16.6 s

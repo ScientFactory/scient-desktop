@@ -1,0 +1,17 @@
+// Ten formula edits in a real paper. r1.mjs <math|umap> <first> <last>
+import * as X from "./x.mjs"; import * as M from "./m.mjs"; const { fs, log, sleep } = X; M.msgs; const t = String.raw;
+const which = process.argv[2], from = +(process.argv[3] ?? 0), to = +(process.argv[4] ?? 9);
+const P = { math: "math0211159", umap: "umap" }[which]; const B = X.FX; const file = B + P + "/main.tex"; const src0 = B.replace("/T9/", "/_arxiv/") + { math: "math_0211159", umap: "1802.03426" }[which] + "/main.tex";
+const L = {
+  math: [[t`Z=\int{exp(-\beta E)`, "E", "x"], [t`<E>=-\frac{\partial}`, "Z", "x"], [t`\sigma=<(E-<E>)^2>`, "σ", "x"], [t`(g_{ij})_\tau=2(R_{ij}`, "R", "x"], [t`dm=udV, u=`, "u", "v"], [t`<E>=-\tau^2\int_M`, "R", "+S"], [t`\tilde{M}=M\times`, "M", "x"], [t`\frac{1}{2N}.`, "N", "x"], [t`\tilde{\triangle}\tilde{u}=0\ \mbox{mod}`, "0", "1"], [t`\tau^{N/2}e^{-f}`, "f", "+g"], [t`\int_0^{\tau(q)}{\sqrt{\frac{N}`, "N", "x"], [t`=\left.2\sqrt{\tau}<X,Y>`, "X", "z"]],
+  umap: [[t`(\mathcal{M}, g)`, "g", "h"], [t`\mathbb{R}^n`, "n", "+1"], [t`p \in M`, "M", "x"], [t`\boldsymbol{\Delta}^\text{op}`, "op", "x"], [t`|\Delta^n| \triangleq`, "1", "2"], [t`\Real(\Delta^n_{<a})`, "a", "b"], [t`\frac{\log(b)}{\log(a)}`, "b", "c"], [t`d_a(x_i, x_j) = \begin{cases}`, "0", "1"], [t`C_\ell(X, Y) = \sum`, "λ", "x"], [t`\sum_{j=1}^k \exp`, "k", "+1"], [t`C((A, \mu), (A, \nu))`, "A", "B"], [t`\FinSing(Y)`, "Y", "Z"]],
+}[which];
+if (from === 0) fs.copyFileSync(src0, file);
+await X.run({}, async ({ page }) => {
+  const s0 = Date.now(); await X.open(page, "T9-" + P, "main.tex", "Visual"); await X.until(async () => (await M.maths(page).catch(() => [])).length > 20, 40000); log("formulas shown after", Date.now() - s0, "ms:", (await M.maths(page)).length); await X.big(page); await sleep(1500);
+  for (let k = from; k <= Math.min(to, L.length - 1); k++) { const [q, g, ty] = L[k]; try {
+    const all = await M.maths(page); let m = all.find((x) => x.src && x.src.replace(/\s+/g, " ").startsWith(q)) ?? all.find((x) => x.src?.replace(/\s+/g, " ").includes(q)); if (!m) { log("##", k, q, "| NOT SHOWN AS A FORMULA"); continue; }
+    const before = fs.readFileSync(file, "utf8"); await M.scrollM(page, m.i); await sleep(500); await M.clickM(page, m.i, g, 700); const at = M.spell(await M.foc(page)); const s = Date.now(); await page.keyboard.type(ty, { delay: 60 }); let c = before, w = -1; while (Date.now() - s < 5000) { await sleep(100); c = fs.readFileSync(file, "utf8"); if (c !== before && !(await X.status(page)).includes("unsaved changes")) { w = Date.now() - s; break; } if (Date.now() - s > 2500 && (await X.status(page)).includes("has input")) break; }
+    const st = (await X.status(page)).slice(13, 40), f = await M.foc(page); log("##", k, m.kind, JSON.stringify(m.src.slice(0, 90)), "| at", at.slice(0, 110), "| type", ty, "|", c === before ? "FILE UNCHANGED" : "saved in " + w + " ms", "|", st, JSON.stringify((await M.msgs(page)).filter((x) => x.length < 90)), "\n   " + M.ud(before, c).replace(/\n/g, "\n   ")); if (c === before) { console.log("   field", f.live?.slice(0, 200)); await M.cropM(page, m.i, "r1-" + which + k); }
+    await X.shot(page, "r1-" + which + "-full" + k); if (st.includes("has input")) { await X.key(page, "Meta+z", 4, 150); await sleep(300); console.log("   after undo:", (await X.status(page)).slice(13, 40)); } } catch (e) { log("## ERR", k, q, String(e).slice(0, 140)); } }
+}, 100000);

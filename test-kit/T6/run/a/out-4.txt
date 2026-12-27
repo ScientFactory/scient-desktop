@@ -1,0 +1,14 @@
+open um ms 11544
+\vspace{-2.5cm}\textsf{\bfseries UMAP: Uniform Manifold Approximation and Projection for Dimension Reduction}
+
+
+
+
+\abstract{
+UMAP (Uniform Manifold Approximation and Projection) is a novel manifold learning technique for dimension reduction.  UMAP is constructed from a theoretical framework based in Riemannian geometry and algebraic topology.  The result is a practical scalable algorithm that is applicable to real world data.  The UMAP algorithm is competitive with t-SNE for visualization quality, and arguably preserves more of the global structure with superior run time performance.  Furthermore, UMAP has no computational restrictions on embedding dimension, making it viable as a general purpose dimension reduction technique for machine learning.
+}
+% \keyword{Manifold learning, dimension reduction, topological data analysis}
+Introduction
+
+Dimension reduction plays an important role in data science, being a fundamental technique in both visualisation and as pre-processing for machine learning. Dimension reduction techniques are being applied in a broadening range of fields and on ever increasing sizes of datasets. It is thus desirable to have an algorithm that is both scalable to massive data and able to cope with the diversity of data available. Dimension reduction algorithms tend to fall into two categories; those that seek to preserve the pairwise distance structure amongst all the data samples and those that favor the preservation of local distances over global distance. 
+-- 12.0 s

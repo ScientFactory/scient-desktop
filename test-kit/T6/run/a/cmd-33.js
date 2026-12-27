@@ -1,0 +1,8 @@
+const D=async(tag)=>log(tag+":", (await dock(page)).replace(/.*?up to 4 MiB per review\. ⏎ /,"").slice(0,1000));
+// fresh file for suggestions
+fs.writeFileSync(FX+"edge/list.tex","\\documentclass{article}\n\\begin{document}\nWe measure the length twice.\n\\begin{itemize}\n\\item Apples are red.\n\\item Pears are green.\n\\end{itemize}\n\\noindent Bananas are yellow.\n\\end{document}\n"); state.list=disk(FX+"edge/list.tex");
+await page.getByRole("button",{name:"Close review"}).click(); await open2(page,"T6-edge","list.tex"); await docItem(page,"Local review");
+for (const [w,to] of [["length","width"],["Pears","Plums"],["Bananas","Lemons"]]) { await selectPhrase(page,w); await page.getByRole("button",{name:"Suggest change"}).click(); await sleep(300); const tas=await page.locator(".scient-latex-dock-tool textarea").evaluateAll(e=>e.map(x=>x.getAttribute("aria-label"))); if(w==="length") { log("fields",tas.join("|")); await pshot(page,"34-suggest-form"); }
+ await page.locator(".scient-latex-dock-tool textarea").first().fill(to); if(tas.length>1) await page.locator(".scient-latex-dock-tool textarea").nth(1).fill("why"); await page.getByRole("button",{name:"Save to review"}).click(); await sleep(400); }
+await D("suggestions"); await pshot(page,"34-suggest-list");
+await vis(page,"Apples").click(); await page.getByRole("button",{name:"Locate"}).first().click(); await sleep(500); log("Locate ok case: sel",await page.evaluate(()=>String(getSelection())), "mode", await page.evaluate(()=>[...document.querySelectorAll("button[aria-pressed=true]")].map(b=>b.innerText).filter(Boolean).join())); await pshot(page,"34-locate-ok");

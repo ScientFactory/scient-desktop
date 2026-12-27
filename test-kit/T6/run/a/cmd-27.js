@@ -1,0 +1,2 @@
+await open2(page,"T6-edge","sugg.tex"); await open2(page,"T6-edge","review.tex"); await settle(page);
+log("gap after reopen", await page.evaluate(()=>{const e=document.querySelectorAll(".node-latexDisplayMath")[0].querySelector(".katex-html,.katex"); const p=[...document.querySelectorAll(".scient-latex-visual-document p")].find(p=>/inline math/.test(p.innerText)); return [Math.round(e.getBoundingClientRect().top-p.getBoundingClientRect().bottom)].join()})); await pshot(page,"27-gap-reopen"); log(diff("edge/review.tex","review.tex"));

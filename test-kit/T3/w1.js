@@ -1,0 +1,12 @@
+const go=async(id,label,start,ks,t="x")=>{ try{ await reset(page,state,"text"); await start(); await keys(page,...ks); if(t) await type(page,t); const st=await saved(page,"text"); log(`${label}${change("text",id)} | ${/Saved/.test(st)?"":st} ${await note(page)}`);}catch(e){log(id,String(e).slice(0,150));} };
+const c=(t,o)=>()=>caret(page,t,o);
+await go("w-h-start","Enter at heading start",c("Second heading",0),["Enter"]);
+await go("w-h-mid","Enter mid heading",c("Second heading",7),["Enter"]);
+await go("w-h-end","Enter at heading end",c("Second heading",14),["Enter"]);
+await go("w-li-start","Enter at item start",c("Second item text",0),["Enter"]);
+await go("w-li-mid","Enter mid item",c("Second item text",7),["Enter"]);
+await go("w-li-end2","Enter Enter at last item end",c("Third item text",15),["Enter","Enter"]);
+await go("w-bs-h","Backspace para into heading",c("Hotel india",0),["Backspace"]);
+await go("w-bs-list","Backspace para into list",c("Between list",0),["Backspace"]);
+await go("w-bs-li","Backspace at first item start",c("First item text",0),["Backspace"]);
+await go("w-bs-table","Backspace at para after table",c("After the table",0),["Backspace"],"");

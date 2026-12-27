@@ -1,0 +1,12 @@
+compare: Delete local review ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected ⏎ list.tex · 1 ⏎ Last acknowledged version ⏎ Base · 56 ⏎ ocument} ⏎ We measure the length twice. ⏎ \begin{itemize} ⏎ Current ⏎ ocument} ⏎ We measure the length twice. ⏎ \begin{itemize} ⏎ Proposed · width ⏎ Accept selected ⏎ Reject selected ⏎ Cancel comparison ⏎ A ⏎ list.tex · 56–62 ⏎ open ⏎ ocument} ⏎ We measure the length twice. ⏎ \begin{itemize} ⏎ width ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ A ⏎ list.tex · 114–119 ⏎ open ⏎ m Apples are red. ⏎ \item Pears are green. ⏎ \end{itemize ⏎ Plums ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ A ⏎ list.tex · 155–162 ⏎ open ⏎ \end{itemize} ⏎ \noindent Bananas are yellow. ⏎ \end{docume ⏎ Lemons ⏎ Locate ⏎ Reply ⏎ Reattach
+accept Accept selected disabled false
+result 0 Accepted into the draft. Use Undo to reverse the change.  | Accepted into the draft. Use Undo to reverse the change.
+[{"line":3,"before":"\"We measure the length twice.\"","after":"\"We measure the width twice.\""}]
+accept Accept selected disabled false
+result 1 Select a single literal prose run or place the caret in prose. Math, code and uncertain ranges are protected.  | Select a single literal prose run or place the caret in prose. Math, code and uncertain ranges are protected.
+[{"line":3,"before":"\"We measure the length twice.\"","after":"\"We measure the width twice.\""}]
+only 2 boxes
+undo1 []
+undo2 []
+after undo: Delete local review ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected ⏎ A ⏎ list.tex · 114–119 ⏎ open ⏎ m Apples are red. ⏎ \item Pears are green. ⏎ \end{itemize ⏎ Plums ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ A ⏎ list.tex · 155–162 ⏎ open ⏎ \end{itemize} ⏎ \noindent Bananas are yellow. ⏎ \end{docume ⏎ Lemons ⏎ Locate ⏎ Reply ⏎ Reattach
+-- 5.1 s

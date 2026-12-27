@@ -1,0 +1,25 @@
+A control: open? 0 | 
+A line with inline math $x^2 + y^2 = z^2$ in the middle of it. / \begin{equation}\label{eq:one} / E = m c^3 / \end{equation}
+B1 status when opened: File status: The project still has unsaved changes. Check the included files for save notices. | open? 1 | The source or its owner changed. Copy this draft before reopening the current selection.
+F = m a
+B2 status when opened: File status: The project still has unsaved changes. Check the included files for save notices. | open? 1 | The source or its owner changed. Copy this draft before reopening the current selection.
+F = m a
+C second apply: open? 1 | This changes protected structure. Keep the draft and edit the structure in Source.
+[
+ {
+  "line": 5,
+  "before": "\"First paragraph talks about apples and pears in the garden.\"",
+  "after": "\"First paragraph talks about apples and  Typed.pears in the garden.\""
+ },
+ {
+  "line": 9,
+  "before": "\"Third paragraph describes lanterns that light the harbour at night.\"",
+  "after": "\"Third paragraph describes lanterns that light the harbour at night. B1. B2.\""
+ },
+ {
+  "line": 13,
+  "before": "\"E = m c^2\"",
+  "after": "\"E = M c^3\""
+ }
+]
+-- 19.6 s

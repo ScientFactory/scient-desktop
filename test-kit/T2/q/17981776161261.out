@@ -1,0 +1,27 @@
+Rename find1.tex
+FIND in Visual
+significant => 1/1 Source Split Visual PDF / 1 159% Rebuild
+statistically significant => 0/0 Source Split Visual PDF / 1 159% Rebuild
+significant result => 0/0 Source Split Visual PDF / 1 159% Rebuild
+italic phrase => 0/0 Source Split Visual PDF / 1 159% Rebuild
+codeword => 0/0 Source Split Visual PDF / 1 159% Rebuild
+linkedword => 0/0 Source Split Visual PDF / 1 159% Rebuild
+Source broken => 1/1 Source Split Visual PDF / 1 159% Rebuild
+café => 1/1 Source Split Visual PDF / 1 159% Rebuild
+1–2 => 1/1 Source Split Visual PDF / 1 159% Rebuild
+mathword => 0/0 Source Split Visual PDF / 1 159% Rebuild
+Footnoteneedle => 0/0 Source Split Visual PDF / 1 159% Rebuild
+Cellneedle => 0/0 Source Split Visual PDF / 1 159% Rebuild
+Captionneedle => 0/0 Source Split Visual PDF / 1 159% Rebuild
+verbneedle => 0/0 Source Split Visual PDF / 1 159% Rebuild
+שלום עולם => 1/1 Source Split Visual PDF / 1 159% Rebuild
+Heading needle => 1/1 Source Split Visual PDF / 1 159% Rebuild
+Replaceme => 1/3 Source Split Visual PDF / 1 159% Rebuild
+FAILED locator.click: Timeout 6000ms exceeded.
+Call log:
+  - waiting for getByLabel('Search Document').first()
+
+    at Module.default (/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/j24.mjs?1798177616632:6:48)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/driver.mjs:15:5
+errors [] seconds 24.739
+@@DONE

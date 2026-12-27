@@ -1,0 +1,22 @@
+empty typed: "Hello" | Preparing document…
+long: Maximize panel 1402,13,26,26
+  Toggle terminal drawer 1432,13,26,26
+  Toggle right panel 1462,13,26,26
+  Close A very long manuscript file name f 982,19,15,15
+  A very long manuscript file name for the 1000,17,113,19
+  New tab 1134,13,26,26
+  Show files 1369,13,26,26
+  Back 972,54,23,23
+  Forward 995,54,23,23
+  Rename A very long manuscript file name  1067,56,102,19
+  Open file in preferred editor 1176,54,23,23
+  ? 1199,54,1,23 COV
+  Choose editor 1200,54,23,23
+  Disable word wrap 1230,52,26,26
+  Copy contents 1264,52,26,26
+  Retained file versions 1298,52,26,26
+  File status: Saved 1331,54,90,23
+  Download 1429,52,26,26
+  Reload file from disk 1463,52,26,26
+  ? 960,0,9,950
+-- 10.2 s

@@ -1,0 +1,7 @@
+focus over 1.6s: TEXTAREA|Code listing|scient-l
+[ '\\begin{lstlisting}\nx = 1\n\\end{lstlisting}' ] composer: 
+
+focus over 1.6s: TEXTAREA|Code listing|scient-l
+[ '\\begin{lstlisting}\nx = 1\n\\end{lstlisting}', '\\begin{lstlisting}\nx = 1\n\\end{lstlisting}' ] composer: 
+
+-- 6.5 s

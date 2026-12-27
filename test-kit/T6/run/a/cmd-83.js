@@ -1,0 +1,3 @@
+const go=async(f,n,ms=1500)=>{ const t=Date.now(); await open2(page,"T6-edge",f,ms); log(n,"alerts:",await alerts(page),"| status:",await fileStatus(page),"| editable:",await page.evaluate(()=>{const e=document.querySelector(".scient-latex-visual-document"); return e?e.getAttribute("contenteditable")+" '"+e.innerText.slice(0,60)+"'":"none"})); await pshot(page,"94-"+n); };
+await go("empty.tex","empty"); await go("preamble-only.tex","preamble"); await go("nobody.tex","nobody");
+await clickAt(page,"",0).catch(()=>{}); await visual(page).click().catch(()=>log("cannot click")); await page.keyboard.type("Hello there",{delay:15}); await sleep(900); await saved(page); log("nobody after typing:",JSON.stringify(disk(FX+"edge/nobody.tex"))); await pshot(page,"94-nobody-typed");

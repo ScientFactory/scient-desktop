@@ -1,0 +1,25 @@
+Rename find1.tex
+inputs Search threads |  |  |  | Search Document | Page number | Table caption | Literal text
+
+### Replace all
+STEP ERROR TimeoutError: locator.click: Timeout 6000ms exceeded.
+Call log:
+  - waiting for locator('input[aria-label*=\'eplace\'],input[placeholder*=\'eplace\']').first()
+
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+
+### undo replace all
+
+(no change)
+status: File status: Saved
+messages: Saved || Heading 1
+FAILED locator.click: Timeout 6000ms exceeded.
+Call log:
+  - waiting for locator('.cm-content').first()
+
+    at Module.default (/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/j28.mjs?1798177733839:11:98)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/driver.mjs:15:5
+errors [] seconds 27.481
+@@DONE

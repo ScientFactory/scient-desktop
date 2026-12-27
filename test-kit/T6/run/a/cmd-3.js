@@ -1,0 +1,3 @@
+const docItem=async(s)=>{ await vis(page,"Second paragraph").click(); await tb(page,"Document").click(); await sleep(300); await page.locator("[role=menuitem]").filter({hasText:s}).first().click(); await sleep(900); };
+for (const s of ["Local suggestions","Local review","Writing checks","References","Keyboard shortcuts","Save as template","Find & Replace"]) { await docItem(s);
+ log("== "+s, "focus:", await focus(page)); log(fmt((await controls(page,960)).filter(c=>+c.box.split(",")[1]>155||s=="Keyboard shortcuts"&&0).slice(0,45))); await (s=="Keyboard shortcuts"||s=="References"||s=="Save as template"?shot:pshot)(page,"07-"+s.replace(/\W+/g,"")); await esc(page,2); }

@@ -1,0 +1,20 @@
+import * as L from "./lib.mjs"; const { log } = L;
+L.reset("simple.tex","structure.tex");
+const scr=(page)=>page.evaluate(()=>{ let e=document.querySelector(".ProseMirror.scient-latex-visual-document"); while(e&&!(e.scrollHeight>e.clientHeight+20&&getComputedStyle(e).overflowY!=="visible")) e=e.parentElement; return e?[e.className.toString().slice(0,40),e.scrollTop]:null; });
+const y=(page,t)=>page.evaluate((t)=>{const p=[...document.querySelectorAll(".scient-latex-visual-document p")].find(p=>p.textContent.includes(t));return p?Math.round(p.getBoundingClientRect().top):null;},t);
+await L.run({}, async ({ page }) => {
+  await L.open(page, "T1-main", "structure.tex", "Visual");
+  const t="Text in a section that changes";
+  await page.locator(".ProseMirror.scient-latex-visual-document").getByText(t).first().click(); await L.sleep(500);
+  const a=await scr(page), ya=await y(page,t);
+  L.outside("structure.tex","Paragraph before the first display.","Paragraph before the first display. OUTSIDE LINE one two three.");
+  const w=await L.until(async()=>(await L.vtext(page)).includes("OUTSIDE"),8000); await L.sleep(1000);
+  log("visual picked up in",w,"scroll",a,"->",await scr(page),"y",ya,"->",await y(page,t)); await L.state(page,"clean outside visual"); await L.shot(page,"09-visual");
+  await page.keyboard.type("CARET",{delay:20}); await L.saved(page); log("caret kept?",L.d("structure.tex"));
+  await L.mode(page,"Source"); await page.locator("diffs-container [data-line]").filter({hasText:"Obvious."}).first().click(); await page.keyboard.press("End"); await L.sleep(300);
+  const ly=()=>page.locator("diffs-container [data-line]").filter({hasText:"Obvious."}).first().boundingBox(); const l1=await ly();
+  L.outside("structure.tex","Beta item","Beta item\n% inserted outside\n% twice");
+  const w2=await L.until(async()=>(await L.stext(page)).includes("inserted outside"),8000); await L.sleep(500); const l2=await ly();
+  log("source picked up in",w2,"y",l1?.y,"->",l2?.y); await L.shot(page,"09-source");
+  await page.keyboard.type(" CARET2",{delay:20}); await L.saved(page); log(L.d("structure.tex").slice(-600)); log("has CARET2 after Obvious:",/Obvious\. CARET2/.test(L.disk(L.f("structure.tex"))));
+}, 70000);

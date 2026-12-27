@@ -1,0 +1,28 @@
+Rename main.tex
+
+### edit included chapter from the main file
+
+-2: "Opening text citing \\cite{knuth1984} and \\citep{lamport1994,knuth1984}. See Chapter~\\ref{ch:methods}."
++2: "Opening text EDIT citing \\cite{knuth1984} and \\citep{lamport1994,knuth1984}. See Chapter~\\ref{ch:methods}."
+status: File status: Saved
+messages: Saved || Body text
+
+### edit \input chapter
+
+-7: "Figure~\\ref{fig:plot} shows it; label with colon and dash \\label{res:sub-1.a}."
++7: "Figure~\\ref{fig:plot} shows it OK; label with colon and dash \\label{res:sub-1.a}."
+status: File status: Saved
+messages: Saved || Body text
+
+### rename section title; outline follows?
+
+-4: "\\section{Background}"
++4: "\\section{BackgroundZ}"
+status: File status: Saved
+messages: Saved || Heading 1
+outline has BackgroundZ: 1 main.tex untouched: true
+jump {"text":"","at":"|Results","active":"tiptap ProseMirror scient-latex-visual-document ProseMirror-"}
+BUILD 23-pdf 4.545s Build failed · View details | 1 error | 7 warnings | Rebuild | This document did not build | LaTeX Error: File `figures/plot' not found.
+AFTER BUILD BackgroundZ / Text with  and a second citation [smith&jones2020]. / Methods / We integrate . / (2.1) / As in (2.1) and [dup2001]. / Results / ↔ / Result plot. / Figure 3.1: / Figure 3.1 shows it OK; label with colon and dash (res:sub-1.a). Unknown citation [missing2099]. / Bibliography / [knuth1984] / Donald E. Knuth, The {\TeX}book, Addison-Wesley, 1984 / [lamport1994] / Leslie Lamport, {\LaTeX}: A Document Preparation System, Addison-Wesley, 1994 / [smith&jones2020] / Smith, A. and Jones, B., A key with an ampersand, J. Tests, 2020
+errors [] seconds 26.803
+@@DONE

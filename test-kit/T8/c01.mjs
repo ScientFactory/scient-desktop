@@ -1,0 +1,13 @@
+import * as X from "./x.mjs"; const { log } = X; const n = "whitespace.tex";
+await X.run({}, async ({ page }) => { X.reset(n); const h0 = X.hash(X.f(n)); await X.next(page, n, "Visual"); await X.big(page); await X.tools(page); await X.sleep(1500); await X.shot(page, "c01-ws"); log("opened", X.hash(X.f(n)) === h0);
+  for (const m of ["Source", "Split", "Visual", "PDF", "Visual", "Source"]) { await page.getByRole("button", { name: m, exact: true }).first().click(); await X.sleep(1300); } await X.sleep(3000); log("after mode tour", X.hash(X.f(n)) === h0, await X.status(page));
+  await X.mode(page, "Visual"); const S = (name, fn) => X.step(page, n, name, fn, 900);
+  await S("type far (Last paragraph)", async () => { await X.click(page, "Last paragraph here.", { end: true }); await X.type(page, " Far."); });
+  await S("type in tab paragraph end", async () => { await X.click(page, "with a tab.", { end: true }); await X.type(page, " Near."); });
+  await S("type middle", async () => { await X.click(page, "paragraph with", { end: true }); await X.type(page, " new"); });
+  await S("type in second (indented) line", async () => { await X.click(page, "Indented second", { end: true }); await X.type(page, " extra"); });
+  await S("type after 3 blank lines", async () => { await X.click(page, "Paragraph after", { end: false }); await X.type(page, "The "); });
+  await S("type in item 1", async () => { await X.click(page, "One", { end: true }); await X.type(page, " a"); }); await S("new item", async () => { await X.key(page, "Enter"); await X.type(page, "Mid"); }); await S("item 2 (tab)", async () => { await X.click(page, "Two", { end: true }); await X.type(page, " b"); });
+  await S("heading end", async () => { await X.click(page, "trailing", { end: true }); await X.type(page, " more"); });
+  log(JSON.stringify(X.disk(X.f(n)))); await S("undo all", async () => { await X.key(page, "Meta+z", 30); }); log("undo ->", X.dn(n));
+}, 90000);

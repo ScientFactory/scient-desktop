@@ -1,0 +1,11 @@
+export default async(page,[f="ed2.tex"])=>{const h=await import("./h.mjs?"+Date.now());const F=h.F(f);console.log(await h.go2(page,f));await h.revive(page,"open");await h.tools(page);
+ const S=(l,fn,o)=>h.S(page,F,l,fn,o);
+ await S("bold on a selection (Cmd+B)",async()=>{const s=await h.selRange(page,["one two",0],["two three",2]);await page.keyboard.press("Meta+b");return s;});
+ await S("italic across two paragraphs",async()=>{const s=await h.selRange(page,["three four",0],["Gammapara five",-1]);await page.keyboard.press("Meta+i");return s;},{snap:"13-crossitalic"});
+ await S("undo",async()=>{await page.keyboard.press("Meta+z");});
+ await S("bold inside a list item",async()=>{const s=await h.selRange(page,["Itemtwo word",0],["Itemtwo",-1]);await page.keyboard.press("Meta+b");return s;});
+ await S("unbold it again",async()=>{await page.keyboard.press("Meta+b");});
+ await h.caretAny(page,"Turnme",2);await h.btn(page,"Text").click();await h.wait(page,300);await page.getByRole("menuitem",{name:"Paragraph style"}).click();await h.wait(page,400);console.log("styles:",await h.menu(page));await h.shot(page,"13-styles");
+ await S("paragraph to Section heading",async()=>{const m=page.locator("[role=menuitem]:visible,[role=menuitemradio]:visible").filter({hasText:/^(Section|Heading 1)/}).first();await m.click();});
+ await S("undo heading",async()=>{await page.keyboard.press("Meta+z");});
+};

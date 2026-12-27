@@ -1,0 +1,6 @@
+caret in bold: Bold | italic: Italic | plain: none
+Row0x \textbf{alpha0} beta0 gamma0.
+Row1x \emph{alpha1} beta1 gamma1.
+Row6x alpha6 be\textbf{Z}ta6 gamma6.
+Row11x alpha11 beta11 gamma11.
+-- 14.7 s

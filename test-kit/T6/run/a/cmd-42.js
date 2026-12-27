@@ -1,0 +1,7 @@
+const P=FX+"edge/review.tex"; reset("edge/review.tex","review.tex"); await sleep(1000);
+const obs=async()=>page.evaluate(()=>{ window.__s=[]; const t0=performance.now(); let last=""; clearInterval(window.__i); window.__i=setInterval(()=>{ const e=document.querySelector("[aria-label^='File status']"); const bad=[...document.querySelectorAll("[role=status],[role=alert]")].filter(x=>x.getBoundingClientRect().width>2).map(x=>x.innerText.trim()).filter(Boolean).join("+"); const se=[...document.querySelectorAll("button")].find(b=>b.innerText==="Visual"); const k=(e?.innerText||"?").trim()+" ["+(e?.getAttribute("aria-label")||"").slice(13)+"] badge="+bad+" modeX="+Math.round(se?.getBoundingClientRect().left||0); if(k!==last){ window.__s.push([Math.round(performance.now()-t0),k]); last=k; } },20); });
+const sample=async(tag)=>{ await obs(); const t0=Date.now(); const ev=[]; let prev=disk(P); 
+ for (let b=1;b<=4;b++){ await page.keyboard.type(" w"+b,{delay:60}); ev.push("typed"+b+"@"+(Date.now()-t0)); for(let j=0;j<5;j++){ if(b<=2) await page.screenshot({path:SH+`40-${tag}-b${b}-${j}.png`,clip:{x:960,y:44,width:540,height:80}}); await sleep(b<=2?130:200); const d=disk(P); if(d!==prev){ev.push("disk@"+(Date.now()-t0)); prev=d;} } }
+ for(let j=0;j<8;j++){ await sleep(200); const d=disk(P); if(d!==prev){ev.push("disk@"+(Date.now()-t0)); prev=d;} }
+ const s=await page.evaluate(()=>{clearInterval(window.__i); return window.__s;}); log(tag,ev.join(" "),"\n  "+s.map(x=>x.join("ms ")).join("\n  ")); };
+await clickAt(page,"Third paragraph",12); await sample("visual");

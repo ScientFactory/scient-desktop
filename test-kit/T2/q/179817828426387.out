@@ -1,0 +1,9 @@
+FAILED locator.getAttribute: Timeout 6000ms exceeded.
+Call log:
+  - waiting for locator('[role="treeitem"][data-item-path="inc"], [role="treeitem"][data-item-path="inc/"]').first()
+
+    at Module.go (/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/lib.mjs:87:92)
+    at async Module.go2 (/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/h.mjs?1798178284361:13:11)
+    at async Module.default (/Users/yaacov/REPOs/ScientFactory/reviews/latex-vis
+errors [] seconds 11.925
+@@DONE

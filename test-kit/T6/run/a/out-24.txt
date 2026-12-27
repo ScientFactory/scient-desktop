@@ -1,0 +1,7 @@
+C box "\\begin{equation}\\label{eq:two}\nF = m a\n\\end{equation}"
+C second apply: open? 0 | Edit pending
+E = M c^2 / F = m b
+inline box "$x^2 + y^2 = z^2$"
+after esc open? 0 File status: Saved DIV|Visual LaTeX document editor|tiptap ProseMirror scient-latex-visual-document ProseMirror-
+reopened "$x^2 + y^2 = z^2$" Edit pending
+-- 13.2 s

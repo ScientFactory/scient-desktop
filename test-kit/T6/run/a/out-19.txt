@@ -1,0 +1,7 @@
+eqs 2
+status at open File status: The project still has unsaved changes. Check the included files for save notices.
+
+focus TEXTAREA|Selection LaTeX|
+Cancel [button] 1364,799,58,28
+Apply [button] 1431,799,51,28
+-- 5.6 s

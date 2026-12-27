@@ -1,0 +1,8 @@
+1500 table Label × Section by 31px; tab:one × 105 words by 51px
+1500 figure no overlap
+1100 table \begin{tikzpicture}
+\draw[-> × Rows & columns by 21px; \begin{tikzpicture}
+\draw[-> × Cells by 59px; \begin{tikzpicture}
+\draw[-> × Appearance by 64px; Edit table caption × Section by 36px; Edit table caption × 105 words by 8px; Label × 105 words by 31px; tab:one × 105 words by 7px
+1100 figure fig:one × Section by 43px
+-- 4.0 s

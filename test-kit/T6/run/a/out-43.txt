@@ -1,0 +1,19 @@
+source typed1@644 disk@1224 typed2@2284 disk@2958 typed3@3899 typed4@5330 
+  282ms Pending [The project still has unsaved changes. Check the included files for save notices.] badge=Rebuild required modeX=1278
+  1214ms Saved [Saved] badge=Rebuild required modeX=1278
+  1945ms Pending [The project still has unsaved changes. Check the included files for save notices.] badge=Rebuild required modeX=1278
+  2972ms Saved [Saved] badge=Rebuild required modeX=1278
+  3479ms Pending [The project still has unsaved changes. Check the included files for save notices.] badge=Rebuild required modeX=1278
+[
+ {
+  "line": 9,
+  "before": "\"Third paragraph describes lanterns that light the harbour at night.\"",
+  "after": "\"Third paragr w1 w2 w3 w4aph describes lanterns that light the harbour at night.\""
+ },
+ {
+  "line": 19,
+  "before": "\"Closing words after the equations.\"",
+  "after": "\"Closing words aft w1 w2er the equations.\""
+ }
+]
+-- 11.2 s

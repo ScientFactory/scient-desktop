@@ -1,0 +1,22 @@
+Rename main.tex
+Root / Root text, see 2 and Section 2. / One / Chapterone body text. / Twiceword body text. / Between. / Twiceword body text. / Goneword body text. / Rowcell a / 	 / b / Rowcell c / 	 / d / End text.
+
+### rename label sec:one in the footer
+STEP ERROR TimeoutError: locator.click: Timeout 6000ms exceeded.
+Call log:
+  - waiting for getByRole('button', { name: /^Label/ }).last()
+
+(no change)
+status: File status: Saved
+messages: Saved || Heading 1
+main refs: Root text, see \ref{sec:one} and Section~\ref{sec:one}. | messages Saved || Heading 1
+
+### edit a chapter included twice
+
+-1: "Twiceword body text."
++1: "TwicewordY body text."
+status: File status: Saved
+messages: Saved || Body text
+both places show it: 2
+errors [] seconds 24.013
+@@DONE

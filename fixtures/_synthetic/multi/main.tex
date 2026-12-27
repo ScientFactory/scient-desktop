@@ -1,0 +1,15 @@
+\documentclass{report}
+\usepackage{amsmath,graphicx,hyperref}
+\usepackage[numbers]{natbib}
+\input{preamble}
+\title{Multi-file thesis}
+\author{C. Tester}
+\begin{document}
+\maketitle
+\tableofcontents
+\include{chapters/intro}
+\include{chapters/methods}
+\input{chapters/results}
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}

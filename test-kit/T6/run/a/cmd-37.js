@@ -1,0 +1,5 @@
+const D=async(tag)=>log(tag+":", (await dock(page)).replace(/.*?up to 4 MiB per review\. ⏎ /,"").slice(0,900));
+const cb=page.locator(".scient-latex-dock-tool input[type=checkbox]"); if(await cb.nth(1).isChecked()) await cb.nth(1).uncheck(); await cb.nth(0).check(); await page.getByRole("button",{name:"Compare selected"}).click(); await sleep(300); await page.getByRole("button",{name:"Accept selected"}).click(); await sleep(900); await saved(page); log("Pears after \\item:", await alerts(page), JSON.stringify(lineDiff(state.list,disk(FX+"edge/list.tex"))));
+await page.getByRole("button",{name:"Show history"}).click(); await sleep(300); await D("history"); await pshot(page,"36-history");
+await page.reload(); await page.waitForTimeout(3500); await open2(page,"T6-edge","list.tex"); await tools(page); await docItem(page,"Local review"); await D("after reload"); 
+await page.getByRole("button",{name:"Delete local review"}).click(); await sleep(400); log("delete asks?", await items(page)); await D("after delete click"); await pshot(page,"36-delete");

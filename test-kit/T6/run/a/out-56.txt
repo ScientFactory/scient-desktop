@@ -1,0 +1,15 @@
+Source [button] 1093,96,53,22 st=false
+Split [button] 1147,96,40,22 st=true
+Visual [button] 1187,96,48,22 st=false
+PDF [button] 1236,96,37,22 st=false
+Page number [input] 1317,95,26,24
+Fit width, zoom 30% [button] 1374,96,40,23
+Rebuild PDF [button] 1434,95,28,24
+More PDF actions [button] 1464,93,28,28
+Insert math or symbol [button] 1184,130,26,26
+Resize LaTeX preview [separator] 1228,126,8,824
+in split {"source":[9236,false],"pdf":[1361,false]}
+after scrolling source {"source":[4236,false],"pdf":[1361,false]} {"source":[1516,false],"pdf":[1001,false]} {"source":[-2644,false],"pdf":[390,true]}
+{ t: 'Sentence marker S3P4', x: 1053.5625, y: 401.75 }
+clicked S3P4 {"source":[396,true],"pdf":[890,true]}
+-- 4.1 s

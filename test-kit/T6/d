@@ -1,0 +1,10 @@
+#!/bin/bash
+# d start <name> [json opts] | d stop <name> | d <name> < snippet
+K=/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6
+N=~/.local/share/scient-node/node-v26.15.1-darwin-arm64/bin/node
+if [ "$1" = start ]; then D=$K/run/$2; rm -rf $D; mkdir -p $D; nohup $N $K/driver.mjs $D "$3" > $D/log 2>&1 & 
+ D=$K/run/$2; for i in $(seq 1 900); do [ -f $D/ready ] && { echo ready; exit; }; sleep 0.1; done; echo not ready; cat $D/log; exit 1; fi
+if [ "$1" = stop ]; then D=$K/run/$2; touch $D/stop; for i in $(seq 1 100); do [ -f $D/ended ] && { echo ended; exit; }; sleep 0.1; done; echo "still open"; exit 1; fi
+D=$K/run/$1; [ -f $D/ended ] && { echo DRIVER ENDED; exit 1; }
+n=$(( $(ls $D | grep -c '^cmd-') + 1 )); cat > $D/tmp.js && mv $D/tmp.js $D/cmd-$n.js
+for i in $(seq 1 650); do [ -f $D/out-$n.txt ] && { cat $D/out-$n.txt; exit; }; [ -f $D/ended ] && { echo DRIVER ENDED; exit 1; }; sleep 0.1; done; echo "NO ANSWER"

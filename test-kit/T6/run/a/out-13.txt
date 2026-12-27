@@ -1,0 +1,10 @@
+1500 {"font":13.2835,"scale":0.602,"zoom":1,"shownFontPx":7.99,"rectH":9.67,"rectW":95.9,"panel":540,"zoomLabel":"Fit width, zoom 60%"}
+1300 {"font":13.2835,"scale":0.602,"zoom":1,"shownFontPx":7.99,"rectH":9.67,"rectW":95.9,"panel":540,"zoomLabel":"Fit width, zoom 60%"}
+1100 {"font":13.2835,"scale":0.529,"zoom":1,"shownFontPx":7.02,"rectH":8.49,"rectW":84.3,"panel":480,"zoomLabel":"Fit width, zoom 53%"}
+900 {"font":13.2835,"scale":0.404,"zoom":1,"shownFontPx":5.37,"rectH":6.49,"rectW":64.4,"panel":900,"zoomLabel":"Fit width, zoom 41%"}
+700 {"font":13.2835,"scale":0.382,"zoom":1,"shownFontPx":5.08,"rectH":6.14,"rectW":60.9,"panel":700,"zoomLabel":"Fit width, zoom 38%"}
+max 1500 {"font":13.2835,"scale":1.458,"zoom":1,"shownFontPx":19.36,"rectH":23.41,"rectW":232.4,"panel":1500,"zoomLabel":"Fit width, zoom 146%"}
+max 1100 {"font":13.2835,"scale":0.969,"zoom":1,"shownFontPx":12.87,"rectH":15.57,"rectW":154.5,"panel":1100,"zoomLabel":"Fit width, zoom 97%"}
+max 900 {"font":13.2835,"scale":0.725,"zoom":1,"shownFontPx":9.63,"rectH":11.65,"rectW":115.6,"panel":900,"zoomLabel":"Fit width, zoom 73%"}
+max 700 {"font":13.2835,"scale":0.798,"zoom":1,"shownFontPx":10.6,"rectH":12.82,"rectW":127.3,"panel":700,"zoomLabel":"Fit width, zoom 80%"}
+-- 21.1 s

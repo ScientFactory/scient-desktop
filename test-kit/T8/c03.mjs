@@ -1,0 +1,2 @@
+import * as X from "./x.mjs"; const n = "whitespace.tex";
+await X.run({}, async ({ page }) => { X.reset(n); const h = X.hash(X.f(n)); await X.next(page, n, "Source"); for (const m of ["Split", "Visual", "PDF", "Source", "Visual"]) { await page.getByRole("button", { name: m, exact: true }).first().click(); await X.sleep(1300); } await X.sleep(20000); X.log("after 20 s", X.hash(X.f(n)) === h, await X.status(page)); }, 60000);

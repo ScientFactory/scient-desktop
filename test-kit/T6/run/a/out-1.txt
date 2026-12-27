@@ -1,0 +1,18 @@
+open 6817
+== Insert
+<menu> 1125,159,181,376 :: Figure | Table | Result | Code block | Literal text | References | Theorems & proofs | Document blocks | Page break | Long quotation | Left-aligned text | Right-aligned text | Part
+subs Table | References | Theorems & proofs | Document blocks
+  focus DIV|Visual LaTeX document editor|tiptap ProseMirror scient-latex-visual-document ProseMirror-
+== Math
+<menu> 1196,159,156,202 :: Inline math | Display math | Aligned equations | Brackets | Matrix | Cases | Symbols & structures
+subs Brackets | Matrix
+  focus DIV|Visual LaTeX document editor|tiptap ProseMirror scient-latex-visual-document ProseMirror-
+== List: None
+<menu> 1263,159,180,97 :: Bullet list ⏎ ⇧⌘8 | Numbered list ⏎ ⇧⌘7 | No list (✓)
+subs 
+  focus DIV|Visual LaTeX document editor|tiptap ProseMirror scient-latex-visual-document ProseMirror-
+== Document
+<menu> 1314,159,165,324 :: Title & authors | Document settings | References | Find & Replace ⏎ ⌘F | Writing checks | Local review | Local suggestions | Compiler | Export | Save as template… | Keyboard shortcuts
+subs Title & authors | Document settings | Compiler | Export
+  focus DIV|Visual LaTeX document editor|tiptap ProseMirror scient-latex-visual-document ProseMirror-
+-- 13.9 s

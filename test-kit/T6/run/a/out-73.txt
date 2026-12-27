@@ -1,0 +1,13 @@
+## Figure | focus INPUT|Find project image|scient-writing-search | popup: <dialog> 510,193,480,564 :: Insert a figure |  | Find project image | Refresh images | Describe the figure | Figure width |  | Cancel | Insert figure (disabled) | Close | alerts 
+   source + []
+## Result | focus INPUT|Search results|h-8.5 w-full min-w-0 rounded-[inherit] px-[calc(- | popup: <dialog> 510,356,480,238 :: Insert a result | Search results | Close | alerts 
+   source + []
+## Code block | focus BUTTON|Back|[&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-point | popup: <null> 951,25,65,25 ::  | alerts 
+   source + ["\\usepackage{listings}","\\begin{lstlisting}","\\end{lstlisting}"]
+## Literal text | focus TEXTAREA|Literal text|scient-latex-listing-editor | popup:  | alerts 
+   source + ["\\begin{verbatim}","\\end{verbatim}"]
+## Page break | focus DIV|Visual LaTeX document editor|tiptap ProseMirror scient-latex-visua | popup:  | alerts 
+   source + ["\\newpage"]
+## Part | focus TEXTAREA|Part title| | popup:  | alerts 
+   source + ["\\part{}"]
+-- 19.3 s

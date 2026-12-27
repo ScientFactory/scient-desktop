@@ -1,0 +1,6 @@
+Rename ms.tex visual up after 12.306
+BEFORE {"len":5937,"first":"[hochreiter1997] [gruEval14] [sutskever14, bahdanau2014neural, cho2014learning] [wu2016google,luong2015effective,jozefowicz2016exploring] [Kuchaiev2017Factorization] [shazeer2017outrageously] [bahdanau2014neural, structuredAttentionNetworks] [decomposableAttnModel] [extendedngpu] [NalBytenet2017] [JonasFaceNet2017] [hochreiter2001gradient] [sec:attention] [sukhbaatar2015] [neural_gpu, NalBytenet2017] [JonasFaceNet2017] [scale=0.6]","raw":"\\maketitle \\begin \\centering \\includegraphics \\caption \\label \\end"}
+BUILD 27-1706.03762-pdf 6.07s 1 warning | Rebuild | building block, computing hidden representations in parallel for all input and output positions. In
+AFTER {"len":5937,"first":"[hochreiter1997] [gruEval14] [sutskever14, bahdanau2014neural, cho2014learning] [wu2016google,luong2015effective,jozefowicz2016exploring] [Kuchaiev2017Factorization] [shazeer2017outrageously] [bahdanau2014neural, structuredAttentionNetworks] [decomposableAttnModel] [extendedngpu] [NalBytenet2017] [JonasFaceNet2017] [hochreiter2001gradient] [sec:attention] [sukhbaatar2015] [neural_gpu, NalBytenet2017] [JonasFaceNet2017] [scale=0.6]","raw":"\\maketitle \\begin \\centering \\includegraphics \\caption \\label \\end"}
+errors [] seconds 27.809
+@@DONE

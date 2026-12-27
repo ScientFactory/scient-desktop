@@ -1,0 +1,9 @@
+visual bursts end at 238,1088,2842,3518 
+  53 Saved | Saved | oklab(0.213421 0.00000970811 0.00000427663)
+ERROR locator.click: Timeout 3000ms exceeded.
+Call log:
+  - waiting for locator('.cm-line').filter({ hasText: 'Text between' }).first()
+
+    at eval (<anonymous>:11:103)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/driver.mjs:21:5
+-- 15.6 s

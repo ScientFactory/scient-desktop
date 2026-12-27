@@ -1,0 +1,16 @@
+import * as L from "./lib2.mjs";
+import { copyFileSync } from "node:fs"; const S = `${L.FX}/synth`, E = `${L.FX}/edge`;
+copyFileSync(`${L.FX}/_pristine/synthetic/crlf.tex`, `${S}/crlf.tex`); for (const f of ["whitespace.tex", "crlf-umap.tex"]) copyFileSync(`${L.FX}/_pristine/edge/${f}`, `${E}/${f}`);
+const { browser, page, errors } = await L.openApp({ width: 1700, height: 1000 });
+await L.open(page, "T5-synth", "crlf.tex", 10000);
+await L.tell(page, "crlf visual word", S, () => L.typeAfter(page, "First paragraph", " VIS"));
+await L.tell(page, "crlf visual Enter", S, async () => { await L.typeAfter(page, "CRLF line.", ""); await page.keyboard.press("Enter"); await page.keyboard.type("New paragraph"); });
+await L.tell(page, "crlf visual list Enter", S, async () => { await L.typeAfter(page, "Two", ""); await page.keyboard.press("Enter"); await page.keyboard.type("Three"); });
+console.log("  ", L.eol(`${S}/crlf.tex`)); await L.setMode(page, "Source");
+await L.tell(page, "crlf source line+new lines", S, async () => { await L.src(page, "Second paragraph", " SRC"); await page.keyboard.press("Enter"); await page.keyboard.type("Added line"); });
+console.log("  ", L.eol(`${S}/crlf.tex`), JSON.stringify(L.disk(`${S}/crlf.tex`)));
+await L.open(page, "T5-edge", "whitespace.tex", 10000);
+await L.tell(page, "whitespace word", E, () => L.typeAfter(page, "Last paragraph", " X"));
+await L.tell(page, "whitespace undo by delete", E, async () => { await page.keyboard.press("Backspace"); await page.keyboard.press("Backspace"); });
+console.log("  whitespace.tex same as pristine:", L.sha(`${E}/whitespace.tex`) === L.sha(`${L.FX}/_pristine/edge/whitespace.tex`));
+console.log(JSON.stringify(L.errs(errors))); await L.close(browser);

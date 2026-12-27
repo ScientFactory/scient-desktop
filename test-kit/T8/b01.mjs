@@ -1,0 +1,14 @@
+import * as X from "./x.mjs"; const { log } = X; const n = process.argv[2] || "crlf2.tex";
+await X.run({}, async ({ page }) => { await X.next(page, n, "Visual"); await X.big(page); await X.tools(page); const e = () => JSON.stringify(X.eol(X.f(n))); log("start", e(), X.d(n));
+  const S = async (name, fn) => { await X.step(page, n, name, fn, 900); log("      ", e()); };
+  const end = async (t) => { await X.click(page, t, { end: true }); await X.key(page, "Meta+ArrowRight"); };
+  await S("type in a paragraph", async () => { await end("Second paragraph"); await X.type(page, " Typed."); });
+  await S("Enter, new paragraph", async () => { await X.key(page, "Enter"); await X.type(page, "Brand new paragraph."); });
+  await S("list item", async () => { await end("Two"); await X.key(page, "Enter"); await X.type(page, "Three"); });
+  await S("table row below", async () => { await X.click(page, "Beta"); await X.menu(page, "Rows & columns", /^Rows/, /below/i); }); 
+  await S("type in new row", async () => { await X.key(page, "ArrowDown"); await X.type(page, "Gamma"); });
+  await S("equation", async () => { await end("Closing"); return (await X.menu(page, "Math", /display|equation/i)).slice(0, 200); }); await S("type in it", async () => { await X.type(page, "z+1"); await X.key(page, "Escape"); });
+  await S("paste two paragraphs", async () => { await end("Brand new"); await X.paste(page, " Pasted one.\n\nPasted two."); });
+  await X.shot(page, "b01-" + n); const last = X.disk(X.f(n)); X.fs.writeFileSync(X.FX + "main/after-" + n + ".txt", last);
+  await S("undo all", async () => { await X.key(page, "Meta+z", 30); }); log("undo ->", X.dn(n)); await S("redo all", async () => { await X.key(page, "Meta+Shift+z", 30); }); log("redo same:", X.disk(X.f(n)) === last);
+}, 85000);

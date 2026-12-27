@@ -1,0 +1,22 @@
+cmd+s 1 focus BODY|| composer "ZZq1"
+cmd+s 2 focus BODY|| composer "ZZq1q2"
+st File status: The project still has unsaved changes. Check the included files for save notices.
+table apply open? 1 | Rebuild required | This changes protected structure. Keep the draft and edit the structure in Source.
+[
+ {
+  "line": 9,
+  "before": "\"Third paragraph describes lanterns that light the harbour at night.\"",
+  "after": "\"Third paragraph describes lanterns that light the harbour at night. T1.\""
+ },
+ {
+  "line": 13,
+  "before": "\"E = m c^2\"",
+  "after": "\"E = M c^2\""
+ },
+ {
+  "line": 17,
+  "before": "\"F = m a\"",
+  "after": "\"F = m b\""
+ }
+]
+-- 10.7 s

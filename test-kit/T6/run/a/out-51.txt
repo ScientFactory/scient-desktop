@@ -1,0 +1,46 @@
+
+algorithm.sty:11: TeX warning
+main.tex:47
+! LaTeX Error: File `bclogo.sty' not found.
+You have requested package `xypic', but the package provides `xy'.
+! LaTeX Error: File `bclogo.sty' not found..
+Missing LaTeX package 'bclogo'. Install it with your TeX distribution (tlmgr install bclogo, or the MiKTeX Console), then rebuild.
+---
+algorithm.sty:11: TeX warning
+main.tex:47
+! LaTeX Error: File `bclogo.sty' not found.
+You have requested package `xypic', but the package provides `xy'.
+! LaTeX Error: File `bclogo.sty' not found..
+Missing LaTeX package 'bclogo'. Install it with your TeX distribution (tlmgr install bclogo, or the MiKTeX Console), then rebuild.
+---
+algorithm.sty:11: TeX warning
+main.tex:47
+! LaTeX Error: File `bclogo.sty' not found.
+You have requested package `xypic', but the package provides `xy'.
+! LaTeX Error: File `bclogo.sty' not found..
+Missing LaTeX package 'bclogo'. Install it with your TeX distribution (tlmgr install bclogo, or the MiKTeX Console), then rebuild.
+---
+algorithm.sty:11: TeX warning
+---
+algorithm.sty:11: TeX warning
+---
+main.tex:47
+! LaTeX Error: File `bclogo.sty' not found.
+---
+main.tex:47
+! LaTeX Error: File `bclogo.sty' not found.
+---
+main.tex:47
+---
+! LaTeX Error: File `bclogo.sty' not found.
+---
+You have requested package `xypic', but the package provides `xy'.
+---
+You have requested package `xypic', but the package provides `xy'.
+---
+! LaTeX Error: File `bclogo.sty' not found..
+---
+! LaTeX Error: File `bclogo.sty' not found..
+---
+Missing L
+-- 1.0 s

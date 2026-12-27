@@ -1,0 +1,3 @@
+caret in text Fit width, zoom 68% -> Fit width, zoom 68% -> Fit width, zoom 68% | DIV|Visual LaTeX document editor|tiptap ProseMirror scient-latex-visual-document ProseMirror-
+focus on zoom button Fit width, zoom 68% -> Fit width, zoom 70% -> Fit width, zoom 65% | BUTTON|Zoom in (Option+Up)|scient-pdf-toolbar-button scient-pdf-action-zoom-step
+-- 2.7 s

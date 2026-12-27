@@ -1,0 +1,4 @@
+PDF after edit 1 23: z: → 357:Building… · Previous PDF z: → 998: z:
+PDF after edit 2 22: z: → 176:Building… · Previous PDF z: → 482: z:
+manual rebuild 3: z: → 155:Building… · Previous PDF z: → 615:Publishing… · Previous PDF z: → 2151:Rebuild required z:M1M
+-- 25.5 s

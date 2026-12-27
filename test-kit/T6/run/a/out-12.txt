@@ -1,0 +1,13 @@
+hebrew:  in Source ⏎ Ready for review. Nothing applied. ⏎ Translate to Hebrew · pending ⏎ sugg.tex · 77–108 ⏎ Translate this sentence please. ⏎ No local example for this wording. Select another passage. ⏎ Dismiss advice
+shorten: Ready for review. Nothing applied. ⏎ Shorten · pending ⏎ sugg.tex · 52–71 ⏎ in order to measure ⏎ to measure ⏎ Accept change ⏎ Reject change ⏎ Translate to Hebrew · pending ⏎ sugg.tex · 77–108 ⏎ Translate this sentence please. ⏎ No local example for this wording. Select another passage. ⏎ Dismiss advice
+accept btn Accept change
+Local suggestions ⏎ Private demo · No model or network ⏎ Close suggestions ⏎ Selected excerpts only. Kept in memory until cleared or the editor closes. ⏎ Use selection ⏎ Rewrite ⏎ Shorten ⏎ Explain ⏎ Translate to Hebrew ⏎ Translate to English ⏎ Check notation ⏎ Check references ⏎ Draft theorem ⏎ Suggest equation ⏎ Compare excerpts ⏎ Generate locally ⏎ Clear session ⏎ sugg.tex · 52–71 ⏎ in order to measure ⏎ Locate in Source ⏎ Accepted into the document draft. Undo is available. ⏎ Shorten · accepted ⏎ sugg.tex · 52–71 ⏎ in order to measure ⏎ to measure ⏎ Translate to Hebrew · pending ⏎ sugg.tex · 77–108 ⏎ Translate this sentence please. ⏎ No local example for this wording. Select another passage. ⏎ Dismiss advice
+\documentclass{article}
+\begin{document}
+We do this to measure it.
+
+Translate this sentence please.
+\end{document}
+
+esc closes? 634 DIV|Visual LaTeX document editor|tiptap ProseMirror scient-latex-visual-document ProseMirror-
+-- 12.0 s

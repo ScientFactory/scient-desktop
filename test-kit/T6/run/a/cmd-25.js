@@ -1,0 +1,7 @@
+const apply=()=>page.getByRole("button",{name:"Apply",exact:true}).last().click(); const cancel=async()=>{const c=page.getByRole("button",{name:"Cancel",exact:true}).last(); if(await c.isVisible().catch(()=>0)) await c.click(); await sleep(200);};
+const openEd=async()=>{ await page.getByRole("button",{name:"Edit LaTeX"}).last().click(); await page.getByLabel("Selection LaTeX").waitFor(); };
+await cancel(); await sleep(200);
+// reproduce Cmd+S twice, clean
+for (const r of [1,2]) { await eq(page,1); await openEd(); await page.getByLabel("Selection LaTeX").click(); await page.keyboard.press("Meta+s"); await sleep(300); const f=await focus(page); await page.keyboard.type("q"+r); await sleep(200); log("cmd+s",r,"focus",f,"composer",JSON.stringify(await page.evaluate(()=>[...document.querySelectorAll("[contenteditable=true]")].filter(e=>!e.closest(".scient-latex-visual-document")).map(e=>e.innerText.slice(0,40)).join("|")))); await cancel(); }
+// table and tabular Edit LaTeX, after typing (second object kind)
+await typeAt(page,"Third paragraph"," T1."); await page.getByText("C",{exact:true}).first().click().catch(e=>log("no cell")); await sleep(300); log("st",await fileStatus(page)); await pshot(page,"26-table-footer"); await openEd(); await sleep(1500); await boxReplace(page,"C &","CC &"); await apply(); await sleep(400); log("table apply open?",await page.getByLabel("Selection LaTeX").count(),"|",await alerts(page)); await cancel(); await saved(page); log(diff("edge/review.tex","review.tex"));

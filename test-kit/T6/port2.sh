@@ -1,0 +1,1 @@
+~/.local/share/scient-node/node-v26.15.1-darwin-arm64/bin/node /Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/port.mjs 2>/dev/null | grep -v "^pair failed" || echo "still down"

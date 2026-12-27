@@ -1,0 +1,8 @@
+M2 again: Delete local review ⏎ Recorded locally. The document is unchanged. ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected ⏎ A ⏎ review.tex · 181–202 ⏎ open ⏎ cond paragraph mentions turtles moving slowly over the sand. ⏎ Third p ⏎ Is slowly right? ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ Resolve ⏎ A ⏎ review.tex · 245–253 ⏎ open ⏎ ird paragraph describes lanterns that light the harbour  ⏎ second try ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ Resolve
+ERROR locator.click: Timeout 3000ms exceeded.
+Call log:
+  - waiting for getByRole('button', { name: 'Cancel', exact: true })
+
+    at eval (<anonymous>:8:267)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/driver.mjs:21:5
+-- 6.2 s

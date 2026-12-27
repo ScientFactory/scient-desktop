@@ -1,0 +1,73 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath,graphicx,booktabs,hyperref,tikz}
+\newtheorem{theorem}{Theorem}
+\title{Structure \textbf{stress} paper}
+\author{A. Tester \and B. Tester}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+An abstract with \emph{emphasis} and a footnote\footnote{Footnote text.}.
+\end{abstract}
+\tableofcontents
+\section{Blocks after display math}
+Paragraph before the first display.
+\[ a = b + c \]
+\begin{itemize}
+\item Alpha item with \textbf{bold} text
+\item Beta item
+  \begin{enumerate}
+  \item Nested one
+  \item Nested two
+  \end{enumerate}
+\end{itemize}
+\[ d = e + f \]
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.4\textwidth]{missing-figure.png}
+\caption{A figure whose file is missing.}\label{fig:one}
+\end{figure}
+\[ g = h + i \]
+\begin{equation} j = k + l \end{equation}
+\[ m = n + o \]
+\begin{table}[h]
+\centering
+\begin{tabular}{lrr}
+\toprule
+Name & Value & Error \\
+\midrule
+\textbf{First} & 1.0 & 0.1 \\
+Second & 2.0 & 0.2 \\
+\multicolumn{2}{l}{Merged} & 0.3 \\
+\bottomrule
+\end{tabular}
+\caption{A table.}\label{tab:one}
+\end{table}
+Paragraph after the table, citing Figure~\ref{fig:one} and Table~\ref{tab:one}.
+
+\section{Section with \texorpdfstring{$\alpha$}{alpha} settings}
+\renewcommand{\arraystretch}{1.3}
+\setlength{\parindent}{0pt}
+Text in a section that changes settings. % trailing comment
+% a full-line comment the editor must keep
+Second line of the same paragraph with ``quotes'', an en--dash, 100\% and a tilde~space.
+
+\subsection{Theorem}
+\begin{theorem}\label{thm:main}
+For all $x$ we have $x^2 \ge 0$.
+\end{theorem}
+\begin{proof}
+Obvious.
+\end{proof}
+\begin{verbatim}
+raw   text  \that{must} stay % as is
+\end{verbatim}
+\begin{tikzpicture}
+\draw[->] (0,0) -- (2,1) node[right] {$v$};
+\draw (0,0) circle (0.5);
+\end{tikzpicture}
+
+\section*{Unnumbered}
+\paragraph{Run-in heading} Text after a run-in heading.
+\unknownmacro{argument} and \begin{weirdenv}content\end{weirdenv}
+\end{document}

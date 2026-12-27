@@ -1,0 +1,8 @@
+text → no menu | foot: Figure caption | Table caption | Go to Figure 1 | Go to Table 1 | Literal text
+heading → no menu | foot: Figure caption | Table caption | Go to Figure 1 | Go to Table 1 | Literal text
+formula → no menu | foot: Figure caption | Table caption | Go to Figure 1 | Go to Table 1 | Literal text | Edit LaTeX | Numbered
+table → no menu | foot: Literal text | Edit LaTeX | Rows & columns | Cells | Appearance | Edit table caption | Table reference label
+figure → no menu | foot: Literal text | Edit LaTeX | Replace figure image | Figure appearance | Edit figure caption | Figure reference label
+list → no menu | foot: Figure caption | Table caption | Go to Figure 1 | Go to Table 1 | Literal text
+tikz → no menu | foot: Edit LaTeX
+-- 21.9 s

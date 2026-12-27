@@ -1,0 +1,3 @@
+const tl=async(n)=>{ const t0=Date.now(); let last="",o=[]; for(let i=0;i<n;i++){ const a=(await alerts(page))+" z:"+await page.evaluate(()=>[...document.querySelectorAll(".textLayer span")].map(e=>(e.textContent.match(/M\d+M/)||[])[0]).filter(Boolean).join()); if(a!==last){o.push((Date.now()-t0)+":"+a); last=a;} await sleep(150);} return o.join(" → "); };
+for (const r of [1,2]) { await setMode(page,"Visual"); await clickAt(page,"Sentence marker S1P1",8); await page.keyboard.type("M"+r+"M",{delay:20}); await saved(page); if(r===2) await sleep(1500); await page.getByRole("button",{name:"PDF",exact:true}).first().click(); log("PDF after edit",r, await tl(45)); }
+await page.getByRole("button",{name:/Rebuild PDF/}).click(); log("manual rebuild", await tl(35));

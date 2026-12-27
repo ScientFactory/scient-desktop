@@ -1,0 +1,6 @@
+M2 fast 1 status at start: File status: The project still has unsaved changes. Check the included files for save notices. | result: The selected text or file changed. Compare again or reattach. 
+M2 fast 2 status at start: File status: The project still has unsaved changes. Check the included files for save notices. | result: The selected text or file changed. Compare again or reattach. 
+locate, only later text edited | selection:  | Rebuild required
+locate, both sides edited | selection:  | Rebuild required | The selected text or file changed. Compare again or reattach.
+M3: Delete local review ⏎ The selected text or file changed. Compare again or reattach. ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected ⏎ A ⏎ review.tex · 181–202 ⏎ open ⏎ cond paragraph mentions turtles moving slowly over the sand. ⏎ Third p ⏎ Is slowly right? ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ Resolve ⏎ A ⏎ review.tex · 245–253 ⏎ open ⏎ ird paragraph describes lanterns that light the harbour  ⏎ second try ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ Resolve
+-- 7.4 s

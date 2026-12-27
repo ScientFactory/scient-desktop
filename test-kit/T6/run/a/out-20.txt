@@ -1,0 +1,14 @@
+status now File status: Saved
+tag TEXTAREA/\begin{equation}\label{eq:one}
+E = m c^2
+\end{equation}
+alerts Visual has input that has not reached the project file. | The source or its owner changed. Copy this draft before reopening the current selection. | Body text. Editing draft
+panel open? 1
+[
+ {
+  "line": 5,
+  "before": "\"First paragraph talks about apples and pears in the garden.\"",
+  "after": "\"First paragraph talks about apples and  Typed.pears in the garden.\""
+ }
+]
+-- 4.1 s

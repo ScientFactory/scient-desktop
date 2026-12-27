@@ -1,0 +1,10 @@
+const go=async(id,label,start,ks,typed="x")=>{ await reset(page,state,"text"); await start(); await keys(page,...ks); await wait(page,200); const s=await sel(page); if(typed) await type(page,typed); await saved(page,"text"); log(`${label}\n   ${brief(s)}${change("text",id)}\n   note ${await note(page)}`); };
+const cap=async()=>{ const c=page.locator(".scient-latex-visual-document [data-latex-cell=caption], .scient-latex-visual-document figcaption .scient-latex-inline-field-content, .scient-latex-visual-document [class*=caption] .scient-latex-inline-field-content").first(); const b=await c.boundingBox(); await page.mouse.click(b.x+40,b.y+b.height/2); await wait(page,300); };
+await go("h-body-down","body: Meta+Down, x",()=>caret(page,"charlie",3),["Meta+ArrowDown"]);
+await go("h-body-up","body: Meta+Up, x",()=>caret(page,"Romeo",3),["Meta+ArrowUp"]);
+await go("h-cell-down","cell: Meta+Down, x",()=>clickCell(page,"Bob"),["Meta+ArrowDown"]);
+await go("h-cell-up","cell: Meta+Up, x",()=>clickCell(page,"Bob"),["Meta+ArrowUp"]);
+await go("h-cell-cend","cell: Ctrl+End, x",()=>clickCell(page,"Bob"),["Control+End"]);
+await go("h-cap-down","caption: Meta+Down, x",cap,["Meta+ArrowDown"]);
+await go("h-cap-up","caption: Meta+Up, x",cap,["Meta+ArrowUp"]);
+await go("h-cap-cend","caption: Ctrl+End, x",cap,["Control+End"]); await shot(page,"h-cap-cend");

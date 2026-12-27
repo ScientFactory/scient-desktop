@@ -1,0 +1,59 @@
+Rename misc1.tex
+Misc / Before bv. / \begin{BVerbatim}
+
+### type after Before bv
+
+-5: "Before bv."
++5: "Before bvX."
+status: File status: Saved
+messages: Saved || Body text
+
+### type after Afterbv
+STEP ERROR Error: text not found: Afterbv
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+
+### type after Afterlst
+STEP ERROR Error: text not found: Afterlst
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+
+### type after Afterdef
+STEP ERROR Error: text not found: Afterdef
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+
+### type after Afteriffalse
+STEP ERROR Error: text not found: Afteriffalse
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+
+### type after Lastone
+STEP ERROR Error: text not found: Lastone
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+
+### select source block and Delete: code % \input
+STEP ERROR Error: text not found: code % \input
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+
+### select source block and Delete: \newcommand{\late}
+STEP ERROR Error: text not found: \newcommand{\late}
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+
+### select source block and Delete: hidden words
+STEP ERROR Error: text not found: hidden words
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+errors [] seconds 41.316
+@@DONE

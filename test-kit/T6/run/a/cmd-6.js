@@ -1,0 +1,6 @@
+// second reproduction on another file + the one phrase family that works
+await page.getByRole("button",{name:"Clear session"}).click(); await sleep(200); await page.getByRole("button",{name:"Close suggestions"}).click(); await sleep(200);
+fs.writeFileSync(FX+"edge/sugg.tex","\\documentclass{article}\n\\begin{document}\nWe do this in order to measure it.\n\nTranslate this sentence please.\n\\end{document}\n");
+await open(page,"T6-edge","sugg.tex"); await docItem(page,"Local suggestions");
+for (const [ph,a] of [["Translate this sentence please.","hebrew"],["in order to measure","shorten"]]) { await selectPhrase(page,ph); await page.getByRole("button",{name:"Use selection"}).click(); await sleep(300); await page.getByLabel("Suggestion action").selectOption(a); await page.getByRole("button",{name:"Generate locally"}).click(); await sleep(500); log(a+": "+(await dock(page)).slice(430,900)); }
+await pshot(page,"09-sugg-edit"); const acc=page.getByRole("button",{name:/Accept|Apply/}).last(); log("accept btn", await acc.innerText().catch(()=>"none")); await acc.click().catch(e=>log("no accept")); await sleep(2500); log(await dock(page)); log(disk(FX+"edge/sugg.tex")); await page.keyboard.press("Escape"); await sleep(300); log("esc closes?", (await dock(page)).length, await focus(page));

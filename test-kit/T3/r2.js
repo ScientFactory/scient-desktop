@@ -1,0 +1,9 @@
+const slow=async(x,y)=>{ await page.mouse.move(x-30,y-4); await wait(page,60); await page.mouse.move(x,y,{steps:4}); await page.mouse.down(); await wait(page,110); await page.mouse.up(); await wait(page,500); };
+const shape=async()=>{ const s=await sel(page); return s.text?"SELECTED "+JSON.stringify(s.text.slice(0,30)+"…"+s.text.slice(-25)):"caret "+JSON.stringify(s.near)+"@"+s.off; };
+const pos=()=>page.evaluate(()=>[...document.querySelectorAll(".scient-latex-visual-document > *")].filter(e=>/^(After the|Romeo|Last)/.test(e.innerText)).map(e=>e.innerText.slice(0,6)+":"+Math.round(e.getBoundingClientRect().top)).join(" "));
+await reset(page,state,"text");
+for(const [t,o] of [["Romeo sierra",8],["After the table",7],["Last paragraph",6],["Between list",9],["Second item",4]]){ await dragCells(page,"Bob","2.0"); await wait(page,500); const r=await rect(page,t,o,o+1); await wait(page,200); const r2=await rect(page,t,o,o+1); const a=await pos(); await slow(r2.l+0.5,r2.y); log(`range, slow click ${t}+${o}:`,await shape()," tops",a,"->",await pos()); }
+await dragCells(page,"Bob","2.0"); await keys(page,"Escape"); log("range, Escape:",await shape()); await keys(page,"ArrowDown"); log("then Down:",await shape());
+const st=await reset(page,state,"structure"); await dragCells(page,"Second","2.0"); await wait(page,300); let r=await rect(page,"Paragraph after the table",12,13); await slow(r.l,r.y); log("structure.tex: range, click paragraph after:",await shape());
+const q=await rect(page,"Paragraph after the table",3,4); await slow(q.l,q.y); log(" second click:",await shape());
+log("warning icon:",await page.evaluate(()=>[...document.querySelectorAll("button,a")].filter(b=>b.getBoundingClientRect().top>900&&b.getBoundingClientRect().left>200&&b.getBoundingClientRect().left<260).map(b=>b.getAttribute("aria-label")||b.title||b.innerText)));

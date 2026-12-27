@@ -1,0 +1,10 @@
+dark footer: Edit LaTeX [button] 973,922,26,26
+Numbered [switch] 1092,928,22,14 st=true
+Equation reference label [textarea] 1172,923,58,24
+light footer: Edit LaTeX [button] 973,922,26,26
+Numbered [switch] 1092,928,22,14 st=true
+Equation reference label [textarea] 1172,923,58,24
+turtles moving { btn: [ 1234, 303, 79, 26 ], sel: [ 1199, 312, 50, 10 ] }
+final paragraph contains { btn: [ 982, 458, 79, 26 ], sel: [ 1119, 441, 88, 10 ] }
+lanterns { btn: [ 982, 338, 79, 26 ], sel: [ 1194, 322, 28, 10 ] }
+-- 7.0 s

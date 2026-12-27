@@ -1,0 +1,5 @@
+on top of label field: field / field / field box 1421,58
+{ font: 14.5455, scale: 0.39, zoom: 1, shownFontPx: 5.67, rectH: 6.6, rectW: 62.8, panel: 540, zoomLabel: 'Fit width, zoom 39%' }
+ ##  ##  ##  ## structure.tex ## structure.tex ## structure.tex ##  ##  ##  ##  ## T6-ui | structure.tex ## T6-ui ## structure.tex ## Open ##  ##  ##  ##  ## Saved ##  ##  ## Document | structure.tex | OUTLINE | Blocks after display math | ↓ | Section with settings | ↑ | Theorem | Unnumbered | Run-in heading ## OUTLINE | Blocks after display math | ↓ | Section with settings | ↑ | Theorem | Unnumbered | Run-in heading
+focus BUTTON|Go to Theorem| 531
+-- 3.2 s

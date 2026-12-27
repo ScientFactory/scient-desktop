@@ -1,0 +1,26 @@
+Maximize panel [button] 1402,13,26,26 st=false
+Toggle terminal drawer [button] 1432,13,26,26 st=false
+Toggle right panel [button] 1462,13,26,26 st=true
+Toggle thread details panel [button] 923,13,26,26 st=false
+Submit message [button] 903,493,30,30 disabled
+Close review.tex [button] 982,19,15,15
+review.tex [button] 1000,17,62,19 st=true
+New tab [button] 1083,13,26,26
+Show files [button] 1369,13,26,26 st=false
+Back [button] 972,54,23,23
+Forward [button] 995,54,23,23 disabled
+Browse T6-edge [button] 1021,56,55,19
+Rename review.tex [button] 1089,56,79,19
+Open file in preferred editor [button] 1176,54,23,23
+? [separator] 1199,54,1,23 COVERED-BY [&_svg]:-mx-0.5 relative inline-flex shr
+Choose editor [button] 1200,54,23,23
+Disable word wrap [button] 1230,52,26,26 st=true
+Copy contents [button] 1264,52,26,26
+Retained file versions [button] 1298,52,26,26
+File status: Saved [button] 1331,54,90,23
+Download [button] 1429,52,26,26
+Reload file from disk [button] 1463,52,26,26
+Search Document [input] 1000,98,113,18
+Source [button] 1126,96,53,22 st=false
+Split [button] 1180,96,40,22 st=false
+-- 0.1 s

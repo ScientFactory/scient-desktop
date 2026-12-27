@@ -1,0 +1,7 @@
+// Markdown: outside edits to the SAME paragraph while typing (a real conflict) and a slow continuous run. args: file
+import * as L from "./lib.mjs"; const { log } = L; const [n]=process.argv.slice(2), F=L.f(n);
+const vt=(p)=>p.evaluate(()=>[...document.querySelectorAll(".ProseMirror:not(.composer-tiptap)")].map(e=>e.innerText).join("\n"));
+await L.run({}, async ({ page }) => { await L.next(page,n,null); await L.until(async()=>(await vt(page)).includes("alpha"),6000); await page.locator(".ProseMirror:not(.composer-tiptap)").getByText("First paragraph alpha.").first().click(); await L.sleep(200);
+  let k=0, flat=0, last=L.disk(F).match(/z*/g).join("").length, maxFlat=0, lt=Date.now(); const iv=setInterval(()=>{ try{ L.fs.writeFileSync(F,L.disk(F).replace(/First paragraph( X\d+)?/,`First paragraph X${k++}`)); }catch{} },700); const pv=setInterval(()=>{ const c=(L.disk(F).match(/z/g)||[]).length; if(c!==last){ last=c; lt=Date.now(); } else maxFlat=Math.max(maxFlat,Date.now()-lt); },50);
+  await page.keyboard.type("z".repeat(150),{delay:80}); clearInterval(iv); const w=await L.until(()=>(L.disk(F).match(/z/g)||[]).length===150,20000); clearInterval(pv); log("150 z typed; outside rewrites of the same line:",k,"| all on disk after",w,"ms | longest time without a save",maxFlat,"ms"); log("disk:",JSON.stringify(L.disk(F).slice(0,260))); log("notices",JSON.stringify(await L.notices(page)),"| screen has all",((await vt(page)).match(/z/g)||[]).length,"composer",JSON.stringify(await L.composer(page))); await L.shot(page,"p21");
+}, 60000);

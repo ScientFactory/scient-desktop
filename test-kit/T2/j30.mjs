@@ -1,0 +1,9 @@
+export default async(page)=>{const h=await import("./h.mjs?"+Date.now());await h.esc(page);const F=h.F("find1.tex");await h.go2(page,"find1.tex");await h.revive(page,"open");await h.tools(page);
+ const inputs=()=>page.locator("input:visible").evaluateAll(a=>a.map(e=>(e.getAttribute("aria-label")||e.placeholder)+"="+e.value.slice(0,25)).join(" | "));
+ await h.btn(page,"Document").click();await h.wait(page,400);await page.locator("[role=menuitem]:visible").filter({hasText:/Find & Replace/}).click();await h.wait(page,800);console.log("inputs",await inputs());
+ await h.S(page,F,"Replace all",async()=>{const r=page.locator("input:visible[aria-label*='eplace'],input:visible[placeholder*='eplace']").first();const f=page.locator("input:visible[aria-label*='ind'],input:visible[placeholder*='ind']").first();await f.fill("Replaceme");await r.fill("Changed & new");await h.wait(page,400);await h.shot(page,"20-replace");const b=page.getByRole("button",{name:/replace all|^all$/i}).first();await b.click();},{snap:"20-replaced"});
+ await h.esc(page);await h.S(page,F,"one undo after replace all",async()=>{await h.caretAny(page,"Heading",0);await page.keyboard.press("Meta+z");});
+ await h.setMode(page,"Source");await h.wait(page,1000);await page.mouse.click(700,390);await page.keyboard.press("Meta+f");await h.wait(page,800);console.log("source inputs",await inputs());
+ const out=[];for(const w of ["significant result","{significant}","Cellneedle","שלום"]){await page.keyboard.press("Meta+a");await page.keyboard.type(w);await h.wait(page,500);out.push(w+" => "+(await page.evaluate(()=>(document.body.innerText.match(/\d+ ?(\/|of) ?\d+|No results|0 results/gi)||[]).join(","))));}
+ console.log(out.join("\n"));await h.shot(page,"20-find-source");await h.esc(page);await h.setMode(page,"Visual");console.log("disk ok",h.disk(F).includes("statistically"));
+};

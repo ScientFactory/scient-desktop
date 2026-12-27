@@ -1,0 +1,10 @@
+sel: turtles moving slowly
+Local review ⏎ Reviewer  ⏎ A ⏎ B ⏎ Reload review ⏎ Close review ⏎ This device stores your notes and a full copy of each file version you review, up to 4 MiB per review. ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected
+after add: Local review ⏎ Reviewer  ⏎ A ⏎ B ⏎ Reload review ⏎ Close review ⏎ This device stores your notes and a full copy of each file version you review, up to 4 MiB per review. ⏎ review.tex · 181–202 ⏎ cond paragraph mentions turtles moving slowly over the sand. ⏎ Third p ⏎ Save to review ⏎ Cancel | focus TEXTAREA|Review text|resize-y rounded border bg-background p-2
+AB [select] 1102,635,24,15 disabled
+Reload review [button] 1134,630,91,25 disabled
+Close review [button] 1398,630,85,25
+Review text [textarea] 972,767,511,47
+Save to review [button] 972,822,95,25 disabled
+Cancel [button] 1074,822,54,25
+-- 4.3 s

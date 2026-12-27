@@ -1,0 +1,4 @@
+import * as X from "./x.mjs"; const { log } = X; const n = "hebrew-long.tex";
+await X.run({}, async ({ page }) => { await X.next(page, n, "Visual"); await X.sleep(1500); await X.big(page); await X.sleep(800); log("captions", await page.locator("figcaption").count()); await X.shot(page, "m03");
+  await X.step(page, n, "caption", async () => { await X.scrollTo(page, 500); await X.sleep(400); const b = await page.evaluate(() => { const r = document.querySelector("figcaption").getBoundingClientRect(); return { x: r.left + r.width * 0.45, y: r.top + r.height / 2 }; }); await page.mouse.click(b.x, b.y); await X.sleep(400); const a = await X.active(page); await X.key(page, "Meta+ArrowLeft"); await X.type(page, " טובה (א) x"); return a.slice(-60); }); await X.shot(page, "m03-cap"); await X.step(page, n, "undo", async () => X.key(page, "Meta+z", 4)); log(X.dn(n));
+}, 45000);

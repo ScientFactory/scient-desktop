@@ -1,0 +1,6 @@
+const sh=async()=>note(page);
+await reset(page,state,"text"); await caret(page,"Second heading",14); await keys(page,"Enter"); await wait(page,1500); await shot(page,"y-h-enter"); await type(page,"New",80); await saved(page,"text"); await shot(page,"y-h-typed"); log("slow version:",change("text","y-h"),await sh());
+await reset(page,state,"text"); await caret(page,"Hotel india",0); await keys(page,"Enter","ArrowUp"); await type(page,"New"); await saved(page,"text"); log("Enter at start of the paragraph below a labelled heading, Up, type:",change("text","y-h2"),await sh());
+await reset(page,state,"text"); await caret(page,"kilo lima.",10); await keys(page,"Enter"); await type(page,"New"); await saved(page,"text"); log("Enter at paragraph end before a list:",change("text","y-p"),await sh());
+await reset(page,state,"text"); await caret(page,"foxtrot",3); await keys(page,"Enter"); await type(page,"X"); await saved(page,"text"); log("Enter mid paragraph:",change("text","y-pm"),await sh()); await keys(page,"Meta+z","Meta+z"); await saved(page,"text"); log(" undo x2:",change("text","y-pmu"));
+await reset(page,state,"text"); await caret(page,"list and table.",15); await keys(page,"Enter"); await type(page,"New"); await saved(page,"text"); log("Enter at paragraph end before a table:",change("text","y-pt"),await sh());

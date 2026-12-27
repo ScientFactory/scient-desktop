@@ -1,0 +1,3 @@
+import * as X from "./x.mjs"; const { log } = X; const n = "big1800k.tex";
+await X.run({}, async ({ page }) => { X.reset(n); await X.open(page, "T8-big", n); const t = Date.now(); let r = null; while (Date.now() - t < 78000) { const s = await page.evaluate(() => { const v = document.querySelector(".ProseMirror.scient-latex-visual-document"); return v && [v.textContent.length, !!v.closest("[inert]"), document.body.innerText.match(/Preparing[^\n]*/)?.[0], Math.round(performance.memory.usedJSHeapSize / 1e6)]; }); if (s && !s[1]) { r = s; break; } await X.sleep(1000); if (JSON.stringify(s?.[2]) !== r) { r = JSON.stringify(s?.[2]); log(Date.now() - t, JSON.stringify(s)); } } log("end", Date.now() - t, JSON.stringify(r)); await X.shot(page, "g03-end");
+}, 100000);

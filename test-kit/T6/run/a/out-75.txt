@@ -1,0 +1,5 @@
+first listing in file, focus: TEXTAREA|Code listing|scient-l
+["\\begin{lstlisting}\nx = 1\n\\end{lstlisting}"] composer: 
+first listing in file, focus: TEXTAREA|Code listing|scient-l
+["\\begin{lstlisting}\nx = 1\n\\end{lstlisting}"] composer: 
+-- 8.1 s

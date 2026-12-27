@@ -1,0 +1,6 @@
+const D=async(tag)=>log(tag+":", (await dock(page)).replace(/.*?up to 4 MiB per review\. ⏎ /,"").slice(0,900));
+const save=async(t)=>{ await page.getByLabel("Review text").fill(t); await page.getByRole("button",{name:"Save to review"}).click(); await sleep(400); };
+for (const r of [1,2]) { await typeAt(page,"Third paragraph"," y"+r+"."); for(let i=0;i<8;i++) await page.keyboard.press("Alt+Shift+ArrowLeft"); await page.getByRole("button",{name:"Add comment"}).click(); const st=await fileStatus(page); await sleep(1500); await save("fast "+r); log("M2 fast",r,"status at start:",st,"| result:",(await dock(page)).match(/(The selected text[^⏎]*|Recorded[^⏎]*)/)?.[0]); const c=page.getByRole("button",{name:"Cancel",exact:true}); if(await c.isVisible()) await c.click(); await saved(page); }
+const loc=async(t)=>{ await page.getByRole("button",{name:"Locate"}).first().click(); await sleep(400); log(t,"| selection:",await page.evaluate(()=>String(getSelection())),"|",await alerts(page)); };
+await vis(page,"Closing words").click(); await loc("locate, only later text edited");
+await typeAt(page,"First paragraph"," Before."); await saved(page); await loc("locate, both sides edited"); await D("M3"); await pshot(page,"33-comment-detached");

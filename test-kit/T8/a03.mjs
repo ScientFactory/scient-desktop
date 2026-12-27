@@ -1,0 +1,12 @@
+import * as X from "./x.mjs"; const { log } = X; const n = "hebrew-long.tex";
+const walk = async (page, k, n) => { const o = []; for (let i = 0; i < n; i++) { const c = await X.caret(page); o.push(c.x + (c.ctx ? " " + c.ctx : "")); await X.key(page, k, 1, 40); } return o; };
+await X.run({}, async ({ page }) => { await X.next(page, n, "Visual"); await X.big(page); await X.sleep(600);
+  await X.click(page, "מילה ", { end: false }); log("Left through Transformer", JSON.stringify(await walk(page, "ArrowLeft", 24))); await X.shot(page, "a03-afterT");
+  await X.click(page, " באנגלית", { end: false }); log("Right back over Transformer", JSON.stringify(await walk(page, "ArrowRight", 16)));
+  await X.click(page, "המספר ", { end: false }); log("Left through number", JSON.stringify(await walk(page, "ArrowLeft", 20)));
+  await X.click(page, "ונוסחה ", { end: true }); const o = []; for (let i = 0; i < 12; i++) { const c = await X.caret(page); o.push([c.x, c.ctx, c.in.slice(0, 40), await page.evaluate(() => { const m = document.activeElement; return m?.tagName === "MATH-FIELD" ? m.position + "/" + m.value : ""; })]); await X.key(page, "ArrowLeft", 1, 120); } log("Left into math", JSON.stringify(o));
+  await X.click(page, "פסקה קצרה", { end: true }); await X.key(page, "Meta+ArrowRight"); log("Cmd+Right", await X.caret(page)); await X.key(page, "Meta+ArrowLeft"); log("Cmd+Left", await X.caret(page));
+  await X.key(page, "ArrowUp"); log("Up", await X.caret(page)); await X.key(page, "ArrowDown", 2); log("Down x2", await X.caret(page));
+  await X.click(page, "פריט ראשון", { end: true }); log("Left in item with English", JSON.stringify(await walk(page, "ArrowLeft", 14)));
+  await X.key(page, "Alt+ArrowRight"); log("Opt+Right", await X.caret(page)); await X.key(page, "Alt+ArrowLeft"); log("Opt+Left", await X.caret(page)); log(X.d(n));
+}, 80000);

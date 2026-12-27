@@ -1,0 +1,8 @@
+1 saved, nothing pending: Delete local review ⏎ Recorded locally. The document is unchanged. ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected ⏎ A ⏎ review.tex · 181–202 ⏎ open ⏎ cond paragraph mentions turtles moving slowly over the sand. ⏎ Third p ⏎ Is slowly right? ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ Resolve | alerts: Rebuild required | Recorded locally. The document is unchanged.
+storage [["t3code:preview-panel-width:<id>:<id>",3],["scient-local-review-v1:<id>\u0000/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/fixtures/T6/edge\u0000project-visual:review.tex",1078],["scient.latexSplitPreview",8],["scient.latexPreviewMode",8]] tex unchanged: true
+status at start File status: The project still has unsaved changes. Check the included files for save notices.
+2 saved after autosave: The selected text or file changed. Compare again or reattach. ⏎ review.tex · 269–276 ⏎ lanterns that light the harbour at night. M2. ⏎ A line w ⏎ Save to review ⏎ Cancel | alerts: Rebuild required | The selected text or file changed. Compare again or reattach.
+3 after cancel: Delete local review ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected ⏎ A ⏎ review.tex · 181–202 ⏎ open ⏎ cond paragraph mentions turtles moving slowly over the sand. ⏎ Third p ⏎ Is slowly right? ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ Resolve | alerts: Rebuild required
+text after cancel+add: ""
+4: review.tex · 269–276 ⏎ lanterns that light the harbour at night. M2. ⏎ A line w ⏎ Save to review ⏎ Cancel | alerts: Rebuild required
+-- 6.3 s

@@ -1,0 +1,5 @@
+gap after disk reset 0,335,335
+table box "C"
+table (nothing pending) open? 1 | Rebuild required | This changes protected structure. Keep the draft and edit the structure in Source.
+gap after apply 0,335,335
+-- 10.3 s

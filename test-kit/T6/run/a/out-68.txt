@@ -1,0 +1,11 @@
+\usepackage[normalem]{ulem}
+Row0x alpha0 beta0 gamma0.
+Row1x alpha1 beta1 gamma1.
+Row2x \uline{alpha2} beta2 gamma2.
+Row3x \sout{alpha3} beta3 gamma3.
+Row4x \texttt{alpha4} beta4 gamma4.
+Row5x alpha5 beta5 gamma5.
+Row6x alpha6 beZta6 gamma6.
+Row7x alpha7 beZta7 gamma7.
+Row8x alpha8 be\uline{Z}ta8 gamma8.
+-- 18.5 s

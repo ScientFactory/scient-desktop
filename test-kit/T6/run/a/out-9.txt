@@ -1,0 +1,8 @@
+ERROR locator.click: Timeout 3000ms exceeded.
+Call log:
+  - waiting for locator('button').visible().and(getByRole('button', { name: 'Document', exact: true })).last()
+
+    at docItem (/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/lib.mjs?t=1798175472397:46:72)
+    at eval (<anonymous>:4:100)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/driver.mjs:21:5
+-- 6.4 s

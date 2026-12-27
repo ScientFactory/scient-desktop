@@ -1,0 +1,24 @@
+Close find1.tex | Rename find1.tex | Show replace | Match case | Match whole word | Previous match | Next match
+
+### Replace all
+
+-26: "Replaceme one, Replaceme two \\textbf{Replaceme} three."
++26: "Changed \\& new one, Changed \\& new two \\textbf{Changed \\& new} three."
+status: File status: Saved
+messages: Saved || Heading 1
+
+### one undo after replace all
+
+-26: "Changed \\& new one, Changed \\& new two \\textbf{Changed \\& new} three."
++26: "Replaceme one, Replaceme two \\textbf{Replaceme} three."
+status: File status: Saved
+messages: Saved || Heading 1
+EXPORT: Title & authors | Document settings | References | Find & Replace / ⌘F | Writing checks | Local review | Local suggestions | Compiler | Export | Save as template… | Keyboard shortcuts | PDF / Rebuild PDF to export the current document. [dis] | Word
+FAILED locator.click: Timeout 6000ms exceeded.
+Call log:
+  - waiting for getByRole('button', { name: 'More Document actions' }).first()
+
+    at Module.default (/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/j32.mjs?1798177951279:9:124)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/driver.mjs:15:5
+errors [] seconds 22.622
+@@DONE

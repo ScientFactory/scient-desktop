@@ -1,0 +1,34 @@
+
+### unk.tex: type in the paragraph with an unknown command
+{"text":"\nSecond line with \\unknownmacro{argument} inside.\n","at":"<DIV tiptap ProseMirror scient-latex-visual-document ProseMirror->@2","active":"tiptap ProseMirror scient-latex-visual-document ProseMirror-"}
+(no change)
+status: File status: Saved
+messages: Saved || This edit is unavailable in Visual. Edit this part in Source.
+Open Source
+Dismiss || Body text
+
+### mess1.tex: type in the paragraph with an unknown command
+{"text":"\nAeight uses \\unknowncmd{arg} here.\n","at":"<DIV tiptap ProseMirror scient-latex-visual-document ProseMirror->@7","active":"tiptap ProseMirror scient-latex-visual-document ProseMirror-"}
+(no change)
+status: File status: Saved
+messages: Saved || This edit is unavailable in Visual. Edit this part in Source.
+Open Source
+Dismiss || Body text
+
+### ed4.tex: type in the paragraph with an unknown command
+{"text":"\nIndented alpha   spaced text with trailing   \nsecond source line. % comment one","at":"<DIV tiptap ProseMirror scient-latex-visual-document ProseMirror->@1","active":"tiptap ProseMirror scient-latex-visual-document ProseMirror-"}
+(no change)
+status: File status: Saved
+messages: Saved || This edit is unavailable in Visual. Edit this part in Source.
+Open Source
+Dismiss || Body text
+
+### structure.tex: type in the paragraph with an unknown command
+STEP ERROR Error: text not found: Text after a run-in
+(no change)
+status: File status: Saved
+messages: Saved || This edit is unavailable in Visual. Edit this part in Source.
+Open Source
+Dismiss || Body text
+errors [] seconds 31.2
+@@DONE

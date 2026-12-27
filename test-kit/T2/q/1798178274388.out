@@ -1,0 +1,6 @@
+FAILED Error: openFile: the panel shows neither the Files list nor main.tex. Take a screenshot and open it by hand (the + beside the file tabs opens a new tab with a Files tile).
+    at Module.openFile (file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/kit.mjs:88:13)
+    at async open (file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/lib.mjs:46:3)
+    at async Module.go (file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual
+errors [] seconds 3.729
+@@DONE

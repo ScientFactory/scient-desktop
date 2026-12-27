@@ -1,0 +1,21 @@
+Closing words 3 
+  click «Clo‸sing w» foot=1 
+  Meta+ArrowRight «equations.‸» foot=1 
+  typed «ations. zz‸» foot=1 
+  disk [{"line":19,"before":"\"Closing words after the equations.\"","after":"\"Closing words after the equations. zz\""}]
+Closing words 10 
+  click «equations.‸» foot=1 
+  Meta+ArrowRight <DIV.tiptap ProseMirror scient:9/11> → <DIV.tiptap ProseMirror scient:10/11> foot=1 
+  typed <DIV.tiptap ProseMirror scient:9/11> → <DIV.tiptap ProseMirror scient:10/11> foot=1 
+  disk []
+Third paragraph 9 
+  click « at night.‸» foot=1 
+  Meta+ArrowRight « at night.‸» foot=1 
+  typed « night. zz‸» foot=1 
+  disk [{"line":9,"before":"\"Third paragraph describes lanterns that light the harbour at night.\"","after":"\"Third paragraph describes lanterns that light the harbour at night. zz\""}]
+Text between 10 
+  click «equations.‸» foot=1 
+  Meta+ArrowRight <SPAN.scient-latex-mathfield:1/3> foot=1 
+  typed <SPAN.scient-latex-mathfield:1/3> foot=1 
+  disk [{"line":17,"before":"\"F = m a\"","after":"\"F = m azz\""}]
+-- 14.2 s

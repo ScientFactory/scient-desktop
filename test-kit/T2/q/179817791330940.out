@@ -1,0 +1,8 @@
+BUILD 23-pdf2 4.512s Rebuild
+PDF TEXT Multi-file thesis C. Tester December 25, 2026 / Contents 1   Introduction   2 1.1   BackgroundZ   . . . . . . . . . . . . . . . . . . . . . . . . . . . . .   2 2   Methods   3 3   Results   4 1
+VISUAL AFTER [lamport1994,knuth1984]. See Chapter 2. / BackgroundZ / Text with  and a second citation [smith&jones2020]. / Results
+Rename intro.tex
+CHAPTER ALONE Contents / 1 / Introduction / 2 / 1.1 / BackgroundZ / 2 / 2 / Methods / 3 / 3 / Results / 4 / Introduction / Opening text EDIT citing [knuth1984] and [lamport1994,knuth1984]. See Chapter 2. / BackgroundZ / Text with  and a second citation [smith&jones2020].
+Saved || Rebuild required || Body text
+errors [] seconds 25.451
+@@DONE

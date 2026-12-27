@@ -1,0 +1,17 @@
+import * as X from "./x.mjs"; const { log } = X; const n = "hebrew-long.tex";
+await X.run({}, async ({ page }) => { await X.next(page, n, "Visual"); await X.big(page); await X.sleep(400); const K = (k, c) => X.key(page, k, c, 50);
+  const S = (name, fn, min = 1000) => X.step(page, n, name, fn, min);
+  await S("after number (arrows)", async () => { await X.click(page, " אחוזים", { end: false }); const c = await X.caret(page); await K("ArrowRight", 2); const c2 = await X.caret(page); await X.type(page, "עפ"); return [c.ctx, c2.ctx]; });
+  await S("before math (arrows)", async () => { await X.click(page, "ונוסח", { end: true }); await K("ArrowLeft", 2); const c = await X.caret(page); await X.type(page, "צקר "); return c.ctx; });
+  await S("after math (arrows)", async () => { await X.click(page, " באמ", { end: true }); await K("ArrowRight", 3); const c = await X.caret(page); await X.type(page, "שתא "); return c.ctx; });
+  await S("caption", async () => { await X.click(page, "לדוג", { end: true }); await K("ArrowLeft", 2); await X.type(page, " טובה"); });
+  await S("brackets typed", async () => { await X.click(page, "לבדיק", { end: true }); await K("ArrowLeft", 1); await X.type(page, " [א] (ב) {ג} \"ד\" 50% ה-5"); }); await X.shot(page, "a06-brackets");
+  await S("Backspace at Hebrew/English boundary", async () => { await X.click(page, " באנג", { end: true }); await K("ArrowRight", 5); const c = await X.caret(page); await K("Backspace", 1); return c.ctx; });
+  await S("Backspace again", async () => { const c = await X.caret(page); await K("Backspace", 1); return c.ctx; });
+  await S("Delete before English", async () => { await X.click(page, "כוללת מי", { end: true, nth: 1 }); await K("ArrowLeft", 3); const c = await X.caret(page); await K("Delete", 1); return c.ctx; });
+  await S("Bold on a double-clicked Hebrew word", async () => { await X.click(page, "ארו", { count: 2 }); const s = await X.sel(page); await K("Meta+b"); return s; });
+  await S("Bold off again", async () => { await K("Meta+b"); });
+  await S("Bold across Hebrew+English+math", async () => { await X.click(page, "סוגר", { nth: 1 }); for (let i = 0; i < 24; i++) await K("Shift+ArrowLeft", 1); const s = await X.sel(page); await K("Meta+b"); return s; });
+  await X.shot(page, "a06-bold");
+  await S("Undo everything", async () => { for (let i = 0; i < 30; i++) await K("Meta+z"); }); log("back to original:", X.dn(n));
+}, 100000);

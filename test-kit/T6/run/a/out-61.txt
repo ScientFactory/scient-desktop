@@ -1,0 +1,7 @@
+visual 
+pdf  This document did not build
+
+broken.tex:6 Undefined control sequence
+
+Toggle Sidebar
+-- 15.2 s

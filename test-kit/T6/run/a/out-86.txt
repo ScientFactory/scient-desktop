@@ -1,0 +1,17 @@
+md status seq: (none shown)
+[
+ {
+  "line": 3,
+  "before": "\"A paragraph with **bold** text.\"",
+  "after": "\"A paragraph with **bold** text. Added.\""
+ }
+]
+undo → same bytes true
+toggle Show markdown source
+ERROR locator.click: Timeout 3000ms exceeded.
+Call log:
+  - waiting for getByRole('button', { name: /source|rich/i }).first()
+
+    at eval (<anonymous>:5:314)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/driver.mjs:21:5
+-- 7.0 s

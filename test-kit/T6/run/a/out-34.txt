@@ -1,0 +1,4 @@
+fields Review text
+suggestions: Delete local review ⏎ Recorded locally. The document is unchanged. ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected ⏎ A ⏎ list.tex · 56–62 ⏎ open ⏎ ocument} ⏎ We measure the length twice. ⏎ \begin{itemize} ⏎ width ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ A ⏎ list.tex · 114–119 ⏎ open ⏎ m Apples are red. ⏎ \item Pears are green. ⏎ \end{itemize ⏎ Plums ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ A ⏎ list.tex · 155–162 ⏎ open ⏎ \end{itemize} ⏎ \noindent Bananas are yellow. ⏎ \end{docume ⏎ Lemons ⏎ Locate ⏎ Reply ⏎ Reattach
+Locate ok case: sel  mode Toggle Sidebar,list.tex,Visual,Toggle Sidebar
+-- 11.1 s

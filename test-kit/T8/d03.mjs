@@ -1,0 +1,11 @@
+import * as X from "./x.mjs"; const { log } = X; const n = "fig2.tex";
+const st = (page) => page.evaluate(() => JSON.stringify([...document.querySelectorAll(".ProseMirror.scient-latex-visual-document figure")].map((f) => [f.querySelector("[data-latex-preview-state]")?.getAttribute("data-latex-preview-state") ?? (f.querySelector("img,canvas,svg:not([class*=lucide])")?.tagName || "source"), Math.round(f.getBoundingClientRect().top), Math.round(f.getBoundingClientRect().bottom)])));
+await X.run({}, async ({ page }) => { await X.next(page, n, "Visual"); await X.big(page); await X.tools(page); await X.sleep(1500); log("opened", await st(page));
+  await page.getByRole("button", { name: "PDF", exact: true }).first().click(); await X.sleep(7000); log("PDF", JSON.stringify(await X.notices(page))); await X.shot(page, "d03-pdf"); await X.mode(page, "Visual"); await X.sleep(3500); log("after a good build", await st(page)); await X.shot(page, "d03-visual");
+  const S = (name, fn) => X.step(page, n, name, fn, 900);
+  await S("caption", async () => { const c = page.locator("figure figcaption").nth(1); await c.click(); await X.sleep(300); const a = await X.active(page); await X.key(page, "Meta+ArrowRight"); await X.type(page, " New words"); return a.slice(-90); });
+  await S("select picture 2", async () => { await page.locator("figure img").first().click(); await X.sleep(500); return (await X.buttons(page)).slice(-14); }); await X.shot(page, "d03-toolbar");
+  await S("width slider key", async () => { const s = page.locator("figure [aria-label='Figure width']").nth(1); await s.focus(); await X.key(page, "ArrowRight", 3); return s.getAttribute("aria-valuetext"); });
+  await S("label field", async () => { await page.locator("figure img").first().click(); await X.sleep(300); const l = page.locator("input[aria-label*='abel']").filter({ visible: true }).last(); const v = await l.inputValue(); await l.fill("fig:renamed"); await X.key(page, "Enter"); return [v, await l.getAttribute("aria-label")]; });
+  log(JSON.stringify(X.disk(X.f(n)).slice(230, 420)), X.disk(X.f(n)).split("\n").slice(-3).join("|"));
+}, 80000);

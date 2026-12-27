@@ -1,0 +1,5 @@
+const go=async(id,label,f,doc="text")=>{ try{ await reset(page,state,doc); const x=await f(); const st=await saved(page,doc); log(`${label}${change(doc,id).slice(0,700)} | ${/Saved/.test(st)?"":st} ${await note(page)}${x?" | "+x:""}`);}catch(e){log(id,String(e).slice(0,200));} };
+const T=(id,t)=>go(id,"type "+JSON.stringify(t),async()=>{ await caret(page,"target text.",12); await type(page,t,45); await wait(page,300); return brief(await sel(page)).slice(0,110); });
+await T("t-bf"," \\textbf{bold} then"); await T("t-math"," $x^2$ then"); await T("t-cite"," \\cite{knuth} then"); await T("t-path"," C:\\temp then"); await T("t-pct"," \\% then");
+await go("t-cellspec","special characters in a cell",async()=>{ await clickCell(page,"Bob"); await keys(page,"Meta+a"); await type(page,"A&B 5% $3 x_1 #2",45); });
+await go("t-capspec","special characters in the caption",async()=>{ await rect(page,"Romeo"); await wait(page,200); const b=await page.locator('textarea[aria-label="Table caption"]').first().boundingBox(); await page.mouse.click(b.x+60,b.y+b.height/2); await keys(page,"Meta+a"); await type(page,"A&B 5% x_1 #2",45); });

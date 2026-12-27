@@ -1,0 +1,7 @@
+page 2 → 1
+99 → 1
+after ref click INPUT|Page number| alerts Cannot move this section safely. Check the structure in Source.
+Open Source
+Dismiss
+tab order: Source → Split → Visual → PDF → Page number → Fit width, zoom 60% → Rebuild PDF → More Document actions → Hide formatting tools → Text → Insert → Math → List: None → Document → Visual LaTeX document edit → Document title
+-- 3.5 s

@@ -1,0 +1,5 @@
+// Second route: reach the inside of a macro call by keyboard, then type; then check in Source and rebuild from disk.
+import { run, open, F, maximize } from "./lib.mjs"; import { mk, cases } from "./cases.mjs"; const t = String.raw;
+const L = [[t`\lp[1]{v}`, 0.02, ["@Home", "@ArrowRight", "w"]], [t`\norm{x}^2`, 0.02, ["@Home", "@ArrowRight", "y"]], [t`\lp{v}`, 0.5, ["w"]], [t`\dv{f}{x}`, 0.5, ["g"]], [t`\abs{x}`, 0.5, ["y"]], [t`\qty(x)`, 0.5, ["y"]], [t`\bra{a}`, 0.5, ["b"]], [t`\undefinedmacro{b}`, 0.6, ["z"]], [t`\nrm{x}`, 0.5, ["@ArrowRight", "+1"]]];
+mk("split.tex", [t`\usepackage{amsmath,amssymb,physics}`, t`\newcommand{\lp}[2][2]{\|#2\|_{#1}}`, t`\newcommand{\nrm}[1]{\left\lVert #1 \right\rVert}`].join("\n"), L.map(([x], i) => "Case " + i + ": formula $" + x + "$ in text."));
+await run({}, async ({ page }) => { await open(page, "T4-main", "split.tex", 2500); await maximize(page); await cases(page, F("split.tex"), L.map(([, a, s], i) => ["s" + i, i, a, s]), { prefix: "split", ms: 1800 }); }, 80000);

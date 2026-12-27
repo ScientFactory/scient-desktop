@@ -1,0 +1,14 @@
+start «e marker Z‸S5P3 o» foot=1 {} {"visual":[491,true]}
+→ Source {"source":[4356,false]} | focus BUTTON||scient-latex-mode-button
+→ Split {"visual":[-125,false],"source":[9236,false]} | focus BUTTON||scient-latex-mode-button
+→ PDF {} | focus BUTTON||scient-latex-mode-button
+→ Visual {"visual":[1264,false]} | focus BUTTON||scient-latex-mode-button
+visual caret none
+[
+ {
+  "line": 82,
+  "before": "\"Sentence marker S5P3 opens this paragraph and it keeps going with ordinary words about measurement, so that the paragraph is long enough to wrap over several lines on the printed page. More ordinary words follow here to fill the space and to make the page look like a real manuscript with body text.\"",
+  "after": "\"Sentence marker ZS5P3 opens this paragraph and it keeps going with ordinary words about measurement, so that the paragraph is long enough to wrap over several lines on the printed page. More ordinary words follow here to fill the space and to make the page look like a real manuscript with body text.\""
+ }
+]
+-- 13.8 s

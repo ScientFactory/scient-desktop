@@ -1,0 +1,8 @@
+Rename main.tex
+ViT outline: Introduction | Related Work | Method | Inductive bias. | Hybrid Architecture. | Fine-tuning and Higher Resolution | Experiments | Setup | Comparison to State of the Art | Pre-training Data Requirements | Scaling Study | Self-supervision | Conclusion | Acknowledgements | Appendix | Multihead Self-attention | Experiment details | Training | Fine-tuning | Self-supervision | Additional Results | Additional Analyses | SGD vs. Adam for ResNets | Transformer shape | Head Type and class token | Positional Embedding | Empirical Computational Costs | Axial Attention | Attention Distance | Attention Maps | ObjectNet Results | VTAB Breakdown
+FAILED Error: openFile: the panel shows neither the Files list nor main.tex. Take a screenshot and open it by hand (the + beside the file tabs opens a new tab with a Files tile).
+    at Module.openFile (file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/kit.mjs:88:13)
+    at async Module.open (file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/lib.mjs:46:3)
+    at async Module.default (file:///Users/yaacov/REPOs/ScientFactory/reviews/
+errors [] seconds 20.974
+@@DONE

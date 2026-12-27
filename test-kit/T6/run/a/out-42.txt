@@ -1,0 +1,16 @@
+visual typed1@777 disk@3198 typed2@6716 disk@7934 typed3@9632 typed4@11007 disk@11439 disk@13637 
+  26ms Saved [Saved] badge=Rebuild required modeX=1187
+  162ms Draft [Visual has input that has not reached the project file.] badge=Rebuild required modeX=1187
+  451ms Pending [The project still has unsaved changes. Check the included files for save notices.] badge=Rebuild required modeX=1187
+  688ms Draft [Visual has input that has not reached the project file.] badge=Rebuild required modeX=1187
+  864ms Pending [The project still has unsaved changes. Check the included files for save notices.] badge=Rebuild required modeX=1187
+  3233ms Saved [Saved] badge=Rebuild required modeX=1187
+  6354ms Draft [Visual has input that has not reached the project file.] badge=Rebuild required modeX=1187
+  6856ms Pending [The project still has unsaved changes. Check the included files for save notices.] badge=Rebuild required modeX=1187
+  7779ms Saved [Saved] badge=Rebuild required modeX=1187
+  9361ms Draft [Visual has input that has not reached the project file.] badge=Rebuild required modeX=1187
+  9817ms Pending [The project still has unsaved changes. Check the included files for save notices.] badge=Rebuild required modeX=1187
+  10845ms Draft [Visual has input that has not reached the project file.] badge=Rebuild required modeX=1187
+  11299ms Pending [The project still has unsaved changes. Check the included files for save notices.] badge=Rebuild required modeX=1187
+  13656ms Saved [Saved] badge=Rebuild required modeX=1187
+-- 19.4 s

@@ -1,0 +1,1 @@
+log(await textSize(page,"Translate this")); await pshot(page,"11-fit-with-filelist"); log(fmt((await controls(page,1300)).filter(c=>/files/i.test(c.n)))); await page.getByRole("button",{name:/^(Show|Hide) files$/}).first().click(); await sleep(700); log(await textSize(page,"Translate this"));

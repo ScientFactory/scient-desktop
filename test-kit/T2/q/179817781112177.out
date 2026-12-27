@@ -1,0 +1,60 @@
+Rename misc2.tex
+Misc / Before bvX. / Afterbv text. / code % \input{x} / Afterlst text. / Afterdef text \late. / \iffalse / hidden words / \fi / Afteriffalse text with \late. / Lastone text.
+
+### type after Afterbv
+
+-7: "Afterbv text."
++7: "AfterbvX text."
+status: File status: Saved
+messages: Saved || Body text
+
+### type after Afterlst
+
+-13: "Afterlst text."
++13: "AfterlstX text."
+status: File status: Saved
+messages: Saved || Body text
+
+### type after Afterdef
+
+-17: "Afterdef text \\late."
++17: "AfterdefX text \\late."
+status: File status: Saved
+messages: Saved || Body text
+
+### type after Afteriffalse
+
+-23: "Afteriffalse text with \\late."
++23: "AfteriffalseX text with \\late."
+status: File status: Saved
+messages: Saved || Body text
+
+### type after Lastone
+
+-28: "Lastone text."
++28: "LastoneX text."
+status: File status: Saved
+messages: Saved || Body text
+
+### click source block, Delete: code %
+["<DIV scient-latex-literal-code>@1",""]
+-10: "code % \\input{x}"
++10: "cde % \\input{x}"
+status: File status: Saved
+messages: Saved || Body text
+
+### click source block, Delete: newcommand
+STEP ERROR Error: text not found: newcommand
+(no change)
+status: File status: Saved
+messages: Saved || Body text
+
+### click source block, Delete: hidden words
+["<P >@0","\\iffalse\nhidden words\n\\fi"]
+-19: "\\iffalse"
+-20: "hidden words"
+-21: "\\fi"
+status: File status: Saved
+messages: Saved || Body text
+errors [] seconds 27.706
+@@DONE

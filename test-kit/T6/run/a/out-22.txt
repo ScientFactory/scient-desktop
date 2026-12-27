@@ -1,0 +1,8 @@
+after cmd+s focus: BODY||
+box "\\bm gm begin{equation}\\label{eq:one}\nE = M c^3\n\\end{equation}" composer: ZZ
+Source box visible? false | File status: Visual has input that has not reached the project file.
+Split box visible? false | File status: Visual has input that has not reached the project file.
+PDF box visible? false | File status: Visual has input that has not reached the project file.
+Visual box visible? true | File status: Visual has input that has not reached the project file.
+box after round trip "\\bm gm begin{equation}\\label{eq:one}\nE = M c^3\n\\end{equation}"
+-- 12.3 s

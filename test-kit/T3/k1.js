@@ -1,0 +1,11 @@
+const put=async(id,label,items,at=["target text.",12])=>{ await reset(page,state,"text"); await setClip(page,items); await caret(page,...at); await keys(page,"Meta+v"); await saved(page,"text"); log(`${label}${change("text",id)}\n   note ${await note(page)}`); };
+const P=t=>({"text/plain":t});
+await put("l-bf","\\textbf{x}",P(" \\textbf{x} end"));
+await put("l-math","$a^2$",P(" and $a^2$ end"));
+await put("l-item","itemize block",P("\\begin{itemize}\n\\item Aa\n\\item Bb\n\\end{itemize}"));
+await put("l-spec","specials",P(" 50% of A&B a_b #1 {x} a\\b ~ ^ <>"));
+await put("l-dollar","dollar amounts",P(" costs $5 and $6 today"));
+await put("l-dollar1","one dollar",P(" costs $5 & 10%"));
+await put("l-rich","rich html",{"text/plain":"Plain bold and\nOne\nTwo","text/html":"<p>Plain <b>bold</b> and <i>it</i></p><ul><li>One</li><li>Two</li></ul>"});
+await put("l-table","html table",{"text/plain":"A\tB\n1\t2","text/html":"<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr></table>"}); await shot(page,"l-table");
+await put("l-tsv","tsv text in body",P("A\tB\n1\t2"));

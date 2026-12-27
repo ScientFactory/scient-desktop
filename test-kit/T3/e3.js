@@ -1,0 +1,7 @@
+const run=async(id,label,pre)=>{ await reset(page,state,"text"); await pre(); await caret(page,"Romeo",0); const a=await sel(page); await wait(page,300); await keys(page,"Meta+Shift+ArrowDown"); const b=await sel(page); await shot(page,id); await keys(page,"Backspace"); await saved(page,"text"); log(`${label}\n   click: ${brief(a)}\n   ext: ${JSON.stringify(b.text.slice(0,90))} from ${b.near}@${b.off}${change("text",id)}`); };
+await run("k-end-clean","clean",async()=>{ await caret(page,"charlie",2); });
+await run("k-end-cells","after cell range",async()=>{ await dragCells(page,"Bob","2.0"); });
+await reset(page,state,"text"); await caret(page,"charlie",2); await caret(page,"Romeo",0); await keys(page,"Meta+Shift+ArrowUp"); log("Meta+Shift+Up from Romeo:",JSON.stringify((await sel(page)).text.slice(0,60)));
+await caret(page,"Romeo",3); await keys(page,"Shift+PageDown"); log("Shift+PageDown",JSON.stringify((await sel(page)).text.slice(-60)));
+await caret(page,"Romeo",3); await keys(page,"Shift+ArrowUp"); log("Shift+Up from Romeo",JSON.stringify((await sel(page)).text)); await keys(page,"Shift+ArrowUp"); log(" again",JSON.stringify((await sel(page)).text));
+log(await page.evaluate(()=>{const w=[...document.querySelectorAll(".scient-latex-visual-document *")].filter(e=>e.children.length===0&&/Caption of/.test(e.textContent)); return w.map(e=>{let o=[],x=e;for(let i=0;i<6&&x;i++,x=x.parentElement)o.push(x.tagName+"."+String(x.className).slice(0,60)+JSON.stringify(x.dataset));return o;});}));

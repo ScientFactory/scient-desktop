@@ -1,0 +1,10 @@
+ERROR locator.click: Error: strict mode violation: getByRole('button', { name: 'Close review' }) resolved to 2 elements:
+    1) <button type="button" aria-label="Close review.tex" class="cursor-pointer group/close relative flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted">…</button> aka getByRole('button', { name: 'Close review.tex' })
+    2) <button type="button" class="ms-auto">Close review</button> aka getByRole('button', { name: 'Close review', exact: true })
+
+Call log:
+  - waiting for getByRole('button', { name: 'Close review' })
+
+    at eval (<anonymous>:7:54)
+    at /Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/driver.mjs:21:25
+-- 0.3 s

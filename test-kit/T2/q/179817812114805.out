@@ -1,0 +1,6 @@
+FAILED Error: no project picker
+    at Module.open (file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/lib.mjs:41:19)
+    at async Module.default (file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/j35.mjs?1798178121829:3:78)
+    at async file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T2/driver.mjs:15:5
+errors [] seconds 8.669
+@@DONE

@@ -1,0 +1,7 @@
+apply copied: Row11x alpha11 beta11 \textbf{gamma11}.
+RTL: 
+\begin{RTL}
+Row6x alpha6 beta6 gamma6.
+\end{RTL} 
+ % !TEX program = xelatex / \documentclass{article} / \usepackage{bidi} / \begin{document} 
+-- 6.3 s

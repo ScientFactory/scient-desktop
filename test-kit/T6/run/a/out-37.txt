@@ -1,0 +1,6 @@
+Pears after \item: Select a single literal prose run or place the caret in prose. Math, code and uncertain ranges are protected. []
+history: Delete local review ⏎ Add comment ⏎ Suggest change ⏎ Show open ⏎ Compare selected ⏎ A ⏎ list.tex · 56–62 ⏎ accepted ⏎ ocument} ⏎ We measure the length twice. ⏎ \begin{itemize} ⏎ width ⏎ Locate
+after reload: Delete local review ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected ⏎ A ⏎ list.tex · 114–119 ⏎ open ⏎ m Apples are red. ⏎ \item Pears are green. ⏎ \end{itemize ⏎ Plums ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ A ⏎ list.tex · 155–162 ⏎ open ⏎ \end{itemize} ⏎ \noindent Bananas are yellow. ⏎ \end{docume ⏎ Lemons ⏎ Locate ⏎ Reply ⏎ Reattach
+delete asks? 
+after delete click: Delete all notes and saved review copies? Your manuscript stays unchanged. ⏎ Delete review ⏎ Cancel ⏎ Add comment ⏎ Suggest change ⏎ Show history ⏎ Compare selected ⏎ A ⏎ list.tex · 114–119 ⏎ open ⏎ m Apples are red. ⏎ \item Pears are green. ⏎ \end{itemize ⏎ Plums ⏎ Locate ⏎ Reply ⏎ Reattach ⏎ A ⏎ list.tex · 155–162 ⏎ open ⏎ \end{itemize} ⏎ \noindent Bananas are yellow. ⏎ \end{docume ⏎ Lemons ⏎ Locate ⏎ Reply ⏎ Reattach
+-- 10.9 s

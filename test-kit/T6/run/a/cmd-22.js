@@ -1,0 +1,7 @@
+const apply=()=>page.getByRole("button",{name:"Apply",exact:true}).last().click(); const cancel=async()=>{const c=page.getByRole("button",{name:"Cancel",exact:true}).last(); if(await c.isVisible().catch(()=>0)) await c.click(); await sleep(200);};
+const openEd=async()=>{ await page.getByRole("button",{name:"Edit LaTeX"}).last().click(); await page.getByLabel("Selection LaTeX").waitFor(); };
+// Cmd+S inside box; then keep typing
+await eq(page,1); await openEd(); await boxReplace(page,"m a","m g"); await page.keyboard.press("Meta+s"); await sleep(400); log("after cmd+s focus:", await focus(page)); await page.keyboard.type("ZZ"); await sleep(300); log("box", JSON.stringify(await page.getByLabel("Selection LaTeX").inputValue().catch(()=>"closed")), "composer:", await page.evaluate(()=>[...document.querySelectorAll("[contenteditable=true]")].filter(e=>!e.closest(".scient-latex-visual-document")).map(e=>e.innerText.slice(0,40)).join("|"))); await shot(page,"24-cmd-s");
+// mode round trip with the unapplied draft
+for (const m of ["Source","Split","PDF","Visual"]) { await page.getByRole("button",{name:m,exact:true}).first().click(); await sleep(500); log(m,"box visible?", await page.getByLabel("Selection LaTeX").isVisible().catch(()=>false), "|", await fileStatus(page)); }
+log("box after round trip", JSON.stringify(await page.getByLabel("Selection LaTeX").inputValue().catch(()=>"gone"))); await shot(page,"24-roundtrip");

@@ -1,0 +1,11 @@
+import {mk} from "./lib.mjs";
+const d=(pre,body,style,bib)=>`\\documentclass{article}\n${pre}\\begin{document}\n\\section{Cites}\n${body}\n\n\\bibliographystyle{${style}}\n\\bibliography{${bib}}\n\\end{document}\n`;
+mk("main/num","numA.tex",d("\\newcommand{\\mycite}[1]{\\cite{#1}}\n","Macro \\mycite{aa} then plain \\cite{bb}.","unsrt","ab"));
+mk("main/num","ab.bib",`@article{aa, author={Alpha, A.}, title={Paper AA}, journal={J}, year={2001}}\n@article{bb, author={Beta, B.}, title={Paper BB}, journal={J}, year={2002}}\n`);
+mk("main/num","numB.tex",d("","First \\cite{zed}, then \\cite{pone} and \\cite{ptwo}.","plain","cr"));
+mk("main/num","cr.bib",`@inproceedings{pone, author={Adams, A.}, title={Paper one}, crossref={conf}}\n@inproceedings{ptwo, author={Baker, B.}, title={Paper two}, crossref={conf}}\n@article{zed, author={Zed, Z.}, title={Paper zed}, journal={J}, year={2003}}\n@proceedings{conf, editor={Editor, E.}, title={The Conference}, booktitle={The Conference}, year={2004}}\n`);
+mk("main/num","numC.tex",d("","Beethoven \\cite{bee}, Carter \\cite{car}, Ozer \\cite{oze}, Adams \\cite{ada}.","plain","ord"));
+mk("main/num","ord.bib",`@article{bee, author={Ludwig van Beethoven}, title={Song}, journal={J}, year={2001}}\n@article{car, author={Carter, C.}, title={Cart}, journal={J}, year={2001}}\n@article{oze, author={{\\"O}zer, O.}, title={Oz}, journal={J}, year={2001}}\n@article{ada, author={Adams, A.}, title={Ad}, journal={J}, year={2001}}\n`);
+mk("main/num","numD.tex",d("","Dup \\cite{dup}, then \\cite{later}.","unsrt","du"));
+mk("main/num","du.bib",`@article{dup, author={First, A.}, title={Dup one}, journal={J}, year={2001}}\n@article{dup, author={Second, B.}, title={Dup two}, journal={J}, year={2002}}\n@article{later, author={Later, L.}, title={Later paper}, journal={J}, year={2003}}\n`);
+mk("main/num","numE.tex",`\\documentclass{article}\n\\begin{document}\nOne \\cite{kb} and two \\cite{ka} and \\cite{kz}.\n\n\\begin{thebibliography}{9}\n\\bibitem{ka} A. Author, First listed.\n\\bibitem{kb} B. Author, Second listed. % note\n\\bibitem[Zed99]{kz} Z. Zed, Labelled.\n\\end{thebibliography}\n\\end{document}\n`);

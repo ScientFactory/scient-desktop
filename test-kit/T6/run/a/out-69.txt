@@ -1,0 +1,8 @@
+caret in bold: none | in plain: none | in code: Inline code
+⌘B⌘I: Row9x alpha9 beta9 \textbf{\emph{gamma9}}.
+undo2: Row9x alpha9 beta9 gamma9.
+⌥C B: Row10x alpha10 beta10 \textbf{gamma10}.
+apply copied: Row11x alpha11 beta11 gamma11.
+wc 1 of 57 words
+wc after +3 60 words
+-- 12.1 s

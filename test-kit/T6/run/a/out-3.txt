@@ -1,0 +1,80 @@
+== Local suggestions focus: SECTION|Local suggestions|scient-latex-dock-tool p-3 text-xs text-foreground outline-n
+Close suggestions [button] 1367,630,115,25
+Use selection [button] 972,677,90,25
+Suggestion action [select] 1069,677,134,25
+Generate locally [button] 1210,677,104,25 disabled
+Clear session [button] 1321,677,89,25
+== Local review focus: SECTION|Local review|scient-latex-dock-tool p-3 text-xs text-foreground outline-n
+AB [select] 1102,635,24,15
+Reload review [button] 1134,630,91,25
+Close review [button] 1398,630,85,25
+Add comment [button] 972,692,91,25
+Suggest change [button] 1071,692,104,25
+Show history [button] 1182,692,86,25
+Compare selected [button] 1276,692,114,25 disabled
+== Writing checks focus: SELECT|Language or search mode|bg-background
+Language or search mode [select] 972,173,171,15
+Check locally [button] 1151,168,88,25
+Close [button] 1442,168,47,25
+== References focus: INPUT|Search bibliography entries|h-8.5 w-full min-w-0 rounded-[inherit] px-[calc(--spacing(3)
+Close [button] 1434,170,54,26
+Search bibliography entries [input] 1174,220,313,28
+Add reference [button] 1173,261,107,26 disabled
+Set up bibliography… [button] 1286,261,150,26
+== Keyboard shortcuts focus: INPUT|Search shortcuts|h-8.5 w-full min-w-0 rounded-[inherit] px-[calc(--spacing(3)
+Export [button] 972,228,51,23
+Restore defaults [button] 1027,228,105,23
+Edit latex.bold: Option+C → B [button] 1027,269,105,26
+Edit latex.italic: Option+C → E [button] 1027,318,105,26
+Edit latex.underline: Cmd+U [button] 1070,367,62,26
+Edit latex.strike: Cmd+Shift+X [button] 1043,416,88,26
+Edit latex.subscript [button] 1031,464,101,23
+Edit latex.superscript [button] 1031,509,101,23
+Edit latex.smallCaps [button] 1031,554,101,23
+Edit latex.inlineCode: Cmd+E [button] 1070,599,62,26
+Edit latex.clearFormatting: Cmd+\ [button] 1070,648,62,26
+Edit latex.link: Cmd+K [button] 1070,697,62,26
+Edit latex.fontSizeLarger: Cmd+Shift+. [button] 1043,746,88,26
+Edit latex.fontSizeSmaller: Cmd+Shift+, [button] 1043,794,88,26
+Edit latex.paragraph: Option+P → S [button] 1027,843,105,26
+Edit latex.section: Option+P → 1 [button] 1027,892,105,26
+Edit latex.subsection: Option+P → 2 [button] 1027,941,105,26 OFFSCREEN
+Edit latex.subsubsection: Option+P → 3 [button] 1027,989,105,26 OFFSCREEN
+Edit latex.bulletList: Option+P → B [button] 1027,1038,105,26 OFFSCREEN
+Edit latex.orderedList: Option+P → N [button] 1027,1087,105,26 OFFSCREEN
+Edit latex.footnote: Option+I → F [button] 1027,1136,105,26 OFFSCREEN
+Edit latex.reference: Option+I → R [button] 1027,1184,105,26 OFFSCREEN
+Edit latex.figure: Option+I → G [button] 1027,1233,105,26 OFFSCREEN
+Edit latex.table: Option+I → T [button] 1027,1282,105,26 OFFSCREEN
+Edit latex.pagebreak: Option+I → P [button] 1027,1331,105,26 OFFSCREEN
+Edit latex.outline: Option+O → O [button] 1027,1379,105,26 OFFSCREEN
+Edit latex.shortcuts: Option+O → K [button] 1027,1428,105,26 OFFSCREEN
+Edit latex.selectionExpand: Option+Shift+Up [button] 1043,1477,88,26 OFFSCREEN
+Edit latex.selectionScopeExpand: Cmd+A [button] 1070,1526,62,26 OFFSCREEN
+Edit latex.selectionShrink: Option+Shift+Down [button] 1043,1574,88,26 OFFSCREEN
+Edit latex.enterScope: Cmd+Option+Down [button] 1043,1623,88,26 OFFSCREEN
+Edit latex.leaveParentBefore: Cmd+Option+Left [button] 1043,1672,88,26 OFFSCREEN
+Edit latex.leaveParentAfter: Cmd+Option+Right [button] 1043,1721,88,26 OFFSCREEN
+Edit table.addRow: Option+T → R → A [button] 984,1769,148,26 OFFSCREEN
+Edit table.deleteRow: Option+T → R → D [button] 984,1818,148,26 OFFSCREEN
+Edit table.addColumn: Option+T → C → A [button] 984,1867,148,26 OFFSCREEN
+Edit table.deleteColumn: Option+T → C → D [button] 984,1916,148,26 OFFSCREEN
+Edit math.symbol.alpha: Option+M → G → A [button] 984,1964,148,26 OFFSCREEN
+Edit math.symbol.beta: Option+M → G → B [button] 984,2013,148,26 OFFSCREEN
+Edit math.symbol.gamma: Option+M → G → G [button] 984,2062,148,26 OFFSCREEN
+Edit math.symbol.delta: Option+M → G → D [button] 984,2111,148,26 OFFSCREEN
+Edit math.symbol.zeta: Option+M → G → Z [button] 984,2268,148,26 OFFSCREEN
+Edit math.symbol.eta: Option+M → G → H [button] 984,2317,148,26 OFFSCREEN
+Edit math.symbol.theta: Option+M → G → V [button] 984,2366,148,26 OFFSCREEN
+Edit math.symbol.kappa: Option+M → G → K [button] 984,2534,148,26 OFFSCREEN
+== Save as template focus: INPUT|Template name|h-8.5 w-full min-w-0 rounded-[inherit] px-[calc(--spacing(3)
+
+== Find & Replace focus: INPUT|Find text|w-full min-w-0 rounded-[inherit] outline-none placeholder:te
+Show replace [button] 969,163,27,26
+Find text [input] 1000,164,238,24
+Match case [button] 1243,163,27,26 st=false
+Match whole word [button] 1273,163,27,26 st=false
+Previous match [button] 1303,163,27,26 disabled
+Next match [button] 1334,163,27,26 disabled
+Close [button] 1466,163,27,26
+-- 15.2 s

@@ -1,0 +1,17 @@
+now Fit width, zoom 93%
+Resize Sidebar [button] 252,0,15,950
+Show Document sidebar [button] 1155,93,28,28
+Previous page [button] 1194,93,20,28 disabled
+Page number [input] 1219,95,26,24
+Next page [button] 1265,93,20,28 disabled
+Zoom out (Option+Down) [button] 1296,93,22,28
+Fit width, zoom 146% [button] 1320,96,40,23
+Zoom in (Option+Up) [button] 1362,93,22,28
+out: 146%
+caret@min d paragraph ‸mentions {"font":13.2835,"scale":1.458,"zoom":1,"shownFontPx":19.36,"rectH":23.41,"rectW":150.8,"panel":1500,"zoomLabel":"Fit width, zoom 146%"}
+fit Fit width, zoom 146%
+Fit width, zoom 146% caret: d paragraph ‸mentions
+in: 146%
+caret@max d paragraph ‸mentions
+fit again Fit width, zoom 146%
+-- 15.5 s

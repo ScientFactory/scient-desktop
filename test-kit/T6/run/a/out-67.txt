@@ -1,0 +1,167 @@
+so far [
+ {
+  "line": 2,
+  "before": "\"\\\\begin{document}\"",
+  "after": "\"\\\\usepackage[normalem]{ulem}\""
+ },
+ {
+  "line": 3,
+  "before": "\"Row0x alpha0 beta0 gamma0.\"",
+  "after": "\"\\\\begin{document}\""
+ },
+ {
+  "line": 4,
+  "before": "\"\"",
+  "after": "\"Row0x alpha0 beta0 gamma0.\""
+ },
+ {
+  "line": 5,
+  "before": "\"Row1x alpha1 beta1 gamma1.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 6,
+  "before": "\"\"",
+  "after": "\"Row1x alpha1 beta1 gamma1.\""
+ },
+ {
+  "line": 7,
+  "before": "\"Row2x alpha2 beta2 gamma2.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 8,
+  "before": "\"\"",
+  "after": "\"Row2x \\\\uline{alpha2} beta2 gamma2.\""
+ },
+ {
+  "line": 9,
+  "before": "\"Row3x alpha3 beta3 gamma3.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 10,
+  "before": "\"\"",
+  "after": "\"Row3x \\\\sout{alpha3} beta3 gamma3.\""
+ },
+ {
+  "line": 11,
+  "before": "\"Row4x alpha4 beta4 gamma4.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 12,
+  "before": "\"\"",
+  "after": "\"Row4x alpha4 beta4 gamma4.\""
+ },
+ {
+  "line": 13,
+  "before": "\"Row5x \\\\textbf{alpha5} beta5 gamma5.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 14,
+  "before": "\"\"",
+  "after": "\"Row5x \\\\textbf{alpha5} beta5 gamma5.\""
+ },
+ {
+  "line": 15,
+  "before": "\"Row6x alpha6 beta6 gamma6.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 16,
+  "before": "\"\"",
+  "after": "\"Row6x alpha6 beta6 gamma6.\""
+ },
+ {
+  "line": 17,
+  "before": "\"Row7x alpha7 beta7 gamma7.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 18,
+  "before": "\"\"",
+  "after": "\"Row7x alpha7 beta7 gamma7.\""
+ },
+ {
+  "line": 19,
+  "before": "\"Row8x alpha8 beta8 gamma8.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 20,
+  "before": "\"\"",
+  "after": "\"Row8x alpha8 beta8 gamma8.\""
+ },
+ {
+  "line": 21,
+  "before": "\"Row9x alpha9 beta9 gamma9.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 22,
+  "before": "\"\"",
+  "after": "\"Row9x alpha9 beta9 gamma9.\""
+ },
+ {
+  "line": 23,
+  "before": "\"Row10x alpha10 beta10 gamma10.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 24,
+  "before": "\"\"",
+  "after": "\"Row10x alpha10 beta10 gamma10.\""
+ },
+ {
+  "line": 25,
+  "before": "\"Row11x alpha11 beta11 gamma11.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 26,
+  "before": "\"\"",
+  "after": "\"Row11x alpha11 beta11 gamma11.\""
+ },
+ {
+  "line": 27,
+  "before": "\"Row12x alpha12 beta12 gamma12.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 28,
+  "before": "\"\"",
+  "after": "\"Row12x alpha12 beta12 gamma12.\""
+ },
+ {
+  "line": 29,
+  "before": "\"Row13x alpha13 beta13 gamma13.\"",
+  "after": "\"\""
+ },
+ {
+  "line": 30,
+  "before": "\"\"",
+  "after": "\"Row13x alpha13 beta13 gamma13.\""
+ },
+ {
+  "line": 31,
+  "before": "\"\\\\end{document}\"",
+  "after": "\"\""
+ },
+ {
+  "line": 32,
+  "before": "\"\"",
+  "after": "\"\\\\end{document}\""
+ },
+ {
+  "line": 33,
+  "before": null,
+  "after": "\"\""
+ }
+]
+Underline focus after: DIV||relative flex min-h-8 cursor-pointer items-center rounded-sm
+Strikethrough focus after: DIV||relative flex min-h-8 cursor-pointer items-center rounded-sm
+Inline code focus after: DIV||relative flex min-h-8 cursor-pointer items-center rounded-sm
+["\"\\\\usepackage[normalem]{ulem}\"","\"\\\\begin{document}\"","\"Row0x alpha0 beta0 gamma0.\"","\"\"","\"Row1x alpha1 beta1 gamma1.\"","\"\"","\"Row2x Z beta2 gamma2.\"","\"\"","\"Row3x alpha3 beta3 gamma3.\"","\"\"","\"Row4x alpha4 beta4 gamma4.\"","\"\"","\"Row5x \\\\textbf{alpha5} beta5 gamma5.\"","\"\"","\"Row6x alpha6 beta6 gamma6.\"","\"\"","\"Row7x alpha7 beZta7 gamma7.\"","\"\"","\"Row8x alpha8 beta8 gamma8.\"","\"\"","\"Row9x alpha9 beta9 gamma9.\"","\"\"","\"Row10x alpha10 beta10 gamma10.\"","\"\"","\"Row11x alpha11 beta11 gamma11.\"","\"\"","\"Row12x alpha12 beta12 gamma12.\"","\"\"","\"Row13x alpha13 beta13 gamma13.\"","\"\"","\"\\\\end{document}\"","\"\""]
+-- 22.8 s

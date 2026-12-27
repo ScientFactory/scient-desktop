@@ -1,0 +1,3 @@
+// dark mode + control audit at widths
+await page.emulateMedia({colorScheme:"dark"}); await setMode(page,"Visual"); reset("edge/review.tex","review.tex"); await open2(page,"T6-edge","review.tex"); await settle(page); await selectPhrase(page,"turtles moving"); await shot(page,"70-dark-visual"); log(await page.evaluate(()=>{const c=document.querySelector(".scient-latex-visual-document"); return JSON.stringify({caret:getComputedStyle(c).caretColor,color:getComputedStyle(c).color,html:document.documentElement.className.slice(0,80)})}));
+await eq(page,0); await pshot(page,"70-dark-eq"); await tb(page,"Text").click(); await sleep(300); await pshot(page,"70-dark-menu"); await esc(page,2);

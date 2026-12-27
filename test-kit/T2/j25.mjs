@@ -1,0 +1,11 @@
+export default async(page)=>{const h=await import("./h.mjs?"+Date.now());await h.esc(page);console.log(await h.go2(page,"ins1.tex"));await h.revive(page,"open");await h.tools(page);
+ const F=h.F("ins1.tex");const S=(l,fn,o)=>h.S(page,F,l,fn,o);
+ await S("footnote inside Onepara",async()=>{await h.caretAny(page,"Onepara",-1);await h.insertMenu(page,/^References/,/^Footnote/);await h.shot(page,"21-footnote");const t=await h.dlgText(page);await page.keyboard.type("Fn & text");return t;});
+ await h.shot(page,"21-footnote2");await h.esc(page);await h.wait(page,800);
+ await S("table 2x2 after Twopara",async()=>{await h.caretAny(page,"Twopara here.",-1);await h.insertMenu(page,/^Table/);await page.getByRole("menuitem",{name:"Insert table with 2 columns × 2 rows"}).first().click();},{snap:"21-table"});
+ await h.esc(page);
+ await S("display math after Threepara",async()=>{await h.caretAny(page,"Threepara here.",-1);await h.btn(page,"Math").click();await h.wait(page,300);await page.locator("[role=menuitem]:visible").filter({hasText:/^Display math/}).click();await h.wait(page,600);await h.shot(page,"21-math");await page.keyboard.type("a=b");await page.keyboard.press("Escape");});
+ await h.esc(page);
+ await S("theorem after Fourpara",async()=>{await h.caretAny(page,"Fourpara here.",-1);await h.insertMenu(page,/^Theorems/,/^Lemma/);await page.keyboard.type("Lem");},{snap:"21-lemma"});
+ await h.build(page,"21-pdf");await h.btn(page,"Visual").click();console.log(h.disk(F));
+};

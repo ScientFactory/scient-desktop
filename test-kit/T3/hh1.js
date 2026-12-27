@@ -1,0 +1,4 @@
+const over=()=>page.evaluate(()=>{ const ta=document.querySelector('textarea[aria-label="Table caption"]').getBoundingClientRect(); const p=[...document.querySelectorAll(".scient-latex-visual-document > p")].find(e=>e.innerText.startsWith("After the table")).getBoundingClientRect(); return `caption ${Math.round(ta.top)}-${Math.round(ta.bottom)}, next paragraph ${Math.round(p.top)}-${Math.round(p.bottom)} ${p.top<ta.bottom-1?"OVERLAP":""}`; });
+const zoom=()=>page.evaluate(()=>[...document.querySelectorAll("button")].map(b=>b.getAttribute("aria-label")||"").find(x=>/Fit width/.test(x)));
+await reset(page,state,"text"); for(let i=0;i<2;i++){ await page.getByRole("button",{name:/^(Restore|Minimize|Maximize) panel|Exit maximi/}).first().click(); await wait(page,1500); log("toggled:",await zoom(),await over()); }
+await rect(page,"Between list"); await wait(page,300); await shot(page,"overlap-toggle"); await wait(page,3000); log("3 s later",await over());

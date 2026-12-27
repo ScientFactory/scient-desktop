@@ -1,0 +1,1 @@
+await open2(page,"T6-um","main.tex"); log(await zl(page), await fileStatus(page)); const t0=Date.now(); await setMode(page,"PDF"); let last="",tl=[]; for(let i=0;i<230;i++){ const a=await alerts(page); if(a!==last){tl.push((Date.now()-t0)+":"+a); last=a;} if(i>10&&a&&!/…/.test(a)) break; await sleep(200);} log(tl.join(" → ")); await pshot(page,"51-um-pdf");

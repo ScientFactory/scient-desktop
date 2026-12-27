@@ -1,0 +1,3 @@
+// toolbar state follows the caret; menu marks; list button name
+const state_=async(p,o)=>{ await clickAt(page,p,o); await sleep(150); await tb(page,"Text").click(); await page.locator("[role=menuitem]").filter({hasText:"Formatting"}).first().click(); await sleep(300); const r=await page.evaluate(()=>[...document.querySelectorAll("[role^=menuitem]")].filter(e=>/Bold|Italic|Underline|Strike|Inline code/.test(e.innerText)).map(e=>e.innerText.split("\n")[0]+":"+e.getAttribute("role")+":"+(e.getAttribute("aria-checked")??"-")+":"+(e.className.match(/bg-accent|font-medium/)?.[0]||"")).join(", ")); await pshot(page,"81-state-"+p); await esc(page,3); return r; };
+log("in bold alpha0:",await state_("alpha0",2)); log("plain gamma0:",await state_("gamma0",2));

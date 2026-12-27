@@ -1,0 +1,3 @@
+in bold alpha0: Bold:menuitemcheckbox:false:bg-accent, Italic:menuitemcheckbox:false:bg-accent, Underline:menuitemcheckbox:false:bg-accent, Strikethrough:menuitemcheckbox:false:bg-accent, Inline code:menuitemcheckbox:false:bg-accent
+plain gamma0: Bold:menuitemcheckbox:false:bg-accent, Italic:menuitemcheckbox:false:bg-accent, Underline:menuitemcheckbox:false:bg-accent, Strikethrough:menuitemcheckbox:false:bg-accent, Inline code:menuitemcheckbox:false:bg-accent
+-- 2.5 s

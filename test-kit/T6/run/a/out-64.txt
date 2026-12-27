@@ -1,0 +1,17 @@
+1500 Visual ?{1199,54,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: Body text 65>1
+1500 Source ?{1199,54,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: Rebuild required 86>43
+1500 PDF ?{1199,54,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: -
+1500 Split ?{1199,54,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: -
+1100 Visual ?{799,54,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: Body text 65>1
+1100 Source ?{799,54,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: -
+1100 PDF ?{799,54,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: -
+1100 Split ?{799,54,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: -
+900 Visual Rename review.tex{622,61,8,19 clip19>8 COV [&_svg]:-mx-0.5 relative inline-flex shr}; ?{614,59,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: Heading 1 68>1
+900 Source Rename review.tex{622,61,8,19 clip19>8 COV [&_svg]:-mx-0.5 relative inline-flex shr}; ?{614,59,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: -
+900 PDF Rename review.tex{622,61,8,19 clip19>8 COV [&_svg]:-mx-0.5 relative inline-flex shr}; ?{614,59,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: -
+900 Split Rename review.tex{622,61,8,19 clip19>8 COV [&_svg]:-mx-0.5 relative inline-flex shr}; ?{614,59,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr} | text clipped: -
+700 Visual Rename review.tex{440,61,8,19 clip19>8 COV [&_svg]:-mx-0.5 relative inline-flex shr}; ?{432,59,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr}; Reload file from disk{695,57,26,26 OFF} | text clipped: Heading 1 68>1
+700 Source Rename review.tex{440,61,8,19 clip19>8 COV [&_svg]:-mx-0.5 relative inline-flex shr}; ?{432,59,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr}; Reload file from disk{695,57,26,26 OFF} | text clipped: -
+700 PDF Rename review.tex{440,61,8,19 clip19>8 COV [&_svg]:-mx-0.5 relative inline-flex shr}; ?{432,59,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr}; Reload file from disk{695,57,26,26 OFF} | text clipped: -
+700 Split Rename review.tex{440,61,8,19 clip19>8 COV [&_svg]:-mx-0.5 relative inline-flex shr}; ?{432,59,1,23 COV [&_svg]:-mx-0.5 relative inline-flex shr}; Reload file from disk{695,57,26,26 OFF} | text clipped: -
+-- 11.1 s

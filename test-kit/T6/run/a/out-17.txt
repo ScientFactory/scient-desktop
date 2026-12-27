@@ -1,0 +1,10 @@
+Control before Fit width, zoom 146% 542,454,23
+Control in Fit width, zoom 500% 446,435,80 browser zoom? 1
+Control out Fit width, zoom 68% 722,422,11
+Meta before Fit width, zoom 68% 722,422,11
+Meta in Fit width, zoom 68% 722,422,11 browser zoom? 1
+Meta out Fit width, zoom 68% 722,374,11
+d paragraph ‸mentions
+alt+up Fit width, zoom 68% Fit width, zoom 68%
+alt+down Fit width, zoom 68%
+-- 3.6 s

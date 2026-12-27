@@ -1,0 +1,1 @@
+import { addProject } from "../kit.mjs"; const B = "/Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/fixtures/T9/"; for (const d of ["math0211159", "umap"]) console.log(addProject(B + d, "T9-" + d).slice(-150).trim());

@@ -1,0 +1,6 @@
+undefined File status: Saved
+ERROR Error: SNIPPET LIMIT 60 s
+    at Timeout._onTimeout (file:///Users/yaacov/REPOs/ScientFactory/reviews/latex-visual-prs-20261225/test-kit/T6/driver.mjs:21:115)
+    at listOnTimeout (node:internal/timers:685:17)
+    at process.processTimers (node:internal/timers:618:7)
+-- 60.0 s

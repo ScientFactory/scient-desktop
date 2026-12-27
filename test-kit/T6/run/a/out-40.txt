@@ -1,0 +1,14 @@
+DIV|tiptap ProseMirror composer-tiptap -m-1 block max-h-52 min-h|Message New thread|
+DIFFS-CONTAINER|min-h-full||shadow:DIVreview.tex
+DIV|tiptap ProseMirror scient-latex-visual-document|Visual LaTeX document editor|
+SPAN|scient-latex-math-preview|x^2 + y^2 = z^2|shadow:
+SPAN|scient-latex-math-preview|E = m c^2|shadow:
+SPAN|scient-latex-math-preview|F = m a|shadow:
+DIV|tiptap ProseMirror scient-latex-inline-field-content|Table row 1 column 1|
+DIV|tiptap ProseMirror scient-latex-inline-field-content|Table row 1 column 2|
+DIV|tiptap ProseMirror scient-latex-inline-field-content|Table row 2 column 1|
+DIV|tiptap ProseMirror scient-latex-inline-field-content|Table row 2 column 2|
+focus DIV|Visual LaTeX document editor|tiptap ProseMirror scient-latex-visual-document ProseMirror- e equations.‸
+File status: Saved Opening s‸ectionFi
+[]
+-- 4.5 s

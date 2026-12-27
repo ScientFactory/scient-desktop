@@ -1,0 +1,10 @@
+const {readFileSync:rf}=await import("node:fs"); const F=MAIN+"/umap/main.tex", P0=rf(PRIS+"/umap-main.tex","utf8"); const cur=()=>rf(F,"utf8");
+const df=()=>cur()===P0?"BYTE-IDENTICAL":JSON.stringify(lineDiff(P0,cur()).slice(0,3)).slice(0,500);
+const pg=()=>page.evaluate(()=>document.querySelector("input[aria-label*=age]")?.value);
+const cv=()=>page.evaluate(()=>{const s=getSelection(); if(!s.rangeCount) return "none"; const r=s.getRangeAt(0).getBoundingClientRect(); return `top ${Math.round(r.top)} ${r.top>160&&r.top<918?"visible":"OFF SCREEN"}`;});
+const w=async(n=2600)=>{ let l=cur(),t=Date.now(),s=t; while(Date.now()-t<9000){await wait(page,150); const c=cur(); if(c!==l){l=c;s=Date.now();} if(Date.now()-s>n) break;} };
+const q=await at(page,"Hadamard",3); await page.mouse.click(q.x,q.y); await wait(page,300); log("page",await pg(),brief(await sel(page)).slice(0,100));
+let t=Date.now(); await page.keyboard.type("X"); await page.waitForFunction(()=>document.querySelector(".scient-latex-visual-document").textContent.includes("HadXamard")); log("key to screen ms",Date.now()-t); while(cur()===P0&&Date.now()-t<9000) await wait(page,30); log("key to disk ms",Date.now()-t,df()); await keys(page,"Meta+z"); await w(900); log("undo",df());
+for(const k of ["PageDown","PageDown","PageUp"]){ await page.keyboard.press(k); await wait(page,350); log(k,"page",await pg(),await cv()); }
+t=Date.now(); await keys(page,"Meta+ArrowDown"); await wait(page,700); log("Cmd+Down page",await pg(),await cv(),brief(await sel(page)).slice(0,130)); await type(page," END"); await w(900); log("typed at end",df(),"page",await pg(),await cv()); await shot(page,"umap-end"); await keys(page,"Meta+z"); await w(900); log("undo",df());
+await keys(page,"Meta+ArrowUp"); await wait(page,700); log("Cmd+Up page",await pg(),await cv(),brief(await sel(page)).slice(0,130)); await type(page,"START "); await w(900); log("typed at start",df()); await shot(page,"umap-start"); await keys(page,"Meta+z"); await w(900); log("undo",df());
