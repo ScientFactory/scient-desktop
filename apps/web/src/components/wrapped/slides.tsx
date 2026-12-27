@@ -479,7 +479,7 @@ function Slide({
                           format.topPercent(rank, locale)
                         )}
                       </Var>{" "}
-                      among t3.codes users.
+                      among Scient users.
                     </T>
                   </b>{" "}
                 </>
@@ -758,7 +758,7 @@ function StartedSlide({ report, vp }: SlideProps) {
           <Key>
             <Var>{format.percent(report.startedBeforePercent! / 100, locale)}</Var>
           </Key>{" "}
-          of t3.codes users.
+          of Scient users.
         </T>
       }
       line={
@@ -853,7 +853,7 @@ function StartedSlide({ report, vp }: SlideProps) {
       </div>
       <div style={{ padding: `12px ${vp.m}px 0`, flex: "none" }}>
         <Label vp={vp}>
-          <T>Share of t3.codes users who had started by then</T>
+          <T>Share of Scient users who had started by then</T>
         </Label>
       </div>
     </Slide>
@@ -1889,7 +1889,7 @@ export function MachinesSlide({ report, vp }: SlideProps) {
             <Key>
               <Var>{format.beatPercent(spend.topPercent!, locale)}</Var>
             </Key>{" "}
-            of t3.codes users.
+            of Scient users.
           </T>
         ) : (
           <T>
@@ -2023,7 +2023,7 @@ export function MachinesSlide({ report, vp }: SlideProps) {
           {spend.topPercent === undefined ? null : (
             <>
               {" "}
-              <T>The ranking compares your estimated cost with estimates for t3.codes users.</T>
+              <T>The ranking compares your estimated cost with estimates for Scient users.</T>
             </>
           )}
         </Label>
@@ -2911,7 +2911,7 @@ export function RankingSlide({ report, vp }: SlideProps) {
     >
       <svg
         role="img"
-        aria-label={gt`Each dot represents 1% of t3.codes users. The bright dots show your group.`}
+        aria-label={gt`Each dot represents 1% of Scient users. The bright dots show your group.`}
         viewBox={`0 0 ${width} ${1000 / columns + youSize + 1}`}
         preserveAspectRatio="xMinYMid meet"
         style={{ flex: 1, minHeight: 0, width: "100%" }}
@@ -2949,7 +2949,7 @@ export function RankingSlide({ report, vp }: SlideProps) {
       </svg>
       <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12, gap: 16 }}>
         <Label vp={vp}>
-          <T>t3.codes users</T>
+          <T>Scient users</T>
         </Label>
         <ComparedDays report={report} vp={vp} />
       </div>
@@ -3746,26 +3746,26 @@ function useQualification(report: WrappedReport): string {
   const beat = format.beatPercent(best.topPercent, locale);
   switch (best.stat) {
     case "agentsAtOnce":
-      return gt`You ran ${{ n }} agents at once, more than ${{ beat }} of t3.codes users.`;
+      return gt`You ran ${{ n }} agents at once, more than ${{ beat }} of Scient users.`;
     case "tasksHandedOff":
-      return gt`Your agents handed off ${{ n }} tasks in a month, more than ${{ beat }} of t3.codes users.`;
+      return gt`Your agents handed off ${{ n }} tasks in a month, more than ${{ beat }} of Scient users.`;
     case "agentMinutesPerPrompt":
-      return gt`Your agents worked ${{ n }} minutes per prompt, more than ${{ beat }} of t3.codes users.`;
+      return gt`Your agents worked ${{ n }} minutes per prompt, more than ${{ beat }} of Scient users.`;
     case "busiestDay": {
       // The title compares the last weeks. A day before them can stand taller in the city.
       const busiest = report.daily.findLast(({ prompts }) => prompts === best.value);
       return busiest
         ? gt`You sent ${{ n }} prompts on ${{ date: format.longDay(busiest.day, locale) }}, more than ${{ beat }} of people on their busiest day.`
-        : gt`You sent ${{ n }} prompts in one day, more than ${{ beat }} of t3.codes users.`;
+        : gt`You sent ${{ n }} prompts in one day, more than ${{ beat }} of Scient users.`;
     }
     case "nightPrompts":
-      return gt`${{ share }} of your prompts came after midnight, more than ${{ beat }} of t3.codes users.`;
+      return gt`${{ share }} of your prompts came after midnight, more than ${{ beat }} of Scient users.`;
     case "earlyPrompts":
-      return gt`${{ share }} of your prompts came from 5 to 9 AM, more than ${{ beat }} of t3.codes users.`;
+      return gt`${{ share }} of your prompts came from 5 to 9 AM, more than ${{ beat }} of Scient users.`;
     case "weekendPrompts":
-      return gt`${{ share }} of your prompts came on weekends, more than ${{ beat }} of t3.codes users.`;
+      return gt`${{ share }} of your prompts came on weekends, more than ${{ beat }} of Scient users.`;
     case "phonePrompts":
-      return gt`${{ share }} of your prompts came from a phone, more than ${{ beat }} of t3.codes users.`;
+      return gt`${{ share }} of your prompts came from a phone, more than ${{ beat }} of Scient users.`;
   }
 }
 
