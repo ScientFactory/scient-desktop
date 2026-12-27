@@ -18,6 +18,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -171,7 +172,8 @@ const eligibilityWiring = new WeakMap<
 
 /**
  * In-memory connector store that honors the plugin-facing contract, with fault
- * injection. Like the real runtime, it refuses to enable an ineligible plugin connector.
+ * injection. Like the real runtime, it refuses to enable or bring back an ineligible plugin
+ * connector, and keeps one connector for each address.
  */
 const makeConnectorRuntime = () => {
   const wiring: { current: PluginConnectorEligibilityShape | undefined } = { current: undefined };
@@ -180,6 +182,27 @@ const makeConnectorRuntime = () => {
   const addedInputs: Array<Parameters<ConnectorRuntimeShape["addFromPlugin"]>[0]> = [];
   const removedInputs: Array<Parameters<ConnectorRuntimeShape["remove"]>[0]> = [];
   const followed: Array<Parameters<ConnectorRuntimeShape["followPlugin"]>[0]> = [];
+  /** What the person removed and can still bring back. */
+  let undoable: ConnectorSummary[] = [];
+  let hub: PubSub.PubSub<{ readonly revision: number }> | undefined;
+  const changed = Effect.gen(function* () {
+    hub ??= yield* PubSub.unbounded<{ readonly revision: number }>();
+    return hub;
+  });
+  const refuseIneligible = Effect.fnUntraced(function* (connector: ConnectorSummary) {
+    if (connector.source.type !== "plugin") return;
+    const eligible =
+      wiring.current !== undefined &&
+      (yield* wiring.current.isEligible({
+        connectorId: connector.connectorId,
+        pluginId: connector.source.pluginId,
+      }));
+    if (!eligible)
+      return yield* new ExtensionsError({
+        reason: "unsupported",
+        message: "This connector belongs to a Scient plugin that is disabled.",
+      });
+  });
   const faults: {
     follow?: boolean | undefined;
     update?: ((connectorId: ConnectorId) => boolean) | undefined;
@@ -210,7 +233,7 @@ const makeConnectorRuntime = () => {
             }
           : { revision: sequence, connectors, diagnostics: [] },
       ),
-    changes: Stream.empty,
+    changes: Stream.unwrap(Effect.map(changed, Stream.fromPubSub)),
     addFromPlugin: (input) =>
       (faults.beforeAdd ?? Effect.void).pipe(
         Effect.andThen(
@@ -225,7 +248,19 @@ const makeConnectorRuntime = () => {
           ),
         ),
         Effect.andThen(
-          Effect.sync(() => {
+          Effect.suspend(() => {
+            const existing = connectors.find(
+              (connector) =>
+                input.url !== undefined &&
+                connector.url === input.url &&
+                !input.replacing?.has(connector.connectorId),
+            );
+            if (existing?.source.type === "plugin" && existing.source.pluginId === input.pluginId)
+              return Effect.succeed({ connectorId: existing.connectorId, created: false });
+            if (existing !== undefined)
+              return Effect.fail(
+                new ExtensionsError({ reason: "invalid-input", message: "Already connected." }),
+              );
             sequence += 1;
             addedInputs.push(input);
             const connectorId = ConnectorId.make(`con_plugin${String(sequence).padStart(6, "0")}`);
@@ -256,7 +291,7 @@ const makeConnectorRuntime = () => {
                 updatedAt: "2026-10-21T00:00:00.000Z",
               },
             ];
-            return connectorId;
+            return Effect.succeed({ connectorId, created: true });
           }),
         ),
       ),
@@ -278,28 +313,28 @@ const makeConnectorRuntime = () => {
         ? rejected("Removal failed.")
         : Effect.sync(() => {
             removedInputs.push(input);
+            if (input.removedBy !== "plugin")
+              undoable.push(
+                ...connectors.filter(({ connectorId }) => connectorId === input.connectorId),
+              );
             connectors = connectors.filter(
               (connector) => connector.connectorId !== input.connectorId,
             );
           }),
+    undo: (input) =>
+      Effect.gen(function* () {
+        const entry = undoable.find(({ connectorId }) => connectorId === input.connectorId);
+        if (entry === undefined) return yield* rejected("Nothing to undo.");
+        yield* refuseIneligible(entry);
+        undoable = undoable.filter((other) => other !== entry);
+        connectors = [...connectors, entry];
+        yield* PubSub.publish(yield* changed, { revision: (sequence += 1) });
+      }),
     update: (input) =>
       Effect.gen(function* () {
         if (faults.update?.(input.connectorId)) return yield* rejected("Update failed.");
         const record = connectors.find((connector) => connector.connectorId === input.connectorId);
-        if (input.enabled === true && record?.source.type === "plugin") {
-          const eligible =
-            wiring.current !== undefined &&
-            (yield* wiring.current.isEligible({
-              connectorId: input.connectorId,
-              pluginId: record.source.pluginId,
-            }));
-          if (!eligible) {
-            return yield* new ExtensionsError({
-              reason: "unsupported",
-              message: "This connector belongs to a Scient plugin that is disabled.",
-            });
-          }
-        }
+        if (input.enabled === true && record !== undefined) yield* refuseIneligible(record);
         connectors = connectors.map((connector) =>
           connector.connectorId === input.connectorId && input.enabled !== undefined
             ? { ...connector, enabled: input.enabled }
@@ -326,7 +361,7 @@ const makeConnectorRuntime = () => {
     /** Simulate a completed sign-in or a user toggle outside the plugin registry. */
     patch: (
       connectorId: ConnectorId,
-      patch: Partial<Pick<ConnectorSummary, "status" | "enabled" | "agents">>,
+      patch: Partial<Pick<ConnectorSummary, "status" | "enabled" | "agents" | "url">>,
     ) => {
       connectors = connectors.map((connector) =>
         connector.connectorId === connectorId ? { ...connector, ...patch } : connector,
@@ -1646,7 +1681,9 @@ describe("Scient plugin registry", () => {
           pluginId: "stuck.plugin",
           directory: "stuck.plugin@aaaaaaaaaaaa",
           publisher: 7,
-          connectors: [{ connectorId: stuck, url: "https://stuck.plugin.example/mcp" }],
+          connectors: [
+            { connectorId: stuck!.connectorId, url: "https://stuck.plugin.example/mcp" },
+          ],
         });
         await NodeFSP.writeFile(path, JSON.stringify(saved));
         for (const name of ["stuck.plugin", "ghost.plugin"]) {
@@ -2016,6 +2053,264 @@ describe("Scient plugin registry", () => {
         const registry = yield* ScientPluginRegistry;
         yield* registry.install({ path: source });
         expect(enabled()).toEqual([true, false]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("a failed update keeps the connector the person pointed at another address", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const [acme, beta] = [
+        { url: "https://mcp.acme.example/mcp", displayName: "Acme" },
+        { url: "https://beta.acme.example/mcp", displayName: "Acme beta" },
+      ] as const;
+      const first = yield* writeBundle(bundleFiles({ connectors: [acme] }));
+      const moved = yield* writeBundle(bundleFiles({ version: "2.0.0", connectors: [beta] }));
+      const both = yield* writeBundle(bundleFiles({ version: "3.0.0", connectors: [acme, beta] }));
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        const stateDir = yield* stateDirectory;
+        yield* registry.install({ path: first });
+        const { connectorId } = runtime.connectors()[0]!;
+        runtime.patch(connectorId, { url: beta.url, status: "connected", enabled: false });
+        const theirs = [{ connectorId, url: beta.url, status: "connected", enabled: false }];
+        const owned = Effect.map(
+          registry.list(),
+          ({ plugins }) => bundlePlugin(plugins)?.connectorIds,
+        );
+
+        for (const path of [moved, both]) {
+          yield* withUnwritableState(stateDir, expectRejected(registry.install({ path })));
+          expect(runtime.connectors()).toMatchObject(theirs);
+          expect(yield* owned).toEqual([connectorId]);
+        }
+        // An update that declares that address keeps the connector, its sign-in and its settings.
+        yield* registry.install({ path: moved });
+        expect(runtime.connectors()).toMatchObject(theirs);
+        expect(yield* owned).toEqual([connectorId]);
+        // One that declares both gives the other server a connector of its own.
+        yield* registry.install({ path: both });
+        expect(runtime.connectors()).toMatchObject([...theirs, { url: acme.url, enabled: true }]);
+        expect(yield* owned).toEqual(runtime.connectors().map((item) => item.connectorId));
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("gives each server of a package one connector when both addresses are declared", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const [acme, beta] = [
+        { url: "https://mcp.acme.example/mcp", displayName: "Acme" },
+        { url: "https://beta.acme.example/mcp", displayName: "Acme beta" },
+      ] as const;
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({
+          path: yield* writeBundle(bundleFiles({ connectors: [acme] })),
+        });
+        const { connectorId } = runtime.connectors()[0]!;
+        runtime.patch(connectorId, { url: beta.url });
+        yield* registry.install({
+          path: yield* writeBundle(bundleFiles({ version: "2.0.0", connectors: [acme, beta] })),
+        });
+        const plugin = bundlePlugin((yield* sentPlugins).plugins)!;
+        expect(plugin.connectorIds).toHaveLength(2);
+        expect(new Set(plugin.connectorIds).size).toBe(2);
+        expect(plugin.agentPlugin?.notes).toEqual([]);
+        expect(runtime.connectors()).toMatchObject([{ connectorId, url: beta.url }, acme]);
+        // Which server each one is for stays so through another update.
+        const before = runtime.connectors();
+        yield* registry.install({
+          path: yield* writeBundle(bundleFiles({ version: "3.0.0", connectors: [acme, beta] })),
+        });
+        expect(runtime.connectors()).toEqual(before);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect(
+    "a removed connector stays its plugin's: Undo works, and only a reinstall adds it",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+        const runtime = makeConnectorRuntime();
+        const files = (version: string) => ({
+          ...bundleFiles({ version, connectors: [] }),
+          "mcp.json": stdioServers({ tools: ["./server.mjs"] }),
+        });
+        const first = yield* writeBundle(files("1.0.0"));
+        const second = yield* writeBundle(files("2.0.0"));
+        const other = yield* writeBundle(
+          bundleFiles({ id: "zeta.lab", skill: "zeta-notes", connectors: [] }),
+        );
+        yield* Effect.gen(function* () {
+          const registry = yield* ScientPluginRegistry;
+          yield* registry.install({ path: first });
+          const [connector] = runtime.connectors();
+          const { connectorId } = connector!;
+          yield* runtime.shape.remove({ connectorId });
+
+          // Another plugin's change takes nothing from this one.
+          yield* registry.install({ path: other });
+          expect(yield* isEligible(connector!)).toBe(true);
+          expect(bundlePlugin((yield* sentPlugins).plugins)).toMatchObject({
+            connectorIds: [],
+            agentPlugin: { notes: [{ kind: "server-not-connected", reason: "no-connector" }] },
+          });
+          // An update does not add back what the person removed.
+          yield* registry.install({ path: second });
+          expect(runtime.connectors()).toEqual([]);
+          expect(runtime.addedInputs()).toHaveLength(1);
+
+          // Undo brings it back with the installed version's program, and it stays.
+          const settled = yield* registry.changes.pipe(
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* runtime.shape.undo({ connectorId });
+          yield* Fiber.join(settled);
+          const folder = versionFolder(bundlePlugin((yield* registry.list()).plugins)!);
+          expect(runtime.movedTo().at(-1)?.cwd).toContain(folder);
+          yield* registry.remove({ pluginId: "zeta.lab" });
+          expect(runtime.connectors()).toEqual([connector]);
+
+          // Installing the version it already has asks for the connector again.
+          yield* runtime.shape.remove({ connectorId });
+          yield* withUnwritableState(
+            yield* stateDirectory,
+            expectRejected(registry.install({ path: second })),
+          );
+          expect(runtime.connectors()).toEqual([]);
+          yield* registry.install({ path: second });
+          expect(runtime.connectors()).toEqual([connector]);
+          expect(runtime.addedInputs()).toHaveLength(1);
+        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      }),
+  );
+
+  it.effect("a connector the person turned off stays off through whatever the plugin does", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const files = (version: string) =>
+        bundleFiles({
+          version,
+          connectors: [
+            { url: "https://mcp.acme.example/mcp", displayName: "Acme" },
+            { url: "https://tools.acme.example/mcp", displayName: "Acme tools" },
+          ],
+        });
+      const [first, second] = [
+        yield* writeBundle(files("1.0.0")),
+        yield* writeBundle(files("2.0.0")),
+      ];
+      const enabled = () => runtime.connectors().map((connector) => connector.enabled);
+      const turn = (on: boolean) =>
+        Effect.flatMap(ScientPluginRegistry, (registry) =>
+          registry.setEnabled({ pluginId: "acme.lab", enabled: on }),
+        );
+      const run = <A, E>(
+        use: Effect.Effect<A, E, ScientPluginRegistry | ServerConfig.ServerConfig>,
+      ) => use.pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      const stateDir = yield* run(
+        Effect.gen(function* () {
+          const registry = yield* ScientPluginRegistry;
+          yield* registry.install({ path: first });
+          runtime.patch(runtime.connectors()[1]!.connectorId, { enabled: false });
+          yield* turn(false);
+          expect(enabled()).toEqual([false, false]);
+          yield* turn(true);
+          expect(enabled()).toEqual([true, false]);
+          // Turning on a plugin that is on changes nothing.
+          yield* turn(true);
+          expect(enabled()).toEqual([true, false]);
+          // One it could not turn off leaves the plugin on, with what was on before.
+          runtime.patch(runtime.connectors()[1]!.connectorId, { enabled: true });
+          runtime.faults.update = (id) => id === runtime.connectors()[1]!.connectorId;
+          yield* expectRejected(turn(false));
+          expect(enabled()).toEqual([true, true]);
+          runtime.faults.update = undefined;
+          runtime.patch(runtime.connectors()[1]!.connectorId, { enabled: false });
+          yield* turn(false);
+          return yield* stateDirectory;
+        }),
+      );
+      // A restart, and an update while it is off.
+      yield* run(
+        Effect.gen(function* () {
+          yield* (yield* ScientPluginRegistry).install({ path: second });
+          expect(enabled()).toEqual([false, false]);
+          yield* turn(true);
+          expect(enabled()).toEqual([true, false]);
+          yield* turn(false);
+        }),
+      );
+      // A copy that is damaged, turned on, and then repaired.
+      const [plugin] = JSON.parse(
+        yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.join(stateDir, "scient-plugins.json"), "utf8"),
+        ),
+      ).plugins;
+      yield* Effect.promise(() =>
+        NodeFSP.appendFile(
+          NodePath.join(stateDir, "scient-plugins", plugin.directory, "plugin.json"),
+          " ",
+        ),
+      );
+      yield* run(
+        Effect.gen(function* () {
+          yield* turn(true);
+          expect(enabled()).toEqual([false, false]);
+          yield* (yield* ScientPluginRegistry).install({ path: second });
+          expect(enabled()).toEqual([true, false]);
+          yield* turn(false);
+        }),
+      );
+      // Turned off by an earlier version, which did not say which were on: all come on.
+      yield* Effect.promise(async () => {
+        const path = NodePath.join(stateDir, "scient-plugins.json");
+        const state = JSON.parse(await NodeFSP.readFile(path, "utf8"));
+        delete state.plugins[0].holdsConnectors;
+        for (const entry of state.plugins[0].connectors) delete entry.held;
+        await NodeFSP.writeFile(path, JSON.stringify(state));
+      });
+      yield* run(turn(true));
+      expect(enabled()).toEqual([true, true]);
+    }),
+  );
+
+  it.effect("a server that moves to another address stays off if the person turned it off", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const at = (path: string) =>
+        writeBundle(
+          bundleFiles({
+            connectors: [
+              { url: `https://mcp.acme.example/${path}`, displayName: "Acme" },
+              { url: `https://tools.acme.example/${path}`, displayName: "Acme tools" },
+            ],
+          }),
+        );
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: yield* at("v1") });
+        runtime.patch(runtime.connectors()[1]!.connectorId, { enabled: false });
+        yield* registry.install({ path: yield* at("v2") });
+        const state = () => runtime.connectors().map(({ url, enabled }) => [url, enabled]);
+        expect(state()).toEqual([
+          ["https://mcp.acme.example/v2", true],
+          ["https://tools.acme.example/v2", false],
+        ]);
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
+        yield* registry.install({ path: yield* at("v3") });
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: true });
+        expect(state()).toEqual([
+          ["https://mcp.acme.example/v3", true],
+          ["https://tools.acme.example/v3", false],
+        ]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );
@@ -2631,10 +2926,6 @@ describe("Scient plugin registry", () => {
           enabled: true,
           connectorIds: runtime.connectors().map((connector) => connector.connectorId),
         });
-        // Ownership of connectors removed elsewhere is not kept, so it cannot pile up.
-        yield* runtime.shape.remove({ connectorId: runtime.connectors()[0]!.connectorId });
-        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: true });
-        expect(JSON.parse(yield* readState).plugins[0].connectors).toEqual([]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );
@@ -2767,7 +3058,7 @@ describe("Scient plugin registry", () => {
         const legacy = yield* writeBundle(legacyBundleFiles());
         const digest = (yield* Effect.promise(() => snapshotBundle(legacy))).digest;
         const legacyDirectory = `acme.lab@1.0.0-${digest.slice(7, 19)}`;
-        const connectorId = yield* runtime.shape.addFromPlugin({
+        const { connectorId } = yield* runtime.shape.addFromPlugin({
           pluginId: "acme.lab",
           url: "https://mcp.acme.example/mcp",
           displayName: "Acme",

@@ -228,7 +228,14 @@ export interface ConnectorRuntimeShape {
         }
       | { readonly url?: undefined; readonly program: PluginProgram }
     ),
-  ) => Effect.Effect<ConnectorId, ExtensionsError>;
+  ) => Effect.Effect<
+    {
+      readonly connectorId: ConnectorId;
+      /** False when the plugin already had a connector to this address, which stays as it is. */
+      readonly created: boolean;
+    },
+    ExtensionsError
+  >;
   /**
    * A connector an update kept now uses the installed version's folder or headers. Its settings
    * and sign-in stay; a program already running keeps the version it started from.

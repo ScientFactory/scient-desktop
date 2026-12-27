@@ -3237,6 +3237,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       `${record.displayName} was removed over ${REMOVED_HISTORY_DAYS} days ago, so it can't be brought back. Add it again.`,
     );
 
+  const unusedByPlugin = (record: ConnectorRecord) =>
+    extensionsError(
+      "unsupported",
+      `${record.displayName} belongs to a Scient plugin that is off, needs reinstalling or no longer includes it. Turn the plugin on or reinstall it, then Undo again.`,
+    );
+
   /** Undo of a removal within its window: the record, its credential and sign-in, and its on/off. */
   const restoreRemoved = Effect.fn("ConnectorRuntime.restoreRemoved")(function* (
     entry: RemovedConnectorRecord,
@@ -3253,6 +3259,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         yield* lifecycle(connectorId).withPermits(1)(expireNow(connectorId));
         return yield* expiredRemoval(entry.record);
       }
+      if (!(yield* isPluginEligible(entry.record))) return yield* unusedByPlugin(entry.record);
       const undone = yield* authoring.undo(connectorId).pipe(Effect.result);
       // No copy to bring back, or it is already here: the entry has nothing left to offer.
       if (undone._tag === "Success" || undone.failure.reason !== "unsupported")
@@ -3279,11 +3286,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               status: "needs-auth",
             }
           : current.record;
-        if (!(yield* isPluginEligible(record)))
-          return yield* extensionsError(
-            "unsupported",
-            `${record.displayName} belongs to a Scient plugin that is off or needs reinstalling. Turn the plugin on, then Undo again.`,
-          );
+        if (!(yield* isPluginEligible(record))) return yield* unusedByPlugin(record);
         lifecycles.revive(connectorId);
         const committed = yield* Effect.gen(function* () {
           const status = yield* restoredStatus(record);
@@ -5029,7 +5032,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     changes: Stream.fromPubSub(changes),
     add,
     addFromPlugin: Effect.fn("ConnectorRuntime.addFromPlugin")(function* (input) {
-      if (input.program !== undefined) return yield* addPluginProgram(input, input.program);
+      if (input.program !== undefined)
+        return { connectorId: yield* addPluginProgram(input, input.program), created: true };
       const source = { type: "plugin", pluginId: input.pluginId } as const;
       const addressClass = yield* Effect.promise(() => classifyTypedAddress(input.url));
       if (isConnectorEgressRejected(addressClass))
@@ -5042,7 +5046,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           input.replacing?.has(record.connectorId) !== true &&
           record.url === url,
       );
-      if (existing) return existing.connectorId;
+      if (existing) return { connectorId: existing.connectorId, created: false };
       const createdAt = yield* isoNow;
       const description = input.description?.trim();
       const fixedHeaders = Object.keys(input.headers ?? {}).length > 0 ? input.headers : undefined;
@@ -5071,7 +5075,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       yield* publishChange;
       // Not awaited: an install must not wait for, or fail on, a server that is slow or offline.
       yield* askWhetherSignInIsNeeded(created).pipe(Effect.forkIn(runtimeScope));
-      return created.connectorId;
+      return { connectorId: created.connectorId, created: true };
     }),
     followPlugin: Effect.fn("ConnectorRuntime.followPlugin")(function* (input) {
       const record = yield* requireRecord(input.connectorId);

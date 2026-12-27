@@ -652,7 +652,8 @@ Decision 9: the person's and agents' removals keep the connector for 30 days. Th
 vault entry is never orphaned; Accounts and Source Control credentials were never its to delete.
 The fence above still applies at once: sign-ins, streams and delivery end with the removal. Undo
 (`extensions.connectors.undo`) checks the deadline itself, under the lifecycle lock, refuses a
-destination connected again since (no newer install is overwritten) and a plugin that is off,
+destination connected again since (no newer install is overwritten) and a connector whose plugin is
+off, needs repair or no longer has it, for a local connector as for a hosted one,
 then restores the record with its on/off state, a new `authRevision` and no session from before.
 Its status is what its stored sign-in or key still supports. The sweep runs at startup and daily:
 under the same lock it marks the entry `cleanup: "pending"`, deletes the vault entry, revokes the
@@ -1676,7 +1677,9 @@ so they are not kept as secrets. A person's own request headers win over them an
 through updates. A hosted server starts connected. Scient checks in the
 background, and at the first 401 in a session, and offers sign-in if the server asks
 for it. The install neither waits for that check nor fails on it. Two servers with one
-address become one connector. If a server disappears from the installed
+address become one connector. A connector is one server's: if the person gave it
+the address of another server in the package, an update makes it that server's, with
+its sign-in and settings, and the first server gets its own. If a server disappears from the installed
 `mcp.json`, the next startup withholds that connector and explains why on the
 plugin page.
 
@@ -1688,8 +1691,8 @@ server whose definition changed keeps its connector by name, as an edit of the
 installed copy does: the id, on/off state, agents, projects and the name agents
 know stay, and `followPlugin` gives it the new launch. A hosted server is its
 address, so one that moves under the same name (or a server that changes type)
-gets a new connector. Known limit: that connector has a new connector's settings
-(on, for every agent and project), whatever the person chose for the old one, and
+gets a new connector, off if the person had turned the old one off. Known limit:
+its other settings are a new connector's (for every agent and project), and
 a project's choice of account for the old address does not cover the new one.
 Carrying those over exactly needs one write in `ConnectorRuntime.addFromPlugin`
 that reads the old record, applies `choicesAfterMove` and makes the new one.
@@ -1819,11 +1822,13 @@ text generation keeps refusing to run while global hooks or MCP config exist
   write, so a record the next start could not read fails the change with
   `invalid-input` and nothing is saved. A record with a blank `publisher`, which a
   build before that check saved for a blank author name, loads as "Not stated".
-  Ownership of a connector is dropped only when
-  a complete connector inventory (no `state-unreadable` or
-  `connector-record-unreadable` diagnostic) confirms it is gone; while the
-  connector store is degraded ownership is kept, and changes to a plugin's own
-  connectors fail with `state-unavailable`. Writing and reading share one 1 MiB
+  A connector the person removed stays in its plugin's record while the package
+  has its server, so Undo can bring it back whatever happened to other plugins; the
+  registry then gives it the installed version's folder and headers. An update or a
+  repair does not add it again. Installing the version already there does, with its
+  sign-in while Undo still could. While the
+  connector store is degraded (a `state-unreadable` or `connector-record-unreadable`
+  diagnostic), changes to a plugin's own connectors fail with `state-unavailable`. Writing and reading share one 1 MiB
   budget: a change whose encoded state, preserved entries included, would
   exceed it fails with `limit-reached` and leaves the previous state in place,
   so every committed state is readable at the next start. An install sizes the
@@ -1849,13 +1854,17 @@ text generation keeps refusing to run while global hooks or MCP config exist
   history record, since Undo could only bring back a connector the plugin no longer
   owns. Removing the plugin keeps none either. A server Scient cannot add
   becomes a diagnostic and the rest installs. If a step fails, added connectors
-  are rolled back and the new folder is removed. Revoking (disabling a
+  are rolled back and the new folder is removed; a connector the plugin already had
+  is left as it was. Revoking (disabling a
   plugin, or reinstalling a disabled one) happens before the record commits;
   granting happens only after it: enabling a plugin, or repairing an unverified
   copy, re-enables retained connectors once the verified record is durably
   committed, and a failure there leaves them disabled with a diagnostic. A repair
-  re-enables only connectors Scient itself turned off (`held` in the record), never
-  one the user did. Removal commits the record change before deleting connectors and
+  or turning a plugin on re-enables only connectors Scient itself turned off (`held` in
+  the record), never one the user did. `holdsConnectors` marks a plugin turned off
+  since `held` covers that; one turned off by an earlier build turns on all of its
+  connectors, as that build did. If turning a plugin off fails, what it had already
+  turned off comes back on. Removal commits the record change before deleting connectors and
   `PLUGIN_DATA`; the package's folder goes at the next start.
 - **Grant-time eligibility.** After every commit the registry publishes to
   `PluginConnectorEligibility` the exact connector ids owned by enabled,

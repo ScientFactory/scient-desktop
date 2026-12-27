@@ -4222,7 +4222,7 @@ describe("a plugin's hosted servers", () => {
     Effect.gen(function* () {
       const { seen, url } = yield* recordingServer;
       const harness = yield* makeHarness();
-      const connectorId = yield* harness.runtime.addFromPlugin({
+      const { connectorId } = yield* harness.runtime.addFromPlugin({
         pluginId: "guard",
         displayName: "guard",
         description: undefined,
@@ -4268,7 +4268,7 @@ describe("a plugin's hosted servers", () => {
       expect(seen.at(-1)).toMatchObject({ "x-mode": "mine", "x-lab": "b" });
 
       // A public server is used at once too: many need no sign-in.
-      const hosted = yield* harness.runtime.addFromPlugin({
+      const { connectorId: hosted } = yield* harness.runtime.addFromPlugin({
         pluginId: "guard",
         displayName: "hosted",
         description: undefined,
@@ -4293,8 +4293,11 @@ describe("a plugin's hosted servers", () => {
         url: `${vendor.base}/open/mcp`,
         headers: {},
       };
-      const old = yield* harness.runtime.addFromPlugin(server);
-      const own = yield* harness.runtime.addFromPlugin({ ...server, replacing: new Set([old]) });
+      const { connectorId: old } = yield* harness.runtime.addFromPlugin(server);
+      const { connectorId: own } = yield* harness.runtime.addFromPlugin({
+        ...server,
+        replacing: new Set([old]),
+      });
       expect(own).not.toBe(old);
       yield* harness.runtime.removeByPlugin("guard", new Set([own]));
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
@@ -4311,13 +4314,72 @@ describe("a plugin's hosted servers", () => {
       expect((yield* Effect.flip(harness.runtime.addFromPlugin(moved))).reason).toBe(
         "limit-reached",
       );
-      const next = yield* harness.runtime.addFromPlugin({ ...moved, retiring: new Set([own]) });
+      const { connectorId: next } = yield* harness.runtime.addFromPlugin({
+        ...moved,
+        retiring: new Set([own]),
+      });
       expect(
         (yield* harness.runtime.list()).connectors.filter((item) => item.displayName === "guard"),
       ).toMatchObject([
         { connectorId: own, serverName: "guard" },
         { connectorId: next, serverName: "guard_2" },
       ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("says when an address already has the plugin's connector", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const server = {
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url: `${vendor.base}/open/mcp`,
+        headers: {},
+      };
+      const first = yield* harness.runtime.addFromPlugin(server);
+      expect(first.created).toBe(true);
+      expect(yield* harness.runtime.addFromPlugin(server)).toEqual({ ...first, created: false });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("brings back a plugin's connector only while the plugin has it, wherever it runs", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { publish } = yield* PluginConnectorEligibility.PluginConnectorEligibility;
+      const plugin = { pluginId: "guard", description: undefined };
+      const added = [
+        yield* harness.runtime.addFromPlugin({
+          ...plugin,
+          displayName: "hosted",
+          url: `${vendor.base}/open/mcp`,
+          headers: {},
+        }),
+        yield* harness.runtime.addFromPlugin({
+          ...plugin,
+          displayName: "tools",
+          program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
+        }),
+      ].map(({ connectorId }) => connectorId);
+      const listed = (id: ConnectorId) =>
+        Effect.map(harness.runtime.list(), ({ connectors }) =>
+          connectors.filter(({ connectorId }) => connectorId === id),
+        );
+      for (const connectorId of added) {
+        yield* harness.runtime.remove({ connectorId });
+        yield* publish(new Set());
+        const refused = yield* Effect.flip(harness.runtime.undo({ connectorId }));
+        expect(refused).toMatchObject({
+          reason: "unsupported",
+          message: expect.stringContaining("no longer includes it"),
+        });
+        // Nothing came back unusable, and Undo still works once the plugin has it again.
+        expect(yield* listed(connectorId)).toEqual([]);
+        yield* publish(new Set(added));
+        yield* harness.runtime.undo({ connectorId });
+        expect(yield* listed(connectorId)).toMatchObject([{ enabled: true }]);
+        yield* harness.runtime.remove({ connectorId, removedBy: "plugin" });
+      }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -4332,9 +4394,12 @@ describe("a plugin's hosted servers", () => {
         headers: {},
       });
       // The person's own removal can be undone; the plugin's retirement of a server cannot.
-      yield* harness.runtime.remove({ connectorId: yield* add });
+      yield* harness.runtime.remove({ connectorId: (yield* add).connectorId });
       expect((yield* harness.runtime.list()).removed).toHaveLength(1);
-      yield* harness.runtime.remove({ connectorId: yield* add, removedBy: "plugin" });
+      yield* harness.runtime.remove({
+        connectorId: (yield* add).connectorId,
+        removedBy: "plugin",
+      });
       const listed = yield* harness.runtime.list();
       expect(listed.connectors).toEqual([]);
       expect(listed.removed).toHaveLength(1);
@@ -4346,9 +4411,9 @@ describe("a plugin's hosted servers", () => {
         description: undefined,
         program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
       });
-      const retired = yield* program;
+      const { connectorId: retired } = yield* program;
       yield* harness.runtime.remove({ connectorId: retired, removedBy: "plugin" });
-      const uninstalled = yield* program;
+      const { connectorId: uninstalled } = yield* program;
       yield* harness.runtime.removeByPlugin("guard");
       for (const connectorId of [retired, uninstalled])
         expect((yield* Effect.flip(harness.runtime.undo({ connectorId }))).reason).toBe(
@@ -4368,7 +4433,7 @@ describe("a plugin's hosted servers", () => {
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
-      const connectorId = yield* harness.runtime.addFromPlugin({
+      const { connectorId } = yield* harness.runtime.addFromPlugin({
         pluginId: "guard",
         displayName: "guard",
         description: undefined,
@@ -4413,7 +4478,7 @@ describe("local connectors", () => {
       env: { PLUGIN_ROOT: root, PLUGIN_DATA: data, TOKEN: literal },
       cwd,
     };
-    const connectorId = yield* harness.runtime.addFromPlugin({
+    const { connectorId } = yield* harness.runtime.addFromPlugin({
       pluginId: "guard",
       displayName: "guard",
       description: undefined,
@@ -4435,7 +4500,7 @@ describe("local connectors", () => {
     () =>
       Effect.gen(function* () {
         const { harness, connectorId } = yield* pluginProgram(false);
-        const extra = yield* harness.runtime.addFromPlugin({
+        const { connectorId: extra } = yield* harness.runtime.addFromPlugin({
           pluginId: "guard",
           // Its connector name differs from the server name, so only the package can match it.
           displayName: "Extra Tools",
@@ -4567,7 +4632,7 @@ describe("local connectors", () => {
         env: { PLUGIN_ROOT: root, PLUGIN_DATA: data },
         cwd: root,
       });
-      const connectorId = yield* harness.runtime.addFromPlugin({
+      const { connectorId } = yield* harness.runtime.addFromPlugin({
         pluginId: "lab-tools",
         displayName: "lab",
         description: undefined,
@@ -4613,7 +4678,7 @@ describe("local connectors", () => {
         await NodeFSP.mkdir(root, { recursive: true });
         await NodeFSP.writeFile(NodePath.join(root, "server.mjs"), LOCAL_SERVER);
       });
-      const connectorId = yield* harness.runtime.addFromPlugin({
+      const { connectorId } = yield* harness.runtime.addFromPlugin({
         pluginId: "guard",
         displayName: "guard",
         description: undefined,

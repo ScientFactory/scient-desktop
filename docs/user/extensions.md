@@ -371,7 +371,9 @@ Use the plugin switch to turn the Scient copy off or on. **Remove** also
 deletes the data shared by its local servers and hooks. Its installed files, and
 those of a version you updated, go when Scient next starts, because an open
 conversation may still use them. Updates keep that data and the sign-in and
-switch of each unchanged connector. If you add a different plugin with the same
+switch of each unchanged connector. A connector you turned off stays off when you
+turn the plugin off and on, and one you removed stays removed when you update it. To
+get it back, use **Undo**, or install the version you have again. If you add a different plugin with the same
 name, Scient asks whether to replace the first one. Replacing removes its saved data,
 sign-ins and skill choices. If either plugin changes while you decide, Scient stops the
 installation so you can review the change and try again.
