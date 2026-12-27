@@ -211,7 +211,7 @@ it.effect("says a tab isn't open, and blames profile access only for a tab that 
         ),
         Effect.flip,
       );
-    // regression: after a restart gave tabs new IDs, an agent using an old one was told to have an
+    // regression: after a restart closed its tab, an agent still using it was told to have an
     // Allowed profile's access changed. The browser answers for such a tab with none.
     const { tabs: _tabs, ...rest } = status;
     const none = { ...rest, tabId: null };

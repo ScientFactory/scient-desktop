@@ -146,7 +146,7 @@ export const authorizePreviewTab = Effect.fn("AccountsAgent.authorizePreviewTab"
     return yield* new AccountsError({
       reason: "not-found",
       message: tabId
-        ? `Browser tab ${tabId} is not open in this conversation. Tabs get new IDs when Scient restarts. Call preview_status for the open tabs.`
+        ? `Browser tab ${tabId} is not open in this conversation. A Scient restart closes browser tabs, and the user may have opened the page again in a new one. Call preview_status for the open tabs.`
         : "No browser tab is open in this conversation. Call preview_open first.",
     });
   if (!tab || !profileVisible(session)(tab.profileId)) return yield* profileUnavailable();
