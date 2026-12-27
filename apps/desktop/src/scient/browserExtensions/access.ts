@@ -21,15 +21,22 @@ const NAMED: Readonly<Record<string, string>> = {
 /** What a tab says of the page in it. */
 const PAGE_FIELDS = ["url", "pendingUrl", "title", "favIconUrl"];
 
+/** The site an address is of, for one that has one: `data:` and the like share the origin "null". */
+export function siteOf(url: string | undefined): string | undefined {
+  const origin = URL.parse(url ?? "")?.origin;
+  return origin && origin !== "null" ? origin : undefined;
+}
+
 const has = ({ manifest }: Asker, permission: string) =>
   permissionsOf(manifest).includes(permission);
 const needed = (name: string) => NAMED[name.slice(0, name.indexOf("."))];
 
 /** Whether it may know which page a tab shows. */
-export const seesTab = (asker: Asker, tabId: number, url: string) =>
-  has(asker, "tabs") ||
-  reaches(asker.manifest, url) ||
-  (has(asker, "activeTab") && asker.usedOn.get(tabId) === URL.parse(url)?.origin);
+export function seesTab(asker: Asker, tabId: number, url: string) {
+  if (has(asker, "tabs") || reaches(asker.manifest, url)) return true;
+  const site = asker.usedOn.get(tabId);
+  return has(asker, "activeTab") && site !== undefined && site === siteOf(url);
+}
 
 interface Cookie {
   readonly domain?: string;
