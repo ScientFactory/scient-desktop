@@ -22,9 +22,9 @@ import {
 import {
   ScientMathSourceToolbar,
   applyShownSource,
-  applyWithoutUndo,
   minimalSourceEdit,
   moveEditorToSource,
+  prepareWithoutUndo,
   scientEditorGutterUtility,
   useScientFileLineRange,
   scientFileEditorUnsafeCss,
@@ -1579,7 +1579,7 @@ export function EditableFileEditor({
         const edit = minimalSourceEdit(previous, current);
         const prepare = () => attachedEditor.prepareExternalEdits(previous, [edit]);
         const prepared =
-          prepare() ?? (dropsUndo ? () => applyWithoutUndo(attachedEditor, prepare) : null);
+          prepare() ?? (dropsUndo ? prepareWithoutUndo(attachedEditor, prepare) : null);
         const latest = persistence.getSnapshot();
         if (
           prepared &&
