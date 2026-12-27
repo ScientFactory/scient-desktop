@@ -28,7 +28,9 @@ starts.
 ## What differs from Chrome
 
 - Only current extensions (Manifest V3) can be added. Themes cannot.
-- An extension's keyboard shortcuts do not work.
+- An extension has the optional permissions it lists from the moment you add it. Chrome asks for
+  each one later.
+- An extension's keyboard shortcuts do not work, and it adds nothing to the right-click menu.
 - Extensions that need a desktop app's helper, such as some password managers, cannot reach it.
 - Recording extensions cannot use the camera or microphone from their background page.
 - A feature that needs a part of Chrome Scient does not have, such as signing in with your Google
