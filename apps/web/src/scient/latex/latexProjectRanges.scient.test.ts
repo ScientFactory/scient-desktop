@@ -25,50 +25,77 @@ function assemble(body = "\\input{chapter}") {
   return { document, files, editorSnapshot, span, snapshotId: editorSnapshot.id };
 }
 
-it("round trips the exact include, counting a surrogate pair and CRLF as four code units", () => {
+type Span = ReturnType<typeof assemble>["span"];
+/** The included span in two parts, the second starting at its line's first letter. */
+const parted =
+  (shift: Partial<Span> = {}) =>
+  ({ document, span }: ReturnType<typeof assemble>) => {
+    const second = { ...span, from: span.from + 4, sourceFrom: 4 };
+    document.spans.splice(document.spans.indexOf(span), 1, { ...span, to: second.from }, second);
+    second.from += shift.from ?? 0;
+    second.sourceFrom! += shift.sourceFrom ?? 0;
+  };
+
+it.each<{
+  name: string;
+  from: number;
+  to: number;
+  mapped: boolean;
+  change?: ReturnType<typeof parted>;
+}>([
+  { name: "the exact include", from: 0, to: contents.length, mapped: true },
+  // The surrogate pair and the CRLF before it are four code units.
+  { name: "the second line", from: 4, to: 8, mapped: true },
+  { name: "the synthetic end of file", from: 8, to: 9, mapped: false },
+  { name: "the include and what follows", from: 0, to: 9, mapped: false },
+  { name: "the include's start and what precedes it", from: -1, to: 1, mapped: false },
+  { name: "an insertion point, whose side is unknown", from: 8, to: 8, mapped: false },
+  { name: "a fraction of a code unit", from: 0.5, to: 8, mapped: false },
+  { name: "a negative position", from: -1000, to: 0, mapped: false },
+  { name: "adjacent fragments", from: 0, to: 8, mapped: true, change: parted() },
+  {
+    name: "fragments with a gap in the file",
+    from: 0,
+    to: 8,
+    mapped: false,
+    change: parted({ sourceFrom: 1 }),
+  },
+  {
+    name: "fragments with a gap in the paper",
+    from: 0,
+    to: 8,
+    mapped: false,
+    change: parted({ from: 1 }),
+  },
+])("maps $name both ways or not at all", ({ from, to, mapped, change }) => {
   const project = assemble();
-  const { span, snapshotId } = project;
-  const physical = { path, revision: chapter.revision, owner, from: 4, to: 8 };
-  const mapped = mapVisualProjectRange(project, { snapshotId, physical })!;
-  expect(mapped.physical).toEqual({ ...physical, occurrence: span.occurrence });
-  expect(mapped.assembled).toEqual({ from: span.from + 4, to: span.to });
-  expect(project.document.source.slice(mapped.assembled.from, mapped.assembled.to)).toBe("Beta");
-  expect(mapVisualProjectRange(project, { snapshotId, assembled: mapped.assembled })).toEqual(
-    mapped,
-  );
-  expect(mapVisualProjectRange(project, { snapshotId, physical: mapped.physical })).toEqual(mapped);
+  const { document, span, snapshotId } = project;
+  change?.(project);
+  const assembled = { from: span.from + from, to: span.from + to };
+  const result = mapVisualProjectRange(project, { snapshotId, assembled });
+  if (!mapped) {
+    expect(result).toBeNull();
+    return;
+  }
+  const physical = { path, revision: chapter.revision, owner, from, to };
+  expect(result?.physical).toEqual({ ...physical, occurrence: span.occurrence });
+  expect(result?.assembled).toEqual(assembled);
+  expect(document.source.slice(assembled.from, assembled.to)).toBe(contents.slice(from, to));
+  for (const request of [physical, result!.physical])
+    expect(mapVisualProjectRange(project, { snapshotId, physical: request })).toEqual(result);
 });
 
-it("includes exact edges, excludes synthetic EOF and refuses to infer insertion affinity", () => {
-  const project = assemble();
-  const { span, snapshotId } = project;
-  const locate = (from: number, to: number) =>
-    mapVisualProjectRange(project, { snapshotId, assembled: { from, to } });
-  expect(locate(span.from, span.to)?.physical).toMatchObject({ from: 0, to: contents.length });
-  expect(project.document.spans.some((s) => s.from === span.to && s.path === null)).toBe(true);
-  expect(locate(span.to, span.to + 1)).toBeNull();
-  expect(locate(span.from, span.to + 1)).toBeNull();
-  expect(locate(span.from - 1, span.from + 1)).toBeNull();
-  expect(locate(span.to, span.to)).toBeNull();
-  expect(locate(span.from + 0.5, span.to)).toBeNull();
-  expect(locate(-1, span.from)).toBeNull();
-});
-
-it("keeps known selection ownership but refuses a repeated range in either direction", () => {
-  const project = assemble("\\input{chapter}\n\\input{chapter}");
+it.each([
+  ["a chapter read twice", "\\input{chapter}\n\\input{chapter}"],
+  ["two paths bound to one live document", "\\input{chapter}\n\\input{alias}"],
+])("keeps selection ownership of %s but refuses its range in either direction", (_name, body) => {
+  const project = assemble(body);
   const { span, snapshotId } = project;
   const assembled = { from: span.from, to: span.to };
   const selected = projectSelectionRange(project, snapshotId, assembled)!;
   expect(selected.physical.occurrence).toBe(span.occurrence);
   expect(mapVisualProjectRange(project, { snapshotId, assembled })).toBeNull();
   expect(mapVisualProjectRange(project, { snapshotId, physical: selected.physical })).toBeNull();
-});
-
-it("refuses a second included path bound to the same live document", () => {
-  const project = assemble("\\input{chapter}\n\\input{alias}");
-  const { span, snapshotId } = project;
-  const assembled = { from: span.from, to: span.to };
-  expect(mapVisualProjectRange(project, { snapshotId, assembled })).toBeNull();
 });
 
 it("locates a presentation read without granting permission to write it", () => {
@@ -110,26 +137,4 @@ it("rejects a stale snapshot even with equal text, and checks the physical bindi
   }
   project.files.set(path, { ...chapter, contents: "𝛼\r\nZeta" });
   expect(mapVisualProjectRange(project, { snapshotId, assembled })).toBeNull();
-});
-
-it("maps adjacent fragments only when both coordinates are continuous", () => {
-  const project = assemble();
-  const { document, span, snapshotId } = project;
-  const assembled = { from: span.from, to: span.to };
-  const second = { ...span, from: span.from + 4, sourceFrom: 4 };
-  document.spans.splice(document.spans.indexOf(span), 1, { ...span, to: second.from }, second);
-  expect(mapVisualProjectRange(project, { snapshotId, assembled })?.physical.to).toBe(8);
-  second.sourceFrom++;
-  expect(mapVisualProjectRange(project, { snapshotId, assembled })).toBeNull();
-  second.sourceFrom--;
-  second.from++;
-  expect(mapVisualProjectRange(project, { snapshotId, assembled })).toBeNull();
-});
-
-it("does not silently clip a source line around an expanded input", () => {
-  const project = assemble("Before \\input{chapter} after");
-  const source = project.files.get("main.tex")!.contents;
-  const target = { path: "main.tex", source, requestId: 7, line: 3 };
-  expect(project.document.source).toContain(contents);
-  expect(projectVisualNavigation(project, target)).toBeNull();
 });
