@@ -321,7 +321,9 @@ ConnectorRecord {
     | { type: "oauth"; credentialRef: SecretRef }       // tokens + client registration
     | { type: "header"; headerName: string; secretRef: SecretRef; scheme?: "Bearer" };
   status: "connected" | "needs-auth";
-  enabled: boolean;               // user-level on/off
+  enabled: boolean;               // the person's on/off, never changed by a plugin
+  suspended?: boolean;            // its plugin cannot use it now; summaries show both as `enabled`
+  pluginUrl?: string;             // the address its plugin last declared, which `url` may not be
   authRevision: number;           // credential or local discovery generation, originally 0
   availability: GrantScope;       // which projects receive it (shared with Secrets)
   createdAt; updatedAt;
@@ -660,7 +662,7 @@ under the same lock it marks the entry `cleanup: "pending"`, deletes the vault e
 OAuth session best-effort unless the same service is connected again (some services end the whole
 grant), then drops the entry. A failed delete leaves it pending for the next sweep, and Undo of a
 pending entry finishes the cleanup instead. Plugin uninstall cleans up that plugin's entries at
-once. Older builds ignore `removed`; a downgraded build that saves the file drops it, leaving the
+once, and retries what it could not delete. Older builds ignore `removed`; a downgraded build that saves the file drops it, leaving the
 vault entries unreferenced. A local connector's entry lists it; its folder comes back from
 connector history as before.
 
@@ -1614,11 +1616,11 @@ to nothing or back to a folder above it is left out with a note, and only an unr
 `plugin.json` refuses the package. The copy is digested, and staged into its own
 version folder, `<stateDir>/scient-plugins/<name>@<digest12>/`. A version folder is
 never moved or replaced: servers and hooks run from it, Windows refuses to rename a
-folder in use, and elsewhere the program would lose its files. An install whose
-folder already holds the same bytes and execute bits reuses it, whatever a program
-left there that Scient does not load; if the folder changed, or gained a file
-Scient would load (a `hooks.json`, say), the copy goes beside it with a `-<8 hex>` suffix. `PLUGIN_ROOT` therefore
-changes with an update.
+folder in use, and elsewhere the program would lose its files. An installed copy equals
+its source: an install, repair or reinstall uses a folder again only when its whole
+tree is the source's, byte for byte, with nothing added. Otherwise the copy goes
+beside it with a `-<8 hex>` suffix, because a hook can run any file it finds there.
+`PLUGIN_ROOT` therefore changes with an update.
 
 - **Crash safety.** The saved record names the folder. Until the record is
   replaced it names the old, untouched folder; afterwards the new, complete one.
@@ -1638,24 +1640,33 @@ changes with an update.
   delivered: its connector is turned off, the page says so, and it comes back with the
   file. A server added there, or a hosted one with a new address, needs the package
   added again. A changed `plugin.json` withholds the whole copy until it is repaired.
-- **Same name.** A package from another repository, or of another author when a
-  repository is missing, is another plugin (`isSameAgentPlugin`). The author is the
-  stated name, or the email when the name is blank. When the copy is damaged and its
-  record names neither, only a package with the same content is the same plugin. It cannot replace
-  an installed one without confirmation. Repositories compare without scheme,
-  `git+`, `.git`, a trailing slash or case. The refusal carries `sameNamePlugin`.
+- **Same name.** A package is an update only when something shows that it is the same
+  plugin (`isSamePackage`): the same repository, the same author where a repository is
+  missing, identical content, or, when at most one of the two names its maker, the
+  same `source`. The record's `source` is the folder it was installed from
+  (`folder:<real path>`) or the agent that has it (`agent:<instance>:<plugin id>`).
+  Two makers that differ are two plugins wherever they come from, and nothing known is
+  not a match. A record from before `source` was kept has none, so an anonymous
+  package changed since then asks once. The author is the stated name, or the email
+  when the name is blank. Repositories, and only they, compare without scheme, `git+`,
+  `.git`, a trailing slash or case. A value too long to keep is shortened with the
+  SHA-256 of the whole, so two never match by their beginning. An earlier-format
+  bundle never updates an Agent Plugins package. Any other package of the name needs
+  confirmation to replace the installed one. The refusal carries `sameNamePlugin`.
   After confirmation, the client sends its `revision` back as `replace`. The registry
   checks that the same installation and incoming package are still present under
   the write permit. A mismatch stops the install. A match installs the new package
   with its own data folder and connectors before removing the old ones. If the
   install fails, the old plugin keeps working.
 - **Skill choices.** The skill policy finds a package's choices by plugin id, which two
-  plugins can share. An update keeps them. Remove notes the removed package's identity
-  on each (`removedPlugin` in `scient-skills.json`); adding a package keeps those of the
-  same plugin (`isSameAgentPlugin`) and drops the others, and a replacement drops all. A
-  choice without the note, such as one left by a removal before Scient wrote it, is
-  dropped. If dropping them cannot be saved, the install still counts and a diagnostic
-  says they may return after a restart.
+  plugins can share. Each installation has a random `owner` id, kept by updates and by
+  adding the same plugin again after Remove. `pluginOwners` in `scient-skills.json`
+  says once per plugin name whose the choices are. At start and after every commit,
+  `settlePluginChoices` keeps only those of the installation that has the name now, in
+  memory at once. If the file cannot be written, a diagnostic says so and Scient
+  retries; until then the file still names the other owner, so a restart comes to the
+  same answer. The policy checks its size before it writes: the reader refuses a file
+  over 1 MiB.
 
 Files keep their execute bit (written `0700`, other files `0600`). `PLUGIN_DATA` is
 `<stateDir>/scient-plugin-data/<name>/` (`<name>@<8 hex>` for a replacement or when a
@@ -1687,22 +1698,38 @@ plugin page.
 Each server is keyed by its normalized URL, or by `stdio:<name>:<sha256>` of its
 definition. An update keeps a connector whose key is unchanged, with its
 sign-in; this also carries a hosted connector across the move from a
-`scient.plugin.json` bundle to an Agent Plugins package of the same id. A stdio
-server whose definition changed keeps its connector by name, as an edit of the
-installed copy does: the id, on/off state, agents, projects and the name agents
-know stay, and `followPlugin` gives it the new launch. A hosted server is its
-address, so one that moves under the same name (or a server that changes type)
-gets a new connector, off if the person had turned the old one off. Known limit:
-its other settings are a new connector's (for every agent and project), and
-a project's choice of account for the old address does not cover the new one.
-Carrying those over exactly needs one write in `ConnectorRuntime.addFromPlugin`
-that reads the old record, applies `choicesAfterMove` and makes the new one.
+`scient.plugin.json` bundle to an Agent Plugins package of the same id. A server
+that moved, to another launch or address, or from one kind to the other, keeps its
+connector by name: the id, on/off state, agents, projects, each project's choice of
+account and the name agents know stay. `followPlugin` gives it the new place after
+the commit, in one write that reads the record as it is then, so a change the person
+makes meanwhile counts. A sign-in, key or secret header was given for the old address
+and is deleted, never sent to the new one. A connector the person had given an address
+of their own stays there. `matchServers` does the matching: each connector and each
+server once, live connectors before removed ones, by address and then by name.
 The connectors an update drops keep their server names until they are removed, so
-a name never says two connectors if that removal fails. The new connector of a
-server that moved under the label `Acme` is therefore `acme_2`, and stays so. Only a
+a name never says two connectors if that removal fails. Only a
 plugin replaced by a different one passes its connectors as `replacing`, which frees
 their names. While an unreadable record pauses cleanup (Reconciliation), dropped
 connectors stay, turned off.
+
+#### What the person chose
+
+A connector's `enabled`, `availability` and `agents` are the person's; no step of a
+plugin writes them. `suspended` is the plugin's: off, unverified, or without the server.
+Both must allow it for a connector to be used. Records from before `suspended` have one
+switch for both; the registry's `held`, or the plugin being off, tells them apart once,
+in the write that adds `suspended`.
+
+Choices outlive the connector they were made for:
+
+- one the person removed keeps them in its plugin's record when Undo ends;
+- a server a version lacks, or one that could not be added, leaves them in `unconnected`;
+- Remove leaves them in `uninstalled`, with no sign-in or key, for the same plugin
+  (`isSamePackage`) only. The oldest entries go first when the file is full.
+
+A server that comes back gets a new connector that starts with them (`addFromPlugin`'s
+`choice`), and projects that had chosen the old connection choose the new one.
 
 There is no limit on the number of connectors. All of them share one saved state of
 4 MiB; a server that no longer fits is left out with a note, and the rest of the
@@ -1828,7 +1855,9 @@ text generation keeps refusing to run while global hooks or MCP config exist
   has its server, so Undo can bring it back whatever happened to other plugins; the
   registry then gives it the installed version's folder and headers. An update or a
   repair does not add it again. Installing the version already there does, with its
-  sign-in while Undo still could. While the
+  sign-in while Undo still could (`restoreFromPlugin`, which works while the plugin is
+  off too). If Undo is refused for now, it stays the removed connector it was; only once
+  nothing is left to bring back is a new one made. While the
   connector store is degraded (a `state-unreadable` or `connector-record-unreadable`
   diagnostic), changes to a plugin's own connectors fail with `state-unavailable`. Writing and reading share one 1 MiB
   budget: a change whose encoded state, preserved entries included, would
@@ -1846,9 +1875,11 @@ text generation keeps refusing to run while global hooks or MCP config exist
   settings control each feature. Skills keep their own Settings → Skills page.
   The `scient` name and `scient.` prefix are reserved.
 - **Lifecycle.** Every change is serialized and, once past read-only
-  validation, runs uninterruptibly to completion. Reinstalling keeps owned
-  connectors whose key is unchanged, and those of stdio servers whose definition
-  changed, including their sign-in and enabled state.
+  validation, runs uninterruptibly to completion. Reinstalling keeps the
+  connectors of servers the package still has.
+  `commit` checks whose each connector is: an id belongs to one installation, which had
+  it before or made it in this change. An address or name is never proof, so
+  `addFromPlugin` always makes a new connector.
   New connectors are added before commit. Dropped ones lose their grant at
   commit and reconciliation removes them afterwards. That removal, and the one a
   failed install makes of what it added, is the plugin's (`removedBy: "plugin"`):
@@ -1860,13 +1891,9 @@ text generation keeps refusing to run while global hooks or MCP config exist
   is left as it was. Revoking (disabling a
   plugin, or reinstalling a disabled one) happens before the record commits;
   granting happens only after it: enabling a plugin, or repairing an unverified
-  copy, re-enables retained connectors once the verified record is durably
-  committed, and a failure there leaves them disabled with a diagnostic. A repair
-  or turning a plugin on re-enables only connectors Scient itself turned off (`held` in
-  the record), never one the user did. `holdsConnectors` marks a plugin turned off
-  since `held` covers that; one turned off by an earlier build turns on all of its
-  connectors, as that build did. If turning a plugin off fails, what it had already
-  turned off comes back on. Removal commits the record change before deleting connectors and
+  copy, resumes its connectors once the verified record is durably
+  committed, and a failure there leaves them suspended with a diagnostic. If turning a
+  plugin off fails, what it had already suspended resumes. Removal commits the record change before deleting connectors and
   `PLUGIN_DATA`; the package's folder goes at the next start.
 - **Grant-time eligibility.** After every commit the registry publishes to
   `PluginConnectorEligibility` the exact connector ids owned by enabled,
@@ -1893,9 +1920,10 @@ text generation keeps refusing to run while global hooks or MCP config exist
   finish is reported as a diagnostic and retried on the next change; the
   connector stays denied meanwhile by grant-time eligibility.
   Remove and Replace are done once their record is saved: a failure while clearing the
-  old plugin's folders or connectors is such a diagnostic, never an error. Until Scient
-  restarts, those are cleared and retried even while an unreadable record pauses the
-  rest, since their owner is known.
+  old plugin's folders or connectors is such a diagnostic, never an error. What is
+  left to clear (`retired`) is saved with that record, so it is retried after a restart
+  too, and even while an unreadable record pauses the rest, since its owner is known.
+  Entries of connectors the person had removed are cleared and retried the same way.
 - **What runs.** Scient never executes package content itself. A stdio server
   runs only as the local connector it became, under the local connector rules,
   and hooks run only inside agents that load the package.

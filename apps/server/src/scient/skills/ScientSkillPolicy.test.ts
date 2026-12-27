@@ -8,6 +8,7 @@ import { initializeScientProject } from "@scientfactory/project-init";
 import { writeProjectSkillLock, type SkillReleaseRef } from "@scientfactory/scient-skills";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
@@ -116,6 +117,87 @@ describe("Scient skill policy", () => {
     }),
   );
 
+  it.effect("reads back every choice it accepts, and refuses one it has no room for", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* Effect.promise(fixture);
+      const configLayer = ServerConfig.layerTest(process.cwd(), baseDir).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(configLayer));
+      const path = NodePath.join(config.stateDir, "scient-skills.json");
+      const write = (state: unknown) =>
+        Effect.flatMap(encodeUnknownJson(state), (encoded) =>
+          Effect.promise(async () => {
+            await NodeFSP.mkdir(config.stateDir, { recursive: true });
+            await NodeFSP.writeFile(path, encoded);
+          }),
+        );
+      const size = Effect.promise(async () => (await NodeFSP.stat(path)).size);
+      const withPolicy = <A, E>(
+        use: (policy: ScientSkillPolicy.ScientSkillPolicyShape) => Effect.Effect<A, E>,
+      ) =>
+        Effect.flatMap(ScientSkillPolicy.ScientSkillPolicy, use).pipe(
+          Effect.provide(ScientSkillPolicy.layer.pipe(Layer.provide(configLayer))),
+        );
+
+      // Of a skill named in another script, and of the longest plugin id.
+      const plugin = {
+        ...release,
+        id: `plugin.${"p".repeat(64)}.${"s".repeat(64)}`,
+        origin: `addon:${"p".repeat(64)}@1.0.0`,
+      };
+      yield* withPolicy((policy) =>
+        policy
+          .setProjectSkillPreference("project-identity", "数据", false, "explicit")
+          .pipe(Effect.andThen(policy.setUserSkillActivation(plugin, false, "automatic"))),
+      );
+      const restarted = yield* withPolicy((policy) => policy.snapshot);
+      expect(restarted.projectSkills).toMatchObject([{ name: "数据", active: false }]);
+      expect(restarted.userSkills).toMatchObject([{ release: { id: plugin.id }, active: false }]);
+
+      // One choice more than the file has room for changes nothing, and the rest still loads.
+      const preference = (index: number) => ({
+        projectId: `${index}`.padStart(128, "p"),
+        name: `skill-${`${index}`.padStart(4, "0")}`,
+        active: false,
+        invocationPolicy: "explicit" as const,
+      });
+      const empty = { formatVersion: 4, userSkills: [], projectSkills: [], trustedProjects: [] };
+      const bytesOf = (value: unknown) =>
+        Effect.map(encodeUnknownJson(value), (encoded) => encoded.length);
+      const room = 1024 * 1024 - (yield* bytesOf(empty));
+      const count = Math.floor(room / ((yield* bytesOf(preference(0))) + 1));
+      const projectSkills = Array.from({ length: count }, (_, index) => preference(index));
+      yield* write({ ...empty, projectSkills });
+      const { projectId, name } = preference(count);
+      const refused = yield* withPolicy((policy) =>
+        Effect.exit(policy.setProjectSkillPreference(projectId, name, false, "explicit")),
+      );
+      expect(Exit.isFailure(refused)).toBe(true);
+      const { snapshotIsComplete, snapshot } = yield* withPolicy((policy) => policy.readState);
+      expect(snapshotIsComplete).toBe(true);
+      expect(snapshot.projectSkills).toHaveLength(count);
+
+      // Each choice for a skill of a plugin; whose they are is said once.
+      const choices = Array.from({ length: 499 }, (_, index) => ({
+        release: { ...release, id: `plugin.lab.skill-${index}`, origin: "addon:lab@1.0.0" },
+        active: false,
+        invocationPolicy: "explicit",
+      }));
+      const policyFile = { formatVersion: 4, userSkills: choices, trustedProjects: [] };
+      yield* write({ ...policyFile, projectSkills: [] });
+      const unowned = yield* size;
+      const owner = "o".repeat(2_000);
+      yield* withPolicy((policy) =>
+        policy.settlePluginChoices({
+          owners: new Map([["lab", { owner, adopts: true }]]),
+          complete: true,
+        }),
+      );
+      expect((yield* size) - unowned).toBeLessThan(2 * owner.length);
+    }),
+  );
+
   it.effect("keeps failed reads incomplete until an atomic policy write recovers them", () =>
     Effect.gen(function* () {
       const baseDir = yield* Effect.promise(fixture);
@@ -210,34 +292,6 @@ describe("Scient skill policy", () => {
         trustedProjects: [],
       });
     }),
-  );
-
-  it.effect(
-    "keeps choices for a skill named in another script, and for the longest plugin id",
-    () =>
-      Effect.gen(function* () {
-        const baseDir = yield* Effect.promise(fixture);
-        const configLayer = ServerConfig.layerTest(process.cwd(), baseDir).pipe(
-          Layer.provide(NodeServices.layer),
-        );
-        const policyLayer = ScientSkillPolicy.layer.pipe(Layer.provide(configLayer));
-        const plugin = {
-          id: `plugin.${"p".repeat(64)}.${"s".repeat(64)}`,
-          version: "1.0.0",
-          digest: `sha256:${"a".repeat(64)}`,
-          origin: `addon:${"p".repeat(64)}@1.0.0`,
-        };
-        yield* Effect.gen(function* () {
-          const policy = yield* ScientSkillPolicy.ScientSkillPolicy;
-          yield* policy.setProjectSkillPreference("project-identity", "数据", false, "explicit");
-          yield* policy.setUserSkillActivation(plugin, false, "automatic");
-        }).pipe(Effect.provide(policyLayer));
-        const restarted = yield* Effect.gen(function* () {
-          return yield* (yield* ScientSkillPolicy.ScientSkillPolicy).snapshot;
-        }).pipe(Effect.provide(policyLayer));
-        expect(restarted.projectSkills).toMatchObject([{ name: "数据", active: false }]);
-        expect(restarted.userSkills).toMatchObject([{ release: { id: plugin.id }, active: false }]);
-      }),
   );
 
   it.effect("persists an explicit project preference including a return to automatic", () =>

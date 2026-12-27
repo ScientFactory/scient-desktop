@@ -4294,17 +4294,15 @@ describe("a plugin's hosted servers", () => {
         headers: {},
       };
       const { connectorId: old } = yield* harness.runtime.addFromPlugin(server);
-      // Adding it again says that the connector was there, so a failed install leaves it alone.
-      expect(yield* harness.runtime.addFromPlugin(server)).toEqual({
-        connectorId: old,
-        created: false,
-      });
+      // Whose the one there is, only the plugin's own record says: it is never handed out again.
+      const again = yield* Effect.exit(harness.runtime.addFromPlugin(server));
+      expect(Exit.isSuccess(again) && again.value.connectorId === old).toBe(false);
       const { connectorId: own } = yield* harness.runtime.addFromPlugin({
         ...server,
         replacing: new Set([old]),
       });
       expect(own).not.toBe(old);
-      yield* harness.runtime.removeByPlugin("guard", new Set([own]));
+      yield* harness.runtime.remove({ connectorId: old, removedBy: "plugin" });
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { connectorId: own, serverName: "guard" },
       ]);
@@ -4411,7 +4409,8 @@ describe("a plugin's hosted servers", () => {
       const { connectorId: retired } = yield* program;
       yield* harness.runtime.remove({ connectorId: retired, removedBy: "plugin" });
       const { connectorId: uninstalled } = yield* program;
-      yield* harness.runtime.removeByPlugin("guard");
+      yield* harness.runtime.remove({ connectorId: uninstalled });
+      yield* harness.runtime.forgetRemoved(uninstalled);
       for (const connectorId of [retired, uninstalled])
         expect((yield* Effect.flip(harness.runtime.undo({ connectorId }))).reason).toBe(
           "not-found",

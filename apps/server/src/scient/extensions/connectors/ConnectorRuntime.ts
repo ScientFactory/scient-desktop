@@ -190,6 +190,7 @@ import {
 import {
   isAvailableIn,
   isForAgent,
+  isOn,
   makeWatchedConnectorStore,
   NOT_FOR_THIS_AGENT,
 } from "./ConnectorAccess.ts";
@@ -382,6 +383,14 @@ const catalogAddress = (
   return matchesExtensionAddressTemplate(url, server.address.urlTemplate) ? url.trim() : undefined;
 };
 
+/** An address as records hold it. */
+const addressOf = (url: string) => {
+  if (!URL.canParse(url)) return url;
+  const parsed = new URL(url);
+  parsed.hash = "";
+  return parsed.href;
+};
+
 const policyOf = (record: Pick<ConnectorRecord, "source" | "url" | "addressClass">) =>
   egressPolicyFor(record.url, record.source, record.addressClass);
 
@@ -430,7 +439,7 @@ const toSummary = (record: ConnectorRecord, view?: ConnectorChoiceView): Connect
   auth: authSummary(record.auth),
   ...(record.headers === undefined ? {} : { headers: record.headers.names }),
   status: record.status,
-  enabled: record.enabled,
+  enabled: isOn(record),
   authRevision: record.authRevision,
   availability: record.availability,
   ...(record.agents === undefined ? {} : { agents: record.agents }),
@@ -936,7 +945,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (!isForAgent(record, providerInstanceId)) return NOT_FOR_THIS_AGENT;
     if (!(yield* isPluginEligible(record)))
       return `${record.displayName} belongs to a plugin that is off or not verified.`;
-    if (!record.enabled && !offAllowed)
+    if (!isOn(record) && !offAllowed)
       return `${record.displayName} is off. Turn it on first (scient_connector_control).`;
     if (!isAvailableIn(record, projectId, choiceViewOf(yield* store.read)))
       return `${record.displayName} isn't available in this chat's project; the user can make it available on its page in Settings → Extensions.`;
@@ -2296,6 +2305,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly replacing?: ReadonlySet<ConnectorId> | undefined;
       /** `record.serverName` as it is, or not at all. */
       readonly exactName?: boolean;
+      /** The connector of the same plugin server that is gone: projects that chose it choose this. */
+      readonly succeeds?: ConnectorId | undefined;
     } = {},
   ) {
     const others = current.connectors.filter(
@@ -2342,7 +2353,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               true,
             ),
           }
-        : {}),
+        : options.succeeds !== undefined
+          ? {
+              projectChoices: view.choices.map((choice) =>
+                choice.connectorId === options.succeeds
+                  ? { ...choice, connectorId: created.connectorId }
+                  : choice,
+              ),
+            }
+          : {}),
     };
     return [created, next] as const;
   });
@@ -2353,11 +2372,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       chooseIn,
       replacing,
       exactName = false,
+      succeeds,
       move,
     }: {
       readonly chooseIn?: ProjectId | undefined;
       readonly replacing?: ReadonlySet<ConnectorId> | undefined;
       readonly exactName?: boolean;
+      readonly succeeds?: ConnectorId | undefined;
       readonly move?: SettingsMove | undefined;
     } = {},
   ) =>
@@ -2379,6 +2400,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             ...(chooseIn === undefined ? {} : { chooseIn }),
             replacing,
             exactName,
+            succeeds,
           },
         );
       },
@@ -2610,30 +2632,43 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     } satisfies ConnectorAddResult;
   });
 
-  /**
-   * A plugin's stdio server becomes a local connector the plugin owns: a folder with its launch,
-   * then the record. Like the plugin's hosted servers it is for every project.
-   */
-  const addPluginProgram = Effect.fn("ConnectorRuntime.addPluginProgram")(function* (
-    input: {
-      readonly pluginId: string;
-      readonly displayName: string;
-      readonly description: string | undefined;
-      readonly replacing?: ReadonlySet<ConnectorId>;
-    },
+  /** What a plugin's new connector starts with: what the person had chosen for its server, if any. */
+  const pluginChoice = (
+    input: Pick<Parameters<ConnectorRuntimeShape["addFromPlugin"]>[0], "choice" | "suspended">,
+  ) => ({
+    enabled: input.choice?.enabled ?? true,
+    suspended: input.suspended ?? false,
+    availability: input.choice?.availability ?? { type: "all-projects" as const },
+    ...(input.choice?.agents === undefined ? {} : { agents: input.choice.agents }),
+  });
+
+  /** A folder with the launch a plugin declares, for the connector `connectorId`. */
+  const preparePluginProgram = (
+    connectorId: ConnectorId,
+    server: { readonly displayName: string; readonly description: string | undefined },
     program: PluginProgram,
-  ) {
-    const connectorId = yield* newConnectorId;
-    const prepared = yield* localConnectors.prepare(
+  ) =>
+    localConnectors.prepare(
       connectorId,
       {
         type: "plugin-program",
-        name: input.displayName,
-        description: input.description,
+        name: server.displayName,
+        description: server.description,
         program,
       },
-      input.displayName,
+      server.displayName,
     );
+
+  /**
+   * A plugin's stdio server becomes a local connector the plugin owns: a folder with its launch,
+   * then the record.
+   */
+  const addPluginProgram = Effect.fn("ConnectorRuntime.addPluginProgram")(function* (
+    input: Parameters<ConnectorRuntimeShape["addFromPlugin"]>[0],
+    program: PluginProgram,
+  ) {
+    const connectorId = yield* newConnectorId;
+    const prepared = yield* preparePluginProgram(connectorId, input, program);
     const createdAt = yield* isoNow;
     const description = input.description?.trim() || prepared.description;
     yield* commitNewRecord(
@@ -2646,14 +2681,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         source: { type: "plugin", pluginId: input.pluginId },
         auth: { type: "none" },
         status: "connected",
-        enabled: true,
+        ...pluginChoice(input),
         authRevision: 0,
-        availability: { type: "all-projects" },
         createdAt,
         updatedAt: createdAt,
         local: { ...prepared.local, changedBy: "you" },
       },
-      { replacing: input.replacing },
+      { replacing: input.replacing, succeeds: input.choice?.from },
     ).pipe(Effect.tapError(() => prepared.cleanup));
     yield* publishChange;
     return connectorId;
@@ -3042,14 +3076,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 connectors: current.connectors.filter((entry) => entry.connectorId !== connectorId),
                 githubFromSourceControlDeclined:
                   current.githubFromSourceControlDeclined || isGitHubDestination(last.url),
-                ...(retained === undefined
+                // Without Undo, its entry says only that its own credentials still have to go.
+                ...(retained === undefined && ownedRefsOf(last).length === 0
                   ? {}
                   : {
                       removed: [
                         ...(current.removed ?? []).filter(
                           (entry) => entry.record.connectorId !== connectorId,
                         ),
-                        { record: last, removedAt, removedBy: retained },
+                        {
+                          record: last,
+                          removedAt,
+                          removedBy: retained ?? "you",
+                          ...(retained === undefined ? { cleanup: "pending" as const } : {}),
+                        },
                       ],
                     }),
               } satisfies ConnectorStateData,
@@ -3057,15 +3097,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           });
           publishOAuth(connectorId, undefined);
           yield* publishChange;
-          for (const ref of retained === undefined ? ownedRefsOf(last) : []) {
-            yield* credentials
-              .remove(ref)
-              .pipe(
-                Effect.catch(() =>
-                  Effect.logWarning("connector credential could not be removed", { connectorId }),
-                ),
-              );
-          }
+          if (retained === undefined && ownedRefsOf(last).length > 0)
+            yield* Effect.forEach(ownedRefsOf(last), credentials.remove, { discard: true }).pipe(
+              Effect.andThen(changeTombstone(connectorId, () => undefined)),
+              Effect.catch(() =>
+                Effect.logWarning("connector credential could not be removed", { connectorId }),
+              ),
+            );
           // Its keys are Accounts keys the user may use elsewhere, so they stay. A local connector's
           // folder and record are kept so Undo can bring it back.
           if (last.local !== undefined) {
@@ -3146,7 +3184,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         yield* Effect.logWarning("removed connector credential could not be deleted yet", {
           connectorId,
         });
-        return;
+        return yield* extensionsError(
+          "state-unavailable",
+          `The sign-in of ${record.displayName} could not be deleted yet.`,
+        );
       }
       // Some services end the whole grant on revocation, so not while the same one is connected again.
       const session = oauth?.material.session;
@@ -3206,6 +3247,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   /** Undo of a removal within its window: the record, its credential and sign-in, and its on/off. */
   const restoreRemoved = Effect.fn("ConnectorRuntime.restoreRemoved")(function* (
     entry: RemovedConnectorRecord,
+    /** Its plugin asks, which owns it even while the plugin is off. */
+    byPlugin = false,
   ) {
     const connectorId = entry.record.connectorId;
     const lapsed = (current: RemovedConnectorRecord) =>
@@ -3216,11 +3259,19 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (entry.record.local !== undefined) {
       // Its folder comes back from history; its keys are Accounts keys that never left.
       if (yield* lapsed(entry)) {
-        yield* lifecycle(connectorId).withPermits(1)(expireNow(connectorId));
+        yield* lifecycle(connectorId).withPermits(1)(expireNow(connectorId)).pipe(Effect.ignore);
         return yield* expiredRemoval(entry.record);
       }
-      if (!(yield* isPluginEligible(entry.record))) return yield* unusedByPlugin(entry.record);
+      if (!byPlugin && !(yield* isPluginEligible(entry.record)))
+        return yield* unusedByPlugin(entry.record);
       const undone = yield* authoring.undo(connectorId).pipe(Effect.result);
+      // The folder's copy of the record is from the removal; the entry may have been settled since.
+      if (undone._tag === "Success" && entry.record.suspended !== undefined)
+        yield* updateRecord(connectorId, (current) => ({
+          ...current,
+          enabled: entry.record.enabled,
+          suspended: entry.record.suspended,
+        }));
       // No copy to bring back, or it is already here: the entry has nothing left to offer.
       if (undone._tag === "Success" || undone.failure.reason !== "unsupported")
         yield* changeTombstone(connectorId, () => undefined);
@@ -3236,7 +3287,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             `${entry.record.displayName} was already brought back, or its ${REMOVED_HISTORY_DAYS} days ended.`,
           );
         if (yield* lapsed(current)) {
-          yield* expireNow(connectorId);
+          yield* expireNow(connectorId).pipe(Effect.ignore);
           return yield* expiredRemoval(current.record);
         }
         const record: ConnectorRecord = stuckWithoutKey(current.record)
@@ -3246,7 +3297,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               status: "needs-auth",
             }
           : current.record;
-        if (!(yield* isPluginEligible(record))) return yield* unusedByPlugin(record);
+        if (!byPlugin && !(yield* isPluginEligible(record))) return yield* unusedByPlugin(record);
         lifecycles.revive(connectorId);
         const committed = yield* Effect.gen(function* () {
           const status = yield* restoredStatus(record);
@@ -3291,6 +3342,241 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         yield* publishChange;
       }),
     );
+  });
+
+  /**
+   * What the plugin's layer knows of a connector it owns, live or removed. Only `suspended` says
+   * whether the plugin can use it. An older record has one switch for that and for the person's
+   * choice; the two are told apart once, in this write, so nothing later mistakes one for the other.
+   */
+  const settleFromPlugin: ConnectorRuntimeShape["settleFromPlugin"] = Effect.fn(
+    "ConnectorRuntime.settleFromPlugin",
+  )(function* ({ connectorId, suspended, offWithPlugin, url }) {
+    const settle = (record: ConnectorRecord): ConnectorRecord => {
+      const enabled = record.enabled || (record.suspended === undefined && offWithPlugin);
+      const pluginUrl =
+        record.pluginUrl ??
+        (record.local === undefined && url !== undefined ? addressOf(url) : undefined);
+      return record.suspended === suspended &&
+        record.enabled === enabled &&
+        record.pluginUrl === pluginUrl
+        ? record
+        : {
+            ...record,
+            enabled,
+            suspended,
+            ...(pluginUrl === undefined ? {} : { pluginUrl }),
+          };
+    };
+    if (yield* findRecord(connectorId)) {
+      // Its programs stop even if this cannot be saved: the plugin may not run them now.
+      if (suspended)
+        yield* localHost.close(connectorId, "This connector's plugin was turned off in Scient.");
+      yield* updateRecord(connectorId, (current, updatedAt) => {
+        const next = settle(current);
+        return next === current ? current : { ...next, updatedAt };
+      });
+      return;
+    }
+    const entry = yield* tombstoneOf(connectorId);
+    if (entry !== undefined && settle(entry.record) !== entry.record)
+      yield* changeTombstone(connectorId, (current) => ({
+        ...current,
+        record: settle(current.record),
+      }));
+  });
+
+  /**
+   * A plugin's server is now somewhere else: another address, or a program instead of one. The
+   * connector is still that server's, with all the person chose for it, but a sign-in or key was
+   * given for the old place, so it is deleted and never reaches the new one.
+   */
+  const moveWithPlugin = Effect.fn("ConnectorRuntime.moveWithPlugin")(function* (
+    record: ConnectorRecord,
+    place: Pick<ConnectorRecord, "url"> &
+      Partial<Pick<ConnectorRecord, "addressClass" | "fixedHeaders" | "pluginUrl" | "local">>,
+  ) {
+    const { connectorId } = record;
+    const moved = yield* lifecycle(connectorId).withPermits(1)(
+      Effect.gen(function* () {
+        const oauth =
+          oauthCache.get(connectorId) ??
+          (yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined)));
+        let left: ConnectorRecord | undefined;
+        yield* updateRecord(connectorId, (current, updatedAt) => {
+          left = undefined;
+          // The person moved it while this waited: it stays where they want it.
+          if (current.url !== record.url) return current;
+          left = current;
+          const {
+            modern: _modern,
+            headers,
+            addressClass: _addressClass,
+            fixedHeaders: _fixedHeaders,
+            pluginUrl: _pluginUrl,
+            local: _local,
+            lastError: _lastError,
+            ...kept
+          } = current;
+          return {
+            ...kept,
+            ...place,
+            // Plain ones are settings; a key among them was for the old address.
+            ...(headers === undefined ||
+            place.local !== undefined ||
+            headers.names.some(({ secret }) => secret)
+              ? {}
+              : { headers }),
+            auth: { type: "none" },
+            status: "connected",
+            authRevision: current.authRevision + 1,
+            updatedAt,
+          };
+        }).pipe(credentialCauses.around(connectorId, { type: "moved" }));
+        if (left === undefined) return undefined;
+        flows.cancelConnector(connectorId);
+        lifecycles.clearRefusal(connectorId);
+        publishOAuth(connectorId, undefined);
+        const next = yield* requireRecord(connectorId);
+        const inUse = new Set(ownedRefsOf(next));
+        for (const ref of ownedRefsOf(left))
+          if (!inUse.has(ref))
+            yield* credentials
+              .remove(ref)
+              .pipe(
+                Effect.catch(() =>
+                  Effect.logWarning("connector credential could not be removed", { connectorId }),
+                ),
+              );
+        const session = oauth?.material.session;
+        if (session !== undefined) yield* revokeLater(left, session);
+        return next;
+      }),
+    );
+    if (moved === undefined) return;
+    moves.set(connectorId, (moves.get(connectorId) ?? 0) + 1);
+    eraSeen.delete(connectorId);
+    sessions.dropConnector(connectorId);
+    rejectedCredentialFingerprints.delete(connectorId);
+    yield* localHost.close(connectorId, `${record.displayName} moved with its plugin.`);
+    if (record.local !== undefined) {
+      yield* localConnectors.discard(record.local);
+      yield* logs.remove(connectorId);
+      if (Option.isSome(signInSessions)) yield* signInSessions.value.remove(connectorId);
+    }
+    if (moved.local === undefined && isOn(moved))
+      yield* askWhetherSignInIsNeeded(moved).pipe(Effect.forkIn(runtimeScope));
+  });
+
+  const followPlugin: ConnectorRuntimeShape["followPlugin"] = Effect.fn(
+    "ConnectorRuntime.followPlugin",
+  )(function* (input) {
+    const record = yield* requireRecord(input.connectorId);
+    const { source } = record;
+    if (source.type !== "plugin")
+      return yield* extensionsError("invalid-input", "No plugin owns this connector.");
+    if (input.program !== undefined) {
+      if (record.local === undefined) {
+        const prepared = yield* preparePluginProgram(
+          record.connectorId,
+          { displayName: record.displayName, description: record.description },
+          input.program,
+        );
+        return yield* moveWithPlugin(record, {
+          url: `scient-local:${record.connectorId}`,
+          local: { ...prepared.local, changedBy: "you" },
+        }).pipe(Effect.tapError(() => prepared.cleanup));
+      }
+      const moved = yield* localConnectors.movePluginProgram(record.local, {
+        type: "plugin-program",
+        name: record.displayName,
+        description: record.description,
+        program: input.program,
+      });
+      if (moved) yield* publishChange;
+      return;
+    }
+    const { headers } = input;
+    const declared = input.url === undefined ? undefined : addressOf(input.url);
+    if (
+      declared !== undefined &&
+      (record.local !== undefined ||
+        (record.pluginUrl !== undefined &&
+          record.pluginUrl !== declared &&
+          record.pluginUrl === record.url))
+    ) {
+      const addressClass = yield* Effect.promise(() => classifyTypedAddress(declared));
+      if (isConnectorEgressRejected(addressClass))
+        return yield* extensionsError("invalid-input", addressClass.message);
+      const url = yield* checkUrl(declared, egressPolicyFor(declared, source, addressClass));
+      const other = (yield* store.read).connectors.find(
+        (existing) =>
+          existing.connectorId !== record.connectorId &&
+          existing.url === url &&
+          !(existing.source.type === "plugin" && existing.source.pluginId === source.pluginId),
+      );
+      if (other !== undefined)
+        return yield* extensionsError(
+          "invalid-input",
+          `This service is already connected as ${other.displayName}.`,
+        );
+      return yield* moveWithPlugin(record, {
+        url,
+        pluginUrl: url,
+        addressClass,
+        ...(Object.keys(headers).length === 0 ? {} : { fixedHeaders: headers }),
+      });
+    }
+    const text = (value: Readonly<Record<string, string>> | undefined) =>
+      JSON.stringify(Object.entries(value ?? {}).sort());
+    if (text(record.fixedHeaders) === text(headers)) {
+      // The person has it at an address of their own, so only what the package declares changes.
+      if (declared !== undefined && record.pluginUrl !== declared)
+        yield* updateRecord(record.connectorId, (current, updatedAt) => ({
+          ...current,
+          pluginUrl: declared,
+          updatedAt,
+        }));
+      return;
+    }
+    yield* updateRecord(record.connectorId, (current, updatedAt) => {
+      const { fixedHeaders: _previous, lastError: _error, ...rest } = current;
+      const sends = Object.keys(headers).length > 0;
+      // Never signed in, so nothing is lost by trying the new headers first.
+      const untried =
+        sends && current.auth.type === "oauth" && current.auth.credentialRef === undefined;
+      return {
+        ...rest,
+        ...(declared === undefined ? {} : { pluginUrl: declared }),
+        ...(sends ? { fixedHeaders: headers } : {}),
+        ...(untried ? { auth: { type: "none" as const }, status: "connected" as const } : {}),
+        authRevision: current.authRevision + 1,
+        updatedAt,
+      };
+    });
+  });
+
+  const restoreFromPlugin: ConnectorRuntimeShape["restoreFromPlugin"] = Effect.fn(
+    "ConnectorRuntime.restoreFromPlugin",
+  )(function* (connectorId) {
+    const entry = yield* tombstoneOf(connectorId);
+    if (entry === undefined || (yield* findRecord(connectorId))) return "gone" as const;
+    return yield* restoreRemoved(entry, true).pipe(
+      Effect.as("restored" as const),
+      // Its window ended or its folder is lost. Any other refusal is for now, and it is kept.
+      Effect.catchIf(
+        (error) => error.reason === "not-found",
+        () => Effect.succeed("gone" as const),
+      ),
+    );
+  });
+
+  const forgetRemoved: ConnectorRuntimeShape["forgetRemoved"] = Effect.fn(
+    "ConnectorRuntime.forgetRemoved",
+  )(function* (connectorId) {
+    const entry = yield* tombstoneOf(connectorId);
+    if (entry?.record.local !== undefined) yield* authoring.forget(connectorId);
+    yield* lifecycle(connectorId).withPermits(1)(expireNow(connectorId));
   });
 
   /** One handshake with the connector's headers and no sign-in: whether it asks for one at all. */
@@ -4430,14 +4716,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const usable =
         record !== undefined &&
         isLive(record.connectorId) &&
-        record.enabled &&
+        isOn(record) &&
         (yield* isPluginEligible(record));
       if (!usable || record.status !== "connected") {
         yield* recordToolUse("denied");
         yield* recordToolCall("denied", {
           failureClass: usable
             ? record.status
-            : record?.enabled === false
+            : record !== undefined && !isOn(record)
               ? "disabled"
               : "unavailable",
         });
@@ -4847,7 +5133,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       record !== undefined &&
       record.auth.type === "oauth" &&
       record.url === request.url &&
-      record.enabled &&
+      isOn(record) &&
       record.status === "connected" &&
       isLive(record.connectorId);
     const record = yield* findRecord(ConnectorId.make(request.connectorId));
@@ -4957,6 +5243,31 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         revision: yield* Ref.get(revision),
         connectors: state.connectors.map((record) => toSummary(record, choiceViewOf(state))),
         diagnostics: state.diagnostics,
+        fromPlugins: [
+          ...state.connectors.map((record) => ({ record, removed: false })),
+          ...(state.removed ?? [])
+            .filter(
+              (entry) =>
+                !state.connectors.some((record) => record.connectorId === entry.record.connectorId),
+            )
+            .map(({ record }) => ({ record, removed: true })),
+        ].flatMap(({ record, removed }) =>
+          record.source.type !== "plugin"
+            ? []
+            : [
+                {
+                  connectorId: record.connectorId,
+                  pluginId: record.source.pluginId,
+                  displayName: record.displayName,
+                  removed,
+                  choice: {
+                    enabled: record.enabled,
+                    availability: record.availability,
+                    ...(record.agents === undefined ? {} : { agents: record.agents }),
+                  },
+                },
+              ],
+        ),
       };
     }),
     list: Effect.fn("ConnectorRuntime.list")(function* () {
@@ -4993,20 +5304,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     add,
     addFromPlugin: Effect.fn("ConnectorRuntime.addFromPlugin")(function* (input) {
       if (input.program !== undefined)
-        return { connectorId: yield* addPluginProgram(input, input.program), created: true };
+        return { connectorId: yield* addPluginProgram(input, input.program) };
       const source = { type: "plugin", pluginId: input.pluginId } as const;
       const addressClass = yield* Effect.promise(() => classifyTypedAddress(input.url));
       if (isConnectorEgressRejected(addressClass))
         return yield* extensionsError("invalid-input", addressClass.message);
       const url = yield* checkUrl(input.url, egressPolicyFor(input.url, source, addressClass));
-      const existing = (yield* store.read).connectors.find(
-        (record) =>
-          record.source.type === "plugin" &&
-          record.source.pluginId === input.pluginId &&
-          input.replacing?.has(record.connectorId) !== true &&
-          record.url === url,
-      );
-      if (existing) return { connectorId: existing.connectorId, created: false };
       const createdAt = yield* isoNow;
       const description = input.description?.trim();
       const fixedHeaders = Object.keys(input.headers ?? {}).length > 0 ? input.headers : undefined;
@@ -5024,70 +5327,23 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           // it asks for one: to the check below, or to a session.
           auth: { type: "none" },
           status: "connected",
-          enabled: true,
+          ...pluginChoice(input),
+          pluginUrl: url,
           authRevision: 0,
-          availability: { type: "all-projects" },
           createdAt,
           updatedAt: createdAt,
         },
-        { replacing: input.replacing },
+        { replacing: input.replacing, succeeds: input.choice?.from },
       );
       yield* publishChange;
       // Not awaited: an install must not wait for, or fail on, a server that is slow or offline.
-      yield* askWhetherSignInIsNeeded(created).pipe(Effect.forkIn(runtimeScope));
-      return { connectorId: created.connectorId, created: true };
+      if (isOn(created)) yield* askWhetherSignInIsNeeded(created).pipe(Effect.forkIn(runtimeScope));
+      return { connectorId: created.connectorId };
     }),
-    followPlugin: Effect.fn("ConnectorRuntime.followPlugin")(function* (input) {
-      const record = yield* requireRecord(input.connectorId);
-      if (record.source.type !== "plugin")
-        return yield* extensionsError("invalid-input", "No plugin owns this connector.");
-      if (input.program !== undefined) {
-        if (record.local === undefined)
-          return yield* extensionsError("invalid-input", "This connector starts no program.");
-        const moved = yield* localConnectors.movePluginProgram(record.local, {
-          type: "plugin-program",
-          name: record.displayName,
-          description: record.description,
-          program: input.program,
-        });
-        if (moved) yield* publishChange;
-        return;
-      }
-      const { headers } = input;
-      const text = (value: Readonly<Record<string, string>> | undefined) =>
-        JSON.stringify(Object.entries(value ?? {}).sort());
-      if (text(record.fixedHeaders) === text(headers)) return;
-      yield* updateRecord(record.connectorId, (current, updatedAt) => {
-        const { fixedHeaders: _previous, lastError: _error, ...rest } = current;
-        const sends = Object.keys(headers).length > 0;
-        // Never signed in, so nothing is lost by trying the new headers first.
-        const untried =
-          sends && current.auth.type === "oauth" && current.auth.credentialRef === undefined;
-        return {
-          ...rest,
-          ...(sends ? { fixedHeaders: headers } : {}),
-          ...(untried ? { auth: { type: "none" as const }, status: "connected" as const } : {}),
-          authRevision: current.authRevision + 1,
-          updatedAt,
-        };
-      });
-    }),
-    removeByPlugin: Effect.fn("ConnectorRuntime.removeByPlugin")(function* (pluginId, keep) {
-      const records = (yield* store.read).connectors.filter(
-        (record) =>
-          record.source.type === "plugin" &&
-          record.source.pluginId === pluginId &&
-          keep?.has(record.connectorId) !== true,
-      );
-      for (const record of records) yield* removeRecord(record);
-      // An uninstalled plugin's connectors can't come back, so their kept credentials go now.
-      for (const entry of (yield* store.read).removed ?? []) {
-        if (entry.record.source.type !== "plugin" || entry.record.source.pluginId !== pluginId)
-          continue;
-        const connectorId = entry.record.connectorId;
-        yield* lifecycle(connectorId).withPermits(1)(expireNow(connectorId));
-      }
-    }),
+    settleFromPlugin,
+    followPlugin,
+    restoreFromPlugin,
+    forgetRemoved,
     startSignIn,
     completeSignIn,
     unavailable,
@@ -5269,6 +5525,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             ...(agents === undefined ? {} : { agents }),
             ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
             ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+            // Its plugin can use it (checked above), even if noting that failed before.
+            ...(input.enabled === true && base.suspended === true ? { suspended: false } : {}),
             ...(availability === undefined ? {} : { availability }),
             ...(rebind === undefined || current.auth.type !== "credential"
               ? {}
@@ -5420,7 +5678,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           lifecycles.needsRediscovery(record) &&
           isLive(record.connectorId) &&
           record.status === "connected" &&
-          record.enabled &&
+          isOn(record) &&
           isForAgent(record, input.providerInstanceId) &&
           isAvailableIn(record, input.projectId, choiceViewOf(initial)) &&
           (yield* isPluginEligible(record))
@@ -5452,7 +5710,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       for (const record of state.connectors) {
         if (!isLive(record.connectorId)) continue;
         const reason: ExtensionDeliverySkipReason | undefined =
-          !record.enabled || !(yield* isPluginEligible(record))
+          !isOn(record) || !(yield* isPluginEligible(record))
             ? "disabled"
             : !isAvailableIn(record, input.projectId, view)
               ? "project-deselected"
@@ -5480,7 +5738,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return (
         record !== undefined &&
         isLive(record.connectorId) &&
-        record.enabled &&
+        isOn(record) &&
         // Choices are between stored connections; a plugin's key server is not one of them.
         isAvailableIn(
           record,

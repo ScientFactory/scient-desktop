@@ -6,7 +6,6 @@ import {
   agentPluginIdentity,
   expandPluginPlaceholders,
   isAgentPluginName,
-  packageIdentityOf,
   pluginRelativePath,
   readAgentPluginPackage,
   type AgentPluginPackage,
@@ -232,14 +231,6 @@ describe("Agent Plugins packages", () => {
       { kind: "hook-skipped", event: "Stop", reason: "invalid-handler" },
     ]);
     expect(pluginRelativePath("./lib/../bin/server")).toBe("bin/server");
-  });
-
-  it("tells packages apart by the author's email when the name is blank", () => {
-    const identity = (author: object) =>
-      packageIdentityOf(read({ "plugin.json": manifest("1.1.0", { author }) }).manifest).author;
-    expect(identity({ name: "  ", email: " one@example.test " })).toBe("one@example.test");
-    expect(identity({ name: " Acme ", email: "one@example.test" })).toBe("Acme");
-    expect(identity({ name: " ", email: " " })).toBeUndefined();
   });
 
   it("takes plugin names exactly as the format defines them (§5.5)", () => {

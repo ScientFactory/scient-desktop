@@ -9,7 +9,6 @@ import {
   type SkillReleaseRef,
   isSkillName,
 } from "@scientfactory/scient-skills";
-import { AgentPluginIdentity } from "@t3tools/contracts/scient/extensions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,6 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 import { pluginPackageOf, preferenceKey } from "./ScientSkillEffectivePolicy.ts";
 import * as ServerConfig from "../../config.ts";
 
+/** The reader refuses a larger file, so no write may produce one. */
 const MAX_POLICY_BYTES = 1024 * 1024;
 const SkillReleaseRefSchema = Schema.Struct({
   /** `plugin.<plugin name>.<skill name>` is the longest: two names of up to 64 characters. */
@@ -38,7 +38,6 @@ const UserSkillActivationSchema = Schema.Struct({
   release: SkillReleaseRefSchema,
   active: Schema.Boolean,
   invocationPolicy: Schema.Literals(["automatic", "explicit"]),
-  removedPlugin: Schema.optional(AgentPluginIdentity),
 });
 const ProjectSkillPreferenceSchema = Schema.Struct({
   projectId: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
@@ -84,6 +83,11 @@ const PersistedPolicyV4Schema = Schema.Struct({
   trustedProjects: Schema.Array(ProjectTrustReceiptSchema).pipe(
     Schema.check(Schema.isMaxLength(500)),
   ),
+  /**
+   * For each Agent Plugins package with choices above, by name: the installation they were made
+   * for. Choices are found by the plugin's name, which another plugin can have.
+   */
+  pluginOwners: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 const PersistedPolicySchema = Schema.Union([
   PersistedPolicyV1Schema,
@@ -107,11 +111,6 @@ export interface UserSkillActivation {
   /** Explicit user preference; false must remain persisted. */
   readonly active: boolean;
   readonly invocationPolicy: SkillInvocationPolicy;
-  /**
-   * The Agent Plugins package it was made for, noted when that is removed. Choices are found by
-   * the plugin's name, which another plugin can have.
-   */
-  readonly removedPlugin?: AgentPluginIdentity | undefined;
 }
 
 export interface ProjectSkillPreference {
@@ -153,14 +152,26 @@ export interface ScientSkillPolicyShape {
     active: boolean,
     invocationPolicy: SkillInvocationPolicy,
   ) => Effect.Effect<void, ScientSkillPolicyError>;
+  /** The installation each Agent Plugins package's saved choices were made for, by plugin name. */
+  readonly pluginOwners: Effect.Effect<Readonly<Record<string, string>>>;
   /**
-   * Rewrites the choices for the skills of the Agent Plugins package with this name, or drops them
-   * (`undefined`). At once in memory: a failure means only that the file still has the old ones.
+   * Keeps only the plugin skill choices made for the installation that has the plugin's name now.
+   * At once in memory: a failure means that the file still has the others, and the next call, also
+   * after a restart, comes to the same answer.
    */
-  readonly rewritePluginChoices: (
-    pluginId: string,
-    rewrite: (choice: UserSkillActivation) => UserSkillActivation | undefined,
-  ) => Effect.Effect<void, ScientSkillPolicyError>;
+  readonly settlePluginChoices: (input: {
+    /** Each known plugin's installation by plugin name, uninstalled ones that may return included. */
+    readonly owners: ReadonlyMap<
+      string,
+      {
+        readonly owner: string;
+        /** Choices that name no owner, from before owners were noted, are this one's. */
+        readonly adopts: boolean;
+      }
+    >;
+    /** `owners` lists every plugin there is, so choices of any other are nobody's. */
+    readonly complete: boolean;
+  }) => Effect.Effect<void, ScientSkillPolicyError>;
   readonly setProjectSkillPreference: (
     projectId: string,
     name: string,
@@ -172,6 +183,8 @@ export interface ScientSkillPolicyShape {
   ) => Effect.Effect<ProjectSkillTrustReceipt, ScientSkillPolicyError>;
   readonly revokeProjectTrust: (projectRoot: string) => Effect.Effect<void, ScientSkillPolicyError>;
 }
+
+type PluginOwners = Readonly<Record<string, string>>;
 
 const EMPTY_POLICY: ScientSkillPolicySnapshot = Object.freeze({
   userSkills: Object.freeze([]),
@@ -239,7 +252,8 @@ function makeSnapshotService(
     snapshot: Effect.succeed(state.snapshot),
     snapshotIsComplete: Effect.succeed(state.snapshotIsComplete),
     setUserSkillActivation: () => Effect.void,
-    rewritePluginChoices: () => Effect.void,
+    pluginOwners: Effect.succeed({}),
+    settlePluginChoices: () => Effect.void,
     setProjectSkillPreference: () => Effect.void,
     trustProjectLock: (projectRoot) =>
       Effect.fail(
@@ -260,12 +274,15 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
   const policyPath = NodePath.join(config.stateDir, "scient-skills.json");
 
   const load = Effect.tryPromise({
-    try: async (): Promise<ScientSkillPolicySnapshot> => {
+    try: async (): Promise<{
+      readonly snapshot: ScientSkillPolicySnapshot;
+      readonly owners: PluginOwners;
+    }> => {
       let stat;
       try {
         stat = await NodeFSP.lstat(policyPath);
       } catch (error) {
-        if (isNodeError(error, "ENOENT")) return EMPTY_POLICY;
+        if (isNodeError(error, "ENOENT")) return { snapshot: EMPTY_POLICY, owners: {} };
         throw error;
       }
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_POLICY_BYTES) {
@@ -274,7 +291,7 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
       const decoded = decodePersistedPolicy(await NodeFSP.readFile(policyPath, "utf8"));
       if (Exit.isFailure(decoded)) throw new Error("Scient skill policy is invalid.");
       const value = decoded.value;
-      return normalizeSnapshot({
+      const snapshot = normalizeSnapshot({
         userSkills:
           value.formatVersion === 1
             ? value.userSkills.map((release) => ({
@@ -290,6 +307,10 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
         projectSkills: value.formatVersion === 4 ? value.projectSkills : [],
         trustedProjects: value.trustedProjects,
       });
+      return {
+        snapshot,
+        owners: value.formatVersion === 4 ? (value.pluginOwners ?? {}) : {},
+      };
     },
     catch: (cause) =>
       new ScientSkillPolicyError({
@@ -298,18 +319,27 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
         cause,
       }),
   }).pipe(
-    Effect.map((snapshot) => ({ snapshot, complete: true })),
+    Effect.map((loaded) => ({ ...loaded, complete: true })),
     Effect.catch((error) =>
       Effect.logWarning(error.message, { cause: error.cause }).pipe(
-        Effect.as({ snapshot: EMPTY_POLICY, complete: false }),
+        Effect.as({ snapshot: EMPTY_POLICY, owners: {}, complete: false }),
       ),
     ),
   );
 
   const initial = yield* load;
-  const state = yield* Ref.make({
+  const state = yield* Ref.make<
+    ScientSkillPolicyState & {
+      /** Whose each plugin's choices are; it says so of a new choice for that plugin too. */
+      readonly owners: PluginOwners;
+      /** The file still has what memory does not. */
+      readonly unsaved: boolean;
+    }
+  >({
     snapshot: initial.snapshot,
     snapshotIsComplete: initial.complete,
+    owners: initial.owners,
+    unsaved: false,
   });
   const writePermit = yield* Semaphore.make(1);
 
@@ -317,11 +347,17 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
     next: ScientSkillPolicySnapshot,
   ) {
     const normalized = normalizeSnapshot(next);
+    const { owners } = yield* Ref.get(state);
+    const chosen = new Set(normalized.userSkills.map(({ release }) => pluginPackageOf(release)));
+    const pluginOwners = Object.fromEntries(
+      Object.entries(owners).filter(([plugin]) => chosen.has(plugin)),
+    );
     const encoded = yield* encodePersistedPolicy({
       formatVersion: 4,
       userSkills: [...normalized.userSkills],
       projectSkills: [...normalized.projectSkills],
       trustedProjects: [...normalized.trustedProjects],
+      ...(Object.keys(pluginOwners).length === 0 ? {} : { pluginOwners }),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -332,6 +368,11 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
           }),
       ),
     );
+    if (Buffer.byteLength(encoded, "utf8") > MAX_POLICY_BYTES)
+      return yield* new ScientSkillPolicyError({
+        operation: "persist",
+        message: `Scient's skill choices would exceed ${MAX_POLICY_BYTES / 1024} KiB, so nothing was changed.`,
+      });
     yield* Effect.tryPromise({
       try: async () => {
         await NodeFSP.mkdir(NodePath.dirname(policyPath), { recursive: true });
@@ -354,7 +395,12 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
           cause,
         }),
     });
-    yield* Ref.set(state, { snapshot: normalized, snapshotIsComplete: true });
+    yield* Ref.update(state, (current) => ({
+      ...current,
+      snapshot: normalized,
+      snapshotIsComplete: true,
+      unsaved: false,
+    }));
   });
 
   const update = (transform: (current: ScientSkillPolicySnapshot) => ScientSkillPolicySnapshot) =>
@@ -376,7 +422,13 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
         }),
     });
 
-  const readState = Ref.get(state);
+  const readState = Effect.map(
+    Ref.get(state),
+    ({ snapshot, snapshotIsComplete }): ScientSkillPolicyState => ({
+      snapshot,
+      snapshotIsComplete,
+    }),
+  );
   return ScientSkillPolicy.of({
     readState,
     snapshot: Effect.map(readState, ({ snapshot }) => snapshot),
@@ -394,29 +446,44 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
         }));
       },
     ),
-    rewritePluginChoices: Effect.fn("ScientSkillPolicy.rewritePluginChoices")(
-      function (pluginId, rewrite) {
-        return writePermit.withPermits(1)(
-          Effect.gen(function* () {
-            const current = yield* Ref.get(state);
-            const userSkills = current.snapshot.userSkills.flatMap((choice) => {
-              if (pluginPackageOf(choice.release) !== pluginId) return [choice];
-              const next = rewrite(choice);
-              return next === undefined ? [] : [next];
+    pluginOwners: Effect.map(Ref.get(state), ({ owners }) => owners),
+    settlePluginChoices: Effect.fn("ScientSkillPolicy.settlePluginChoices")(function ({
+      owners,
+      complete,
+    }) {
+      return writePermit.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* Ref.get(state);
+          const before = current.snapshot.userSkills;
+          const userSkills = before.filter(({ release }) => {
+            const plugin = pluginPackageOf(release);
+            if (plugin === undefined) return true;
+            const known = owners.get(plugin);
+            if (known === undefined) return !complete;
+            const owner = current.owners[plugin];
+            return owner === undefined ? known.adopts : owner === known.owner;
+          });
+          const next = {
+            ...current,
+            snapshot: { ...current.snapshot, userSkills },
+            owners: {
+              ...(complete ? {} : current.owners),
+              ...Object.fromEntries([...owners].map(([plugin, { owner }]) => [plugin, owner])),
+            },
+          };
+          const unsaved =
+            current.unsaved ||
+            userSkills.length !== before.length ||
+            userSkills.some(({ release }) => {
+              const plugin = pluginPackageOf(release);
+              return plugin !== undefined && next.owners[plugin] !== current.owners[plugin];
             });
-            const before = current.snapshot.userSkills;
-            if (
-              userSkills.length === before.length &&
-              userSkills.every((choice, index) => choice === before[index])
-            )
-              return;
-            const snapshot = { ...current.snapshot, userSkills };
-            yield* Ref.set(state, { ...current, snapshot });
-            yield* persist(snapshot);
-          }),
-        );
-      },
-    ),
+          yield* Ref.set(state, { ...next, unsaved });
+          // A file that could not be read is not replaced by what is left without it.
+          if (unsaved && current.snapshotIsComplete) yield* persist(next.snapshot);
+        }),
+      );
+    }),
     setProjectSkillPreference: Effect.fn("ScientSkillPolicy.setProjectSkillPreference")(
       function (projectId, name, active, invocationPolicy) {
         return update((current) => ({

@@ -905,6 +905,18 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
     if (Option.isSome(deps.sessions)) yield* deps.sessions.value.remove(record.connectorId);
   });
 
+  /** Deletes every kept copy of a removed connector's folder. */
+  const forget = (connectorId: string) =>
+    Effect.tryPromise({
+      try: () =>
+        NodeFSP.rm(NodePath.join(local.historyRoot, connectorId), { recursive: true, force: true }),
+      catch: () =>
+        new ExtensionsError({
+          reason: "state-unavailable",
+          message: "The kept copy of a removed connector could not be deleted yet.",
+        }),
+    });
+
   /**
    * Undoes the last change to a connector's folder: a new connector goes, a replaced folder comes
    * back (settings and keys stay as they are now), and a removed connector returns.
@@ -988,7 +1000,7 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
     return { fileName: `${slug(record.displayName)}.mcpb`, base64: bytes.toString("base64") };
   });
 
-  return { copy, check, save, undo, keepRemoved, exportBundle, exclusive };
+  return { copy, check, save, undo, keepRemoved, forget, exportBundle, exclusive };
 };
 
 export type LocalConnectorAuthoring = ReturnType<typeof makeLocalConnectorAuthoring>;

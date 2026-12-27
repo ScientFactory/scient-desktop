@@ -146,6 +146,18 @@ export interface SettingsMove {
   readonly turnOff: Effect.Effect<void, ExtensionsError>;
 }
 
+/** What the person chose for a connector, whatever its plugin does. */
+export type ConnectorChoice = Pick<ConnectorSummary, "enabled" | "availability" | "agents">;
+
+export interface PluginOwnedConnector {
+  readonly connectorId: ConnectorId;
+  readonly pluginId: string;
+  readonly displayName: string;
+  /** Kept only for Undo or cleanup. */
+  readonly removed: boolean;
+  readonly choice: ConnectorChoice;
+}
+
 export interface ConnectorRuntimeShape {
   /** Dev identity home only: an access token of a connector it signed in, for a dev app. */
   readonly leaseForDevApp?: (request: DevConnectorLeaseRequest) => Effect.Effect<DevConnectorLease>;
@@ -188,6 +200,8 @@ export interface ConnectorRuntimeShape {
     readonly revision: number;
     readonly connectors: ReadonlyArray<ConnectorSummary>;
     readonly diagnostics: ReadonlyArray<ExtensionsDiagnostic>;
+    /** Connectors made for plugins, removed ones that still hold something included. */
+    readonly fromPlugins?: ReadonlyArray<PluginOwnedConnector>;
   }>;
   /** Emits after every committed change to connectors (availability included). */
   readonly changes: Stream.Stream<ExtensionsChangedEvent>;
@@ -212,8 +226,12 @@ export interface ConnectorRuntimeShape {
       readonly pluginId: string;
       readonly displayName: string;
       readonly description: string | undefined;
-      /** Connectors of the plugin this one takes the place of; they are removed afterwards. */
+      /** Connectors no installed plugin owns any more; they give up their name and address to it. */
       readonly replacing?: ReadonlySet<ConnectorId>;
+      /** What the person had chosen for this server's connector `from`, which is gone. */
+      readonly choice?: ConnectorChoice & { readonly from: ConnectorId };
+      /** Its plugin is off. */
+      readonly suspended?: boolean;
     } & (
       | {
           readonly url: string;
@@ -222,29 +240,43 @@ export interface ConnectorRuntimeShape {
         }
       | { readonly url?: undefined; readonly program: PluginProgram }
     ),
-  ) => Effect.Effect<
-    {
-      readonly connectorId: ConnectorId;
-      /** False when the plugin already had a connector to this address, which stays as it is. */
-      readonly created: boolean;
-    },
-    ExtensionsError
-  >;
+    /** Always a new connector: whose an existing one is, only the plugin's own record says. */
+  ) => Effect.Effect<{ readonly connectorId: ConnectorId }, ExtensionsError>;
   /**
-   * A connector an update kept now uses the installed version's folder or headers. Its settings
-   * and sign-in stay; a program already running keeps the version it started from.
+   * Notes whether its plugin can use a connector it owns, live or removed, apart from the person's
+   * own on/off. For a record from before the two were apart, `offWithPlugin` says that turning the
+   * plugin off had turned it off, and `url` is what the package declares.
+   */
+  readonly settleFromPlugin: (input: {
+    readonly connectorId: ConnectorId;
+    readonly suspended: boolean;
+    readonly offWithPlugin: boolean;
+    readonly url?: string | undefined;
+  }) => Effect.Effect<void, ExtensionsError>;
+  /**
+   * A plugin's connector is brought to what the installed version declares for its server: folder,
+   * launch, headers or address. What the person chose stays; at another address its sign-in does
+   * not. A program already running keeps the version it started from.
    */
   readonly followPlugin: (
     input: { readonly connectorId: ConnectorId } & (
-      | { readonly headers: Readonly<Record<string, string>>; readonly program?: undefined }
+      | {
+          readonly url?: string;
+          readonly headers: Readonly<Record<string, string>>;
+          readonly program?: undefined;
+        }
       | { readonly headers?: undefined; readonly program: PluginProgram }
     ),
   ) => Effect.Effect<void, ExtensionsError>;
-  readonly removeByPlugin: (
-    pluginId: string,
-    /** Connectors of a plugin that took the removed one's name. */
-    keep?: ReadonlySet<ConnectorId>,
-  ) => Effect.Effect<void, ExtensionsError>;
+  /**
+   * Undo of the person's removal for the plugin that owns the connector, even while the plugin is
+   * off. `gone` when nothing is left to bring back; a failure means not now, and it is kept.
+   */
+  readonly restoreFromPlugin: (
+    connectorId: ConnectorId,
+  ) => Effect.Effect<"restored" | "gone", ExtensionsError>;
+  /** Deletes what is kept of a removed connector no plugin owns; fails while something is left. */
+  readonly forgetRemoved: (connectorId: ConnectorId) => Effect.Effect<void, ExtensionsError>;
   readonly startSignIn: (
     input: ConnectorStartSignInInput,
   ) => Effect.Effect<ConnectorStartSignInResult, ExtensionsError>;
@@ -466,6 +498,8 @@ export interface ScientPluginRegistryShape {
    */
   readonly install: (input: {
     readonly path: string;
+    /** Where it came from (`PackageEvidence.source`), when that is not the folder. */
+    readonly source?: string | undefined;
     readonly replace?: string | undefined;
   }) => Effect.Effect<void, ExtensionsError>;
   readonly remove: (input: ScientPluginRemoveInput) => Effect.Effect<void, ExtensionsError>;

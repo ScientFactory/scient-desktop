@@ -142,7 +142,19 @@ export const ConnectorRecord = Schema.Struct({
   status: ConnectorStatus,
   /** The service was seen to speak MCP 2026-07-28 (`ConnectorModern.ts`). */
   modern: Schema.optional(Schema.Boolean),
+  /** The person's choice (or an agent's, for them). Nothing Scient does on its own changes it. */
   enabled: Schema.Boolean,
+  /**
+   * Its plugin can't use it now: the plugin is off, or its copy can't be verified. Kept apart from
+   * `enabled`, which says what the person chose. Absent in a plugin's older records, where turning
+   * the plugin off cleared `enabled` as well (see `settleFromPlugin`).
+   */
+  suspended: Schema.optional(Schema.Boolean),
+  /**
+   * The address its plugin's package declares, as last followed. `url` differs while the person
+   * has another path on it; it follows the package only while the two are one.
+   */
+  pluginUrl: Schema.optional(TrimmedNonEmptyString),
   movedFromSettings: Schema.optionalKey(Schema.Boolean),
   /** Credential or local discovery generation (see `ConnectorSummary.authRevision`); absent in older records. */
   authRevision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
