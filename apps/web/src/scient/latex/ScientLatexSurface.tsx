@@ -1,3 +1,4 @@
+import { shortcutLetter } from "../keyboard/keys";
 import { afterEditorPaint } from "./afterEditorPaint";
 import { SourceSessionHistory } from "./sourceSessionHistory";
 import { LatexResultFileDigests } from "./latexResultFileDigests";
@@ -2821,7 +2822,7 @@ function LatexSurface(
             onMouseDownCapture={sourceCitation.onMouseDown}
             onClickCapture={sourceCitation.onClick}
             onKeyDownCapture={(event) => {
-              const shortcut = event.key.toLowerCase();
+              const shortcut = shortcutLetter(event);
               const redoWithY =
                 shortcut === "y" && event.ctrlKey && !event.metaKey && !event.shiftKey;
               if (

@@ -12,6 +12,7 @@ import type { TiptapEditorHTMLElement } from "@tiptap/core";
 import { msg } from "gt-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
+import { shortcutLetter } from "../keyboard/keys";
 import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { afterEditorPaint } from "./afterEditorPaint";
 import { latexGainsBlankLine } from "./latexSourceSyntax";
@@ -458,7 +459,7 @@ export function LatexTextField({
           publishPending();
           return;
         }
-        const key = event.key.toLowerCase();
+        const key = shortcutLetter(event);
         if (
           !event.nativeEvent.isComposing &&
           (event.ctrlKey || event.metaKey) &&

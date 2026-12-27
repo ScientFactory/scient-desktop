@@ -56,6 +56,7 @@ export function useScientFileEditorBindings<Annotation>({
   surfaceRef,
   externalPersistence,
   externalBindings,
+  sharesHistory,
   isReplaying,
   applyingExternal,
   editorSelectionFrameRef,
@@ -79,6 +80,8 @@ export function useScientFileEditorBindings<Annotation>({
     externalPersistence: MarkdownPersistenceLease | undefined;
     onExternalVersionApplied: ((version: number) => void) | undefined;
   }>;
+  /** Undo and redo belong to a history shared with another view, not to this editor. */
+  sharesHistory: boolean;
   /** Whether the change being made is this view's own Undo or Redo, replayed by another view. */
   isReplaying?: (() => boolean) | undefined;
   applyingExternal: MutableRefObject<boolean>;
@@ -102,6 +105,10 @@ export function useScientFileEditorBindings<Annotation>({
   const reportExternalVersion = useStableCallback((version: number) =>
     externalBindings.current.onExternalVersionApplied?.(version),
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor stops recording its own undo once the history is shared
+  useLayoutEffect(() => {
+    if (sharesHistory) editor?.setOptions({ externalHistory: true });
+  }, [editor, sharesHistory]);
   const replayedVersion = useRef<number | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notes which document version this view's own Undo or Redo made
   useLayoutEffect(
@@ -322,8 +329,7 @@ export function minimalSourceEdit(previous: string, current: string) {
 /**
  * Moves an editor to a source as the smallest edit, which keeps your place; returns where it ends.
  * It never joins your undo history, where undoing it would save the older text over the newer file:
- * your own edits are rebased around it, or dropped where they cannot be. With `projectedSource` the
- * document owns the history, so the editor drops its own.
+ * your own edits are rebased around it, or dropped where they cannot be.
  */
 export function moveEditorToSource<Annotation>(
   editor: Editor<"file", Annotation, undefined>,
@@ -337,7 +343,7 @@ export function moveEditorToSource<Annotation>(
   // The editor keeps its own line ending, whatever the source has: endings are no part of the edit.
   const shown = pierreText(source, pierreLineEnding(previous));
   const edit = minimalSourceEdit(previous, shown);
-  const rebased = projectedSource ? null : editor.prepareExternalEdits(previous, [edit]);
+  const rebased = editor.prepareExternalEdits(previous, [edit]);
   applyShownSource({ applyingExternal, projectedSource }, source, () => {
     if (rebased !== null) {
       rebased();

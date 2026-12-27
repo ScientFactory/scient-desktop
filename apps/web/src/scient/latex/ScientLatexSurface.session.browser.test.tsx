@@ -808,7 +808,8 @@ describe("the LaTeX surface on a document session", () => {
     const document = acquire(stack, "/synthetic-source-undo", relativePath, BASE);
     const screen = await openScreen(stack, <Host lease={document} mode="visual" />);
     const draft = () => document.getSnapshot().draftSource;
-    await act(() => visual.props!.liveHistory!(() => editVisualSource(draft(), BASE)));
+    const replay = vi.fn(() => editVisualSource(draft(), BASE));
+    await act(() => visual.props!.liveHistory!(replay));
     await screen.rerender(<Host lease={document} mode="source" />);
 
     const textbox = page.getByRole("textbox").last();
@@ -822,6 +823,13 @@ describe("the LaTeX surface on a document session", () => {
     expect(screen.container.ownerDocument.activeElement?.tagName).toBe("DIFFS-CONTAINER");
     await userEvent.keyboard("% two");
     expect(draft()).toBe(BASE.replace("{article}", "{article}% two"));
+
+    // Ctrl+Z on a Hebrew keyboard, which the editor would take for its own Undo.
+    const hebrew = { key: "ז", code: "KeyZ", ctrlKey: true, bubbles: true, composed: true };
+    const key = new KeyboardEvent("keydown", { ...hebrew, cancelable: true });
+    await act(() => textbox.element().dispatchEvent(key));
+    expect(replay).toHaveBeenCalledTimes(2);
+    expect(draft()).toBe(BASE);
   });
 });
 

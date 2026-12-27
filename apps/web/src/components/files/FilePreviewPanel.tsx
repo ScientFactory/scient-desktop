@@ -1761,6 +1761,7 @@ export function EditableFileEditor({
     surfaceRef,
     externalPersistence,
     externalBindings,
+    sharesHistory: onSessionEdit !== undefined,
     isReplaying,
     applyingExternal,
     editorSelectionFrameRef,
