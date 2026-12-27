@@ -6634,10 +6634,10 @@ function sameAttribute(before: unknown, after: unknown): boolean {
 
 // A click in the same batch as the keys has moved the browser's caret, but
 // the editor reads it only after this listener; loading maps the old one.
-function readLiveSelection(view: EditorView) {
+function readLiveSelection(view: EditorView, rangeOnly = false) {
   const live = (view.root as Document).getSelection?.();
   const { anchorNode, focusNode } = live ?? {};
-  if (!live || !anchorNode || !focusNode) return;
+  if ((rangeOnly && live?.isCollapsed) || !live || !anchorNode || !focusNode) return;
   const inside = (node: globalThis.Node) => {
     const element = node instanceof HTMLElement ? node : node.parentElement;
     return element?.closest("[contenteditable]") === view.dom;
