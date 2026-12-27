@@ -15,9 +15,10 @@ afterAll(stopService);
 const setting = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
 const SEQUENCES = setting("SCIENT_SEQUENCES", 120);
 const LENGTH = setting("SCIENT_SEQUENCE_LENGTH", 7);
-/** With this seed, the default run makes every kind of failure. */
+/** With this seed the default run makes every kind of failure, which it also checks. */
 const SEED = setting("SCIENT_SEQUENCE_SEED", 3);
 const GIVEN = process.env.SCIENT_SEQUENCE;
+const DEFAULT = !Object.keys(process.env).some((name) => name.startsWith("SCIENT_SEQUENCE"));
 
 const lab = { maker: "nobody", version: 1, servers: { a: 1, b: 1 } } as const;
 const installed = { do: "install", package: lab, folder: 0, confirm: false } as const;
@@ -67,8 +68,7 @@ it.live(
           ].join("\n"),
         );
       }
-      // Every kind of failure was really made.
-      if (GIVEN === undefined && SEQUENCES >= 120 && LENGTH >= 7)
+      if (DEFAULT)
         expect([...totals.faults.keys()].toSorted()).toEqual([
           "connectors",
           "folder",
