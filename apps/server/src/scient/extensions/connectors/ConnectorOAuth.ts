@@ -317,6 +317,18 @@ const issuerOf = (state: OAuthDiscoveryState) =>
   state.authorizationServerMetadata?.issuer ?? state.authorizationServerUrl;
 
 /**
+ * RFC 8414 §3.3: metadata speaks for the server it was asked of only when it names that server
+ * as its issuer. The service chooses which server is asked, so a claimed issuer alone would hand
+ * a client registered with one server, and its secret, to another server's token endpoint. With
+ * no metadata nothing names the server, and the token endpoint is only guessed from its origin.
+ */
+const namesItsServer = (state: OAuthDiscoveryState) => {
+  const address = (url: string) => (URL.canParse(url) ? new URL(url).href : url).replace(/\/$/, "");
+  const issuer = state.authorizationServerMetadata?.issuer;
+  return issuer !== undefined && address(issuer) === address(state.authorizationServerUrl);
+};
+
+/**
  * RFC 9207: whether a callback's `iss` is, character for character, the server this sign-in was
  * sent to. One is required only from a server whose metadata promises it.
  */
@@ -430,7 +442,8 @@ export class ConnectorOAuthFlows {
               : { client_secret: ownClient.clientSecret }),
           });
         }
-        if (discovery === undefined || invalidatedRegistration) return undefined;
+        if (discovery === undefined || invalidatedRegistration || !namesItsServer(discovery))
+          return undefined;
         const issuer = issuerOf(discovery);
         const stored = input.material.registrations.find(
           (entry) => entry.issuer === issuer && entry.redirectUri === redirectUri,
@@ -484,7 +497,18 @@ export class ConnectorOAuthFlows {
         });
       }
     } catch (error) {
-      throw classifyFailure(error, "Sign-in could not be started");
+      const failure = classifyFailure(error, "Sign-in could not be started");
+      // No metadata describes a sign-in, so the refusal came from an address the SDK guessed.
+      throw failure.reason === "sign-in-failed" &&
+        discovery !== undefined &&
+        discovery.resourceMetadata === undefined &&
+        discovery.authorizationServerMetadata === undefined
+        ? new ConnectorOAuthError({
+            reason: "sign-in-failed",
+            message:
+              "This service has no sign-in that Scient can find. If it needs a key, add it as a request header, or add the service again with an API key.",
+          })
+        : failure;
     }
     // The browser opens this page outside the socket guard, so it passes the same address rule.
     if (isConnectorEgressRejected(checkConnectorUrl(authorizationUrl, input.policy))) {
@@ -509,7 +533,8 @@ export class ConnectorOAuthFlows {
       promisesIssuer: promisingIssuers.has(issuerOf(discovery)),
       discovery,
       client: usedClient,
-      registered: registeredClient !== undefined,
+      // Kept for the next sign-in only under an issuer the server was entitled to name.
+      registered: registeredClient !== undefined && namesItsServer(discovery),
       codeVerifier,
       fetch: input.fetch,
       expiresAt,

@@ -371,7 +371,17 @@ backed by the credential port, following MCP authorization 2025-11-25:
    sign-in on the existing connector. Its name, projects and agents stay in
    place. Startup and Undo also repair older records marked as missing a key
    despite having no configured credential.
+   The hints of a refused handshake go on to discovery and into the sign-in
+   page's address, so any that repeats a header marked as a key, plain or
+   encoded, is dropped first. An open probe means no sign-in is needed. Its
+   answer is applied only to the record that was probed (same revision,
+   address and sign-in state), so a sign-in, a header change or a move that
+   lands during the probe is never undone by it.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
+   When neither exists and the sign-in can't start, the error says the service
+   has no sign-in Scient can find and names the other routes (a request header,
+   or adding it again with an API key): a 401 with no metadata is usually a
+   server that takes a key.
 3. Client registration priority: pre-registered client (user-supplied client id,
    optional secret bound from Secrets) → DCR. CIMD is supported by the SDK and
    is enabled only once a Scient-controlled HTTPS client metadata document is
@@ -407,7 +417,15 @@ client, so the callback is always reachable without a desktop-side relay. The
 `state` is the only authority on the callback; the PKCE verifier never leaves
 the server, so a leaked code is useless. DCR registrations are stored per
 `(issuer, redirect_uri)` and re-registered when the origin changes (this avoids
-Synara's port-change breakage).
+Synara's port-change breakage). A registration is reused, and a new one kept,
+only when the metadata names as issuer the server it was fetched for (RFC 8414
+§3.3, ignoring a trailing slash). The service chooses that server, and the SDK
+does not compare the two, so a claimed issuer alone would send one server's
+client secret to another server's token endpoint. A server whose metadata
+names another issuer, or that publishes none (its token endpoint is then only
+guessed from its origin), still signs in, with a new registration each time.
+Both are compatibility exceptions: RFC 8414 asks for exact equality and for
+mismatched metadata to be rejected.
 
 ### Outbound safety
 
@@ -448,8 +466,9 @@ uses one policy:
   new address needs a new sign-in, so its token never goes there.
 - Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, and at most 32
   upstream exchanges per connector. A full connector answers busy instead
-  of queueing. The hosted request scope owns the permit until the body ends
-  or the request is cancelled, even before the first body read.
+  of queueing. The request scope owns the permit, for a hosted service and a
+  local program alike, until the body ends or the request is cancelled, even
+  before the first body read.
 - A hosted tool call has 30 minutes in all and is cut after 5 minutes with no
   upstream body bytes, before headers too. A GET stream has a 30-minute lease,
   then ends so the client reconnects. Any other request keeps a 5-minute
@@ -550,9 +569,20 @@ address, its probe and its test, never to a sign-in server. The record keeps the
 values are one connector-owned vault entry (`kind: "header"`), deleted with the connector.
 Those marked as keys join the redaction set. `credentialFor` merges them under the sign-in
 or key, so an extra header never replaces it, and a refreshed sign-in's retry sends them again.
-`Authorization` is always the key: Add moves it there. No redirect carries them. Changing them
+`Authorization` is always the key: Add moves it there. A name is an HTTP token of at most 64
+characters (`CONNECTOR_HEADER_NAME` in the contract): the forms, the contract and the runtime
+apply that one rule, so a form refuses a name before it sends anything. No redirect carries
+them. Changing them
 cuts running calls and sessions, since they can name another tenant; it is saved on its own,
-never with other changes. A connector that has them is never taken for a duplicate of another
+never with other changes. Saved values are read only for a header sent without a value, so
+unreadable ones can still be replaced. After the save a connector that it left not connected is
+checked once with the new headers, unless the record has changed since (a call may use them
+before the check, and its refusal stands): a key connector as Test does, which connects it when the
+service answers or records the refusal again, and one that never signed in by its handshake,
+which connects it without a sign-in if the headers open it. The save stands either way, and
+a check that could not be made becomes the connector's error, for both kinds: a timeout, a
+busy or non-MCP answer, or a move (its new address is left out when it repeats a header key).
+A connector that has them is never taken for a duplicate of another
 connection to its address. State with headers has format 5, which older builds refuse to load
 or write, so none drops them.
 

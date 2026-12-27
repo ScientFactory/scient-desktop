@@ -1,5 +1,6 @@
 import { matchesExtensionAddressTemplate } from "@t3tools/contracts/scient/extensions";
 import {
+  CONNECTOR_HEADER_NAME,
   type ConnectorAddInput,
   type ConnectorProviderSupport,
   type ConnectorStatus,
@@ -102,14 +103,14 @@ export interface ConnectorActions {
 }
 
 /**
- * A missing credential cannot be repaired by sign-in: the entered key is gone
- * and the connector must be added again.
+ * A refused or missing key cannot be repaired by sign-in. Test sends the key once more, so it
+ * reconnects a connector whose key works again, for example after its headers were corrected.
  */
 export function connectorActions(connector: Pick<ConnectorSummary, "status">) {
   const actions: Readonly<Record<ConnectorStatus, ConnectorActions>> = {
     connected: { signIn: null, canTest: true },
     "needs-auth": { signIn: "sign-in", canTest: false },
-    "needs-credential": { signIn: null, canTest: false },
+    "needs-credential": { signIn: null, canTest: true },
   };
   return actions[connector.status];
 }
@@ -418,12 +419,10 @@ export function validateConnectorUrl(raw: string, resolve: MessageResolver): str
   return resolve(msg("Use an https:// URL, or http:// for a server on this computer or network."));
 }
 
-const HTTP_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-
 export function validateHeaderName(raw: string, resolve: MessageResolver): string | null {
   const value = raw.trim();
   if (value.length === 0) return resolve(msg("Enter the header name."));
-  if (!HTTP_HEADER_NAME.test(value))
+  if (!CONNECTOR_HEADER_NAME.test(value))
     return resolve(msg("Header names use letters, digits and dashes."));
   return null;
 }
