@@ -287,6 +287,45 @@ describe("DocumentPersistenceCoordinator offering what the local text replaced",
     },
   );
 
+  it("offers the newest outside version when a further change merges before the later try", async () => {
+    const h = await failReplacing(false);
+    h.setDisk("a=theirs\nb=2\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe("a=mine\nb=2\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      pending: false,
+      error: null,
+      recoverySource: "a=theirs\nb=2\n",
+      recoveryFromElsewhere: true,
+    });
+  });
+
+  it("still offers it when a further change merges after the local text landed unanswered", async () => {
+    const h = await failReplacing(true);
+    h.setDisk("a=mine\nb=2\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe("a=mine\nb=2\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: theirs });
+  });
+
+  it("still offers it when a further change merges into typing that went on", async () => {
+    installSaveClock();
+    const h = fixture({ keepLocalOverConflicts: true });
+    const save = h.write.getMockImplementation()!;
+    h.setDisk(theirs);
+    h.coordinator.change("a=mine\nb=1\n");
+    h.write.mockRejectedValueOnce("conflict").mockImplementationOnce(async (intent) => {
+      const saved = await save(intent);
+      h.coordinator.change("a=more\nb=1\n");
+      h.setDisk("a=mine\nb=2\n");
+      return saved;
+    });
+    void h.coordinator.flushNow();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe("a=more\nb=2\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: theirs });
+  });
+
   it("offers nothing when the author goes back to the outside version", async () => {
     const h = await failReplacing(false);
     h.coordinator.change(theirs);
