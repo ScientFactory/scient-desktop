@@ -75,15 +75,15 @@ export { latexPagedKey, visualPageAt } from "./latexPagedGeometry";
 
 const openFlow = openingFlowCache();
 
-function readsInPlace(node: DocumentNode, element: HTMLElement) {
+function readsInPlace(node: DocumentNode, view: EditorView) {
   return (
     node.type.name === "paragraph" ||
     node.type.name === "latexDisplayMath" ||
-    // A concealed page break has no ink to copy. Keep it in the same
-    // measurement batch as the paragraphs on either side of it.
+    // A page break always measures as empty. Until the first plan, keep it in the
+    // same measurement batch as the paragraphs on either side of it.
     (node.type.name === "latexRichPreview" &&
       node.attrs.kind === "pagebreak" &&
-      element.closest("[data-latex-staging]") !== null) ||
+      !latexPagedKey.getState(view.state)?.plan) ||
     (node.type.name === "heading" && Number(node.attrs.level) < 4)
   );
 }
@@ -102,7 +102,7 @@ function measured(
     preceding?.type.name === "heading" &&
     [4, 5].includes(Number(preceding.attrs.level));
   const canMeasureLive =
-    readsInPlace(node, element) &&
+    readsInPlace(node, view) &&
     !entry.region &&
     (node.type.name !== "paragraph" || element.checkVisibility({ contentVisibilityAuto: true })) &&
     !followsRunIn &&
@@ -991,7 +991,7 @@ export const LatexPagedPresentation = Extension.create<{
                 if (
                   !element ||
                   cache.has(block) ||
-                  !readsInPlace(block, element) ||
+                  !readsInPlace(block, view) ||
                   element.style.contentVisibility ||
                   element.contains(document.getSelection()?.anchorNode ?? null)
                 )

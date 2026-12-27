@@ -30,13 +30,6 @@ const SLICE_GROWTH = 1 / 16;
 // responsive view grow faster, without doubling large or already slow slices.
 const EXTRA_SLICE_LIMIT = 48_000;
 
-/** Keep a slow hidden mount from growing again just because more text is loaded.
- * A single large block is indivisible and always admitted by the loader. */
-function stagedSliceLimit(previousMs: number, loaded: number) {
-  if (previousMs > 80) return 32_000;
-  return Math.min(64_000, Math.max(48_000, loaded / 4));
-}
-
 // Projection JSON may outlive its editor in the reopen cache. A document
 // node points back to its schema and editor extensions, so both keys must
 // stay live independently to retain the parsed editor tree.
@@ -113,9 +106,7 @@ export function loadLatexVisualDocument(
   let cancelled = false;
   let frame = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let inputActive = false;
-  const staged = editor.view.dom.hasAttribute("data-stable-opening");
-  const budget = staged ? openingBudget() : null;
+  const budget = editor.view.dom.hasAttribute("data-stable-opening") ? openingBudget() : null;
   const listeners = new AbortController();
   const finish = (complete: boolean) => {
     listeners.abort();
@@ -126,9 +117,6 @@ export function loadLatexVisualDocument(
   for (let index = plan.start; index < plan.end; index++) loaded += sizeOf(blocks[index]!);
   let previousMs = 0;
   const fits = (characters: number) => {
-    // A concealed document has no partial page to paint between small
-    // insertions. Amortize the view update while retaining input yields.
-    if (staged) return characters < stagedSliceLimit(previousMs, loaded);
     const floor = loaded * SLICE_GROWTH;
     const extra = previousMs < 32 ? Math.min(floor, Math.max(0, EXTRA_SLICE_LIMIT - floor)) : 0;
     return characters * costPerCharacter < SLICE_BUDGET_MS || characters < floor + extra;
@@ -143,7 +131,6 @@ export function loadLatexVisualDocument(
       return;
     }
     const slice = budget?.next(performance.now());
-    inputActive = slice === "yield" || slice === "single";
     if (slice === "yield") {
       schedule();
       return;
@@ -152,8 +139,7 @@ export function loadLatexVisualDocument(
     else if (before <= 0) forward = true;
     const started = performance.now();
     let characters = 0;
-    const canGrow = (block: JSONContent) =>
-      slice !== "single" && (!staged || last - first < 32) && fits(characters + sizeOf(block));
+    const canGrow = (block: JSONContent) => slice !== "single" && fits(characters + sizeOf(block));
     let first = forward ? after : before;
     let last = first;
     // A block joins the slice only if the slice still fits with it.
@@ -185,14 +171,6 @@ export function loadLatexVisualDocument(
     else schedule();
   };
   const schedule = () => {
-    // While covered, yield directly to queued input
-    // without waiting for a paint that cannot show the document. Keep the
-    // frame boundary while another editor is typing.
-    const scheduler = (globalThis as { scheduler?: { yield(): Promise<void> } }).scheduler;
-    if (staged && scheduler?.yield && !inputActive) {
-      void scheduler.yield().then(step);
-      return;
-    }
     frame = requestAnimationFrame(() => {
       timer = setTimeout(step, 0);
     });

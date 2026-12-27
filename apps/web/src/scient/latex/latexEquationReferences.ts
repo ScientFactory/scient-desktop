@@ -27,6 +27,7 @@ import {
   latexWithoutComments,
 } from "./latexSourceSyntax";
 import { latexHeadingSource } from "./latexHeadingSource";
+import { latexHeadingWithMath } from "./latexNavigationEntries";
 import { latexFrontMatterText } from "./latexFrontMatter";
 import {
   isLatexBodyDefinition,
@@ -81,13 +82,7 @@ interface EquationReferences {
   contentsDepth: number;
   titlePage: boolean;
   headings: Map<number, { number: string | null; chapterName: string }>;
-  floatContents: {
-    position: number;
-    level: number;
-    number: string | null;
-    title: string;
-    kind: "figure" | "table";
-  }[];
+  floatContents: (ContentsEntry & { kind: "figure" | "table" })[];
   equations: Map<number, EquationRow[]>;
   labels: Map<string, EquationTarget>;
   statements: Map<number, StatementPresentation>;
@@ -97,7 +92,7 @@ interface EquationReferences {
   listings: Map<number, { number: string | null }>;
   algorithmLines: Map<number, { indent: number; number: string }>;
   anchors: Map<string, EquationTarget>;
-  contents: { position: number; level: number; number: string | null; title: string }[];
+  contents: ContentsEntry[];
   footnotes: Map<number, { number: string | null; body: string }>;
   citations: Map<string, EquationTarget>;
   bibliographies: Map<
@@ -107,6 +102,18 @@ interface EquationReferences {
   manualCitations: boolean;
   environments: LatexEnvironmentDeclaration[];
   defaultProofEnd: boolean;
+}
+
+interface HeadingTitle {
+  title: string;
+  /** The title as LaTeX when it holds a formula, to draw instead of `title`. */
+  source?: string | undefined;
+}
+
+interface ContentsEntry extends HeadingTitle {
+  position: number;
+  level: number;
+  number: string | null;
 }
 
 export const latexEquationReferencesKey = new PluginKey<EquationReferences>(
@@ -166,14 +173,18 @@ export function latexReferencePresentation(state: EditorState) {
 }
 
 function mapReferences(previous: EquationReferences, transaction: Transaction): EquationReferences {
-  const headingTitles = new Map<number, string>();
+  const headingTitles = new Map<number, HeadingTitle>();
   for (const [index, step] of transaction.steps.entries()) {
     if (!("from" in step) || typeof step.from !== "number") continue;
     const parent = transaction.docs[index]!.resolve(step.from);
     if (parent.parent.type.name !== "heading") continue;
     const mapped = transaction.mapping.slice(index).map(parent.before());
     const heading = transaction.doc.nodeAt(mapped);
-    if (heading?.type.name === "heading") headingTitles.set(mapped, referenceHeadingTitle(heading));
+    if (heading?.type.name === "heading")
+      headingTitles.set(mapped, {
+        title: referenceHeadingTitle(heading),
+        source: latexHeadingWithMath(heading),
+      });
   }
   return remapReferences(previous, (value) => transaction.mapping.map(value), headingTitles);
 }
@@ -186,7 +197,7 @@ function shiftReferences(references: EquationReferences, delta: number): Equatio
 function remapReferences(
   previous: EquationReferences,
   position: (value: number) => number,
-  headingTitles: ReadonlyMap<number, string>,
+  headingTitles: ReadonlyMap<number, HeadingTitle>,
 ): EquationReferences {
   const keyed = <T>(values: Map<number, T>) =>
     new Map([...values].map(([key, value]) => [position(key), value]));
@@ -218,20 +229,24 @@ function remapReferences(
     anchors: targets(previous.anchors),
     citations: targets(previous.citations),
     contents: entries(previous.contents).map((entry) => {
-      const title = headingTitles.get(entry.position);
-      return title !== undefined && title !== entry.title ? { ...entry, title } : entry;
+      const typed = headingTitles.get(entry.position);
+      return typed && !sameTitle(typed, entry) ? { ...entry, ...typed } : entry;
     }),
     floatContents: entries(previous.floatContents),
   };
   if (
     !previous.contents.some((entry) => {
-      const title = headingTitles.get(position(entry.position));
-      return title !== undefined && title !== entry.title;
+      const typed = headingTitles.get(position(entry.position));
+      return typed && !sameTitle(typed, entry);
     })
   )
     referenceLayouts.set(next, referenceLayouts.get(previous) ?? previous);
   referenceCounts.set(next, referenceCounts.get(previous) ?? previous);
   return next;
+}
+
+function sameTitle(left: HeadingTitle, right: HeadingTitle): boolean {
+  return left.title === right.title && left.source === right.source;
 }
 
 /** The contents entry LaTeX prints: a heading's short title when it has one. */
@@ -241,6 +256,15 @@ function contentsHeadingTitle(node: DocumentNode): string {
   return heading?.shortTitle
     ? latexFrontMatterText(source.slice(heading.shortTitle.from + 1, heading.shortTitle.to - 1))
     : referenceHeadingTitle(node);
+}
+
+/** That entry as LaTeX when it holds a formula, so the list can draw it. */
+function contentsHeadingWithMath(node: DocumentNode): string | undefined {
+  const source = node.attrs.latexSource;
+  const short = typeof source === "string" ? latexHeadingSource(source)?.shortTitle : null;
+  if (!short) return latexHeadingWithMath(node);
+  const title = source.slice(short.from + 1, short.to - 1);
+  return title.includes("$") ? title : undefined;
 }
 
 /** The list-of-figures or list-of-tables entry: a short caption when there is one. */
@@ -754,6 +778,7 @@ function equationReferences(
           level: level === 6 ? 0 : level,
           number,
           title: contentsHeadingTitle(node),
+          source: contentsHeadingWithMath(node),
         });
     }
     if (node.type.name === "latexRawBlock" && String(node.attrs.raw ?? "").includes("\\")) {
