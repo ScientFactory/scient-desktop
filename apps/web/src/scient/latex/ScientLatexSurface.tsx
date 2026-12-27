@@ -2854,7 +2854,6 @@ function LatexSurface(
                   binding.snapshot.source === status.draftSource &&
                   sharedSource.replay(event.shiftKey || redoWithY)
                 ) {
-                  event.currentTarget.focus({ preventScroll: true });
                   setSyncNotice(null);
                 } else {
                   setSyncNotice({
