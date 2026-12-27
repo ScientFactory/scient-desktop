@@ -1700,13 +1700,26 @@ describe("connector OAuth sign-in", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live.each(["before its callback", "while its code is exchanged", "after its grant is saved"])(
+  it.live.each(["before its callback", "while its code is exchanged", "while its grant is saved"])(
     "lets no earlier sign-in undo a try without sign-in made %s",
     (order) =>
       Effect.gen(function* () {
         vendor.allowAnonymous = true;
         vendor.callsNeedSignIn = true;
-        const harness = yield* makeHarness();
+        // Holds the callback while it stores its grant, which it does under the connector's lock.
+        const storing: Gate = { gate: undefined, arrived: undefined };
+        const atLock = Promise.withResolvers<void>();
+        const harness = yield* makeHarness({
+          onConnectorLock: () => atLock.resolve(),
+          wrapCredentials: (store) => ({
+            ...store,
+            put: (...input) =>
+              Effect.andThen(
+                Effect.promise(() => passGate(storing)),
+                store.put(...input),
+              ),
+          }),
+        });
         const { connector } = yield* harness.runtime.add({
           target: { type: "url", url: `${vendor.base}/secure/mcp` },
         });
@@ -1720,12 +1733,16 @@ describe("connector OAuth sign-in", () => {
         const finish = harness.send(new Request(callback.href)).pipe(Effect.flatMap(readText));
         const retry = harness.runtime.update({ connectorId, withoutSignIn: true });
         const listed = Effect.map(harness.runtime.list(), ({ connectors }) => connectors);
-        if (order === "after its grant is saved") {
-          const handshake = gateOf(vendor.handshake);
+        if (order === "while its grant is saved") {
+          const stored = gateOf(storing);
+          const finishing = yield* Effect.forkScoped(finish);
+          yield* Effect.promise(() => stored.arrived);
+          // The retry has its answer and reaches the lock, where it waits: the callback's save
+          // is not cut in two.
           const retrying = yield* retry.pipe(Effect.flip, Effect.forkScoped);
-          yield* Effect.promise(() => handshake.arrived);
-          expect(yield* finish).toContain("is connected");
-          handshake.release();
+          yield* Effect.promise(() => atLock.promise);
+          stored.release();
+          expect(yield* Fiber.join(finishing)).toContain("is connected");
           expect((yield* Fiber.join(retrying)).message).toBe(
             "127.0.0.1 changed while it was being checked. Try again.",
           );
