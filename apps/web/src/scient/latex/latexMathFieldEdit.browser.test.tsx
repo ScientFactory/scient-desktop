@@ -74,6 +74,7 @@ const replaceLastLetter = (_fixture: _Fixture, letter: string) =>
   typeAtEnd(_fixture, `{Backspace}${letter}`);
 
 describe("an edit in the mounted math field", () => {
+  const MACROS = ["\\newcommand{\\vect}[1]{\\mathbf{#1}}", "\\def\\foo#1{\\mathsf{#1}}"].join("\n");
   const multline = (label: string) =>
     `\t\\begin{multline}${label}\r\n\ta + b \\\\\r\n\t + c\r\n\t\\end{multline}`;
 
@@ -115,6 +116,13 @@ describe("an edit in the mounted math field", () => {
     // A command typed in full stays itself, though the menu lists longer ones (\top, \leftarrow).
     ["x", "\\to 0", "x\\to0"],
     ["x", "\\le 0", "x\\le0"],
+    // A key can wrap what is there in a new structure, or add a second script to it.
+    ["a", "/2", "\\frac{a}{2}"],
+    ["a + b", "/2", "a + \\frac{b}{2}"],
+    ["a", "f(x)/2", "\\frac{af\\left(x\\right)}{2}"],
+    ["\\int_0", "^1", "\\int_0^1"],
+    ["\\sum_{i=1}", "^n", "\\sum_{i=1}^{n}"],
+    ["x_1", "^2", "x_1^2"],
   ])("saves %s typed at the end with %s", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -125,7 +133,7 @@ describe("an edit in the mounted math field", () => {
       await advanceAdmissionClock();
       expect(_fixture.source).not.toBe(original);
     });
-    expect(_fixture.source).toBe(original.replace(formula, saved));
+    expect(_fixture.source).toBe(original.replace(`{equation}${formula}`, `{equation}${saved}`));
   });
 
   // Re-check R5, R11: MathLive reports an input a task later, after the keys that follow it.
@@ -147,10 +155,25 @@ describe("an edit in the mounted math field", () => {
     ["\\sqrt{a + a}", "{ArrowLeft}{Backspace}", "\\sqrt{a + }"],
     ["a + a + b", "{Home}{Delete}{Delete}", "a + b"],
     ["\\frac{a + a}{a}", "{ArrowLeft}{ArrowLeft}{ArrowLeft}+a", "\\frac{a + a+a}{a}"],
+    ["\\int_0 f", "{ArrowLeft}^1", "\\int_0^1 f"],
+    ["x_1 + y", "{ArrowLeft}{ArrowLeft}^2", "x_1^2 + y"],
+    [
+      "\\boldsymbol{\\Delta}^\\text{op}",
+      "{ArrowLeft}{ArrowLeft}x",
+      "\\boldsymbol{\\Delta}^\\text{opx}",
+    ],
+    // A macro call stays the author's, whatever is typed beside it.
+    ["\\vect{v}", "_1", "\\vect{v}_1"],
+    ["\\vect{v}", "{ArrowLeft}{ArrowRight}_1", "\\vect{v}_1"],
+    ["\\foo{g}", "h", "\\foo{g}h"],
   ])("saves %s after the keys %s where they typed", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    await mount(_fixture, `Before.\n\n\\begin{equation}${formula}\\end{equation}\n\nAfter.`);
+    await mount(
+      _fixture,
+      `Before.\n\n\\begin{equation}${formula}\\end{equation}\n\nAfter.`,
+      MACROS,
+    );
     const original = _fixture.source;
     await typeAtEnd(_fixture, keys);
     await vi.waitFor(async () => {

@@ -136,6 +136,20 @@ function alignTokens(before: readonly MathToken[], after: readonly MathToken[]):
   return matched;
 }
 
+/** The index of each brace's partner, or -1. */
+function bracePartners(tokens: readonly MathToken[]): number[] {
+  const partners = Array.from<number>({ length: tokens.length }).fill(-1);
+  const open: number[] = [];
+  for (const [index, { key }] of tokens.entries()) {
+    if (key === "{") open.push(index);
+    const from = key === "}" ? open.pop() : undefined;
+    if (from === undefined) continue;
+    partners[from] = index;
+    partners[index] = from;
+  }
+  return partners;
+}
+
 function balanced(tokens: readonly MathToken[]): boolean {
   let depth = 0;
   for (const token of tokens) {
@@ -356,7 +370,46 @@ export function narrowMathFieldEdit(
     const runs = grouped && changedRuns(grouped, after.length);
     return runs ? mappedRuns(authored, original, toAuthored, before, after, next, runs) : null;
   });
-  return others.every((other) => other === first) ? first : null;
+  if (first !== null && others.every((other) => other === first)) return first;
+  return regroupMathFieldEdit(authored, baseline, next);
+}
+
+// MathLive braces a script the author wrote as `^\text{op}`.
+const bareScripts = (value: string) =>
+  value.replace(/([\^_])\{(\\(?:text|math)[a-z]*\{[^{}]*\})\}/gu, "$1$2");
+
+/**
+ * An edit that opens or closes a group around tokens it keeps (`a` → `\frac{a}{2}`), or stands
+ * beside an argument MathLive braces differently. Only the inserted and deleted tokens are
+ * written, and only where the field spelled the source token by token before the edit.
+ */
+function regroupMathFieldEdit(authored: string, baseline: string, next: string): string | null {
+  const original = mathTokens(authored);
+  if (original.comments.length) return null;
+  const keys = JSON.stringify(latexMathTokenKeys(authored));
+  const spell = [(value: string) => value, bareScripts].find(
+    (respell) => JSON.stringify(latexMathTokenKeys(respell(baseline))) === keys,
+  );
+  if (!spell) return null;
+  const before = original.tokens;
+  const spelled = spell(next);
+  const after = mathTokens(spelled).tokens;
+  const old = bracePartners(before);
+  const current = bracePartners(after);
+  const [first, last] = [alignTokens, alignTokensFromEnd].map((align) => {
+    const matched = align(before, after);
+    if (!matched) return null;
+    // A brace matches only together with the other end of its group.
+    for (const [open, close] of old.entries()) {
+      if (close < open) continue;
+      if (matched[open]! >= 0) matched[close] = current[matched[open]!]!;
+      else if (matched[close]! >= 0) matched[open] = current[matched[close]!]!;
+    }
+    const runs = changedRuns(matched, after.length);
+    const same = before.map((_, index) => index);
+    return runs && mappedRuns(authored, original, same, before, after, spelled, runs, true);
+  });
+  return first === last ? (first ?? null) : null;
 }
 
 /**
@@ -443,8 +496,12 @@ function mappedRuns(
   after: readonly MathToken[],
   next: string,
   runs: NonNullable<ReturnType<typeof changedRuns>>,
+  regroup = false,
 ): string | null {
   const a = original.tokens;
+  // The edits that open and close a group balance only together.
+  const removed: MathToken[] = [];
+  const added: MathToken[] = [];
   const patches: { from: number; to: number; value: string; first: number; last: number }[] = [];
   for (const run of runs) {
     const left = run.from === 0 ? -1 : toAuthored[run.from - 1]!;
@@ -465,9 +522,22 @@ function mappedRuns(
       last--;
     }
     const replaced = a.slice(first, last);
-    if (!balanced(replaced) || !balanced(inserted)) return null;
-    let from =
-      first < last ? a[first]!.from : left >= 0 ? a[left]!.to : (a[right]?.from ?? authored.length);
+    if (!balanced(replaced) || !balanced(inserted)) {
+      if (!regroup) return null;
+      // Half a group in place of an unbraced script argument needs that argument's braces.
+      const group = a.findLastIndex((token, index) => index < last && token.virtual);
+      if (a[group]?.key === "{" && group <= first) {
+        const token = a[group + 1]!;
+        const source = `${authored.slice(0, token.from)}{${authored.slice(token.from, token.to)}}${authored.slice(token.to)}`;
+        return mappedRuns(source, mathTokens(source), toAuthored, before, after, next, runs, true);
+      }
+      removed.push(...replaced);
+      added.push(...inserted);
+      if (balanced(removed) && balanced(added)) removed.length = added.length = 0;
+    }
+    // An opening half stands at what it encloses, after the space before it.
+    const beside = left < 0 || inserted.at(-1)?.key === "{" ? a[right]?.from : a[left]!.to;
+    let from = first < last ? a[first]!.from : (beside ?? authored.length);
     let to = first < last ? a[last - 1]!.to : from;
     let value = inserted.length ? next.slice(inserted[0]!.from, inserted.at(-1)!.to) : "";
     // Anything but one token in place of an unbraced script argument needs its brace written.
@@ -502,6 +572,7 @@ function mappedRuns(
     if (last_ && (from < last_.to || first < last_.last)) return null;
     patches.push({ from, to, value, first, last });
   }
+  if (removed.length || added.length) return null;
   let result = authored;
   for (const patch of [...patches].reverse())
     result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);

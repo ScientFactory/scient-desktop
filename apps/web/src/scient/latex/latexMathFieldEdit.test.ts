@@ -168,6 +168,46 @@ describe("mapping a field edit onto the authored formula", () => {
     expect(narrowMathFieldEdit("x^2 + c", "x^2+c", "x^{}+c")).toBe("x^{} + c");
   });
 
+  // The spellings are MathLive's own, before and after the keys. Only the inserted tokens are
+  // written: what a new fraction or script encloses keeps the author's bytes.
+  it.each([
+    ["a", "a", r`\frac{a}{2}`, r`\frac{a}{2}`],
+    ["a + b", "a+b", r`a+\frac{b}{2}`, r`a + \frac{b}{2}`],
+    ["a", "a", r`\frac{af\left(x\right)}{2}`, r`\frac{af\left(x\right)}{2}`],
+    ["x + y", "x+y", r`\frac{x}{2}+y`, r`\frac{x}{2} + y`],
+    [r`\int_0`, r`\int_0`, r`\int_0^1`, r`\int_0^1`],
+    [r`\int_0 f`, r`\int_0f`, r`\int_0^1f`, r`\int_0^1 f`],
+    [r`\sum_{i=1}`, r`\sum_{i=1}`, r`\sum_{i=1}^{n}`, r`\sum_{i=1}^{n}`],
+    ["x_1", "x_1", "x_1^2", "x_1^2"],
+    ["x_1 + y", "x_1+y", "x_1^2+y", "x_1^2 + y"],
+    ["x_1", "x_1", r`\frac{x_1}{2}`, r`\frac{x_1}{2}`],
+    ["x^2", "x^2", r`x^{\frac{2}{3}}`, r`x^{\frac{2}{3}}`],
+    [r`\sqrt{a}`, r`\sqrt{a}`, r`\sqrt{\frac{a}{2}}`, r`\sqrt{\frac{a}{2}}`],
+    [r`\text{if } a`, r`\text{if }a`, r`\frac{\text{if }a}{2}`, r`\frac{\text{if } a}{2}`],
+    [
+      r`\boldsymbol{\Delta}^\text{op}`,
+      r`\boldsymbol{\Delta}^{\text{op}}`,
+      r`\boldsymbol{\Delta}^{\text{opx}}`,
+      r`\boldsymbol{\Delta}^\text{opx}`,
+    ],
+    [r`x^\text{op}`, r`x^{\text{op}}`, r`x^{\text{op}x}`, r`x^{\text{op}x}`],
+    [r`\vect{v}`, r`\vect{v}`, r`\vect{v}_1`, r`\vect{v}_1`],
+    // Undone again, the wrapper goes and its content stays.
+    [r`\frac{a + b}{2}`, r`\frac{a+b}{2}`, "a+b", "a + b"],
+  ])("saves %s, spelled %s, edited to %s", (authored, baseline, next, saved) => {
+    expect(narrowMathFieldEdit(authored, baseline, next)).toBe(saved);
+  });
+
+  it("refuses a wrapper whose place in the source is not certain", () => {
+    // Either `x` could be the one enclosed, and the source spaces them differently.
+    expect(narrowMathFieldEdit("x  x x", "xxx", r`\frac{x}{2}x`)).toBeNull();
+    // The author's own group is not in the field's spelling.
+    expect(narrowMathFieldEdit("{a} + b", "a+b", r`\frac{a}{2}+b`)).toBeNull();
+    // A formula with a comment, or one the field does not spell token by token.
+    expect(narrowMathFieldEdit("a % note\n+ b", "a+b", r`a+\frac{b}{2}`)).toBeNull();
+    expect(narrowMathFieldEdit("a + c", "a+b", r`\frac{a}{2}+b`)).toBeNull();
+  });
+
   it("refuses an edit inside a construct MathLive spelled differently", () => {
     // `\frac12` has no authored brace to anchor the edited denominator to.
     expect(narrowMathFieldEdit(r`\frac12`, r`\frac{1}{2}`, r`\frac{1}{3}`)).toBeNull();
