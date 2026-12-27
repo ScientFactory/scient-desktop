@@ -116,6 +116,7 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
         hop: "relay",
         ...(error.reason === "environment_link_not_found" ? { failureCause: "not_linked" } : {}),
       });
+    case "RelayLinkChanged":
     case "RelayEnvironmentLinkProofInvalidError":
     case "RelayEnvironmentLinkLimitExceededError":
     case "RelayHostRequestInvalidError":

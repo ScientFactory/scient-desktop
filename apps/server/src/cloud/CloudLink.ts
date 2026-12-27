@@ -60,6 +60,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpServer from "effect/http/HttpServer";
 
+import * as Journal from "../scient/connect/ConnectJournal.ts";
+import { CONNECT_REPORT_TYP, ConnectMaximum, type ConnectReport } from "@t3tools/contracts/relay";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -557,9 +559,13 @@ export class CloudLink extends Context.Service<
     // SCIENT-FORK:START — scient/connect: the desktop app links its own computer with a token its
     // window lends, moving it from another account if needed. `stillWanted` runs just before the
     // credentials apply; false abandons the link and leaves this computer as it was.
+    readonly reportConnect?: (
+      report: NonNullable<ConnectReport["report"]>,
+    ) => Effect.Effect<void, CloudLinkInternalError>;
     readonly linkWithAccessToken: (input: {
       readonly localOrigin: string;
       readonly accessToken: string;
+      readonly accountId?: string;
       readonly stillWanted: Effect.Effect<boolean>;
     }) => Effect.Effect<
       "linked" | "abandoned",
@@ -698,7 +704,23 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       Effect.orElseSucceed(() => nowSeconds),
     );
     const descriptor = yield* environment.getDescriptor;
+    const state = yield* Journal.read(secrets);
+    let connectGeneration: number | undefined;
+    if (state) {
+      const identity = yield* connectIdentity();
+      const claims = yield* decodeRelayJwt(request.challenge).pipe(
+        Effect.catch(internalError("generate-link-proof")),
+      );
+      if (
+        normalizeRelayIssuer(request.relayIssuer) !== identity.relay ||
+        typeof claims.sub !== "string"
+      )
+        return yield* new CloudLinkInternalError({ operation: "generate-link-proof" });
+      const { maximum } = yield* sendProgress(identity, null);
+      connectGeneration = yield* Journal.reserve(secrets, identity, claims.sub, maximum, state);
+    }
     const payload = {
+      ...(connectGeneration ? { connectGeneration } : {}),
       iss: `t3-env:${descriptor.environmentId}`,
       aud: normalizeRelayIssuer(request.relayIssuer),
       sub: descriptor.environmentId,
@@ -865,6 +887,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           },
         });
       }
+      yield* Journal.install(
+        secrets,
+        normalizeRelayIssuer(payload.relayUrl),
+        payload.cloudUserId,
+        payload.connect,
+        false,
+      );
       // Only an explicit link replaces a revoked one: a clock-skew 401 can mark a live link revoked.
       if (options?.replaceRevokedLink === true) {
         const [revoked, previousUserId] = yield* Effect.all([
@@ -925,6 +954,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       }
       // The linked user goes last: it marks a complete link that startup can recover. After a
       // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.
+      yield* Journal.install(
+        secrets,
+        normalizeRelayIssuer(payload.relayUrl),
+        payload.cloudUserId,
+        payload.connect,
+      );
       yield* secrets.set(CLOUD_LINKED_USER_ID, stringToBytes(payload.cloudUserId));
       yield* requestAwarenessCatchUp();
       if (payload.endpointRuntime === null || options?.confirmedOrigin === undefined) {
@@ -970,6 +1005,58 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       withRelayClientTracing,
     );
 
+  const connectIdentity = Effect.fn("connect.identity")(function* () {
+    return {
+      relay: normalizeRelayIssuer(yield* requireRelayUrl),
+      environmentId: yield* environment.getEnvironmentId,
+      environmentPublicKey: normalizePemForSignedPayload(signingKey.publicKey),
+    };
+  });
+  const sendProgress = Effect.fn("connect.progress")(
+    function* (identity: NonNullable<Journal.State["identity"]>, report: ConnectReport["report"]) {
+      const { relay, environmentId, environmentPublicKey } = identity;
+      const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1000);
+      const proof = yield* signingKey.sign({
+        typ: CONNECT_REPORT_TYP,
+        payload: {
+          iss: `t3-env:${environmentId}`,
+          aud: relay,
+          sub: environmentId,
+          iat: now,
+          exp: now + 120,
+          jti: yield* random.uuidV4(),
+          environmentId,
+          environmentPublicKey,
+          report,
+        },
+      });
+      return yield* relayClientRequest({
+        url: `${relay}/v1/environment/connect-report`,
+        payload: { proof },
+        schema: ConnectMaximum,
+      });
+    },
+    Effect.catch(internalError("generate-link-proof")),
+  );
+  const reportConnect = Effect.fn("connect.report")(
+    function* (report: NonNullable<ConnectReport["report"]>) {
+      const state = yield* Journal.read(secrets);
+      const current = yield* connectIdentity();
+      if (
+        !state?.identity ||
+        state.identity.relay !== current.relay ||
+        state.identity.environmentId !== current.environmentId ||
+        state.identity.environmentPublicKey !== current.environmentPublicKey ||
+        report.through > state.issued
+      )
+        return yield* new CloudLinkInternalError({ operation: "generate-link-proof" });
+      const result = yield* sendProgress(current, report);
+      if (result.retired < report.through)
+        return yield* new CloudLinkInternalError({ operation: "generate-link-proof" });
+    },
+    Effect.catch(internalError("generate-link-proof")),
+  );
+
   const makeLinkProof = (
     parsedOrigin: ReturnType<typeof parseManagedEndpointLocalOrigin>,
     relayUrl: string,
@@ -999,6 +1086,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     applyCloudRelayConfig(
       {
         relayUrl,
+        ...(link.connect ? { connect: link.connect } : {}),
         relayIssuer: link.relayIssuer,
         cloudUserId: link.cloudUserId,
         environmentCredential: link.environmentCredential,
@@ -1123,6 +1211,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const linkWithAccessToken = Effect.fn("environment.cloud.linkWithAccessToken")(function* (input: {
     readonly localOrigin: string;
     readonly accessToken: string;
+    readonly accountId?: string;
     readonly stillWanted: Effect.Effect<boolean>;
   }) {
     const parsedOrigin = yield* Effect.try({
@@ -1130,45 +1219,51 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
     });
     const relayUrl = yield* requireRelayUrl;
+    const challenge = yield* relayClientRequest({
+      url: `${relayUrl}/v1/client/environment-link-challenges`,
+      token: input.accessToken,
+      payload: {
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: true,
+      },
+      schema: RelayEnvironmentLinkChallengeResponse,
+    });
+    const proof = yield* makeCloudLinkProof({
+      challenge: challenge.challenge,
+      relayIssuer: relayUrl,
+      endpoint: {
+        httpBaseUrl: parsedOrigin.httpBaseUrl,
+        wsBaseUrl: parsedOrigin.wsBaseUrl,
+        providerKind: "cloudflare_tunnel",
+      },
+      origin: parsedOrigin.origin,
+    });
+    const link = yield* relayClientRequest({
+      url: `${relayUrl}/v1/client/environment-links`,
+      token: input.accessToken,
+      payload: {
+        proof,
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: true,
+      },
+      schema: RelayEnvironmentLinkResponse,
+      timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
+    });
+    // A newer link for this computer replaces this one at the relay, and Off removes it there.
     return yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const challenge = yield* relayClientRequest({
-          url: `${relayUrl}/v1/client/environment-link-challenges`,
-          token: input.accessToken,
-          payload: {
-            notificationsEnabled: true,
-            liveActivitiesEnabled: true,
-            managedTunnelsEnabled: true,
-          },
-          schema: RelayEnvironmentLinkChallengeResponse,
-        });
-        const proof = yield* makeCloudLinkProof({
-          challenge: challenge.challenge,
-          relayIssuer: relayUrl,
-          endpoint: {
-            httpBaseUrl: parsedOrigin.httpBaseUrl,
-            wsBaseUrl: parsedOrigin.wsBaseUrl,
-            providerKind: "cloudflare_tunnel",
-          },
-          origin: parsedOrigin.origin,
-        });
-        const link = yield* relayClientRequest({
-          url: `${relayUrl}/v1/client/environment-links`,
-          token: input.accessToken,
-          payload: {
-            proof,
-            notificationsEnabled: true,
-            liveActivitiesEnabled: true,
-            managedTunnelsEnabled: true,
-          },
-          schema: RelayEnvironmentLinkResponse,
-          timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
-        });
-        // A newer link for this computer replaces this one at the relay, and Off removes it there.
         if (!(yield* input.stillWanted)) return "abandoned" as const;
+        if (
+          (input.accountId && input.accountId !== link.cloudUserId) ||
+          link.environmentId !== (yield* environment.getEnvironmentId)
+        )
+          return yield* new CloudLinkInternalError({ operation: "persist-relay-config" });
         yield* applyCloudRelayConfig(
           {
             relayUrl,
+            ...(link.connect ? { connect: link.connect } : {}),
             relayIssuer: link.relayIssuer,
             cloudUserId: link.cloudUserId,
             environmentCredential: link.environmentCredential,
@@ -1542,9 +1637,16 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     }
     const environmentId = yield* environment.getEnvironmentId;
     yield* endpointRuntime.applyConfig(null);
-    const response = yield* HttpClientRequest.delete(
-      `${relayUrl.value}/v1/client/environment-links/${encodeURIComponent(environmentId)}/tunnel`,
-    ).pipe(
+    const binding = (yield* Journal.read(secrets))?.installed;
+    const request = binding
+      ? yield* HttpClientRequest.post(`${relayUrl.value}/v1/client/release-observed-tunnel`).pipe(
+          HttpClientRequest.bodyJson({ ...binding, environmentId }),
+          Effect.mapError(relayRequestError),
+        )
+      : HttpClientRequest.delete(
+          `${relayUrl.value}/v1/client/environment-links/${encodeURIComponent(environmentId)}/tunnel`,
+        );
+    const response = yield* request.pipe(
       HttpClientRequest.bearerToken(token.value.accessToken),
       httpClient.execute,
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
@@ -1597,7 +1699,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       configured: Option.isSome(endpointRuntimeConfig),
       connectorPid: connector?.pid ?? null,
     });
+    const journal = yield* Journal.read(secrets);
     return {
+      ...(journal?.installed && !journal.off ? { connect: journal.installed } : {}),
+      ...(journal && !journal.off && !journal.installed && Option.isSome(cloudUserId)
+        ? { connectEnrollmentRequired: true }
+        : {}),
       linked: Option.isSome(cloudUserId),
       linkRevoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
       cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
@@ -1725,7 +1832,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         secrets.get(name).pipe(Effect.catch(internalError("read-preferences")));
       const previousActivity = yield* readCurrent(PUBLISH_AGENT_ACTIVITY_SECRET);
       const previousHold = yield* readCurrent(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET);
-      yield* savePreference(PUBLISH_AGENT_ACTIVITY_SECRET, input.publishAgentActivity);
+      if (input.field !== "webhooks")
+        yield* savePreference(PUBLISH_AGENT_ACTIVITY_SECRET, input.publishAgentActivity);
       if (input.holdWebhooksWhileOffline !== undefined) {
         const next = input.holdWebhooksWhileOffline;
         const previous = Option.match(previousHold, {
@@ -1759,8 +1867,23 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
   const updatePreferences = Effect.fn("environment.cloud.preferences")(
     function* (input: EnvironmentCloudPreferencesRequest) {
-      yield* savePreferences(input);
-      return yield* readCloudLinkState();
+      return yield* endpointRuntime.withLinkStateLock(
+        Effect.gen(function* () {
+          const state = yield* Journal.read(secrets);
+          if (
+            state &&
+            (state.off ||
+              !Journal.same(state.installed, input.expected) ||
+              (input.field === "webhooks") !== (input.holdWebhooksWhileOffline !== undefined) ||
+              !input.field ||
+              Option.isNone(yield* secrets.get(CLOUD_LINKED_USER_ID)) ||
+              Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED)))
+          )
+            return yield* new CloudLinkInternalError({ operation: "persist-preferences" });
+          yield* savePreferences(input);
+          return yield* readCloudLinkState();
+        }),
+      );
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("read-preferences")),
   );
@@ -2030,6 +2153,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       startManagedTunnelIfOriginConfirmed: notStarted,
       releaseManagedTunnelOnShutdown,
       // SCIENT-FORK:START — scient/connect
+      reportConnect,
       linkWithAccessToken: refused,
       // SCIENT-FORK:END
     });
@@ -2054,6 +2178,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     startManagedTunnelIfOriginConfirmed,
     releaseManagedTunnelOnShutdown,
     // SCIENT-FORK:START — scient/connect
+    reportConnect,
     linkWithAccessToken,
     // SCIENT-FORK:END
   });

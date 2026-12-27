@@ -206,6 +206,7 @@ export function agentAwarenessDeliveryUserKeyCondition(input: {
 }
 
 const linkSelection = {
+  connectGeneration: relayEnvironmentLinks.connectGeneration,
   environmentId: relayEnvironmentLinks.environmentId,
   environmentLabel: relayEnvironmentLinks.environmentLabel,
   environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
@@ -234,6 +235,14 @@ function toLinkedEnvironment(
       providerKind:
         row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
     },
+    ...(row.connectGeneration
+      ? {
+          connect: {
+            generation: row.connectGeneration,
+            environmentPublicKey: row.environmentPublicKey,
+          },
+        }
+      : {}),
     environmentPublicKey: row.environmentPublicKey,
     linkedAt: row.createdAt,
   };
@@ -272,6 +281,7 @@ const make = Effect.gen(function* () {
                 userId: input.userId,
                 environmentId,
                 holdWebhooksWhileOffline: inheritedHoldWebhooks,
+                connectGeneration: proof.connectGeneration ?? null,
                 environmentLabel: proof.descriptor.label,
                 environmentPublicKey: proof.environmentPublicKey,
                 endpointHttpBaseUrl: endpoint.httpBaseUrl,
@@ -289,6 +299,7 @@ const make = Effect.gen(function* () {
                 target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
                 set: {
                   environmentPublicKey: proof.environmentPublicKey,
+                  connectGeneration: proof.connectGeneration ?? null,
                   environmentLabel: proof.descriptor.label,
                   endpointHttpBaseUrl: endpoint.httpBaseUrl,
                   endpointWsBaseUrl: endpoint.wsBaseUrl,
@@ -362,6 +373,8 @@ const make = Effect.gen(function* () {
       return yield* db
         .select({
           environmentId: relayEnvironmentLinks.environmentId,
+          environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
+          connectGeneration: relayEnvironmentLinks.connectGeneration,
           environmentLabel: relayEnvironmentLinks.environmentLabel,
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
@@ -387,6 +400,14 @@ const make = Effect.gen(function* () {
                 providerKind:
                   row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
               },
+              ...(row.connectGeneration
+                ? {
+                    connect: {
+                      generation: row.connectGeneration,
+                      environmentPublicKey: row.environmentPublicKey,
+                    },
+                  }
+                : {}),
               linkedAt: row.createdAt,
             })),
           ),

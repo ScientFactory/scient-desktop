@@ -418,7 +418,12 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly payload: RelayEnvironmentLinkRequest;
     }) => Effect.Effect<RelayEnvironmentLinkResponse, ManagedRelayClientError>;
+    readonly connectOutcome?: (input: {
+      readonly clerkToken: string;
+      readonly observed: typeof import("@t3tools/contracts/relay").ConnectObservation.Type;
+    }) => Effect.Effect<import("@t3tools/contracts/relay").ConnectOutcome, ManagedRelayClientError>;
     readonly unlinkEnvironment: (input: {
+      readonly connect?: import("@t3tools/contracts/relay").ConnectBinding;
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
@@ -998,8 +1003,26 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       Effect.withSpan("clientRuntime.managedRelay.linkEnvironment"),
       withRelayClientTracing,
     ),
+    connectOutcome: Effect.fn("ManagedRelay.connectOutcome")(({ clerkToken, observed }) =>
+      client.client
+        .connectOutcome({ headers: bearerHeaders(clerkToken), payload: observed })
+        .pipe(
+          Effect.mapError(relayRequestError("list relay-managed environments")),
+          timeoutRelayRequest("Relay environment listing"),
+        ),
+    ),
     unlinkEnvironment: Effect.fnUntraced(
       function* (input) {
+        if (input.connect)
+          return yield* client.client
+            .removeObservedLink({
+              headers: bearerHeaders(input.clerkToken),
+              payload: { ...input.connect, environmentId: input.environmentId },
+            })
+            .pipe(
+              Effect.mapError(relayRequestError("unlink relay environment")),
+              timeoutRelayRequest("Relay environment unlinking"),
+            );
         return yield* client.client
           .unlinkEnvironment({
             headers: bearerHeaders(input.clerkToken),

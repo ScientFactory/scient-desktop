@@ -27,8 +27,8 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Journal from "./ConnectJournal.ts";
+import { CloudManagedEndpointRuntime } from "../../cloud/ManagedEndpointRuntime.ts";
 import * as HttpServer from "effect/http/HttpServer";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -37,7 +37,7 @@ import * as CloudLink from "../../cloud/CloudLink.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { relayRetryAfterMillis } from "../../cloud/relayResponse.ts";
 import * as ServerConfig from "../../config.ts";
-import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import type { ConnectBinding } from "@t3tools/contracts/relay";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ManagedLimits from "../../policy/managedLimits.ts";
 import * as ServerActivation from "../../serverActivation.ts";
@@ -45,7 +45,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { loopbackUrlHostForAddress } from "../../startupAccess.ts";
 
 /** Present only after the person turned Scient Connect off on this computer. */
-export const SCIENT_CONNECT_OFF_SECRET = "scient-connect-off";
+export const SCIENT_CONNECT_OFF_SECRET = Journal.legacyOff;
 const OFF_BYTES = new TextEncoder().encode("off");
 
 /** A lent token is used only while it is this fresh; relay tokens live about a minute. */
@@ -63,11 +63,12 @@ export class ScientConnectHost extends Context.Service<
     readonly authorize: (
       input: ScientConnectHostAuthorizeInput,
     ) => Effect.Effect<ScientConnectHostStatus, ScientConnectHostSaveError>;
-    /** With a token, also removes this computer from the account. */
+    /** The host signs shutdown reports independently of any client token. */
     readonly turnOff: (input: {
       readonly token?: string;
+      readonly expected?: ConnectBinding;
     }) => Effect.Effect<ScientConnectHostStatus, ScientConnectHostSaveError>;
-    /** Runs a link from an older path only while on, serialized with Off; none when off. */
+    /** Checks admission. The journal guards the actual reservation and installation. */
     readonly whileOn: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<Option.Option<A>, E, R>;
@@ -190,19 +191,30 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
   const cloudLink = yield* CloudLink.CloudLink;
   const relayClient = yield* RelayClient.RelayClient;
   const settings = yield* Effect.serviceOption(ServerSettingsService);
-  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
-  const httpClient = yield* Effect.serviceOption(HttpClient.HttpClient);
+  const runtime = yield* Effect.serviceOption(CloudManagedEndpointRuntime);
   const scope = yield* Scope.Scope;
   const attemptsScope = yield* Scope.fork(scope, "sequential");
   const lock = yield* Semaphore.make(1);
 
-  // An unreadable record may hide an Off, so it keeps setup from starting until Turn on.
-  const off = yield* Ref.make(
-    yield* secrets.get(SCIENT_CONNECT_OFF_SECRET).pipe(
-      Effect.map(Option.isSome),
-      Effect.orElseSucceed(() => true),
-    ),
-  );
+  const initialize = Journal.turn(
+    secrets,
+    Effect.gen(function* () {
+      const existing = yield* Journal.read(secrets);
+      if (existing) return existing;
+      const state = Option.isSome(yield* secrets.get(Journal.legacyOff))
+        ? Journal.beginOff(Journal.empty)
+        : Journal.empty;
+      yield* Journal.save(secrets, state);
+      return state;
+    }),
+  ).pipe(Effect.orElseSucceed(() => null));
+  let initial: Journal.State | null = null;
+  const off = yield* Ref.make(true);
+  const saveError = () =>
+    new ScientConnectHostSaveError({
+      message:
+        "Scient couldn't save the Connect setting on this computer. Check Sharing & access there.",
+    });
   const generation = yield* Ref.make(0);
   const attempt = yield* Ref.make<Attempt | null>(null);
   const block = yield* Ref.make<ScientConnectHostBlock | null>(null);
@@ -218,16 +230,23 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
   const linkedAccount = cloudLink.linkState().pipe(
     Effect.map((state) => ({
       accountId: state.linked ? state.cloudUserId : null,
-      connected: state.linked && state.linkRevoked !== true && state.managedTunnelActive === true,
+      connected:
+        state.linked &&
+        !state.connectEnrollmentRequired &&
+        state.linkRevoked !== true &&
+        state.managedTunnelActive === true,
       revoked: state.linkRevoked === true,
     })),
     Effect.orElseSucceed(() => ({ accountId: null, connected: false, revoked: false })),
   );
 
-  const publish = (
+  const publish = Effect.fn("ScientConnectHost.publish")(function* (
     patch: Partial<ScientConnectHostStatus> & Pick<ScientConnectHostStatus, "phase">,
-  ) =>
-    SubscriptionRef.update(statusRef, (current) => {
+  ) {
+    const state = yield* Journal.read(secrets).pipe(Effect.orElseSucceed(() => null));
+    const cleanup = state?.cleanup;
+    const binding = state?.off ? cleanup?.observed : state?.installed;
+    yield* SubscriptionRef.update(statusRef, (current) => {
       const next: ScientConnectHostStatus = {
         managed: true,
         off: patch.off ?? current.off,
@@ -238,18 +257,30 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
       };
       return {
         ...next,
+        ...(binding ? { connect: binding } : {}),
+        ...(next.off
+          ? {
+              shutdown: !state?.off
+                ? ("failed" as const)
+                : cleanup?.stopped
+                  ? ("stopped" as const)
+                  : ("saved" as const),
+              ...(cleanup ? { copy: cleanup.copy, reported: cleanup.reported } : {}),
+            }
+          : {}),
         ...(patch.installStage ? { installStage: patch.installStage } : {}),
         ...(patch.block ? { block: patch.block } : {}),
         ...(patch.retryReason ? { retryReason: patch.retryReason } : {}),
       };
     });
+  });
 
   /** The status when no attempt is running, from what is stored. */
   const settle = Effect.gen(function* () {
-    const linked = yield* linkedAccount;
     const isOff = yield* Ref.get(off);
     const blocked = yield* Ref.get(block);
     if (isOff) return yield* publish({ phase: "idle", off: true, linkedAccountId: null });
+    const linked = yield* linkedAccount;
     // Policy first, then a stored block, then a revoked link.
     const blockedBy: ScientConnectHostBlock | null =
       connectDenial !== undefined
@@ -334,6 +365,7 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
         yield* publish({ phase: "linking" });
         const result = yield* cloudLink.linkWithAccessToken({
           localOrigin: origin,
+          accountId,
           accessToken: token,
           stillWanted,
         });
@@ -426,17 +458,26 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
           yield* settle;
           return null;
         }
+        if (!initial) return yield* saveError();
         if (input.turnOn) {
-          if (yield* Ref.get(off)) {
-            yield* secrets.remove(SCIENT_CONNECT_OFF_SECRET).pipe(
-              Effect.mapError(
-                () =>
-                  new ScientConnectHostSaveError({
-                    message:
-                      "Scient couldn't save that Scient Connect is on for this computer, so it stays off. Try again.",
-                  }),
-              ),
-            );
+          {
+            yield* Journal.turn(
+              secrets,
+              Effect.gen(function* () {
+                const state = yield* Journal.read(secrets);
+                if (!state) return yield* saveError();
+                yield* secrets.remove(SCIENT_CONNECT_OFF_SECRET);
+                yield* Journal.save(secrets, {
+                  ...state,
+                  off: false,
+                  reconcile: true,
+                  ...(state.off || Journal.isInhibited(secrets)
+                    ? { target: null, installed: null }
+                    : {}),
+                });
+                Journal.resume(secrets);
+              }),
+            ).pipe(Effect.mapError(saveError));
             yield* Ref.set(off, false);
           }
           yield* Ref.set(block, null);
@@ -467,7 +508,11 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
           yield* settle;
           return null;
         }
-        if (linked.connected && linked.accountId === input.accountId) {
+        if (
+          linked.connected &&
+          linked.accountId === input.accountId &&
+          !(yield* Journal.blocked(secrets))
+        ) {
           yield* settle;
           return null;
         }
@@ -488,73 +533,162 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
     return yield* SubscriptionRef.get(statusRef);
   });
 
-  /** Best effort: removes this computer's record from the account, as the CLI's unlink does. */
-  const removeFromAccount = Effect.fn("ScientConnectHost.removeFromAccount")(
-    function* (token: string, relayUrl: string) {
-      if (Option.isNone(environment) || Option.isNone(httpClient)) return;
-      const environmentId = yield* environment.value.getEnvironmentId;
-      yield* HttpClientRequest.delete(
-        `${relayUrl}/v1/client/environment-links/${encodeURIComponent(environmentId)}`,
-      ).pipe(
-        HttpClientRequest.bearerToken(token),
-        httpClient.value.execute,
-        Effect.timeout("10 seconds"),
-      );
-    },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Scient Connect could not remove this computer from the account", {
-        errors: Cause.prettyErrors(cause).map((error) => error.message),
+  type Cleanup = NonNullable<Journal.State["cleanup"]>;
+  const pending = Journal.read(secrets).pipe(Effect.map((s) => s?.cleanup));
+  const update = (job: Cleanup, patch: Partial<Cleanup>) =>
+    Journal.turn(
+      secrets,
+      Effect.gen(function* () {
+        const state = yield* Journal.read(secrets);
+        if (!state?.cleanup || state.cleanup.id !== job.id) return;
+        if (
+          patch.reported &&
+          (state.cleanup.copy !== job.copy || state.cleanup.stopped !== job.stopped)
+        )
+          return;
+        const cleanup = { ...state.cleanup, reported: false, ...patch };
+        yield* Journal.save(secrets, {
+          ...state,
+          cleanup,
+          ...(patch.stopped ? { installed: null } : {}),
+        });
       }),
-    ),
+    ).pipe(Effect.andThen(settleIfIdle));
+  const stopAccess = Effect.gen(function* () {
+    if (Option.isSome(runtime)) yield* runtime.value.applyConfig(null);
+    const result = yield* cloudLink.unlink();
+    if (!result.ok) return false;
+    if (
+      Option.isSome(runtime) &&
+      runtime.value.verifiedStopped &&
+      !(yield* runtime.value.verifiedStopped)
+    )
+      return false;
+    return !(yield* cloudLink.linkState()).linked;
+  });
+  // Three independent service-owned workers. In particular, losing the caller's tunnel does
+  // not interrupt cleanup, and a slow settings write cannot delay revocation or connector exit.
+  const worker = Effect.fn("ScientConnectHost.worker")(
+    function* <E>(step: (job: Cleanup) => Effect.Effect<boolean, E>) {
+      let wait = 500;
+      while (true) {
+        const done = yield* Effect.gen(function* () {
+          const job = yield* pending;
+          if (!job) return true;
+          return yield* step(job);
+        }).pipe(Effect.orElseSucceed(() => false));
+        if (done) return;
+        yield* Effect.sleep(Duration.millis(wait));
+        wait = Math.min(wait * 2, 30000);
+      }
+    },
+    Effect.interruptible,
+    Effect.forkIn(attemptsScope, { startImmediately: true }),
   );
+  const cleanupLock = yield* Semaphore.make(1);
 
+  const startCleanup = Effect.gen(function* () {
+    yield* worker((job) =>
+      cleanupLock.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* pending;
+          if (!current || current.id !== job.id || current.stopped) return true;
+          if (!(yield* stopAccess)) return false;
+          yield* update(job, { stopped: true });
+          return true;
+        }),
+      ),
+    );
+    yield* worker((job) =>
+      Journal.copyTurn(
+        secrets,
+        Effect.gen(function* () {
+          const current = yield* pending;
+          if (!current || current.id !== job.id || current.copy === "stopped") return true;
+          const saved =
+            current.paused ||
+            Option.isNone(settings) ||
+            (yield* settings.value.updateSettings({ scientCloudSyncEnabled: false }).pipe(
+              Effect.map((s) => !s.scientCloudSyncEnabled),
+              Effect.timeout("5 seconds"),
+              Effect.orElseSucceed(() => false),
+            ));
+          const copy = !saved ? "failed" : Journal.drained(secrets) ? "stopped" : "pending";
+          if (copy !== current.copy || saved !== current.paused)
+            yield* update(job, { copy, paused: saved });
+          return copy === "stopped";
+        }),
+      ),
+    );
+    yield* worker((job) =>
+      Effect.gen(function* () {
+        if (!job.through || !cloudLink.reportConnect) return true;
+        if (!job.reported) {
+          yield* cloudLink
+            .reportConnect({ through: job.through, stopped: job.stopped, copy: job.copy })
+            .pipe(Effect.timeout("15 seconds"));
+          yield* update(job, { reported: true });
+        }
+        return job.stopped && job.copy === "stopped";
+      }),
+    );
+  });
   const turnOff = Effect.fn("ScientConnectHost.turnOff")(function* (input: {
+    readonly expected?: ConnectBinding;
     readonly token?: string;
   }) {
-    const saved = yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        // Off takes effect now even if it cannot be saved; the caller hears that it won't last.
-        const saved = yield* secrets.set(SCIENT_CONNECT_OFF_SECRET, OFF_BYTES).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        yield* Ref.set(off, true);
-        yield* Ref.set(block, null);
-        yield* stopAttempt;
-        const state = yield* cloudLink.linkState().pipe(Effect.option);
-        if (Option.isSome(state) && state.value.linked) {
-          if (input.token !== undefined && state.value.relayUrl !== null) {
-            yield* removeFromAccount(input.token, state.value.relayUrl);
-          }
-          yield* cloudLink.unlink().pipe(
-            Effect.andThen(stopCloudCopy),
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not unlink Scient Connect after it was turned off", {
-                cause,
-              }),
+    return yield* lock.withPermits(1)(
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const result = yield* Journal.turn(
+            secrets,
+            Effect.gen(function* () {
+              const state = yield* Journal.read(secrets).pipe(Effect.mapError(saveError));
+              if (!state) return yield* saveError();
+              if (
+                input.expected &&
+                !Journal.same(input.expected, state.off ? state.cleanup?.observed : state.installed)
+              )
+                return yield* new ScientConnectHostSaveError({
+                  message: "Settings changed on this computer. Check Sharing & access again.",
+                });
+              if (state.off) return "existing" as const;
+              Journal.inhibit(secrets);
+              yield* Journal.save(secrets, Journal.beginOff(state));
+              yield* secrets.set(SCIENT_CONNECT_OFF_SECRET, OFF_BYTES).pipe(Effect.ignore);
+              return "saved" as const;
+            }),
+          ).pipe(
+            Effect.catchIf(ServerSecretStore.isSecretStoreError, () =>
+              Effect.succeed("failed" as const),
             ),
           );
-        }
-        yield* settle;
-        return saved;
-      }),
+          yield* Ref.set(off, true);
+          yield* Ref.set(block, null);
+          yield* Ref.set(lent, null);
+          yield* Ref.update(generation, (n) => n + 1);
+          const running = yield* Ref.getAndSet(attempt, null);
+          yield* Ref.set(tokenWaiter, null);
+          if (running) yield* Fiber.interrupt(running.fiber).pipe(Effect.forkIn(attemptsScope));
+          if (result === "failed") {
+            yield* Effect.all([stopAccess.pipe(Effect.ignore), stopCloudCopy], { concurrency: 2 });
+            yield* settle;
+            return yield* saveError();
+          }
+          if (result === "saved") yield* startCleanup;
+          yield* settle;
+          return yield* SubscriptionRef.get(statusRef);
+        }),
+      ),
     );
-    if (!saved) {
-      return yield* new ScientConnectHostSaveError({
-        message:
-          "Scient Connect is off now, but Scient couldn't save that, so it may turn on again after Scient restarts.",
-      });
-    }
-    return yield* SubscriptionRef.get(statusRef);
   });
 
-  const whileOn = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    lock.withPermits(1)(
-      Effect.gen(function* () {
-        if (yield* Ref.get(off)) return Option.none<A>();
-        return Option.some(yield* effect);
-      }),
-    );
+  const whileOn = Effect.fn("ScientConnectHost.whileOn")(function* <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+  ) {
+    if (yield* Ref.get(off)) return Option.none<A>();
+    return Option.some(yield* effect);
+  });
 
   // After activation, so a standby server never links: learn this server's address, drop a link
   // left behind by a failed Off, and ask signed-in windows for a token if setup is needed.
@@ -569,9 +703,10 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
       );
       yield* lock.withPermits(1)(
         Effect.gen(function* () {
-          if ((yield* Ref.get(off)) && (yield* linkedAccount).accountId !== null) {
-            yield* cloudLink.unlink().pipe(Effect.ignore);
-          }
+          initial = yield* initialize;
+          yield* Ref.set(off, initial?.off ?? true);
+          if (!initial) Journal.inhibit(secrets);
+          if (initial?.cleanup) yield* startCleanup;
           yield* settleIfIdle;
         }),
       );

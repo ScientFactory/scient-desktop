@@ -97,6 +97,7 @@ export function T3ConnectProfilePage() {
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
+      ...(environment.connect ? { connect: environment.connect } : {}),
     });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);

@@ -14,6 +14,9 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
+import * as Journal from "../connect/ConnectJournal.ts";
 import * as Layer from "effect/Layer";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
@@ -133,6 +136,13 @@ const backoffDelayMs = (failures: number, jitter: number, retryAfterMs: number |
 
 export const make = Effect.gen(function* () {
   const api = yield* CloudApi;
+  const secrets = yield* Effect.serviceOption(ServerSecretStore);
+  const send = <A, E>(request: Effect.Effect<A, E>) =>
+    Option.isSome(secrets)
+      ? Journal.upload(secrets.value, request.pipe(Effect.timeoutOption("90 seconds"))).pipe(
+          Effect.map(Option.flatten),
+        )
+      : Effect.asSome(request);
   const store = yield* CloudSyncState;
   const source = yield* CloudSyncSource;
   const lock = yield* Semaphore.make(1);
@@ -150,6 +160,7 @@ export const make = Effect.gen(function* () {
   const active = Effect.gen(function* () {
     const state = yield* store.get;
     if (state.userId === null) return null;
+    if (Option.isSome(secrets) && (yield* Journal.copyBlocked(secrets.value))) return null;
     return (yield* source.enabled) ? state.userId : null;
   });
   /** Rechecked before every request, so turning the switch off stops a batch promptly. */
@@ -186,7 +197,7 @@ export const make = Effect.gen(function* () {
       if (!(yield* api.hasBlob(userId, sha256, threadId))) {
         // Turning Cloud copy off while the check ran stops the file before it leaves.
         if (!(yield* stillActive(userId))) return null;
-        yield* api.putBlob(userId, sha256, bytes, threadId);
+        if (Option.isNone(yield* send(api.putBlob(userId, sha256, bytes, threadId)))) return null;
       }
       attachments.push({ localId, sha256, bytes: bytes.byteLength });
     }
@@ -267,14 +278,17 @@ export const make = Effect.gen(function* () {
           : {}),
       };
       if (!(yield* stillActive(userId))) return "stopped" satisfies UploadOutcome;
-      const stored = yield* api.putThread({ userId, threadId, meta, gzip: body }).pipe(
-        Effect.as(true),
-        Effect.catchIf(
-          (error) => error.code === "too_large",
-          () => Effect.succeed(false),
+      const stored = yield* send(
+        api.putThread({ userId, threadId, meta, gzip: body }).pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (error) => error.code === "too_large",
+            () => Effect.succeed(false),
+          ),
         ),
       );
-      if (!stored) continue;
+      if (Option.isNone(stored)) return "stopped";
+      if (!stored.value) continue;
       const uploadedAt = yield* nowIso;
       yield* store.update((current) => {
         const { [threadId]: _skipped, ...skipped } = current.skipped;

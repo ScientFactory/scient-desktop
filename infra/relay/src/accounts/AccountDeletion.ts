@@ -168,6 +168,7 @@ const make = Effect.gen(function* () {
       environmentIds,
       (environmentId) =>
         unlinkEnvironmentRecord({
+          deletingAccount: true,
           userId,
           environmentId,
           managedEndpointNamespace: config.managedEndpointNamespace,

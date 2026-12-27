@@ -32,6 +32,8 @@ const encodeEntry = Schema.encodeEffect(RelayClientEntryJson);
 export class RelayClientLedger extends Context.Service<
   RelayClientLedger,
   {
+    /** A restarted host must account for surviving clients before confirming Off. */
+    readonly verifiedEmpty: Effect.Effect<boolean>;
     /** Records a started relay client; the returned effect forgets it once it has stopped. */
     readonly track: (pid: number) => Effect.Effect<Effect.Effect<void>>;
   }
@@ -234,7 +236,17 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
     );
   });
 
-  return { track, reapOrphans };
+  const verifiedEmpty = Effect.gen(function* () {
+    if (!recordable || !(yield* fs.exists(directory))) return true;
+    for (const name of yield* fs.readDirectory(directory)) {
+      if (!ENTRY_FILE.test(name)) continue;
+      const entry = decodeEntry(yield* fs.readFileString(path.join(directory, name)));
+      if (Option.isNone(entry) || (yield* compare(entry.value.client)) !== "gone") return false;
+    }
+    return true;
+  }).pipe(Effect.orElseSucceed(() => false));
+
+  return { track, reapOrphans, verifiedEmpty };
 });
 
 // Reaping finishes before any connector starts, so exactly one serves the tunnel.
@@ -244,13 +256,14 @@ export const layer = (input: { readonly stateDir: string }) =>
     Effect.gen(function* () {
       const ledger = yield* make(input);
       yield* ledger.reapOrphans;
-      return RelayClientLedger.of({ track: ledger.track });
+      return RelayClientLedger.of({ track: ledger.track, verifiedEmpty: ledger.verifiedEmpty });
     }),
   );
 
 export const layerTest = Layer.succeed(
   RelayClientLedger,
   RelayClientLedger.of({
+    verifiedEmpty: Effect.succeed(true),
     track: Effect.fn("RelayClientLedger.track")(function () {
       return Effect.succeed(Effect.void);
     }),

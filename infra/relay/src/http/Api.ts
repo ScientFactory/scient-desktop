@@ -52,6 +52,7 @@ import {
   RelayManagedEndpointRecoveryProofPayload,
   type RelayDpopAccessTokenScope,
   RelayInternalError,
+  RelayLinkChanged,
   RelayHostRequestConflictError,
   RelayHostRequestInvalidError,
   RelayHostRequestNotFoundError,
@@ -79,6 +80,7 @@ import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
+import * as Ordering from "../environments/ConnectOrdering.ts";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as HostRequests from "../environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
@@ -445,6 +447,30 @@ export const layerMetadataApi = HttpApiBuilder.group(
     ] as const;
     const cloudMint = yield* CloudMintSigner.CloudMintSigner;
     return handlers
+      .handle("connectReport", ({ payload }) =>
+        Effect.gen(function* () {
+          yield* appendRelayCredentialResponseHeaders;
+          const db = yield* RelayDb.RelayDb;
+          const proof = yield* Ordering.authenticate(payload.proof, issuer).pipe(
+            Effect.catch(() => relayAuthInvalidError("not_authorized")),
+          );
+          const { maximum, retired, targets } = yield* Ordering.record(
+            db,
+            proof,
+            proof.report,
+          ).pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
+          for (const userId of targets) {
+            yield* unlinkEnvironmentRecord({
+              userId,
+              environmentId: proof.environmentId,
+              managedEndpointNamespace: settings.managedEndpointNamespace,
+              forceDisconnect: true,
+              retiredOnly: true,
+            }).pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
+          }
+          return { maximum, retired };
+        }),
+      )
       .handle(
         "cloudMintKeys",
         Effect.fn("relay.api.cloudMintKeys")(function* () {
@@ -526,64 +552,94 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     readonly environmentId: string;
     readonly managedEndpointNamespace?: string | undefined;
     readonly forceDisconnect?: boolean;
+    readonly expected?: import("@t3tools/contracts/relay").ConnectBinding;
+    readonly retiredOnly?: boolean;
+    readonly deletingAccount?: boolean;
   }) {
-    const links = yield* EnvironmentLinks.EnvironmentLinks;
-    const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-    const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision({
-      userId: input.userId,
-      environmentId: input.environmentId,
-    });
-    const link = yield* links.getForUser({
-      userId: input.userId,
-      environmentId: input.environmentId,
-    });
-    const unlinked =
-      link === null
-        ? false
-        : yield* revokeEnvironmentLinkRecord({
-            userId: input.userId,
-            environmentId: link.environmentId,
-            environmentPublicKey: link.environmentPublicKey,
-          });
-    // Cleared before teardown, which can fail: a later link under another key shares this inbox.
-    const endpointKey =
-      deprovisionTarget && input.managedEndpointNamespace
-        ? HeldHooks.endpointKeyForTunnelName(
-            input.managedEndpointNamespace,
-            deprovisionTarget.tunnelName,
-          )
-        : null;
-    if (endpointKey !== null) {
-      const inbox = yield* HookInbox.HookInbox;
-      yield* inbox.clear({ endpointKey }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not clear held webhook requests", {
-            environmentId: input.environmentId,
-            errorTag: error._tag,
-          }),
-        ),
-      );
-    }
-    // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
-    const forceDisconnect = input.forceDisconnect === true;
-    const deprovisioned = yield* managedEndpointProvider.deprovision({
-      userId: input.userId,
-      environmentId: input.environmentId,
-      target: deprovisionTarget,
-      forceDisconnect,
-    });
-    if (!deprovisioned) {
-      const key = { userId: input.userId, environmentId: input.environmentId };
-      const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
-      if (retryTarget !== null && (yield* links.getForUser(key)) === null) {
-        yield* managedEndpointProvider.deprovision({
-          ...key,
-          target: retryTarget,
-          forceDisconnect,
-        });
+    const database = yield* Effect.serviceOption(RelayDb.RelayDb);
+    const work = Effect.gen(function* () {
+      const links = yield* EnvironmentLinks.EnvironmentLinks;
+      const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+      const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision({
+        userId: input.userId,
+        environmentId: input.environmentId,
+      });
+      const link = yield* links.getForUser({
+        userId: input.userId,
+        environmentId: input.environmentId,
+      });
+      if (
+        link &&
+        !input.deletingAccount &&
+        (input.retiredOnly ||
+          link.connect?.generation !== input.expected?.generation ||
+          link.connect?.environmentPublicKey !== input.expected?.environmentPublicKey)
+      )
+        return false;
+      if (!link && input.expected) return false;
+      const unlinked =
+        link === null
+          ? false
+          : yield* revokeEnvironmentLinkRecord({
+              userId: input.userId,
+              environmentId: link.environmentId,
+              environmentPublicKey: link.environmentPublicKey,
+            });
+      // Cleared before teardown, which can fail: a later link under another key shares this inbox.
+      const endpointKey =
+        deprovisionTarget && input.managedEndpointNamespace
+          ? HeldHooks.endpointKeyForTunnelName(
+              input.managedEndpointNamespace,
+              deprovisionTarget.tunnelName,
+            )
+          : null;
+      if (endpointKey !== null) {
+        const inbox = yield* HookInbox.HookInbox;
+        yield* inbox.clear({ endpointKey }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not clear held webhook requests", {
+              environmentId: input.environmentId,
+              errorTag: error._tag,
+            }),
+          ),
+        );
       }
-    }
-    return unlinked;
+      // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
+      const forceDisconnect = input.forceDisconnect === true;
+      const deprovisioned = yield* managedEndpointProvider.deprovision({
+        userId: input.userId,
+        environmentId: input.environmentId,
+        target: deprovisionTarget,
+        forceDisconnect,
+      });
+      if (!deprovisioned) {
+        const key = { userId: input.userId, environmentId: input.environmentId };
+        const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
+        if (retryTarget !== null && (yield* links.getForUser(key)) === null) {
+          yield* managedEndpointProvider.deprovision({
+            ...key,
+            target: retryTarget,
+            forceDisconnect,
+          });
+        }
+      }
+      return unlinked;
+    });
+    return yield* Option.isNone(database)
+      ? work
+      : Ordering.exclusive(database.value, input, work).pipe(
+          Effect.mapError((e) =>
+            typeof e === "string" ||
+            e._tag === "TimeoutError" ||
+            e._tag === "EffectDrizzleQueryError"
+              ? new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+                  ...input,
+                  stage: "claim-deprovision",
+                  cause: e,
+                })
+              : e,
+          ),
+        );
   },
 );
 
@@ -1087,6 +1143,27 @@ export const layerClientApi = HttpApiBuilder.group(
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
     // SCIENT-FORK:START link-supersession — optional so the API runs without the relay database.
     const linkSupersession = yield* Effect.serviceOption(LinkSupersession.LinkSupersession);
+    const releaseTunnel = Effect.fn("relay.releaseObservedTunnel")(function* (
+      environmentId: string,
+      expected?: import("@t3tools/contracts/relay").ConnectBinding,
+    ) {
+      const { userId } = yield* RelayClientPrincipal;
+      const database = yield* Effect.serviceOption(RelayDb.RelayDb);
+      const target = { userId, environmentId };
+      const work = Effect.gen(function* () {
+        const link = yield* links.getForUser(target);
+        if (
+          link?.connect?.generation !== expected?.generation ||
+          link?.connect?.environmentPublicKey !== expected?.environmentPublicKey
+        )
+          return false;
+        return yield* managedEndpointProvider.release(target);
+      });
+      const ok = yield* (
+        Option.isSome(database) ? Ordering.exclusive(database.value, target, work) : work
+      ).pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
+      return { ok };
+    });
     // SCIENT-FORK:END link-supersession
     const hostRequests = yield* HostRequests.HostRequests;
     return handlers
@@ -1167,27 +1244,30 @@ export const layerClientApi = HttpApiBuilder.group(
             const { userId } = yield* RelayClientPrincipal;
             const result = yield* linker.link({ userId, request: payload });
             // SCIENT-FORK:START link-supersession — this key now belongs to this account only.
-            if (Option.isSome(linkSupersession)) {
+            if (result.superseded || Option.isSome(linkSupersession)) {
               const own = yield* links.getForUser({ userId, environmentId: result.environmentId });
-              const others = own
-                ? yield* linkSupersession.value
-                    .otherAccountUserIds({
-                      userId,
-                      environmentId: result.environmentId,
-                      environmentPublicKey: own.environmentPublicKey,
-                    })
-                    .pipe(
-                      Effect.catchTags({
-                        LinkSupersessionPersistenceError: () =>
-                          relayInternalErrorResponse("internal_error"),
-                      }),
-                    )
-                : [];
+              const others =
+                result.superseded ??
+                (own && Option.isSome(linkSupersession)
+                  ? yield* linkSupersession.value
+                      .otherAccountUserIds({
+                        userId,
+                        environmentId: result.environmentId,
+                        environmentPublicKey: own.environmentPublicKey,
+                      })
+                      .pipe(
+                        Effect.catchTags({
+                          LinkSupersessionPersistenceError: () =>
+                            relayInternalErrorResponse("internal_error"),
+                        }),
+                      )
+                  : []);
               yield* Effect.forEach(
                 others,
                 (otherUserId) =>
                   unlinkEnvironmentRecord({
                     userId: otherUserId,
+                    retiredOnly: !!result.superseded,
                     environmentId: result.environmentId,
                     managedEndpointNamespace: config.managedEndpointNamespace,
                   }).pipe(
@@ -1216,6 +1296,7 @@ export const layerClientApi = HttpApiBuilder.group(
               endpoint: result.endpoint,
               endpointRuntime: result.endpointRuntime,
               relayIssuer: config.relayIssuer,
+              ...(result.connect ? { connect: result.connect } : {}),
               environmentCredential: result.environmentCredential,
               cloudMintPublicKey: config.cloudMintPublicKey,
             };
@@ -1245,6 +1326,29 @@ export const layerClientApi = HttpApiBuilder.group(
           return { challenge, expiresAt: DateTime.formatIso(expiresAt) };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
+      .handle("connectOutcome", ({ payload }) =>
+        Effect.gen(function* () {
+          yield* appendRelayCredentialResponseHeaders;
+          const { userId } = yield* RelayClientPrincipal;
+          const db = yield* Effect.serviceOption(RelayDb.RelayDb);
+          if (Option.isNone(db)) return yield* relayInternalErrorResponse("internal_error");
+          return yield* Ordering.outcome(db.value, userId, payload).pipe(
+            Effect.catch(() => relayInternalErrorResponse("internal_error")),
+          );
+        }),
+      )
+      .handle("removeObservedLink", ({ payload }) =>
+        Effect.gen(function* () {
+          const { userId } = yield* RelayClientPrincipal;
+          const ok = yield* unlinkEnvironmentRecord({
+            userId,
+            environmentId: payload.environmentId,
+            expected: payload,
+            managedEndpointNamespace: config.managedEndpointNamespace,
+          }).pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
+          return { ok };
+        }),
+      )
       .handle(
         "unlinkEnvironment",
         Effect.fn("relay.api.client.unlinkEnvironment")(function* (args) {
@@ -1261,22 +1365,28 @@ export const layerClientApi = HttpApiBuilder.group(
                 relayInternalErrorResponse("upstream_unavailable"),
             }),
           );
+          if (
+            !unlinked &&
+            (yield* links
+              .getForUser({ userId, environmentId: params.environmentId })
+              .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error"))))?.connect
+          )
+            return yield* new RelayLinkChanged({
+              code: "link_changed",
+              traceId: yield* currentTraceId,
+              message: "Update Scient and select the current computer before removing it.",
+            });
           return { ok: unlinked };
         }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle("releaseObservedTunnel", ({ payload }) =>
+        releaseTunnel(payload.environmentId, payload),
       )
       .handle(
         "releaseEnvironmentTunnel",
         Effect.fn("relay.api.client.releaseEnvironmentTunnel")(function* (args) {
           const { params } = args;
-          const { userId } = yield* RelayClientPrincipal;
-          // False means concurrent provisioning retained the tunnel; the caller must keep its runtime config.
-          const released = yield* managedEndpointProvider
-            .release({
-              userId,
-              environmentId: params.environmentId,
-            })
-            .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
-          return { ok: released };
+          return yield* releaseTunnel(params.environmentId);
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
@@ -1513,6 +1623,45 @@ export const layerServerApi = HttpApiBuilder.group(
           return yield* new HttpApiError.Unauthorized({});
         }
       });
+    // Authentication can be cached. Recheck ownership at the write, including after any
+    // wait for provisioning. Never keep a database transaction open during provider calls.
+    const current = Effect.fn("Relay.current")(function* <A, E, R>(
+      principal: RelayEnvironmentPrincipal["Service"],
+      work: Effect.Effect<A, E, R>,
+      userId?: string,
+    ) {
+      const database = yield* Effect.serviceOption(RelayDb.RelayDb);
+      if (Option.isNone(database)) return yield* work;
+      const db = database.value;
+      const checked = Effect.gen(function* () {
+        if (
+          !(yield* Ordering.currentCredential(db, principal).pipe(
+            Effect.catch(() => relayInternalErrorResponse("internal_error")),
+          ))
+        )
+          return yield* new HttpApiError.Unauthorized({});
+        return yield* work;
+      });
+      if (userId === undefined)
+        return yield* Ordering.withIdentityLock(db, principal, checked).pipe(
+          Effect.catchIf(
+            (
+              error,
+            ): error is Extract<typeof error, { _tag: "SqlError" | "EffectDrizzleQueryError" }> =>
+              typeof error === "object" &&
+              error !== null &&
+              "_tag" in error &&
+              (error._tag === "SqlError" || error._tag === "EffectDrizzleQueryError"),
+            () => relayInternalErrorResponse("internal_error"),
+          ),
+        );
+      const result = yield* Ordering.exclusive(
+        db,
+        { userId, environmentId: principal.environmentId },
+        Effect.exit(checked),
+      ).pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
+      return yield* result;
+    });
     const activityHandlers = handlers.handle(
       "publishAgentActivity",
       Effect.fn("relay.api.server.publishAgentActivity")(
@@ -1681,13 +1830,17 @@ export const layerServerApi = HttpApiBuilder.group(
               origin: payload.origin,
             });
             yield* appendRelayCredentialResponseHeaders;
-            return yield* registerEnvironmentTunnelRecovery({
-              userId: payload.cloudUserId,
-              environmentId: params.environmentId,
-              environmentPublicKey: principal.environmentPublicKey,
-              tunnelId: payload.tunnelId,
-              origin: payload.origin,
-            });
+            return yield* current(
+              principal,
+              registerEnvironmentTunnelRecovery({
+                userId: payload.cloudUserId,
+                environmentId: params.environmentId,
+                environmentPublicKey: principal.environmentPublicKey,
+                tunnelId: payload.tunnelId,
+                origin: payload.origin,
+              }),
+              payload.cloudUserId,
+            );
           },
           Effect.tapError(appendCloudflareRetryAfter),
           Effect.catchTags({
@@ -1718,13 +1871,17 @@ export const layerServerApi = HttpApiBuilder.group(
               origin: payload.origin,
             });
             yield* appendRelayCredentialResponseHeaders;
-            return yield* recoverEnvironmentTunnelRecord({
-              userId: payload.cloudUserId,
-              environmentId: params.environmentId,
-              environmentPublicKey: principal.environmentPublicKey,
-              origin: payload.origin,
-              dnsMissing,
-            });
+            return yield* current(
+              principal,
+              recoverEnvironmentTunnelRecord({
+                userId: payload.cloudUserId,
+                environmentId: params.environmentId,
+                environmentPublicKey: principal.environmentPublicKey,
+                origin: payload.origin,
+                dnsMissing,
+              }),
+              payload.cloudUserId,
+            );
           },
           Effect.tapError(appendCloudflareRetryAfter),
           Effect.catchTags({
@@ -1745,11 +1902,14 @@ export const layerServerApi = HttpApiBuilder.group(
         Effect.fn("relay.api.server.updateLinkPreferences")(function* ({ params, payload }) {
           yield* requireOwnEnvironment(params.environmentId);
           const principal = yield* RelayEnvironmentPrincipal;
-          yield* heldHooks.setHoldWhileOffline({
-            environmentId: params.environmentId,
-            environmentPublicKey: principal.environmentPublicKey,
-            holdWebhooksWhileOffline: payload.holdWebhooksWhileOffline,
-          });
+          yield* current(
+            principal,
+            heldHooks.setHoldWhileOffline({
+              environmentId: params.environmentId,
+              environmentPublicKey: principal.environmentPublicKey,
+              holdWebhooksWhileOffline: payload.holdWebhooksWhileOffline,
+            }),
+          );
           return payload;
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -1759,12 +1919,15 @@ export const layerServerApi = HttpApiBuilder.group(
           yield* requireOwnEnvironment(params.environmentId);
           const principal = yield* RelayEnvironmentPrincipal;
           const links = yield* EnvironmentLinks.EnvironmentLinks;
-          const ok = yield* links.updateLiveActivityPreference({
-            userId: payload.cloudUserId,
-            environmentId: params.environmentId,
-            environmentPublicKey: principal.environmentPublicKey,
-            liveActivitiesEnabled: payload.liveActivitiesEnabled,
-          });
+          const ok = yield* current(
+            principal,
+            links.updateLiveActivityPreference({
+              userId: payload.cloudUserId,
+              environmentId: params.environmentId,
+              environmentPublicKey: principal.environmentPublicKey,
+              liveActivitiesEnabled: payload.liveActivitiesEnabled,
+            }),
+          );
           return { ok };
         }, mapRelayCommonApiErrors("not_authorized")),
       )

@@ -250,6 +250,7 @@ function T3ConnectProfilePage() {
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
       environmentId: environment.environmentId,
+      ...(environment.connect ? { connect: environment.connect } : {}),
     });
     pending.current = false;
     setDeregisteringId(null);

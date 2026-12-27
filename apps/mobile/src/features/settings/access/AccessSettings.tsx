@@ -21,6 +21,14 @@ import {
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+// SCIENT-FORK:START
+import {
+  shutdownNotices,
+  describeShutdown,
+  createScientConnectHost,
+  createScientConnectReconcile,
+} from "@t3tools/client-runtime/scient-connect-host";
+// SCIENT-FORK:END
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import * as Effect from "effect/Effect";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
@@ -44,6 +52,8 @@ import { SettingsSection } from "../components/SettingsSection";
 import { accessEnvironmentsAtom } from "./accessClients";
 
 const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
+// SCIENT-FORK: a computer that manages itself keeps its own switch, which phones show and turn off.
+const scientConnectHost = createScientConnectHost(connectionAtomRuntime);
 
 const settingsAtom = createAccessSettingsAtom({
   accessEnvironmentsAtom,
@@ -52,6 +62,12 @@ const settingsAtom = createAccessSettingsAtom({
   linkStateAtom,
   relayDiscoveryAtom: relayEnvironmentDiscovery.stateValueAtom,
   cloudConfigured: hasCloudPublicConfig,
+  // SCIENT-FORK:START
+  admissionAtom: scientConnectHost.admissionAtom,
+  switchedOnAtom: scientConnectHost.switchedOnAtom,
+  hostTurnsOn: true,
+  canTurnOffAtom: scientConnectHost.turnOff.permissionAtom,
+  // SCIENT-FORK:END
 });
 
 const {
@@ -74,6 +90,7 @@ const {
       }),
     ),
   ),
+  reconcile: createScientConnectReconcile(appAtomRegistry, scientConnectHost), // SCIENT-FORK
   updateSettings: serverEnvironment.updateSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
   onTunnelsChanged: refreshManagedRelayEnvironments,
@@ -87,6 +104,11 @@ const ICONS: Record<AccessSettingId, AppSymbolName> = {
   webhooks: "tray.and.arrow.down",
 };
 
+const refreshAccess = () => {
+  refreshLinks();
+  for (const notice of appAtomRegistry.get(shutdownNotices)) void notice.check();
+};
+
 /** The switches of Sharing & access, each written to every environment in view that can take it. */
 export function AccessSettingsSection(props: {
   readonly environments: ReadonlyArray<AccessEnvironment>;
@@ -96,23 +118,46 @@ export function AccessSettingsSection(props: {
   const gt = useGT();
   const messages = useMessages();
   const all = useAtomValue(settingsAtom);
-  useFocusEffect(refreshLinks);
+  const notices = useAtomValue(shutdownNotices);
+  useFocusEffect(refreshAccess);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const settings = all.filter(({ environment }) =>
     props.environments.some(({ environmentId }) => environmentId === environment.environmentId),
   );
   return (
     <SettingsSection separated title={gt`Settings`}>
+      {notices.map((notice) => {
+        const { title, detail, canCheck } = describeShutdown(notice, messages);
+        return (
+          <ListRow
+            key={notice.environmentId}
+            icon="globe"
+            label={title}
+            {...(detail ? { description: detail } : {})}
+            {...(canCheck ? { detail: messages(msg("Check again")) } : {})}
+            disabled={!canCheck}
+            onPress={() => void notice.check()}
+          />
+        );
+      })}
       {ACCESS_SETTINGS.map(({ id, label, description }) => {
         const account = id === "tunnel" || id === "activity" || id === "webhooks";
         const presence = accessSettingPresence(id, settings);
         if (presence === "hidden") return null;
-        if (account && !signedIn) {
+        if (
+          account &&
+          !signedIn &&
+          !(id === "tunnel" && settings.some((e) => e.switchedOn === true))
+        ) {
           return id === "tunnel" ? (
             <ListRow
               key={id}
               icon={ICONS[id]}
-              label={messages(label)}
+              label={
+                id === "tunnel" && settings.some((e) => typeof e.switchedOn === "boolean")
+                  ? "Scient Connect"
+                  : messages(label)
+              }
               detail={gt`Sign in`}
               onPress={openAccount}
             />
@@ -122,7 +167,11 @@ export function AccessSettingsSection(props: {
           <AccessSwitch
             key={id}
             id={id}
-            label={messages(label)}
+            label={
+              id === "tunnel" && settings.some((e) => typeof e.switchedOn === "boolean")
+                ? "Scient Connect"
+                : messages(label)
+            }
             description={presence === "checking" ? gt`Checking…` : messages(description)}
             settings={settings}
           />
@@ -186,7 +235,7 @@ function AccessSwitch(props: {
   const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    const outcome = await saveSwitch(id, environments, on, messages);
+    const outcome = await saveSwitch(id, environments, on, messages, settings);
     const failure = environmentWriteFailure(outcome, messages);
     if (failure === null) return;
     Dialog.alert(failure.title, failure.message, [

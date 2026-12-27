@@ -44,6 +44,7 @@ import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
+import * as Journal from "../scient/connect/ConnectJournal.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { formatReachabilityFailure, PUBLICATION_WAIT } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
@@ -328,7 +329,7 @@ type LiveCloudActionResult =
   | { readonly status: "succeeded" }
   | { readonly status: "failed"; readonly cause: Cause.Cause<unknown> };
 
-const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
+const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* (managed: boolean) {
   const config = yield* ServerConfig.ServerConfig;
   const runtimeState = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath);
   if (Option.isNone(runtimeState)) {
@@ -341,7 +342,11 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
 
   const result = yield* Effect.exit(
     RunningServer.serverClient(runtimeState.value.origin, [AuthRelayWriteScope]).pipe(
-      Effect.flatMap((client) => client.connect.unlink({ headers: {} })),
+      Effect.flatMap((client) =>
+        managed
+          ? client.connect.disconnectHost({ headers: {} })
+          : client.connect.unlink({ headers: {} }),
+      ),
       Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
       Effect.scoped,
     ),
@@ -457,7 +462,9 @@ const logCloudDisconnectFailure = (
     }),
   );
 
-const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(function* () {
+const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(function* (
+  binding: Journal.State["installed"],
+) {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
   const token = yield* tokens.getExisting;
   if (Option.isNone(token)) {
@@ -468,9 +475,14 @@ const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(f
   const environmentId = yield* environment.getEnvironmentId;
   const relayUrl = yield* relayUrlConfig;
   const httpClient = yield* HttpClient.HttpClient;
-  const response = yield* HttpClientRequest.delete(
-    `${relayUrl}/v1/client/environment-links/${encodeURIComponent(environmentId)}`,
-  ).pipe(
+  const request = binding
+    ? yield* HttpClientRequest.post(`${relayUrl}/v1/client/remove-observed-link`).pipe(
+        HttpClientRequest.bodyJson({ ...binding, environmentId }),
+      )
+    : HttpClientRequest.delete(
+        `${relayUrl}/v1/client/environment-links/${encodeURIComponent(environmentId)}`,
+      );
+  const response = yield* request.pipe(
     HttpClientRequest.bearerToken(token.value.accessToken),
     httpClient.execute,
     Effect.flatMap(filterRelayResponse),
@@ -551,8 +563,20 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
       Effect.ignore,
     );
   }
-  const liveResult = yield* runLiveCloudUnlink();
-  const relayResult = yield* Effect.exit(unlinkRelayEnvironment());
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const state = yield* Journal.read(secrets);
+  const liveResult = yield* runLiveCloudUnlink(state !== null);
+  if (
+    state &&
+    !state.off &&
+    (liveResult.status === "not-running" || liveResult.status === "server-gone")
+  ) {
+    // Leave the signed retirement and copy pause for the active service on its next start.
+    yield* Journal.save(secrets, Journal.beginOff(state));
+  }
+  const relayResult = yield* Effect.exit(
+    unlinkRelayEnvironment(state?.installed ?? state?.cleanup?.observed ?? null),
+  );
   // SCIENT-FORK:START — Scient Accounts: only with no server running does the CLI clear the stored
   // link itself; a running server's unlink clears it in its relay's turn, and one that failed
   // keeps it.
@@ -662,6 +686,28 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   }
 
   const identity = yield* authorizeCli(options);
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const state = yield* Journal.read(secrets);
+  if (state?.off) {
+    const config = yield* ServerConfig.ServerConfig;
+    const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+    if (Option.isSome(running))
+      return yield* new CliError.UserError({
+        cause: "desktop-off",
+        userMessage:
+          "Turn on Scient Connect in the running desktop app before linking from the CLI.",
+      });
+    yield* CliState.clearPersistedCloudLink;
+    yield* secrets.remove(Journal.legacyOff);
+    yield* Journal.save(secrets, {
+      ...state,
+      off: false,
+      reconcile: true,
+      installed: null,
+      target: null,
+      cleanup: null,
+    });
+  }
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
   // SCIENT-FORK:START — Scient Accounts: a running server drops the revoked link itself.
   const dropped = yield* dropRevokedLinkLive();

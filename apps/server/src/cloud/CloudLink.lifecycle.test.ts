@@ -22,6 +22,7 @@ import {
 import * as NetAddress from "effect/net/NetAddress";
 
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Journal from "../scient/connect/ConnectJournal.ts";
 import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -370,6 +371,67 @@ describe("releaseManagedTunnelOnShutdown", () => {
   const cloudMintPublicKey =
     "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----";
 
+  // SCIENT-FORK:START — exercise the same signing service, secret store and CLI startup as the host.
+  it.effect("a CLI link retains the numbered binding and can sign retirement after unlink", () => {
+    let challenge = "";
+    let environmentPublicKey = "";
+    const { store, run, requests } = makeReleaseHarness(
+      [[CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"]],
+      {
+        respond: () =>
+          Response.json({
+            maximum: 0,
+            retired: 1,
+            challenge,
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            ok: true,
+            cloudUserId: "user-123",
+            environmentId: "env_123",
+            connect: { generation: 1, environmentPublicKey },
+            endpoint: {
+              httpBaseUrl: "http://127.0.0.1:3773",
+              wsBaseUrl: "ws://127.0.0.1:3773",
+              providerKind: "manual",
+            },
+            endpointRuntime: null,
+            relayIssuer: "https://relay.example.test",
+            environmentCredential: "fresh-credential",
+            cloudMintPublicKey,
+          }),
+      },
+    );
+    return Effect.gen(function* () {
+      const keys = yield* EnvironmentKeys.getOrCreateEnvironmentKeyPairFromSecretStore(store);
+      environmentPublicKey = keys.publicKey.trim();
+      const relayIssuer = "https://relay.example.test";
+      challenge = yield* signRelayJwt({
+        privateKey: keys.privateKey,
+        typ: "t3-link-challenge+jwt",
+        payload: {
+          kind: "environment_link_challenge",
+          iss: relayIssuer,
+          aud: relayIssuer,
+          sub: "user-123",
+          jti: "test",
+          iat: 1800000000,
+          exp: 1800000300,
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled: false,
+        },
+      });
+      yield* Journal.save(store, Journal.empty);
+      const service = yield* CloudLink.CloudLink;
+      yield* service.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773");
+      expect((yield* service.linkState()).connect).toEqual({ generation: 1, environmentPublicKey });
+      yield* Journal.save(store, Journal.beginOff((yield* Journal.read(store))!));
+      yield* service.unlink();
+      yield* service.reportConnect!({ through: 1, copy: "stopped", stopped: true });
+      expect(requests.at(-1)?.url).toBe(relayIssuer + "/v1/environment/connect-report");
+      expect(requests.at(-1)?.headers.authorization).toBeUndefined();
+    }).pipe(run);
+  });
+  // SCIENT-FORK:END
   const managedLinkSecrets = [
     [CLOUD_ENDPOINT_RUNTIME_CONFIG, "runtime-config"],
     [CLOUD_ENDPOINT_CONFIRMED_ORIGIN, "confirmed-origin"],

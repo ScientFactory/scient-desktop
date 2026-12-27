@@ -185,6 +185,7 @@ export const tamperJwtPayload = (jwt: string, patch: Record<string, unknown>) =>
 };
 
 export const signLinkProof = (input: {
+  readonly connectGeneration?: number;
   readonly host: TestHostIdentity;
   readonly signer?: TestHostIdentity;
   readonly challenge: string;
@@ -216,6 +217,7 @@ export const signLinkProof = (input: {
       jti: input.jti ?? NodeCrypto.randomUUID(),
       iat: input.nowSeconds,
       exp: input.nowSeconds + 300,
+      ...(input.connectGeneration ? { connectGeneration: input.connectGeneration } : {}),
       challenge: input.challenge,
       descriptor: {
         environmentId: input.host.environmentId,
