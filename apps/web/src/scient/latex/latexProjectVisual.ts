@@ -55,7 +55,6 @@ export interface VisualProjectDocument {
   incomplete: boolean;
   /** First literal preamble input that could not be found after discovery. */
   missingPreambleInput?: string;
-  cleanEnd?: boolean;
   /**
    * A file read closes a condition Visual did not see open: a stray `\fi`, or a name let to
    * one. No include of the project is then proved.
@@ -802,7 +801,6 @@ export function assembleVisualProject(
     return bodyEnd;
   };
   expand(root, [], [], false, 0);
-  if (ended && !unread) result.cleanEnd = true;
   result.unsettled = unread || ended;
   result.source = chunks.join("");
   result.paths = [...visited];

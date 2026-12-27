@@ -485,7 +485,7 @@ code and verbatim text. Preserve first-click editing, navigation and keyboard ac
 **Implemented in the local scientific structure work.** Citation and reference
 search, manual bibliography copy and target diagnostics use the existing picker.
 Citation commands, statement labels and footnote commands use contextual controls.
-Use the outline for section moves. Marker activation and return stay navigable.
+Marker activation and return stay navigable.
 
 **Local implementation status, 18 December.** Visual and the Visual pane of
 Split now share the reader bar's Edit LaTeX or View LaTeX action between zoom

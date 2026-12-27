@@ -257,7 +257,6 @@ import {
   MenuShortcut,
 } from "~/components/ui/menu";
 import "../markdownEditor/scient-markdown-editor.css";
-import { planSectionSwap } from "./latexSectionSwap";
 import { latexLabelInventory } from "./latexLabelAuthoring";
 import { planManualImport } from "./latexManualImport";
 import { LatexReferenceDialog } from "./LatexReferenceDialog";
@@ -10873,29 +10872,6 @@ function LatexVisualEditorReady(
 
   const outlineDoc = editor?.state.doc;
   const outline = navigationOpen && outlineDoc ? latexNavigationEntries(outlineDoc) : [];
-  const sections = outline.filter((entry) => entry.level === 1 && !entry.unnumbered);
-  const sectionSwap = (index: number) => {
-    if (
-      !editor ||
-      editor.state.doc !== outlineDoc ||
-      props.projectIncomplete ||
-      currentSnapshot.current.id !== props.sourceSnapshot.id ||
-      readOnly
-    )
-      return null;
-    const project = props.readLiveProject?.() ?? null;
-    if (
-      project ? project.editorSnapshot.id !== currentSnapshot.current.id : !props.singleFileDocument
-    )
-      return null;
-    return planSectionSwap(
-      currentSource.current,
-      project,
-      props.relativePath ?? "",
-      sections.map((entry) => entry.title),
-      index,
-    );
-  };
   // `caret`: a position in the new document, or its selection. Set in the edit's own transaction,
   // since an object selected even for a moment opens its field and takes the next keys.
   // `quiet`: a refusal is not reported, because the writer asked for no source change.
@@ -10904,7 +10880,6 @@ function LatexVisualEditorReady(
     owner?: string,
     caret?: number | ((doc: ProseMirrorNode) => Selection),
     quiet = false,
-    sectionIndex?: number,
   ) => {
     if (!editor || readOnly || !commitTyping() || currentSource.current !== edit.source)
       return false;
@@ -10919,22 +10894,9 @@ function LatexVisualEditorReady(
     }
     if (!edit.patches.length && !edit.root?.patches.length) return true;
     const source = applyDocumentSourcePatches(edit.source, edit.patches);
-    // Recompute moves after flushing. The transposition proves the same
-    // numbering owner at each relocated label, including the child.
-    if (sectionIndex !== undefined) {
-      const checked = sectionSwap(sectionIndex);
-      if (
-        !checked ||
-        edit.root ||
-        edit.physical ||
-        JSON.stringify(checked.patches) !== JSON.stringify(edit.patches)
-      )
-        return false;
-    }
     // A referenced label that stays keeps what numbers it, and no key is defined twice.
     if (
-      (sectionIndex === undefined &&
-        latexMovesReferencedLabel(edit.source, source, edit.patches)) ||
+      latexMovesReferencedLabel(edit.source, source, edit.patches) ||
       latexRepeatsLabel(edit.source, source)
     ) {
       if (!quiet) setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
@@ -12035,25 +11997,6 @@ function LatexVisualEditorReady(
       ? latexEquationReferencesKey.getState(editor.state)
       : null;
   const targetInventory = targetIndex ? latexLabelInventory(props.source) : null;
-  const moveSection = (index: number, delta: number) => {
-    if (!editor || !commitTyping()) return;
-    const start = Math.min(index, index + delta);
-    const plan = sectionSwap(start);
-    if (!plan || !commitDocumentSource(plan, undefined, undefined, false, start)) {
-      setNotice(gt`Cannot move this section safely. Check the structure in Source.`);
-      return;
-    }
-    const here = latexNavigationEntries(editor.state.doc).filter(
-      (h) => h.level === 1 && !h.unnumbered,
-    )[index + delta];
-    if (here && here.title === sections[index]?.title)
-      editor
-        .chain()
-        .focus()
-        .setTextSelection(here.position + 1)
-        .scrollIntoView()
-        .run();
-  };
   // `key` identifies where the caret is; `label` is what the footer and screen readers say.
   const selectionContext = ((): { readonly key: string; readonly label: string } => {
     const at = (key: string, label: string) => ({ key, label });
@@ -14461,59 +14404,37 @@ function LatexVisualEditorReady(
                                         </p>
                                       ) : (
                                         outline.map((heading, index) => (
-                                          <div key={heading.position} className="flex items-center">
-                                            <button
-                                              key={`${heading.position}-${heading.title}`}
-                                              onClick={() => {
-                                                if (!editor || !commitTyping()) return;
-                                                const current = latexNavigationEntries(
-                                                  editor.state.doc,
-                                                )[index];
-                                                if (
-                                                  !current ||
-                                                  editor.state.doc !== outlineDoc ||
-                                                  current.position !== heading.position ||
-                                                  current.title !== heading.title
-                                                )
-                                                  return;
-                                                editor
-                                                  .chain()
-                                                  .focus()
-                                                  .setTextSelection(current.position + 1)
-                                                  .scrollIntoView()
-                                                  .run();
-                                              }}
-                                              style={
-                                                {
-                                                  "--outline-level": heading.level,
-                                                } as CSSProperties
-                                              }
-                                              type="button"
-                                            >
-                                              {heading.title ||
-                                                (heading.untitled ? gt`Untitled heading` : "")}
-                                            </button>
-                                            {!textReadOnly &&
-                                              sections.includes(heading) &&
-                                              [-1, 1].map((delta) => {
-                                                const i = sections.indexOf(heading);
-                                                return sections[i + delta] ? (
-                                                  <button
-                                                    key={delta}
-                                                    type="button"
-                                                    style={{ width: "auto", flexShrink: 0 }}
-                                                    aria-label={
-                                                      delta < 0
-                                                        ? gt`Move ${{ title: heading.title }} up`
-                                                        : gt`Move ${{ title: heading.title }} down`
-                                                    }
-                                                    onClick={() => moveSection(i, delta)}
-                                                  >
-                                                    {delta < 0 ? "↑" : "↓"}
-                                                  </button>
-                                                ) : null;
-                                              })}
-                                          </div>
+                                          <button
+                                            key={`${heading.position}-${heading.title}`}
+                                            onClick={() => {
+                                              if (!editor || !commitTyping()) return;
+                                              const current = latexNavigationEntries(
+                                                editor.state.doc,
+                                              )[index];
+                                              if (
+                                                !current ||
+                                                editor.state.doc !== outlineDoc ||
+                                                current.position !== heading.position ||
+                                                current.title !== heading.title
+                                              )
+                                                return;
+                                              editor
+                                                .chain()
+                                                .focus()
+                                                .setTextSelection(current.position + 1)
+                                                .scrollIntoView()
+                                                .run();
+                                            }}
+                                            style={
+                                              {
+                                                "--outline-level": heading.level,
+                                              } as CSSProperties
+                                            }
+                                            type="button"
+                                          >
+                                            {heading.title ||
+                                              (heading.untitled ? gt`Untitled heading` : "")}
+                                          </button>
                                         ))
                                       )}
                                     </nav>
