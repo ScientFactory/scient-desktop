@@ -814,6 +814,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`f803310c407e20ef08ce90a3bec1f71f7edeadb9` is recorded in
+[the 2026-12-27 f803310c407 receipt](docs/internals/t3-upstream-sync-20261227-f803310c407.md), Scient PR #1677.
+Literal merge `5d204ce460960d24996cf54a6236d4dfaef853d8` retains the 258 official commits after
+`89559876e06` from owned base `e3e291058c090945365a2b11b844172cb3170f2d`.
+T3's migrations 186–188 are 196–198 here. Migration 199 indexes rooms with guest
+invitations. The MCP gateway stays off under Decision A.
+
+The previous committed alignment through
 `89559876e06f3337036d60095b4a1de5dc2775e9` is recorded in
 [the 2026-12-26 89559876e06 receipt](docs/internals/t3-upstream-sync-20261226-89559876e06.md), Scient PR #1668.
 Literal merge `7b6d448eca72843d5f5bb4507e902f0edfff52a5` retains the 287 official commits after
@@ -3404,6 +3412,12 @@ servers on first use. It lacks Scient's address egress policy, per-agent grants,
 empty-server fallback, and support for Muse, Pi, and Scient Agent. Pure
 upstream trust helpers may be reused; never instantiate a second token store or OAuth broker.
 `ConnectorOAuth` checks the callback's RFC 9207 `iss`, which upstream does not.
+
+The Settings notice "N MCP servers need attention" counts servers, where T3 counts a server once
+for each project whose thread reported it. An agent's own server counts once per agent, a project's
+once per project, and a settings server once. The rule is `mcpFailureServerCount` in
+`apps/web/src/scient/settings/`; `SettingsSidebarNav.tsx` only calls it. The Tools page keeps
+T3's rows, one per project, because each has its own sign-in.
 
 ## Agent device access on by default
 

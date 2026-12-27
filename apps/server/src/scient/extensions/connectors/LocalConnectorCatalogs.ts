@@ -54,9 +54,36 @@ const expires = (time: number, { handshake, list }: LocalCatalog) =>
 const catalogDigest = (value: unknown) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/** Tells one tool list from another. */
+/** Tells one tool list from another, whatever order a program lists its tools in. */
 export const toolsDigest = (list: Message | undefined) =>
-  catalogDigest([list?.tools, list?.nextCursor !== undefined]);
+  catalogDigest([
+    Array.isArray(list?.tools)
+      ? list.tools.map((tool: unknown) => JSON.stringify(tool)).toSorted()
+      : list?.tools,
+    list?.nextCursor !== undefined,
+  ]);
+
+/**
+ * Leaves of a file that can no longer be served only the digest of its tools, enough to tell a
+ * later list from them. It stays until a list is saved over it or the connector is cleared, so a
+ * start that fails in between does not lose it.
+ */
+const keepToolsDigest = async (file: string, raw: unknown) => {
+  const tools = !object(raw)
+    ? undefined
+    : complete(raw.list)
+      ? toolsDigest(raw.list)
+      : raw.staleTools;
+  if (typeof tools === "string") {
+    const written = await NodeFSP.writeFile(file, JSON.stringify({ staleTools: tools })).then(
+      () => true,
+      () => false,
+    );
+    if (written) return tools;
+  }
+  await NodeFSP.rm(file, { force: true });
+  return undefined;
+};
 
 // Check decoded JSON (including keys and encoded forms), with the same live credentials as
 // the proxy. Inherited keys and credentials embedded in a command are also unsafe on disk.
@@ -108,6 +135,26 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
       for (const name of await NodeFSP.readdir(directory)) {
         const file = NodePath.join(directory, name);
         if (file !== keep) await NodeFSP.rm(file, { force: true });
+      }
+    }).pipe(Effect.asVoid);
+
+  /**
+   * After a program stopped or could not start: nothing remembered of it is served again, but the
+   * digest of each list stays on disk, so a later start can still tell (`staleTools`) whether the
+   * tools changed.
+   */
+  const expire = (id: string) =>
+    serialized(async () => {
+      const directory = NodePath.join(root, id);
+      for (const file of revisions.keys()) {
+        if (NodePath.dirname(file) === directory) revisions.delete(file);
+      }
+      for (const name of await NodeFSP.readdir(directory)) {
+        const file = NodePath.join(directory, name);
+        const raw: unknown = await NodeFSP.readFile(file, "utf8")
+          .then(JSON.parse)
+          .catch(() => undefined);
+        await keepToolsDigest(file, raw);
       }
     }).pipe(Effect.asVoid);
 
@@ -214,8 +261,8 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
           }
         }
         if (!saved) {
-          if (object(raw) && complete(raw.list)) staleTools = toolsDigest(raw.list);
-          await discard();
+          advance();
+          staleTools = await keepToolsDigest(file, raw);
         }
       }
       return {
@@ -253,5 +300,5 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
       };
     });
   });
-  return { open, clear };
+  return { open, clear, expire };
 };

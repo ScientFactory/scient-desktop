@@ -1254,8 +1254,9 @@ not project unowned frames or treat the notification text as instructions for an
 An accepted `run.interrupt` commits intent; it does not prove the external process ended.
 The outbox captures the exact run attempt, provider session, thread and turn. V2
 `ProviderTurnControlService` loads that recorded context and calls the owning live session's
-interrupt operation. A pre-acceptance start uses `interruptPendingStart` and durable native
-acceptance evidence; absence of a turn receipt is not permission to target a replacement session.
+interrupt operation. When a start is pending, `resolvePendingStartInterrupt` checks the recorded
+receipt and any immediate Stop response. A missing receipt never authorizes interrupting a replacement
+session.
 Restart waits for terminal provider/attempt state before replacement when a live session exists.
 Natural terminal events and persisted attempt identity remain authoritative.
 

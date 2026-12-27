@@ -1342,6 +1342,112 @@ it.live(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect.each([false, true])(
+  "an implicit stop follows its own reopening tab with another recording and a visible idle tab: %s",
+  (showIdle) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const other = { ...scope, providerSessionId: "agent-b" };
+        const open = (caller: typeof scope) =>
+          broker
+            .invoke<PreviewAutomationStatus>({
+              scope: caller,
+              operation: "open",
+              input: { reuseExistingTab: false, show: false },
+            })
+            .pipe(Effect.map((opened) => PreviewTabId.make(opened.tabId!)));
+        // Closing the current tab clears the broker's assignment without closing our first tab.
+        yield* broker.invoke({ scope, tabId: yield* open(scope), operation: "close", input: {} });
+        const theirs = { scope: other, tabId: yield* open(other), input: {} };
+        yield* broker.invoke({ ...theirs, operation: "recordingStart" });
+        if (showIdle) yield* browser.attachViewer(viewerInput(yield* open(other), false));
+
+        contextGate = Promise.withResolvers<void>();
+        contextEntered = Promise.withResolvers<void>();
+        contexts[0]!.page.emit("crash");
+        yield* Effect.promise(() => contextEntered!.promise);
+        const start = yield* broker
+          .invoke({ scope, tabId, operation: "recordingStart", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const stop = yield* broker
+          .invoke({ scope, operation: "recordingStop", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        // The observer answers after both requests arrive, without waiting for our tab.
+        yield* broker.invoke({
+          scope: { ...scope, providerSessionId: "observer" },
+          operation: "status",
+          input: {},
+        });
+        contextGate.resolve();
+        yield* Fiber.join(start);
+        yield* Fiber.join(stop);
+        expect(
+          yield* refusalOf(broker.invoke({ scope, tabId, operation: "recordingStop", input: {} })),
+        ).toContain("No recording is active");
+        yield* broker.invoke({ ...theirs, operation: "recordingStop" });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live.each([false, true])(
+  "stopping the current recording skips a start waiting for a person (same browser owner: %s)",
+  (sharedOwner) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+        const other = {
+          ...scope,
+          providerSessionId: sharedOwner ? personRunSession(scope.threadId) : "agent-b",
+        };
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: other,
+          operation: "open",
+          // Leave the other session unassigned so its implicit start resolves in the browser.
+          updateCurrentTab: false,
+          input: { reuseExistingTab: false, show: false },
+        });
+        const target = { scope: other, tabId: PreviewTabId.make(opened.tabId!), input: {} };
+        const viewer = yield* browser.attachViewer(viewerInput(target.tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "composition", active: true });
+        // MCP calls from different providers share one browser owner. A start on a
+        // person's tab does not replace the current tab until that start returns.
+        const start = sharedOwner
+          ? {
+              scope: {
+                ...scope,
+                providerSessionId: "agent-b",
+                browserOwner: scope.providerSessionId,
+              },
+              tabId: target.tabId,
+            }
+          : { scope: other };
+        const pending = yield* broker
+          .invoke({ ...start, operation: "recordingStart", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        // Status answers outside the queue once the earlier request has arrived.
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          ...target,
+          operation: "status",
+        });
+        expect(status.control?.intervention).toBe("waiting");
+        yield* broker.invoke({ scope, operation: "recordingStop", input: {} });
+        expect(pending.pollUnsafe()).toBeUndefined();
+
+        // A stop that names the second tab must still wait for its start.
+        const stop = yield* broker
+          .invoke({ scope, tabId: target.tabId, operation: "recordingStop", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* broker.invoke({ ...target, operation: "status" });
+        yield* viewer.input({ type: "releaseControl" });
+        yield* Fiber.join(pending);
+        yield* Fiber.join(stop);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.live(
   "an owner waiting for a person sees them leave immediately, however they took the tab",
   () =>

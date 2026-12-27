@@ -371,12 +371,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   setTheme: (theme) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, theme),
   copyPngToClipboard: (png) => ipcRenderer.invoke(IpcChannels.COPY_PNG_TO_CLIPBOARD_CHANNEL, png),
-  showContextMenu: (items, position, source) =>
-    ipcRenderer.invoke(IpcChannels.CONTEXT_MENU_CHANNEL, {
-      items,
-      ...(position === undefined ? {} : { position }),
-      ...(source === undefined ? {} : { source }),
-    }),
   // SCIENT-FORK:START — leave the choice on this device.
   completeProviderReturn: (url: string, connected: boolean) =>
     ipcRenderer.invoke(IpcChannels.COMPLETE_PROVIDER_RETURN, { url, connected }),

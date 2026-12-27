@@ -39,7 +39,6 @@ const EXTRA_OWNERS = [
   [/^apps\/web\/src\/session-logic\.ts$/, ["t3"]],
   [/^apps\/web\/public\/\.well-known\//, ["@t3tools/mobile"]],
   [/^apps\/web\/src\/assets\//, ["@t3tools/mobile"]],
-  [/^apps\/mobile\/src\/lib\/threadActivity\.ts$/, ["t3"]],
   [/^packages\/client-runtime\/src\/state\//, ["t3"]],
   // SCIENT-FORK:END
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
@@ -61,6 +60,8 @@ const EXTRA_OWNERS = [
 const TEST_ONLY_EXTRA_OWNERS = [
   [/^apps\/web\/src\/lib\/diffRendering\.ts$/, ["@t3tools/shared"]],
   [/^apps\/desktop\/src\/ipc\/DesktopIpcHandlers\.ts$/, ["@t3tools/web"]],
+  [/^apps\/desktop\/src\/i18n\/translations\/he\.json$/, ["@t3tools/web"]],
+  [/^packages\/client-runtime\/src\/work-log\/threadFeed\.ts$/, ["t3"]],
 ];
 // SCIENT-FORK:END
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
@@ -69,6 +70,26 @@ const RUST_INPUT =
   /(?:^|\/)(?:[^/]+\.rs|Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?)$|(?:^|\/)\.cargo\//;
 // SCIENT-FORK:END
 
+// These tests read other packages without declaring dependencies.
+const TEST_ONLY_DEPS = {
+  // Evals import the server's source to test its real model-facing text, and each client's search
+  // order to test where results land.
+  "@t3tools/evals": [
+    "t3",
+    "@t3tools/client-runtime",
+    "@t3tools/mobile",
+    "@t3tools/mobile-nitro",
+    "@t3tools/web",
+  ],
+  "@t3tools/provider-pi": ["@t3tools/client-runtime"],
+  "@t3tools/scripts": [
+    "@t3tools/desktop",
+    "@t3tools/mobile",
+    "@t3tools/web",
+    "t3",
+    "@t3tools/provider-cursor",
+  ],
+};
 // The server bundles the web build without importing it.
 const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 
@@ -81,9 +102,15 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "@t3tools/contracts",
   "@t3tools/desktop",
   "@t3tools/evals",
+  "@t3tools/issue-tracker-jira",
+  "@t3tools/issue-tracker-linear",
+  "@t3tools/marketing",
   "@t3tools/mobile",
+  "@t3tools/mobile-nitro",
   "@t3tools/oxlint-plugin-t3code",
   "@t3tools/provider-acp",
+  "@t3tools/provider-acp-registry",
+  "@t3tools/provider-copilot",
   "@t3tools/provider-core",
   "@t3tools/provider-cursor",
   "@t3tools/provider-fx",
@@ -92,12 +119,25 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "@t3tools/provider-opencode",
   "@t3tools/provider-pi",
   "@t3tools/provider-testing",
+  "@t3tools/secret-provider-core",
+  "@t3tools/secret-provider-onepassword",
   "@t3tools/shared",
+  "@t3tools/source-control-azure-devops",
+  "@t3tools/source-control-bitbucket",
+  "@t3tools/source-control-bitbucket-data-center",
+  "@t3tools/source-control-core",
+  "@t3tools/source-control-cursor-origin",
+  "@t3tools/source-control-forgejo",
+  "@t3tools/source-control-gitcafe",
   "@t3tools/source-control-github",
   "@t3tools/source-control-gitlab",
   "@t3tools/source-control-tanstack-source",
+  "@t3tools/ssh",
+  "@t3tools/tailscale",
+  "@t3tools/task-cache",
   "effect-acp",
   "@t3tools/web",
+  "effect-codex-app-server",
   "t3code-relay",
 ]);
 
@@ -241,6 +281,9 @@ function decide(files, packages, full, context = null) {
       }
     }
     scriptsChanged = affected.has("@t3tools/scripts");
+    for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {
+      if (deps.some((dep) => affected.has(dep))) affected.add(name);
+    }
     // SCIENT-FORK:START — add test-only reverse-seam consumers without affecting release_smoke.
     for (const file of files ?? []) {
       for (const [pattern, names] of TEST_ONLY_EXTRA_OWNERS) {

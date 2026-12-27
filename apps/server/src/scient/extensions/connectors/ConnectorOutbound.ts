@@ -497,6 +497,10 @@ export const REDIRECT_REFUSED_MESSAGE =
 const redirectRefused = () =>
   new ConnectorEgressRejected({ reason: "redirect", message: REDIRECT_REFUSED_MESSAGE });
 
+const afterRedirect = new WeakSet<Response>();
+/** Whether a followed redirect brought this answer, so that another address than the one asked gave it. */
+export const cameAfterRedirect = (response: Response) => afterRedirect.has(response);
+
 /** A WHATWG fetch bound to the connector egress policy. */
 export const makeConnectorFetch =
   (options: ConnectorFetchOptions): ConnectorFetch =>
@@ -565,18 +569,20 @@ export const makeConnectorFetch =
       const responseHeaders = new Headers();
       response.headers.forEach((value, name) => responseHeaders.append(name, value));
       const status = response.status < 200 ? 502 : response.status;
-      if (NULL_BODY_STATUSES[status] === true || response.body === null) {
-        await response.body?.cancel().catch(() => undefined);
-        return new Response(null, {
-          status,
-          statusText: response.statusText,
-          headers: responseHeaders,
-        });
-      }
-      return new Response(
-        limitBody(response.body as unknown as ReadableStream<Uint8Array>, options.maxResponseBytes),
-        { status, statusText: response.statusText, headers: responseHeaders },
-      );
+      const init = { status, statusText: response.statusText, headers: responseHeaders };
+      const answer =
+        NULL_BODY_STATUSES[status] === true || response.body === null
+          ? new Response(null, init)
+          : new Response(
+              limitBody(
+                response.body as unknown as ReadableStream<Uint8Array>,
+                options.maxResponseBytes,
+              ),
+              init,
+            );
+      if (answer.body === null) await response.body?.cancel().catch(() => undefined);
+      if (hop > 0) afterRedirect.add(answer);
+      return answer;
     }
   };
 

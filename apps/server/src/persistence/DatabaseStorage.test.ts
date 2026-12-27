@@ -82,6 +82,30 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
   }).pipe(Effect.provide(storageLayer(file))),
 );
 
+it.effect("ends a pass on a slow disk after its time budget", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const storage = yield* DatabaseStorage.DatabaseStorage;
+    yield* sql`CREATE TABLE discarded (value BLOB)`;
+    yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
+    yield* sql`DROP TABLE discarded`;
+    const before = yield* freePages;
+    let nanos = 0n;
+    yield* storage.reclaim.pipe(
+      Effect.provideService(Clock.Clock, {
+        ...(yield* Clock.Clock),
+        // Each reading is 10 ms after the last, so every batch looks slow.
+        monotonicTimeNanos: Effect.sync(() => (nanos += 10_000_000n)),
+        sleep: () => Effect.yieldNow,
+      }),
+    );
+    const freed = before - (yield* freePages);
+    assert.isAbove(freed, 0);
+    assert.isBelow(freed, 1024);
+    assert.equal(freed % 4, 0);
+  }).pipe(Effect.provide(storageLayer(false))),
+);
+
 it.effect("stops shrinking while the WAL is over its limit, then carries on", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

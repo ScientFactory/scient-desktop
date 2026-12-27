@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { useExtensionsEnvironment } from "./ExtensionsPage";
-import { connectorsReach, providerAvailable, worksWithOptions } from "./extensionsView";
+import { connectorsReach, worksWithOptions } from "./extensionsView";
 
 export interface ConnectorAgent {
   readonly instanceId: ProviderInstanceId;
@@ -17,14 +17,15 @@ export interface ConnectorAgent {
 }
 
 /**
- * The agents this person has that can take Scient connectors: installed, turned on and ready,
- * in the order the environment lists them. Agents Scient merely knows about are left out.
+ * The agents this person has that can take Scient connectors: installed and turned on, in the
+ * order the environment lists them. One that is signed out or failing right now is still theirs,
+ * so a choice of agents never leaves it out unseen. Agents Scient merely knows about are left out.
  */
 export function useConnectorAgents(): ReadonlyArray<ConnectorAgent> {
   const { inventory, providers } = useExtensionsEnvironment();
   return worksWithOptions(inventory?.providerSupport ?? [], providers).flatMap((option) => {
     const provider = providers.find((candidate) => candidate.instanceId === option.instanceId);
-    return provider && providerAvailable(provider) && connectorsReach(option)
+    return provider?.enabled && provider.installed && connectorsReach(option)
       ? [{ instanceId: option.instanceId, label: option.label, provider }]
       : [];
   });

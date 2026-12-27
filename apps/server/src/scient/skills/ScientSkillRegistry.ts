@@ -152,7 +152,12 @@ const makeRegistry = (
         addonVersion: contribution.addonVersion,
       });
       return contribution.releases.flatMap((release) => {
-        const since = contribution.yields?.[release.name.toLowerCase()];
+        const name = release.name.toLowerCase();
+        // An own entry only: a skill may be named `constructor`.
+        const since =
+          contribution.yields && Object.hasOwn(contribution.yields, name)
+            ? contribution.yields[name]
+            : undefined;
         return (since !== undefined) === yielding
           ? [{ addonId: contribution.addonId, origin, release, since: since ?? "" }]
           : [];
