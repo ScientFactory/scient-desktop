@@ -41,8 +41,9 @@ export const agentProcessEnvironment = (input: {
     // An unresolved secret reference carries no value; the registry resolves it for the provider.
     if (typeof variable.value !== "string") continue;
     // Windows sees one variable whatever its case, and would keep the inherited spelling's value.
-    if (input.platform === "win32") {
-      const folded = variable.name.toUpperCase();
+    // Lists of proxy exemptions are joined below instead.
+    const folded = variable.name.toUpperCase();
+    if (input.platform === "win32" && folded !== "NO_PROXY") {
       for (const name of Object.keys(env)) if (name.toUpperCase() === folded) delete env[name];
     }
     env[variable.name] = variable.value;
