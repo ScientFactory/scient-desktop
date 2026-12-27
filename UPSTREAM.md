@@ -3405,6 +3405,12 @@ empty-server fallback, and support for Muse, Pi, and Scient Agent. Pure
 upstream trust helpers may be reused; never instantiate a second token store or OAuth broker.
 `ConnectorOAuth` checks the callback's RFC 9207 `iss`, which upstream does not.
 
+The Settings notice "N MCP servers need attention" counts servers, where T3 counts a server once
+for each project whose thread reported it. An agent's own server counts once per agent, a project's
+once per project, and a settings server once. The rule is `mcpFailureServerCount` in
+`apps/web/src/scient/settings/`; `SettingsSidebarNav.tsx` only calls it. The Tools page keeps
+T3's rows, one per project, because each has its own sign-in.
+
 ## Agent device access on by default
 
 The owner decided on 2026-12-07 that agents get device tools by default. T3 defaults

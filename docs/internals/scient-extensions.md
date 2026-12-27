@@ -67,7 +67,20 @@ store, else none. Each route's state comes from the agent's own inventory:
 Account app routes are `connected` or a step away (`connect`, `sign-in`).
 Store routes are `add`, `added` or `off`, never `connected`: a plugin's own
 sign-in, if any, happens in chat and is not visible here. A route without an
-inventory yet is `checking`. "Works with" lists the agents that have the service
+inventory yet is `checking`, and `unavailable` once nothing more is waited for.
+A page that scans the inventory waits for its scan. Pages opened without
+`loadProviderInventory` (Discover, categories, a store's full list) scan nothing:
+the server reads each agent when the change feed is subscribed and reports only
+what it read, so a failed read is silent. There `useAgentCheckWaits` gives each
+agent that lacks its plugins or its servers one wait in `agentCheckWaits`, from
+when it first shows up that way, for 40 seconds (`AGENT_CHECK_WAIT_MS`, above the
+server's longest read). **Check again** starts a new wait, which its own failure
+ends at once; a check that answers without the missing field leaves it to end at
+its time. A wait that ended shows `unavailable` until the agent reports, and an
+agent that reported is forgotten. An account route that is `unavailable` keeps a
+link to its ChatGPT or claude.ai page: the account's apps are unknown, not absent.
+The page does not run a check of its own on opening: that would repeat the
+server's read on every first visit. "Works with" lists the agents that have the service
 (connected or added), with the step each other agent still needs.
 The Discover row's **Connect**, the same whether or not an agent has the service, opens
 these routes in a card (`ConnectService.tsx`), the same list as the service's page,
@@ -164,7 +177,7 @@ access.
   or registry entry, Scient plugin, provider plugin and provider MCP server. The
   header carries the entry's identity and its primary action (Add, Remove,
   Uninstall, or who manages it). Below it, cards:
-  - **Connection** (connectors) — status with Sign in or Reconnect, Test, the
+  - **Connection** (connectors) — status with Sign in (Sign in again in its menu), Test, the
     Use with agents switch, Agents (all agents or selected agents) and
     Projects (all projects or selected projects). A connector's
     optional `agents` list is stored on its record; delivery skips other agents
@@ -371,12 +384,40 @@ backed by the credential port, following MCP authorization 2025-11-25:
    sign-in on the existing connector. Its name, projects and agents stay in
    place. Startup and Undo also repair older records marked as missing a key
    despite having no configured credential.
-   The hints of a refused handshake go on to discovery and into the sign-in
-   page's address, so any that repeats a header marked as a key, plain or
-   encoded, is dropped first. An open probe means no sign-in is needed. Its
-   answer is applied only to the record that was probed (same revision,
-   address and sign-in state), so a sign-in, a header change or a move that
-   lands during the probe is never undone by it.
+   A service may answer the handshake without sign-in and still refuse a tool
+   call or a stream. The probe then says nothing about its sign-in, so the
+   refused answer's `WWW-Authenticate` hints are saved with the connector
+   (`auth.challenge`, empty when it gave none) and every sign-in starts from
+   them; with none, sign-in starts from the service's own address. Without a
+   saved challenge an open probe means no sign-in is needed. Rules:
+   - Only the address that was asked: `ConnectorOutbound` marks an answer that
+     a followed redirect brought (`cameAfterRedirect`), and such an answer
+     still asks for sign-in but leaves no challenge. A saved move drops it.
+   - Hints go on to discovery and into the sign-in page's address, so one
+     that repeats a header marked as a key, plain or encoded, is dropped
+     before it is stored, and again when a header save marks a key. An issuer
+     may grant the scope it was asked for, so the scopes a sign-in is shown
+     with (`auth.scopes`) drop such a scope too, at the callback and at a
+     header save.
+   - While a challenge is kept, an open handshake does not connect it again,
+     whatever a header save changes: a save never compares typed values with
+     saved ones. The summary says `refusedCall` while it has no sign-in, and
+     the person's **Try without sign-in** (`ConnectorUpdateInput.withoutSignIn`,
+     alone in its update) checks the handshake once and, if it still asks for
+     no sign-in, uses the connector without one. No call is repeated.
+   - An open probe's answer is applied only to the record that was probed
+     (same revision, address and sign-in state), so a sign-in, a header change
+     or a move that lands during the probe is never undone by it.
+   - Sign in follows hints only while the connector is still the record it
+     probed. It checks revision and address before discovery starts and again
+     before it returns the sign-in page's address; overtaken, it says the
+     connector changed and drops only that sign-in.
+   - Connecting without sign-in (Try without sign-in, an open probe at Sign
+     in, the check after a header save) is saved under the lifecycle lock a
+     callback saves its grant under, and voids every sign-in begun before it:
+     one still starting, a pending callback, and a callback already
+     exchanging its code (`ConnectorOAuthFlows.voidConnector`). A refusal
+     after that asks anew.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
    When neither exists and the sign-in can't start, the error says the service
    has no sign-in Scient can find and names the other routes (a request header,
@@ -579,7 +620,8 @@ unreadable ones can still be replaced. After the save a connector that it left n
 checked once with the new headers, unless the record has changed since (a call may use them
 before the check, and its refusal stands): a key connector as Test does, which connects it when the
 service answers or records the refusal again, and one that never signed in by its handshake,
-which connects it without a sign-in if the headers open it. The save stands either way, and
+which connects it without a sign-in if the headers open it (not one whose call was refused:
+see Try without sign-in above). The save stands either way, and
 a check that could not be made becomes the connector's error, for both kinds: a timeout, a
 busy or non-MCP answer, or a move (its new address is left out when it repeats a header key).
 A connector that has them is never taken for a duplicate of another
@@ -1685,7 +1727,14 @@ hosted HTTPS connectors. Their records omit `format` and refer to
 
 A provider plugin with a local Agent Plugins package offers **Add to Scient**.
 The install RPC resolves `{ instanceId, pluginId, cwd? }` through the provider's
-listing and uses the same installer. When Scient has the package already, the button is
+listing and uses the same installer. Codex's listing rows carry no folder, so its
+folder comes from `listPluginRoots` for the same instance, workspace and id. The
+contents RPC reads `agentPlugin` for the page from that same folder, listed fresh
+so a version upgraded outside Scient is the one compared
+(`PluginContents.ts`), not from Codex's store, which answers for the machine and
+finds no folder for a cached package without skills. When the store does not list
+the plugin, as for one installed in a workspace only, the folder's contents are
+shown. When Scient has the package already, the button is
 **Update in Scient**, shown only if the agent's copy has a newer version. **Scient copy**
 describes the installed copy's switch. An online entry without a folder cannot be copied.
 

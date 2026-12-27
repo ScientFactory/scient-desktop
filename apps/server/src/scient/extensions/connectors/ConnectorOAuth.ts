@@ -294,11 +294,19 @@ interface PendingSignIn {
   readonly codeVerifier: string;
   readonly fetch: ConnectorFetch;
   readonly expiresAt: number;
+  /** How often the connector's sign-ins had been voided when this one started. */
+  readonly voidings: number;
 }
 
 export interface ClaimedSignIn {
   readonly connectorId: string;
   readonly pending: PendingSignIn;
+}
+
+interface StartedSignIn {
+  readonly authorizationUrl: string;
+  readonly expiresAt: number;
+  readonly state: string;
 }
 
 const clientMetadataFor = (
@@ -345,6 +353,8 @@ export class ConnectorOAuthFlows {
    * or cancelled start never installs state.
    */
   private readonly starting = new Map<string, symbol>();
+  /** How often each connector's sign-ins were voided, claimed ones included. */
+  private readonly voidings = new Map<string, number>();
   private readonly now: () => number;
 
   constructor(now: () => number) {
@@ -366,6 +376,24 @@ export class ConnectorOAuthFlows {
     }
   }
 
+  /**
+   * The connector no longer waits for a sign-in: none begun before this lands, not even one whose
+   * callback was claimed and is exchanging its code (`isCurrent`).
+   */
+  voidConnector(connectorId: string): void {
+    this.cancelConnector(connectorId);
+    this.voidings.set(connectorId, (this.voidings.get(connectorId) ?? 0) + 1);
+  }
+
+  isCurrent({ connectorId, pending }: ClaimedSignIn): boolean {
+    return pending.voidings === (this.voidings.get(connectorId) ?? 0);
+  }
+
+  /** Forget one started sign-in, by the `state` its `start` returned. */
+  cancel(state: string): void {
+    this.pending.delete(state);
+  }
+
   async start(input: {
     readonly connectorId: string;
     readonly serverUrl: string;
@@ -376,7 +404,7 @@ export class ConnectorOAuthFlows {
     readonly policy: ConnectorEgressPolicy;
     readonly resourceMetadataUrl: URL | undefined;
     readonly scope: string | undefined;
-  }): Promise<{ readonly authorizationUrl: string; readonly expiresAt: number }> {
+  }): Promise<StartedSignIn> {
     this.prune();
     this.cancelConnector(input.connectorId);
     if (this.pending.size + this.starting.size >= MAX_PENDING_SIGN_INS) {
@@ -400,7 +428,7 @@ export class ConnectorOAuthFlows {
   private async startReserved(
     input: Parameters<ConnectorOAuthFlows["start"]>[0],
     reservation: symbol,
-  ): Promise<{ readonly authorizationUrl: string; readonly expiresAt: number }> {
+  ): Promise<StartedSignIn> {
     const state = NodeCrypto.randomBytes(32).toString("base64url");
     const redirectUri = `${input.callbackOrigin}${CONNECTOR_OAUTH_CALLBACK_PATH}`;
     const ownClient = input.material.ownClient;
@@ -538,8 +566,9 @@ export class ConnectorOAuthFlows {
       codeVerifier,
       fetch: input.fetch,
       expiresAt,
+      voidings: this.voidings.get(input.connectorId) ?? 0,
     });
-    return { authorizationUrl: authorizationUrl.href, expiresAt };
+    return { authorizationUrl: authorizationUrl.href, expiresAt, state };
   }
 
   /** Single claim: the state is consumed whether or not the exchange succeeds. */
