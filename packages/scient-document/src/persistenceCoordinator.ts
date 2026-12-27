@@ -1911,6 +1911,10 @@ export class DocumentPersistenceCoordinator<
             } catch {
               exact = null;
             }
+            // Not replaced yet, so this newer version is what the local text will replace. A merge
+            // that leaves the file as it is means that text already landed over the older one.
+            if (this.displacedSource === current.baselineSource && merged.source !== disk.source)
+              this.displacedSource = disk.source;
             this.nextChange = { patches: exact, origin: "external", kind: "external" };
             this.update({
               baselineSource: disk.source,
