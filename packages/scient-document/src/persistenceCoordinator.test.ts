@@ -244,6 +244,61 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
   });
 });
 
+describe("DocumentPersistenceCoordinator offering what the local text replaced", () => {
+  const theirs = "a=theirs\nb=1\n";
+  /** The local text wins over `theirs`, and the write that puts it there fails once, out loud. */
+  async function failReplacing(landed: boolean) {
+    installSaveClock();
+    const h = fixture({ keepLocalOverConflicts: true });
+    h.setDisk(theirs);
+    h.coordinator.change("a=mine\nb=1\n");
+    h.write.mockRejectedValueOnce("conflict").mockImplementationOnce(async (intent) => {
+      if (landed) h.setDisk(intent.source);
+      throw "failed";
+    });
+    void h.coordinator.flushNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      error: "failed",
+      conflict: null,
+      recoverySource: null,
+    });
+    return h;
+  }
+
+  it.each([
+    { landed: false, typed: null },
+    { landed: false, typed: "a=more\nb=1\n" },
+    { landed: true, typed: null },
+    { landed: true, typed: "a=more\nb=1\n" },
+  ])(
+    "offers the outside version once a later try saves (landed $landed, typed $typed)",
+    async ({ landed, typed }) => {
+      const h = await failReplacing(landed);
+      if (typed !== null) h.coordinator.change(typed);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.disk().source).toBe(typed ?? "a=mine\nb=1\n");
+      expect(h.coordinator.getSnapshot()).toMatchObject({
+        pending: false,
+        error: null,
+        recoverySource: theirs,
+        recoveryFromElsewhere: true,
+      });
+    },
+  );
+
+  it("offers nothing when the author goes back to the outside version", async () => {
+    const h = await failReplacing(false);
+    h.coordinator.change(theirs);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe(theirs);
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: null });
+    h.coordinator.change("a=later\nb=1\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: null });
+  });
+});
+
 describe("DocumentPersistenceCoordinator pending-input holds", () => {
   it("defers an in-flight clean refresh and re-reads the latest disk after release", async () => {
     const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();

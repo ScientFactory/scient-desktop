@@ -340,6 +340,8 @@ export class DocumentPersistenceCoordinator<
   /** A failed save is due again, so its shown error doesn't hold the next write. */
   private savingAgain = false;
   private keepingLocal = false;
+  /** What the local text is replacing on disk, offered back once that text is really saved. */
+  private displacedSource: string | null = null;
   /** Replaying a save from an earlier session, which is no one's action now either. */
   private replayingEarlierSave = false;
   /** The last try to keep the person's text didn't work, and another is due. */
@@ -973,11 +975,7 @@ export class DocumentPersistenceCoordinator<
     this.keepingLocal = true;
     void this.replaceWithLocal(conflict.externalRevision).then((saved) => {
       this.keepingLocal = false;
-      if (this.disposed) return;
-      if (saved) {
-        this.update({ recoverySource: conflict.externalSource, recoveryFromElsewhere: true });
-        return;
-      }
+      if (this.disposed || saved) return;
       // Nothing was replaced. A file that can't be, for now, is said out loud and tried later.
       this.keepLocalRetry = setTimeout(() => {
         this.keepLocalRetry = null;
@@ -1245,8 +1243,14 @@ export class DocumentPersistenceCoordinator<
       this.renameHold !== null ||
       this.reconciliationDeferred ||
       this.externalUpdateHolds.size > 0;
+    const displaced = this.displacedSource;
+    // Saved, or in conflict with a newer outside version that takes its place.
+    if (!pending || this.snapshot.conflict !== null) this.displacedSource = null;
     this.snapshot = {
       ...this.snapshot,
+      ...(!pending && displaced !== null && displaced !== this.snapshot.draftSource
+        ? { recoverySource: displaced, recoveryFromElsewhere: true }
+        : {}),
       pending,
       publicationSource: this.writeOperation?.intent.source ?? this.ambiguousIntent?.source ?? null,
       publicationIntent: this.writeOperation?.intent ?? this.ambiguousIntent,
@@ -1784,6 +1788,8 @@ export class DocumentPersistenceCoordinator<
       return true;
     }
     if (purpose.type === "local") {
+      // A person who chose their own text over this one has already seen it.
+      if (purpose.editVersion === undefined) this.displacedSource = disk.source;
       this.ambiguousIntent = null;
       this.verificationNeeded = false;
       this.missingCreationHold = false;
