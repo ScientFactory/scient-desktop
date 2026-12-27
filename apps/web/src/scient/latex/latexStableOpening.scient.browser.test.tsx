@@ -21,7 +21,7 @@ function openingPreview() {
   return { host, content };
 }
 
-it("advances through pending previews and rechecks earlier retries before opening", () => {
+it("waits for every preview through retries, replacements and parked hosts before opening", () => {
   const root = document.createElement("div");
   const first = openingPreview();
   const second = openingPreview();
@@ -45,10 +45,7 @@ it("advances through pending previews and rechecks earlier retries before openin
   } finally {
     read.mockRestore();
   }
-});
-
-it("checks replacements and parked hosts even when the waiting position disappears", () => {
-  const root = document.createElement("div");
+  root.replaceChildren();
   const parked = document.createElement("span");
   parked.className = "scient-latex-math-preview";
   parked.dataset.mathPreviewReady = "true";
@@ -56,7 +53,6 @@ it("checks replacements and parked hosts even when the waiting position disappea
   staged.host.dataset.mathEditorStaging = "";
   const waiting = openingPreview();
   root.append(parked, staged.host, waiting.host);
-  const pending = openingMathPending(root);
   expect(pending()).toBe(true);
   waiting.host.remove();
   const replacement = openingPreview();
@@ -70,56 +66,6 @@ it("checks replacements and parked hosts even when the waiting position disappea
   expect(pending()).toBe(false);
   delete staged.host.dataset.mathEditorStaging;
   expect(pending()).toBe(true);
-});
-
-it("refreshes reference targets when only the project's completeness changes", async () => {
-  const source =
-    "\\documentclass{article}\n\\begin{document}\n" +
-    "\\section{Start}\\label{sec:start}\n\nSee \\ref{sec:start}.\n\\end{document}";
-  const onEdit = vi.fn();
-  function Harness() {
-    const owner = useLatexVisualTestOwner(source);
-    const [missing, setMissing] = useState(false);
-    return (
-      <>
-        <button type="button" data-toggle-include onClick={() => setMissing((v) => !v)}>
-          Toggle chapter
-        </button>
-        <LatexVisualEditor
-          stableOpening
-          draftKey="opening-include"
-          fileRevision="r1"
-          source={source}
-          sourceSnapshot={owner.snapshot}
-          projectIncomplete={missing}
-          disabled={false}
-          onEditingChange={() => {}}
-          onOpenSource={() => {}}
-          onEdit={onEdit}
-        />
-      </>
-    );
-  }
-  const host = document.createElement("div");
-  host.style.cssText = "display:flex;flex-direction:column;width:900px;height:700px";
-  document.body.append(host);
-  try {
-    await using _screen = await render(<Harness />, { container: host, router: false });
-    await expect.poll(() => !!readMountedLatexVisualTestEditor(host)).toBe(true);
-    const editor = readMountedLatexVisualTestEditor(host)!;
-    const number = () =>
-      latexEquationReferencesKey.getState(editor.state)?.labels.get("sec:start")?.number;
-    await expect.poll(number).toBe("1");
-    const toggle = host.querySelector<HTMLButtonElement>("[data-toggle-include]")!;
-    toggle.click();
-    await expect.poll(number).toBeNull();
-    toggle.click();
-    await expect.poll(number).toBe("1");
-    expect(readMountedLatexVisualTestEditor(host)).toBe(editor);
-    expect(onEdit).not.toHaveBeenCalled();
-  } finally {
-    host.remove();
-  }
 });
 
 it("opens a mid-sized document locally if its projection worker cannot start", async () => {
@@ -175,19 +121,29 @@ it("opens a mid-sized document locally if its projection worker cannot start", a
   }
 });
 
-it("opens once with complete pages and local ink, keeps focus outside until clicked and stays open through edits", async () => {
+it("opens once after a second concealed measurement, keeps focus outside until clicked and stays open through edits", async () => {
+  const pages = 8;
   const source =
-    "\\documentclass{article}\n\\begin{document}\nLead paragraph.\n\n" +
-    Array.from({ length: 36 }, (_, i) => "Value $\\frac{1}{" + (i + 1) + "}$ follows.\n\n").join(
-      "",
-    ) +
+    "\\documentclass{article}\n\\begin{document}\nLead paragraph. " +
+    // Long enough to load in slices after the first one.
+    Array.from(
+      { length: pages },
+      (_, i) =>
+        "Value $\\frac{1}{" +
+        (i + 2) +
+        "}$ follows. " +
+        "An observer updates the estimate. ".repeat(40) +
+        "\n\n\\newpage\n\n",
+    ).join("") +
     "\\begin{tabular}{cc}\nAlpha & Beta \\\\\nGamma & Delta\n\\end{tabular}\n\\end{document}\n";
   let actual = source;
   const host = document.createElement("div");
   host.style.cssText = "display:flex;flex-direction:column;width:900px;height:700px";
   document.body.append(host);
   const states: boolean[] = [];
+  let loadedInSlices = false;
   const watch = new MutationObserver(() => {
+    loadedInSlices ||= !!host.querySelector("[data-latex-loading]");
     const area = host.querySelector<HTMLElement>(".scient-latex-visual-workspace");
     if (area && states.at(-1) !== area.inert) states.push(area.inert);
   });
@@ -195,7 +151,36 @@ it("opens once with complete pages and local ink, keeps focus outside until clic
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["inert"],
+    attributeFilter: ["inert", "data-latex-loading"],
+  });
+  let measurements = 0;
+  const copied: string[] = [];
+  const copies = new MutationObserver((records) => {
+    for (const { target, addedNodes } of records)
+      if (
+        target instanceof Element &&
+        target.matches(".scient-latex-visual-document[inert][aria-hidden=true]")
+      )
+        copied.push(...[...addedNodes].flatMap((node) => node.textContent || []));
+  });
+  const ranges = () =>
+    latexPagedKey
+      .getState(readMountedLatexVisualTestEditor(host)!.state)
+      ?.geometry?.map(({ from, to, page }) => [from, to, page]);
+  let first: ReturnType<typeof ranges>;
+  host.addEventListener("scient-latex-layout", (event) => {
+    if (!(event.target instanceof HTMLElement) || !event.target.closest("[data-latex-staging]"))
+      return;
+    // A provisional pass can precede the inline formulas. Compare the same
+    // rendered content on both sides of the configuration invalidation.
+    const editor = readMountedLatexVisualTestEditor(host);
+    if (!editor || !pagedLayoutSettled(editor.view) || document.fonts.status === "loading") return;
+    const ink = [...editor.view.dom.querySelectorAll(".scient-latex-math-preview")];
+    if (ink.length !== pages || !ink.every(mathReadingPreviewReady)) return;
+    if (++measurements !== 1) return;
+    first = ranges();
+    copies.observe(document.body, { childList: true, subtree: true });
+    event.target.dispatchEvent(new CustomEvent("scient-latex-layout-config"));
   });
   const ready = vi.fn();
   function Harness() {
@@ -231,20 +216,26 @@ it("opens once with complete pages and local ink, keeps focus outside until clic
     await expect.poll(() => states.at(-1), { timeout: 20000 }).toBe(false);
     expect(states).toEqual([true, false]);
     const editor = readMountedLatexVisualTestEditor(host)!;
-    expect(latexPagedKey.getState(editor.state)?.plan?.pages).toBeGreaterThan(0);
+    expect(loadedInSlices).toBe(true);
+    expect(measurements).toBeGreaterThanOrEqual(2);
+    expect(host.querySelectorAll(".scient-latex-page-sheet")).toHaveLength(pages + 1);
+    expect(first?.length).toBeGreaterThan(pages);
+    expect(ranges()).toEqual(first);
+    // Every page paragraph was measured where it stands; only the table needed a copy.
+    expect(copied).toEqual(["AlphaBetaGammaDelta"]);
     expect(pagedLayoutSettled(editor.view)).toBe(true);
     // A staging copy must not survive into the interactive document.
     expect(
       document.querySelector("body > .scient-latex-visual-document[inert][aria-hidden=true] > *"),
     ).toBeNull();
     const ink = [...editor.view.dom.querySelectorAll(".scient-latex-math-preview")];
-    expect(ink.length).toBe(36);
+    expect(ink.length).toBe(pages);
     expect(ink.every((el) => mathReadingPreviewReady(el))).toBe(true);
     const draft = host.querySelector("textarea")!;
     expect(document.activeElement).toBe(draft);
     expect(ready).toHaveBeenCalledTimes(1);
     expect(actual).toBe(source);
-    const denominator = [...ink[1]!.shadowRoot!.querySelectorAll("*")].find(
+    const denominator = [...ink[0]!.shadowRoot!.querySelectorAll("*")].find(
       (node) => !node.children.length && node.textContent === "2",
     )!;
     const box = denominator.getBoundingClientRect();
@@ -253,7 +244,7 @@ it("opens once with complete pages and local ink, keeps focus outside until clic
     host.addEventListener(
       "pointerdown",
       (event) => {
-        hit = ink[1]!
+        hit = ink[0]!
           .shadowRoot!.elementsFromPoint(event.clientX, event.clientY)
           .includes(denominator);
       },
@@ -268,9 +259,9 @@ it("opens once with complete pages and local ink, keeps focus outside until clic
     await expect.poll(() => actual, { timeout: 8000 }).toBe(afterMath);
     expect(draft.value).toBe("Unsent");
     const p = editor.view.dom.querySelector("p")!;
-    await userEvent.click(p);
-    await userEvent.keyboard("{End}x");
-    const afterProse = afterMath.replace("Lead paragraph.", "Lead paragraph.x");
+    await userEvent.click(p, { position: { x: 5, y: 8 } });
+    await userEvent.keyboard("{Home}x");
+    const afterProse = afterMath.replace("Lead", "xLead");
     await expect.poll(() => actual).toBe(afterProse);
     const cell = host.querySelector<HTMLElement>(".scient-latex-inline-field-content")!;
     expect(cell.textContent).toBe("Alpha");
@@ -281,6 +272,7 @@ it("opens once with complete pages and local ink, keeps focus outside until clic
     expect(states).toEqual([true, false]);
   } finally {
     watch.disconnect();
+    copies.disconnect();
     host.remove();
   }
 });
@@ -347,120 +339,41 @@ it("keeps a settled page plan for a short edit and reflows a changed line count"
   }
 });
 
-it("batches a second concealed measurement when the layout configuration changes", async () => {
-  const pages = 30;
-  const source =
-    "\\documentclass{article}\n\\begin{document}\n" +
-    Array.from(
-      { length: pages },
-      (_, i) =>
-        "Sample page " +
-        i +
-        ". " +
-        "An observer updates the estimate. ".repeat(8) +
-        "The state $x_{" +
-        i +
-        "}$ is recorded on this sheet.",
-    ).join("\n\n\\newpage\n\n") +
-    "\n\\end{document}";
-  const onEdit = vi.fn();
-  function Harness() {
-    const owner = useLatexVisualTestOwner(source);
-    return (
-      <LatexVisualEditor
-        stableOpening
-        draftKey="concealed-remeasurement"
-        fileRevision="r1"
-        source={source}
-        sourceSnapshot={owner.snapshot}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={onEdit}
-      />
-    );
-  }
-  const host = document.createElement("div");
-  host.style.cssText = "display:flex;flex-direction:column;width:950px;height:700px";
-  document.body.append(host);
-  let publications = 0;
-  let clones = 0;
-  const copies = new MutationObserver((records) => {
-    for (const record of records) {
-      if (
-        record.target instanceof Element &&
-        record.target.matches(".scient-latex-visual-document[inert][aria-hidden=true]")
-      )
-        clones += record.addedNodes.length;
-    }
-  });
-  const ranges = () => {
-    const editor = readMountedLatexVisualTestEditor(host);
-    return (
-      editor &&
-      latexPagedKey.getState(editor.state)?.geometry?.map(({ from, to, page }) => [from, to, page])
-    );
-  };
-  let first: ReturnType<typeof ranges>;
-  host.addEventListener("scient-latex-layout", (event) => {
-    if (!(event.target instanceof HTMLElement) || !event.target.closest("[data-latex-staging]"))
-      return;
-    // A provisional pass can precede the inline formulas. Compare the same
-    // rendered content on both sides of the configuration invalidation.
-    const editor = readMountedLatexVisualTestEditor(host);
-    if (!editor || !pagedLayoutSettled(editor.view) || document.fonts.status === "loading") return;
-    const ink = [...editor.view.dom.querySelectorAll(".scient-latex-math-preview")];
-    if (ink.length !== pages || !ink.every(mathReadingPreviewReady)) return;
-    if (++publications !== 1) return;
-    first = ranges();
-    copies.observe(document.body, { childList: true, subtree: true });
-    event.target.dispatchEvent(new CustomEvent("scient-latex-layout-config"));
-  });
-  try {
-    await using _screen = await render(<Harness />, { container: host, router: false });
-    await expect
-      .poll(() => host.querySelector<HTMLElement>(".scient-latex-visual-workspace")?.inert, {
-        timeout: 20000,
-      })
-      .toBe(false);
-    expect(publications).toBeGreaterThanOrEqual(2);
-    expect(host.querySelectorAll(".scient-latex-page-sheet")).toHaveLength(pages);
-    expect(first?.length).toBeGreaterThan(pages);
-    expect(ranges()).toEqual(first);
-    expect(onEdit).not.toHaveBeenCalled();
-    expect(clones).toBe(0);
-  } finally {
-    copies.disconnect();
-    host.remove();
-  }
-});
-
-it("resumes a hidden opening and refreshes equal-width running marks", async () => {
+it("resumes a hidden opening and refreshes running marks and reference targets in place", async () => {
   const initial =
-    "\\documentclass{article}\n\\usepackage{fancyhdr}\n\\pagestyle{fancy}\n\\fancyhead[L]{\\rightmark}\n\\begin{document}\n\\section{East}\n\nBody.\n\\newpage\n\nAnother page.\n\\end{document}";
+    "\\documentclass{article}\n\\usepackage{fancyhdr}\n\\pagestyle{fancy}\n\\fancyhead[L]{\\rightmark}\n\\begin{document}\n\\section{East}\\label{sec:east}\n\nSee \\ref{sec:east}.\n\\newpage\n\nAnother page.\n\\end{document}";
   let saved = initial;
+  const edits = vi.fn();
   function Harness() {
     const [source, setSource] = useState(initial);
+    const [missing, setMissing] = useState(false);
     const owner = useLatexVisualTestOwner(source);
     return (
-      <LatexVisualEditor
-        stableOpening
-        draftKey="hidden-opening-mark"
-        fileRevision="r1"
-        source={source}
-        sourceSnapshot={owner.snapshot}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(req) => {
-          const out = owner.edit(req);
-          if (out.accepted) {
-            saved = out.snapshot.source;
-            setSource(saved);
-          }
-          return out;
-        }}
-      />
+      <>
+        <button type="button" data-toggle-include onClick={() => setMissing((v) => !v)}>
+          Toggle chapter
+        </button>
+        <LatexVisualEditor
+          stableOpening
+          draftKey="hidden-opening-mark"
+          fileRevision="r1"
+          source={source}
+          sourceSnapshot={owner.snapshot}
+          projectIncomplete={missing}
+          disabled={false}
+          onEditingChange={() => {}}
+          onOpenSource={() => {}}
+          onEdit={(req) => {
+            edits();
+            const out = owner.edit(req);
+            if (out.accepted) {
+              saved = out.snapshot.source;
+              setSource(saved);
+            }
+            return out;
+          }}
+        />
+      </>
     );
   }
   const host = document.createElement("div");
@@ -484,6 +397,18 @@ it("resumes a hidden opening and refreshes equal-width running marks", async () 
     await expect.poll(() => saved).toContain("{West}");
     await expect.poll(header).toContain("West");
     expect(header()).not.toContain("East");
+    // Only the project's completeness changes; the same editor renumbers its references.
+    const number = () =>
+      latexEquationReferencesKey.getState(editor.state)?.labels.get("sec:east")?.number;
+    await expect.poll(number).toBe("1");
+    edits.mockClear();
+    const toggle = host.querySelector<HTMLButtonElement>("[data-toggle-include]")!;
+    toggle.click();
+    await expect.poll(number).toBeNull();
+    toggle.click();
+    await expect.poll(number).toBe("1");
+    expect(readMountedLatexVisualTestEditor(host)).toBe(editor);
+    expect(edits).not.toHaveBeenCalled();
   } finally {
     host.remove();
   }
