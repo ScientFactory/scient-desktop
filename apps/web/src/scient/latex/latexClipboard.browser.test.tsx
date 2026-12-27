@@ -28,8 +28,14 @@ function clipboardFixture() {
   let current: MountedVisual | undefined;
   const close = async () => current?.[Symbol.asyncDispose]();
   return {
-    async mount(body: string, disabled = false, packages?: string, projectIncomplete = false) {
-      current = await mountVisual(draftKey, document(body, packages), {
+    async mount(
+      body: string,
+      disabled = false,
+      packages?: string,
+      projectIncomplete = false,
+      eol = "\n",
+    ) {
+      current = await mountVisual(draftKey, document(body, packages).replaceAll("\n", eol), {
         viewport: [1300, 900],
         width: 1100,
         height: 850,
@@ -669,9 +675,12 @@ it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   expect(editor.state.selection instanceof NodeSelection).toBe(false);
 });
 
-it("pastes text from elsewhere as typed and LaTeX it would respell as written", async () => {
+it.each([
+  ["CR LF", "an LF", "\r\n", "\n"],
+  ["LF", "a CR LF", "\n", "\r\n"],
+])("pastes text as typed and %s LaTeX as written, in %s file", async (_, _file, copied, eol) => {
   await using fixture = clipboardFixture();
-  const editor = await fixture.mount("Alpha.");
+  const editor = await fixture.mount("Alpha.", false, undefined, false, eol);
   const original = fixture.source;
   const paste = (text: string, type = "text/plain") => {
     editor.commands.setTextSelection(2);
@@ -680,10 +689,11 @@ it("pastes text from elsewhere as typed and LaTeX it would respell as written", 
     clipboard(editor, "paste", transfer);
   };
   // The review's probe: the comment and spacing are kept as written, or nothing is pasted.
-  paste("A  \\textit{kept} % comment\nB.", "application/x-latex");
+  // Only its line end becomes this file's.
+  paste(`A  \\textit{kept} % comment${copied}B.`, "application/x-latex");
   await expect
     .poll(() => fixture.source)
-    .toBe(original.replace("Alpha.", "AA  \\textit{kept} % comment\nB.lpha."));
+    .toBe(original.replace("Alpha.", `AA  \\textit{kept} % comment${eol}B.lpha.`));
   paste(String.raw`\textit{x} % end`, "application/x-latex");
   await expect
     .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
