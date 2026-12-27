@@ -3,6 +3,7 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
+import { Editor } from "@tiptap/core";
 import type { MathfieldElement } from "mathlive";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
@@ -21,8 +22,9 @@ vi.mock("./mathFieldReadiness", async (importOriginal) => {
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { batch, click, press } from "./latexCdpInput.testkit";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { heldKeys } from "./equationCheckpoint";
-import { readStoredRecovery } from "./visualRecovery";
+import { heldKeys, retireHeldKey } from "./equationCheckpoint";
+import { readStoredRecovery, removeRecovery } from "./visualRecovery";
+import { pagedLayoutSettled } from "./latexPagedGeometry";
 import { clearVisualDraft } from "./visualDrafts";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 import "./scient-latex.css";
