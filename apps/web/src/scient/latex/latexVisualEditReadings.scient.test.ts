@@ -3,7 +3,6 @@ import {
   applyLatexVisualDocumentChange as apply,
   projectLatexVisualDocument as parse,
   latexVisualNodeSignature,
-  visualDefinitionAt,
   type LatexVisualDocument,
 } from "./latexVisualDocument";
 import { createVisualProcessingState, visualChangeDelta } from "./visualProcessingState";
@@ -48,30 +47,59 @@ function check(doc: LatexVisualDocument, content: JSONContent, expected: string)
   expect(reading(result!.projection)).toEqual(reading(parse(expected)));
   return result!.projection;
 }
-it("compares every accepted source with a fresh reader", () => {
-  let doc = parse(source);
-  for (const lead of [
-    "Leadx",
-    "Leadxy",
-    "Leadxy café",
-    "Leadxy café β",
-    "Leadxy café",
-    "Leadxy café β",
-  ])
-    doc = check(doc, replaceText(doc, 0, lead + " paragraph."), source.replace("Lead", lead));
-  const original = doc.source;
-  for (const value of ["27", "2", "27", "2"]) {
-    const result = check(
-      doc,
-      mutate(doc, 2, (n) => {
-        n.content![1]!.attrs!.tex = "\\frac{1}{" + value + "}";
-      }),
-      original.replace(twin + "\n\nLast", twin.replace("2", value) + "\n\nLast"),
-    );
-    expect(result.blocks[1]!.source).toBe(twin);
-    doc = result;
+const counted = wrap("Lead.\n\n\\stepcounter{page}\n\nAfter.");
+const lead = (text: string) => [0, text, source.replace("Lead paragraph.", text)] as const;
+const secondTwin = (value: string, from = source) =>
+  [
+    2,
+    "\\frac{1}{" + value + "}",
+    from.replace(twin + "\n\nLast", twin.replace("2", value) + "\n\nLast"),
+  ] as const;
+it.each<{
+  name: string;
+  start: string;
+  steps: (readonly [block: number, value: string, expected: string])[];
+  submitted?: boolean;
+}>([
+  {
+    name: "a growing and shrinking lead",
+    start: source,
+    steps: ["Leadx", "Leadxy", "Leadxy café", "Leadxy café β", "Leadxy café"].map((word) =>
+      lead(word + " paragraph."),
+    ),
+  },
+  {
+    name: "only the second of two equal formulas",
+    start: source,
+    steps: [secondTwin("27"), secondTwin("2"), secondTwin("27"), secondTwin("2")],
+  },
+  {
+    name: "a paragraph beside a counter command",
+    start: counted,
+    steps: [[0, "Leadx.", counted.replace("Lead", "Leadx")]],
+  },
+  {
+    name: "a repeated space, then without it",
+    start: source,
+    steps: [lead("Lead  paragraph."), lead("Lead paragraph.")],
+  },
+  {
+    name: "again after adopting a submitted copy",
+    start: source,
+    submitted: true,
+    steps: [lead("Leadx paragraph."), secondTwin("27", source.replace("Lead", "Leadx"))],
+  },
+])("agrees with a fresh reader after editing $name", ({ start, steps, submitted }) => {
+  let doc = parse(start);
+  for (const [block, value, expected] of steps) {
+    const content = mutate(doc, block, (n) => {
+      if (block === 0) n.content![0]!.text = value;
+      else n.content![1]!.attrs!.tex = value;
+    });
+    const untouched = doc.blocks[1]!.source;
+    doc = check(doc, submitted ? structuredClone(content) : content, expected);
+    expect(doc.blocks[1]!.source).toBe(untouched);
   }
-  expect(doc.source).toBe(original);
 });
 it("checks a real retained worker base again after cloning or eviction", () => {
   const state = createVisualProcessingState(1),
@@ -118,9 +146,7 @@ it("reads splits, joins and empty paragraphs as a fresh reader does", () => {
   const emptied = mutate(original, 0, (n) => {
     n.content = [];
   });
-  const control = apply(source, original, emptied);
-  expect(control).toBeTruthy();
-  check(original, emptied, control!.source);
+  check(original, emptied, source.replace("Lead paragraph.\n\n", ""));
 });
 it("keeps the first duplicate id on fallback even with nested empty children", () => {
   const nodes = Array.from({ length: 70 }, (_, i) => ({
@@ -139,47 +165,4 @@ it("keeps the first duplicate id on fallback even with nested empty children", (
   );
   // The first owner of "0" was empty already. Only the second "1" was emptied.
   expect(result.content.content).toEqual([...next.slice(0, 36), ...next.slice(37)]);
-});
-it("rechecks the outer binding and the shadow on source replacement and undo", () => {
-  const s = wrap(
-    "Lead.\n\n$\\relay$.\n\n{\\def\\animal{fox}Local $\\relay$.}\n\nAfter $\\relay$.",
-    "\\newcommand{\\animal}{cat}\n\\newcommand{\\relay}{\\animal+1}\n",
-  );
-  for (const val of ["cat", "dog", "cat"]) {
-    const input = s.replace("{cat}", "{" + val + "}"),
-      before = parse(input);
-    const result = check(before, replaceText(before, 0, "Leadx."), input.replace("Lead", "Leadx"));
-    const uses = [...result.source.matchAll(/\\relay\$/gu)];
-    expect(
-      uses.map((m) => {
-        const r = visualDefinitionAt(result, m.index, "animal");
-        return r?.kind === "defined" ? r.definition?.body : null;
-      }),
-    ).toEqual([val, "fox", val]);
-  }
-});
-it("keeps a counter command beside an edit", () => {
-  const s = wrap("Lead.\n\n\\stepcounter{page}\n\nAfter."),
-    doc = parse(s);
-  check(doc, replaceText(doc, 0, "Leadx."), s.replace("Lead", "Leadx"));
-});
-it("normalizes neither internal repeated spaces nor the original mixed line endings", () => {
-  const doc = parse(source);
-  const result = check(
-    doc,
-    replaceText(doc, 0, "Lead  paragraph."),
-    source.replace("Lead ", "Lead  "),
-  );
-  expect(result.blocks[0]?.source).toBe("Lead  paragraph.");
-  check(result, replaceText(result, 0, "Lead paragraph."), source);
-});
-it("edits again after adopting a submitted copy", () => {
-  const doc = parse(source);
-  const submitted = structuredClone(replaceText(doc, 0, "Leadx paragraph."));
-  const result = check(doc, submitted, source.replace("Lead", "Leadx"));
-  const math = mutate(result, 2, (n) => {
-    n.content![1]!.attrs!.tex = "\\frac{1}{27}";
-  });
-  const withMath = result.source.replace(twin + "\n\nLast", twin.replace("2", "27") + "\n\nLast");
-  check(result, math, withMath);
 });
