@@ -662,6 +662,80 @@ describe("local connectors", () => {
       },
     });
   });
+
+  it("adds a registry package once, however Enter is pressed while it is checked", async () => {
+    await using _mocks = setup();
+    ready();
+    const entry = {
+      name: "io.example/notes",
+      title: "Notes",
+      version: "1.0.0",
+      remotes: [],
+      installable: true,
+      localPackage: {
+        runner: "npx",
+        identifier: "notes-mcp",
+        version: "1.0.0",
+        args: [],
+        environment: [{ name: "NOTES_FOLDER", required: false, secret: false }],
+      },
+    } as unknown as DiscoverEntry;
+    await using _screen = await renderScreen(
+      <AddLocalConnectorDialog
+        open
+        onOpenChange={state.onOpenChange}
+        environmentId={environmentId}
+        entry={entry}
+      />,
+    );
+    await page.getByLabelText("Name (optional)").click();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Ready: 1 tool")).toBeVisible();
+    // The package's own form stays mounted for its entry, so the check must not leave it usable:
+    // no field is left to press Enter in, and the form itself takes no second submission.
+    await userEvent.keyboard("{Enter}");
+    expect(document.getElementById("local-name")).toBeNull();
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(state.add).toHaveBeenCalledOnce();
+  });
+
+  it("starts the next item without the project chosen for the one left with Back", async () => {
+    await using _mocks = setup();
+    ready();
+    state.projects = [{ id: "project-lab", title: "Lab", environmentId: "local" }];
+    const server = {
+      source: "claude-desktop",
+      sourceLabel: "Claude Desktop",
+      name: "notes",
+      commandLine: "uvx notes",
+      keys: [],
+    };
+    state.importable.mockResolvedValue({ _tag: "Success", value: { servers: [server] } });
+    await using _screen = await renderScreen(
+      <AddLocalConnectorDialog
+        open
+        onOpenChange={state.onOpenChange}
+        environmentId={environmentId}
+        entry={null}
+      />,
+    );
+    await press("Run a command…");
+    await userEvent.fill(field<HTMLInputElement>("local-name"), "Lab notes");
+    await userEvent.selectOptions(field<HTMLSelectElement>("local-project"), "project-lab");
+    await press("Back");
+    // The command's own name and project wait with it.
+    await press("Run a command…");
+    expect(field<HTMLInputElement>("local-name").value).toBe("Lab notes");
+    expect(field<HTMLSelectElement>("local-project").value).toBe("project-lab");
+    await press("Back");
+    // An imported server shows no project field, so a kept choice would limit it unseen.
+    await press("From your other apps · 1");
+    await press("Add notes from Claude Desktop");
+    expect(state.add).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { target: { type: "local-import", source: "claude-desktop", name: "notes" } },
+    });
+  });
 });
 
 describe("AddConnectorDialog accounts and projects", () => {

@@ -235,6 +235,21 @@ const directoryRealPath = (path: string) =>
   );
 
 /**
+ * A plugin's own folder in the cache, spelled as the disk spells it. The marketplace's folder and
+ * the plugin's must be ordinary folders: a link there could lead to another plugin's folder. The
+ * listing's spelling is not compared, since a disk may ignore case.
+ */
+const ownCacheFolder = async (cacheRoot: string, store: string, folder: string) => {
+  const marketplace = NodePath.join(cacheRoot, store);
+  const slot = NodePath.join(marketplace, folder);
+  for (const path of [marketplace, slot]) {
+    const info = await NodeFSP.lstat(path).catch(() => undefined);
+    if (!info?.isDirectory()) return undefined;
+  }
+  return directoryRealPath(slot);
+};
+
+/**
  * Each installed plugin's own folder: a local plugin's source, or the version Codex unpacked into
  * its plugin cache as `<marketplace>/<plugin>/<version>`, from Codex's own names and contained in
  * that cache. A remote plugin Codex has not unpacked has no folder, so it declares no keys.
@@ -253,24 +268,30 @@ export const codexInstalledPluginRoots = Effect.fn("codexInstalledPluginRoots")(
       if (!plugin.installed || !id || !name) return [];
       const version = nonEmptyText(plugin.localVersion) ?? nonEmptyText(plugin.version);
       const segments = [marketplace.name, name, version ?? ""].map(pathSegment);
-      const cached =
-        plugin.source.type !== "local" && realCacheRoot && segments.every(Boolean)
-          ? NodePath.join(realCacheRoot, ...(segments as string[]))
+      const [store, folder, unpacked] = segments;
+      // The plugin's own folder in the cache, which holds one folder per version.
+      const slot =
+        plugin.source.type !== "local" && realCacheRoot && store && folder && unpacked
+          ? { cacheRoot: realCacheRoot, store, folder }
           : undefined;
-      const root = plugin.source.type === "local" ? plugin.source.path : cached;
-      return [{ id, name, enabled: plugin.enabled, root, cached: cached !== undefined }];
+      const root =
+        plugin.source.type === "local"
+          ? plugin.source.path
+          : slot && unpacked && NodePath.join(slot.cacheRoot, slot.store, slot.folder, unpacked);
+      return [{ id, name, enabled: plugin.enabled, root, slot }];
     }),
   );
   return yield* Effect.forEach(
     uniqueBy(candidates, (plugin) => plugin.id),
-    ({ root, cached, ...plugin }) =>
+    ({ root, slot, ...plugin }) =>
       Effect.promise(async () => {
         if (!root || !NodePath.isAbsolute(root)) return undefined;
         const real = await directoryRealPath(root);
-        // A cache entry must still resolve inside the cache, through any links.
-        return real && (!cached || real.startsWith(`${realCacheRoot}${NodePath.sep}`))
-          ? real
-          : undefined;
+        if (!real || !slot) return real;
+        // A cache entry must still resolve inside its own plugin's folder, through any links: one
+        // that leads to another plugin's folder would pass that plugin off under this one's name.
+        const own = await ownCacheFolder(slot.cacheRoot, slot.store, slot.folder);
+        return own && real.startsWith(`${own}${NodePath.sep}`) ? real : undefined;
       }).pipe(
         Effect.map((found): ProviderPluginRoot => (found ? { ...plugin, root: found } : plugin)),
       ),
