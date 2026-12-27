@@ -592,7 +592,7 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
     }),
   );
 
-  it.live("advances the workspace epoch so stale build fences and exports refuse", () =>
+  it.live("advances the saved workspace's epoch alone, so stale build fences and exports refuse", () =>
     plain(async (h) => {
       await NodeFSP.writeFile(NodePath.join(h.cwd, "main.tex"), "A");
       const before = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
@@ -659,6 +659,12 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
         }),
       );
       expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).not.toBe(outer);
+      // A save in another workspace leaves this one's epoch, and a build running in it, alone.
+      const other = NodePath.join(h.root, "other");
+      await NodeFSP.mkdir(other);
+      const settled = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+      await h.run(h.methods.writeFile({ cwd: other, relativePath: "x.tex", contents: "X" }));
+      expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).toBe(settled);
     }),
   );
 });

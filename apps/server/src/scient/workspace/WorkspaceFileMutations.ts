@@ -277,9 +277,14 @@ const within = (root: string, target: string) => {
 };
 /**
  * This process run's plain publication count, shared by every workspace file service
- * instance so their epochs agree. The nonce names the run.
+ * instance so their epochs agree. The nonce names the run. `folders` holds the count at the
+ * last publication into each folder, so one workspace's save leaves another's epoch alone.
  */
-const plainRun = { nonce: NodeCrypto.randomUUID(), generation: 0 };
+const plainRun = {
+  nonce: NodeCrypto.randomUUID(),
+  generation: 0,
+  folders: new Map<string, number>(),
+};
 /** Temporary files of saves in flight in this process, which no sweep may take. */
 const liveTemporaries = new Set<string>();
 
@@ -1261,19 +1266,31 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
   // Plain publication retains no previous version and is the fallback without native authority or
   // atomic native create support. Overleaf retention always requires native publication; ordinary
   // revision/identity checks and flushed temporary writes still apply.
-  /** Called right before a plain publishing call: from here every earlier epoch is stale. */
-  const advancePlainEpoch = () => {
+  /**
+   * Called right before a plain publishing call, with the root it came through and each file
+   * it touches: from here every earlier epoch of a workspace holding one of them is stale.
+   */
+  const advancePlainEpoch = (root: string, ...targets: ReadonlyArray<string>) => {
     plainRun.generation += 1;
+    for (const folder of [root, ...targets.map((target) => NodePath.dirname(target))])
+      plainRun.folders.set(folder, plainRun.generation);
+  };
+  /** The count at the last plain publication under `root`, zero when this run made none. */
+  const plainGeneration = (root: string) => {
+    let latest = 0;
+    for (const [folder, generation] of plainRun.folders)
+      if (generation > latest && within(root, folder)) latest = generation;
+    return latest;
   };
   /**
    * Plain hosts always name this process run, so no epoch from an earlier run (even one
    * captured before any plain save) is accepted again after a restart. Native hosts add it
    * only once this run has published plainly, keeping their epochs stable across restarts.
    */
-  const plainEpochComponent = (alwaysNameRun = false) =>
-    plainRun.generation === 0 && !alwaysNameRun
-      ? ""
-      : `plain:${plainRun.nonce}:${plainRun.generation}\n`;
+  const plainEpochComponent = (root: string, alwaysNameRun = false) => {
+    const generation = plainGeneration(root);
+    return generation === 0 && !alwaysNameRun ? "" : `plain:${plainRun.nonce}:${generation}\n`;
+  };
   /** Mutation ids of plain operations in flight: their intent and how many requests hold it. */
   const plainClaims = new Map<string, { readonly fingerprint: string; holders: number }>();
   const intentConflict = (id: string) =>
@@ -1470,7 +1487,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           keepEarlierVersion(resolved.target, snapshot, intent.guardMaxBytes),
         );
       // From here the target may change, so every epoch captured earlier is stale.
-      advancePlainEpoch();
+      advancePlainEpoch(resolved.root, resolved.target);
       if (!exclusive) {
         try {
           if (refused !== null) throw refused;
@@ -3811,7 +3828,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     const identity = await directoryIdentity(root, deps.nativePublicationHelper),
       hash = NodeCrypto.createHash("sha256");
     hash.update(`${identity.dev}:${identity.ino}\n`);
-    hash.update(plainEpochComponent());
+    hash.update(plainEpochComponent(root));
     for (const entry of [...records].sort((a, b) => a.directory.localeCompare(b.directory))) {
       const record = entry.record;
       if (!record || record.version === 1) {
@@ -4033,7 +4050,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       // The host's own identity: a workspace epoch must not need the native helper.
       const identity = await hostDirectoryIdentity(root);
       return NodeCrypto.createHash("sha256")
-        .update(`${identity.dev}:${identity.ino}\n${plainEpochComponent(true)}`)
+        .update(`${identity.dev}:${identity.ino}\n${plainEpochComponent(root, true)}`)
         .digest("hex");
     };
     const unavailable = (input: { cwd: string; relativePath?: string }) =>
@@ -4373,7 +4390,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           if ((await fileRevision(target)) !== input.expectedRevision)
             return await settleUntouched();
           // The original itself moves in, so a program still holding it writes into the copy.
-          advancePlainEpoch();
+          advancePlainEpoch(resolved.root, target);
           await replaceByRename(target, kept).catch(async (cause: unknown) => {
             if (!isNodeError(cause, "EXDEV")) throw new PlainPublicationUnchangedError({ cause });
             await NodeFSP.unlink(target);
@@ -4529,7 +4546,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
               await NodeFSP.unlink(destination.target);
               return true;
             };
-            advancePlainEpoch();
+            advancePlainEpoch(source.root, source.target, destination.target);
             // A link never replaces a destination; the source is removed only after it.
             try {
               await NodeFSP.link(source.target, destination.target);
@@ -4651,7 +4668,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
             await beforePublication(() =>
               keepEarlierVersion(resolved.target, snapshot, 1024 * 1024, { always: true }),
             );
-            advancePlainEpoch();
+            advancePlainEpoch(resolved.root, resolved.target);
             try {
               await NodeFSP.unlink(resolved.target);
             } catch (cause) {
