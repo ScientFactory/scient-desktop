@@ -1,5 +1,5 @@
 /** Whether the match pattern `wide` takes in every address of `narrow`. */
-export function coversPattern(wide: string, narrow: string): boolean {
+function coversPattern(wide: string, narrow: string): boolean {
   if (wide === "<all_urls>" || wide === narrow) return true;
   const parts = (pattern: string) => /^(\*|[a-z-]+):\/\/([^/]*)(\/.*)$/.exec(pattern);
   const [a, b] = [parts(wide), parts(narrow)];

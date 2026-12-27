@@ -1,19 +1,38 @@
 # Browser extensions
 
-Scient's browser on the desktop app can run **Dark Reader**, which gives web pages a dark look. It is
-off until you turn it on.
+Scient's browser on the desktop app runs Chrome extensions from the Chrome Web Store.
 
-1. Open a page in the browser and press **⋯ > Extensions > Dark Reader**.
-2. Press **Reload open pages**. Pages you open later are dark by themselves.
+## Add one
 
-Its button appears in the browser's toolbar. Press it for Dark Reader's own settings: brightness,
-contrast, or turning it off for one site.
+1. Open a page in the browser and press **⋯ > Extensions**.
+2. Choose one of the listed extensions, or **Chrome Web Store** to find any other. On the store's
+   page press **Add to Chrome**. The store may suggest switching to Chrome; the button works in
+   Scient.
+3. Press **Reload open pages**. Pages you open later use the extension by themselves.
 
-Each browser profile has its own choice and settings. Incognito tabs never use extensions, and a
-Chrome you connected keeps the extensions it already has.
+Its button appears in the browser's toolbar. Press it for the extension's own window.
 
-To stop using it, choose **Dark Reader** in the same menu again. **Remove Dark Reader** also deletes
-its settings from that profile. Pages already open return to normal when you reload them.
+Each browser profile has its own extensions and their settings. Incognito tabs never use
+extensions, and a Chrome you connected keeps the extensions it already has.
 
-Dark Reader is made by Dark Reader Ltd. Scient downloads the version it has checked from the makers'
-own release page when you first turn it on.
+## Turn off or remove
+
+Choose the extension in **⋯ > Extensions** again to turn it off. **Remove** also deletes its
+settings from that profile. Pages already open change when you reload them.
+
+## Updates
+
+Scient looks for new versions a few times a day. A new version is used the next time the extension
+starts.
+
+## What differs from Chrome
+
+- Only current extensions (Manifest V3) can be added. Themes cannot.
+- An extension's keyboard shortcuts do not work.
+- Extensions that need a desktop app's helper, such as some password managers, cannot reach it.
+- Settings do not sync between computers.
+- In a profile with an extension on, Scient asks you whether a new password was accepted instead of
+  checking by itself.
+
+Extensions are made by their own publishers. Scient downloads each one from the Chrome Web Store and
+checks that it is the publisher's package.

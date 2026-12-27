@@ -1,8 +1,9 @@
 # Chrome extensions in Scient's browser
 
-The desktop app can run a few Chrome extensions, one browser profile at a time. Everything is off
-until someone turns an extension on from the Browser's **⋯** menu. Private tabs, the hosted browser
-and connected Chrome never get them; connected Chrome keeps its own.
+The desktop app runs Chrome extensions from the Chrome Web Store, one browser profile at a time.
+A profile has none until someone adds one, from the Browser's **⋯ > Extensions** menu or from the
+store's own page in a tab. Private tabs, the hosted browser and connected Chrome never get them;
+connected Chrome keeps its own.
 
 Electron loads an extension and runs its content scripts and worker, but leaves out most of what
 Chrome provides around a page: tabs, windows, the toolbar button and its popup.
@@ -11,12 +12,14 @@ supplies those, and Scient answers for the browser's own state.
 
 ## Who owns what
 
-| Part                                     | Owner                                                                                                                                |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Profiles, sessions, tabs, windows, focus | Scient. `multiWindow/previewTabs.ts` is the one list of tabs.                                                                        |
-| Request listeners of a session           | `preview/sessionWebRequest.ts`. Electron keeps one listener per event, so everything that reads or changes requests registers there. |
-| What an extension may do                 | `catalog.ts`. A request for more is refused.                                                                                         |
-| The library                              | `browserExtensions/chromeApi.ts`, the only file that names it or its private parts.                                                  |
+| Part                                     | Owner                                                                                         |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Profiles, sessions, tabs, windows, focus | Scient. `multiWindow/previewTabs.ts` is the one list of tabs.                                 |
+| A session's requests                     | `preview/sessionWebRequest.ts`: Scient's listeners, or its extensions. See below.             |
+| Packages                                 | `crx.ts`, `store.ts`, `package.ts`: fetched from the store, checked, unpacked.                |
+| What an extension may have               | `permissions.ts`: what its manifest names, as needed or as optional. Nothing else is granted. |
+| The library                              | `chromeApi.ts`, the only file that names it or its private parts.                             |
+| The store's page                         | `storePage.ts` in the page, `storePageAnswers.ts` in the app.                                 |
 
 The rest of the desktop code is in `apps/desktop/src/scient/browserExtensions/`, the menu and
 toolbar buttons in `apps/web/src/scient/browserExtensions/`.
@@ -34,40 +37,81 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
   a database that lost some of its files would break the extension when it is added again.
   What stayed is deleted when the extension is next added, before it starts; if it still can't be,
   adding it fails and says so.
+- A page of an extension that Scient opens for its own work (clearing storage, setting rules) gets
+  ten seconds. An extension whose process crashed never answers.
+
+## Requests
+
+Electron sends a session's requests to its extensions only while the session has no `webRequest`
+listener of its own, decided for each page as it opens. One listener, of any kind, and blockers see
+nothing.
+
+Scient has three standing uses of those listeners: client hints on page loads, Electron's user
+agent on Google's sign-in page, and the loopback tunnel's redirect of `0.0.0.0`. Each also says
+what it does as `declarativeNetRequest` rules (`preview/sessionRequestRules.ts`).
+
+- A session with no extension keeps its listeners, exactly as before.
+- When the first extension loads, the session drops every listener and gets the rules instead,
+  through a small extension of Scient's own (`requestRules.ts`, named "Scient", no code). When the
+  last one unloads, the listeners return.
+- What only a listener can do is refused there: Accounts' check that a new password was accepted
+  (`watchBeforeRequest`) answers "unclear", and the person says whether it worked.
+- If the rules can't be set, the listeners come back and the session's extensions lose requests.
+  The app logs it.
 
 ## Packages
 
-A catalog entry pins one package by address, size and SHA-256, and lists the permissions its
-manifest must have, no more and no fewer. Scient downloads it when it is first turned on, checks it,
-adds the store's public `key` so it keeps its Chrome Web Store id, and unpacks it to
+Every extension comes from the Chrome Web Store's update service, by id. A package is accepted when
+it carries a proof by the key its id is made from and every proof in it verifies. Scient adds that
+key to the manifest so the unpacked copy keeps its store id, and unpacks it to
 `browser-extensions/<id>/<version>` in the app's state folder. Nothing ships inside the app. Which
 profile has what is in `scient-browser-extensions.json` beside it.
+
+Only Manifest V3 extensions are taken. Themes and apps are refused.
+
+Unpacking changes three things, all so the extension finds what Chrome would give it where no
+preload of Scient's runs:
+
+- A page script (`scient-page.js`) goes first in each of its content script entries. It gives
+  `chrome.storage.sync` and `.managed` the local area, as the library does in the extension's own
+  pages, and adds `chrome.extension`.
+- An extension that can add scripts to pages later (`scripting`) gets the page script in every
+  page, because those scripts share its world.
+- Each of its HTML pages starts with the page script: pages it shows inside a web page get no
+  preload.
+
+The store's own manifest is kept in `<version>.json` beside the copy.
+
+In extension pages and workers the preload also makes `browser` the completed `chrome`.
 
 A copy that is missing or damaged is downloaded again by itself, once per app run. If that fails, the
 menu shows **Did not start**, pages open as usual, and choosing the extension tries again.
 
-To add or update one:
+**Updates.** Two minutes after the app starts, then every six hours, Scient asks the store for
+newer versions of what people have. A newer one unpacks beside the running copy and is used from
+the next time the extension starts; the old copy is deleted then. Settings stay, because the id
+does.
 
-1. Take the package from the publisher's own release and compare it with the Chrome Web Store package
-   of the same version. Differences other than `update_url` and `_metadata` need an explanation.
-2. Read the licence. Scient does not redistribute the package, but must be allowed to run it.
-3. Change the version, address, size, hash and permissions in `catalog.ts`. New permissions need a
-   person's decision.
-4. Test it in a dev app: turn on, reload, popup, two windows, restart, off, remove.
+**Recommended.** `recommended.ts` is a short list of names and ids the menu offers before anything
+is added. It grants nothing and pins nothing.
 
-After the release, the first page of a profile with the extension on downloads the new version. A
-page that opened before it arrived changes after a reload. Settings stay, because the id does.
+**The store's page.** In a tab of a profile that keeps its data, the store's top page gets the API
+its buttons use (`chrome.webstorePrivate`, `chrome.management`). **Add to Chrome** adds the
+extension to that tab's profile, **Remove from Chrome** removes it. No other page, frame or profile
+is answered. The page still shows Google's "Switch to Chrome" banner above the working button.
 
-To withdraw one, set `withdrawn: true` and release. It stops loading, and people who had it can only
-remove it. There is no switch that works without a release.
+There is no switch that takes an extension away from people without a release. One that the store
+removes stops updating and keeps running.
 
 ## Limits
 
-|                                                    |                             |
-| -------------------------------------------------- | --------------------------- |
-| Keyboard shortcuts of an extension                 | Never fire.                 |
-| Optional permissions                               | Always refused.             |
-| Native messaging (password managers' desktop apps) | Not available.              |
-| `webRequest.onHeadersReceived`                     | Never fires for extensions. |
-| `declarativeNetRequest` blocking                   | Unproven on Electron.       |
-| Side panel, tab groups, sync between computers     | Chrome only.                |
+|                                                        |                                                                         |
+| ------------------------------------------------------ | ----------------------------------------------------------------------- |
+| Manifest V2 extensions                                 | Refused.                                                                |
+| Keyboard shortcuts of an extension (`chrome.commands`) | Never fire.                                                             |
+| Native messaging (password managers' desktop apps)     | Not available.                                                          |
+| `webRequest.onHeadersReceived`                         | Never fires for extensions.                                             |
+| An extension's page shown inside a web page            | Has Electron's own APIs and storage, not the library's (tabs, windows). |
+| `storage.onChanged` for `sync`                         | Reports the area as `local`.                                            |
+| Accounts' new-password check, in a profile with any on | Asks the person instead.                                                |
+| Side panel, tab groups, sync between computers         | Chrome only.                                                            |
