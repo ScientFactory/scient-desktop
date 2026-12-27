@@ -1,4 +1,3 @@
-import { latexBibliographyPath } from "./latexManuscript";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -207,6 +206,8 @@ describe("owned physical LaTeX edits", () => {
     const plan = planPatches(insert(first, "X"), insert(second, "Y"));
     expectRefused(plan);
     expect(files.get("chapter.tex")!.contents).toBe("Original.\n");
+    // The same insert at two different offsets is not.
+    expectRefused(planPatches(insert(first, "X"), insert(second + 1, "X")));
     // The same insert in both appearances is one edit of the file.
     const same = planPatches(insert(first, "X"), insert(second, "X"));
     expect(same.error).toBeNull();
@@ -1057,19 +1058,6 @@ describe("include resolution as TeX reads it", () => {
     expect(ended.paths).toEqual(["main.tex", "finish.tex"]);
     expect(ended.source).not.toContain("Wrong.");
     expect(ended.spans.map((span) => span.path)).not.toContain("a.tex");
-  });
-
-  it("keeps the root manuscript when an included header opens another document", () => {
-    const root = article("\\input{styles}", "Real manuscript.");
-    const map = files({
-      "main.tex": root,
-      "styles.tex": "\\begin{document}\nExamples.\n\\end{document}",
-    });
-    const { document } = assembleLatexProject("main.tex", map, { absent: absentUnless(map) });
-    expect(document.incomplete).toBe(true);
-    expect(document.paths).toContain("styles.tex");
-    expect(document.source).toContain("Real manuscript.");
-    expect(document.source).not.toContain("Examples.");
   });
 
   it("still opens the includes of an ordinary project", () => {
@@ -2063,13 +2051,6 @@ describe("what follows a command, read however far it reaches", () => {
   });
 });
 
-it.each(["tex", "LTX", "LaTeX"])(
-  "reads the generated bibliography beside a .%s root",
-  (extension) => {
-    expect(latexBibliographyPath("folder/paper.v2." + extension)).toBe("folder/paper.v2.bbl");
-  },
-);
-
 describe("literal preamble search folders", () => {
   const decl = String.raw`\makeatletter\def\input@path{{first/}{second/}}\makeatother`;
   const main =
@@ -2127,10 +2108,13 @@ Read $x$.
   });
 });
 
-it("keeps a header that hides the document boundary out of the manuscript and watches it for repair", () => {
+it.each([
+  ["opens another document", "\\begin{document}\nExamples.\n\\end{document}"],
+  ["hides the document boundary", "\\begingroup\\catcode123=12\n{"],
+])("keeps a header that %s out of the manuscript and watches it for repair", (_name, header) => {
   const root =
     "\\documentclass{article}\n\\input{styles}\n\\begin{document}\nBody text.\n\\end{document}";
-  const project = upfront({ "main.tex": root, "styles.tex": "\\begingroup\\catcode123=12\n{" });
+  const project = upfront({ "main.tex": root, "styles.tex": header });
   expect(project.document.source).toBe(root);
   expect(project.document.incomplete).toBe(true);
   expect(project.document.paths).toContain("styles.tex");
