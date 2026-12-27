@@ -20,6 +20,7 @@ import { appWindowForSender } from "../multiWindow/appWindows.ts";
 import { previewTab, pressPreviewTab, previewTabs } from "../multiWindow/previewTabs.ts";
 import { makeChromeApi } from "./chromeApi.ts";
 import { browserExtensions, startBrowserExtensions } from "./current.ts";
+import { downloadWithin } from "./download.ts";
 import { STORE_ORIGIN } from "./storePage.ts";
 import { answerStorePage } from "./storePageAnswers.ts";
 
@@ -47,11 +48,7 @@ export const installBrowserExtensions = Effect.fn("desktop.ipc.browserExtensions
           filePath: environment.browserExtensionPreloadPath,
           includeGlobs: [`${STORE_ORIGIN}/*`],
         }),
-      download: (url) =>
-        Electron.net.fetch(url, {
-          credentials: "omit",
-          signal: AbortSignal.timeout(DOWNLOAD_MS),
-        }),
+      download: downloadWithin(DOWNLOAD_MS),
       openPage: ({ tabId, guest, window }, url) =>
         window.webContents.send(PREVIEW_OPEN_LINK_CHANNEL, {
           tabId,

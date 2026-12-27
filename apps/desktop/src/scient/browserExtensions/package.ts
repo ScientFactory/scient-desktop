@@ -1,7 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- A checked download unpacked into the state folder.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import type * as NodeStream from "node:stream";
 import * as NodeStreamConsumers from "node:stream/consumers";
+import * as NodeStreamPromises from "node:stream/promises";
 import * as Yauzl from "yauzl";
 
 import type { OpenedCrx } from "./crx.ts";
@@ -9,7 +12,7 @@ import { compareVersions } from "./store.ts";
 
 /** Past any extension people use; a package that claims more is refused before it is unpacked. */
 const MAX_FILES = 20_000;
-const MAX_UNPACKED_BYTES = 256 * 1024 * 1024;
+const MAX_UNPACKED_BYTES = 1024 * 1024 * 1024;
 
 /**
  * Windows refuses to move or delete what is open, as a scanner's file may be for a moment. Two
@@ -81,50 +84,82 @@ export async function installedPackages(
 
 export const deletePackage = (root: string, id: string) => removeFolder(NodePath.join(root, id));
 
-/** Every copy but one version's: older ones, and what an interrupted unpacking left. */
-export async function deleteOtherVersions(root: string, id: string, keep: string) {
+/** Every copy but the versions named: older ones, and what an interrupted unpacking left. */
+export async function deleteOtherVersions(root: string, id: string, keep: ReadonlyArray<string>) {
   const names = await NodeFSP.readdir(NodePath.join(root, id)).catch(() => [] as string[]);
   for (const name of names)
-    if (name !== keep && name !== `${keep}.json`)
+    if (!keep.includes(name.replace(/\.json$/, "")))
       await NodeFSP.rm(NodePath.join(root, id, name), { recursive: true, force: true }).catch(
         () => undefined,
       );
 }
 
-/** Every file of a zip, refused whole if one would land outside its folder. */
-async function readZip(archive: Buffer) {
+/** The files Scient reads or changes. Every other goes straight to disk. */
+const isRead = (name: string) =>
+  name === "manifest.json" ||
+  /\.html?$/i.test(name) ||
+  /^_locales\/[^/]+\/messages\.json$/.test(name);
+
+const TWICE = "The package has one file twice";
+/** Never onto a file already there: a disk may take two names for one in ways no check here knows. */
+const asNew = <A>(written: Promise<A>) =>
+  written.catch((error: NodeJS.ErrnoException) => {
+    throw error.code === "EEXIST" ? new Error(TWICE) : error;
+  });
+
+/**
+ * Unpacks a zip into `folder`, refused whole if a file would land outside it or on another. The
+ * files Scient reads come back in memory instead; the rest never is, as the ad blockers hold 350 MB
+ * of lists.
+ */
+async function unzip(archive: Buffer, folder: string) {
   const zip = await new Promise<Yauzl.ZipFile>((resolve, reject) =>
     Yauzl.fromBuffer(archive, { lazyEntries: true }, (error, opened) =>
       opened ? resolve(opened) : reject(error ?? new Error("Unreadable package")),
     ),
   );
-  const files = new Map<string, Buffer>();
+  const read = new Map<string, Buffer>();
   /** As a disk that ignores case has them: there, a second `Manifest.json` would replace the first. */
   const taken = new Set<string>();
-  let bytes = 0;
+  const folders = new Set<string>();
+  const write = async (stream: NodeStream.Readable, name: string) => {
+    const target = NodePath.join(folder, name);
+    const parent = NodePath.dirname(target);
+    if (!folders.has(parent)) await NodeFSP.mkdir(parent, { recursive: true });
+    folders.add(parent);
+    await asNew(
+      NodeStreamPromises.pipeline(stream, NodeFS.createWriteStream(target, { flags: "wx" })),
+    );
+  };
+  let [entries, bytes] = [0, 0];
   await new Promise<void>((resolve, reject) => {
     zip.on("error", reject);
     zip.on("end", resolve);
     zip.on("entry", (item: Yauzl.Entry) => {
-      // yauzl itself refuses absolute names, "..", and backslashes.
-      if (item.fileName.endsWith("/")) return zip.readEntry();
+      // yauzl itself refuses absolute names, "..", and backslashes, and a size that isn't the real one.
       bytes += item.uncompressedSize;
-      if (taken.size >= MAX_FILES || bytes > MAX_UNPACKED_BYTES)
+      if (++entries > MAX_FILES || bytes > MAX_UNPACKED_BYTES)
         return reject(new Error("The package is too large"));
+      if (item.fileName.endsWith("/")) return zip.readEntry();
+      // One name for one file: `a/./b` and `a//b` would both be `a/b`.
+      if (item.fileName.split("/").some((part) => part === "" || part === "."))
+        return reject(new Error("The package has a file without a plain name"));
       const name = item.fileName.toLowerCase();
-      if (taken.has(name)) return reject(new Error("The package has one file twice"));
+      if (taken.has(name)) return reject(new Error(TWICE));
       taken.add(name);
       zip.openReadStream(item, (error, stream) => {
         if (!stream) return reject(error ?? new Error("Unreadable package"));
-        NodeStreamConsumers.buffer(stream).then((content) => {
-          files.set(item.fileName, content);
-          zip.readEntry();
-        }, reject);
+        const done = isRead(item.fileName)
+          ? NodeStreamConsumers.buffer(stream).then(
+              (content) => void read.set(item.fileName, content),
+            )
+          : write(stream, item.fileName);
+        done.then(() => zip.readEntry(), reject);
       });
     });
     zip.readEntry();
   });
-  return files;
+  return { read, taken };
 }
 
 type Manifest = Record<string, unknown>;
@@ -169,19 +204,14 @@ const PAGE_SCRIPT = `(() => {
   const media = globalThis.navigator && navigator.mediaDevices;
   const runtime = globalThis.chrome && chrome.runtime;
   if (!media || location.protocol !== "chrome-extension:" || !runtime) return;
-  // Such a page has no size and few APIs, from its first moment; elsewhere Chromium lists it.
-  const here = location.href;
-  const listed = !runtime.getContexts || runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] }).then(
-    (found) => found.some((each) => each.documentUrl === here),
-    () => true,
-  );
-  const offscreen = async () => (outerWidth === 0 && outerHeight === 0) || (await listed);
+  // Such a page has no size, and lacks an API every page a person sees has.
+  const offscreen = () => !runtime.getContexts || (outerWidth === 0 && outerHeight === 0);
   const { getUserMedia, enumerateDevices } = media;
   media.getUserMedia = async (...given) => {
-    if (await offscreen()) throw new DOMException("Not available in an offscreen document", "NotAllowedError");
+    if (offscreen()) throw new DOMException("Not available in an offscreen document", "NotAllowedError");
     return getUserMedia.apply(media, given);
   };
-  media.enumerateDevices = async () => ((await offscreen()) ? [] : enumerateDevices.call(media));
+  media.enumerateDevices = async () => (offscreen() ? [] : enumerateDevices.call(media));
 })();
 `;
 
@@ -259,41 +289,44 @@ export async function installPackage(
   offered: string,
   { key, archive }: OpenedCrx,
 ): Promise<InstalledPackage> {
-  const files = await readZip(archive);
-  const raw = files.get("manifest.json");
-  if (!raw) throw new Error("The package has no manifest");
-  const original = JSON.parse(raw.toString("utf8").replace(/^\uFEFF/, "")) as Manifest;
-  let pageScript = "scient-page.js";
-  while (files.has(pageScript)) pageScript = `scient-${pageScript}`;
-  const manifest = preparedManifest(original, key, pageScript);
-  files.set("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2)));
-  files.set(pageScript, Buffer.from(PAGE_SCRIPT));
-  // Sandboxed pages have no extension APIs to complete, and may not load the script.
-  const sandboxed = names((original.sandbox as { pages?: unknown } | undefined)?.pages);
-  for (const [file, content] of files)
-    if (/\.html?$/i.test(file) && !sandboxed.includes(file) && !sandboxed.includes(`/${file}`))
-      files.set(file, withPageScript(content, pageScript));
-  const version = manifest.version as string;
-  if (compareVersions(version, offered) !== 0)
-    throw new Error("The package is not the version the store named");
-  const name = packageName(original, files) || id;
-
-  const folder = NodePath.join(root, id, version);
-  await NodeFSP.mkdir(NodePath.dirname(folder), { recursive: true });
-  const staging = await NodeFSP.mkdtemp(`${folder}.`);
+  const parent = NodePath.join(root, id);
+  await NodeFSP.mkdir(parent, { recursive: true });
+  // No version's name, so never taken for a copy.
+  const staging = await NodeFSP.mkdtemp(NodePath.join(parent, "incoming."));
   try {
-    for (const [file, content] of files) {
+    const { read, taken } = await unzip(archive, staging);
+    const raw = read.get("manifest.json");
+    if (!raw) throw new Error("The package has no manifest");
+    const original = JSON.parse(raw.toString("utf8").replace(/^\uFEFF/, "")) as Manifest;
+    let pageScript = "scient-page.js";
+    while (taken.has(pageScript)) pageScript = `scient-${pageScript}`;
+    const manifest = preparedManifest(original, key, pageScript);
+    const version = manifest.version as string;
+    if (compareVersions(version, offered) !== 0)
+      throw new Error("The package is not the version the store named");
+    const name = packageName(original, read) || id;
+    read.set("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2)));
+    read.set(pageScript, Buffer.from(PAGE_SCRIPT));
+    // Sandboxed pages have no extension APIs to complete, and may not load the script.
+    const sandboxed = names((original.sandbox as { pages?: unknown } | undefined)?.pages);
+    for (const [file, content] of read) {
+      const page =
+        /\.html?$/i.test(file) && !sandboxed.includes(file) && !sandboxed.includes(`/${file}`);
       const target = NodePath.join(staging, file);
       await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
-      await NodeFSP.writeFile(target, content);
+      const written = page ? withPageScript(content, pageScript) : content;
+      await asNew(NodeFSP.writeFile(target, written, { flag: "wx" }));
     }
+    const folder = NodePath.join(parent, version);
     await deleteFolder(folder);
     await moveFolder(staging, folder);
     // The store's own manifest stays beside it, for a later Scient that prepares it differently.
     await NodeFSP.writeFile(about(folder), JSON.stringify({ name, manifest: original }));
+    return { folder, version, name };
   } catch (error) {
     await deleteFolder(staging).catch(() => undefined);
+    // Only when nothing else of it is here.
+    await NodeFSP.rmdir(parent).catch(() => undefined);
     throw error;
   }
-  return { folder, version, name };
 }

@@ -93,7 +93,7 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
 
   const isOn = (profile: ExtensionProfile, id: string) => state.status(profile, id) === "on";
   /** Whether another session runs it or is about to: the copies on disk are then not this one's to delete. */
-  const isHeld = (id: string, by: Running) =>
+  const isHeld = (id: string, by: Running | undefined) =>
     [...running.values()].some(
       (each) => each !== by && (each.loaded.has(id) || each.starting.has(id)),
     );
@@ -158,27 +158,37 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
         }
       throw failure;
     };
+    /** The copies this start chose from: one that arrives meanwhile is not its to delete. */
+    const seen = new Set<string>();
+    const chosen = (found: ReadonlyArray<InstalledPackage>) => {
+      for (const { version } of found) seen.add(version);
+      return found;
+    };
     try {
       // Marked before the packages' turn ends: no other start may delete what this one loads.
       const found = await inPackages(async () => {
         const here = await copies(id);
         current.starting.add(id);
-        return here.length > 0 ? here : [await fetched(id)];
+        return chosen(here.length > 0 ? here : [await fetched(id)]);
       });
       const ran = await tryEach(found).catch(async (error: unknown) => {
         const fresh = await inPackages(async () => {
           // Another profile may have repaired it meanwhile, or be running it.
-          if (repaired.has(id)) return await copies(id);
+          if (repaired.has(id)) return chosen(await copies(id));
           if (isHeld(id, current)) throw error;
+          const again = await fetched(id);
           repaired.add(id);
-          return [await fetched(id)];
+          return chosen([again]);
         });
         return await tryEach(fresh);
       });
       current.opened.set(id, ran);
       current.loaded.add(id);
       await inPackages(async () => {
-        if (!isHeld(id, current)) await deleteOtherVersions(root, id, ran.version);
+        if (isHeld(id, current)) return;
+        const arrived = (await copies(id)).map((each) => each.version);
+        const kept = [ran.version, ...arrived.filter((version) => !seen.has(version))];
+        await deleteOtherVersions(root, id, kept);
       }).catch(() => undefined);
     } finally {
       current.starting.delete(id);
@@ -230,6 +240,8 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
   ) => {
     if (current && copy) {
       const api = await current.api;
+      // Held while it loads: another profile's removal must not delete the copy under it.
+      current.starting.add(id);
       try {
         const here = await NodeFSP.access(NodePath.join(copy.folder, "manifest.json")).then(
           () => true,
@@ -241,6 +253,7 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
         options.warn("An extension's settings could not be cleared by itself", error);
       }
       api.unload(id);
+      current.starting.delete(id);
       current.loaded.delete(id);
       current.failed.delete(id);
     }
@@ -278,11 +291,12 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
   const dropUnused = async () => {
     const folders = await NodeFSP.readdir(root).catch(() => [] as string[]);
     for (const id of folders)
-      if (!state.used(id))
-        await inPackages(async () => {
-          repaired.delete(id);
-          await deletePackage(root, id);
-        }).catch(() => undefined);
+      await inPackages(async () => {
+        // Asked in the packages' turn: a profile may have added it while this one waited.
+        if (state.used(id) || isHeld(id, undefined)) return;
+        repaired.delete(id);
+        await deletePackage(root, id);
+      }).catch(() => undefined);
   };
 
   return {
@@ -384,12 +398,12 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
     },
 
     /** What the profile has, on or off, as the Chrome Web Store's own page asks. */
-    async added(profile: ExtensionProfile) {
+    async added(session: Electron.Session, profile: ExtensionProfile) {
       const found: Array<{ id: string; name: string; version: string; on: boolean }> = [];
+      // In the session that asks first: one kept for an Undo may run an older copy.
+      const sessions = [running.get(session), ...sessionsOf(profile).map(([, each]) => each)];
       const ran = (id: string) =>
-        sessionsOf(profile)
-          .map(([, each]) => each.loaded.has(id) && each.opened.get(id))
-          .find(Boolean);
+        sessions.map((each) => each?.loaded.has(id) && each.opened.get(id)).find(Boolean);
       for (const id of state.ids(profile)) {
         // The copy that runs, not a newer one waiting for the next start.
         const copy = ran(id) || (await unpacked(id).catch(() => undefined));

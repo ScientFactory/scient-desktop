@@ -22,7 +22,7 @@ export async function answerStorePage(event: Electron.IpcMainInvokeEvent, raw: u
     return action === "status" ? "blocked_by_policy" : undefined;
   const { session } = tab.guest;
   const profile = { environmentId: identity.environmentId, profileId: identity.profileId };
-  const added = await extensions.added(profile);
+  const added = await extensions.added(session, profile);
   if (action === "added") return added.map(storePageInfo);
   if (typeof id !== "string" || !isExtensionId(id)) return undefined;
   const has = added.find((each) => each.id === id);
@@ -34,7 +34,7 @@ export async function answerStorePage(event: Electron.IpcMainInvokeEvent, raw: u
   }
   if (action === "add") {
     if (!(await extensions.set(session, profile, id, "on"))) return undefined;
-    const now = (await extensions.added(profile)).find((each) => each.id === id);
+    const now = (await extensions.added(session, profile)).find((each) => each.id === id);
     return now && storePageInfo(now);
   }
   if (action === "set")

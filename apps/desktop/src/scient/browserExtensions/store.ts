@@ -14,28 +14,29 @@ export interface StoreVersion {
   readonly version: string;
   readonly url: string;
 }
-export type Download = (url: string) => Promise<Response>;
+/** Asks an address. Before it goes on to another the server names, `follows` is asked about that one. */
+export type Download = (
+  url: string,
+  follows: (url: string) => boolean,
+) => Promise<{
+  readonly status: number;
+  readonly body: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+}>;
 
 /**
- * What a Google address answered, wherever it was sent on to, up to `limit` bytes. The length is
- * counted as it arrives: a server need not say it first.
+ * What a Google address answered, sent on only to other Google addresses, up to `limit` bytes. The
+ * length is counted as it arrives: a server need not say it first.
  */
 async function fetched(url: string, download: Download, limit: number): Promise<Buffer> {
-  const response = await download(url);
-  if (!response.ok) throw new Error(`The Chrome Web Store answered ${response.status}`);
-  if (!GOOGLE_HOSTS.test(response.url || url))
-    throw new Error("The Chrome Web Store sent the request elsewhere");
+  const { status, body } = await download(url, (to) => GOOGLE_HOSTS.test(to));
+  if (status < 200 || status > 299) throw new Error(`The Chrome Web Store answered ${status}`);
   const parts: Uint8Array[] = [];
-  const reader = response.body?.getReader();
-  for (let size = 0; reader;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel().catch(() => undefined);
-      throw new Error("The package is too large");
-    }
-    parts.push(value);
+  let size = 0;
+  // Leaving the loop early ends the download.
+  for await (const part of body) {
+    size += part.byteLength;
+    if (size > limit) throw new Error("The package is too large");
+    parts.push(part);
   }
   return Buffer.concat(parts);
 }

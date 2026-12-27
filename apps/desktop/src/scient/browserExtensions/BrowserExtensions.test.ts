@@ -128,16 +128,19 @@ const store =
   (offer: () => { version: string; file: Buffer } | undefined, count: () => void) =>
   async (url: string) => {
     const now = offer();
+    const answer = (body: Buffer) => ({ status: 200, body: [body] });
     if (url.includes("response=updatecheck"))
-      return new Response(
-        `<gupdate><app appid="${"a".repeat(32)}" status="error-unknownApplication"/>` +
-          (now
-            ? `<app appid="${id}" status="ok"><updatecheck codebase="https://clients2.googleusercontent.com/crx/${now.version}.crx" status="ok" version="${now.version}"/></app>`
-            : "") +
-          "</gupdate>",
+      return answer(
+        Buffer.from(
+          `<gupdate><app appid="${"a".repeat(32)}" status="error-unknownApplication"/>` +
+            (now
+              ? `<app appid="${id}" status="ok"><updatecheck codebase="https://clients2.googleusercontent.com/crx/${now.version}.crx" status="ok" version="${now.version}"/></app>`
+              : "") +
+            "</gupdate>",
+        ),
       );
     count();
-    return new Response(new Uint8Array(now?.file ?? Buffer.from("no")));
+    return answer(now?.file ?? Buffer.from("no"));
   };
 
 function setUp(
@@ -222,7 +225,9 @@ it("leaves a profile with nothing on alone, and keeps each profile's own choice"
   expect(await extensions.list(mainSession, main, undefined)).toMatchObject([
     { name: "One", status: "on" },
   ]);
-  expect(await extensions.added(main)).toEqual([{ id, name: "One", version: "1.0", on: true }]);
+  expect(await extensions.added(mainSession, main)).toEqual([
+    { id, name: "One", version: "1.0", on: true },
+  ]);
   expect(await extensions.list(otherSession, other, undefined)).toMatchObject([
     { status: "absent" },
   ]);
@@ -363,6 +368,21 @@ it("fetches a newer version beside the one running, and uses it from the next st
   expect(refusing.downloads).toBe(0);
   expect((await NodeFSP.readdir(versions())).sort()).toEqual(["1.11", "1.11.json"]);
   expect([compareVersions("1.10", "1.9"), compareVersions("2", "2.0.0")]).toEqual([1, 0]);
+
+  // One fetched while an older copy is still loading stays, for the next start.
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const slow = setUp({ version: "3.0", file: pack(zip(files("3.0"))), load: () => promise });
+  const waiting = slow.make();
+  const loading = fakeSession();
+  const started = waiting.set(loading, other, id, "on");
+  await vi.waitFor(() => expect(slow.asked).toEqual(["1.11"]));
+  await waiting.update();
+  resolve();
+  expect(await started).toBe(true);
+  expect(slow.version(loading)).toBe("1.11");
+  expect((await NodeFSP.readdir(versions())).sort()).toEqual(
+    ["1.11", "1.11.json", "3.0", "3.0.json"].sort(),
+  );
 });
 
 it("holds for the data a Clear keeps for Undo too, and forgets a removed profile", async () => {
@@ -439,6 +459,9 @@ it("opens only a package signed by the key it is named after, and unpacks it for
   await expect(install(old)).rejects.toThrow("can run");
   // A second manifest that a disk without case would write over the checked one.
   await expect(install(zip({ ...files("1.0"), "Manifest.JSON": "{}" }))).rejects.toThrow("twice");
+  // Nor two names that are one file once on a disk.
+  await expect(install(zip({ ...files("1.0"), "./page.js": "2" }))).rejects.toThrow("plain name");
+  await expect(install(zip({ ...files("1.0"), "a//b.js": "2" }))).rejects.toThrow("plain name");
   await expect(install(zip(files("1.1")))).rejects.toThrow("store named");
   expect(await NodeFSP.readdir(folder)).toEqual([]);
 
@@ -498,10 +521,15 @@ it("reads the store's offers by id, and grants only what a manifest names", asyn
   expect(mayHave(narrow, { origins: ["https://www.example.com/*"] })).toBe(true);
   expect(mayHave(narrow, { origins: ["https://example.com.evil.test/*"] })).toBe(false);
 
-  // An answer the store's address was sent elsewhere for is not the store's.
-  const elsewhere = async () =>
-    Object.defineProperty(new Response("<gupdate/>"), "url", { value: "https://other.test/" });
-  await expect(storeVersions([id], "152.0.0.0", elsewhere)).rejects.toThrow("elsewhere");
+  // The store's address is sent on only to another of Google's: the download asks before it goes.
+  const sentOn = (to: string) => async (_url: string, follows: (url: string) => boolean) => {
+    if (!follows(to)) throw new Error("elsewhere");
+    return { status: 200, body: [Buffer.from("<gupdate/>")] };
+  };
+  const ask = (to: string) => storeVersions([id], "152.0.0.0", sentOn(to));
+  await expect(ask("https://other.test/")).rejects.toThrow("elsewhere");
+  await expect(ask("https://google.com.other.test/")).rejects.toThrow("elsewhere");
+  expect((await ask("https://dl.google.com/crx")).size).toBe(0);
 });
 
 it("gives an extension, of what the library answers, only what its manifest names", () => {
@@ -543,6 +571,18 @@ it("gives an extension, of what the library answers, only what its manifest name
   const used = asker({ permissions: ["activeTab"] }, [[7, "https://bank.test"]]);
   expect(answerFor(used, "tabs.get", bank)).toEqual(bank);
   expect(answerFor(used, "tabs.get", tab("https://other.test/"))).toEqual(hidden);
+  // Not used at all, or on a page without a site of its own, it knows none.
+  const unused = asker({ permissions: ["activeTab"] }, [[8, "null"]]);
+  expect(answerFor(unused, "tabs.get", tab("not an address"))).toEqual(hidden);
+  expect(answerFor(unused, "tabs.get", { ...tab("data:text/html,x"), id: 8 })).toEqual({
+    ...hidden,
+    id: 8,
+  });
+  // A site it has is the whole site, whatever path its pattern ends in; a port it names is that one.
+  const whole = asker({ host_permissions: ["https://example.com/", "http://localhost:8080/*"] });
+  const [deep, port] = [tab("https://example.com/account?a=1"), tab("http://localhost:8080/a")];
+  expect(answerFor(whole, "tabs.query", [deep, port])).toEqual([deep, port]);
+  expect(answerFor(whole, "tabs.get", tab("http://localhost:9090/a"))).toEqual(hidden);
 
   // Events: the same, and one that would say nothing is not sent.
   const changed = (domain: string) => [{ removed: false, cookie: cookie(domain) }];
