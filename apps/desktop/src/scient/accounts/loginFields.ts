@@ -14,6 +14,8 @@ import {
 function fillLoginForm(
   values: {
     username?: string | undefined;
+    /** In place of `username`: the page's own, left as it is; the password goes only beside it. */
+    usernameExpected?: string | undefined;
     /** Another saved username for the page's second box: an email beside an ID, or the reverse. */
     otherUsername?: string | undefined;
     password?: string | undefined;
@@ -229,6 +231,13 @@ function fillLoginForm(
     // Never over what the user typed or cleared, and each box filled automatically once; but a
     // password Scient typed and the person left as it was (`passwordExpected`) is replaced.
     const passwordBox = detected.inputs[detected.password];
+    const usernameBox = detected.inputs[detected.username];
+    // The password chosen for the username the page shows never goes beside another one.
+    const named =
+      values.usernameExpected !== undefined && usernameBox?.value === values.usernameExpected
+        ? usernameBox
+        : undefined;
+    if (values.usernameExpected !== undefined && (!named || state?.edited.has(named))) continue;
     const replaceable = (input: HTMLInputElement) =>
       values.passwordExpected !== undefined &&
       !state?.edited.has(input) &&
@@ -240,6 +249,7 @@ function fillLoginForm(
       [...boxes, passwordBox, detected.inputs[detected.otp]].some(
         (input) =>
           input !== undefined &&
+          input !== named &&
           (Boolean(input.value) || state?.edited.has(input) || state?.filled.has(input)) &&
           !replaceable(input),
       )
@@ -256,7 +266,6 @@ function fillLoginForm(
       const input = boxes.find(fits(true)) ?? boxes.find(fits(false));
       if (input) targets.push([input, value]);
     }
-    const usernameBox = detected.inputs[detected.username];
     // The login the person chose goes in whole; an automatic fill whose username fits no box
     // fills nothing, never its password alone.
     const placed = targets.some(([, value]) => value === values.username);
@@ -268,6 +277,7 @@ function fillLoginForm(
     if (
       values.password !== undefined &&
       usernameBox?.value &&
+      usernameBox !== named &&
       usernameBox.value !== values.username &&
       !targets.some(([input]) => input === usernameBox)
     )
@@ -366,6 +376,7 @@ export const staySignedInScript = (origin: string) =>
 export const loginFillScript = (
   values: {
     username?: string | undefined;
+    usernameExpected?: string | undefined;
     otherUsername?: string | undefined;
     password?: string | undefined;
     otp?: string | undefined;
@@ -507,6 +518,20 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
           ),
       )
     : named;
+  const userEdited = inputs.some((input) => state.edited.has(input));
+  // The page's own username beside an empty password box, and nothing else filled in: what the
+  // person typed never goes, nor a change form's, whose password may be another one.
+  const usernameBox = fields.inputs[fields.username];
+  const prefilledUsername =
+    usernameBox?.value.trim() &&
+    fields.password !== -1 &&
+    fields.other === -1 &&
+    !fields.hujiStep &&
+    !newPassword &&
+    !userEdited &&
+    named.every((input) => input === usernameBox || !input.value)
+      ? usernameBox.value
+      : undefined;
   return {
     url: location.origin,
     documentId: state.documentId,
@@ -516,9 +541,10 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
       (setup ? ",setup" : "") +
       (codes ? ",codes" : "") +
       (newPassword ? ",new" : ""),
-    userEdited: inputs.some((input) => state.edited.has(input)),
+    userEdited,
     hasPassword: fields.password !== -1,
     hasValues: inputs.some((input) => Boolean(input.value)),
+    ...(prefilledUsername === undefined ? {} : { prefilledUsername }),
     boxes: [fields.username, fields.other].flatMap((index) => {
       const input = fields.inputs[index];
       return input ? [login.box(input)] : [];

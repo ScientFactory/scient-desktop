@@ -199,6 +199,35 @@ it.effect("keeps a page autofill filled from agents that may not use its sign-in
   }),
 );
 
+it.effect("says a tab isn't open, and blames profile access only for a tab that is", () =>
+  Effect.gen(function* () {
+    const refusal = (shown: PreviewAutomationStatus, tabId?: string, access?: "off") =>
+      authorizePreviewTab(scope, shown, tabId).pipe(
+        Effect.provideService(
+          AccountsService,
+          fakeAccounts({
+            profiles: [{ ...defaultBrowserProfileRecord(workId), ...(access ? { access } : {}) }],
+          }).service,
+        ),
+        Effect.flip,
+      );
+    // regression: after a restart gave tabs new IDs, an agent using an old one was told to have an
+    // Allowed profile's access changed. The browser answers for such a tab with none.
+    const { tabs: _tabs, ...rest } = status;
+    const none = { ...rest, tabId: null };
+    for (const shown of [none, status]) {
+      const gone = yield* refusal(shown, "tab-before-restart");
+      expect(gone.reason).toBe("not-found");
+      expect(gone.message).toContain("tab-before-restart is not open");
+      expect(gone.message).toContain("preview_status");
+    }
+    expect((yield* refusal(none)).message).toContain("preview_open");
+    // An open tab in an Off profile, or one an older browser didn't list, is still an access refusal.
+    expect((yield* refusal(status, "tab-current", "off")).message).toContain("Accounts & secrets");
+    expect((yield* refusal(rest, "tab-current")).message).toContain("Accounts & secrets");
+  }),
+);
+
 it.effect("a scheduled run's Preview check opens Accounts only with someone at a window", () =>
   Effect.gen(function* () {
     const storage = memoryStore();

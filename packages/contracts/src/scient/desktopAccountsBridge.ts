@@ -107,6 +107,12 @@ export interface DesktopLoginForm {
   readonly userEdited: boolean;
   readonly hasPassword: boolean;
   readonly hasValues: boolean;
+  /**
+   * The username the page itself put beside an empty password box, as Microsoft's password step
+   * does, when nothing else holds a value and the person typed nothing: only that login's password
+   * may go in (`DesktopSignInFill.usernameExpected`). Absent on older desktops.
+   */
+  readonly prefilledUsername?: string;
   /** The page's username box, then its second one: what each accepts. */
   readonly boxes: ReadonlyArray<DesktopLoginBox>;
   /** The page also offers something to keep: a 2FA setup's key. Absent from older desktops. */
@@ -166,6 +172,11 @@ export interface DesktopSignInFill {
   /** Submit a complete sign-in after filling it. */
   readonly submit?: boolean;
   readonly username?: string;
+  /**
+   * In place of `username`: the page's own (`DesktopLoginForm.prefilledUsername`), left as it is.
+   * The password goes in only while its username box still holds exactly this.
+   */
+  readonly usernameExpected?: string;
   /** Another saved username for the page's second box: an email beside an ID, or the reverse. */
   readonly otherUsername?: string;
   readonly password?: string;

@@ -65,6 +65,75 @@ it("fills through native setters and input/change events while refusing a change
   expect(events).toEqual(["input", "change", "input", "change", "input", "change"]);
 });
 
+it("fills the empty password beside the username the page already holds, and only that one", () => {
+  // Microsoft's password step: the email in a text box moved out of sight, the password on show.
+  using f = fixture(
+    '<form><div aria-hidden="true"><input type="text" name="loginfmt" tabindex="-1"></div><input type="password" name="passwd" autocomplete="current-password"><button type="submit">Sign in</button></form>',
+  );
+  using _detection = {
+    [Symbol.dispose]: installLoginFormDetection(
+      () => true,
+      () => {},
+    ),
+  };
+  const [email, password] = f.inputs as [HTMLInputElement, HTMLInputElement];
+  const secret = NodeCrypto.randomUUID();
+  const page = "Ada@Example.com";
+  const report = () => window.eval(loginFormReportScript);
+  const fill = (usernameExpected: string) =>
+    window.eval(
+      loginFillScript({ usernameExpected, password: secret }, location.origin, {
+        documentId: loginDocumentState()!.documentId,
+        automatic: true,
+      }),
+    );
+  // Nothing filled in, or a password already there: no username to match.
+  expect(report()).not.toHaveProperty("prefilledUsername");
+  email.value = page;
+  password.value = "typed";
+  expect(report()).not.toHaveProperty("prefilledUsername");
+  password.value = "";
+  expect(report()).toMatchObject({ hasValues: true, prefilledUsername: page });
+  // The page names someone else by the time the password arrives: it gets nothing.
+  email.value = "bob@example.com";
+  expect(fill(page)).toBe(false);
+  expect(password.value).toBe("");
+  email.value = page;
+  let touched = 0;
+  email.addEventListener("input", () => touched++);
+  expect(fill(page)).toBe(true);
+  expect([email.value, password.value === secret, touched]).toEqual([page, true, 0]);
+  // Once per box, however it was emptied.
+  password.value = "";
+  expect(fill(page)).toBe(false);
+});
+
+it("never reports a username the person typed, or one on a change-password form", () => {
+  for (const [html, typed] of [
+    ['<form><input name="username" value="ada"><input type="password"></form>', true],
+    [
+      '<form><input name="username" value="ada"><input type="password" autocomplete="current-password"><input type="password" autocomplete="new-password"></form>',
+      false,
+    ],
+  ] as const) {
+    using f = fixture(html);
+    using _detection = {
+      [Symbol.dispose]: installLoginFormDetection(
+        () => true,
+        () => {},
+      ),
+    };
+    if (typed) {
+      const event = new Event("input", { bubbles: true });
+      Object.defineProperty(event, "isTrusted", { value: true });
+      f.inputs[0]!.dispatchEvent(event);
+    }
+    const report = window.eval(loginFormReportScript);
+    expect(report).toMatchObject({ hasPassword: true, hasValues: true });
+    expect(report).not.toHaveProperty("prefilledUsername");
+  }
+});
+
 it("captures trusted submit controls and Enter once, after guest permission and a nonempty password", () => {
   using f = fixture();
   let permitted = false;

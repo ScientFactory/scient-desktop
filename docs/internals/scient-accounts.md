@@ -1140,7 +1140,10 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
   Each saved username goes only into a box it fits (`fillChoice`, `loginValueFits`): an email box,
   by its type, autocomplete, name or a label that names only an email, takes only an email, so an
   ID login never fills a university's email tab. When no saved username fits the username box,
-  nothing fills: a password never goes in without its own username. An email box in a form that only
+  nothing fills: a password never goes in without its own username. A username the page itself put
+  beside an empty password box (`prefilledUsername`; Microsoft keeps it in a box out of sight) takes
+  only the password saved for that username, while the box still holds it, and is never submitted by
+  itself: a page confirming something else looks the same. An email box in a form that only
   signs up or subscribes takes no saved username (`joins` in `scientLoginFields.ts`). A connection's
   dialog tab is the person's (`agentControlsTab`), but a code there is left to its own sign-in. The address bar's key still
   offers every login, and the person's choice there goes in whole.

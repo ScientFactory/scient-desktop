@@ -140,6 +140,15 @@ export const authorizePreviewTab = Effect.fn("AccountsAgent.authorizePreviewTab"
   const accounts = yield* AccountsService;
   const session = yield* accounts.forSession(scope, profileIds(status));
   const tab = status.tabs?.find((item) => item.tabId === (tabId ?? status.tabId));
+  // A tab that isn't there says nothing about access. The browser answers for one with no tab at
+  // all; only an older one names a tab without listing it.
+  if (!tab && (status.tabs || status.tabId === null))
+    return yield* new AccountsError({
+      reason: "not-found",
+      message: tabId
+        ? `Browser tab ${tabId} is not open in this conversation. Tabs get new IDs when Scient restarts. Call preview_status for the open tabs.`
+        : "No browser tab is open in this conversation. Call preview_open first.",
+    });
   if (!tab || !profileVisible(session)(tab.profileId)) return yield* profileUnavailable();
   // What the user types while signing in is theirs: no agent reads or drives that tab, the one
   // that started the sign-in included, and a university's own sign-in pages stay closed after.
