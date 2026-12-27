@@ -16,7 +16,7 @@ export interface EffectiveUserSkillPolicy {
 }
 
 /** The plugin of an Agent Plugins package skill (id `plugin.<plugin>.<folder>`), if it is one. */
-const pluginPackageOf = (release: SkillReleaseRef): string | undefined => {
+export const pluginPackageOf = (release: SkillReleaseRef): string | undefined => {
   const match = /^addon:([^@]+)@/u.exec(release.origin);
   return match?.[1] !== undefined && release.id.startsWith(`plugin.${match[1]}.`)
     ? match[1]

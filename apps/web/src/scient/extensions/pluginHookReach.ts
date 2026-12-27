@@ -81,7 +81,7 @@ export function hookPluginsFor(
   return found;
 }
 
-/** Hook plugins the previous agent lists and the next one does not. */
+/** Hook plugins with an event the previous agent runs and the next one does not. */
 export function hookPluginsLostOnSwitch(
   previous: ServerProvider | undefined,
   next: ServerProvider | undefined,
@@ -90,9 +90,12 @@ export function hookPluginsLostOnSwitch(
   if (previous === undefined || next === undefined || previous.instanceId === next.instanceId)
     return [];
   const kept = hookPluginsFor(next, scientPlugins);
-  return hookPluginsFor(previous, scientPlugins).filter(
-    (plugin) => !kept.some((other) => isSamePlugin(other, plugin)),
-  );
+  return hookPluginsFor(previous, scientPlugins).flatMap((plugin) => {
+    // One plugin may give each agent different events: Claude Code's file and a package's own.
+    const still = kept.find((other) => isSamePlugin(other, plugin))?.events ?? [];
+    const events = plugin.events.filter((event) => !still.includes(event));
+    return events.length === 0 ? [] : [{ ...plugin, events }];
+  });
 }
 
 /** Enabled installations advertising support for this Scient package's hooks. */

@@ -1,4 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- One test starts a real child process.
+import * as NodeChildProcess from "node:child_process";
+
 import { describe, expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   agentProcessEnvironment as buildEnvironment,
@@ -133,6 +137,29 @@ describe("agent process environment", () => {
     expect(environment).not.toHaveProperty("T3CODE_OTLP_HEADERS");
   });
 
+  it("finds a Windows variable however it was written", () => {
+    const configured = {
+      baseEnv: { LAB_MODE: "inherited", Path: "C:\\bin", claude_config_dir: "D:\\claude" },
+      instanceEnvironment: [
+        { name: "lab_mode", value: "first", sensitive: false },
+        { name: "Lab_Mode", value: "configured", sensitive: false },
+      ],
+    };
+    const windows = agentProcessEnvironment({ ...configured, platform: "win32" });
+    expect(windows).toEqual({
+      LAB_MODE: "configured",
+      PATH: "C:\\bin",
+      CLAUDE_CONFIG_DIR: "D:\\claude",
+      NO_PROXY: "127.0.0.1,localhost,::1",
+    });
+    // Elsewhere the spellings are different variables.
+    expect(agentProcessEnvironment(configured)).toMatchObject({
+      LAB_MODE: "inherited",
+      lab_mode: "first",
+      Lab_Mode: "configured",
+    });
+  });
+
   it("keeps Scient's loopback endpoints out of an inherited proxy", () => {
     const environment = agentProcessEnvironment({
       baseEnv: { HTTPS_PROXY: "http://proxy.corp:3128", NO_PROXY: "corp.internal, localhost" },
@@ -167,10 +194,21 @@ describe("agent process environment", () => {
     );
     expect(merged).toEqual(env);
     // Windows: one variable per case-insensitive name, never a masked duplicate.
-    const windows = withoutInheritedEnvironment({ Path: "C:\\bin" }, "win32", {
-      PATH: "C:\\bin",
-      T3CODE_PORT: "1",
-    });
-    expect(windows).toEqual({ Path: "C:\\bin", T3CODE_PORT: undefined });
+    const parent = { PATH: "C:\\old", LAB_MODE: "inherited", T3CODE_PORT: "1" };
+    const windows = withoutInheritedEnvironment(
+      { Path: "C:\\bin", lab_mode: "configured" },
+      "win32",
+      parent,
+    );
+    expect(windows).toEqual({ PATH: "C:\\bin", LAB_MODE: "configured", T3CODE_PORT: undefined });
+    // What a real child gets from Node there.
+    if (HostProcess.Platform.defaultValue() === "win32") {
+      const child = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["-p", "[process.env.lab_mode, process.env.T3CODE_PORT].join()"],
+        { env: { ...parent, ...windows }, encoding: "utf8" },
+      );
+      expect(child.stdout.trim()).toBe("configured,");
+    }
   });
 });

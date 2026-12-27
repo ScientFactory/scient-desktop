@@ -1,48 +1,138 @@
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "../baseSchemas.ts";
 
+/** The most of an author or repository that is recorded as text. */
+export const AGENT_PLUGIN_AUTHOR_LENGTH = 500;
+export const AGENT_PLUGIN_REPOSITORY_LENGTH = 2000;
+
+const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
+
 /** What an Agent Plugins (agent-plugins.org) package's `plugin.json` says it is. */
 export const AgentPluginIdentity = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   /** The Agent Plugins version the package targets. */
   specVersion: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
-  author: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(500))),
-  repository: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2000))),
+  author: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(AGENT_PLUGIN_AUTHOR_LENGTH)),
+  ),
+  /**
+   * Set when `author` is only the beginning of a long one: SHA-256 of all of it, in the form it is
+   * compared in. A field of its own, so no author can be written to look like it.
+   */
+  authorSha256: Schema.optional(Sha256Hex),
+  repository: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(AGENT_PLUGIN_REPOSITORY_LENGTH)),
+  ),
+  /** The same for `repository`. */
+  repositorySha256: Schema.optional(Sha256Hex),
 });
 export type AgentPluginIdentity = typeof AgentPluginIdentity.Type;
 
-const comparable = (text: string) =>
+export const comparableAgentPluginAuthor = (text: string) => text.trim().toLowerCase();
+
+/** One repository, however it is written: `git+https://…/x.git`, `http://…/x/`, `git@host:o/x`. */
+export const comparableAgentPluginRepository = (text: string) =>
   text
     .trim()
     .toLowerCase()
     .replace(/\/+$/u, "")
-    .replace(/\.git$/u, "");
-
-/** One repository, however it is written: `git+https://…/x.git`, `http://…/x/`, `git@host:o/x`. */
-const comparableRepository = (text: string) =>
-  comparable(text)
+    .replace(/\.git$/u, "")
     .replace(/^git\+/u, "")
     .replace(/^[a-z][a-z0-9+.-]*:\/\//u, "")
     .replace(/^[^/@]+@/u, "")
     .replace(/^([^/:]+):(?!\d+(?:\/|$))/u, "$1/");
 
+/** A stated author or repository as it compares. Only two of one kind can be equal. */
+const AgentPluginMakerValue = Schema.Union([
+  Schema.Struct({ text: Schema.String }),
+  Schema.Struct({ sha256: Sha256Hex }),
+  /** Stated, but an earlier version kept only its beginning: it equals nothing. */
+  Schema.Struct({ cut: Schema.Literal(true) }),
+]);
+type AgentPluginMakerValue = typeof AgentPluginMakerValue.Type;
+
+/** Who a package says made it. Empty for one that names no maker. */
+export const AgentPluginMaker = Schema.Struct({
+  author: Schema.optional(AgentPluginMakerValue),
+  repository: Schema.optional(AgentPluginMakerValue),
+});
+export type AgentPluginMaker = typeof AgentPluginMaker.Type;
+
+const makerValue = (
+  text: string | undefined,
+  sha256: string | undefined,
+  limit: number,
+  comparable: (text: string) => string,
+): AgentPluginMakerValue | undefined => {
+  if (sha256 !== undefined) return { sha256 };
+  if (text === undefined) return undefined;
+  return text.length >= limit ? { cut: true } : { text: comparable(text) };
+};
+
+export const agentPluginMakerOf = (
+  identity: Omit<AgentPluginIdentity, "name" | "specVersion">,
+): AgentPluginMaker => {
+  const author = makerValue(
+    identity.author,
+    identity.authorSha256,
+    AGENT_PLUGIN_AUTHOR_LENGTH,
+    comparableAgentPluginAuthor,
+  );
+  const repository = makerValue(
+    identity.repository,
+    identity.repositorySha256,
+    AGENT_PLUGIN_REPOSITORY_LENGTH,
+    comparableAgentPluginRepository,
+  );
+  return {
+    ...(author === undefined ? {} : { author }),
+    ...(repository === undefined ? {} : { repository }),
+  };
+};
+
+export const statesNoAgentPluginMaker = (maker: AgentPluginMaker) =>
+  maker.author === undefined && maker.repository === undefined;
+
+const compareMakerValues = (left: AgentPluginMakerValue, right: AgentPluginMakerValue) => {
+  if ("cut" in left || "cut" in right) return "unknown";
+  const same =
+    "text" in left
+      ? "text" in right && left.text === right.text
+      : "sha256" in right && left.sha256 === right.sha256;
+  return same ? "same" : "different";
+};
+
 /**
- * Whether two packages are the same plugin, in any version. Names are not globally unique, so a
- * different repository, or a different author when a repository is missing, means another plugin.
+ * Whether two makers are one: they share a repository, or an author when a repository is missing.
+ * `unknown` when nothing both state can be compared, as an author with a repository.
+ */
+export const compareAgentPluginMakers = (
+  left: AgentPluginMaker,
+  right: AgentPluginMaker,
+): "same" | "different" | "unknown" => {
+  if (left.repository !== undefined && right.repository !== undefined)
+    return compareMakerValues(left.repository, right.repository);
+  if (left.author === undefined || right.author === undefined) return "unknown";
+  return compareMakerValues(left.author, right.author);
+};
+
+/** What two packages say of being the same plugin, in any version. Names are not globally unique. */
+const compareAgentPlugins = (
+  left: AgentPluginIdentity | undefined,
+  right: AgentPluginIdentity | undefined,
+) =>
+  left === undefined || right === undefined || left.name !== right.name
+    ? "different"
+    : compareAgentPluginMakers(agentPluginMakerOf(left), agentPluginMakerOf(right));
+
+/**
+ * Whether an agent's own copy of a package counts as Scient's. Nothing is replaced on this answer,
+ * so packages of one name that name no maker count as one, and a server or hook is not run twice.
  */
 export const isSameAgentPlugin = (
   left: AgentPluginIdentity | undefined,
   right: AgentPluginIdentity | undefined,
-): boolean => {
-  if (left === undefined || right === undefined || left.name !== right.name) return false;
-  if (left.repository !== undefined && right.repository !== undefined)
-    return comparableRepository(left.repository) === comparableRepository(right.repository);
-  return (
-    left.author === undefined ||
-    right.author === undefined ||
-    comparable(left.author) === comparable(right.author)
-  );
-};
+): boolean => compareAgentPlugins(left, right) !== "different";
 
 /** A name from a package file (field, server, hook event or skill), shown as written. */
 const NoteSubject = Schema.String.check(Schema.isMaxLength(200));

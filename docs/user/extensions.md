@@ -370,11 +370,22 @@ standard package's hooks only. Hooks in Claude Code's own format run in Claude.
 Use the plugin switch to turn the Scient copy off or on. **Remove** also
 deletes the data shared by its local servers and hooks. Its installed files, and
 those of a version you updated, go when Scient next starts, because an open
-conversation may still use them. Updates keep that data and the sign-in and
-switch of each unchanged connector. If you add a different plugin with the same
-name, Scient asks whether to replace the first one. Replacing removes its saved data
-and sign-ins. If either plugin changes while you decide, Scient stops the
-installation so you can review the change and try again.
+conversation may still use them. Updates keep that data and what you
+set for each connector: on or off, its agents, its projects and headers that are not
+secret. They keep its sign-in and keys too, unless the plugin moves the service to
+another address: then you sign in again. One you removed stays removed when you update
+the plugin, and when you remove the plugin and add it again. To get it back, use
+**Undo**, or install the version you have once more. If you remove a plugin and later add
+the same one, your connector and skill settings come back, but not the sign-ins and keys.
+
+If you add a different plugin with the same name, Scient asks whether to replace the first
+one. The same repository shows that it is the same plugin, or the same author when one of
+the two names no repository. So a new version that still names one of them can be enough.
+Scient also asks when it cannot tell: when the new version names neither the author nor the
+repository that an earlier one named, or when no version ever named one and you add it from
+another folder. Replacing removes the first plugin's saved data, sign-ins, and connector and skill settings. If either plugin
+changes while you decide, Scient stops the installation so you can review the change and try
+again.
 
 **Yours** also shows the plugins, apps and MCP servers that each agent manages in
 its own configuration. **Works with** names the agent. Scient lists them so

@@ -52,8 +52,13 @@ const SKILL_TRAILING_END = String.raw`\s|$|${SCRIPT_PUNCTUATION.source}`;
 export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=${SKILL_TRAILING_END}))`;
 // Amounts and ranges of them (`$20k`, `$40mn`, `$50-100k`) are money, as in composerTrigger.ts.
 const AMOUNT = String.raw`[0-9][0-9_]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
+// Agent Skills names have letters of any script (`$résumé`, `$数据`). Other currency signs take only
+// ASCII ones: `¥一百` is an amount, and Codex is sent `$` for the sign of whatever matches here.
+// After an emphasis marker the emphasis must also close behind such a name (`**$数据**`): in
+// `$a + *$是` the `$` closes a formula and the next word follows without a space.
+const SKILL_SIGN = String.raw`\p{Sc}(?:(?![a-zA-Z0-9:_-]*(?![a-zA-Z0-9])[\p{L}\p{N}])|(?<=(?<![*~])\$)|(?<=\$)(?=[\p{L}\p{N}:_-]+[*~]))`;
 // Bold, italic and strikethrough markers may wrap a skill (`**$review**`), as they do a file link.
-const SKILL_MENTION_SOURCE = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
+const SKILL_MENTION_SOURCE = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)${SKILL_SIGN}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[\p{L}\p{N}:_-]*\p{L})([\p{L}\p{N}][\p{L}\p{N}_-]*(?::[\p{L}\p{N}_-]+)*)`;
 // Keep bare `$name` and `$name:` unchipped at end-of-input while typing.
 const SKILL_TOKEN_REGEX = new RegExp(
   `${SKILL_MENTION_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,

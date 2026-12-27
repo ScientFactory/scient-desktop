@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import {
+  addonSkillReleaseFromFiles,
   catalogByReleaseKey,
   loadSkillCatalog,
   loadSkillRelease,
@@ -88,6 +89,40 @@ describe("Scient skill releases", () => {
         "different-directory",
       ),
     ).toThrow("match its parent directory");
+  });
+
+  it("takes names in any script, spelled as Unicode likes, and refuses what the spec refuses", () => {
+    const named = (name: string, directory = name) =>
+      parseSkillDocument(`---\nname: ${name}\ndescription: d\n---\nInstructions\n`, directory)
+        .metadata.name;
+    const decomposed = "re\u0301sume\u0301";
+    for (const name of ["résumé", "数据", "анализ-данных", "a1", "ß", "数".repeat(64)])
+      expect(named(name), name).toBe(name);
+    // One name, whichever way the folder or the file writes its accents.
+    expect(named(decomposed)).toBe("résumé");
+    expect(named("résumé", decomposed)).toBe("résumé");
+    expect(
+      addonSkillReleaseFromFiles(
+        decomposed,
+        {
+          "SKILL.md": new TextEncoder().encode(
+            "---\nname: résumé\ndescription: d\n---\nInstructions\n",
+          ),
+        },
+        { addonId: "lab", addonVersion: "1.0.0", category: "Lab" },
+      ).id,
+    ).toBe("plugin.lab.résumé");
+    for (const name of [
+      "Résumé",
+      "-数据",
+      "数据-",
+      "数--据",
+      "数_据",
+      "数 据",
+      "a.b",
+      "数".repeat(65),
+    ])
+      expect(() => named(name), name).toThrow("Skill name must be");
   });
 
   it("loads an immutable release with a reproducible digest and complete resources", async () => {

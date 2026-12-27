@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 
 import { openZipArchive } from "../../../zipArchive.ts";
 import type { LocalLaunchTemplate } from "./LocalConnectorLaunch.ts";
+import { ownEntry } from "./ownEntry.ts";
 import type { TokenRecipe } from "./serviceTokens.ts";
 
 const MANIFEST_FILE = "manifest.json";
@@ -470,13 +471,13 @@ export const bundleLaunch = Effect.fn("LocalConnectorBundle.launch")(function* (
   ) {
     let usesSecret = false;
     const filled = template.replace(/\$\{([^}]+)\}/g, (match, name: string) => {
-      if (!name.startsWith("user_config.")) return variables[name] ?? match;
+      if (!name.startsWith("user_config.")) return ownEntry(variables, name) ?? match;
       const key = name.slice("user_config.".length);
       if (sensitive.has(key)) {
         usesSecret = true;
-        return input.answers[key] === undefined ? "" : SECRET_MARKER(key);
+        return ownEntry(input.answers, key) === undefined ? "" : SECRET_MARKER(key);
       }
-      const value = input.answers[key];
+      const value = ownEntry(input.answers, key);
       return value === undefined ? "" : text(value);
     });
     if (usesSecret && where === "args") {
@@ -490,7 +491,7 @@ export const bundleLaunch = Effect.fn("LocalConnectorBundle.launch")(function* (
   const filledArgs: string[] = [];
   for (const arg of args) {
     const whole = /^\$\{user_config\.([^}]+)\}$/.exec(arg)?.[1];
-    const value = whole === undefined ? undefined : input.answers[whole];
+    const value = whole === undefined ? undefined : ownEntry(input.answers, whole);
     if (whole !== undefined && !sensitive.has(whole)) {
       // A whole-argument answer with several values becomes one argument per value; an
       // unanswered optional one is left out rather than passed as an empty argument.
@@ -514,7 +515,7 @@ export const bundleLaunch = Effect.fn("LocalConnectorBundle.launch")(function* (
       : resolvedCommand;
   const secrets: Record<string, string> = {};
   for (const key of sensitive) {
-    const value = input.answers[key];
+    const value = ownEntry(input.answers, key);
     if (typeof value === "string" && value.length > 0) secrets[key] = value;
   }
   return {

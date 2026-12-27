@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 
 import { compareStrings, type SkillRelease } from "./model.ts";
 import { loadPersonalSkillRelease } from "./release.ts";
+import { normalizeSkillName } from "./skillDocument.ts";
 
 export const MAX_PERSONAL_SKILLS = 200;
 export const MAX_PERSONAL_SKILL_BYTES = 100 * 1024 * 1024;
@@ -27,6 +28,15 @@ const frozen = (catalog: PersonalSkillCatalog): PersonalSkillCatalog =>
     releases: Object.freeze([...catalog.releases]),
     diagnostics: Object.freeze(catalog.diagnostics.map((item) => Object.freeze({ ...item }))),
   });
+
+const isSameFolder = async (root: string, left: string, right: string): Promise<boolean> => {
+  const [one, other] = await Promise.all(
+    [left, right].map((name) =>
+      NodeFSP.lstat(NodePath.join(root, name), { bigint: true }).catch(() => undefined),
+    ),
+  );
+  return one !== undefined && other !== undefined && one.ino === other.ino && one.dev === other.dev;
+};
 
 /**
  * Every skill folder in Scient's personal skills folder. Each folder is checked on its own, so
@@ -73,6 +83,17 @@ export async function loadPersonalSkillCatalog(root: string): Promise<PersonalSk
       break;
     }
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    // Everything finds a personal skill's folder by its name, so both need one spelling. Windows
+    // and Linux keep folders apart that differ only in how Unicode writes `é`.
+    const name = normalizeSkillName(entry.name);
+    if (name !== entry.name && !(await isSameFolder(rootPath, entry.name, name))) {
+      diagnostics.push({
+        code: "invalid-skill",
+        path: entry.name,
+        message: `This folder's name is spelled with other Unicode characters. Rename it to “${name}”.`,
+      });
+      continue;
+    }
     try {
       const release = await loadPersonalSkillRelease(NodePath.join(rootPath, entry.name));
       if (totalBytes + release.snapshotBytes > MAX_PERSONAL_SKILL_BYTES) {

@@ -654,6 +654,11 @@
       "purpose": "Leave connector and plugin folders to the connector path when adding skills."
     },
     {
+      "path": "apps/server/src/scient/skills/ScientSkillPolicy.ts",
+      "anchor": "settlePluginChoices",
+      "purpose": "Keep the skill choices made for a plugin with that plugin, not with another of the same name."
+    },
+    {
       "path": "apps/server/src/provider/ScientAwareness.ts",
       "anchor": "buildScientConnectorsAwareness",
       "purpose": "Offer agents to build a connector when none reaches a service, or to fix one that fails."

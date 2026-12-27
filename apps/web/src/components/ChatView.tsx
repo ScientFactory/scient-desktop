@@ -93,7 +93,7 @@ import { tokenLimitBannerItems, deriveTokenLimitNotice } from "../scient/chat/to
 import { resolveStaleDraftDefaultModelSelection } from "../lib/chatThreadActions";
 
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
-import { resolveThreadWorkspaceRoot } from "./ChatView.logic";
+import { resolveNextProviderStatus, resolveThreadWorkspaceRoot } from "./ChatView.logic";
 import { useStopGeneration } from "../scient/chat/useStopGeneration";
 import { useEffectiveActiveProviderSkills } from "../scient/skills/useEffectiveActiveProviderSkills";
 import {
@@ -2087,11 +2087,11 @@ function ChatViewContent(props: ChatViewProps) {
             (activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId),
         )
       : undefined,
-    // `activeProviderStatus` stays with a started thread's agent until the next message moves it.
-    next:
-      providerStatuses.find((status) => status.instanceId === selectedProviderByThreadId) ??
-      activeProviderStatus ??
-      undefined,
+    next: resolveNextProviderStatus(
+      providerStatuses,
+      selectedProviderByThreadId,
+      activeProviderStatus,
+    ),
   });
   // SCIENT-FORK:END
   const supportsConversationRollback =

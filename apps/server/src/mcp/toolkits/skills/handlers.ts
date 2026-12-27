@@ -1,4 +1,5 @@
 import {
+  normalizeSkillName,
   readSkillResource,
   skillReleaseKey,
   toSkillReleaseSummary,
@@ -20,6 +21,11 @@ import {
 
 const compareStrings = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
+
+const named = <Input extends { readonly name: string }>(input: Input): Input => ({
+  ...input,
+  name: normalizeSkillName(input.name),
+});
 
 const toolError = (
   code: ConstructorParameters<typeof ScientSkillToolError>[0]["code"],
@@ -51,8 +57,9 @@ function summary(
 }
 
 const resolveAllowedRelease = Effect.fn("ScientSkillsToolkit.resolveAllowedRelease")(function* (
-  requestedName: string,
+  givenName: string,
 ) {
+  const requestedName = normalizeSkillName(givenName);
   const skillScope = yield* requireSkillScope();
   if (skillScope.catalog?.status === "pending") {
     return yield* toolError(
@@ -62,7 +69,7 @@ const resolveAllowedRelease = Effect.fn("ScientSkillsToolkit.resolveAllowedRelea
   }
   const matches = skillScope.skills.filter((skill) => skill.name === requestedName);
   if (matches.length === 0) {
-    if (skillScope.disabledSkillNames?.has(requestedName.trim().toLowerCase())) {
+    if (skillScope.disabledSkillNames?.has(requestedName.toLowerCase())) {
       return yield* toolError("not-found", `${requestedName} is turned off for this project.`);
     }
     const nearest = nearestSkillNames(
@@ -371,8 +378,8 @@ export const ScientSkillsToolkitHandlersLive = ScientSkillsToolkit.toLayer(
           ),
         ),
       scient_skill_read_resource: readScientSkillResourceForInvocation,
-      scient_skill_save: (input) => savePersonalSkillForInvocation(personal, input),
-      scient_skill_read: (input) => readPersonalSkillForInvocation(personal, input),
+      scient_skill_save: (input) => savePersonalSkillForInvocation(personal, named(input)),
+      scient_skill_read: (input) => readPersonalSkillForInvocation(personal, named(input)),
     } satisfies Parameters<typeof ScientSkillsToolkit.toLayer>[0];
   }),
 );

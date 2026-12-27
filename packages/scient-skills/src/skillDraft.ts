@@ -1,19 +1,25 @@
 import { Document, parseDocument } from "yaml";
 
-import { FRONTMATTER_PATTERN, parseSkillDocument, SKILL_NAME_PATTERN } from "./skillDocument.ts";
+import {
+  FRONTMATTER_PATTERN,
+  isSkillName,
+  normalizeSkillName,
+  parseSkillDocument,
+} from "./skillDocument.ts";
 
 /** A skill name made from any text: lowercase words joined by hyphens, at most 64 characters. */
 export function skillNameFrom(text: string): string | undefined {
-  const slug = text
+  const words = text
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/gu, "")
+    // Latin letters lose their accents; in other scripts a mark makes another letter.
+    .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1")
     .toLowerCase()
+    .normalize("NFKC")
     .replace(/\.(md|markdown|txt|skill|zip)$/u, "")
-    .replace(/[^a-z0-9]+/gu, "-")
-    .replace(/^-+|-+$/gu, "")
-    .slice(0, 64)
-    .replace(/-+$/u, "");
-  return slug.length > 0 ? slug : undefined;
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/gu, "");
+  const slug = Array.from(words).slice(0, 64).join("").replace(/-+$/u, "");
+  return isSkillName(slug) ? slug : undefined;
 }
 
 export type SkillDraft =
@@ -63,10 +69,8 @@ export function prepareSkillDocument(document: string, fallbackName: string): Sk
   const fields = record as Record<string, unknown>;
   const description = typeof fields.description === "string" ? fields.description.trim() : "";
   const given = typeof fields.name === "string" ? fields.name.trim() : "";
-  const name =
-    (SKILL_NAME_PATTERN.test(given) && given.length <= 64 ? given : undefined) ??
-    skillNameFrom(given) ??
-    fallback;
+  const asGiven = normalizeSkillName(given);
+  const name = (isSkillName(asGiven) ? asGiven : undefined) ?? skillNameFrom(given) ?? fallback;
   if (description.length === 0) {
     return {
       status: "needs-agent",
@@ -84,7 +88,7 @@ export function prepareSkillDocument(document: string, fallbackName: string): Sk
   if (!name) return { status: "needs-agent", reason: "It has no usable name." };
   const notes: string[] = [];
   let fixed = contents;
-  if (name !== given) {
+  if (name !== asGiven) {
     header.set("name", name);
     fixed = `---\n${header.toString()}---\n${contents.slice(match[0].length)}`;
     notes.push(

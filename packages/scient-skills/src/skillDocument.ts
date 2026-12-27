@@ -4,7 +4,20 @@ import type { AgentSkillMetadata } from "./model.ts";
 
 const MAX_SKILL_DOCUMENT_BYTES = 256 * 1024;
 export const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
-export const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const SKILL_NAME_PATTERN = /^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u;
+
+/** One spelling of a skill name: Unicode writes `é` as one character or as two. */
+export const normalizeSkillName = (name: string): string => name.trim().normalize("NFKC");
+
+/**
+ * The Agent Skills name rule (agentskills.io/specification): 1-64 lowercase Unicode letters and
+ * digits, with single hyphens between them. Checked on the normalized name, as Scient Agent does.
+ */
+export const isSkillName = (name: string): boolean =>
+  Array.from(name).length <= 64 &&
+  name === name.toLowerCase() &&
+  name === normalizeSkillName(name) &&
+  SKILL_NAME_PATTERN.test(name);
 
 export interface ParsedSkillDocument {
   readonly metadata: AgentSkillMetadata;
@@ -70,13 +83,13 @@ export function parseSkillDocument(contents: string, directoryName: string): Par
     throw new SkillDocumentError("SKILL.md frontmatter must be a mapping.");
   }
   const record = frontmatter as Record<string, unknown>;
-  const name = optionalTrimmedString(record, "name", 64);
-  if (name === undefined || !SKILL_NAME_PATTERN.test(name)) {
+  const name = normalizeSkillName(optionalTrimmedString(record, "name", 512) ?? "");
+  if (!isSkillName(name)) {
     throw new SkillDocumentError(
-      "Skill name must be lowercase kebab-case without consecutive hyphens.",
+      "Skill name must be at most 64 lowercase letters or digits, without consecutive hyphens.",
     );
   }
-  if (name !== directoryName) {
+  if (name !== normalizeSkillName(directoryName)) {
     throw new SkillDocumentError("Skill name must match its parent directory name.");
   }
   const description = optionalTrimmedString(record, "description", 1_024);

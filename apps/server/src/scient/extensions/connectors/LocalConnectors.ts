@@ -91,6 +91,7 @@ import {
   resolveLocalLaunch,
 } from "./LocalConnectorLaunch.ts";
 import type { LocalStart } from "./LocalConnectorProcesses.ts";
+import { ownEntry } from "./ownEntry.ts";
 import { extractServiceToken, recipeKey, tokenNonce, tokenUrl } from "./serviceTokens.ts";
 
 const CONNECTORS_FOLDER = "connectors";
@@ -397,11 +398,11 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     const fields = bundleFields(manifest, yield* directories);
     const setup: LocalConnectorSetupItem[] = fields.map((field) => {
       if (field.sensitive) {
-        const ref = local.keys[field.key];
+        const ref = ownEntry(local.keys, field.key);
         const account = ref === undefined ? undefined : names.get(ref);
         return account === undefined ? { field } : { field, account };
       }
-      const value = local.settings[field.key] ?? field.default;
+      const value = ownEntry(local.settings, field.key) ?? field.default;
       return value === undefined ? { field } : { field, value };
     });
     const missing = setup.flatMap(({ field, account, value }) =>
@@ -496,7 +497,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         continue;
       }
       const existing = known.find(
-        (account) => accountTokenRef(account.accountId) === input.current[key],
+        (account) => accountTokenRef(account.accountId) === ownEntry(input.current, key),
       );
       const secrets = { token: { type: "scient" as const, value: given.value } };
       const saved = yield* (
@@ -533,7 +534,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       linked[key] = accountTokenRef(saved.accountId);
     }
     for (const field of input.fields) {
-      if (!field.sensitive || linked[field.key] !== undefined) continue;
+      if (!field.sensitive || ownEntry(linked, field.key) !== undefined) continue;
       const match = matchingKey(known, field);
       if (match !== undefined) linked[field.key] = accountTokenRef(match.accountId);
     }
@@ -566,7 +567,10 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         : undefined;
     }
     const appOnly = server.passEnv.filter(
-      (name) => env[name] === undefined && server.env[name] === undefined && !looksLikeKey(name),
+      (name) =>
+        ownEntry(env, name) === undefined &&
+        ownEntry(server.env, name) === undefined &&
+        !looksLikeKey(name),
     );
     if (appOnly.length > 0) {
       return `${server.name} only runs inside ${server.sourceLabel}: it needs ${appOnly.join(", ")}, which ${server.sourceLabel} gives it.`;
@@ -834,8 +838,8 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
               }),
               // A key the app hands over from its environment; one missing here is asked for later.
               ...server.passEnv.flatMap((name) => {
-                const value = env[name] ?? "";
-                return server.env[name] === undefined &&
+                const value = ownEntry(env, name) ?? "";
+                return ownEntry(server.env, name) === undefined &&
                   (value === "" || isImportedKey(name, { value, names: [name] }))
                   ? [{ name, value, secret: true }]
                   : [];
@@ -942,7 +946,10 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
               );
             owned = directory;
           }
-          yield* writeFolderManifest(directory, manifest);
+          // A plugin's connector keeps its id, so one that was not finished left this folder.
+          yield* writeFolderManifest(directory, manifest, {
+            replace: target.type === "plugin-program",
+          });
           owned = directory;
           break;
         }
@@ -1114,7 +1121,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         const next = yield* revisionOf;
         if (next !== undefined && next === revision) return true;
         for (const [key, previous] of resolved) {
-          const ref = local.keys[key];
+          const ref = ownEntry(local.keys, key);
           if (ref === undefined) return false;
           const value = yield* options.accounts.value
             .resolveBound(
@@ -1139,12 +1146,12 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       const missing: string[] = [];
       for (const field of fields) {
         if (!field.sensitive) {
-          const value = local.settings[field.key] ?? field.default;
+          const value = ownEntry(local.settings, field.key) ?? field.default;
           if (isAnswered(value)) answers[field.key] = value!;
           else if (field.required) missing.push(field.title);
           continue;
         }
-        const ref = local.keys[field.key];
+        const ref = ownEntry(local.keys, field.key);
         if (ref === undefined || Option.isNone(options.accounts)) {
           if (field.required) missing.push(field.title);
           continue;
@@ -1492,7 +1499,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     }
     if (method === "scient/serviceToken") {
       const { name, renew } = tokenParams(params);
-      const recipe = name === undefined ? undefined : asked.tokens?.[name];
+      const recipe = name === undefined ? undefined : ownEntry(asked.tokens ?? {}, name);
       if (name === undefined || recipe === undefined)
         return yield* Effect.fail({
           message: `Its manifest declares no token ${String(name)} (signIn.tokens).`,

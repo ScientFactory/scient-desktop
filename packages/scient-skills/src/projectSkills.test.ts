@@ -83,6 +83,20 @@ describe("project-scoped Scient skills", () => {
     );
   });
 
+  it("loads a skill named in another script once, however its folders spell it", async () => {
+    const projectRoot = await fixture();
+    await initializeScientProject({ root: projectRoot });
+    await writeProjectSkill(projectRoot, "résumé");
+    // Windows and Linux keep this folder apart from the one above; macOS opens the same one.
+    await writeProjectSkill(projectRoot, "re\u0301sume\u0301");
+    await writeProjectSkill(projectRoot, "数据");
+
+    const catalog = await loadProjectSkillCatalog(projectRoot);
+
+    expect(catalog.releases.map((release) => release.name).toSorted()).toEqual(["résumé", "数据"]);
+    expect(new Set(catalog.releases.map((release) => release.id)).size).toBe(2);
+  });
+
   it("does not scan an ordinary folder even when it contains a plausible skill", async () => {
     const projectRoot = await fixture();
     await writeProjectSkill(projectRoot, "untrusted-review");

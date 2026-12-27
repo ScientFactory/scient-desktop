@@ -1,10 +1,17 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Hashes manifest values, as the bundle snapshot does its files.
 /**
  * Agent Plugins (agent-plugins.org) packages, read from a bundle snapshot with the spec's failure
  * boundaries: a bad `plugin.json` rejects the plugin; a bad `mcp.json` or `hooks.json` (or a
  * mismatched `$schema` version) disables that component; a bad entry is skipped. Each non-fatal
  * problem is reported.
  */
+import * as NodeCrypto from "node:crypto";
+
 import {
+  AGENT_PLUGIN_AUTHOR_LENGTH,
+  AGENT_PLUGIN_REPOSITORY_LENGTH,
+  comparableAgentPluginAuthor,
+  comparableAgentPluginRepository,
   ExtensionsError,
   type AgentPluginIdentity,
   type AgentPluginNote,
@@ -194,20 +201,28 @@ const isStringRecord = (value: unknown): value is Readonly<Record<string, string
 /** `extensions`: namespaces mapped to objects. Unimplemented namespaces are never inspected. */
 const isExtensions = (value: unknown) => isRecord(value) && Object.values(value).every(isRecord);
 
-/** A plugin-relative path (`./…`) that stays inside the package, or `undefined` when it escapes. */
-export const pluginRelativePath = (value: string): string | undefined => {
-  if (!value.startsWith("./")) return undefined;
-  const segments = value.slice(2).split("/");
-  if (value.includes("\\") || segments.some((segment) => segment === "..")) return undefined;
-  return segments.filter((segment) => segment !== "" && segment !== ".").join("/");
+/** `relative` with its `.` and `..` resolved, or `undefined` when it leaves its root (§4.1). */
+const containedPath = (relative: string): string | undefined => {
+  if (relative.includes("\\")) return undefined;
+  const resolved: string[] = [];
+  for (const segment of relative.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") resolved.push(segment);
+    else if (resolved.pop() === undefined) return undefined;
+  }
+  return resolved.join("/");
 };
+
+/** A plugin-relative path (`./…`) resolved inside the package; `undefined` when it escapes. */
+export const pluginRelativePath = (value: string): string | undefined =>
+  value.startsWith("./") ? containedPath(value.slice(2)) : undefined;
 
 /** A single executable token: a bare name, or a contained plugin-relative path. */
 const isCommandToken = (value: unknown): value is string =>
   typeof value === "string" &&
   value.trim() !== "" &&
   (value.startsWith("./")
-    ? pluginRelativePath(value) !== undefined && pluginRelativePath(value) !== ""
+    ? Boolean(pluginRelativePath(value))
     : !value.includes("/") && !value.includes("\\") && !/\s/u.test(value));
 
 const PLACEHOLDER_ROOTS = ["${PLUGIN_ROOT}", "${PLUGIN_DATA}"] as const;
@@ -216,9 +231,7 @@ const isValidCwd = (value: string): boolean => {
   const root = PLACEHOLDER_ROOTS.find(
     (placeholder) => value === placeholder || value.startsWith(`${placeholder}/`),
   );
-  if (root === undefined) return false;
-  const rest = value.slice(root.length + 1);
-  return !rest.split("/").some((segment) => segment === "..") && !rest.includes("\\");
+  return root !== undefined && containedPath(value.slice(root.length + 1)) !== undefined;
 };
 
 const isLoopbackHost = (hostname: string): boolean =>
@@ -419,15 +432,32 @@ const readSkillDirectories = (files: ReadonlyArray<BundleFile>, problems: AgentP
   return [...directories].sort();
 };
 
+const shortened = (text: string, limit: number, comparable: (text: string) => string) =>
+  text.length < limit
+    ? { text, sha256: undefined }
+    : {
+        text: text.slice(0, limit).trimEnd(),
+        sha256: NodeCrypto.createHash("sha256").update(comparable(text)).digest("hex"),
+      };
+
 /** What tells this package from another with its name. */
 export const packageIdentityOf = (manifest: AgentPluginManifest): AgentPluginIdentity => {
-  const author = (manifest.author?.name ?? manifest.author?.email)?.slice(0, 500).trim();
-  const repository = manifest.repository?.slice(0, 2000).trim();
+  // A blank name says nothing about the author, so the email speaks for it.
+  const statedAuthor = manifest.author?.name?.trim() || manifest.author?.email?.trim();
+  const statedRepository = manifest.repository?.trim();
+  const author =
+    statedAuthor &&
+    shortened(statedAuthor, AGENT_PLUGIN_AUTHOR_LENGTH, comparableAgentPluginAuthor);
+  const repository =
+    statedRepository &&
+    shortened(statedRepository, AGENT_PLUGIN_REPOSITORY_LENGTH, comparableAgentPluginRepository);
   return {
     name: manifest.name,
     specVersion: manifest.specVersion,
-    ...(author ? { author } : {}),
-    ...(repository ? { repository } : {}),
+    ...(author ? { author: author.text } : {}),
+    ...(author && author.sha256 ? { authorSha256: author.sha256 } : {}),
+    ...(repository ? { repository: repository.text } : {}),
+    ...(repository && repository.sha256 ? { repositorySha256: repository.sha256 } : {}),
   };
 };
 

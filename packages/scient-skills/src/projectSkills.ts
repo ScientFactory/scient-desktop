@@ -182,6 +182,14 @@ export async function loadProjectSkillCatalog(root: string): Promise<ProjectSkil
         NodePath.join(skillsRoot, entry.name),
         projectId,
       );
+      if (releases.some((other) => other.name === release.name)) {
+        diagnostics.push({
+          code: "invalid-skill",
+          path: relativePath,
+          message: `Another folder here already holds the skill '${release.name}'.`,
+        });
+        continue;
+      }
       if (totalBytes + release.snapshotBytes > MAX_PROJECT_SKILL_BYTES) {
         diagnostics.push({
           code: "project-skill-limit",

@@ -142,7 +142,19 @@ export const ConnectorRecord = Schema.Struct({
   status: ConnectorStatus,
   /** The service was seen to speak MCP 2026-07-28 (`ConnectorModern.ts`). */
   modern: Schema.optional(Schema.Boolean),
+  /** The person's choice (or an agent's, for them). Nothing Scient does on its own changes it. */
   enabled: Schema.Boolean,
+  /**
+   * Its plugin can't use it now: the plugin is off, or its copy can't be verified. Kept apart from
+   * `enabled`, which says what the person chose. Absent in a plugin's older records, where turning
+   * the plugin off cleared `enabled` as well (see `settleFromPlugin`).
+   */
+  suspended: Schema.optional(Schema.Boolean),
+  /**
+   * The address its plugin's package declares, as last followed. `url` differs while the person
+   * has another path on it; it follows the package only while the two are one.
+   */
+  pluginUrl: Schema.optional(TrimmedNonEmptyString),
   movedFromSettings: Schema.optionalKey(Schema.Boolean),
   /** Credential or local discovery generation (see `ConnectorSummary.authRevision`); absent in older records. */
   authRevision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
@@ -170,6 +182,18 @@ export const RemovedConnectorRecord = Schema.Struct({
   cleanup: Schema.optional(Schema.Literal("pending")),
 });
 export type RemovedConnectorRecord = typeof RemovedConnectorRecord.Type;
+
+/**
+ * A plugin's connector while the plugin can't have it: it was removed, or has no such server now.
+ * All the person chose for it stays here, with no sign-in, key or program, until the plugin's
+ * layer makes it again under the same id. Clean-up only ever moves a record here.
+ */
+export const KeptConnectorRecord = Schema.Struct({
+  record: ConnectorRecord,
+  /** The person had removed it, so it does not come back on its own. */
+  removedAt: Schema.optional(IsoDateTime),
+});
+export type KeptConnectorRecord = typeof KeptConnectorRecord.Type;
 
 /**
  * A project's chosen connection for a service: other connections to the same address never reach
@@ -206,6 +230,8 @@ const PersistedFile = Schema.Struct({
   removed: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   /** Read strictly: a choice that can't be read could let a project reach the wrong account. */
   projectChoices: Schema.optionalKey(Schema.Array(ConnectorProjectChoice)),
+  kept: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  credentialsToDelete: Schema.optionalKey(Schema.Array(VaultSecretRef)),
 });
 /** Format 1: `projectPolicy` on each connector plus per-project selection records. */
 const PersistedFileV1 = Schema.Struct({
@@ -225,6 +251,8 @@ const decodeFile = Schema.decodeUnknownExit(
 const decodeRecord = Schema.decodeUnknownExit(ConnectorRecord);
 const decodeRemoved = Schema.decodeUnknownExit(RemovedConnectorRecord);
 const encodeRemoved = Schema.encodeSync(RemovedConnectorRecord);
+const decodeKept = Schema.decodeUnknownExit(KeptConnectorRecord);
+const encodeKept = Schema.encodeSync(KeptConnectorRecord);
 const decodeLegacySelection = Schema.decodeUnknownExit(LegacySelection);
 const encodeRecord = Schema.encodeSync(ConnectorRecord);
 
@@ -269,6 +297,13 @@ export interface ConnectorStateData {
   readonly removed?: ReadonlyArray<RemovedConnectorRecord>;
   /** Projects' chosen connections; a transform that omits it keeps the current list. */
   readonly projectChoices?: ReadonlyArray<ConnectorProjectChoice>;
+  /** Of an id that is also live or removed, only that is saved. Omitted keeps the current list. */
+  readonly kept?: ReadonlyArray<KeptConnectorRecord>;
+  /**
+   * Vault entries no record uses any more. Listed in the write that drops them, so one that can't
+   * be deleted then is deleted later. Omitted keeps the current list.
+   */
+  readonly credentialsToDelete?: ReadonlyArray<VaultSecretRef>;
 }
 
 export interface ConnectorStateSnapshot extends ConnectorStateData {
@@ -280,6 +315,9 @@ export interface ConnectorStateSnapshot extends ConnectorStateData {
 interface LoadedState extends ConnectorStateSnapshot {
   readonly removed: ReadonlyArray<RemovedConnectorRecord>;
   readonly projectChoices: ReadonlyArray<ConnectorProjectChoice>;
+  readonly kept: ReadonlyArray<KeptConnectorRecord>;
+  readonly unreadableKept: ReadonlyArray<unknown>;
+  readonly credentialsToDelete: ReadonlyArray<VaultSecretRef>;
   readonly unreadableConnectors: ReadonlyArray<unknown>;
   /** Removed entries this build cannot read, kept verbatim. */
   readonly unreadableRemoved: ReadonlyArray<unknown>;
@@ -311,6 +349,9 @@ const unloadable = (message: string): LoadedState => ({
   githubFromSourceControlDeclined: false,
   removed: [],
   projectChoices: [],
+  kept: [],
+  unreadableKept: [],
+  credentialsToDelete: [],
   unreadableConnectors: [],
   unreadableRemoved: [],
   migrated: false,
@@ -329,6 +370,9 @@ const loadState = async (statePath: string): Promise<LoadedState> => {
         githubFromSourceControlDeclined: false,
         removed: [],
         projectChoices: [],
+        kept: [],
+        unreadableKept: [],
+        credentialsToDelete: [],
         unreadableConnectors: [],
         unreadableRemoved: [],
         migrated: false,
@@ -381,12 +425,29 @@ const loadState = async (statePath: string): Promise<LoadedState> => {
     if (Exit.isSuccess(tombstone)) removed.push(tombstone.value);
     else unreadableRemoved.push(entry);
   }
+  const kept: KeptConnectorRecord[] = [];
+  const unreadableKept: unknown[] = [];
+  for (const entry of decoded.value.formatVersion === 1 ? [] : (decoded.value.kept ?? [])) {
+    const record = decodeKept(entry);
+    if (Exit.isFailure(record)) unreadableKept.push(entry);
+    // A live or removed one of the same id is the newer.
+    else if (
+      ![...connectors, ...removed.map((other) => other.record)].some(
+        ({ connectorId }) => connectorId === record.value.record.connectorId,
+      )
+    )
+      kept.push(record.value);
+  }
   return withDiagnostics({
     connectors,
     githubFromSourceControlDeclined:
       decoded.value.formatVersion !== 1 && decoded.value.githubFromSourceControlDeclined === true,
     removed,
     projectChoices: decoded.value.formatVersion === 1 ? [] : (decoded.value.projectChoices ?? []),
+    kept,
+    unreadableKept,
+    credentialsToDelete:
+      decoded.value.formatVersion === 1 ? [] : (decoded.value.credentialsToDelete ?? []),
     unreadableConnectors,
     unreadableRemoved,
     migrated,
@@ -397,10 +458,12 @@ const loadState = async (statePath: string): Promise<LoadedState> => {
 
 const withDiagnostics = (state: LoadedState): LoadedState => ({
   ...state,
-  diagnostics: state.unreadableConnectors.map((): ExtensionsDiagnostic => ({
-    code: "connector-record-unreadable",
-    message: "A connected service entry could not be read. It is kept unchanged in the file.",
-  })),
+  diagnostics: [...state.unreadableConnectors, ...state.unreadableKept].map(
+    (): ExtensionsDiagnostic => ({
+      code: "connector-record-unreadable",
+      message: "A connected service entry could not be read. It is kept unchanged in the file.",
+    }),
+  ),
 });
 
 /** The `connectorId` a preserved entry claims, if it names one. */
@@ -419,6 +482,8 @@ const formatVersionOf = (state: LoadedState) => {
     ...state.unreadableConnectors,
     ...state.removed.map((entry) => entry.record),
     ...state.unreadableRemoved,
+    ...state.kept.map((entry) => entry.record),
+    ...state.unreadableKept,
   ];
   if (records.some((record) => hasField(record, "headers"))) return HEADERS_FORMAT_VERSION;
   if (state.projectChoices.length > 0 || records.some((record) => hasField(record, "accountLabel")))
@@ -429,8 +494,6 @@ const formatVersionOf = (state: LoadedState) => {
     ? AGENTS_FORMAT_VERSION
     : STATE_FORMAT_VERSION;
 };
-
-/** Durably replaces the file: data and directory entry are synced before success. */
 
 /** The complete file text for `state`, preserved entries included. */
 const encodeState = (state: LoadedState): string =>
@@ -451,6 +514,12 @@ const encodeState = (state: LoadedState): string =>
               ...state.unreadableRemoved,
             ],
           }),
+      ...(state.kept.length + state.unreadableKept.length === 0
+        ? {}
+        : { kept: [...state.kept.map((entry) => encodeKept(entry)), ...state.unreadableKept] }),
+      ...(state.credentialsToDelete.length === 0
+        ? {}
+        : { credentialsToDelete: state.credentialsToDelete }),
     },
     null,
     2,
@@ -570,12 +639,19 @@ export const makeConnectorStateStore = Effect.fn("ConnectorStateStore.make")(fun
               .map((record) => record.connectorId)
               .filter((connectorId) => !remaining.has(connectorId)),
           );
+          const nextRemoved = next.removed ?? current.removed;
           const nextState = withDiagnostics({
             ...current,
             connectors: next.connectors,
             githubFromSourceControlDeclined: next.githubFromSourceControlDeclined,
-            removed: next.removed ?? current.removed,
+            removed: nextRemoved,
             projectChoices: next.projectChoices ?? current.projectChoices,
+            kept: (next.kept ?? current.kept).filter(
+              ({ record: { connectorId } }) =>
+                !remaining.has(connectorId) &&
+                !nextRemoved.some((entry) => entry.record.connectorId === connectorId),
+            ),
+            credentialsToDelete: next.credentialsToDelete ?? current.credentialsToDelete,
             unreadableConnectors: current.unreadableConnectors.filter(
               (entry) => !removed.has(String(preservedConnectorId(entry))),
             ),

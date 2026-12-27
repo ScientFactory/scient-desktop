@@ -35,6 +35,10 @@ export const isForAgent = (
   providerInstanceId === undefined ||
   record.agents.includes(providerInstanceId);
 
+/** Whether it may be used at all: the person has it on, and its plugin (if any) can use it. */
+export const isOn = (record: Pick<ConnectorRecord, "enabled" | "suspended">) =>
+  record.enabled && record.suspended !== true;
+
 /** Recheck running exchanges against the very state that was committed, before notifying clients. */
 export const makeWatchedConnectorStore = Effect.fn("ConnectorAccess.makeWatchedConnectorStore")(
   function* (stateDir: string) {
@@ -60,7 +64,7 @@ export const makeWatchedConnectorStore = Effect.fn("ConnectorAccess.makeWatchedC
             );
             if (
               current === undefined ||
-              !current.enabled ||
+              !isOn(current) ||
               !isAvailableIn(current, projectId, view) ||
               !isForAgent(current, agent) ||
               // A sign-in or key swap replaces the auth record and advances its revision.

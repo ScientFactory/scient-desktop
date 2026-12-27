@@ -7,6 +7,7 @@ import {
   codexSkillRoot,
   readContainedPluginText,
   readContainedPluginIcon,
+  readAgentPluginRow,
   readLocalPluginContents,
   readLocalPluginSkill,
 } from "./LocalPluginContents.ts";
@@ -150,4 +151,40 @@ it("lists the MCP servers an Antigravity plugin declares in mcp_config.json", as
     '{"mcpServers":{"canva":{"serverUrl":"https://mcp.canva.com/mcp"}}}',
   );
   expect((await readLocalPluginContents(root)).mcpServers).toEqual([{ name: "canva" }]);
+});
+
+it("sees a package whose manifest, servers and hooks are larger than a skill may be", async () => {
+  await using cleanup = new AsyncDisposableStack();
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-plugin-large-"));
+  cleanup.defer(() => NodeFSP.rm(root, { recursive: true, force: true }));
+  const schema = (component: string) =>
+    `https://agent-plugins.org/schemas/1.1.0/${component}.schema.json`;
+  const long = "x".repeat(263_000);
+  const write = (file: string, value: unknown) =>
+    NodeFSP.writeFile(NodePath.join(root, file), JSON.stringify(value));
+  await write("plugin.json", {
+    $schema: schema("plugin"),
+    name: "large-lab",
+    author: { name: "Acme" },
+    description: long,
+  });
+  await write("mcp.json", {
+    $schema: schema("mcp"),
+    mcpServers: { lab: { type: "stdio", command: "server", args: [long] } },
+  });
+  await write("hooks.json", {
+    $schema: schema("hooks"),
+    hooks: { SessionStart: [{ command: "notify", args: [long] }] },
+  });
+  expect(await readAgentPluginRow(root)).toEqual({
+    name: "large-lab",
+    specVersion: "1.1.0",
+    author: "Acme",
+    hookEvents: ["SessionStart"],
+  });
+  expect(await readLocalPluginContents(root)).toMatchObject({
+    agentPlugin: { name: "large-lab", author: "Acme" },
+    mcpServers: [{ name: "lab" }],
+    hooks: ["SessionStart"],
+  });
 });

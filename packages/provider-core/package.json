@@ -22,6 +22,7 @@
     "./server/instanceEnvironment": "./src/server/instanceEnvironment.ts",
     "./server/instanceIdentity": "./src/server/instanceIdentity.ts",
     "./server/nameLookupProxy": "./src/server/nameLookupProxy.ts",
+    "./server/windowsEnvironment": "./src/server/windowsEnvironment.ts",
     "./server/lazyAdapter": "./src/server/lazyAdapter.ts",
     "./server/maintenance": "./src/server/maintenance.ts",
     "./server/maintenanceResolver": "./src/server/maintenanceResolver.ts",

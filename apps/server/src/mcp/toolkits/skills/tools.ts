@@ -17,11 +17,9 @@ export const ScientSkillListInput = Schema.Struct({
   limit: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });
 export type ScientSkillListInput = typeof ScientSkillListInput.Type;
-const SkillName = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(64),
-  Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
-);
+// Handlers check the name rule: it allows letters of any script, which a JSON Schema pattern
+// cannot say for every model provider. A letter may take two characters before normalizing.
+const SkillName = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const Digest = Schema.String.pipe(Schema.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u)));
 const dependencies = [AgentInvocationContext.AgentInvocationContext];
 
