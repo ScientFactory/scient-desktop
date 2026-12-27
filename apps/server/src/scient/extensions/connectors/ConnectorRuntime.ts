@@ -73,14 +73,19 @@ import { connectorRecordIdentity, connectorServerNameBase } from "../ConnectorId
 import { extractToolParameters } from "./toolParameters.ts";
 import {
   connectorHostOf,
-  agentErrorJson,
   discoveryFinisher,
-  type DiscoveryRequest,
   discoveryRequestOf,
   errorJson,
   isKnownProtocolVersion,
-  unavailableDiscoveryAnswer,
 } from "./ConnectorDiscovery.ts";
+import {
+  answers,
+  connectorUnavailableResponse,
+  credentialRefusal,
+  errorMessageFor,
+  refusal,
+  sessionGoneResponse,
+} from "./ConnectorReplies.ts";
 import { sweepRemovedHistory } from "../../storage/FolderHistory.ts";
 import { loadDevConnectorBroker } from "./DevConnectorLease.ts";
 import { ServerEnvironmentIdentity } from "../../../environment/ServerEnvironment.ts";
@@ -140,9 +145,14 @@ import {
   type RedactionContext,
   redactEventStream,
   redactJsonStream,
-  redactJsonValue,
   redactText,
 } from "./ConnectorRedaction.ts";
+import {
+  type ForbiddenClassification,
+  credentialVerdict,
+  rpcErrorIn,
+} from "./ConnectorCredentialResponse.ts";
+import { makeConnectorLifecycles } from "./ConnectorLifecycle.ts";
 import { ConnectorSessionBindings } from "./ConnectorSessionBindings.ts";
 import {
   GitHubSourceControlCredential,
@@ -160,7 +170,6 @@ import {
   type ConnectorRecord,
   type ConnectorStateData,
   type RemovedConnectorRecord,
-  makeConnectorStateStore,
 } from "./ConnectorStateStore.ts";
 import type { McpInvocationScope } from "../../../mcp/McpInvocationContext.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
@@ -171,10 +180,15 @@ import {
   choiceViewOf,
   choicesAfterMove,
   duplicateConnection,
-  isWithheldIn,
   serverNameBaseOf,
   withProjectChoice,
 } from "./ConnectorAccounts.ts";
+import {
+  isAvailableIn,
+  isForAgent,
+  makeWatchedConnectorStore,
+  NOT_FOR_THIS_AGENT,
+} from "./ConnectorAccess.ts";
 import { observeFeature } from "./observedFeature.ts";
 import {
   connectorChangeEvents,
@@ -210,12 +224,6 @@ const TOKEN_REFRESH_LEEWAY_MS = 60_000;
 const REFRESH_AHEAD_FIRST = "10 minutes";
 const REFRESH_AHEAD_EVERY = "1 day";
 const REFRESH_AHEAD_MS = 24 * 60 * 60 * 1000;
-/**
- * Upstream exchanges per connector, held until the response body completes or
- * is cancelled (open SSE streams included). A full connector answers busy
- * instead of queueing.
- */
-const MAX_IN_FLIGHT_PER_CONNECTOR = 32;
 /** Days a removed connector can still be brought back with Undo. */
 const REMOVED_HISTORY_DAYS = 30;
 /** Source Control is followed at most this often, from listings and session starts. */
@@ -325,6 +333,12 @@ type SendOutcome =
     }
   | CredentialRejected;
 
+type AppliedCredential = Extract<Credential, { type: "ok" }>;
+
+type ReplayResult =
+  | Extract<SendOutcome, { type: "lost" | "response" | "failed" }>
+  | { readonly type: "refused" };
+
 const vaultUnavailable = {
   type: "failed",
   vaultUnavailable: true,
@@ -371,29 +385,6 @@ const policyOf = (record: Pick<ConnectorRecord, "source" | "url" | "addressClass
 /** That connector's own OAuth traffic: discovery, token, refresh and revocation. */
 const signInPolicyOf = (record: Pick<ConnectorRecord, "source" | "url" | "addressClass">) =>
   signInEgressPolicy(policyOf(record));
-
-/**
- * Availability alone; the grant also requires the connector to be enabled. A project that chose
- * another connection to the same address never gets this one (`view`: stored connectors only).
- */
-const isAvailableIn = (
-  record: ConnectorRecord,
-  projectId: ProjectId | undefined,
-  view: ConnectorChoiceView | undefined,
-) =>
-  (view === undefined || !isWithheldIn(record, projectId, view)) &&
-  (record.availability.type === "all-projects" ||
-    (projectId !== undefined && record.availability.projectIds.includes(projectId)));
-
-/** Names nothing: the agent that asked may not learn what the connector is called. */
-const NOT_FOR_THIS_AGENT =
-  "This connector is not available to this agent. The person can choose this agent on its page in Settings → Extensions.";
-
-/** Whether the agent is one the person chose; every agent when none were chosen or it is unknown. */
-const isForAgent = (record: ConnectorRecord, providerInstanceId: ProviderInstanceId | undefined) =>
-  record.agents === undefined ||
-  providerInstanceId === undefined ||
-  record.agents.includes(providerInstanceId);
 
 const authSummary = (auth: ConnectorAuthRecord): ConnectorAuthSummary => {
   switch (auth.type) {
@@ -675,271 +666,8 @@ const parseRpcRequest = (
   };
 };
 
-/** A Scient JSON-RPC error answering the agent's request. */
-const errorMessageFor = (body: Uint8Array | undefined, message: string): string =>
-  agentErrorJson(
-    {
-      idToken: body === undefined ? "null" : requestIdToken(new TextDecoder().decode(body)),
-      modern: discoveryRequestOf(body)?.modern === true,
-    },
-    message,
-  );
-
-/** Whether a redacted payload is the response to the agent's request `idToken`. */
-const answers = (document: string, idToken: string): boolean => {
-  try {
-    const parsed: unknown = JSON.parse(document);
-    return (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      !Array.isArray(parsed) &&
-      !("method" in parsed) &&
-      ("result" in parsed || "error" in parsed) &&
-      requestIdToken(document) === idToken
-    );
-  } catch {
-    return false;
-  }
-};
-
-const jsonBody = (value: unknown) => Stream.make(new TextEncoder().encode(JSON.stringify(value)));
-
-/** Standard MCP CallToolResult with isError: true for valid tool calls hitting an unavailable connector. */
-const toolCallErrorJson = (
-  parsed: DiscoveryRequest | undefined,
-  message: string,
-): string | undefined => {
-  if (parsed?.method !== "tools/call" || parsed.idToken === undefined) return undefined;
-  return `{"jsonrpc":"2.0","id":${parsed.idToken},"result":${JSON.stringify({
-    ...(parsed.modern ? { resultType: "complete" } : {}),
-    content: [{ type: "text", text: message }],
-    isError: true,
-  })}}`;
-};
-
-interface RefusalOptions {
-  /** What a GET or DELETE gets; a POST gets a JSON-RPC answer. */
-  readonly status: number;
-  readonly error: string;
-  /** Whether the service is known to speak MCP 2026-07-28. */
-  readonly modern?: boolean | undefined;
-  /** Answer a tool call with an MCP `CallToolResult` instead of a JSON-RPC error. */
-  readonly asToolResult?: boolean;
-}
-
-/**
- * A server-owned refusal, never HTTP 401 (it would start OAuth against Scient): POST gets a
- * JSON-RPC error, GET/DELETE `status` with JSON. Discovery meets an empty server instead, so one
- * unavailable connector never fails an agent's whole session.
- */
-const refusal = (
-  request: Pick<ConnectorForwardRequest, "method" | "body">,
-  message: string,
-  options: RefusalOptions,
-): ConnectorForwardResponse => {
-  const headers = { "content-type": "application/json" };
-  if (request.method !== "POST")
-    return { status: options.status, headers, body: jsonBody({ error: options.error, message }) };
-  const parsed = discoveryRequestOf(request.body);
-  const discovery = unavailableDiscoveryAnswer(parsed, message, options.modern === true);
-  if (discovery?.status === 202) return { status: 202, headers: {}, body: Stream.empty };
-  const json =
-    discovery?.json ??
-    (options.asToolResult === true || parsed?.modern === true
-      ? toolCallErrorJson(parsed, message)
-      : undefined) ??
-    errorMessageFor(request.body, message);
-  return {
-    status: discovery?.status ?? 200,
-    headers,
-    body: Stream.make(new TextEncoder().encode(json)),
-  };
-};
-
-/**
- * Confirmed vendor credential or scope refusal: discovery completes quietly with an empty server
- * (live status is published to Extensions and the thread indicator), and tool calls get an
- * actionable result.
- */
-const credentialRefusal = (
-  request: Pick<ConnectorForwardRequest, "method" | "body">,
-  message: string,
-  modern: boolean,
-): ConnectorForwardResponse =>
-  refusal(request, message, {
-    status: 403,
-    error: "connector_unavailable",
-    modern,
-    asToolResult: true,
-  });
-
-const connectorUnavailableResponse = (
-  request: Pick<ConnectorForwardRequest, "method" | "body">,
-  message: string,
-  modern = false,
-): ConnectorForwardResponse =>
-  refusal(request, message, {
-    status: 403,
-    error: "connector_unavailable",
-    modern,
-  });
-
-const sessionNotFound: ConnectorForwardResponse = {
-  status: 404,
-  headers: { "content-type": "application/json" },
-  body: jsonBody({
-    error: "session_not_found",
-    message: "This MCP session does not exist for this agent session. Initialize a new one.",
-  }),
-};
-
 const cancelBody = (response: Response) =>
   Effect.promise(() => response.body?.cancel().catch(() => undefined) ?? Promise.resolve());
-
-/** Error codes a service uses when it refuses the credential itself, read case-insensitively. */
-const CREDENTIAL_ERROR_CODES = new Set([
-  "invalid_token",
-  "insufficient_scope",
-  "invalid_api_key",
-  "unauthorized",
-  "unauthenticated",
-  "authentication_error",
-]);
-const CREDENTIAL_EVIDENCE_MAX_BYTES = 16 * 1024;
-const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-
-const fieldOf = (value: unknown, key: string): unknown =>
-  typeof value === "object" && value !== null && key in value
-    ? (value as Record<string, unknown>)[key]
-    : undefined;
-
-type ForbiddenClassification = "none" | "insufficient-scope" | "bad-credential";
-
-/**
- * The `error` auth-param of the Bearer challenge in a `WWW-Authenticate` value (RFC 9110 §11.6.1):
- * read token by token, so a quoted value or another scheme's parameters never count.
- */
-export const bearerChallengeError = (header: string | null): string | undefined => {
-  if (header === null) return undefined;
-  const token = /[!#$%&'*+.^_`|~0-9A-Za-z-]+/y;
-  const quoted = /"((?:[^"\\]|\\.)*)"/y;
-  let index = 0;
-  let scheme: string | undefined;
-  const skip = (pattern: RegExp) => {
-    pattern.lastIndex = index;
-    const match = pattern.exec(header);
-    if (match !== null) index = pattern.lastIndex;
-    return match;
-  };
-  while (index < header.length) {
-    skip(/[\s,]*/y);
-    const name = skip(token)?.[0];
-    if (name === undefined) return undefined;
-    skip(/[ \t]*/y);
-    if (header[index] !== "=") {
-      // A new challenge: its scheme, then token68 (consumed up to the next comma) or parameters.
-      scheme = name.toLowerCase();
-      skip(/[ \t]*/y);
-      skip(/[A-Za-z0-9\-._~+/]+=*(?=[ \t]*(?:,|$))/y);
-      continue;
-    }
-    index += 1;
-    skip(/[ \t]*/y);
-    const value =
-      header[index] === '"' ? skip(quoted)?.[1]?.replace(/\\(.)/gu, "$1") : skip(token)?.[0];
-    if (value === undefined) return undefined;
-    if (scheme === "bearer" && name.toLowerCase() === "error") return value.toLowerCase();
-  }
-  return undefined;
-};
-
-const classifyCredentialCode = (parsed: unknown): ForbiddenClassification => {
-  const error = fieldOf(parsed, "error");
-  const candidates = [
-    error,
-    fieldOf(parsed, "code"),
-    fieldOf(parsed, "error_code"),
-    fieldOf(error, "code"),
-    fieldOf(error, "type"),
-    fieldOf(error, "status"),
-  ]
-    .filter((code): code is string => typeof code === "string")
-    .map((code) => code.toLowerCase());
-  if (candidates.includes("insufficient_scope")) return "insufficient-scope";
-  if (candidates.some((code) => CREDENTIAL_ERROR_CODES.has(code))) return "bad-credential";
-  return "none";
-};
-
-/** A short error body as text; undefined when it is too long, cut off, or either signal aborts. */
-const readBounded = async (
-  body: ReadableStream<Uint8Array>,
-  interrupted: AbortSignal,
-  signal: AbortSignal,
-): Promise<string | undefined> => {
-  const reader = body.getReader();
-  const stop = () => void reader.cancel().catch(() => undefined);
-  interrupted.addEventListener("abort", stop, { once: true });
-  signal.addEventListener("abort", stop, { once: true });
-  const chunks: Array<Uint8Array> = [];
-  let size = 0;
-  try {
-    while (size < CREDENTIAL_EVIDENCE_MAX_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      size += value.byteLength;
-    }
-  } catch {
-    return undefined;
-  } finally {
-    stop();
-    interrupted.removeEventListener("abort", stop);
-    signal.removeEventListener("abort", stop);
-  }
-  return size >= CREDENTIAL_EVIDENCE_MAX_BYTES ? undefined : Buffer.concat(chunks).toString("utf8");
-};
-
-/** The JSON-RPC error in a refused request's body, credentials hidden. */
-const rpcErrorIn = (response: Response, signal: AbortSignal, credentials: CredentialSet) =>
-  Effect.promise(async (interrupted) => {
-    if (response.body === null) return undefined;
-    const text = await readBounded(response.body, interrupted, signal);
-    const error = fieldOf(
-      text === undefined ? undefined : Option.getOrUndefined(decodeJsonText(text)),
-      "error",
-    );
-    const code = fieldOf(error, "code");
-    const message = fieldOf(error, "message");
-    if (typeof code !== "number" || !Number.isInteger(code) || typeof message !== "string")
-      return undefined;
-    // A number that is a credential can't be hidden in place, so it refuses the whole error.
-    return redactJsonValue({ code, message, data: fieldOf(error, "data") }, credentials) as
-      | { readonly code: number; readonly message: string; readonly data?: unknown }
-      | undefined;
-  });
-
-/**
- * Classifies an HTTP 403 using bounded header/JSON inspection: distinguishes revoked/invalid
- * credentials from insufficient OAuth scopes and ordinary access-policy denials.
- */
-const classifyForbiddenResponse = (response: Response, signal: AbortSignal) =>
-  Effect.promise(async (interrupted): Promise<ForbiddenClassification> => {
-    // RFC 6750: only the challenge's error code says why; a bare realm is a policy answer.
-    const challengeError = bearerChallengeError(response.headers.get("www-authenticate"));
-    if (challengeError === "insufficient_scope") return "insufficient-scope";
-    if (challengeError === "invalid_token") return "bad-credential";
-    const body = response.body;
-    if (!(response.headers.get("content-type")?.toLowerCase() ?? "").includes("json")) {
-      return "none";
-    }
-    if (body === null) return "none";
-    const text = await readBounded(body, interrupted, signal);
-    if (text === undefined) return "none";
-    return decodeJsonText(text).pipe(
-      Option.map(classifyCredentialCode),
-      Option.getOrElse((): ForbiddenClassification => "none"),
-    );
-  });
 
 export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function* (
   options: ConnectorRuntimeOptions,
@@ -1032,54 +760,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       { discard: true },
     );
   };
-  // Only stored hosted exchanges depend on these grants. A project can choose a different
-  // connection at the same address, so a change to another record can matter too.
-  const activeGrants = new Set<(state: ConnectorStateData, view: ConnectorChoiceView) => void>();
-  const savedStore = yield* makeConnectorStateStore(options.stateDir, (state) => {
-    if (activeGrants.size === 0) return;
-    const view = choiceViewOf(state);
-    for (const check of activeGrants) check(state, view);
-  });
-  const watchGrant = (
-    record: ConnectorRecord,
-    projectId: ProjectId | undefined,
-    agent: ProviderInstanceId | undefined,
-  ) =>
-    Effect.acquireRelease(
-      Effect.suspend(() => {
-        const access = new AbortController();
-        const check = (next: ConnectorStateData, view: ConnectorChoiceView) => {
-          const current = next.connectors.find((entry) => entry.connectorId === record.connectorId);
-          if (
-            current === undefined ||
-            !current.enabled ||
-            !isAvailableIn(current, projectId, view) ||
-            !isForAgent(current, agent) ||
-            // A sign-in or key swap replaces the auth record and advances its revision.
-            // Rediscovery alone bumps the revision but keeps the same auth object.
-            (current.status === "connected" &&
-              current.auth !== record.auth &&
-              current.authRevision !== record.authRevision) ||
-            // Other headers can name another tenant.
-            current.headers?.ref !== record.headers?.ref ||
-            // What it answered belongs to its old address.
-            current.url !== record.url
-          )
-            access.abort();
-        };
-        // Watch first, then read: a save landing in between is seen by one or the other. The route
-        // checked the grant earlier, and admission may have yielded since.
-        activeGrants.add(check);
-        return Effect.map(savedStore.read, (state) => {
-          check(state, choiceViewOf(state));
-          return { signal: access.signal, check };
-        });
-      }),
-      ({ check }) =>
-        Effect.sync(() => {
-          activeGrants.delete(check);
-        }),
-    ).pipe(Effect.map(({ signal }) => signal));
+  const { savedStore, watchGrant } = yield* makeWatchedConnectorStore(options.stateDir);
   // Every saved change, from any path (Extensions, agents, plugins, sign-in), says what it did.
   const store: typeof savedStore = {
     read: savedStore.read,
@@ -1163,40 +844,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (entry === undefined) oauthCache.delete(connectorId);
     else oauthCache.set(connectorId, entry);
   };
-  /** Connectors whose disconnect has begun; ids are random and never reused. */
-  const removed = new Set<string>();
-  const lifetimes = new Map<string, AbortController>();
-  const lifecycleLocks = new Map<string, Semaphore.Semaphore>();
-  const inFlight = new Map<string, Semaphore.Semaphore>();
-  const semaphoreFor = (map: Map<string, Semaphore.Semaphore>, id: string, permits: number) => {
-    const existing = map.get(id);
-    if (existing) return existing;
-    const created = Semaphore.makeUnsafe(permits);
-    map.set(id, created);
-    return created;
-  };
-  const lifecycle = (connectorId: string) => semaphoreFor(lifecycleLocks, connectorId, 1);
-  const lifetimeOf = (connectorId: string): AbortSignal => {
-    let controller = lifetimes.get(connectorId);
-    if (controller === undefined) {
-      controller = new AbortController();
-      lifetimes.set(connectorId, controller);
-    }
-    return controller.signal;
-  };
-  const isLive = (connectorId: string) => !removed.has(connectorId);
-  /**
-   * Sign-ins the service refused for good (the refresh, or the refreshed token), by connector:
-   * the credential generation the refusal published and what to tell the agent, never a token.
-   * Until the person signs in again, or turns the connector off or removes it, every request
-   * hears the refusal, discovery too, instead of the empty server.
-   */
-  const refusedSignIns = new Map<
-    string,
-    { readonly authRevision: number; readonly message: string }
-  >();
-  // A provider may have cached an empty tool list while the vault was unavailable.
-  const pendingRediscovery = new Map<string, number>();
+  const lifecycles = makeConnectorLifecycles();
+  const { lifecycle, lifetimeOf, isLive } = lifecycles;
   /** SHA-256 fingerprints of rejected non-OAuth secrets so unchanged bad keys stay blocked until updated. */
   const rejectedCredentialFingerprints = new Map<string, string>();
   /**
@@ -1222,16 +871,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       : Effect.undefined;
   const bumpPluginKeyRevision = (connectorId: string) =>
     pluginKeyRevisions.set(connectorId, (pluginKeyRevisions.get(connectorId) ?? 0) + 1);
-  const standingRefusal = (record: ConnectorRecord): string | undefined => {
-    const refused = refusedSignIns.get(record.connectorId);
-    if (refused === undefined) return undefined;
-    if (record.status !== "connected" && refused.authRevision === record.authRevision) {
-      return refused.message;
-    }
-    // A new sign-in or credential replaced the refused one.
-    refusedSignIns.delete(record.connectorId);
-    return undefined;
-  };
   /** A plugin's connector is usable only while an enabled, verified plugin owns it. */
   const isPluginEligible = (record: ConnectorRecord) =>
     eligibility.isEligible({
@@ -1259,7 +898,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return undefined;
   });
 
-  /** Best-effort revocation outside the connector's lifetime (it may already be aborted). */
   /** What the agent hears when a service refused this connector's key. */
   const refusedKeyMessage = (record: ConnectorRecord) =>
     pluginHttp.has(record.connectorId)
@@ -1267,6 +905,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       : record.auth.type === "source-control"
         ? `GitHub refused Source Control's credential for ${record.auth.account}. Check the sign-in in Settings → Source Control.`
         : `${record.displayName} rejected the credential stored in Scient. Ask the user to update it in Scient Settings → Extensions.`;
+  /** Best-effort revocation outside the connector's lifetime, which may already be aborted. */
   const revokeLater = (record: ConnectorRecord, session: ConnectorOAuthSession) =>
     Effect.promise(() =>
       revokeConnectorSession(session, controlFetch(signInPolicyOf(record))),
@@ -1470,9 +1109,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       ).pipe(Effect.tap(() => publishChange)),
     update: (connectorId, change) => updateRecord(connectorId, change),
     drop: (record) => Effect.suspend(() => removeRecord(record, { keepCopy: false })),
-    revive: (connectorId) => {
-      removed.delete(connectorId);
-    },
+    revive: lifecycles.revive,
     isoNow,
     runTool: options.runTool ?? (yield* makeRunTool),
     unusableIn,
@@ -1656,10 +1293,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             Effect.tap(() =>
               Effect.sync(() => {
                 if (refusal === undefined || marked === undefined) return;
-                refusedSignIns.set(record.connectorId, {
-                  authRevision: marked.authRevision,
-                  message: refusal,
-                });
+                lifecycles.rememberRefusal(marked, refusal);
               }),
             ),
             Effect.catch((error) =>
@@ -1839,8 +1473,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               ? current
               : { ...current, authRevision: current.authRevision + 1, updatedAt },
           );
-          if (pendingRediscovery.get(record.connectorId) === record.authRevision)
-            pendingRediscovery.delete(record.connectorId);
+          lifecycles.clearRediscovery(record);
         }),
       )
       .pipe(Effect.ignore);
@@ -2265,17 +1898,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   const replayBorrowed = Effect.fn("ConnectorRuntime.replayBorrowed")(function* (
     record: ConnectorRecord,
     auth: Extract<ConnectorAuthRecord, { type: "source-control" }>,
-    refused: Extract<Credential, { type: "ok" }>,
-    send: (
-      headers: Readonly<Record<string, string>>,
-    ) => Effect.Effect<Exit.Exit<Response, ConnectorUpstreamError>>,
-    refusedCredential: (
-      response: Response,
-      secrets: ReadonlyArray<string | undefined>,
-    ) => Effect.Effect<{
-      readonly refused: boolean;
-      readonly forbidden: ForbiddenClassification | undefined;
-    }>,
+    refused: AppliedCredential,
+    replay: (next: AppliedCredential) => Effect.Effect<ReplayResult>,
     scope?: McpInvocationScope,
   ) {
     const message = refusedKeyMessage(record);
@@ -2308,25 +1932,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     ) {
       return yield* rejected;
     }
-    const replay = yield* send(next.headers);
-    if (Exit.isFailure(replay)) {
-      return egressFailed(record, Option.getOrUndefined(Exit.findErrorOption(replay))?.cause, [
-        ...refused.secrets,
-        ...next.secrets,
-      ]) satisfies SendOutcome;
-    }
-    const verdict = yield* refusedCredential(replay.value, next.secrets);
-    if (verdict.refused) {
-      yield* cancelBody(replay.value);
-      yield* github.value.invalidate(auth.host, next.borrowed);
-      return yield* rejected;
-    }
-    return {
-      type: "response",
-      response: replay.value,
-      secrets: [...refused.secrets, ...next.secrets],
-      ...(verdict.forbidden === undefined ? {} : { forbidden: verdict.forbidden }),
-    } satisfies SendOutcome;
+    const result = yield* replay(next);
+    if (result.type !== "refused") return result;
+    yield* github.value.invalidate(auth.host, next.borrowed);
+    return yield* rejected;
   });
 
   /**
@@ -2372,28 +1981,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         Effect.exit,
       );
     const gone = { type: "lost", message: lostGrantMessage(record) } satisfies SendOutcome;
-    // What a 403 said about the credential it carried; none was sent, nothing was refused.
-    const forbiddenVerdict = (response: Response, secrets: ReadonlyArray<string | undefined>) =>
-      response.status === 403 &&
-      record.local === undefined &&
-      secrets.some((secret) => secret !== undefined)
-        ? Effect.suspend(() => {
-            const evidence = response.clone();
-            return classifyForbiddenResponse(evidence, signal).pipe(
-              // An unread copy would hold the original body back.
-              Effect.ensuring(
-                Effect.sync(() => void evidence.body?.cancel().catch(() => undefined)),
-              ),
-            );
-          })
-        : Effect.succeed<ForbiddenClassification | undefined>(undefined);
-    // A 401, or a 403 whose challenge or body names the credential it carried as the reason.
-    const refusedCredential = (response: Response, secrets: ReadonlyArray<string | undefined>) =>
-      response.status === 401
-        ? Effect.succeed({ refused: true, forbidden: undefined })
-        : forbiddenVerdict(response, secrets).pipe(
-            Effect.map((forbidden) => ({ refused: forbidden === "bad-credential", forbidden })),
-          );
+    const refusedCredential = credentialVerdict(record, signal);
 
     const credential: Credential = yield* credentialFor(record, scope);
     if (credential.type !== "ok") return credential satisfies SendOutcome;
@@ -2493,8 +2081,47 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       } satisfies SendOutcome;
     }
     yield* cancelBody(first.value);
+
+    // A replacement gets one send. Each source decides what to do if it is refused again.
+    // Redaction always covers both attempts. A borrowed token is checked on its own, while
+    // a refreshed session still sends the original connector's extra headers.
+    const replay = Effect.fnUntraced(function* (
+      replacement: Pick<AppliedCredential, "headers" | "secrets">,
+      source: "borrowed" | "refreshed",
+    ) {
+      const secrets = [...credential.secrets, ...replacement.secrets];
+      const sent = yield* send(replacement.headers);
+      if (Exit.isFailure(sent)) {
+        if (source === "refreshed" && !isLive(record.connectorId)) return gone;
+        return egressFailed(
+          record,
+          Option.getOrUndefined(Exit.findErrorOption(sent))?.cause,
+          secrets,
+        );
+      }
+      const verdict = yield* refusedCredential(
+        sent.value,
+        source === "refreshed" ? secrets : replacement.secrets,
+      );
+      if (verdict.refused) {
+        yield* cancelBody(sent.value);
+        return { type: "refused" } as const;
+      }
+      return {
+        type: "response",
+        response: sent.value,
+        secrets,
+        ...(verdict.forbidden === undefined ? {} : { forbidden: verdict.forbidden }),
+      } satisfies SendOutcome;
+    });
     if (record.auth.type === "source-control" && credential.borrowed !== undefined) {
-      return yield* replayBorrowed(record, record.auth, credential, send, refusedCredential, scope);
+      return yield* replayBorrowed(
+        record,
+        record.auth,
+        credential,
+        (next) => replay(next, "borrowed"),
+        scope,
+      );
     }
     if (record.auth.type === "none") {
       yield* requireFirstSignIn(record);
@@ -2537,30 +2164,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           message: `${record.displayName} was signed in again in Scient (Dev) · identity. Retry to use that account.`,
         } satisfies SendOutcome;
       }
-      const borrowedReplay = yield* send({ ...credential.headers, ...leased.headers });
-      if (Exit.isFailure(borrowedReplay)) {
-        return egressFailed(
-          record,
-          Option.getOrUndefined(Exit.findErrorOption(borrowedReplay))?.cause,
-          [...credential.secrets, ...leased.secrets],
-        ) satisfies SendOutcome;
-      }
-      const borrowedVerdict = yield* refusedCredential(borrowedReplay.value, leased.secrets);
-      if (borrowedVerdict.refused) {
-        yield* cancelBody(borrowedReplay.value);
-        if (leased.accessToken !== undefined) {
-          refuseBorrowedToken(record.connectorId, leased.accessToken);
-        }
-        return refusedBorrowed;
-      }
-      return {
-        type: "response",
-        response: borrowedReplay.value,
-        secrets: [...credential.secrets, ...leased.secrets],
-        ...(borrowedVerdict.forbidden === undefined
-          ? {}
-          : { forbidden: borrowedVerdict.forbidden }),
-      } satisfies SendOutcome;
+      const result = yield* replay(
+        { headers: { ...credential.headers, ...leased.headers }, secrets: leased.secrets },
+        "borrowed",
+      );
+      if (result.type !== "refused") return result;
+      if (leased.accessToken !== undefined)
+        refuseBorrowedToken(record.connectorId, leased.accessToken);
+      return refusedBorrowed;
     }
     const refreshed = yield* refreshSession(record, credential.accessToken);
     if (refreshed.type !== "ok" && refreshed.type !== "transient") {
@@ -2576,38 +2187,27 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (!sessionServes(refreshed.session, record.url)) {
       return (yield* outsideResource(record)) satisfies SendOutcome;
     }
-    const replay = yield* send({
-      ...credential.headers,
-      authorization: `Bearer ${refreshed.session.accessToken}`,
-    });
-    if (Exit.isFailure(replay)) {
-      if (!isLive(record.connectorId)) return gone;
-      return egressFailed(record, Option.getOrUndefined(Exit.findErrorOption(replay))?.cause, [
-        ...credential.secrets,
-        ...sessionSecrets(refreshed.session),
-      ]) satisfies SendOutcome;
-    }
-    const replaySecrets = [...credential.secrets, ...sessionSecrets(refreshed.session)];
-    const replayVerdict = yield* refusedCredential(replay.value, replaySecrets);
-    if (replayVerdict.refused) {
-      yield* cancelBody(replay.value);
-      // Only if the refused grant still owns the connector: a sign-in may have
-      // committed while this replay was in flight.
-      const checked = yield* markGrantLost(
-        record.connectorId,
-        refreshed.session.grantId,
-        "The service no longer accepts this sign-in.",
-        lostGrantMessage(record),
-      ).pipe(Effect.result);
-      if (Result.isFailure(checked)) return vaultUnavailable;
-      return { type: "rejected", message: lostGrantMessage(record) } satisfies SendOutcome;
-    }
-    return {
-      type: "response",
-      response: replay.value,
-      secrets: replaySecrets,
-      ...(replayVerdict.forbidden === undefined ? {} : { forbidden: replayVerdict.forbidden }),
-    } satisfies SendOutcome;
+    const result = yield* replay(
+      {
+        headers: {
+          ...credential.headers,
+          authorization: `Bearer ${refreshed.session.accessToken}`,
+        },
+        secrets: sessionSecrets(refreshed.session),
+      },
+      "refreshed",
+    );
+    if (result.type !== "refused") return result;
+    // Only if the refused grant still owns the connector: a sign-in may have
+    // committed while this replay was in flight.
+    const checked = yield* markGrantLost(
+      record.connectorId,
+      refreshed.session.grantId,
+      "The service no longer accepts this sign-in.",
+      lostGrantMessage(record),
+    ).pipe(Effect.result);
+    if (Result.isFailure(checked)) return vaultUnavailable;
+    return { type: "rejected", message: lostGrantMessage(record) } satisfies SendOutcome;
   });
 
   /** Adding GitHub, whatever its sign-in, is the user's go to connect it again. */
@@ -3373,8 +2973,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const connectorId = record.connectorId;
     // Fence first: in-flight refreshes, exchanges and proxied requests are
     // aborted and can no longer send, persist or keep what they obtain.
-    removed.add(connectorId);
-    lifetimes.get(connectorId)?.abort();
+    lifecycles.beginRemoval(connectorId);
     flows.cancelConnector(connectorId);
     sessions.dropConnector(connectorId);
     yield* localHost.close(connectorId, `${record.displayName} was removed in Scient.`);
@@ -3435,15 +3034,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       .pipe(Effect.exit);
     if (Exit.isFailure(committed)) {
       // The record is still there; let it work again.
-      removed.delete(connectorId);
-      lifetimes.delete(connectorId);
+      lifecycles.revive(connectorId);
+      lifecycles.resetSignal(connectorId);
       return yield* committed;
     }
-    lifetimes.delete(connectorId);
-    lifecycleLocks.delete(connectorId);
-    inFlight.delete(connectorId);
-    pendingRediscovery.delete(connectorId);
-    refusedSignIns.delete(connectorId);
+    lifecycles.finishRemoval(connectorId);
   });
 
   const REMOVED_WINDOW_MS = REMOVED_HISTORY_DAYS * 24 * 60 * 60 * 1000;
@@ -3598,7 +3193,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             "unsupported",
             `${record.displayName} belongs to a Scient plugin that is off or needs reinstalling. Turn the plugin on, then Undo again.`,
           );
-        removed.delete(connectorId);
+        lifecycles.revive(connectorId);
         const committed = yield* Effect.gen(function* () {
           const status = yield* restoredStatus(record);
           const updatedAt = yield* isoNow;
@@ -3631,11 +3226,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           );
         }).pipe(Effect.exit);
         if (Exit.isFailure(committed)) {
-          removed.add(connectorId);
+          lifecycles.cancelRestore(connectorId);
           return yield* committed;
         }
         // A new lifetime, and no session from before the removal.
-        lifetimes.delete(connectorId);
+        lifecycles.resetSignal(connectorId);
         publishOAuth(connectorId, undefined);
         sessions.dropConnector(connectorId);
         rejectedCredentialFingerprints.delete(connectorId);
@@ -3865,7 +3460,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           Effect.tap(() =>
             Effect.sync(() => {
               sessions.dropConnector(record.connectorId);
-              refusedSignIns.delete(record.connectorId);
+              lifecycles.clearRefusal(record.connectorId);
               rejectedCredentialFingerprints.delete(record.connectorId);
             }),
           ),
@@ -4475,10 +4070,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }),
   );
 
-  /**
-   * A missing or closed session still answers local discovery as an empty server.
-   * Some agents end the whole turn on a 404 here.
-   */
   const sessionGone = Effect.fn("ConnectorRuntime.sessionGone")(function* (
     record: ConnectorRecord,
     request: Pick<ConnectorForwardRequest, "body">,
@@ -4486,19 +4077,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const stopped =
       record.local === undefined
         ? undefined
-        : unavailableDiscoveryAnswer(
-            discoveryRequestOf(request.body),
-            (yield* summaryOf(record)).local?.problem ?? `${record.displayName} stopped running.`,
-            false,
-          );
-    if (stopped === undefined) return sessionNotFound;
-    return stopped.status === 202
-      ? ({ status: 202, headers: {}, body: Stream.empty } satisfies ConnectorForwardResponse)
-      : ({
-          status: stopped.status,
-          headers: { "content-type": "application/json" },
-          body: Stream.make(new TextEncoder().encode(stopped.json)),
-        } satisfies ConnectorForwardResponse);
+        : ((yield* summaryOf(record)).local?.problem ?? `${record.displayName} stopped running.`);
+    return sessionGoneResponse(request.body, stopped);
   });
 
   /**
@@ -4617,7 +4197,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               : "unavailable",
         });
         // A sign-in the service refused stays the person's to fix: discovery keeps failing.
-        const refused = usable ? standingRefusal(record) : undefined;
+        const refused = usable ? lifecycles.standingRefusal(record) : undefined;
         if (refused !== undefined && record !== undefined)
           return credentialRefusal(request, refused, speaksModern(record));
         return connectorUnavailableResponse(
@@ -4656,7 +4236,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
       }
 
-      const permits = semaphoreFor(inFlight, record.connectorId, MAX_IN_FLIGHT_PER_CONNECTOR);
+      const permits = lifecycles.permitsFor(record.connectorId);
       // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The returned body owns this exchange beyond the request fiber; release aborts it on body completion or cancellation.
       const exchange = new AbortController();
       let deadline: ExchangeDeadline | undefined;
@@ -4753,7 +4333,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             rpc.method === "tools/list") &&
           isLive(record.connectorId)
         )
-          pendingRediscovery.set(record.connectorId, record.authRevision);
+          lifecycles.requestRediscovery(record);
         if (outcome.type === "rejected" && outcome.response !== undefined) {
           const refused = outcome.response;
           // release aborts the socket before best-effort disposal. A vendor may leave its
@@ -5480,7 +5060,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       if (input.enabled === false) {
         yield* lifecycle(input.connectorId).withPermits(1)(
           Effect.sync(() => {
-            refusedSignIns.delete(input.connectorId);
+            lifecycles.clearRefusal(input.connectorId);
             rejectedCredentialFingerprints.delete(input.connectorId);
           }),
         );
@@ -5573,7 +5153,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const initial = yield* store.read;
       for (const record of initial.connectors) {
         if (
-          pendingRediscovery.get(record.connectorId) === record.authRevision &&
+          lifecycles.needsRediscovery(record) &&
           isLive(record.connectorId) &&
           record.status === "connected" &&
           record.enabled &&

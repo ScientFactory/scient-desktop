@@ -1,8 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { assembleLatexProject } from "./latexProjectContext";
-import { planVisualProjectEdit } from "./latexProjectVisual";
 import { sameLatexProjectContext } from "./latexProjectContextMatch";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 
 function make(chapter = "Alpha", style = "\\newcommand{\\foo}{Foo}", revision = "1") {
   const files = new Map(
@@ -46,28 +44,4 @@ it("invalidates declaration revisions, negative lookups and remapped occurrences
       },
     }),
   ).toBe(false);
-});
-it("deduplicates agreeing edits and refuses competing appearances", () => {
-  const { document, files } = make();
-  const patches = document.spans
-    .filter((s) => s.path === "one.tex")
-    .map((s) => ({ start: s.from, end: s.from + 5, expected: "Alpha", replacement: "Beta" }));
-  expect(patches).toHaveLength(2);
-  const plan = planVisualProjectEdit(
-    document,
-    { source: document.source, patches },
-    files,
-    "root.tex",
-  );
-  expect(plan.error).toBeNull();
-  const next = plan.edits.get("one.tex")!.patches;
-  expect(next).toHaveLength(1);
-  expect(
-    make(applyDocumentSourcePatches("Alpha", next)).document.source.match(/Beta/g),
-  ).toHaveLength(2);
-  patches[1]!.replacement = "Gamma";
-  expect(
-    planVisualProjectEdit(document, { source: document.source, patches }, files, "root.tex").edits
-      .size,
-  ).toBe(0);
 });

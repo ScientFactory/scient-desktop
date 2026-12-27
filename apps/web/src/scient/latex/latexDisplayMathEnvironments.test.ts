@@ -21,50 +21,93 @@ const document = (body: string) =>
 const math = (content: JSONContent) =>
   content.content!.find((node) => node.type === "latexDisplayMath")!;
 
-it("patches objects and labels in a rectangular diagram without rewriting the arrows", () => {
-  const source = document(r`\[
+const square = document(r`\[
   \begin{tikzcd}[row sep=large]
     A \ar[r, "f"] \ar[d, "p"] & B \ar[d, "q"]\\
     C \ar[r, "g"] & D
   \end{tikzcd}
 \]`);
-  const replace = (before: string, after: string) =>
-    edited(source, (content) => {
-      const attrs = math(content).attrs!;
-      expect(attrs.lockedSource).toBeFalsy();
-      expect(attrs.tex).toContain("\\begin{matrix}");
-      // The editor schema fills in a null environment for bracketed displays.
-      attrs.environment = null;
-      attrs.tex = attrs.tex.replace(before, after);
-    });
-  expect(replace("A", "A_1")).toBe(source.replace("A ", "A_1 "));
-  expect(replace("{f}", "{h}")).toBe(source.replace('"f"', '"h"'));
-  expect(replace("^{p}", "^{p_2}")).toBe(source.replace('"p"', '"p_2"'));
-  expect(replace("\\rightarrow", "\\leftarrow")).toBeNull();
-  expect(replace("A", "A & X")).toBeNull();
-  const bent = source.replace('r, "f"', 'r, bend left, "f"');
-  expect(math(projectLatexVisualDocument(bent).content).attrs?.lockedSource).toBeTruthy();
-  const commented = bent.replace("\\end{tikzcd}", "\\end{tikzcd}%\\qedhere");
-  expect(math(projectLatexVisualDocument(commented).content).attrs?.lockedSource).toContain(
-    "%\\qedhere",
-  );
-});
-
-it("patches a diagonal label past an empty cell and refuses crossing arrows or missing endpoints", () => {
-  const source = document(r`\[\begin{tikzcd}
+const bent = square.replace('r, "f"', 'r, bend left, "f"');
+const diagonal = document(r`\[\begin{tikzcd}
     & B \ar[d, "p"]\\
     A \ar[ur, "f"] \ar[r, "g"'] & C
   \end{tikzcd}\]`);
-  expect(
-    edited(source, (content) => {
-      const attrs = math(content).attrs!;
-      expect(attrs.tex).toContain("\\nearrow");
-      attrs.tex = attrs.tex.replace("{f}", "{f_1}").replace("B", "B_2");
-    }),
-  ).toBe(source.replace('"f"', '"f_1"').replace("B", "B_2"));
-  for (const bad of [source.replace("ur,", "u,"), source.replace("& B", "D \\ar[dr] & B")])
-    expect(math(projectLatexVisualDocument(bad).content).attrs?.lockedSource).toBeTruthy();
-});
+type Pair = readonly [from: string, to: string];
+it.each<{
+  name: string;
+  source: string;
+  drawn: string;
+  /** What changes in the drawn matrix, and in the authored diagram. */
+  edits: (readonly [Pair, Pair])[];
+  refused: Pair[];
+  locked: string[];
+}>([
+  {
+    name: "rectangular",
+    source: square,
+    drawn: "\\begin{matrix}",
+    edits: [
+      [
+        ["A", "A_1"],
+        ["A ", "A_1 "],
+      ],
+      [
+        ["{f}", "{h}"],
+        ['"f"', '"h"'],
+      ],
+      [
+        ["^{p}", "^{p_2}"],
+        ['"p"', '"p_2"'],
+      ],
+    ],
+    refused: [
+      ["\\rightarrow", "\\leftarrow"],
+      ["A", "A & X"],
+    ],
+    locked: [bent, bent.replace("\\end{tikzcd}", "\\end{tikzcd}%\\qedhere")],
+  },
+  {
+    name: "diagonal",
+    source: diagonal,
+    drawn: "\\nearrow",
+    // Past the empty first cell.
+    edits: [
+      [
+        ["{f}", "{f_1}"],
+        ['"f"', '"f_1"'],
+      ],
+      [
+        ["B", "B_2"],
+        ["B", "B_2"],
+      ],
+    ],
+    refused: [],
+    // A missing endpoint, then two arrows that cross.
+    locked: [diagonal.replace("ur,", "u,"), diagonal.replace("& B", "D \\ar[dr] & B")],
+  },
+])(
+  "patches objects and labels in a $name diagram without rewriting its arrows",
+  ({ source, drawn, edits, refused, locked }) => {
+    const replace = (from: string, to: string) =>
+      edited(source, (content) => {
+        const attrs = math(content).attrs!;
+        expect(attrs.lockedSource).toBeFalsy();
+        expect(attrs.tex).toContain(drawn);
+        expect(attrs.tex).toContain(from);
+        // The editor schema fills in a null environment for bracketed displays.
+        attrs.environment = null;
+        attrs.tex = attrs.tex.replace(from, to);
+      });
+    for (const [[from, to], [authored, saved]] of edits)
+      expect(replace(from, to)).toBe(source.replace(authored, saved));
+    for (const [from, to] of refused) expect(replace(from, to)).toBeNull();
+    for (const other of locked) {
+      const kept = math(projectLatexVisualDocument(other).content).attrs?.lockedSource;
+      expect(kept).toBeTruthy();
+      if (other.includes("%\\qedhere")) expect(kept).toContain("%\\qedhere");
+    }
+  },
+);
 
 const multline = r`\begin{multline}\label{eq:long}
 a + b + c \\
@@ -148,91 +191,64 @@ describe("more display maths environments", () => {
     );
   });
 
-  it("changes cells in fixed grids and refuses to replace the grid structure", () => {
-    for (const body of [
-      alignat,
-      eqnarray,
-      ...[alignat, eqnarray].map(
-        (grid) => "\\begin{subequations}\\label{parent}\n" + grid + "\n\\end{subequations}",
-      ),
-    ]) {
+  const grouped = (display: string) =>
+    "\\begin{subequations}\\label{parent}\n" + display + "\n\\end{subequations}";
+  const twoRows = (env: string, row: string) =>
+    grouped(`\\begin{${env}}\n` + row + "\\label{child}\\\\[3pt]\n" + row + `\n\\end{${env}}`);
+  const fixed = { edit: [" 2", " 27"] as Pair, refused: [{ tex: "changed" }] };
+  it.each<{ name: string; body: string; edit: Pair; refused: object[]; cell?: string }>([
+    { name: "alignat", body: alignat, ...fixed },
+    { name: "eqnarray", body: eqnarray, ...fixed },
+    { name: "grouped alignat", body: grouped(alignat), ...fixed },
+    { name: "grouped eqnarray", body: grouped(eqnarray), ...fixed },
+    {
+      name: "align under two levels of labels",
+      body: subequations,
+      edit: ["8\\cos", "9\\cos"],
+      refused: [{ groupLabel: "other" }, { environment: "align*" }, { tex: "x&=1" }],
+      cell: "\\omega_\\pm(\\bm{q})",
+    },
+    {
+      name: "grouped gather with both labels",
+      body: twoRows("gather", "x=1"),
+      edit: ["=1", "=12"],
+      refused: [],
+    },
+    {
+      name: "grouped flalign* with both labels",
+      body: twoRows("flalign*", "x&=1&&"),
+      edit: ["=1", "=12"],
+      refused: [],
+    },
+    {
+      name: "grouped align* with authored spacing",
+      body: "\\begin{subequations}\n  \\begin{align*}\n a &= 1 \\\\[3pt]\n b &= 2\n \\end{align*}\n\\end{subequations}",
+      edit: ["b &= 2", "b &= 23"],
+      refused: [],
+    },
+  ])(
+    "changes one cell of $name and keeps its structure",
+    ({ body, edit: [from, to], refused, cell }) => {
       const source = document(body);
-      const node = math(projectLatexVisualDocument(source).content);
-      expect(node.attrs?.numberingSource).toBe(body);
-      expect(node.attrs?.lockedSource).toBeFalsy();
+      const { attrs } = math(projectLatexVisualDocument(source).content);
+      expect(attrs?.lockedSource).toBeFalsy();
+      expect(attrs?.numberingSource).toBe(body);
+      expect(latexVisualMathSource(attrs as never, true)).toBe(body);
       expect(
         edited(source, (content) => {
           const a = math(content).attrs!;
-          a.tex = a.tex.replace(" 2", " 27");
+          expect(a.tex).toContain(from);
+          a.tex = a.tex.replace(from, to);
         }),
-      ).toBe(source.replace(" 2", " 27"));
-      expect(latexVisualMathSource(node.attrs as never, true)).toBe(body);
-      expect(
-        edited(source, (content) => {
-          math(content).attrs!.tex = "changed";
-        }),
-      ).toBeNull();
-    }
-  });
-
-  it("patches a single alignment within subequations and keeps both levels of labels", () => {
-    const source = document(subequations);
-    const nested = math(projectLatexVisualDocument(source).content);
-    expect(nested.attrs?.lockedSource).toBeFalsy();
-    expect(nested.attrs?.numberingSource).toBe(subequations);
-    expect(nested.attrs).toMatchObject({ environment: "align" });
-    expect(nested.attrs?.numbering).toEqual([["\\label{eq:w0}"], ["\\label{eq:wpm}"]]);
-    const next = edited(source, (content) => {
-      const a = math(content).attrs!;
-      a.tex = a.tex.replace("8\\cos", "9\\cos");
-    });
-    expect(next).toBe(source.replace("8\\cos", "9\\cos"));
-    const range = mathRowSourceRange(subequations, 1, 2, "aligned", { column: 0, columns: 2 });
-    expect(subequations.slice(range!.from, range!.to)).toBe("\\omega_\\pm(\\bm{q})");
-    for (const change of [{ groupLabel: "other" }, { environment: "align*" }, { tex: "x&=1" }])
-      expect(edited(source, (content) => Object.assign(math(content).attrs!, change))).toBeNull();
-  });
-
-  it.each(["gather", "gather*", "flalign", "flalign*"])(
-    "edits grouped %s with both labels",
-    (env) => {
-      const row = env.startsWith("flalign") ? "x&=1&&" : "x=1";
-      const source = document(
-        "\\begin{subequations}\\label{parent}\n\\begin{" +
-          env +
-          "}\n" +
-          row +
-          "\\label{child}\\\\[3pt]\n" +
-          row +
-          "\n\\end{" +
-          env +
-          "}\n\\end{subequations}",
-      );
-      expect(
-        edited(source, (content) => {
-          const a = math(content).attrs!;
-          expect(a.lockedSource).toBeFalsy();
-          a.tex = a.tex.replace("=1", "=12");
-        }),
-      ).toBe(source.replace("=1", "=12"));
+      ).toBe(source.replace(from, to));
+      if (cell) {
+        const range = mathRowSourceRange(body, 1, 2, "aligned", { column: 0, columns: 2 });
+        expect(body.slice(range!.from, range!.to)).toBe(cell);
+      }
+      for (const change of refused)
+        expect(edited(source, (content) => Object.assign(math(content).attrs!, change))).toBeNull();
     },
   );
-
-  it.each(["align", "align*"])("preserves whitespace and row spacing in a grouped %s", (env) => {
-    const source = document(
-      "\\begin{subequations}\n  \\begin{" +
-        env +
-        "}\n a &= 1 \\\\[3pt]\n b &= 2\n \\end{" +
-        env +
-        "}\n\\end{subequations}",
-    );
-    expect(
-      edited(source, (content) => {
-        const a = math(content).attrs!;
-        a.tex = a.tex.replace("b &= 2", "b &= 23");
-      }),
-    ).toBe(source.replace("b &= 2", "b &= 23"));
-  });
 
   it("keeps displays with unknown wrappers or a missing column count as source", () => {
     for (const body of [
@@ -240,18 +256,6 @@ describe("more display maths environments", () => {
       r`\begin{subequations}Text\end{subequations}`,
     ])
       expect(projectLatexVisualDocument(document(body)).rawBlocks).toBe(1);
-  });
-
-  it("keeps comments outside editable equation array cells", () => {
-    const body = r`\begin{eqnarray}x&=&1 % note
-\end{eqnarray}`;
-    const source = document(body);
-    expect(math(projectLatexVisualDocument(source).content).attrs).toMatchObject({
-      tex: "x&=&1",
-      environment: "eqnarray",
-      numberingSource: body,
-    });
-    expect(edited(source, () => {})).toBe(source);
   });
 });
 
@@ -412,6 +416,13 @@ describe("comments inside a display", () => {
       }),
     ).toBeNull();
     expect(numbers(body)).toEqual({ rows: [["1"], ["2"]], labels: { last: "2" } });
+    const array = "\\begin{eqnarray}x&=&1 % note\n\\end{eqnarray}";
+    expect(firstMath(array).attrs).toMatchObject({
+      tex: "x&=&1",
+      environment: "eqnarray",
+      numberingSource: array,
+    });
+    expect(edited(document(array), () => {})).toBe(document(array));
   });
 
   it("draws a comment after a control word without joining it to the next letter", () => {

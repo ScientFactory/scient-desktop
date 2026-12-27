@@ -60,6 +60,21 @@ function syncBeforeMotion(view: EditorView, event: KeyboardEvent) {
   return false;
 }
 
+/**
+ * Command+Left or Right (a Mac's Home and End) at the edge of the caret's paragraph has nowhere
+ * to go. ProseMirror moves any horizontal arrow there on to the next block and selects it, so the
+ * next letter would replace it.
+ */
+function stayAtLineEdge(view: EditorView, event: KeyboardEvent) {
+  const direction = { ArrowLeft: "left", ArrowRight: "right" } as const;
+  if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing)
+    return false;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return false;
+  const { selection } = view.state;
+  if (!(selection instanceof TextSelection) || !selection.empty) return false;
+  return view.endOfTextblock(direction[event.key]);
+}
+
 // The shared capture dispatcher owns configurable formatting in prose and cells.
 // Consume fixed bindings here so disabled/remapped commands cannot fall through.
 export const LatexWritingKeys = Extension.create({
@@ -78,7 +93,9 @@ export const LatexWritingKeys = Extension.create({
   // A typed `'` in prose is the apostrophe TeX prints, in the document and in every field.
   addProseMirrorPlugins() {
     return [
-      new Plugin({ props: { handleDOMEvents: { keydown: syncBeforeMotion } } }),
+      new Plugin({
+        props: { handleDOMEvents: { keydown: syncBeforeMotion }, handleKeyDown: stayAtLineEdge },
+      }),
       latexApostrophePlugin(),
     ];
   },

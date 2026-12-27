@@ -121,6 +121,40 @@ it.each([
   });
 });
 
+// The caret can stop between a macro's ink and its call: typing there is typing beside the call.
+it.each([
+  ["\\overline{#1}", 1, "\\boks{x}", "x", ["moveToNextChar"], "\\boks{x}+y"],
+  [
+    "\\overline{#1}",
+    1,
+    "\\boks{x}",
+    "x",
+    ["moveToPreviousChar", "moveToPreviousChar"],
+    "+y\\boks{x}",
+  ],
+  ["\\mathbf{#1}", 1, "\\boks{x}", "x", ["moveToPreviousChar"], "+y\\boks{x}"],
+  ["\\frac{#1}{#2}", 2, "\\boks{x}{z}", "z", ["moveToNextChar"], "\\boks{x}{z}+y"],
+  ["({#1, #2})", 2, "\\boks{x}{z}", "z", ["moveToNextChar", "moveToNextChar"], "\\boks{x}{z}+y"],
+] as const)(
+  "keeps the %s call when typing after leaving it",
+  (def, args, source, glyph, keys, saved) => {
+    withPair(
+      def,
+      source,
+      (math) => {
+        const { model } = (
+          math as unknown as { _mathfield: { model: { atoms: { command?: string }[] } } }
+        )._mathfield;
+        math.position = model.atoms.findIndex((atom) => atom.command === glyph);
+        for (const key of keys) math.executeCommand(key);
+        math.insert("+y");
+        expect(math.value).toBe(saved);
+      },
+      args,
+    );
+  },
+);
+
 // A formula left and opened again gets a new field with the old one's state.
 it("saves a later edit to a coordinate call in a restored field", () => {
   withPair("({#1, #2})", "\\boks{i}{j}", (first) => {
@@ -156,9 +190,13 @@ it.each([
 // MathLive writes a call from the arguments it was created with, so a built-in
 // macro is either one unit or has an adapter that reads what is on screen.
 it("writes what is typed into every built-in macro the caret can enter", () => {
-  const names = Object.entries(new MathfieldElement().macros)
+  // A field knows its macros only once it is mounted.
+  const mounted = new MathfieldElement();
+  document.body.append(mounted);
+  const names = Object.entries(mounted.macros)
     .filter(([, macro]) => typeof macro === "object" && "args" in macro && macro.args === 1)
     .map(([name]) => name);
+  mounted.remove();
   const editable: string[] = [];
   for (const name of names) {
     const math = new MathfieldElement();

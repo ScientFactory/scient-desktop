@@ -168,7 +168,11 @@ it("keeps the reason Apply was refused when the draft is reported late", async (
   deliver(OUTSIDE);
   await expect.element(page.getByText(/^The source changed elsewhere\./)).toBeVisible();
   await applyKeys();
-  const refusal = page.getByText("This LaTeX changed. Copy your draft, then open it again.");
+  const refusal = page
+    .getByRole("alert")
+    .getByText(
+      "The source or its owner changed. Copy this draft before reopening the current selection.",
+    );
   await expect.element(refusal).toBeVisible();
   // The paint arrives, and with it the report that a draft is open.
   await expect.element(page.getByText(/Editing draft/)).not.toBeInTheDocument();

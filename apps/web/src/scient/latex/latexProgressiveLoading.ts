@@ -32,7 +32,7 @@ const EXTRA_SLICE_LIMIT = 48_000;
 
 /** Keep a slow hidden mount from growing again just because more text is loaded.
  * A single large block is indivisible and always admitted by the loader. */
-export function stagedSliceLimit(previousMs: number, loaded: number) {
+function stagedSliceLimit(previousMs: number, loaded: number) {
   if (previousMs > 80) return 32_000;
   return Math.min(64_000, Math.max(48_000, loaded / 4));
 }

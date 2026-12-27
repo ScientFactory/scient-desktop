@@ -299,7 +299,11 @@ import {
   useLatexEditingPresentation,
 } from "./latexEditingTarget";
 import { LatexWritingKeys } from "./latexWritingKeys";
-import { LatexSourcePieceKeys, registerLatexSourcePieceApply } from "./latexSourcePieces";
+import {
+  LatexBlockJoin,
+  LatexSourcePieceKeys,
+  registerLatexSourcePieceApply,
+} from "./latexSourcePieces";
 import { withOccurrenceKeys } from "./latexOccurrenceKeys";
 import { coordinateSketch, drawingPreview, figureSummary } from "./LatexDrawingPreview";
 import { readProtectedBlock } from "./latexReadingBlock";
@@ -671,7 +675,8 @@ const LatexSourceAttributes = Extension.create({
       {
         types: ["paragraph", "heading", "bulletList", "orderedList", "blockquote"],
         attributes: {
-          referenceLabel: { default: null, rendered: false },
+          // A label, like a star, is one heading's: the paragraph Enter starts below has neither.
+          referenceLabel: { default: null, rendered: false, keepOnSplit: false },
           sourceId: { default: null, rendered: false },
           latexCommand: {
             default: null,
@@ -687,6 +692,7 @@ const LatexSourceAttributes = Extension.create({
           unnumbered: {
             default: false,
             rendered: true,
+            keepOnSplit: false,
             renderHTML: (attributes: Record<string, unknown>) =>
               attributes.unnumbered === true ? { "data-latex-unnumbered": "" } : {},
           },
@@ -1420,7 +1426,12 @@ function LatexMathView({
     if (sourceError || numberingProtected) return;
     const source = flushEquationSource();
     if (source === null) return;
-    // An equation without a number has nothing to refer to: its label goes with the number.
+    // An equation without a number has nothing to refer to: its label goes with the
+    // number, unless the text still refers to it.
+    if (numbered && referenceLabel && labelReferenced(editor.state.doc, referenceLabel)) {
+      setShortcutHint(gt`The text refers to this equation. Remove those references first.`);
+      return;
+    }
     const plain = numbered && referenceLabel ? withMathReferenceLabel(source, "") : source;
     const next = plain === null ? null : withMathNumbering(plain, !numbered);
     const parsed = next === null ? null : parseLatexVisualMathSource(next, true);
@@ -2296,6 +2307,7 @@ function LatexInlineCommandView({
       data-selected={selected || undefined}
       data-equation-reference={!!equationReference || undefined}
       data-statement-label={statementLabel || undefined}
+      data-prose-label={name === "label" && !statementLabel ? true : undefined}
       data-prose-command={isLink || name === "footnote" || name === "hypertarget" || undefined}
       data-link={isExternalLink ? "url" : isLink ? "internal" : undefined}
       data-footnote-editor={(name === "footnote" && textEditing) || undefined}
@@ -3896,7 +3908,7 @@ function LatexRichPreviewView({
         contentEditable={false}
       >
         <h2>{languageLabels.abstract}</h2>
-        <LatexTextField aria-label={gt`Abstract`} prose {...bodyField()} />
+        <LatexTextField aria-label={gt`Abstract`} prose="paragraphs" {...bodyField()} />
       </NodeViewWrapper>
     );
   }
@@ -6536,6 +6548,7 @@ const baseExtensions = [
   }),
   LatexWritingKeys,
   LatexSourcePieceKeys,
+  LatexBlockJoin,
   StarterKit.configure({
     heading: { levels: [1, 2, 3, 4, 5, 6] },
     codeBlock: false,
@@ -6621,10 +6634,10 @@ function sameAttribute(before: unknown, after: unknown): boolean {
 
 // A click in the same batch as the keys has moved the browser's caret, but
 // the editor reads it only after this listener; loading maps the old one.
-function readLiveSelection(view: EditorView) {
+function readLiveSelection(view: EditorView, rangeOnly = false) {
   const live = (view.root as Document).getSelection?.();
   const { anchorNode, focusNode } = live ?? {};
-  if (!live || !anchorNode || !focusNode) return;
+  if ((rangeOnly && live?.isCollapsed) || !live || !anchorNode || !focusNode) return;
   const inside = (node: globalThis.Node) => {
     const element = node instanceof HTMLElement ? node : node.parentElement;
     return element?.closest("[contenteditable]") === view.dom;
@@ -7205,6 +7218,24 @@ function TextBlockMenuItems({
 }
 
 const PAGE_JUMP_INSET = 24;
+
+/** Whether any object in the document refers to this label (`\ref`, `\eqref`, `\cref` and the like). */
+function labelReferenced(doc: ProseMirrorNode, label: string): boolean {
+  const key = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const use = new RegExp(
+    "\\\\[A-Za-z]*ref\\*?(?:\\[[^\\]]*\\])?\\{(?:[^{}]*,)?\\s*" + key + "\\s*(?:,[^{}]*)?\\}",
+    "u",
+  );
+  let found = false;
+  doc.descendants((node) => {
+    if (!found)
+      found = Object.values(node.attrs).some(
+        (value) => typeof value === "string" && use.test(value),
+      );
+    return !found;
+  });
+  return found;
+}
 
 /** The word at a document position, in document offsets; null outside a word or a text block. */
 function wordRangeAt(doc: ProseMirrorNode, pos: number): { from: number; to: number } | null {
@@ -9488,7 +9519,12 @@ function LatexVisualEditorReady(
           setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
         if (entered !== "none") return true;
         const editor = editorRef.current;
-        const payload = bytes || event.clipboardData?.getData("text/plain");
+        const copied = bytes || event.clipboardData?.getData("text/plain");
+        // Another program's line ends are not this file's: a paste never mixes the two.
+        const payload =
+          copied && !currentSource.current.includes("\r\n")
+            ? copied.replace(/\r\n?/gu, "\n")
+            : copied;
         const trimmed = payload?.trim();
         if (!payload || !trimmed) return false;
         const source = latexEquationPasteSource(
@@ -9601,10 +9637,22 @@ function LatexVisualEditorReady(
             .run();
         // Paste a complete display as a block. Admitting its live editor here would
         // measure the transient field and redirect subsequent typing into the paste.
-        return editor.commands.insertContent({
+        const done = editor.commands.insertContent({
           type: "latexDisplayMath",
           attrs: pasted.attributes,
         });
+        // At a paragraph's end the insertion leaves the new display selected, which
+        // opens its field: the caret goes after it instead.
+        const { selection, doc } = editor.state;
+        if (
+          done &&
+          selection instanceof NodeSelection &&
+          selection.node.type.name === "latexDisplayMath"
+        )
+          editor.view.dispatch(
+            editor.state.tr.setSelection(afterLocalEdit(doc, selection.from)).scrollIntoView(),
+          );
+        return done;
       },
       handleDrop(view, event, slice, moved) {
         const items = view.dragging && view.editable ? selectedItems(view.state) : null;
@@ -9661,6 +9709,21 @@ function LatexVisualEditorReady(
             focusInlineField(cell, event.shiftKey ? "end" : "start");
             return true;
           }
+        }
+        // Two paragraphs are a blank line, which ends an argument TeX reads as short.
+        const { $from } = view.state.selection;
+        if (
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          $from.depth > 1 &&
+          $from.node(-1).attrs.layout?.short === true
+        ) {
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          return true;
         }
         // Enter before an interword space consumes it under TeX paragraph
         // rules. Restore just that separator on immediate Backspace, only
@@ -10579,6 +10642,16 @@ function LatexVisualEditorReady(
       const typingFinished = flushTyping();
       const sourceFinished = flushSourceEdit();
       const rawFinished = finishRawCheckpoint.current();
+      // Save committed the field by blurring it. The writer is still in it:
+      // without the focus the next keys would go to the page.
+      if (
+        reason === "save" &&
+        field instanceof HTMLElement &&
+        field !== editor?.view.dom &&
+        field.isConnected &&
+        document.activeElement === document.body
+      )
+        field.focus({ preventScroll: true });
       return typingFinished && sourceFinished && rawFinished && pendingFields.current.size === 0;
     });
     registerBackgroundCommit?.({
@@ -10618,6 +10691,8 @@ function LatexVisualEditorReady(
     }
     if (editor && !readOnly) {
       const target = latexEditingTarget(editor);
+      if (target.view.hasFocus() && target.state.selection instanceof TextSelection)
+        readLiveSelection(target.view);
       if (display && target !== editor && !tex) {
         setNotice(gt`Use inline math inside a table cell.`);
         return;
@@ -11605,7 +11680,12 @@ function LatexVisualEditorReady(
             Boolean(command && latexSelectionCommand(command)))
         );
       },
-      execute: (id) => shortcutAction(id),
+      execute: (id) => {
+        // Shift+Arrow can still be ahead of selectionchange: act on the range the author sees.
+        const { view } = latexEditingTarget(editor);
+        if (view.state.selection instanceof TextSelection) readLiveSelection(view, true);
+        return shortcutAction(id);
+      },
     });
   }, [editor, shortcutAction]);
   const renameDocumentLabel = (before: string, after: string, fieldId?: string) => {
@@ -11962,7 +12042,10 @@ function LatexVisualEditorReady(
     if (node.type.name === "latexRichPreview") {
       const kind = String(node.attrs.kind ?? "object");
       if (kind !== "scientific") {
-        const name = kind[0]!.toUpperCase() + kind.slice(1);
+        // An internal name is not a label: "figureLayout" is a figure.
+        const words =
+          kind === "figureLayout" ? "figure" : kind.replace(/([a-z])([A-Z])/gu, "$1 $2");
+        const name = words[0]!.toUpperCase() + words.slice(1).toLowerCase();
         return at(name, name);
       }
       const environment = node.attrs.environment;

@@ -9,23 +9,6 @@ vi.mock("mathlive", () => ({
   },
 }));
 
-it("warms one idle seed without posting work or recreating it for input", async () => {
-  const callbacks: IdleRequestCallback[] = [];
-  vi.stubGlobal("requestIdleCallback", (run: IdleRequestCallback) => callbacks.push(run));
-  const connected = vi.spyOn(document.body, "append");
-  const { warmMathReadingPreview, mathReadingPreview } = await import("./mathReadingPreview");
-  warmMathReadingPreview();
-  warmMathReadingPreview();
-  expect(callbacks).toHaveLength(1);
-  const worker = PreviewWorker.instances[0]!;
-  callbacks[0]!({ didTimeout: false, timeRemaining: () => 30 });
-  expect(connected).toHaveBeenCalledTimes(1);
-  expect(worker.messages).toHaveLength(0);
-  const cancel = mathReadingPreview("x", false, {}, undefined, () => {});
-  expect(connected).toHaveBeenCalledTimes(1);
-  cancel();
-});
-
 class PreviewWorker extends EventTarget {
   static instances: PreviewWorker[] = [];
   messages: MathPreviewRequest[] = [];

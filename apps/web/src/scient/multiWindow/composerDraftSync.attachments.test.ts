@@ -1,3 +1,4 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ensureInlineContextReferences,
   inlineContextReferenceReplacement,
@@ -238,28 +239,214 @@ describe("composer drafts across app windows", () => {
     },
   );
 
-  it("drops a pending replacement when only settings remain after a remote send", async () => {
+  it.each(["editor", "sender"])(
+    "retains only the replacement picture after a send (%s first)",
+    async (order) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      const { ref, image, changed } = await savePhoto(sender);
+      using editor = await openDraftWindow(storage);
+      const state = editor.store.getState();
+      state.replaceImageFile(ref, image.id, new File(["y"], image.name, { type: image.mimeType }));
+      await state.syncPersistedAttachments(ref, [changed]);
+      sender.store.getState().clearComposerContent(ref, { sent: true });
+      if (order === "sender") sender.flush();
+      editor.flush();
+      sender.flush();
+      await Promise.resolve();
+      sender.receiveStorageEvent();
+      editor.receiveStorageEvent();
+      using reopened = await openDraftWindow(storage);
+      expectPhoto(storage, [sender, editor, reopened], "", changed);
+    },
+  );
+
+  it.each(["sender", "editor"])(
+    "keeps a pending replacement without the caption after a remote send (%s first)",
+    async (order) => {
+      const storage = sharedLocalStorage();
+      using first = await openDraftWindow(storage);
+      const { ref, image } = await savePhoto(first);
+      first.store.getState().setRuntimeMode(ref, "approval-required");
+      first.flush();
+      using second = await openDraftWindow(storage);
+      first.store
+        .getState()
+        .replaceImageFile(ref, image.id, new File(["y"], image.name, { type: image.mimeType }));
+      if (order === "editor") first.flush();
+      second.store.getState().clearComposerContent(ref, { sent: true });
+      second.flush();
+      first.flush();
+      await Promise.resolve();
+      first.receiveStorageEvent();
+      expect(first.store.getState().getComposerDraft(ref)).toMatchObject({
+        prompt: "",
+        runtimeMode: "approval-required",
+        images: [{ id: image.id }],
+        persistedAttachments: [],
+      });
+      const changed = { ...image, dataUrl: "data:image/png;base64,eQ==" };
+      await first.store.getState().syncPersistedAttachments(ref, [changed]);
+      first.flush();
+      using reopened = await openDraftWindow(storage);
+      expectPhoto(storage, [first, reopened], "", changed);
+    },
+  );
+
+  it.each([
+    { order: "sender", next: "", pending: true },
+    { order: "editor", next: "", pending: true },
+    { order: "sender", next: "" },
+    { order: "editor", next: "" },
+    { order: "sender", next: "Follow up" },
+    { order: "editor", next: "Follow up" },
+  ])("keeps the added file and only unsent text (%j)", async ({ order, next, pending }) => {
     const storage = sharedLocalStorage();
-    using first = await openDraftWindow(storage);
-    const { ref, image } = await savePhoto(first);
-    first.store.getState().setRuntimeMode(ref, "approval-required");
-    first.flush();
-    using second = await openDraftWindow(storage);
-    first.store
-      .getState()
-      .replaceImageFile(ref, image.id, new File(["y"], image.name, { type: image.mimeType }));
-    first.flush();
-    second.store.getState().clearComposerContent(ref, { sent: true });
-    second.flush();
-    first.receiveStorageEvent();
-    expect(first.store.getState().getComposerDraft(ref)).toMatchObject({
-      prompt: "",
-      runtimeMode: "approval-required",
-      images: [],
-      persistedAttachments: [],
-      nonPersistedImageIds: [],
-    });
+    using sender = await openDraftWindow(storage);
+    const ref = threadRef("shared");
+    sender.setPrompt("shared", "Sent message");
+    sender.flush();
+    using editor = await openDraftWindow(storage);
+    editor.setPrompt("shared", "Sent message Next");
+    editor.store.getState().addFiles(ref, [draftFile("late")], { appendReference: true });
+    const finishUpload = () =>
+      editor.store.getState().setFileUpload(ref, "late", ENVIRONMENT_ID, "uploaded");
+    if (!pending) finishUpload();
+    sender.store.getState().clearComposerContent(ref, { sent: true });
+    if (next) sender.setPrompt("shared", next);
+    if (order === "sender") sender.flush();
+    editor.flush();
+    sender.flush();
+    await Promise.resolve();
+    editor.receiveStorageEvent();
+    sender.receiveStorageEvent();
+    if (pending) {
+      expect(editor.store.getState().getComposerDraft(ref)?.files[0]?.file).toBeInstanceOf(File);
+      finishUpload();
+      editor.flush();
+      sender.receiveStorageEvent();
+    }
+    using reopened = await openDraftWindow(storage);
+    for (const app of [editor, sender, reopened]) {
+      expect(app.prompt("shared")).not.toContain("Sent message");
+      expect(app.prompt("shared")).toContain("Next [late.txt]");
+      if (next) expect(app.prompt("shared")).toContain(next);
+      expect(app.store.getState().getComposerDraft(ref)?.files).toMatchObject([
+        { id: "late", uploadedAttachmentId: "uploaded" },
+      ]);
+    }
   });
+
+  it.each(["sender", "editor"])(
+    "keeps an unsent paragraph beside the next reply (%s first)",
+    async (order) => {
+      const storage = sharedLocalStorage();
+      using sender = await openDraftWindow(storage);
+      const ref = threadRef("shared");
+      sender.setPrompt("shared", "Sent message");
+      sender.flush();
+      using editor = await openDraftWindow(storage);
+      editor.setPrompt("shared", "Sent message and an unsent paragraph");
+      sender.store.getState().clearComposerContent(ref, { sent: true });
+      sender.setPrompt("shared", "Follow up");
+      if (order === "sender") sender.flush();
+      editor.flush();
+      sender.flush();
+      using reopened = await openDraftWindow(storage);
+      expect(reopened.prompt("shared")).toContain("and an unsent paragraph");
+      expect(reopened.prompt("shared")).toContain("Follow up");
+    },
+  );
+
+  it.each(["sender", "editor"])(
+    "keeps complete rewritten captions when %s saves first",
+    async (order) => {
+      for (const [original, rewrite] of [
+        [
+          "Please check the results of the first run",
+          "Compare the plots of the second run with the paper",
+        ],
+        ["Sent message", "Sent messages"],
+      ] as const) {
+        const storage = sharedLocalStorage();
+        using sender = await openDraftWindow(storage);
+        const ref = threadRef("shared");
+        sender.setPrompt("shared", original);
+        sender.flush();
+        using editor = await openDraftWindow(storage);
+        editor.setPrompt("shared", rewrite);
+        editor.store.getState().addFiles(ref, [draftFile("late")], { appendReference: true });
+        editor.store.getState().setFileUpload(ref, "late", ENVIRONMENT_ID, "uploaded");
+        const upload = Promise.withResolvers<void>();
+        sender.store
+          .getState()
+          .clearComposerContent(ref, { sent: true, keepSavedUntil: upload.promise });
+        sender.flush();
+        upload.resolve();
+        await upload.promise;
+        if (order === "sender") sender.flush();
+        editor.flush();
+        sender.flush();
+        await Promise.resolve();
+        sender.receiveStorageEvent();
+        editor.receiveStorageEvent();
+        using reopened = await openDraftWindow(storage);
+        for (const app of [sender, editor, reopened]) {
+          expect(app.prompt("shared")).toContain(rewrite + " [late.txt]");
+        }
+      }
+    },
+  );
+
+  it.each(["sender", "editor"])(
+    "keeps each terminal reference with its context when %s saves first",
+    async (order) => {
+      const terminal = (id: string) => ({
+        id,
+        threadId: ThreadId.make("shared"),
+        createdAt: "2026-12-26T00:00:00.000Z",
+        terminalId: "t-" + id,
+        terminalLabel: "Terminal " + id,
+        lineStart: 1,
+        lineEnd: 2,
+        text: "out " + id,
+      });
+      for (const sent of [false, true]) {
+        const storage = sharedLocalStorage();
+        using sender = await openDraftWindow(storage);
+        const ref = threadRef("shared");
+        sender.setPrompt("shared", "Original text");
+        if (sent) sender.store.getState().addTerminalContexts(ref, [terminal("old")]);
+        sender.flush();
+        using editor = await openDraftWindow(storage);
+        if (sent) {
+          editor.store.getState().addFiles(ref, [draftFile("late")], { appendReference: true });
+          editor.store.getState().setFileUpload(ref, "late", ENVIRONMENT_ID, "uploaded");
+          sender.store.getState().clearComposerContent(ref, { sent: true });
+          sender.setPrompt("shared", "Follow up");
+        } else editor.setPrompt("shared", "Please read Original text");
+        sender.store.getState().addTerminalContexts(ref, [terminal("new")]);
+        if (order === "sender") sender.flush();
+        editor.flush();
+        sender.flush();
+        await Promise.resolve();
+        sender.receiveStorageEvent();
+        editor.receiveStorageEvent();
+        using reopened = await openDraftWindow(storage);
+        for (const app of [sender, editor, reopened]) {
+          const draft = app.store.getState().getComposerDraft(ref);
+          expect(draft?.terminalContexts).toMatchObject([{ id: "new", text: "out new" }]);
+          expect(draft?.prompt).toContain("terminal_new");
+          expect(draft?.prompt).not.toContain("terminal_old");
+          expect(draft?.prompt).toContain(sent ? "Follow up" : "Please read Original text");
+          if (sent) {
+            expect(draft?.prompt).not.toContain("Original text");
+            expect(draft?.files).toMatchObject([{ id: "late" }]);
+          }
+        }
+      }
+    },
+  );
 
   it.each(["before flush", "after flush", "after quota failure"])(
     "keeps the local replacement and a remote prompt arriving %s",
@@ -344,7 +531,7 @@ describe("composer drafts across app windows", () => {
       first.flush();
       using reopened = await openDraftWindow(storage);
       const images = first.store.getState().getComposerDraft(ref)?.images;
-      if (action === "replaced") expect(images?.[0]?.file).toBe(pending);
+      if (action !== "removed") expect(images?.[0]?.file).toBe(pending);
       else expect(images).toEqual([]);
       expect(reopened.prompt("shared")).toBe("edited");
       expect(reopened.store.getState().getComposerDraft(ref)?.persistedAttachments).toEqual(
@@ -525,7 +712,7 @@ describe("composer drafts across app windows", () => {
       source: "sent file",
       edit: "extend elsewhere",
       settle: "after save",
-      expected: "Sent Reply extended",
+      expected: "Reply extended",
     },
     {
       source: "sent file",
@@ -535,7 +722,7 @@ describe("composer drafts across app windows", () => {
       expected: "",
     },
     { edit: "erase here", settle: "before save", expected: "" },
-    { edit: "edit here", settle: "after save", expected: "Local edit" },
+    { edit: "edit here", settle: "after save", expected: "Local edit extended" },
     { edit: "clear and retype here", settle: "after save", expected: "Reply" },
   ])(
     "merges concurrent edits to an adopted picture reply (%j)",
@@ -671,7 +858,7 @@ describe("composer drafts across app windows", () => {
     }
   });
 
-  it.each(["typing", "erasing", "encoding"])(
+  it.each(["typing", "erasing", "encoding", "erasing with file"])(
     "keeps another window's new file while %s",
     async (action) => {
       const storage = sharedLocalStorage();
@@ -683,11 +870,14 @@ describe("composer drafts across app windows", () => {
       const file = draftFile("notes");
       second.store.getState().addFiles(ref, [file]);
       second.store.getState().setFileUpload(ref, file.id, ENVIRONMENT_ID, "new");
-      if (action === "encoding") second.setPrompt("shared", "two");
+      if (action === "encoding" || action === "erasing with file")
+        second.setPrompt("shared", "two");
+      if (action === "erasing with file")
+        first.store.getState().addFiles(ref, [draftFile("local")]);
       second.flush();
       const text = action === "erasing" ? "" : "two";
       if (action === "encoding") await savePhoto(first, "");
-      else first.setPrompt("shared", text);
+      else first.setPrompt("shared", action === "erasing with file" ? "" : text);
       first.flush();
       await Promise.resolve();
       second.receiveStorageEvent();
@@ -696,7 +886,10 @@ describe("composer drafts across app windows", () => {
       using reopened = await openDraftWindow(storage);
       for (const app of [first, second, reopened]) {
         const draft = app.store.getState().getComposerDraft(ref);
-        expect(draft?.files).toMatchObject([{ id: "notes", uploadedAttachmentId: "new" }]);
+        expect(draft?.files).toMatchObject([
+          { id: "notes", uploadedAttachmentId: "new" },
+          ...(action === "erasing with file" ? [{ id: "local" }] : []),
+        ]);
         expect(draft?.images).toHaveLength(action === "encoding" ? 1 : 0);
       }
     },
@@ -771,7 +964,7 @@ describe("composer drafts across app windows", () => {
     { original: "one\n", local: "one\n", expected: "two " },
     { original: "one  two", local: "one  two", caret: 3, expected: "two " },
     { original: "```\none\n```", local: "```\none\n```", caret: 7, expected: "two " },
-    { original: "one", local: "one\n", expected: "one\n" },
+    { original: "one", local: "one\n", expected: "two\n" },
     { original: "one", local: "one", removeLast: true, expected: "two " },
   ])("distinguishes a file insertion from a text edit %j", async (row) => {
     const { original, local, caret, removeLast, expected } = row;
@@ -803,67 +996,76 @@ describe("composer drafts across app windows", () => {
     expect(draft?.files).toMatchObject([{ id: "local" }]);
   });
 
-  it.each(["at end", "at caret", "delayed bytes", "typed edit", "file batch", "sent file"])(
-    "distinguishes an image insertion from a text edit (%s)",
-    async (action) => {
-      const storage = sharedLocalStorage();
-      using first = await openDraftWindow(storage);
-      const ref = threadRef("shared");
-      const original = action === "file batch" ? "Monday  results" : "Monday results";
-      first.setPrompt("shared", original);
-      const sent = action === "sent file";
-      if (sent) first.store.getState().addFiles(ref, [draftFile("sent")]);
-      first.flush();
-      using second = await openDraftWindow(storage);
-      const updated = original + " updated";
-      if (sent) first.store.getState().clearComposerContent(ref, { sent: true });
-      else first.setPrompt("shared", updated);
-      const state = second.store.getState();
-      const image = {
-        ...photo,
-        type: "image" as const,
-        file: new File(["x"], photo.name, { type: photo.mimeType }),
-        previewUrl: "blob:local",
-      };
-      let prompt = action === "typed edit" ? original + " revised" : original;
-      const files = action === "file batch" ? [draftFile("one"), draftFile("two")] : [];
-      const references = files.map(fileContextReference);
-      if (files.length) {
-        state.addFiles(ref, files);
-        // A batch replaces just one of the two spaces. The image goes at a different caret.
-        const edit = inlineContextReferenceReplacement(prompt, { start: 6, end: 6 }, references);
-        prompt = prompt.slice(0, edit.start) + edit.text + prompt.slice(edit.end);
-      }
-      state.addImage(ref, image);
-      const caret = action === "at caret" ? 6 : prompt.length;
-      const inserted = insertInlineContextReference(prompt, caret, imageContextReference(image));
-      second.setPrompt("shared", inserted.prompt);
-      first.flush();
-      if (sent || action === "delayed bytes") {
-        second.flush();
-        await Promise.resolve();
-        if (sent) expect(state.getComposerDraft(ref)?.images[0]?.file).toBe(image.file);
-        else expect(storedPrompts(storage)[threadKey("shared")]).toBe(updated);
-      }
-      const saved = { ...photo, dataUrl: "data:image/png;base64,eA==" };
-      await state.syncPersistedAttachments(ref, [saved]);
+  it.each([
+    "at end",
+    "at caret",
+    "delayed bytes",
+    "typed edit",
+    "file batch",
+    "sent file",
+    "sent at caret",
+  ])("distinguishes an image insertion from a text edit (%s)", async (action) => {
+    const storage = sharedLocalStorage();
+    using first = await openDraftWindow(storage);
+    const ref = threadRef("shared");
+    const original = action === "file batch" ? "Monday  results" : "Monday results";
+    first.setPrompt("shared", original);
+    const sent = action === "sent file" || action === "sent at caret";
+    if (sent) first.store.getState().addFiles(ref, [draftFile("sent")]);
+    first.flush();
+    using second = await openDraftWindow(storage);
+    const updated = original + " updated";
+    if (sent) first.store.getState().clearComposerContent(ref, { sent: true });
+    else first.setPrompt("shared", updated);
+    const state = second.store.getState();
+    const image = {
+      ...photo,
+      type: "image" as const,
+      file: new File(["x"], photo.name, { type: photo.mimeType }),
+      previewUrl: "blob:local",
+    };
+    let prompt = action === "typed edit" ? original + " revised" : original;
+    const files = action === "file batch" ? [draftFile("one"), draftFile("two")] : [];
+    const references = files.map(fileContextReference);
+    if (files.length) {
+      state.addFiles(ref, files);
+      // A batch replaces just one of the two spaces. The image goes at a different caret.
+      const edit = inlineContextReferenceReplacement(prompt, { start: 6, end: 6 }, references);
+      prompt = prompt.slice(0, edit.start) + edit.text + prompt.slice(edit.end);
+    }
+    state.addImage(ref, image);
+    const caret = action === "at caret" || action === "sent at caret" ? 6 : prompt.length;
+    const inserted = insertInlineContextReference(prompt, caret, imageContextReference(image));
+    second.setPrompt("shared", inserted.prompt);
+    first.flush();
+    if (sent || action === "delayed bytes") {
       second.flush();
-      first.receiveStorageEvent();
-      using reopened = await openDraftWindow(storage);
-      const expected =
-        sent || action === "typed edit"
-          ? inserted.prompt
-          : ensureInlineContextReferences(updated, references);
-      for (const app of [first, second, reopened]) {
-        expect(app.store.getState().getComposerDraft(ref)).toMatchObject({
-          prompt: expected,
-          images: [{ id: photo.id }],
-          persistedAttachments: [saved],
-          files: files.map(({ id }) => ({ id })),
-        });
-      }
-    },
-  );
+      await Promise.resolve();
+      if (sent) expect(state.getComposerDraft(ref)?.images[0]?.file).toBe(image.file);
+      else expect(storedPrompts(storage)[threadKey("shared")]).toBe(updated);
+    }
+    const saved = { ...photo, dataUrl: "data:image/png;base64,eA==" };
+    await state.syncPersistedAttachments(ref, [saved]);
+    second.flush();
+    first.receiveStorageEvent();
+    using reopened = await openDraftWindow(storage);
+    const expected =
+      action === "sent at caret"
+        ? ensureInlineContextReferences("", [imageContextReference(image)])
+        : sent
+          ? inserted.prompt.slice(original.length).trimStart()
+          : action === "typed edit"
+            ? updated + "\n" + inserted.prompt
+            : ensureInlineContextReferences(updated, references);
+    for (const app of [first, second, reopened]) {
+      expect(app.store.getState().getComposerDraft(ref)).toMatchObject({
+        prompt: expected,
+        images: [{ id: photo.id }],
+        persistedAttachments: [saved],
+        files: files.map(({ id }) => ({ id })),
+      });
+    }
+  });
 
   it("does not undo a removal when another file upload completes", async () => {
     const storage = sharedLocalStorage();

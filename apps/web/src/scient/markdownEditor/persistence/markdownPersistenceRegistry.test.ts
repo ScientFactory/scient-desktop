@@ -1311,7 +1311,11 @@ describe("a recovery copy that cannot be read at open", () => {
     expect(await lease.flushNow()).toBe(true);
     expect(write).toHaveBeenCalledOnce();
     expect(lease.getRecoveryCopyStatus?.()).toBeNull();
-    expect(stored()?.draftSource).toBe("edited");
+    // The copy was stored before the file was written, and goes once the file holds the text.
+    expect(
+      vi.mocked(store.replace).mock.calls.some(([, , next]) => next?.draftSource === "edited"),
+    ).toBe(true);
+    expect(stored()).toBeUndefined();
     lease.release();
   });
 

@@ -7,7 +7,7 @@ import {
   type PageGeometry,
 } from "./latexPagedGeometry";
 
-it("agrees with the full scan for overlaps, ties, empty lines and gaps", () => {
+it("finds a position's page as the full scan does, without visiting every range", () => {
   const lines = [
     [2, 4],
     [2, 5],
@@ -22,11 +22,9 @@ it("agrees with the full scan for overlaps, ties, empty lines and gaps", () => {
   expect(positions.map((p) => pageAtPosition(lines, p))).toEqual(expected);
   expect(pageAtPosition([], 0)).toBeNull();
   expect(pageAtPosition([...lines].reverse(), 4)).toBe(3);
-});
 
-it("looks up a page without visiting all earlier ranges", () => {
   let reads = 0;
-  const lines = Array.from({ length: 4096 }, (_, page) => ({
+  const many = Array.from({ length: 4096 }, (_, page) => ({
     page,
     column: 0,
     top: page,
@@ -36,12 +34,12 @@ it("looks up a page without visiting all earlier ranges", () => {
       return 2 * page + 2;
     },
   }));
-  orderedPageRanges.add(lines);
-  expect(pageAtPosition(lines, 8191)).toBe(4096);
+  orderedPageRanges.add(many);
+  expect(pageAtPosition(many, 8191)).toBe(4096);
   expect(reads).toBeLessThanOrEqual(13);
 });
 
-it("matches source-order scans across columns, equal tops, midpoints and empty ranges", () => {
+it("finds a line by height as a source-order scan does, reading few of them", () => {
   const lines = Array.from({ length: 256 }, (_, i) => ({
     page: 0,
     column: Math.floor(i / 64),
@@ -69,11 +67,9 @@ it("matches source-order scans across columns, equal tops, midpoints and empty r
   const malformed = [{ ...lines[0]!, top: NaN }, ...lines];
   expect(firstVisiblePageLine(malformed, 20, 21)).toBe(lines[0]);
   expect(nearestPageLine(malformed, 20)).toBe(malformed[0]);
-});
 
-it("defers the top index, shares it across lookups and respects remapped positions", () => {
   let reads = 0;
-  const lines = Array.from({ length: 4096 }, (_, i) => ({
+  const many = Array.from({ length: 4096 }, (_, i) => ({
     page: i,
     column: 0,
     from: i,
@@ -83,14 +79,14 @@ it("defers the top index, shares it across lookups and respects remapped positio
       return 4096 - i;
     },
   }));
-  expect(firstVisiblePageLine(lines, 5000, 5001)).toBeUndefined();
-  expect(reads).toBe(lines.length);
-  expect(nearestPageLine(lines, 1)).toBe(lines.at(-1));
+  expect(firstVisiblePageLine(many, 5000, 5001)).toBeUndefined();
+  expect(reads).toBe(many.length);
+  expect(nearestPageLine(many, 1)).toBe(many.at(-1));
   reads = 0;
-  expect(firstVisiblePageLine(lines, 1, 2)).toBe(lines.at(-1));
-  expect(nearestPageLine(lines, 4095.5)).toBe(lines[0]);
+  expect(firstVisiblePageLine(many, 1, 2)).toBe(many.at(-1));
+  expect(nearestPageLine(many, 4095.5)).toBe(many[0]);
   expect(reads).toBeLessThan(40);
-  const remapped = lines.map((part) => ({ ...part, from: part.from + 1, to: part.to + 1 }));
+  const remapped = many.map((part) => ({ ...part, from: part.from + 1, to: part.to + 1 }));
   expect(nearestPageLine(remapped, 1)).toBe(remapped.at(-1));
   expect(firstVisiblePageLine(remapped, 1, 2)).toBe(remapped.at(-1));
 });

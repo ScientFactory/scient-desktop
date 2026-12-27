@@ -74,6 +74,12 @@ const replaceLastLetter = (_fixture: _Fixture, letter: string) =>
   typeAtEnd(_fixture, `{Backspace}${letter}`);
 
 describe("an edit in the mounted math field", () => {
+  const left = (steps: number) => "{ArrowLeft}".repeat(steps);
+  const MACROS = [
+    "\\newcommand{\\sq}[1]{\\sqrt{#1}}",
+    "\\newcommand{\\vect}[1]{\\mathbf{#1}}",
+    "\\def\\foo#1{\\mathsf{#1}}",
+  ].join("\n");
   const multline = (label: string) =>
     `\t\\begin{multline}${label}\r\n\ta + b \\\\\r\n\t + c\r\n\t\\end{multline}`;
 
@@ -112,6 +118,16 @@ describe("an edit in the mounted math field", () => {
     ["a + b", "+b", "a + b+b"],
     ["a + a", "+a", "a + a+a"],
     ["x^{2}", "+1", "x^{2}+1"],
+    // A command typed in full stays itself, though the menu lists longer ones (\top, \leftarrow).
+    ["x", "\\to 0", "x\\to0"],
+    ["x", "\\le 0", "x\\le0"],
+    // A key can wrap what is there in a new structure, or add a second script to it.
+    ["a", "/2", "\\frac{a}{2}"],
+    ["a + b", "/2", "a + \\frac{b}{2}"],
+    ["a", "f(x)/2", "\\frac{af\\left(x\\right)}{2}"],
+    ["\\int_0", "^1", "\\int_0^1"],
+    ["\\sum_{i=1}", "^n", "\\sum_{i=1}^{n}"],
+    ["x_1", "^2", "x_1^2"],
   ])("saves %s typed at the end with %s", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -122,7 +138,7 @@ describe("an edit in the mounted math field", () => {
       await advanceAdmissionClock();
       expect(_fixture.source).not.toBe(original);
     });
-    expect(_fixture.source).toBe(original.replace(formula, saved));
+    expect(_fixture.source).toBe(original.replace(`{equation}${formula}`, `{equation}${saved}`));
   });
 
   // Re-check R5, R11: MathLive reports an input a task later, after the keys that follow it.
@@ -144,10 +160,32 @@ describe("an edit in the mounted math field", () => {
     ["\\sqrt{a + a}", "{ArrowLeft}{Backspace}", "\\sqrt{a + }"],
     ["a + a + b", "{Home}{Delete}{Delete}", "a + b"],
     ["\\frac{a + a}{a}", "{ArrowLeft}{ArrowLeft}{ArrowLeft}+a", "\\frac{a + a+a}{a}"],
+    ["\\int_0 f", "{ArrowLeft}^1", "\\int_0^1 f"],
+    ["x_1 + y", "{ArrowLeft}{ArrowLeft}^2", "x_1^2 + y"],
+    [
+      "\\boldsymbol{\\Delta}^\\text{op}",
+      "{ArrowLeft}{ArrowLeft}x",
+      "\\boldsymbol{\\Delta}^\\text{opx}",
+    ],
+    // MathLive writes one-digit arguments without braces; the author's braces stay.
+    [`\\frac{1}{2} mv^2`, `${left(6)}{Backspace}3`, `\\frac{1}{3} mv^2`],
+    [`\\frac{1}{2} mv^2`, `${left(6)}3`, `\\frac{1}{23} mv^2`],
+    [`\\frac{1}{2} mv^2`, `${left(4)}{Backspace}n`, `\\frac{1}{2} nv^2`],
+    ["\\sqrt{2} m", "{Backspace}n", "\\sqrt{2} n"],
+    // A macro call stays the author's, whatever is typed in it or beside it.
+    ["\\sq{2}", `${left(2)}3`, "\\sq{23}"],
+    ["E=\\sq{2} m", "{Backspace}n", "E=\\sq{2} n"],
+    ["\\vect{v}", "_1", "\\vect{v}_1"],
+    ["\\vect{v}", "{ArrowLeft}{ArrowRight}_1", "\\vect{v}_1"],
+    ["\\foo{g}", "h", "\\foo{g}h"],
   ])("saves %s after the keys %s where they typed", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    await mount(_fixture, `Before.\n\n\\begin{equation}${formula}\\end{equation}\n\nAfter.`);
+    await mount(
+      _fixture,
+      `Before.\n\n\\begin{equation}${formula}\\end{equation}\n\nAfter.`,
+      MACROS,
+    );
     const original = _fixture.source;
     await typeAtEnd(_fixture, keys);
     await vi.waitFor(async () => {
@@ -175,6 +213,20 @@ describe("an edit in the mounted math field", () => {
       "\\begin{pmatrix} d & d \\\\ c & d + d \\end{pmatrix}",
       "{ArrowLeft}+d",
       "\\begin{pmatrix} d & d \\\\ c & d + d+d \\end{pmatrix}",
+    ],
+    // Deleting stops at a cell's edge: the cell, its row and the grid stay.
+    [
+      "align",
+      "a &= b \\\\ c &= d",
+      "{ArrowLeft}{Backspace}{Backspace}{Backspace}x",
+      "a &= b \\\\ c &x",
+    ],
+    ["gather", "a \\\\ b", "{ArrowLeft}{Backspace}{Backspace}x", "a \\\\ x"],
+    [
+      "equation",
+      "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
+      "{ArrowLeft}{Delete}{Backspace}{Backspace}x",
+      "\\begin{pmatrix} a & b \\\\ c & x \\end{pmatrix}",
     ],
   ])("saves keys in the last row of %s %s: %s", async (environment, formula, keys, saved) => {
     await using _fixture = _createFixture();
@@ -246,7 +298,7 @@ describe("an edit in the mounted math field", () => {
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     await mount(
       _fixture,
-      "Before.\n\n\\begin{equation}\\label{eq:a}c = d\\end{equation}\n\nAfter.",
+      "Before\\ref{eq:uno}.\n\n\\begin{equation}\\label{eq:a}c = d\\end{equation}\n\nAfter.",
     );
     const original = _fixture.source;
     await openField(_fixture);
@@ -261,9 +313,24 @@ describe("an edit in the mounted math field", () => {
       await advanceAdmissionClock(100);
       expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
     });
-    // Nothing can refer to an equation without a number, so its label goes with it.
-    await openField(_fixture);
-    await userEvent.click(_fixture.host.querySelector("[data-latex-number-toggle]")!);
+    // Back in the equation, the field takes the keys again.
+    await userEvent.click(page.getByText("After."));
+    await userEvent.click(_fixture.host.querySelector(".scient-latex-visual-display-math")!);
+    expect(document.activeElement?.tagName).toBe("MATH-FIELD");
+    // The switch has no size without the app's utility styles, so press it in the page.
+    const press = () =>
+      act(() => _fixture.host.querySelector<HTMLElement>("[data-latex-number-toggle]")!.click());
+    const labelled = _fixture.source;
+    await press();
+    await advanceAdmissionClock(600);
+    await expect
+      .element(page.getByText("The text refers to this equation. Remove those references first."))
+      .toBeInTheDocument();
+    expect(_fixture.source).toBe(labelled);
+    // Nothing refers to it any more: its label goes with its number.
+    const from = 1 + "Before".length;
+    await act(() => editor(_fixture).commands.deleteRange({ from, to: from + 1 }));
+    await press();
     await vi.waitFor(async () => {
       await advanceAdmissionClock(100);
       expect(_fixture.source).toMatch(/Before\.\n\n\\\[\s*c = d\s*\\\]\n\nAfter\./u);
@@ -279,7 +346,60 @@ describe("live math history", () => {
   }
 
   // The shipped editor does not do this: only a removed experiment did.
-  it.fails("hands the keyboard to the mounted field in the pointer task", async () => {
+  it.fails.each(["immediate", "published", "backward", "forward"])(
+    "restores the same denominator before the next key (%s)",
+    async (mode) => {
+      await using fixture = _createFixture();
+      await start(fixture);
+      const original = fixture.source;
+      const field = await openField(fixture);
+      await userEvent.keyboard("{ArrowLeft}");
+      if (mode === "backward") await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+      if (mode === "forward") await userEvent.keyboard("{ArrowLeft}{Shift>}{ArrowRight}{/Shift}");
+      const selection = structuredClone(field.selection);
+      const selected = !field.selectionIsCollapsed;
+      expect(selected).toBe(mode === "backward" || mode === "forward");
+      const expected = (key: string) =>
+        original.replace("\\frac{1}{2}\\]", "\\frac{1}{" + (selected ? "" : "2") + key + "}\\]");
+      await userEvent.keyboard("7");
+      if (mode !== "immediate") {
+        await advanceAdmissionClock(600);
+        expect(fixture.source).toBe(expected("7"));
+      }
+      await userEvent.keyboard("{Control>}z{/Control}");
+      expect(fixture.source).toBe(original);
+      expect(field.selection).toEqual(selection);
+      expect(document.activeElement).toBe(field);
+      await userEvent.keyboard("8");
+      await advanceAdmissionClock(600);
+      expect(fixture.source).toBe(expected("8"));
+    },
+  );
+
+  // The shipped editor does not do this: only a removed experiment did.
+  it.fails("enters inline math from the near edge in both directions", async () => {
+    await using fixture = _createFixture();
+    await start(fixture);
+    const initial = fixture.source;
+    const owner = editor(fixture);
+    const pos = 1 + "Twin ".length;
+    for (const forward of [true, false, true]) {
+      owner.commands.setTextSelection(forward ? pos : pos + 1);
+      owner.view.focus();
+      await userEvent.keyboard(forward ? "{ArrowRight}" : "{ArrowLeft}");
+      await vi.waitFor(async () => {
+        await advanceAdmissionClock(80);
+        const math = fixture.host.querySelector<MathfieldElement>("math-field");
+        expect(document.activeElement).toBe(math);
+        expect(math?.position).toBe(forward ? 0 : math!.lastOffset);
+      });
+      await userEvent.keyboard("{Escape}");
+      await advanceAdmissionClock(200);
+    }
+    expect(fixture.source).toBe(initial);
+  });
+
+  it("hands the keyboard to the mounted field in the pointer task", async () => {
     await using fixture = _createFixture();
     await start(fixture);
     const field = await openField(fixture);

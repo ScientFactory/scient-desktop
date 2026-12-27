@@ -27,7 +27,7 @@ export function warmableLatexImport<T>(load: () => Promise<T>) {
   };
 }
 
-export function createLatexSurfaceImports<S, V>(loaders: {
+function createLatexSurfaceImports<S, V>(loaders: {
   surface: () => Promise<{ ScientLatexSurface: S }>;
   visual: () => Promise<{ LatexProjectVisualEditor: V }>;
 }) {

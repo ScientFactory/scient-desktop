@@ -1,6 +1,14 @@
-import { Extension, type Editor } from "@tiptap/core";
+import { Extension, type Command, type Editor } from "@tiptap/core";
+import { joinBackward, joinForward } from "@tiptap/pm/commands";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, TextSelection, type EditorState } from "@tiptap/pm/state";
+import {
+  NodeSelection,
+  Plugin,
+  TextSelection,
+  type EditorState,
+  type Selection,
+} from "@tiptap/pm/state";
+import { LatexWholeObjectSelection } from "./latexObjectSelection";
 import {
   isLatexBodyDefinition,
   isLatexGuardedAtom,
@@ -40,6 +48,43 @@ export function registerLatexSourcePieceApply(editor: Editor, apply: LatexSource
     if (explicitEdits.get(editor) === apply) explicitEdits.delete(editor);
   };
 }
+
+/** The whole block beside the caret's own that joining text over its edge would delete. */
+function blockNeighbour({ $from, empty }: Selection, direction: -1 | 1): number | null {
+  const text = $from.parent;
+  // An empty paragraph goes first, and leaves the block selected.
+  if (!empty || !text.isTextblock || !text.content.size) return null;
+  if ($from.parentOffset !== (direction < 0 ? 0 : text.content.size)) return null;
+  const block = $from.node(-1).maybeChild($from.index(-1) + direction);
+  if (!block?.isAtom || !NodeSelection.isSelectable(block)) return null;
+  return direction < 0 ? $from.before() - block.nodeSize : $from.after();
+}
+
+const selectNeighbour =
+  (direction: -1 | 1): Command =>
+  ({ tr, dispatch }) => {
+    const position = blockNeighbour(tr.selection, direction);
+    if (position === null) return false;
+    // The whole object: a formula selected this way does not open its field.
+    dispatch?.(
+      tr.setSelection(new LatexWholeObjectSelection(tr.doc.resolve(position))).scrollIntoView(),
+    );
+    return true;
+  };
+
+/**
+ * Backspace and Delete, with any modifier, join through these commands, which delete a table,
+ * equation or other whole block beside the text outright. The first press selects it instead.
+ */
+export const LatexBlockJoin = Extension.create({
+  name: "latexBlockJoin",
+  addCommands: () => ({
+    joinBackward: () => (props) =>
+      selectNeighbour(-1)(props) || joinBackward(props.state, props.dispatch),
+    joinForward: () => (props) =>
+      selectNeighbour(1)(props) || joinForward(props.state, props.dispatch),
+  }),
+});
 
 /**
  * Locked source never disappears as a side effect of joining or deleting text next to
@@ -105,7 +150,7 @@ export const LatexSourcePieceKeys = Extension.create({
       new Plugin({
         props: {
           handleDOMEvents: {
-            // Removal needs a fresh press: a held key never deletes the atom it selected,
+            // Removal needs a fresh press: a held key never deletes the atom or block it selected,
             // and a selected body definition is never deleted here.
             keydown: (view, event) => {
               if (event.key !== "Backspace" && event.key !== "Delete") return false;
@@ -114,7 +159,7 @@ export const LatexSourcePieceKeys = Extension.create({
                 !(selection instanceof NodeSelection) ||
                 !(
                   isLatexBodyDefinition(selection.node) ||
-                  (event.repeat && isLatexLockedAtom(selection.node))
+                  (event.repeat && (selection.node.isBlock || isLatexLockedAtom(selection.node)))
                 )
               )
                 return false;

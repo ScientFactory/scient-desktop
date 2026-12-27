@@ -15,11 +15,11 @@ import {
 
 const environmentId = EnvironmentId.make("resolution-test");
 
-function resolvedAt(path: string): ScientLatexResolveResult {
+function resolvedAt(path: string, root = path): ScientLatexResolveResult {
   return {
     _tag: "resolved",
     sourceRelativePath: path,
-    rootRelativePath: path,
+    rootRelativePath: root,
     reason: "self-document",
     candidates: [
       { rootRelativePath: path, evidence: ["self-document"], independentlyCompilable: true },
@@ -140,7 +140,7 @@ describe("useLatexDocumentResolution across an in-place rename", () => {
       pending: true,
       establishedRootRelativePath: "paper.tex",
     });
-    await act(async () => answer({ ...resolvedAt("paper.tex"), rootRelativePath: "book.tex" }));
+    await act(async () => answer(resolvedAt("paper.tex", "book.tex")));
     expect(_fixture.seen.at(-1)).toMatchObject({
       error: null,
       result: { rootRelativePath: "book.tex" },

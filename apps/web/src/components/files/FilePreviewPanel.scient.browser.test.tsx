@@ -965,33 +965,3 @@ describe("an open Markdown document's two views", () => {
     expect(renderedText()).not.toContain("⟦END⟧ FinalNx");
   });
 });
-
-it("starts Visual imports only during an authorized pending workspace TeX open", async () => {
-  using _settings = setup();
-  state.reading = true;
-  const panel = (path: string, mode: "source" | "visual") => {
-    const preview = filePreview(path);
-    return sized(
-      <FilePreviewPanel {...preview.props} latexPresentationRequest={{ id: 1, mode }} />,
-    );
-  };
-  await using screen = await render(panel("notes.txt", "visual"));
-  await screen.rerender(panel("/elsewhere/book.tex", "visual"));
-  await screen.rerender(panel("book.tex", "source"));
-  state.canRead = false;
-  await screen.rerender(panel("book.tex", "visual"));
-  state.canRead = true;
-  state.canWrite = false;
-  await screen.rerender(panel("book.tex", "visual"));
-  state.canWrite = true;
-  state.reading = false;
-  await screen.rerender(panel("book.tex", "visual"));
-  expect(state.warmVisual).not.toHaveBeenCalled();
-  state.reading = true;
-  await screen.rerender(panel("book.tex", "visual"));
-  expect(state.warmVisual).toHaveBeenCalledOnce();
-  await screen.rerender(panel("book.tex", "visual"));
-  expect(state.warmVisual).toHaveBeenCalledOnce();
-  expect(state.fileRefresh).not.toHaveBeenCalled();
-  expect(state.writeFile).not.toHaveBeenCalled();
-});

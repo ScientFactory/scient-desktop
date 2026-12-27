@@ -350,6 +350,11 @@ export function measureNatural<T>(
         width: `${toLayoutGrid(bounds.width / scale)}px`,
         height: `${toLayoutGrid(bounds.height / scale)}px`,
       });
+      // An empty box stands on the line. An open formula hangs below it by its depth, or its
+      // line measures taller than it is drawn and the text below moves when a formula opens.
+      const baseline = node.shadowRoot?.querySelector(".ML__strut")?.getBoundingClientRect().bottom;
+      if (baseline !== undefined)
+        copy.style.verticalAlign = `${toLayoutGrid((baseline - bounds.bottom) / scale)}px`;
       return copy;
     }
     if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)

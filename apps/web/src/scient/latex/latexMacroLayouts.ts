@@ -13,7 +13,8 @@ import {
 import type { LatexBodyDefinition } from "./latexDocumentMacros";
 import { latexColorCss } from "./latexColorBoxes";
 
-type Style = Record<string, string | number>;
+/** `short` marks an argument that some macro reads without `\long`: a blank line ends it. */
+type Style = Record<string, string | number | boolean>;
 interface Context {
   definitions: ReadonlyMap<string, LatexBodyDefinition | null>;
   colors: Record<string, string>;
@@ -57,6 +58,7 @@ function layoutDefinition(name: string, ctx: Context) {
   let remaining = 64,
     characters = 16384;
   const stack = new Set<string>();
+  let short = false;
   function expand(key: string): string | null {
     const definition = ctx.definitions.get(key);
     if (
@@ -71,6 +73,10 @@ function layoutDefinition(name: string, ctx: Context) {
     )
       return null;
     stack.add(key);
+    short ||= new RegExp(
+      String.raw`(?:(?<!\\long\s*)\\def\s*|\\(?:re)?newcommand\s*\*\s*\{?\s*)\\${key}(?![A-Za-z@])`,
+      "u",
+    ).test(ctx.preamble);
     const body = definition.body;
     let out = "",
       at = 0;
@@ -100,7 +106,7 @@ function layoutDefinition(name: string, ctx: Context) {
   }
   const definition = ctx.definitions.get(name);
   const body = definition && expand(name);
-  return definition && body ? { ...definition, body } : null;
+  return definition && body ? { ...definition, body, short } : null;
 }
 
 // Peel only complete groups and wrappers. Inner declarations take precedence;
@@ -123,6 +129,7 @@ function styledParameter(source: string, index: number): Style | null {
     }
     const command = /^\\(textbf|textit|textsf|textrm|texttt|textcolor)\b/u.exec(rest);
     if (!command) return null;
+    style.short = true;
     const color = command[1] === "textcolor" ? arg(rest, command[0].length) : null;
     if (command[1] === "textcolor" && !color) return null;
     const content = arg(rest, color?.end ?? command[0].length);
@@ -152,7 +159,7 @@ export function scopedTextTemplate(name: string, ctx: Context): { preview: strin
   if (style.color && latexColorCss(String(style.color), ctx.colors))
     preview = "\\textcolor{" + style.color + "}{" + preview + "}";
   if (
-    Object.keys(style).some((k) => !["weight", "fontStyle", "color"].includes(k)) ||
+    Object.keys(style).some((k) => !["weight", "fontStyle", "color", "short"].includes(k)) ||
     preview === "#1"
   )
     return { preview: null };
@@ -243,9 +250,9 @@ function panels(body: string, args: LatexSourceArgument[]): Template | null {
     },
     fields: [
       { range: args[0]!, style: marker },
-      { range: args[1]!, style: { weight: 700 } },
+      { range: args[1]!, style: { weight: 700, short: true } },
       { range: args[2]!, style: details },
-      { range: args[4]!, style: {} },
+      { range: args[4]!, style: { short: true } },
     ],
   };
 }
@@ -371,6 +378,7 @@ function gridRows(
       for (const [index, cell] of cells.entries()) {
         const style = styledParameter(cell, index + 1);
         if (!style) return null;
+        if (row.short) style.short = true;
         styles.push({ alignment: columns[index]!.alignment, ...style });
       }
       rows.set(name, styles);
@@ -401,6 +409,7 @@ export function latexMacroLayout(source: string, ctx: Context): Template | null 
     if (!args || source.slice(args.at(-1)!.end).trim()) return null;
     const body = definition.body.trim();
     template = blocks(body, args) ?? panels(body, args);
+    if (definition.short) for (const field of template?.fields ?? []) field.style.short = true;
   }
   if (!template) return null;
   const colors = [
@@ -473,7 +482,8 @@ export function latexClassPanel(source: string, loaded: ReadonlySet<string>) {
     }
     const range = arg(source, end);
     if (!range) return null;
-    if (slot !== "m") template.fields.push({ range, style: slot === "t" ? { weight: 700 } : {} });
+    if (slot !== "m")
+      template.fields.push({ range, style: slot === "t" ? { weight: 700, short: true } : {} });
     end = range.end;
   }
   return { name, column: column?.[1], end, template };

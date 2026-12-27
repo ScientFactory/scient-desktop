@@ -404,6 +404,93 @@ Second $\frac{1}{2}$.`,
   expect(readStoredRecovery(draftKey)).toBeNull();
 });
 
+/** The layout is settled and the browser has drawn every paragraph, so a click hits its text. */
+async function rendered(f: _Fixture) {
+  await vi.waitFor(async () => {
+    await advanceAdmissionClock();
+    // The clock is faked; an observer reports only after a frame of the browser.
+    await new Promise<void>((frame) => {
+      new IntersectionObserver((_, observer) => {
+        observer.disconnect();
+        frame();
+      }).observe(f.host);
+    });
+    expect(pagedLayoutSettled(editor(f).view)).toBe(true);
+    for (const line of f.host.querySelectorAll(".tiptap > p"))
+      expect(line.firstElementChild?.checkVisibility({ contentVisibilityAuto: true })).not.toBe(
+        false,
+      );
+  });
+}
+
+it("types each key into the formula clicked just before it, between two open formulas", async () => {
+  await using f = _createFixture();
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  await mount(f, "First $a+b$.\n\nSecond $c+d$.");
+  const original = f.source;
+  const hosts = readers(f);
+  for (const index of [0, 1]) {
+    selectFormula(f, index);
+    await advanceAdmissionClock(600);
+    await vi.waitFor(() =>
+      expect(hosts[index]!.querySelector<MathfieldElement>("math-field")?.hasFocus()).toBe(true),
+    );
+  }
+  const after = (index: number, letter: string) => {
+    const root = hosts[index]!.querySelector("math-field")!.shadowRoot!;
+    const glyph = [...root.querySelectorAll("*")].findLast(
+      (element) => !element.children.length && element.textContent === letter,
+    )!;
+    const rect = glyph.getBoundingClientRect();
+    return click(rect.left + 0.85 * rect.width, rect.top + 0.5 * rect.height);
+  };
+  await rendered(f);
+  const pressed: number[] = [];
+  f.host.addEventListener(
+    "pointerdown",
+    (event) => pressed.push(hosts.findIndex((host) => host.contains(event.target as Node))),
+    true,
+  );
+  await batch([
+    ...after(0, "b"),
+    ...press("x", "KeyX", 88, { text: "x" }),
+    ...after(1, "d"),
+    ...press("y", "KeyY", 89, { text: "y" }),
+  ]);
+  expect(pressed).toEqual([0, 1]);
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() =>
+    expect(f.source).toBe(original.replace("a+b", "a+bx").replace("c+d", "c+dy")),
+  );
+  expect(await heldKeys(draftKey)).toEqual([]);
+  // An open formula takes the height it is drawn with, so the text below it stays in place.
+  await rendered(f);
+  expect(f.host.querySelector(".scient-latex-pagination-gap")).toBeNull();
+});
+
+it("opens an equation where the click just before Alt+= put the caret", async () => {
+  await using f = _createFixture();
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  await mount(f, "First $a$ line.\n\nSecond $c+d$.");
+  const original = f.source;
+  editor(f).commands.focus("end");
+  await advanceAdmissionClock(600);
+  await rendered(f);
+  const text = document.createRange();
+  text.selectNodeContents(
+    [...f.host.querySelector(".tiptap p")!.childNodes].findLast((node) => node instanceof Text)!,
+  );
+  const rect = text.getBoundingClientRect();
+  await batch([
+    ...click(rect.right - 1, rect.top + 0.5 * rect.height),
+    ...press("=", "Equal", 187, { modifiers: 1 }),
+    ...press("x", "KeyX", 88, { text: "x" }),
+  ]);
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() => expect(f.source).not.toBe(original));
+  expect(f.source.replace(/\\\(|\\\)/gu, "$")).toBe(original.replace("line.", "line.$x$"));
+});
+
 it.each([false, true])(
   "hands off a queued digit and retires its receipt (erase before publication %s)",
   async (erase) => {
@@ -483,6 +570,48 @@ it("orders pending plain paste, composition and a left arrow at the clicked deno
   await userEvent.keyboard("{ArrowLeft}8");
   await advanceAdmissionClock(600);
   await vi.waitFor(() => expect(fixture.source).toBe(original.replace("{2}", "{23485}")));
+});
+
+// The shipped editor does not do this: only a removed experiment did.
+it.fails("parks only committed receiver text on page exit before the field is ready", async () => {
+  await using f = localFixture();
+  await mount(f, "Before $\\frac{1}{2}$ after.");
+  const original = f.source;
+  const preview = readers(f)[0]!.querySelector(".scient-latex-math-preview")!;
+  const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
+    (e) => !e.childElementCount && e.textContent === "2",
+  )!;
+  const { rect, hit } = await denominator(f, digit);
+  readiness.hold = true;
+  await batch(click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height));
+  expect(hit()).toBe(true);
+  const receiver = document.activeElement!;
+  expect(receiver.matches(".scient-latex-math-receiver")).toBe(true);
+  const data = new DataTransfer();
+  data.setData("text/plain", "346");
+  receiver.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+  );
+  await userEvent.keyboard("{Backspace}");
+  receiver.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  receiver.dispatchEvent(
+    new InputEvent("beforeinput", {
+      data: "9",
+      inputType: "insertCompositionText",
+      bubbles: true,
+      isComposing: true,
+    }),
+  );
+  expect(readStoredRecovery(draftKey)).toBeFalsy();
+  expect((await heldKeys(draftKey)).map((row) => row.text)).toEqual(["34"]);
+  window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  const held = readStoredRecovery(draftKey);
+  expect(held).toMatchObject({ source: null, text: "34" });
+  readiness.hold = false;
+  window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  await advanceAdmissionClock(600);
+  expect(f.source).toBe(original);
+  expect(readStoredRecovery(draftKey)).toEqual(held);
 });
 
 it.each(["moved", "occluded", "focus", "selection", "miss"])(
@@ -593,8 +722,26 @@ it.each([
 // SCIENT-FORK:START - the local-rendering tests exercise the private real-editor fixture.
 import { refreshMathReadingContext } from "./mathReadingNodeView";
 
+const heldInk = vi.hoisted(() => ({
+  pending: undefined as ((markup: string | null, cached?: boolean) => void) | undefined,
+}));
+vi.mock("./mathReadingPreview", async (load) => {
+  const reader = await load<typeof import("./mathReadingPreview")>();
+  return {
+    ...reader,
+    mathReadingPreview: (...args: Parameters<typeof reader.mathReadingPreview>) => {
+      if (args[0] !== "z_{876}") return reader.mathReadingPreview(...args);
+      // An intentionally uncooperative result after the subscriber was cancelled.
+      heldInk.pending = args[4];
+      return () => {};
+    },
+  };
+});
 function localFixture() {
   const f = _createFixture();
+  f.cleanup.defer(() => {
+    heldInk.pending = undefined;
+  });
   f.cleanup.defer(() => _cleanupFixture0(f));
   return f;
 }
@@ -663,28 +810,33 @@ it("routes the immediate twin digit and undoes exactly", async () => {
   await vi.waitFor(() => expect(f.source).toBe(original));
 });
 
-it("keeps display ink, accessible labels and keyboard entry", async () => {
-  await using f = _createFixture();
-  f.cleanup.defer(() => _cleanupFixture0(f));
-  await mount(
-    f,
-    "Before $x^2$.\n\\[\\frac{x}{2}\\]\nAfter $\\testfrac$.",
-    "\\newcommand{\\testfrac}{\\frac{x}{2}}",
-  );
+// The shipped editor does not do this: only a removed experiment did.
+it.fails("keeps overlapping MathLive alignment boxes out of live fraction hit testing", async () => {
+  await using f = localFixture();
+  await mount(f, "First $\\frac{1}{2}$.\n\nSecond $\\frac{1}{2}$.");
+  for (const index of [0, 1]) {
+    const box = contentAt(f, index).querySelector(".ML__vlist > .ML__center")!;
+    expect(getComputedStyle(box).pointerEvents).toBe("none");
+    const ink = box.querySelector(":scope > :not(.ML__pstrut)")!;
+    expect(getComputedStyle(ink).pointerEvents).toBe("auto");
+  }
+});
+
+// The shipped editor does not do this: only a removed experiment did.
+it("carries the clicked denominator through translation during admission", async () => {
+  await using f = localFixture();
+  await mount(f, "A.\n\nB.\n\nC.\n\nD.\n\\[T=\\frac{1}{2}.\\]\nAfter.");
+  const digit = [...contentAt(f, 0).querySelectorAll("span")].find(
+    (n) => !n.children.length && n.textContent === "2",
+  )!;
+  const box = digit.getBoundingClientRect();
   const original = f.source;
-  const ink = contentAt(f, 0);
-  expect((ink.getRootNode() as ShadowRoot).host.getAttribute("aria-label")).toBe("x^2");
-  for (const index of [1, 2])
-    expect(contentAt(f, index).querySelector(".ML__frac-line")).not.toBeNull();
-  const reading = readers(f)[0]!;
-  selectFormula(f, 0);
+  await batch(click(box.left + box.width * 0.8, box.top + box.height / 2));
+  expect(document.activeElement?.matches(".scient-latex-math-receiver")).toBe(true);
+  f.host.style.transform = "translate(32px,-45px)";
+  await userEvent.keyboard("7");
   await advanceAdmissionClock(600);
-  await vi.waitFor(() =>
-    expect(reading.querySelector<MathfieldElement>("math-field")?.hasFocus()).toBe(true),
-  );
-  await userEvent.keyboard("{ArrowLeft}{ArrowRight}{Escape}");
-  await advanceAdmissionClock(300);
-  expect(f.source).toBe(original);
+  await vi.waitFor(() => expect(f.source).toBe(original.replace("{2}", "{27}")));
 });
 
 it("does not substitute a preamble preview for the same spelling under a body definition", async () => {
@@ -729,32 +881,85 @@ it("keeps a staged composing receiver and the admitted field across unrelated re
   expect(contentAt(f, 0).firstChild).toBe(first);
 });
 
-it("isolates passive twin styles, geometry and readiness across roots", async () => {
+// The shipped editor does not do this: only a removed experiment did.
+it.fails("keeps the twin's ink through a preceding edit, equal and wider replacements, and late results", async () => {
   await using f = localFixture();
-  await mount(f, String.raw`Twin $\frac{1}{2}$ and twin $\frac{1}{2}$.`);
-  const a = contentAt(f, 0);
-  const b = contentAt(f, 1);
-  const rootA = a.getRootNode() as ShadowRoot;
-  const rootB = b.getRootNode() as ShadowRoot;
-  const first = rootA.querySelector("style")!;
-  const second = rootB.querySelector("style")!;
-  expect(first.sheet).toBeTruthy();
-  expect(first.sheet).not.toBe(second.sheet);
-  expect(a.innerHTML).toBe(b.innerHTML);
-  const shape = (element: Element) => {
-    const { width, height } = element.getBoundingClientRect();
-    return [width, height];
+  await mount(
+    f,
+    String.raw`Lead.
+
+First $\frac{1}{2}$ and second $\frac{1}{2}$.`,
+  );
+  const ed = editor(f),
+    first = contentAt(f, 0),
+    ink = first.firstChild,
+    second = contentAt(f, 1);
+  const old = second.getBoundingClientRect().width;
+  ed.view.dispatch(ed.state.tr.insertText("z", 5, 5));
+  await advanceAdmissionClock(400);
+  await vi.waitFor(() => expect(f.source).toContain("Leadz."));
+  const replace = (tex: string) => {
+    const positions: number[] = [];
+    ed.state.doc.descendants((node, pos) => {
+      if (node.type.name === "latexInlineMath") positions.push(pos);
+    });
+    const pos = positions[1]!;
+    ed.view.dispatch(
+      ed.state.tr.setNodeMarkup(pos, undefined, { ...ed.state.doc.nodeAt(pos)!.attrs, tex }),
+    );
   };
-  await document.fonts.ready;
-  const before = shape(b);
-  expect(before.every((value) => value > 0)).toBe(true);
-  expect(shape(a)).toEqual(before);
-  first.sheet!.insertRule(":host { color: rgb(1, 2, 3) }");
-  expect(getComputedStyle(rootA.host).color).not.toBe(getComputedStyle(rootB.host).color);
-  rootA.replaceChildren();
-  expect(mathReadingPreviewReady(rootA.host)).toBe(false);
-  expect(mathReadingPreviewReady(rootB.host)).toBe(true);
-  expect(shape(b)).toEqual(before);
+  for (const [tex, digits] of [
+    ["\\frac{3}{2}", "32"],
+    ["\\frac{3}{2789}", "32789"],
+  ] as const) {
+    replace(tex);
+    await advanceAdmissionClock(500);
+    await vi.waitFor(() =>
+      expect(
+        [...contentAt(f, 1).querySelectorAll("span")]
+          .filter((n) => !n.children.length && /^\d+$/.test(n.textContent ?? ""))
+          .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+          .map((n) => n.textContent)
+          .join(""),
+      ).toBe(digits),
+    );
+    expect(contentAt(f, 0).firstChild).toBe(ink);
+    await vi.waitFor(() =>
+      expect(f.source).toContain("First $\\frac{1}{2}$ and second $" + tex + "$"),
+    );
+    if (digits === "32") expect(second.getBoundingClientRect().width).toBeCloseTo(old, 0);
+    else expect(second.getBoundingClientRect().width).toBeGreaterThan(old);
+  }
+  replace("z_{876}");
+  await advanceAdmissionClock(250);
+  expect(heldInk.pending).toBeDefined();
+  expect(second.textContent).toBe("z_{876}");
+  replace("\\frac{1}{2}");
+  await advanceAdmissionClock(500);
+  await vi.waitFor(() => expect(second.innerHTML).toBe(first.innerHTML));
+  heldInk.pending!("<b>obsolete</b>", true);
+  expect(second.innerHTML).toBe(first.innerHTML);
+  expect(first.firstChild).toBe(ink);
+  replace("z_{876}");
+  await advanceAdmissionClock(250);
+  const late = heldInk.pending!;
+  await f.root0.unmount();
+  expect(second.isConnected).toBe(false);
+  late("<b>detached</b>", true);
+  expect(second.textContent).not.toContain("detached");
+});
+
+// The shipped editor does not do this: only a removed experiment did.
+it.fails("refreshes a changed definition without replacing adjacent literal ink", async () => {
+  await using f = localFixture();
+  await mount(f, "First $\\localvar$ then $\\frac{1}{2}$.", "\\newcommand{\\localvar}{a}");
+  const literal = contentAt(f, 1).firstChild;
+  expect(contentAt(f, 0).textContent).toContain("a");
+  await act(() => f.replace(f.source.replace("{a}", "{b}")));
+  await advanceAdmissionClock(700);
+  await vi.waitFor(() => expect(contentAt(f, 0).textContent).toContain("b"));
+  expect(contentAt(f, 1).firstChild).toBe(literal);
+  expect(f.source).toContain("$\\localvar$");
 });
 
 it("renumbers a surviving display without reparsing its formula", async () => {

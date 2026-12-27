@@ -60,7 +60,7 @@ it("keeps both levels of the authored numeric fraction across inner expansion an
   expect(narrowMathFieldEdit(outer, compact.replace("32", "42"), next)).toBeNull();
   expect(narrowMathFieldEdit(outer, compact, "\\frac{\\frac{3}{27}}{1}")).toBeNull();
   expect(narrowMathFieldEdit(outer + "% keep", compact, next)).toBeNull();
-  expect(narrowMathFieldEdit("a+" + outer, "a+" + compact, "a+" + next)).toBeNull();
+  expect(narrowMathFieldEdit("a+" + outer, "a+" + compact, "a+" + next)).toBe("a+" + next);
   const pair = "\\frac{\\frac{1}{2}}{\\frac{1}{2}}";
   expect(
     narrowMathFieldEdit(pair, "\\frac{\\frac12}{\\frac12}", "\\frac{\\frac12}{\\frac{1}{27}}"),

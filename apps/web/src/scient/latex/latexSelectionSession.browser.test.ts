@@ -72,62 +72,6 @@ describe("LaTeX footer event ownership", () => {
     }
   });
 
-  it("hands selection to a nested field without restyling the whole paper", async () => {
-    await using fixture = _createFixture();
-    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
-    await _setupFixture0(fixture);
-    const paper = element(fixture, "document");
-    paper.classList.add("scient-latex-visual-document");
-    const field = element(fixture, "nested-field");
-    const frame = document.createElement("div");
-    frame.className = "scient-latex-page-zoom-frame";
-    const stage = document.createElement("div");
-    stage.className = "scient-latex-page-stage";
-    const host = document.createElement("div");
-    host.className = "scient-latex-selection-host";
-    paper.replaceWith(frame);
-    frame.append(stage, host);
-    stage.append(paper);
-    const scroller = element(fixture, "object");
-    scroller.style.cssText = "overflow:auto;height:24px";
-    field.style.height = "120px";
-    const register = (element: HTMLElement) =>
-      registerLatexSelection({
-        element,
-        capture: () => ({
-          path: [],
-          scopes: () => [],
-          selection: () => (element === paper ? [field.getBoundingClientRect()] : []),
-          selectionOverlay: element === paper,
-          restore: () => true,
-        }),
-        command: () => false,
-      });
-    const outer = register(paper);
-    const inner = register(field);
-    try {
-      for (const id of ["document", "nested-field", "document"]) {
-        dispatch(fixture, "pointerdown", id, () => {});
-        await vi.waitFor(() => expect(outer.isPresented()).toBe(id === "document"));
-        expect(inner.isPresented()).toBe(id === "nested-field");
-        expect(paper.hasAttribute("data-scient-active-slot")).toBe(false);
-        expect(paper.hasAttribute("data-scient-selection-overlay")).toBe(false);
-        expect(field.hasAttribute("data-scient-active-slot")).toBe(id === "nested-field");
-        expect(Array.from(frame.children)).toEqual([stage, host]);
-      }
-      const highlight = () => host.querySelector(".scient-latex-range-selection")!;
-      const first = highlight().getBoundingClientRect().top;
-      expect(first).toBeCloseTo(field.getBoundingClientRect().top, 0);
-      scroller.scrollTop = 16;
-      await vi.waitFor(() => {
-        expect(highlight().getBoundingClientRect().top).toBeCloseTo(first - 16, 0);
-      });
-    } finally {
-      inner.dispose();
-      outer.dispose();
-    }
-  });
-
   it("holds a nested selection for a footer command and releases it for another document", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

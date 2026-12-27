@@ -79,6 +79,17 @@ describe("a new empty paragraph is written only once it has content", () => {
     expect(visual.source).toBe(original);
   });
 
+  it.each([
+    ["labelled", "\\section{Second heading}\\label{sec:two}"],
+    ["labelled on the next line", "\\section{Second heading}\n\\label{sec:two}"],
+    ["without a number", "\\section*{Second heading}"],
+  ])("Enter at the end of a heading %s starts a plain paragraph", async (_case, heading) => {
+    await using visual = await mount(doc(`${heading}\n\nAfter.`));
+    caretAfter(visual.editor, "Second heading");
+    await userEvent.keyboard("{Enter}Hi");
+    await vi.waitFor(() => expect(visual.source).toBe(doc(`${heading}\n\nHi\n\nAfter.`)));
+  });
+
   it("a save between the letters typed in it keeps them one undo step", async () => {
     await using visual = await mount(original);
     const { editor } = visual;
@@ -613,4 +624,25 @@ describe("the first paragraph of a list item keeps the next gap", () => {
     await userEvent.keyboard("{Enter}New");
     await vi.waitFor(() => expect(visual.source).toBe(list("First.\n\\item New" + gap)));
   });
+});
+
+it("Enter splits a macro's argument only where the build takes a paragraph", async () => {
+  // \textbf reads a short argument, which a blank line ends; the second one stands in a group.
+  const setup = String.raw`\newcommand{\banner}[2]{{\textbf{#1}\par}{#2\par}}` + "\n";
+  await using visual = await mount(doc("\\banner{Own title}{Own subtitle}", setup));
+  const { editor } = visual;
+  caretAfter(editor, "Own ti");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .poll(() => visual.container.textContent)
+    .toContain("This edit is unavailable in Visual");
+  await userEvent.keyboard("Z");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("\\banner{Own tiZtle}{Own subtitle}", setup)),
+  );
+  caretAfter(editor, "Own sub");
+  await userEvent.keyboard("{Enter}Z");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("\\banner{Own tiZtle}{Own sub\n\nZtitle}", setup)),
+  );
 });

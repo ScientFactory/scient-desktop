@@ -82,6 +82,7 @@ import {
   restoreMathFieldValue,
   clearMathRectangle,
   splitMathRow,
+  mathDeleteStopsAtCell,
   unwrapEmptyMathCell,
   mathFieldIsEmpty,
   firstMathCell,
@@ -1133,6 +1134,14 @@ export const LatexMathField = forwardRef<
             return;
           }
         }
+        if (
+          (event.key === "Backspace" || event.key === "Delete") &&
+          mathDeleteStopsAtCell(math, event.key === "Backspace" ? -1 : 1)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         if (!modifier && !event.altKey && (event.key === "Backspace" || event.key === "Delete")) {
           const selectedCells = rectangle;
           applyingSelection = true;
@@ -1234,10 +1243,15 @@ export const LatexMathField = forwardRef<
         if (math.readOnly) return;
         event.preventDefault();
         event.stopPropagation();
-        if (publish())
-          exit.current(
-            event.detail.direction === "backward" || event.detail.direction === "upward" ? -1 : 1,
-          );
+        const { direction } = event.detail;
+        // In right-to-left text the formula's left side is what follows it.
+        const line = math.closest(".node-latexInlineMath")?.parentElement;
+        const reversed =
+          (direction === "backward" || direction === "forward") &&
+          !!line &&
+          getComputedStyle(line).direction === "rtl";
+        const before = direction === "backward" || direction === "upward";
+        if (publish()) exit.current(before !== reversed ? -1 : 1);
       };
       let lastTap: { x: number; y: number; time: number; count: number } | null = null;
       let lastEnvironment: MathCellSelection["environment"] | null = null;
@@ -1328,6 +1342,12 @@ export const LatexMathField = forwardRef<
         // Admission already focused the field and its keyboard sink. Repeating
         // MathLive focus here also schedules another delayed focus attempt.
         if (math.ownerDocument.activeElement !== math || !math.hasFocus()) math.focus();
+        // MathLive moves focus 60 ms after a press. Until then the keys would
+        // reach the formula or prose left behind. Complete the handoff on this press.
+        if (!math.closest("[data-math-editor-staging]")) {
+          const sink = math.shadowRoot?.querySelector<HTMLElement>(".ML__keyboard-sink");
+          if (sink && math.shadowRoot?.activeElement !== sink) sink.focus({ preventScroll: true });
+        }
         const now = performance.now();
         const previousTap = lastTap;
         const repeated =

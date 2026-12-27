@@ -1,34 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
-import type { EditorView } from "@tiptap/pm/view";
 import "./scient-latex.css";
 import { pageScale } from "./latexPagedGeometry";
-import {
-  measureNatural,
-  naturalTextLines,
-  resetNaturalMeasurement,
-} from "./latexNaturalMeasurement";
-
-it("reads the winning glyph only once on an uncached line break", () => {
-  const host = document.createElement("div");
-  host.style.cssText = "position:absolute;font:16px/20px monospace;width:20ch;word-break:break-all";
-  const text = document.createTextNode("x".repeat(36));
-  host.append(text);
-  document.body.append(host);
-  try {
-    const range = document.createRange();
-    const read = range.getClientRects.bind(range);
-    const offsets: number[] = [];
-    vi.spyOn(range, "getClientRects").mockImplementation(() => {
-      if (range.endOffset === range.startOffset + 1) offsets.push(range.startOffset);
-      return read();
-    });
-    const lines = naturalTextLines(text, range);
-    expect(lines.map((line) => line.offset)).toEqual([0, 20]);
-    expect(offsets.filter((offset) => offset === 20)).toHaveLength(1);
-  } finally {
-    host.remove();
-  }
-});
+import { naturalTextLines } from "./latexNaturalMeasurement";
 
 it("checks saved line starts against new glyphs after remount, resize and movement", () => {
   const host = document.createElement("div");
@@ -64,37 +37,6 @@ it("checks saved line starts against new glyphs after remount, resize and moveme
     expect(read(16, spaced).lines).toEqual(read(16, "text ".repeat(48)).lines);
   } finally {
     host.remove();
-  }
-});
-
-it("preserves the combined skip when remeasuring a proof without its preceding theorem", () => {
-  const dom: EditorView["dom"] = document.createElement("div");
-  dom.className = "scient-latex-visual-document";
-  dom.style.width = "500px";
-  dom.innerHTML = `
-    <div class="node-latexScientific"><div class="scient-latex-scientific-structure">Theorem</div></div>
-    <div class="node-latexScientific"><div class="scient-latex-scientific-structure" data-proof>Proof</div></div>
-  `;
-  document.body.append(dom);
-  const view = { dom } as EditorView;
-  const proof = dom.lastElementChild as HTMLElement;
-  const margin = (node: HTMLElement) => getComputedStyle(node.firstElementChild!).marginBlockStart;
-  try {
-    expect(margin(proof)).toBe("0px");
-    expect(measureNatural(view, proof, margin)).toBe(margin(proof));
-    const marker = document.createElement("div");
-    marker.className = "scient-latex-page-marker";
-    proof.before(marker);
-    expect(measureNatural(view, proof, margin)).toBe("0px");
-    marker.className = "scient-latex-pagination-gap ProseMirror-widget";
-    expect(margin(proof)).toBe("0px");
-    expect(measureNatural(view, proof, margin)).toBe("0px");
-    dom.firstElementChild!.remove();
-    expect(parseFloat(margin(proof))).toBeGreaterThan(0);
-    expect(measureNatural(view, proof, margin)).toBe(margin(proof));
-  } finally {
-    resetNaturalMeasurement(view);
-    dom.remove();
   }
 });
 

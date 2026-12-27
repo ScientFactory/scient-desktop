@@ -142,7 +142,7 @@ const COMPLETE_FORMULA = /(?<!\\)\$(?=\S)(?:[^$\\]|\\.)*?(?<=\S)\$(?!\d)/u;
 
 /**
  * Pasted LaTeX as the destination reads it; null for ordinary text, including `plainText` (not
- * LaTeX) with no backslash or complete formula, or a Windows path. Refused ("source") unless every byte would be
+ * LaTeX) with no backslash or complete formula outside a comment, or a Windows path. Refused ("source") unless every byte would be
  * written back as it is and nothing in it needs an explicit edit (a piece, a definition, a box,
  * a layout switch or a block Visual keeps as source).
  */
@@ -152,7 +152,10 @@ export function latexClipboardContent(
   plainText = false,
 ): JSONContent[] | "source" | null {
   if (!/[\\$]/u.test(source)) return null;
-  if (plainText && !source.includes("\\") && !COMPLETE_FORMULA.test(source)) return null;
+  // A backslash TeX would only meet inside a comment makes no LaTeX of the text: reading
+  // it as LaTeX would hide everything after the percent sign.
+  const read = plainText ? source.replace(/(?<!\\)%[^\r\n]*/gu, "") : source;
+  if (plainText && !read.includes("\\") && !COMPLETE_FORMULA.test(read)) return null;
   // A Windows path from elsewhere is text, whatever its folder names spell in TeX.
   if (plainText && /^[A-Za-z]:\\[^\r\n]*$/u.test(source)) return null;
   const blocks = latexClipboardBlocks(source, setupSource);
@@ -311,6 +314,20 @@ function holdsProtectedSource(node: JSONContent): boolean {
   );
 }
 
+/** The tokens between a block's edge and its first (or last) character. */
+function edgeDepth(node: ProseMirrorNode, last: boolean): number {
+  let depth = 0;
+  for (
+    let at: ProseMirrorNode | null = node;
+    at && !at.isLeaf && !at.isAtom;
+    at = last ? at.lastChild : at.firstChild
+  ) {
+    depth++;
+    if (at.isTextblock) break;
+  }
+  return depth;
+}
+
 /**
  * Whole top-level blocks copy as the exact source they were read from, with their comments,
  * spacing, line endings and the source between them. Null when the selection cuts into a
@@ -332,11 +349,11 @@ export function latexSelectedBlocksSource(
   doc.forEach((node, position, index) => {
     const end = position + node.nodeSize;
     if (to <= position || from >= end) return;
-    // A paragraph or heading is whole from its first to its last character.
-    const inside = node.isTextblock ? 1 : 0;
     const block = projection.blocks[index];
     const signature = latexVisualNodeSignature(node.toJSON());
-    if (from > position + inside || to < end - inside) whole = false;
+    // A block is whole from its first to its last character: a list too, selected to the
+    // end of its last item.
+    if (from > position + edgeDepth(node, false) || to < end - edgeDepth(node, true)) whole = false;
     if (
       !block ||
       latexVisualNodeSignature(block.node) !== signature ||

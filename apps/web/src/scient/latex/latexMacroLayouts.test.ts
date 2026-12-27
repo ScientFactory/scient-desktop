@@ -1,3 +1,4 @@
+import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { article, project, save, walk } from "./latexVisualDocument.testkit";
 
@@ -17,11 +18,20 @@ const body = String.raw`\color{black}
 \record{2}{Beta}{A value $x_2$.}
 \end{records}
 `;
+const inClass = (name: string, source: string) => source.replace("{article}", "{" + name + "}");
+
+/** Edits the first text holding `from`, or the second cell of a plain table. */
+const replaceField = (from: string, to: string) => (content: JSONContent) => {
+  const nodes = walk(content);
+  const field = nodes.find((n) => n.text?.includes(from));
+  if (field) field.text = field.text!.replace(from, to);
+  else nodes.find((n) => n.attrs?.kind === "table")!.attrs!.rows[0][1] = to;
+};
 
 describe("literal layout macros", () => {
-  it("reads headings, notes, inline labels and tabularx rows from their declarations", () => {
-    const { content } = project(article(body, setup));
-    const nodes = walk(content);
+  it("reads each declared field and keeps source outside an edited one byte-identical", () => {
+    const source = article(body, setup).replaceAll("\n", "\r\n");
+    const nodes = walk(project(source).content);
     expect(nodes.filter((n) => n.type === "latexRawBlock")).toHaveLength(0);
     expect(nodes.filter((n) => n.attrs?.layout?.role).map((n) => n.attrs?.layout.role)).toEqual([
       "heading",
@@ -35,9 +45,6 @@ describe("literal layout macros", () => {
     ]);
     expect(nodes.filter((n) => n.type === "latexInlineMath")).toHaveLength(3);
     expect(nodes.find((n) => n.attrs?.name === "proseMacro")?.attrs?.raw).toBe("\\jump{1}");
-  });
-  it("keeps source outside each edited field byte-identical, including row macros and the preamble", () => {
-    const source = article(body, setup).replaceAll("\n", "\r\n");
     let before = source;
     for (const key of ["Beta", "Definitions", "Start here", "x_2"]) {
       const replacement = key === "x_2" ? "x_3" : key + " changed";
@@ -50,134 +57,206 @@ describe("literal layout macros", () => {
       before = next!;
     }
   });
-  it("keeps a reading-list title editable and its link target intact", () => {
-    const source = article(
-      String.raw`\paper{7}{J. Doe}{2026}{https://example.org/a-b}{A title with $x$}`,
-      setup +
-        String.raw`\newcommand{\paper}[5]{\par\hypertarget{item#1}{}\noindent\begin{minipage}[t]{8mm}\bfseries #1\end{minipage}\begin{minipage}[t]{\dimexpr\linewidth-9mm\relax}\RaggedRight\textbf{#2}\enspace{\small #3}\par\href{#4}{#5}\end{minipage}\par\vspace{4pt}}
+
+  it.each([
+    {
+      name: "a reading-list title beside its link target",
+      source: article(
+        String.raw`\paper{7}{J. Doe}{2026}{https://example.org/a-b}{A title with $x$}`,
+        setup +
+          String.raw`\newcommand{\paper}[5]{\par\hypertarget{item#1}{}\noindent\begin{minipage}[t]{8mm}\bfseries #1\end{minipage}\begin{minipage}[t]{\dimexpr\linewidth-9mm\relax}\RaggedRight\textbf{#2}\enspace{\small #3}\par\href{#4}{#5}\end{minipage}\par\vspace{4pt}}
 `,
-    );
-    const next = save(source, (content) => {
-      const title = walk(content).find((n) => n.text?.startsWith("A title"))!;
-      title.text = title.text!.replace("A title", "New title");
-    });
-    expect(next).toBe(source.replace("A title", "New title"));
-  });
-  it("retains the cross-container guard when one transaction spans different macro fields", () => {
-    const source = article(body, setup);
-    expect(
-      save(source, (content) => {
-        for (const node of walk(content)) {
-          if (node.text === "Start here" || node.text === "Beta") node.text += " changed";
-        }
-      }),
-    ).toBeNull();
-  });
-  it("does not turn consecutive inline arguments into a heading", () => {
-    const { content } = project(article("\\pair{A}{B}", "\\newcommand{\\pair}[2]{{#1}{#2}}\n"));
-    expect(walk(content).some((n) => n.attrs?.layout?.role === "heading")).toBe(false);
-  });
-  it("refuses field reordering instead of moving text between arguments", () => {
-    const source = article(body, setup);
-    expect(
-      save(source, (content) => {
-        const grid = walk(content).find((n) => n.attrs?.layout?.role === "grid")!;
-        grid.content!.reverse();
-      }),
-    ).toBeNull();
-  });
-  it("leaves unrecognized rows and reordered or repeated arguments in source", () => {
-    for (const other of [
-      setup.replace("&\\textbf{#2}&#3", "&#3&#2"),
-      setup.replace("&#3", "&#2"),
-      setup.replace("\\textbf{#2}", "\\unknown{#2}"),
-      setup + "\\renewcommand{\\record}[3]{#1#2#3}\n",
-    ]) {
-      const { content } = project(article(body, other));
-      expect(walk(content).some((n) => n.attrs?.layout?.role === "grid")).toBe(false);
-    }
-  });
-  it("keeps the local array stretch and custom column types on a grouped table", () => {
-    const source = article(
-      String.raw`\begingroup\renewcommand{\arraystretch}{1.25}
+      ),
+      from: "A title",
+      to: "New title",
+    },
+    {
+      name: "a grouped table with a local stretch and custom columns",
+      source: article(
+        String.raw`\begingroup\renewcommand{\arraystretch}{1.25}
 \begin{tabularx}{\linewidth}{@{}L{30mm}X@{}}
 Left & Right\\
 \end{tabularx}\endgroup`,
-      setup,
-    );
-    const next = save(source, (content) => {
-      const table = walk(content).find((n) => n.attrs?.kind === "table")!;
-      table.attrs!.rows[0][1] = "Edited";
-    });
-    expect(next).toBe(source.replace("Right", "Edited"));
-  });
-});
-
-it("edits the calling arguments of forwarded layouts without expanding authored macros", () => {
-  const preamble =
-    setup +
-    String.raw`\newcommand{\outercard}[2]{\middlecard{#1}{#2}}
+        setup,
+      ),
+      from: "Right",
+      to: "Edited",
+    },
+    {
+      name: "the calling argument of a forwarded layout",
+      source: article(
+        "\\outercard{First}{Second}",
+        setup +
+          String.raw`\newcommand{\outercard}[2]{\middlecard{#1}{#2}}
 \newcommand{\middlecard}[2]{\banner{#1}{#2}}
-`;
-  const source = article("\\outercard{First}{Second}", preamble);
-  const next = save(source, (c) => {
-    walk(c).find((n) => n.text === "Second")!.text = "Updated";
-  });
-  expect(next).toBe(source.replace("Second", "Updated"));
-});
-it("rejects cyclic, shadowed and computed forwarding paths", () => {
-  for (const def of [
-    "\\chain{#1}{#2}",
-    "\\banner{#2}{#1}",
-    "\\banner{#1}{#1}",
-    "\\banner{#1}{#2!}",
-    "\\banner{#1}{#2}}\\renewcommand{\\banner}[2]{#2#1",
-  ]) {
-    const source = article("\\chain{A}{B}", setup + "\\newcommand{\\chain}[2]{" + def + "}\n");
-    expect(walk(project(source).content).some((n) => n.attrs?.layout?.role === "heading")).toBe(
-      false,
-    );
-  }
-});
-
-it("composes nested styles and paragraphs in one source-owned colored panel", () => {
-  const source = article(
-    "\\card{One}{Two}{Three}",
-    setup +
-      String.raw`\newcommand{\strongword}[1]{\textbf{#1}}
+`,
+      ),
+      from: "Second",
+      to: "Updated",
+    },
+    {
+      name: "a paragraph of a panel composed from nested styles",
+      source: article(
+        "\\card{One}{Two}{Three}",
+        setup +
+          String.raw`\newcommand{\strongword}[1]{\textbf{#1}}
 \newcommand{\card}[3]{\colorbox{blue}{\begin{minipage}{\linewidth}\textcolor{white}{\strongword{#1}}\par\textit{\textsf{#2}}\par#3\end{minipage}}}
 `,
-  );
-  const fields = walk(project(source).content).filter(
-    (n) => n.attrs?.layout?.kind === "macroField",
-  );
-  expect(fields[0]?.attrs?.layout).toMatchObject({ weight: 700, color: "white" });
-  expect(fields[1]?.attrs?.layout).toMatchObject({
-    fontStyle: "italic",
-    fontFamily: "var(--font-sans, sans-serif)",
-  });
-  expect(
-    save(source, (c) => {
-      walk(c).find((n) => n.text === "Three")!.text = "New";
-    }),
-  ).toBe(source.replace("Three", "New"));
-});
-
-it("isolates grouped styles it cannot display without swallowing the paragraph", () => {
-  const pre = String.raw`\newcommand{\attention}[1]{{\bfseries\color{blue}#1}}
+      ),
+      from: "Three",
+      to: "New",
+    },
+    {
+      name: "a paragraph beside grouped styles, one of them not displayable",
+      source: article(
+        "Before \\attention{important} and \\tinyword{small} after.",
+        String.raw`\newcommand{\attention}[1]{{\bfseries\color{blue}#1}}
 \newcommand{\tinyword}[1]{{\tiny #1}}
-`;
-  const source = article("Before \\attention{important} and \\tinyword{small} after.", pre);
-  const { projection, content } = project(source);
-  expect(projection.rawBlocks).toBe(0);
-  const calls = walk(content).filter((n) => n.type === "latexInlineCommand");
-  expect(calls[0]?.attrs?.linkText).toBe("\\textcolor{blue}{\\textbf{important}}");
-  expect(calls[1]?.attrs?.raw).toBe("\\tinyword{small}");
-  expect(
-    save(source, (c) => {
-      walk(c).find((n) => n.text === " after.")!.text = " later.";
-    }),
-  ).toBe(source.replace(" after.", " later."));
+`,
+      ),
+      from: " after.",
+      to: " later.",
+    },
+    {
+      name: "a letterhead that holds a line break",
+      source: inClass(
+        "letter",
+        article(
+          "\\begin{letterhead}\nHere is the message.\n\nSigned,\\\\ Name\n\\end{letterhead}",
+          "\\usepackage{uvaletter}\n",
+        ),
+      ),
+      from: "Here is the message.",
+      to: "New message.",
+    },
+    {
+      name: "a line beside a protected note holding a source comment",
+      source: article(String.raw`\noindent
+\textbf{Author}\footnote{% keep this
+ Thanks to collaborators.} \\
+{\footnotesize University of Example} \\
+{\footnotesize Research Institute}`),
+      from: "University",
+      to: "College",
+    },
+    {
+      name: "a nested abstract before later local declarations",
+      source: article(
+        String.raw`\begin{multicols}{3}
+\begin{abstract}
+Original words.
+\end{abstract}
+
+\section{Background}
+\mystery{Private}
+
+\newcommand{\figurewidth}{0.45\columnwidth}
+
+More words.
+\end{multicols}`,
+        "\\usepackage{multicol}\n",
+      ),
+      from: "Original",
+      to: "Revised",
+    },
+  ])("edits only $name", ({ source, from, to }) => {
+    expect(save(source, replaceField(from, to))).toBe(source.replace(from, to));
+  });
+
+  it.each([
+    [
+      "one transaction spanning two macro fields",
+      (content: JSONContent) => {
+        for (const node of walk(content)) {
+          if (node.text === "Start here" || node.text === "Beta") node.text += " changed";
+        }
+      },
+    ],
+    [
+      "fields moved to another argument",
+      (content: JSONContent) => {
+        walk(content)
+          .find((n) => n.attrs?.layout?.role === "grid")!
+          .content!.reverse();
+      },
+    ],
+  ])("refuses %s", (_name, change) => {
+    expect(save(article(body, setup), change)).toBeNull();
+  });
+
+  const chain = (definition: string) =>
+    article("\\chain{A}{B}", setup + "\\newcommand{\\chain}[2]{" + definition + "}\n");
+  const banner = String.raw`\newcommand{\banner}[2]{{\bannerface{#1}\par}{#2\par}}`;
+  const face = String.raw`\newcommand{\bannerface}[1]{\textbf{#1}}`;
+  const helped = (definitions: string, before = "") =>
+    article(before + "\\banner{Title}{Subtitle}", definitions + "\n" + banner + "\n");
+  it.each([
+    [
+      "heading",
+      "consecutive inline arguments",
+      article("\\pair{A}{B}", "\\newcommand{\\pair}[2]{{#1}{#2}}\n"),
+    ],
+    ["grid", "reordered row arguments", article(body, setup.replace("&\\textbf{#2}&#3", "&#3&#2"))],
+    ["grid", "a repeated row argument", article(body, setup.replace("&#3", "&#2"))],
+    [
+      "grid",
+      "an unknown row command",
+      article(body, setup.replace("\\textbf{#2}", "\\unknown{#2}")),
+    ],
+    ["grid", "a redefined row", article(body, setup + "\\renewcommand{\\record}[3]{#1#2#3}\n")],
+    ["heading", "a cyclic path", chain("\\chain{#1}{#2}")],
+    ["heading", "a path that swaps its arguments", chain("\\banner{#2}{#1}")],
+    ["heading", "a path that repeats an argument", chain("\\banner{#1}{#1}")],
+    ["heading", "a path that adds to an argument", chain("\\banner{#1}{#2!}")],
+    ["heading", "a shadowed path", chain("\\banner{#1}{#2}}\\renewcommand{\\banner}[2]{#2#1")],
+    [
+      "macroLayout",
+      "a helper the body redefines before the call",
+      helped(face, "\\renewcommand{\\bannerface}[1]{Hidden}\n\n"),
+    ],
+    [
+      "macroLayout",
+      "two helpers that call each other",
+      helped(
+        "\\newcommand{\\bannerface}[1]{\\otherface{#1}}\n\\newcommand{\\otherface}[1]{\\bannerface{#1}}",
+      ),
+    ],
+    [
+      "macroLayout",
+      "a helper with an optional default",
+      helped("\\newcommand{\\bannerface}[1][default]{\\textbf{#1}}"),
+    ],
+    [
+      "macroLayout",
+      "a helper whose built-in command was redefined",
+      helped(face + "\n\\renewcommand{\\textbf}[1]{#1}"),
+    ],
+    ["panel", "a poster block outside a poster class", article("\\block{Example}{Body}")],
+    [
+      "panel",
+      "a redefined poster block",
+      inClass("tikzposter", article("\\block{Example}{Body}", "\\newcommand{\\block}[2]{#2}")),
+    ],
+    [
+      "panel",
+      "a poster box missing an argument",
+      inClass("modernposter", article("\\doubleposterbox{One}{Two}{Three}")),
+    ],
+    ["panel", "a slide outside its class", article("\\normalpage{Title}{Content}")],
+    [
+      "panel",
+      "a placed text missing its body",
+      inClass("ffslides", article("\\ctext[c]{1}{2}{3}")),
+    ],
+    [
+      "panel",
+      "a redefined slide item",
+      inClass("ffslides", article("\\qi{Uncertain}", "\\renewcommand{\\qi}[1]{#1}")),
+    ],
+  ])("draws no %s for %s", (refused, _name, source) => {
+    for (const node of walk(project(source).content))
+      expect([node.attrs?.layout?.kind, node.attrs?.layout?.role]).not.toContain(refused);
+  });
 });
 
 it.each(["\\begin{tabular}{lcr}", "\\begin{tabularx}{\\linewidth}{L{18mm}Xr}"])(
@@ -203,136 +282,45 @@ it.each(["\\begin{tabular}{lcr}", "\\begin{tabularx}{\\linewidth}{L{18mm}Xr}"])(
   },
 );
 
-describe("poster panels and letterhead", () => {
-  it.each([
-    [
-      "modernposter",
-      String.raw`\begin{postercolumn}
+it.each([
+  [
+    "modernposter",
+    String.raw`\begin{postercolumn}
 \doubleposterbox[0.6]{First}{Repeat}{Second}{Change $x$}
 \end{postercolumn}`,
-    ],
-    [
-      "tikzposter",
-      String.raw`\begin{columns}
+  ],
+  [
+    "tikzposter",
+    String.raw`\begin{columns}
 \column{.45}
 \block[titlewidthscale=.8]{First}{Repeat}
 \column{.55}
 \block{Second}{Change $x$}
 \end{columns}`,
-    ],
-    [
-      "xebaposter",
-      String.raw`\begin{poster}{background=plain}{}{Title}{Authors}{}
+  ],
+  [
+    "xebaposter",
+    String.raw`\begin{poster}{background=plain}{}{Title}{Authors}{}
 \headerbox{Second}{name=box,column=0,row=0}{Change $x$}
 \end{poster}`,
-    ],
-  ])("edits only an argument in %s and preserves the exact layout on reopen", (name, body) => {
-    const source = article(body).replace("{article}", "{" + name + "}");
-    const next = save(source, (c) => {
-      const nodes = walk(c);
-      expect(nodes.some((n) => n.attrs?.layout?.role === "panel")).toBe(true);
-      nodes.find((n) => n.text === "Change ")!.text = "Edited ";
-    });
-    expect(next).toBe(source.replace("Change ", "Edited "));
-    const math = save(next!, (c) => {
-      walk(c).find((n) => n.type === "latexInlineMath")!.attrs!.tex = "y";
-    });
-    expect(math).toBe(next!.replace("$x$", "$y$"));
+  ],
+  ["ffslides", "\\normalpage[.12][.89]{Title}{\\qi[1.]{Change $x$}}"],
+  ["ffslides", "\\blankpage\n\\ctext[c]{.1}{.2}{.3}{Change $x$}"],
+  ["ffslides", "\\btext[l][style={a,b}]{.1}{.2}{.3}{Change $x$}"],
+  [
+    "dinbrief",
+    "\\begin{letter}{Recipient\\\\Address}\n\\opening{Hello}\n\\Einrueckung{Change $x$}\n\\closing{Regards\\\\Sender}\n\\end{letter}",
+  ],
+])("edits only an argument in %s and keeps its exact layout on reopen", (name, body) => {
+  const source = inClass(name, article(body));
+  const next = save(source, (c) => {
+    const nodes = walk(c);
+    expect(nodes.some((n) => n.attrs?.layout?.role === "panel")).toBe(true);
+    nodes.find((n) => n.text === "Change ")!.text = "Edited ";
   });
-  it("leaves unproved and malformed panels protected", () => {
-    for (const source of [
-      article("\\block{Example}{Body}"),
-      article("\\block{Example}{Body}", "\\newcommand{\\block}[2]{#2}").replace(
-        "{article}",
-        "{tikzposter}",
-      ),
-      article("\\doubleposterbox{One}{Two}{Three}").replace("{article}", "{modernposter}"),
-    ]) {
-      expect(walk(project(source).content).some((n) => n.attrs?.layout?.role === "panel")).toBe(
-        false,
-      );
-    }
+  expect(next).toBe(source.replace("Change ", "Edited "));
+  const math = save(next!, (c) => {
+    walk(c).find((n) => n.type === "latexInlineMath")!.attrs!.tex = "y";
   });
-  it("allows line breaks in a letterhead while keeping the wrapper", () => {
-    const source = article(
-      "\\begin{letterhead}\nHere is the message.\n\nSigned,\\\\ Name\n\\end{letterhead}",
-      "\\usepackage{uvaletter}\n",
-    ).replace("{article}", "{letter}");
-    expect(
-      save(source, (c) => {
-        walk(c).find((n) => n.text === "Here is the message.")!.text = "New message.";
-      }),
-    ).toBe(source.replace("Here is the message.", "New message."));
-  });
-});
-
-describe("ordered class arguments", () => {
-  it.each([
-    ["ffslides", "\\normalpage[.12][.89]{Title}{\\qi[1.]{Change $x$}}"],
-    ["ffslides", "\\blankpage\n\\ctext[c]{.1}{.2}{.3}{Change $x$}"],
-    ["ffslides", "\\btext[l][style={a,b}]{.1}{.2}{.3}{Change $x$}"],
-    [
-      "dinbrief",
-      "\\begin{letter}{Recipient\\\\Address}\n\\opening{Hello}\n\\Einrueckung{Change $x$}\n\\closing{Regards\\\\Sender}\n\\end{letter}",
-    ],
-  ])("edits only the body of %s, keeping nested metadata", (name, body) => {
-    const source = article(body).replace("{article}", "{" + name + "}");
-    const next = save(source, (c) => {
-      walk(c).find((n) => n.text === "Change ")!.text = "Edited ";
-    });
-    expect(next).toBe(source.replace("Change", "Edited"));
-    const math = save(next!, (c) => {
-      walk(c).find((n) => n.type === "latexInlineMath")!.attrs!.tex = "y";
-    });
-    expect(math).toBe(next!.replace("$x$", "$y$"));
-  });
-  it("does not infer placement slots from a name alone", () => {
-    for (const source of [
-      article("\\normalpage{Title}{Content}"),
-      article("\\ctext[c]{1}{2}{3}").replace("{article}", "{ffslides}"),
-      article("\\qi{Uncertain}", "\\renewcommand{\\qi}[1]{#1}").replace("{article}", "{ffslides}"),
-    ])
-      expect(walk(project(source).content).some((n) => n.attrs?.layout?.role === "panel")).toBe(
-        false,
-      );
-  });
-});
-
-describe("nested body round trips", () => {
-  it("edits around a protected note containing a source comment and leaves it byte exact", () => {
-    const source = article(String.raw`\noindent
-\textbf{Author}\footnote{% keep this
- Thanks to collaborators.} \\
-{\footnotesize University of Example} \\
-{\footnotesize Research Institute}`);
-    expect(
-      save(source, (content) => {
-        const field = walk(content).find((n) => n.text?.includes("University"))!;
-        field.text = field.text!.replace("University", "College");
-      }),
-    ).toBe(source.replace("University", "College"));
-  });
-  it("keeps later local declarations protected while editing a nested abstract", () => {
-    const source = article(
-      String.raw`\begin{multicols}{3}
-\begin{abstract}
-Original words.
-\end{abstract}
-
-\section{Background}
-\mystery{Private}
-
-\newcommand{\figurewidth}{0.45\columnwidth}
-
-More words.
-\end{multicols}`,
-      "\\usepackage{multicol}\n",
-    );
-    expect(
-      save(source, (content) => {
-        const field = walk(content).find((n) => n.text?.includes("Original"))!;
-        field.text = field.text!.replace("Original", "Revised");
-      }),
-    ).toBe(source.replace("Original", "Revised"));
-  });
+  expect(math).toBe(next!.replace("$x$", "$y$"));
 });

@@ -278,46 +278,44 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
         }),
     );
 
-    it.effect(
-      "refuses an apparently complete large TeX read that changed under its open handle",
-      () =>
-        Effect.gen(function* () {
-          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const cwd = yield* makeTempDir;
-          const relativePath = "racing.tex";
-          const path = yield* Path.Path;
-          const text = "a".repeat(1024 * 1024) + "שלום\n";
-          yield* writeTextFile(cwd, relativePath, text);
-          const open = vi.mocked(NodeFSP.open);
-          const original = open.getMockImplementation()!;
-          let changed = false;
-          open.mockImplementation(async (name, flags, mode) => {
-            const handle = await original(name, flags, mode);
-            if (String(name).endsWith(relativePath)) {
-              const stat = handle.stat.bind(handle);
-              let calls = 0;
-              vi.spyOn(handle, "stat").mockImplementation(async () => {
-                if (++calls === 2) {
-                  await NodeFSP.appendFile(path.join(cwd, relativePath), "external");
-                  changed = true;
-                }
-                return stat();
-              });
-            }
-            return handle;
-          });
-          try {
-            const race = yield* service.readFile({ cwd, relativePath });
-            expect(changed).toBe(true);
-            expect(race.truncated).toBe(true);
-            expect(race.contents === text).toBe(true);
-          } finally {
-            open.mockImplementation(original);
+    it.effect("reads a large TeX file again when it changed under its open handle", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const relativePath = "racing.tex";
+        const path = yield* Path.Path;
+        const text = "a".repeat(1024 * 1024) + "שלום\n";
+        yield* writeTextFile(cwd, relativePath, text);
+        const open = vi.mocked(NodeFSP.open);
+        const original = open.getMockImplementation()!;
+        let changed = false;
+        open.mockImplementation(async (name, flags, mode) => {
+          const handle = await original(name, flags, mode);
+          if (String(name).endsWith(relativePath)) {
+            const stat = handle.stat.bind(handle);
+            let calls = 0;
+            vi.spyOn(handle, "stat").mockImplementation(async () => {
+              if (++calls === 2) {
+                await NodeFSP.appendFile(path.join(cwd, relativePath), "external");
+                changed = true;
+              }
+              return stat();
+            });
           }
-          const fresh = yield* service.readFile({ cwd, relativePath });
-          expect(fresh.truncated).toBe(false);
-          expect(fresh.contents === text + "external").toBe(true);
-        }),
+          return handle;
+        });
+        try {
+          const race = yield* service.readFile({ cwd, relativePath });
+          expect(changed).toBe(true);
+          expect(race.truncated).toBe(false);
+          expect(race.contents === text + "external").toBe(true);
+        } finally {
+          open.mockImplementation(original);
+        }
+        const fresh = yield* service.readFile({ cwd, relativePath });
+        expect(fresh.truncated).toBe(false);
+        expect(fresh.contents === text + "external").toBe(true);
+      }),
     );
 
     it.effect("roundtrips complete large TeX revisions and refuses a truncated prefix", () =>

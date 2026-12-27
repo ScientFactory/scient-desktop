@@ -42,26 +42,84 @@ it.each([
   "\\xdef\\word{Alpha}",
   "\\globaldefs=1\\relax Alpha",
   "\\newenvironment{sample}{Alpha}{}",
+  "\\ifdefined\\x Alpha\\fi",
+  "\\begin{verbatim}Alpha\\end{verbatim}",
+  "\\verb|Alpha|",
+  "\\newcommand{\\a}{Alpha}",
 ])("locks literal and definition source in the local panel for %s", (raw) => {
   expect(localReadOnly(raw)).toBe(true);
-  expect(localReplacement(raw, raw.replace("Alpha", "Beta"))).toBe(false);
-  expect(localReplacement(raw, raw.replace("sample", "other"))).toBe(false);
+  expect(raw).toContain("Alpha");
+  for (const word of ["Alpha", "sample"])
+    if (raw.includes(word)) expect(localReplacement(raw, raw.replace(word, "Beta"))).toBe(false);
 });
 
-it.each([
-  "\\subref{target}",
-  "\\hyperref[target]{display}",
-  "\\hyperref{url}{category}{target}{display}",
-  "\\crefrange{start}{target}",
-  "\\multicolumn{2}{target}{display}",
-  "\\multirow[t]{2}[1]{target}[2pt]{display}",
-  "\\lstinline|target|",
-])("preserves %s while editing adjacent prose", (raw) => {
-  const text = "Alpha " + raw;
-  expect(localReplacement(text, text.replace("target", "other"))).toBe(false);
-  expect(localReplacement(text, text.replace("Alpha", "Beta"))).toBe(true);
-  if (text.includes("display"))
-    expect(localReplacement(text, text.replace("display", "shown"))).toBe(true);
+type Swap = readonly [from: string, to: string];
+const swap = (raw: string, changes: readonly Swap[]) =>
+  changes.reduce((text, [from, to]) => {
+    expect(text).toContain(from);
+    return text.replace(from, to);
+  }, raw);
+const equation = "\\begin{equation}\r\nx=1 % keep\n\\label{eq:x}\\end{equation}\r\n";
+it.each<{ raw: string; accepts: Swap[][]; refuses: Swap[][] }>([
+  ...[
+    "\\subref{target}",
+    "\\hyperref[target]{display}",
+    "\\hyperref{url}{category}{target}{display}",
+    "\\crefrange{start}{target}",
+    "\\multicolumn{2}{target}{display}",
+    "\\multirow[t]{2}[1]{target}[2pt]{display}",
+    "\\lstinline|target|",
+  ].map((call) => ({
+    raw: "Alpha " + call,
+    accepts: [
+      [["Alpha", "Beta"]] as Swap[],
+      ...(call.includes("display") ? [[["display", "shown"]] as Swap[]] : []),
+    ],
+    refuses: [[["target", "other"]] as Swap[]],
+  })),
+  ...[
+    "% keep x \\le y",
+    "5\\% % keep x \\le y",
+    "\\\\% keep x \\le y",
+    "\\tag{$x \\le y$}",
+    "\\tag*{$x \\le y$}",
+    "\\citep[see][also $x \\le y$]{key}",
+    "\\label{key:{x \\le y}}",
+    "\\cite[see $x \\le y$]{key}",
+    "\\href{key\\le y}{text}",
+    "\\lstinline|x \\le y|",
+  ].map((part) => ({
+    raw: "\\[\r\na \\approx b " + part + "\n\\]",
+    accepts: [[["\\approx", "\\sim"]] as Swap[]],
+    refuses: [
+      [["\\le", "\\ge"]],
+      [
+        ["\\le", "\\ge"],
+        ["\\approx", "\\sim"],
+      ],
+      [["\\le", "="]],
+    ] as Swap[][],
+  })),
+  {
+    raw: "\\begin{alignat}{2}a&=b&c&=d\\end{alignat}",
+    accepts: [[["=b", "=z"]]],
+    refuses: [[["{2}", "{1}"]], [["{2}", ""]]],
+  },
+  {
+    raw: equation,
+    accepts: [[["1", "2"]]],
+    refuses: [
+      [[equation, ""]],
+      [[equation, equation.trim()]],
+      [["keep", "gone"]],
+      [["eq:x", "eq:y"]],
+      [["1", "\\input{other}"]],
+      [["equation", "align"]],
+    ],
+  },
+])("replaces only the writable part of $raw", ({ raw, accepts, refuses }) => {
+  for (const changes of accepts) expect(localReplacement(raw, swap(raw, changes))).toBe(true);
+  for (const changes of refuses) expect(localReplacement(raw, swap(raw, changes))).toBe(false);
 });
 
 it("respects locks on whole objects, descendants and individual cells", () => {
@@ -80,59 +138,111 @@ it("respects locks on whole objects, descendants and individual cells", () => {
   }
 });
 
-it("binds literal arguments by spelling and occurrence without expanding macros", () => {
-  const raw = "\\pt{x}{y} \\pt{x}{y}";
-  const source =
-    "\\documentclass{article}\n\\newcommand{\\pt}[2]{(#1,#2)}\n\\begin{document}\n" +
-    raw +
-    "\n\\end{document}";
-  const doc = projectLatexVisualDocument(source),
-    at = source.indexOf(raw);
-  const slots = literalParameters(doc, at, raw);
-  expect(slots.map((s) => s.from)).toEqual([4, 7, 14, 17]);
-  expect(literalParameters(doc, at + 1, raw)).toEqual([]);
-  const next = raw.replace("{x}", "{long}");
-  expect(relocateParameters(slots, raw, next).map((s) => s.from)).toEqual([4, 10, 17, 20]);
-  expect(relocateParameters(slots, raw, next.replace("pt", "xx"))).toEqual([]);
-  for (const wrong of [
-    source.replace("#2", "#1"),
-    source.replace("newcommand", "unknown"),
-    source.replace("(#1,#2)", "\\ifx#1#2\\fi"),
-  ])
-    expect(literalParameters(projectLatexVisualDocument(wrong), wrong.indexOf(raw), raw)).toEqual(
-      [],
-    );
-});
-it("keeps independent macro fields editable beside protected expressions", () => {
-  const raw = "\\pair {\\alpha+\\pair{x}{y}}{Long, plain text!}";
-  const source =
-    "\\documentclass{article}\n\\newcommand{\\pair}[2]{(#1,#2)}\n\\begin{document}\n" +
-    raw +
-    "\n\\end{document}";
-  const slots = literalParameters(projectLatexVisualDocument(source), source.indexOf(raw), raw);
-  expect(slots.map(({ from, to }) => raw.slice(from, to))).toEqual(["x", "y", "Long, plain text!"]);
-  const next = raw.replace("{x}", "{extra}").replace("plain", "new");
-  expect(relocateParameters(slots, raw, next).map(({ from, to }) => next.slice(from, to))).toEqual([
-    "extra",
-    "y",
-    "Long, new text!",
-  ]);
-  expect(localReplacement(raw, next)).toBe(true);
-  expect(relocateParameters(slots, raw, next.replace("alpha", "beta"))).toEqual([]);
-  expect(relocateParameters(slots, raw, next.replace("extra", "\\input{a}"))).toEqual([]);
-});
-it("offers only writable macro arguments outside protected targets", () => {
-  const raw = String.raw`\label{\key{hidden}} \citep[see \key{note}][p. 2]{ref} \href{url}{\key{shown}}`;
-  const source =
-    "\\documentclass{article}\n\\newcommand{\\key}[1]{(#1)}\n\\begin{document}\n" +
-    raw +
-    "\n\\end{document}";
-  const slots = literalParameters(projectLatexVisualDocument(source), source.indexOf(raw), raw);
-  expect(slots.map(({ from, to }) => raw.slice(from, to))).toEqual(["shown"]);
-  expect(localReplacement(raw, raw.replace("shown", "changed"))).toBe(true);
-  expect(localReplacement(raw, raw.replace("note", "changed"))).toBe(false);
-  expect(localReplacement(raw, raw.replace("hidden", "changed"))).toBe(false);
-});
+it.each<{
+  name: string;
+  define: string;
+  raw: string;
+  slots: [number, string][];
+  edits: Swap[];
+  moved: [number, string][];
+  lost: Swap[];
+  locked: Swap[];
+  unreadable: Swap[];
+}>([
+  {
+    name: "each occurrence of a repeated call",
+    define: "\\newcommand{\\pt}[2]{(#1,#2)}",
+    raw: "\\pt{x}{y} \\pt{x}{y}",
+    slots: [
+      [4, "x"],
+      [7, "y"],
+      [14, "x"],
+      [17, "y"],
+    ],
+    edits: [["{x}", "{long}"]],
+    moved: [
+      [4, "long"],
+      [10, "y"],
+      [17, "x"],
+      [20, "y"],
+    ],
+    lost: [["pt", "xx"]],
+    locked: [],
+    unreadable: [
+      ["#2", "#1"],
+      ["newcommand", "unknown"],
+      ["(#1,#2)", "\\ifx#1#2\\fi"],
+    ],
+  },
+  {
+    name: "independent fields beside a protected expression",
+    define: "\\newcommand{\\pair}[2]{(#1,#2)}",
+    raw: "\\pair {\\alpha+\\pair{x}{y}}{Long, plain text!}",
+    slots: [
+      [20, "x"],
+      [23, "y"],
+      [27, "Long, plain text!"],
+    ],
+    edits: [
+      ["{x}", "{extra}"],
+      ["plain", "new"],
+    ],
+    moved: [
+      [20, "extra"],
+      [27, "y"],
+      [31, "Long, new text!"],
+    ],
+    lost: [
+      ["alpha", "beta"],
+      ["extra", "\\input{a}"],
+    ],
+    locked: [],
+    unreadable: [],
+  },
+  {
+    name: "arguments outside protected targets",
+    define: "\\newcommand{\\key}[1]{(#1)}",
+    raw: String.raw`\label{\key{hidden}} \citep[see \key{note}][p. 2]{ref} \href{url}{\key{shown}}`,
+    slots: [[71, "shown"]],
+    edits: [["shown", "changed"]],
+    moved: [[71, "changed"]],
+    lost: [],
+    locked: [
+      ["note", "changed"],
+      ["hidden", "changed"],
+    ],
+    unreadable: [],
+  },
+])(
+  "binds $name without expanding macros",
+  ({ define, raw, slots, edits, moved, lost, locked, unreadable }) => {
+    const read = (definition: string, offset = 0) => {
+      const source =
+        "\\documentclass{article}\n" +
+        definition +
+        "\n\\begin{document}\n" +
+        raw +
+        "\n\\end{document}";
+      return literalParameters(
+        projectLatexVisualDocument(source),
+        source.indexOf(raw) + offset,
+        raw,
+      );
+    };
+    const found = read(define);
+    expect(found.map(({ from, to }) => [from, raw.slice(from, to)])).toEqual(slots);
+    expect(read(define, 1)).toEqual([]);
+    const next = swap(raw, edits);
+    expect(
+      relocateParameters(found, raw, next).map(({ from, to }) => [from, next.slice(from, to)]),
+    ).toEqual(moved);
+    expect(localReplacement(raw, next)).toBe(true);
+    for (const change of lost)
+      expect(relocateParameters(found, raw, swap(next, [change]))).toEqual([]);
+    for (const change of locked) expect(localReplacement(raw, swap(raw, [change]))).toBe(false);
+    for (const change of unreadable) expect(read(swap(define, [change]))).toEqual([]);
+  },
+);
 
 it("maps only literal plot coordinates, including repeated values", () => {
   const raw =
@@ -153,27 +263,6 @@ it("maps only literal plot coordinates, including repeated values", () => {
   for (const malformed of ["3e-", "", "3+2", "1,2"])
     expect(localReplacement(raw, spaced.replace("3e-2", malformed))).toBe(false);
   expect(localReplacement(raw, spaced.replace("(-2, 3e-2)", ""))).toBe(false);
-});
-it("preserves wrappers, notes, comments and endings, refusing control flow or literal clients", () => {
-  const raw = "\\begin{equation}\r\nx=1 % keep\n\\label{eq:x}\\end{equation}\r\n";
-  expect(restoreLines(raw, raw.replaceAll("\r", ""))).toBe(raw);
-  expect(localReplacement(raw, raw.replace("1", "2"))).toBe(true);
-  for (const bad of [
-    "",
-    raw.trim(),
-    raw.replace("keep", "gone"),
-    raw.replace("eq:x", "eq:y"),
-    raw.replace("1", "\\input{other}"),
-    raw.replace("equation", "align"),
-  ])
-    expect(localReplacement(raw, bad)).toBe(false);
-  for (const raw of [
-    "\\ifdefined\\x ok\\fi",
-    "\\begin{verbatim}hello\\end{verbatim}",
-    "\\verb|code|",
-    "\\newcommand{\\a}{b}",
-  ])
-    expect(localReadOnly(raw)).toBe(true);
 });
 it("requires complete, versioned, non-repeated physical ownership for local Apply", () => {
   const child = "Unique body.";
@@ -212,41 +301,29 @@ it("requires complete, versioned, non-repeated physical ownership for local Appl
   }
 });
 
-it.each([
-  ["comment", "% keep x \\le y"],
-  ["comment after escaped percent", "5\\% % keep x \\le y"],
-  ["comment after row break", "\\\\% keep x \\le y"],
-  ["nested display tag", "\\tag{$x \\le y$}"],
-  ["starred display tag", "\\tag*{$x \\le y$}"],
-  ["second citation note", "\\citep[see][also $x \\le y$]{key}"],
-  ["label", "\\label{key:{x \\le y}}"],
-  ["citation option", "\\cite[see $x \\le y$]{key}"],
-  ["link target", "\\href{key\\le y}{text}"],
-  ["inline literal", "\\lstinline|x \\le y|"],
-] as const)("protects exact %s spelling even alongside a valid body edit", (_name, part) => {
-  const raw = "\\[\r\na \\approx b " + part + "\n\\]";
-  const changed = raw.replace("\\le", "\\ge");
-  expect(localReplacement(raw, changed)).toBe(false);
-  expect(localReplacement(raw, changed.replace("\\approx", "\\sim"))).toBe(false);
-  expect(localReplacement(raw, raw.replace("\\le", "="))).toBe(false);
-  expect(localReplacement(raw, raw.replace("\\approx", "\\sim"))).toBe(true);
-});
-
-it("permits relation edits after escaped percent and keeps mixed endings through the inverse", () => {
-  const raw = "\\[\r\n5\\% \\le y % keep x \\le y\n\\tag{$x \\le y$}\r\n\\]";
-  const next = raw.replace("\\le", "\\ge");
-  expect(restoreLines(raw, next.replaceAll("\r", ""))).toBe(next);
-  expect(localReplacement(raw, next)).toBe(true);
-  expect(localReplacement(next, raw)).toBe(true);
-  expect(localReplacement(raw, raw.replace("\\le", "="))).toBe(true);
-  expect(localReplacement(raw, next.replace("\r\n", "\n"))).toBe(false);
-  expect(localReplacement(raw, next.replace("keep x \\le", "keep x \\ge"))).toBe(false);
-  expect(localReplacement(raw, next.replace("tag{$x \\le", "tag{$x \\ge"))).toBe(false);
-});
-
-it.each(["alignat", "alignat*"])("protects the %s count while editing cells", (env) => {
-  const grid = "\\begin{" + env + "}{2}a&=b&c&=d\\end{" + env + "}";
-  expect(localReplacement(grid, grid.replace("{2}", "{1}"))).toBe(false);
-  expect(localReplacement(grid, grid.replace("{2}", ""))).toBe(false);
-  expect(localReplacement(grid, grid.replace("=b", "=z"))).toBe(true);
+const relation = "\\[\r\n5\\% \\le y % keep x \\le y\n\\tag{$x \\le y$}\r\n\\]";
+it.each<{ raw: string; accepts: Swap[]; refuses: Swap[] }>([
+  { raw: equation, accepts: [["1", "2"]], refuses: [["\r\n", "\n"]] },
+  {
+    raw: relation,
+    accepts: [
+      ["\\le", "\\ge"],
+      ["\\le", "="],
+    ],
+    refuses: [
+      ["\r\n", "\n"],
+      ["keep x \\le", "keep x \\ge"],
+      ["tag{$x \\le", "tag{$x \\ge"],
+    ],
+  },
+])("keeps the mixed line endings of $raw through an edit and its inverse", (row) => {
+  const { raw } = row;
+  expect(restoreLines(raw, raw.replaceAll("\r", ""))).toBe(raw);
+  for (const change of row.accepts) {
+    const next = swap(raw, [change]);
+    expect(restoreLines(raw, next.replaceAll("\r", ""))).toBe(next);
+    expect(localReplacement(raw, next)).toBe(true);
+    expect(localReplacement(next, raw)).toBe(true);
+    for (const bad of row.refuses) expect(localReplacement(raw, swap(next, [bad]))).toBe(false);
+  }
 });
