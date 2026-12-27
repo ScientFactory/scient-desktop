@@ -3771,6 +3771,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         yield* updateRecord(connectorId, ({ headers: _previous, ...latest }, updatedAt) => {
           committed = {
             ...latest,
+            // What a refused request said stays, less what repeats a header that is now a key.
+            ...(latest.auth.type === "oauth" && latest.auth.challenge !== undefined
+              ? {
+                  auth: {
+                    ...latest.auth,
+                    challenge: signInChallengeOf(latest.auth.challenge, headerSecrets(next)),
+                  },
+                }
+              : {}),
             ...(headers === undefined ? {} : { headers }),
             authRevision: latest.authRevision + 1,
             lastError: undefined,

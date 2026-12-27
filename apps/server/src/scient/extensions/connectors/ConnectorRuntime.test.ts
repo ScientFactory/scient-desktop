@@ -1558,14 +1558,15 @@ describe("connector OAuth sign-in", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live.each(["handshake", "tool call"] as const)(
+  it.live.each(["handshake", "tool call", "tool call made before it was a key"] as const)(
     "starts no sign-in from a refused %s's hint that repeats a header key",
     (refused) =>
       Effect.gen(function* () {
         const key = "tenant-secret-value";
         const repeats = (text: string) =>
           text.includes(key) || text.includes(Buffer.from(key).toString("base64"));
-        if (refused === "tool call") {
+        const keyLater = refused === "tool call made before it was a key";
+        if (refused !== "handshake") {
           vendor.allowAnonymous = true;
           vendor.callsNeedSignIn = true;
         }
@@ -1574,11 +1575,17 @@ describe("connector OAuth sign-in", () => {
           vendor.echoKeyIn = echoKeyIn;
           const { connector } = yield* harness.runtime.add({
             target: { type: "url", url: `${vendor.base}/secure/mcp/${echoKeyIn.length}` },
-            headers: [{ name: "X-Tenant-Key", value: key, secret: true }],
+            headers: [{ name: "X-Tenant-Key", value: key, secret: !keyLater }],
           });
           harness.delivered.add(connector.connectorId);
-          if (refused === "tool call")
+          if (refused !== "handshake")
             yield* readText(yield* harness.proxy(connector.connectorId, toolCall(1)));
+          // The save keeps the refusal, but not a hint that repeats what is now a key.
+          if (keyLater)
+            yield* harness.runtime.update({
+              connectorId: connector.connectorId,
+              headers: [{ name: "X-Tenant-Key", secret: true }],
+            });
           const { authorizationUrl } = yield* harness.runtime.startSignIn({
             connectorId: connector.connectorId,
             callbackOrigin: CALLBACK_ORIGIN,
