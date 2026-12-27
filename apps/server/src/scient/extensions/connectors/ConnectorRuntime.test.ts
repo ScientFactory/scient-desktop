@@ -4294,6 +4294,11 @@ describe("a plugin's hosted servers", () => {
         headers: {},
       };
       const { connectorId: old } = yield* harness.runtime.addFromPlugin(server);
+      // Adding it again says that the connector was there, so a failed install leaves it alone.
+      expect(yield* harness.runtime.addFromPlugin(server)).toEqual({
+        connectorId: old,
+        created: false,
+      });
       const { connectorId: own } = yield* harness.runtime.addFromPlugin({
         ...server,
         replacing: new Set([old]),
@@ -4332,22 +4337,6 @@ describe("a plugin's hosted servers", () => {
         program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
       });
       expect((yield* harness.runtime.list()).connectors).toHaveLength(36);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.live("says when an address already has the plugin's connector", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const server = {
-        pluginId: "guard",
-        displayName: "guard",
-        description: undefined,
-        url: `${vendor.base}/open/mcp`,
-        headers: {},
-      };
-      const first = yield* harness.runtime.addFromPlugin(server);
-      expect(first.created).toBe(true);
-      expect(yield* harness.runtime.addFromPlugin(server)).toEqual({ ...first, created: false });
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
