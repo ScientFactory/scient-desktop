@@ -8979,6 +8979,7 @@ function LatexVisualEditorReady(
           // an explicit source action to remove the example it contains.
           if (
             selection.node.type.name === "latexRawBlock" &&
+            raw.startsWith("\\begin") &&
             latexLexicalFacts(raw, false, []).literals.some(({ from }) => from === 0)
           )
             return true;
