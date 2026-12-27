@@ -625,3 +625,24 @@ describe("the first paragraph of a list item keeps the next gap", () => {
     await vi.waitFor(() => expect(visual.source).toBe(list("First.\n\\item New" + gap)));
   });
 });
+
+it("Enter splits a macro's argument only where the build takes a paragraph", async () => {
+  // \textbf reads a short argument, which a blank line ends; the second one stands in a group.
+  const setup = String.raw`\newcommand{\banner}[2]{{\textbf{#1}\par}{#2\par}}` + "\n";
+  await using visual = await mount(doc("\\banner{Own title}{Own subtitle}", setup));
+  const { editor } = visual;
+  caretAfter(editor, "Own ti");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .poll(() => visual.container.textContent)
+    .toContain("This edit is unavailable in Visual");
+  await userEvent.keyboard("Z");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("\\banner{Own tiZtle}{Own subtitle}", setup)),
+  );
+  caretAfter(editor, "Own sub");
+  await userEvent.keyboard("{Enter}Z");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("\\banner{Own tiZtle}{Own sub\n\nZtitle}", setup)),
+  );
+});
