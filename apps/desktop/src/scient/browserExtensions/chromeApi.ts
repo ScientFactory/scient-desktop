@@ -375,9 +375,19 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     if (rules) return;
     const { id } = await session.extensions.loadExtension(await writeRulesExtension(host.stateDir));
     try {
-      const stop = await answerWithRules(session, async (given) => {
-        await setRequestRules(session, id, given);
-      });
+      const stop = await answerWithRules(
+        session,
+        async (given) => {
+          await setRequestRules(session, id, given);
+        },
+        (cause) => {
+          // Scient's listeners answer again; the next extension to load here tries anew.
+          if (rules?.id !== id) return;
+          rules = undefined;
+          session.extensions.removeExtension(id);
+          host.warn("Extensions stopped answering this profile's requests", cause);
+        },
+      );
       rules = { id, stop };
     } catch (error) {
       session.extensions.removeExtension(id);
@@ -391,13 +401,12 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     rules = undefined;
   };
   /** Before the first extension loads here, and after the last has gone. */
-  const begin = async () => {
-    usePreloads();
-    // Without it the extensions still run; only what they do with requests is lost.
-    await answerRequests().catch((error: unknown) =>
+  const begin = () => usePreloads();
+  /** Without it the extensions still run; only what they do with requests is lost. */
+  const tryRequests = () =>
+    answerRequests().catch((error: unknown) =>
       host.warn("Extensions can't answer this profile's requests", error),
     );
-  };
   const end = () => {
     dropPreloads();
     stopAnsweringRequests();
@@ -412,7 +421,8 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     /** Loads an unpacked extension; its id must be the expected one. */
     async load(id: string, folder: string) {
       if (session.extensions.getExtension(id)) return;
-      if (added().length === 0) await begin();
+      if (added().length === 0) begin();
+      await tryRequests();
       try {
         const loaded = await session.extensions.loadExtension(folder);
         if (loaded.id === id) return;

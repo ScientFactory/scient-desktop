@@ -193,15 +193,34 @@ it("gives a session that runs extensions its rules in place of listeners, and ta
   stop();
   expect([...live].sort()).toEqual(["completed", "failed", "headers", "request"]);
 
-  // Rules that can't be given end it by themselves: Scient's listeners answer again.
-  await answerWithRules(fake, async (rules) => {
-    if (rules.length < 4) throw new Error("refused");
-  });
+  // Rules that can't be given end it by themselves: Scient's listeners answer again, and it says so.
+  const lost: unknown[] = [];
+  await answerWithRules(
+    fake,
+    async (rules) => {
+      if (rules.length < 4) throw new Error("refused");
+    },
+    (cause) => void lost.push(cause),
+  );
   expect([...live]).toEqual([]);
   await setTunnelBeforeRequest(fake, null);
   expect([...live].sort()).toEqual(["completed", "failed", "headers"]);
+  expect(lost).toMatchObject([{ message: "refused" }]);
+
+  // A change while the first rules are on their way: the listeners stay until it is in force too.
+  const sent: number[] = [];
+  const during: string[][] = [];
+  const started = answerWithRules(fake, async (rules) => {
+    sent.push(rules.length);
+    if (sent.length === 1) void setTunnelBeforeRequest(fake, tunnel);
+    await Promise.resolve();
+    during.push([...live].sort());
+  });
+  (await started)();
+  expect(sent).toEqual([2, 4]);
+  expect(during[1]).toEqual(["completed", "failed", "headers", "request"]);
   await expect(answerWithRules(fake, () => Promise.reject(new Error("no")))).rejects.toThrow();
-  expect([...live].sort()).toEqual(["completed", "failed", "headers"]);
+  expect([...live].sort()).toEqual(["completed", "failed", "headers", "request"]);
 });
 
 it("writes its rules for the addresses its listeners answer", () => {

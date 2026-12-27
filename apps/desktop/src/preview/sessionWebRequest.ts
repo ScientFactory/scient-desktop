@@ -28,6 +28,8 @@ interface Ruled {
   readonly apply: (rules: ReadonlyArray<RequestRule>) => Promise<void>;
   /** Registers the session's listeners as they now should be. */
   readonly listen: () => void;
+  /** The arrangement ended by itself: rules could not be given. */
+  readonly lost: (cause: unknown) => void;
 }
 const ruled = new WeakMap<object, Ruled>();
 const applying = new WeakMap<object, Promise<void>>();
@@ -226,10 +228,11 @@ function giveRules(session: object): Promise<void> {
   if (!entry) return Promise.resolve();
   const given = (applying.get(session) ?? Promise.resolve())
     .then(() => (ruled.get(session) === entry ? entry.apply(rulesOf(session)) : undefined))
-    .catch(() => {
+    .catch((cause: unknown) => {
       if (ruled.get(session) !== entry) return;
       ruled.delete(session);
       entry.listen();
+      entry.lost(cause);
     });
   applying.set(session, given);
   return given;
@@ -238,24 +241,30 @@ function giveRules(session: object): Promise<void> {
 /**
  * From now until the returned stop, the session's extensions answer its requests, and `apply`
  * carries Scient's own rules to them, now and whenever they change. Rejects, changing nothing, when
- * the first rules can't be given.
+ * the first rules can't be given. `lost` is told when later ones can't: the listeners are back by
+ * then, and the extensions have lost the requests.
  */
 export async function answerWithRules(
   session: BeforeRequestSession & OutcomeSession,
   apply: Ruled["apply"],
+  lost: Ruled["lost"] = () => {},
 ): Promise<() => void> {
-  const given = rulesOf(session);
-  await apply(given);
+  // The listeners stay until the rules in force are the ones of this moment: a participant may
+  // change while rules are on their way, and nothing else would answer for it meanwhile.
+  for (let given: string | undefined; ;) {
+    const rules = rulesOf(session);
+    if (JSON.stringify(rules) === given) break;
+    await apply(rules);
+    given = JSON.stringify(rules);
+  }
   const listen = () => {
     listenToRequests(session);
     listenToHeaders(session, headerRewrites.get(session) ?? []);
     if (outcomeWatches.has(session)) listenToOutcomes(session);
   };
-  const entry: Ruled = { apply, listen };
+  const entry: Ruled = { apply, listen, lost };
   ruled.set(session, entry);
   listen();
-  // A participant may have changed while the first rules were on their way.
-  if (JSON.stringify(rulesOf(session)) !== JSON.stringify(given)) await giveRules(session);
   return () => {
     if (ruled.get(session) !== entry) return;
     ruled.delete(session);
