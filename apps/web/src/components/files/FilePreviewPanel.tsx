@@ -1446,7 +1446,11 @@ export function EditableFileEditor({
     return createFileEditor(editorType, options, stateKey);
   };
   const outsideChange = viewActive && contents !== (editedContents ?? externalFile.contents);
-  const updatesInPlace = editorOpen && externalPersistence === undefined;
+  // With a document session, so does a step another view of the document made (Visual replays
+  // Source's Undo): a reload would close the editor the writer is typing in.
+  const updatesInPlace =
+    editorOpen &&
+    (externalPersistence === undefined || (onSessionEdit !== undefined && !editor?.isComposing));
   // `onAttach` belongs to the render that created the editor, which a newer version can follow.
   const moveToLatestSource = useStableCallback((attachedEditor: FileEditor) => {
     moveEditorToSource(attachedEditor, contents, applyingExternal);

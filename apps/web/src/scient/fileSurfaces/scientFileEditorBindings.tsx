@@ -32,6 +32,7 @@ import {
 import {
   pierreForm,
   pierreLineEnding,
+  pierrePosition,
   pierreText,
 } from "~/scient/markdownEditor/host/sourceLineEndings";
 
@@ -95,15 +96,34 @@ export function useScientFileEditorBindings<Annotation>({
   shownSource?: () => string;
   onCompositionSettled?: () => void;
 }) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings a new version of the file into the open editor, which holds its own text.
-  useLayoutEffect(() => {
-    if (editor !== null && outsideSource !== null) {
-      moveEditorToSource(editor, outsideSource, applyingExternal);
-    }
-  }, [applyingExternal, editor, outsideSource]);
   const reportExternalVersion = useStableCallback((version: number) =>
     externalBindings.current.onExternalVersionApplied?.(version),
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings a new version of the file into the open editor, which holds its own text.
+  useLayoutEffect(() => {
+    if (editor === null || outsideSource === null) return;
+    if (externalPersistence === undefined) {
+      moveEditorToSource(editor, outsideSource, applyingExternal);
+      return;
+    }
+    const changeEnd = moveEditorToSource(editor, outsideSource, applyingExternal, projectedSource);
+    if (changeEnd === null) return;
+    const { draftSource, editVersion } = externalPersistence.getSnapshot();
+    if (draftSource === outsideSource) reportExternalVersion(editVersion);
+    // Under the writer's hands it is their own Undo or Redo: the caret goes where it changed.
+    const surface = surfaceRef.current;
+    if (!surface?.contains(surface.ownerDocument.activeElement)) return;
+    const caret = pierrePosition(SourceText.from(editor.getText()), changeEnd);
+    editor.setViewState({ selections: [{ start: caret, end: caret, direction: 0 }] });
+  }, [
+    applyingExternal,
+    editor,
+    externalPersistence,
+    outsideSource,
+    projectedSource,
+    reportExternalVersion,
+    surfaceRef,
+  ]);
   const readShownSource = useStableCallback(() => shownSource?.() ?? editor?.getText() ?? "");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers an external-projection applier with the editor persistence layer until unmount
   useLayoutEffect(
@@ -287,22 +307,25 @@ export function minimalSourceEdit(previous: string, current: string) {
 }
 
 /**
- * Moves an editor to a source as the smallest edit, which keeps your place. It never joins your
- * undo history, where undoing it would save the older text over the newer file: your own edits are
- * rebased around it, and dropped from the history where they cannot be.
+ * Moves an editor to a source as the smallest edit, which keeps your place; returns where it ends.
+ * It never joins your undo history, where undoing it would save the older text over the newer file:
+ * your own edits are rebased around it, or dropped where they cannot be. With `projectedSource` the
+ * document owns the history, so the editor drops its own.
  */
 export function moveEditorToSource<Annotation>(
   editor: Editor<"file", Annotation, undefined>,
   source: string,
   applyingExternal: MutableRefObject<boolean>,
-) {
+  projectedSource?: MutableRefObject<string | null>,
+): number | null {
   const previous = editor.getText();
-  if (editor.isComposing || normalizeLineBreaks(previous) === normalizeLineBreaks(source)) return;
+  if (editor.isComposing || normalizeLineBreaks(previous) === normalizeLineBreaks(source))
+    return null;
   // The editor keeps its own line ending, whatever the source has: endings are no part of the edit.
   const shown = pierreText(source, pierreLineEnding(previous));
   const edit = minimalSourceEdit(previous, shown);
-  const rebased = editor.prepareExternalEdits(previous, [edit]);
-  applyShownSource({ applyingExternal }, source, () => {
+  const rebased = projectedSource ? null : editor.prepareExternalEdits(previous, [edit]);
+  applyShownSource({ applyingExternal, projectedSource }, source, () => {
     if (rebased !== null) {
       rebased();
       return;
@@ -312,6 +335,7 @@ export function moveEditorToSource<Annotation>(
     editor.prepareExternalEdits(previous, [edit])!();
     editor.setOptions({ externalHistory: false });
   });
+  return edit.start + edit.text.length;
 }
 
 /**

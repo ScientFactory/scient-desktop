@@ -14,6 +14,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vitest/browser";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import type { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
 
@@ -42,7 +43,7 @@ const {
   requestManagedLatexInstall: vi.fn(),
   readLatexBuildStatus: vi.fn(),
   savePdfCopy: vi.fn(),
-  sourcePane: { props: null as null | Record<string, unknown> },
+  sourcePane: { props: null as null | Record<string, unknown>, real: false },
   exportDialog: { savedRevision: null as null | (() => Promise<string | null>) },
   exportMenu: {
     props: null as null | {
@@ -81,13 +82,21 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   const { AsyncResult } = await import("effect/reactivity");
   return { ...actual, useAtomValue: () => AsyncResult.initial(), useAtomRefresh: () => () => {} };
 });
-vi.mock("~/components/files/FilePreviewPanel", () => ({
-  MarkdownSourceSurface: (props: Record<string, unknown>) => {
-    sourcePane.props = props;
-    return <div data-testid="source-pane" data-line="3" />;
-  },
-  useFileLineReveal: () => ({ onPostRender: () => {}, move: () => {} }),
-}));
+vi.mock("~/components/files/FilePreviewPanel", async (importOriginal) => {
+  const { lazy } = await import("react");
+  const RealSource = lazy(async () => ({
+    default: (await importOriginal<typeof import("~/components/files/FilePreviewPanel")>())
+      .MarkdownSourceSurface as React.ComponentType<Record<string, unknown>>,
+  }));
+  return {
+    MarkdownSourceSurface: (props: Record<string, unknown>) => {
+      sourcePane.props = props;
+      if (sourcePane.real) return <RealSource {...props} />;
+      return <div data-testid="source-pane" data-line="3" />;
+    },
+    useFileLineReveal: () => ({ onPostRender: () => {}, move: () => {} }),
+  };
+});
 vi.mock("~/scient/markdownEditor/persistence/markdownPersistenceTransport", () => ({
   createMarkdownPersistenceTransport: vi.fn(),
 }));
@@ -786,6 +795,33 @@ describe("the LaTeX surface on a document session", () => {
     });
     await save();
     expect(stored()).toBeNull();
+  });
+
+  // regression: the step came back as a new file, whose editor opened without focus
+  it("keeps typing in Source after an Undo that Visual replays", async () => {
+    await using stack = new AsyncDisposableStack();
+    sourcePane.real = true;
+    stack.defer(() => {
+      sourcePane.real = false;
+      localStorage.clear();
+    });
+    const document = acquire(stack, "/synthetic-source-undo", relativePath, BASE);
+    const screen = await openScreen(stack, <Host lease={document} mode="visual" />);
+    const draft = () => document.getSnapshot().draftSource;
+    await act(() => visual.props!.liveHistory!(() => editVisualSource(draft(), BASE)));
+    await screen.rerender(<Host lease={document} mode="source" />);
+
+    const textbox = page.getByRole("textbox").last();
+    await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+    await userEvent.click(textbox, { position: { x: 300, y: 5 } });
+    await userEvent.keyboard("% one");
+    expect(draft()).toBe(BASE.replace("{article}", "{article}% one"));
+
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(draft()).toBe(BASE);
+    expect(screen.container.ownerDocument.activeElement?.tagName).toBe("DIFFS-CONTAINER");
+    await userEvent.keyboard("% two");
+    expect(draft()).toBe(BASE.replace("{article}", "{article}% two"));
   });
 });
 
