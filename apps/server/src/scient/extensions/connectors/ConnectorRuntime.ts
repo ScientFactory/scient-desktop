@@ -3330,6 +3330,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           },
     );
 
+  /** Whether the connector is still the record a check began with: no save, sign-in or move since. */
+  const isUnchanged = (probed: ConnectorRecord) =>
+    Effect.map(
+      findRecord(probed.connectorId),
+      (current) => current?.authRevision === probed.authRevision && current.url === probed.url,
+    );
+
   const startSignInSteps: ConnectorRuntimeShape["startSignIn"] = Effect.fn(
     "ConnectorRuntime.startSignIn",
   )(function* (input) {
@@ -3365,6 +3372,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     if (probe.type !== "auth-required" && probe.type !== "open")
       return yield* probeFailure(probe, record.displayName, secrets);
+    // The hints are this record's. A header save may since have made one of them a key's echo,
+    // and a move made them another address's: then nothing is discovered from them.
+    if (!(yield* isUnchanged(record)))
+      return yield* extensionsError("invalid-input", changedWhileChecked(record));
     const entry = yield* loadOAuth(record);
     const started = yield* Effect.tryPromise({
       try: () =>
@@ -3394,6 +3405,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (!isLive(record.connectorId)) {
       flows.cancelConnector(record.connectorId);
       return yield* extensionsError("not-found", "That connected service no longer exists.");
+    }
+    // Nor does its address go to the browser: only this sign-in is dropped, not a newer one.
+    if (!(yield* isUnchanged(record))) {
+      flows.cancel(started.state);
+      return yield* extensionsError("invalid-input", changedWhileChecked(record));
     }
     return {
       authorizationUrl: started.authorizationUrl,

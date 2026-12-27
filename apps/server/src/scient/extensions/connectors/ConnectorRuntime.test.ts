@@ -143,6 +143,8 @@ interface FakeVendor {
   exchange: Gate;
   /** Holds every `initialize` answer. */
   handshake: Gate;
+  /** Holds every protected-resource metadata answer, the first step of sign-in discovery. */
+  metadata: Gate;
   /** Tokens answered with HTTP 403: naming an auth error in JSON, or with a `WWW-Authenticate` challenge. */
   forbiddenTokens: Map<string, "json" | "challenge" | "invalid-token">;
   refreshCount: number;
@@ -599,6 +601,7 @@ const handleVendor = async (
       return handleMcp(request, response, `Bearer resource_metadata="${internalBase}/prm"`);
     case "/.well-known/oauth-protected-resource/secure/mcp":
     case "/.well-known/oauth-protected-resource/calls":
+      await passGate(vendor.metadata);
       return json(response, 200, {
         resource: `${vendor.base}/secure/mcp`,
         authorization_servers: [`${vendor.base}/${vendor.impostorServer ? "as2" : "as"}`],
@@ -718,6 +721,7 @@ const resetVendor = (base: string): FakeVendor => ({
   refresh: { gate: undefined, arrived: undefined },
   exchange: { gate: undefined, arrived: undefined },
   handshake: { gate: undefined, arrived: undefined },
+  metadata: { gate: undefined, arrived: undefined },
   forbiddenTokens: new Map(),
   refreshCount: 0,
   registrations: [],
@@ -1522,6 +1526,54 @@ describe("connector OAuth sign-in", () => {
       yield* harness.runtime.update({ connectorId, url: `${vendor.base}/secure/mcp/moved` });
       expect(yield* challenges).toEqual([undefined]);
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["handshake", "metadata"] as const)(
+    "gives no sign-in page from hints a header save or a move overtook during its %s",
+    (held) =>
+      Effect.gen(function* () {
+        const key = "tenant-secret-value";
+        vendor.allowAnonymous = true;
+        vendor.callsNeedSignIn = true;
+        vendor.echoKeyIn = "scope";
+        const harness = yield* makeHarness();
+        for (const change of ["key", "move"] as const) {
+          const url = `${vendor.base}/secure/mcp/${change}`;
+          const { connector } = yield* harness.runtime.add({
+            target: { type: "url", url },
+            headers: [{ name: "X-Tenant-Key", value: key, secret: false }],
+          });
+          const { connectorId } = connector;
+          harness.delivered.add(connectorId);
+          // Its refusal repeats the header in its scope, which is no key yet.
+          yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+          const asked = vendor.requests.length;
+          const gate = gateOf(vendor[held]);
+          const started = yield* harness.runtime
+            .startSignIn({ connectorId, callbackOrigin: CALLBACK_ORIGIN })
+            .pipe(
+              Effect.map(({ authorizationUrl }) => decodeURIComponent(authorizationUrl)),
+              Effect.catch((error) => Effect.succeed(error.message)),
+              Effect.forkScoped,
+            );
+          yield* Effect.promise(() => gate.arrived);
+          yield* harness.runtime.update(
+            change === "key"
+              ? { connectorId, headers: [{ name: "X-Tenant-Key", secret: true }] }
+              : { connectorId, url: `${url}/moved` },
+          );
+          gate.release();
+          expect(yield* Fiber.join(started), change).toBe(
+            "127.0.0.1 changed while it was being checked. Try again.",
+          );
+          // Overtaken before discovery began, the old hints are not followed anywhere either.
+          if (held === "handshake")
+            expect(
+              vendor.requests.slice(asked).filter((sent) => sent.includes("/.well-known/")),
+              change,
+            ).toEqual([]);
+        }
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("keeps what a refused stream said about signing in, unless another address said it", () =>

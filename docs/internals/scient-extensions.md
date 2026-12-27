@@ -389,6 +389,10 @@ backed by the credential port, following MCP authorization 2025-11-25:
    - An open probe's answer is applied only to the record that was probed
      (same revision, address and sign-in state), so a sign-in, a header change
      or a move that lands during the probe is never undone by it.
+   - Sign in follows hints only while the connector is still the record it
+     probed. It checks revision and address before discovery starts and again
+     before it returns the sign-in page's address; overtaken, it says the
+     connector changed and drops only that sign-in.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
    When neither exists and the sign-in can't start, the error says the service
    has no sign-in Scient can find and names the other routes (a request header,

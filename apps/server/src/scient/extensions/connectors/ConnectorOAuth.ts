@@ -301,6 +301,12 @@ export interface ClaimedSignIn {
   readonly pending: PendingSignIn;
 }
 
+interface StartedSignIn {
+  readonly authorizationUrl: string;
+  readonly expiresAt: number;
+  readonly state: string;
+}
+
 const clientMetadataFor = (
   redirectUri: string,
 ): OAuthClientMetadata & { application_type: string } => ({
@@ -366,6 +372,11 @@ export class ConnectorOAuthFlows {
     }
   }
 
+  /** Forget one started sign-in, by the `state` its `start` returned. */
+  cancel(state: string): void {
+    this.pending.delete(state);
+  }
+
   async start(input: {
     readonly connectorId: string;
     readonly serverUrl: string;
@@ -376,7 +387,7 @@ export class ConnectorOAuthFlows {
     readonly policy: ConnectorEgressPolicy;
     readonly resourceMetadataUrl: URL | undefined;
     readonly scope: string | undefined;
-  }): Promise<{ readonly authorizationUrl: string; readonly expiresAt: number }> {
+  }): Promise<StartedSignIn> {
     this.prune();
     this.cancelConnector(input.connectorId);
     if (this.pending.size + this.starting.size >= MAX_PENDING_SIGN_INS) {
@@ -400,7 +411,7 @@ export class ConnectorOAuthFlows {
   private async startReserved(
     input: Parameters<ConnectorOAuthFlows["start"]>[0],
     reservation: symbol,
-  ): Promise<{ readonly authorizationUrl: string; readonly expiresAt: number }> {
+  ): Promise<StartedSignIn> {
     const state = NodeCrypto.randomBytes(32).toString("base64url");
     const redirectUri = `${input.callbackOrigin}${CONNECTOR_OAUTH_CALLBACK_PATH}`;
     const ownClient = input.material.ownClient;
@@ -539,7 +550,7 @@ export class ConnectorOAuthFlows {
       fetch: input.fetch,
       expiresAt,
     });
-    return { authorizationUrl: authorizationUrl.href, expiresAt };
+    return { authorizationUrl: authorizationUrl.href, expiresAt, state };
   }
 
   /** Single claim: the state is consumed whether or not the exchange succeeds. */
