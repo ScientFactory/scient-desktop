@@ -172,7 +172,10 @@ any other installed plugin lives in Codex's plugin cache as
 plugin name and installed version. Each must be one path segment, and the folder
 must resolve inside that plugin's own `<marketplace>/<plugin>` folder through any
 links, so a link to another plugin's folder is never read under this plugin's
-name; a remote plugin Codex has not unpacked has no folder.
+name. The marketplace's folder and the plugin's must themselves be ordinary
+folders, and the comparison uses the disk's spelling of them, so a disk that
+ignores case still finds a folder listed in another case. A remote plugin Codex
+has not unpacked has no folder.
 
 `plugin/installed` alone takes Codex 0.7–3 seconds, so session preparation
 answers from the last listing for that workspace and refreshes it behind. That
