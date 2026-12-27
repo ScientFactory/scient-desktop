@@ -5,6 +5,7 @@ import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Quiescence } from "@t3tools/shared/Quiescence";
+import { ProviderAdapterInterruptTimeoutError } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { BuiltProviderEvents } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
@@ -631,27 +632,71 @@ describe("Spec: interruption before the first turn receipt", () => {
       ),
   );
 
+  const declinedWithBuild = (command: CommandBuilder) => [
+    Story.runningTurn(parent, "run build"),
+    Story.emit(Provider.commandItem(parent, { id: "build", command: "vp build" })),
+    Story.emit(Provider.turnCompleted(parent)),
+    ...start,
+    Story.when(command),
+    Story.succeed(Provider.startTurn),
+    stopCall,
+  ];
+  const buildStatus = (expected: string) =>
+    Story.projection(parent, ({ turnItems }) =>
+      NodeAssert.strictEqual(turnItems.find((item) => item.id === "build")?.status, expected),
+    );
+
   it.effect("archive stops the previous turn before unloading a declined follow-up", () =>
     story(
-      Story.runningTurn(parent, "run build"),
-      Story.emit(Provider.commandItem(parent, { id: "build", command: "vp build" })),
-      Story.emit(Provider.turnCompleted(parent)),
-      ...start,
-      Story.when(Thread.archive(parent)),
-      Story.succeed(Provider.startTurn),
-      stopCall,
+      ...declinedWithBuild(Thread.archive(parent)),
       Story.succeed(Provider.interruptTurn),
       Story.call(Provider.unloadThread, { threadId: parent }),
       Story.succeed(Provider.unloadThread),
       Story.when(Thread.unarchive(parent)),
       Story.runs(parent, ["completed", "interrupted"]),
-      Story.projection(parent, ({ turnItems }) =>
-        NodeAssert.strictEqual(
-          turnItems.find((item) => item.id === "build")?.status,
-          "interrupted",
-        ),
-      ),
+      buildStatus("interrupted"),
     ),
+  );
+
+  it.effect("a queued follow-up cannot strand the previous turn's work between Stop attempts", () =>
+    story(
+      ...declinedWithBuild(Thread.stop(parent)),
+      Story.fail(Provider.interruptTurn, Provider.interruptError("temporary failure")),
+      Story.when(Thread.send(parent, "next")),
+      Story.runs(parent, ["completed", "interrupted", "starting"]),
+      buildStatus("running"),
+      Story.advance("1 second"),
+      stopCall,
+      Story.succeed(Provider.interruptTurn),
+      Story.turnStarts(parent, /next$/),
+      buildStatus("interrupted"),
+      Story.emit(Provider.turnCompleted(parent)),
+    ),
+  );
+
+  it.effect.each(["already stopped", "unresponsive"] as const)(
+    "uses ordinary Stop handling when the retained turn is %s",
+    (outcome) =>
+      story(
+        ...declinedWithBuild(Thread.stop(parent)),
+        Story.fail(
+          Provider.interruptTurn,
+          outcome === "already stopped"
+            ? Provider.interruptError("Turn is not active.")
+            : (call) =>
+                new ProviderAdapterInterruptTimeoutError({
+                  driver: call.driver,
+                  providerThreadId: call.providerThreadId,
+                  providerTurnId: call.providerTurnId,
+                  timeoutMs: 10_000,
+                }),
+        ),
+        Story.advance("1 second"),
+        buildStatus(outcome === "already stopped" ? "interrupted" : "running"),
+        Story.when(Thread.send(parent, "next")),
+        Story.turnStarts(parent, /next$/),
+        Story.emit(Provider.turnCompleted(parent)),
+      ),
   );
 
   // Force stop dispatches run.interrupt with allowAlreadySettled when the turn has no receipt.
