@@ -75,6 +75,29 @@ describe("an equation after a paragraph that interword shrink shortens", () => {
   );
 });
 
+it("starts the text after a table below its caption, and keeps a run-in heading beside its own", async () => {
+  const table =
+    "\\begin{table}[h]\n\\centering\n\\begin{tabular}{lr}\nA & 1 \\\\\n\\end{tabular}\n\\caption{Cap.}\n\\end{table}";
+  const body = `Before.\n\n${table}\nAfter.\n\n${table}\n\n\\paragraph{Heading} Text.\n\nLast.`;
+  for (const width of [283, 984]) {
+    await using visual = await mount(doc(body), width);
+    await settled(visual.editor, visual.container);
+    const line = (selector: string, text = "") => {
+      const range = document.createRange();
+      range.selectNodeContents(
+        [...visual.container.querySelectorAll(selector)].find((e) =>
+          e.textContent!.includes(text),
+        )!,
+      );
+      return range.getBoundingClientRect();
+    };
+    const label = `${width} px`;
+    expect(line("p", "After").top, label).toBeGreaterThan(line("figcaption").bottom - 1);
+    expect(Math.abs(line("h4").bottom - line("p", "Text").bottom), label).toBeLessThan(4);
+    expect(line("p", "Last").top, label).toBeGreaterThan(line("h4").bottom - 4);
+  }
+});
+
 it("keeps a display's measured height even near the end of a long paper", async () => {
   await using visual = await mount(doc("\\[x=1\\]"));
   const { editor, container } = visual;
