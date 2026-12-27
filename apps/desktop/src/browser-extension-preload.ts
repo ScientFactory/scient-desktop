@@ -161,8 +161,9 @@ if (ownPage && process.contextIsolated) {
         const from = sender as { tab?: { id?: unknown } } | null | undefined;
         if (!from?.tab || told.has(from)) return;
         told.add(from);
-        const tab = tabOf(from.tab.id);
-        if (tab) Object.assign(from.tab, tab);
+        const tab = tabOf(from.tab.id) as { id?: unknown } | false | null;
+        // Only a tab: an answer that never came arrives as something else.
+        if (tab && typeof tab.id === "number") Object.assign(from.tab, tab);
         else if (tab === false) delete from.tab;
       };
       type Messages = {
@@ -207,12 +208,16 @@ if (ownPage && process.contextIsolated) {
           return mine ? hasListener.call(heard, mine) : false;
         };
       }
-      // An icon's file is named as a page names any file: from where the page is, or by its whole
-      // address. The library takes a path from the package's top, so each becomes one.
+      // An icon's file is named as a page names any file: from where the page is (or where its
+      // `<base>` says), or by its whole address. The library takes a path from the package's top,
+      // so each becomes one.
       const fromTop = (path: unknown) => {
         if (typeof path !== "string") return path;
         try {
-          const url = new URL(path, location.href);
+          const url = new URL(
+            path,
+            typeof document === "undefined" ? location.href : document.baseURI,
+          );
           return url.origin === location.origin ? decodeURIComponent(url.pathname) : path;
         } catch {
           return path;

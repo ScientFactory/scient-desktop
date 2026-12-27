@@ -49,9 +49,9 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
   would be blank. Icons go in the order they were set, each as it was given then: the details are
   copied when the call is made, pixels included. A tab's own icon that still can't be drawn shows
   the one every tab has.
-- An icon's file is named as a page names any file: from the folder the page is in, or by its
-  whole `chrome-extension://` address, which is how Zotero names its own. The library takes a path
-  from the package's top, so the preload makes each one of those.
+- An icon's file is named as a page names any file: from the folder the page is in (or the one
+  its `<base>` names), or by its whole `chrome-extension://` address, which is how Zotero names
+  its own. The library takes a path from the package's top, so the preload makes each one of those.
 - A page of an extension that Scient opens for its own work (clearing storage, setting rules) gets
   ten seconds. An extension whose process crashed never answers.
 
@@ -161,8 +161,14 @@ In extension pages and workers the preload also:
   Chrome. A web page that is not a tab yet keeps what Electron said. One message costs about
   0.06 ms more.
 
-A tab's `index` is its place among its window's tabs, in `tabs.get`, `tabs.query` and messages
-alike. The library has none (-1), and numbered a query's results by where each came in the answer.
+A tab's `index` is its place among its window's tabs, the same in every account of the tab: an
+answer, `tabs.onUpdated`, a message's sender. The library has none (-1), and numbered a query's
+results by where each came in the answer. The place is the order the tabs were opened in, not the
+order on screen: a tab dragged along the strip, or a copy opened beside its original, keeps the
+number it had. The main process is not told the order on screen.
+
+The tab in front of its window is `selected` and `highlighted`, and no other is, as in Chrome with
+one tab chosen. The library says every tab is selected and none highlighted.
 
 An offscreen document gets none of this, nor the library's APIs: it has no world of its own for
 the preload, and Chrome gives it `chrome.runtime` alone.

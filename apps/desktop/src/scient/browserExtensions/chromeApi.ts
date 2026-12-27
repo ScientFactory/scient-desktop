@@ -201,8 +201,13 @@ function answerSenderTabs(session: Electron.Session, find: (id: unknown) => obje
   if (answersPages) return;
   answersPages = true;
   Electron.ipcMain.on(BROWSER_EXTENSIONS_SENDER_TAB_CHANNEL, (event, id: unknown) => {
-    const own = event.senderFrame?.url.startsWith("chrome-extension://");
-    event.returnValue = (own ? senderTabs.get(event.sender.session)?.(id) : null) ?? null;
+    let tab: object | false | null = null;
+    try {
+      const own = event.senderFrame?.url.startsWith("chrome-extension://");
+      tab = (own ? senderTabs.get(event.sender.session)?.(id) : null) ?? null;
+    } finally {
+      event.returnValue = tab;
+    }
   });
 }
 
@@ -334,10 +339,31 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     }
   };
 
+  /**
+   * Where a page is among its window's, in the order they came: the library has no place for a
+   * tab. One pass over the tabs, since a query asks for each of them.
+   */
+  const placeOf = (page: Electron.WebContents | undefined) => {
+    if (!page) return -1;
+    const all = tabs();
+    const window = all.find(({ guest }) => guest === page)?.window;
+    if (!window) return [...ownWindows.keys()].some((own) => own.webContents === page) ? 0 : -1;
+    return all.filter((tab) => tab.window === window).findIndex(({ guest }) => guest === page);
+  };
   const library = new ElectronChromeExtensions({
     session,
     requestPermissions: async (extension: Electron.Extension, request: object) =>
       mayHave(extension.manifest as Record<string, unknown>, request),
+    // Every account of a tab passes here: an answer, a tab that changed, a message's sender. The
+    // library says each tab is selected and none highlighted; in Chrome the one in front is both.
+    assignTabDetails: (
+      details: { active: boolean; index: number; highlighted: boolean; selected?: boolean },
+      page: Electron.WebContents,
+    ) => {
+      details.index = placeOf(page);
+      details.selected = details.active;
+      details.highlighted = details.active;
+    },
   });
   const { ctx, api } = library as unknown as Internals;
   const { router, store } = ctx;
@@ -361,20 +387,10 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   // Answers come from the page as it is now. The cache stays the last state told to extensions,
   // which `tabs.onUpdated` compares against.
   const told = store.tabDetailsCache as Map<number, TabDetails>;
-  /** Where a page is among its window's: the library has no place for a tab. */
-  const placeOf = (page: Electron.WebContents | undefined) => {
-    const window = page && windowOf(page);
-    return page
-      ? pages()
-          .filter((each) => windowOf(each) === window)
-          .indexOf(page)
-      : -1;
-  };
   api.tabs.getTabDetails = (page) => {
     const before = told.get(page.id);
     const now = api.tabs.createTabDetails(page);
     if (before) told.set(page.id, before);
-    now.index = placeOf(page);
     return now;
   };
   answerSenderTabs(session, (id) => {
@@ -383,7 +399,9 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     // A popup, a background page: a page of an extension's that is in no tab. A web page that is
     // not a tab yet keeps what Electron said of it.
     const other = typeof id === "number" ? Electron.webContents.fromId(id) : undefined;
-    return other?.getURL().startsWith("chrome-extension://") ? false : null;
+    return other?.session === session && other.getURL().startsWith("chrome-extension://")
+      ? false
+      : null;
   });
   const describeWindow = api.windows.createWindowDetails.bind(api.windows);
   api.windows.createWindowDetails = (window) => {
