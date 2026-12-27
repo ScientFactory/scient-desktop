@@ -51,6 +51,7 @@ export {
   type ExactSourcePatch,
   type SourceStringChange,
 } from "./sourceChange.ts";
+export { mergeSourceText } from "./sourceMerge.ts";
 export { SourceText, type SourceLineEnding } from "./sourceText.ts";
 export {
   normalizedEditsFromSourcePatches,

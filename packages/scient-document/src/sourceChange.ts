@@ -819,34 +819,57 @@ export function diffSourceLines(
   const beforeLines = splitLines(before.slice(start, end));
   const afterLines = splitLines(after.slice(start, end + delta));
   if (beforeLines.length <= 1 || afterLines.length <= 1) return coarse;
+  return diffPieces(before, start, beforeLines, afterLines, options.maxCost ?? 1_000) ?? coarse;
+}
+
+/** Exact patches from `before` to `after` by word, each narrowed to the characters it changes. */
+export function diffSourceWords(before: string, after: string): ExactSourcePatch[] {
+  return diffSourceLines(before, after).flatMap((line) => {
+    const words = (text: string) => text.match(/\\?[\p{L}\p{M}\p{N}]+|\r\n|./gsu) ?? [];
+    const patches = diffPieces(
+      before,
+      line.start,
+      words(line.removed),
+      words(line.replacement),
+      1_000,
+    );
+    return (patches ?? [line]).flatMap((word) =>
+      diffSourceStrings(word.removed, word.replacement).map((patch) => ({
+        ...patch,
+        start: patch.start + word.start,
+        end: patch.end + word.start,
+      })),
+    );
+  });
+}
+
+/** Patches between two runs of pieces, the first of them at `start` in `source`. */
+function diffPieces(
+  source: string,
+  start: number,
+  beforePieces: readonly string[],
+  afterPieces: readonly string[],
+  maxCost: number,
+): ExactSourcePatch[] | null {
   const ids = new Map<string, number>();
-  const idOf = (line: string) => {
-    let id = ids.get(line);
-    if (id === undefined) ids.set(line, (id = ids.size));
+  const idOf = (piece: string) => {
+    let id = ids.get(piece);
+    if (id === undefined) ids.set(piece, (id = ids.size));
     return id;
   };
-  const beforeIds = Int32Array.from(beforeLines, idOf);
-  const afterIds = Int32Array.from(afterLines, idOf);
+  const beforeIds = Int32Array.from(beforePieces, idOf);
+  const afterIds = Int32Array.from(afterPieces, idOf);
   const hunks =
-    lineHunks(beforeIds, afterIds, options.maxCost ?? 1_000) ??
-    anchoredHunks(beforeIds, afterIds, ids.size);
-  if (hunks === null) return coarse;
-  const offsets = (lines: readonly string[]) => {
-    const result = [0];
-    for (const line of lines) result.push(result.at(-1)! + line.length);
-    return result;
-  };
-  const beforeOffsets = offsets(beforeLines);
-  const afterOffsets = offsets(afterLines);
+    lineHunks(beforeIds, afterIds, maxCost) ?? anchoredHunks(beforeIds, afterIds, ids.size);
+  if (hunks === null) return null;
+  const offsets = [start];
+  for (const piece of beforePieces) offsets.push(offsets.at(-1)! + piece.length);
   return exactSourcePatches(
-    before,
+    source,
     hunks.map((hunk) => ({
-      start: start + beforeOffsets[hunk.beforeStart]!,
-      end: start + beforeOffsets[hunk.beforeEnd]!,
-      replacement: after.slice(
-        start + afterOffsets[hunk.afterStart]!,
-        start + afterOffsets[hunk.afterEnd]!,
-      ),
+      start: offsets[hunk.beforeStart]!,
+      end: offsets[hunk.beforeEnd]!,
+      replacement: afterPieces.slice(hunk.afterStart, hunk.afterEnd).join(""),
     })),
   );
 }
