@@ -704,6 +704,7 @@ it.effect.each([
   ["selected", false],
   ["steer", false],
   ["image", false],
+  ["plain", true],
   ["selected", true],
   ["steer", true],
   ["image", true],
@@ -715,13 +716,14 @@ it.effect.each([
       const fixture = yield* makeStartFixture(kind === "steer" ? "unchanged" : undefined, {
         text,
         context: recovered ? "image" : false,
-        live: true,
+        // Exercise the full prompt when the adapter declines a cached command.
+        live: false,
         selected: kind === "selected",
         image: kind === "image",
       });
       yield* fixture.start;
       assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
-      assert.deepEqual(fixture.commands, []);
+      assert.deepEqual(fixture.commands, recovered && kind === "plain" ? [text] : []);
       assert.deepEqual(fixture.catalogDelivery, ["dropped"]);
       const offered = (yield* fixture.offeredText)!;
       assert.notInclude(offered, "[Scient skills for this turn");

@@ -4189,7 +4189,7 @@ export const layer: Layer.Layer<
               ? groupedCommandName(commandText)
               : undefined;
           const cachedCommand = commandName !== undefined && (yield* isCachedCommand(commandName));
-          if (cachedCommand && !canRunBare) dropCatalog(commandText);
+          if (cachedCommand && catalogInArguments) dropCatalog(commandText);
           // SCIENT-FORK:END
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
