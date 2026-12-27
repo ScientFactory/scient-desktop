@@ -353,11 +353,13 @@ const serverLayer = (baseDir: string, runtime: ConnectorRuntimeShape) => {
       Layer.provide(Layer.merge(config, runtimeLayer)),
       Layer.provideMerge(AgentPluginRouting.layer),
     ),
-    ScientSkillManagement.layer.pipe(
-      Layer.provide(ScientSkillPolicy.layer.pipe(Layer.provide(config))),
-    ),
+    ScientSkillManagement.layer,
     config,
-  ).pipe(Layer.provideMerge(ScientSkillRegistry.layer), Layer.provideMerge(eligibilityLayer));
+  ).pipe(
+    Layer.provide(ScientSkillPolicy.layer.pipe(Layer.provide(config))),
+    Layer.provideMerge(ScientSkillRegistry.layer),
+    Layer.provideMerge(eligibilityLayer),
+  );
 };
 
 const isEligible = (connector: ConnectorSummary) =>
@@ -1342,6 +1344,117 @@ describe("Scient plugin registry", () => {
           );
           expect(yield* problems).toEqual(before);
         }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      }),
+  );
+
+  it.effect(
+    "gives skill choices back to the same plugin only, however another takes its name",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+        const runtime = makeConnectorRuntime();
+        const byAuthor = (name: string, version = "1.0.0") =>
+          writeBundle({
+            ...bundleFiles({ version }),
+            "plugin.json": JSON.stringify({
+              ...JSON.parse(bundleFiles({ version })["plugin.json"]!),
+              author: { name },
+            }),
+          });
+        const first = yield* byAuthor("First");
+        const update = yield* byAuthor("First", "1.1.0");
+        const second = yield* byAuthor("Second");
+        const third = yield* byAuthor("Third");
+        const inServer = <A, E>(
+          use: Effect.Effect<A, E, Layer.Success<ReturnType<typeof serverLayer>>>,
+        ) => use.pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+        const skill = Effect.gen(function* () {
+          const management = yield* ScientSkillManagement.ScientSkillManagement;
+          const found = (yield* management.list()).skills.find(({ name }) => name === "lab-notes")!;
+          return { ...found, choice: [found.active, found.invocationPolicy] };
+        });
+        const choice = Effect.map(skill, (found) => found.choice);
+        const turnOff = Effect.gen(function* () {
+          const management = yield* ScientSkillManagement.ScientSkillManagement;
+          const { releaseKey } = yield* skill;
+          yield* management.setUserActivation({
+            releaseKey,
+            active: false,
+            invocationPolicy: "explicit",
+          });
+        });
+        const install = (path: string) =>
+          Effect.flatMap(ScientPluginRegistry, (registry) => registry.install({ path }));
+        const remove = Effect.flatMap(ScientPluginRegistry, (registry) =>
+          registry.remove({ pluginId: "acme.lab" }),
+        );
+        const replaceWith = (path: string) =>
+          Effect.gen(function* () {
+            const registry = yield* ScientPluginRegistry;
+            const refusal = yield* expectRejected(registry.install({ path }));
+            yield* registry.install({ path, replace: refusal.sameNamePlugin!.revision });
+          });
+        const off = [false, "explicit"];
+        const fresh = [true, "automatic"];
+
+        yield* inServer(
+          Effect.gen(function* () {
+            yield* install(first);
+            yield* turnOff;
+            yield* install(update);
+            expect(yield* choice).toEqual(off);
+            yield* remove;
+          }),
+        );
+        // The same plugin, added again after a restart and in another version, has them; an update
+        // after that keeps them.
+        yield* inServer(
+          Effect.gen(function* () {
+            yield* install(first);
+            expect(yield* choice).toEqual(off);
+            yield* install(update);
+            expect(yield* choice).toEqual(off);
+            yield* replaceWith(second);
+            expect(yield* choice).toEqual(fresh);
+            yield* turnOff;
+            yield* remove;
+          }),
+        );
+        // Another plugin with the name of a removed one does not, nor does the first after it.
+        yield* inServer(
+          Effect.gen(function* () {
+            yield* install(third);
+            expect(yield* choice).toEqual(fresh);
+            yield* remove;
+            yield* install(second);
+            expect(yield* choice).toEqual(fresh);
+            yield* turnOff;
+          }),
+        );
+        // The replacement counts also when the choices cannot be saved.
+        yield* inServer(
+          Effect.gen(function* () {
+            expect(yield* choice).toEqual(off);
+            const policy = NodePath.join(yield* stateDirectory, "scient-skills.json");
+            yield* Effect.promise(async () => {
+              await NodeFSP.rm(policy);
+              await NodeFSP.mkdir(NodePath.join(policy, "in-the-way"), { recursive: true });
+            });
+            yield* replaceWith(third);
+            const { plugins, diagnostics } = yield* (yield* ScientPluginRegistry).list();
+            expect(bundlePlugin(plugins)?.publisher).toBe("Third");
+            expect(yield* choice).toEqual(fresh);
+            expect(diagnostics.map(({ message }) => message)).toEqual([
+              expect.stringContaining("may return after a restart"),
+            ]);
+            // So does the removal.
+            yield* turnOff.pipe(Effect.ignore);
+            yield* remove;
+            expect(bundlePlugin((yield* (yield* ScientPluginRegistry).list()).plugins)).toBe(
+              undefined,
+            );
+          }),
+        );
       }),
   );
 

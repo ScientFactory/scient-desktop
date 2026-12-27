@@ -42,6 +42,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../../config.ts";
+import * as ScientSkillPolicy from "../../skills/ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "../../skills/ScientSkillRegistry.ts";
 import {
   ConnectorRuntime,
@@ -660,6 +661,7 @@ const cleanupProblem = (subject: string, message: string, error: ExtensionsError
 const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const skillRegistry = yield* ScientSkillRegistry.ScientSkillRegistry;
+  const skillPolicy = yield* ScientSkillPolicy.ScientSkillPolicy;
   const optionalToolkits = yield* OptionalBuiltInToolkits;
   const connectors = yield* ConnectorRuntime;
   const eligibility = yield* PluginConnectorEligibility;
@@ -1674,6 +1676,27 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           yield* different
             ? retire(installed, new Set(added.map((entry) => entry.connectorId)))
             : reconcile;
+          // Skill choices are found by name too. An update keeps them; a plugin added anew gets
+          // only those noted at removal as made for this same plugin.
+          if (!updating) {
+            yield* skillPolicy
+              .rewritePluginChoices(pluginId, (choice) =>
+                !different && isSameAgentPlugin(choice.removedPlugin, offeredAs)
+                  ? choice
+                  : undefined,
+              )
+              .pipe(
+                Effect.catch(({ message }) =>
+                  Effect.sync(() => {
+                    notes.push({
+                      code: "plugin-invalid",
+                      subject: pluginId,
+                      message: `Skill choices made for an earlier plugin named '${pluginId}' may return after a restart. ${message}`,
+                    });
+                  }),
+                ),
+              );
+          }
           yield* Ref.update(state, (previous) => ({
             ...previous,
             cleanupProblems: [...previous.cleanupProblems, ...notes],
@@ -1689,6 +1712,18 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         const current = yield* requireWritable;
         const plugin = yield* findPlugin(current, input.pluginId);
         yield* commit(current.plugins.filter((entry) => entry !== plugin));
+        // Without this note, a failed write included, adding the plugin again starts afresh.
+        const removedPlugin = plugin.record.identity ?? plugin.bundle?.agentPlugin?.identity;
+        yield* skillPolicy
+          .rewritePluginChoices(input.pluginId, (choice) => ({ ...choice, removedPlugin }))
+          .pipe(
+            Effect.catch(({ message }) =>
+              Effect.logWarning("A removed plugin's skill choices could not be noted as its own.", {
+                pluginId: input.pluginId,
+                message,
+              }),
+            ),
+          );
         yield* retire(plugin);
       }),
     ).pipe(Effect.withSpan("ScientPluginRegistry.remove"));
@@ -1953,9 +1988,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
 });
 
 /**
- * Requires the live `ScientSkillRegistry` (from the Scient skills layer) and
- * the same `PluginConnectorEligibility` instance the connector runtime reads.
- * `ScientSkillRegistry` is a Reference with a dormant default, so composing
- * this layer without it would publish add-on skills into an unused registry.
+ * Requires the live `ScientSkillRegistry` and `ScientSkillPolicy` (from the Scient skills layer)
+ * and the same `PluginConnectorEligibility` instance the connector runtime reads. Both skill
+ * services are References with a dormant default, so composing this layer without them would
+ * publish add-on skills into an unused registry and pass one plugin's skill choices to another.
  */
 export const layer = Layer.effect(ScientPluginRegistry, make());

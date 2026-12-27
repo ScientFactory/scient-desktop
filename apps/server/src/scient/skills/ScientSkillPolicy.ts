@@ -8,6 +8,7 @@ import {
   type SkillInvocationPolicy,
   type SkillReleaseRef,
 } from "@scientfactory/scient-skills";
+import { AgentPluginIdentity } from "@t3tools/contracts/scient/extensions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,7 +17,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { preferenceKey } from "./ScientSkillEffectivePolicy.ts";
+import { pluginPackageOf, preferenceKey } from "./ScientSkillEffectivePolicy.ts";
 import * as ServerConfig from "../../config.ts";
 
 const MAX_POLICY_BYTES = 1024 * 1024;
@@ -35,6 +36,7 @@ const UserSkillActivationSchema = Schema.Struct({
   release: SkillReleaseRefSchema,
   active: Schema.Boolean,
   invocationPolicy: Schema.Literals(["automatic", "explicit"]),
+  removedPlugin: Schema.optional(AgentPluginIdentity),
 });
 const ProjectSkillPreferenceSchema = Schema.Struct({
   projectId: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
@@ -104,6 +106,11 @@ export interface UserSkillActivation {
   /** Explicit user preference; false must remain persisted. */
   readonly active: boolean;
   readonly invocationPolicy: SkillInvocationPolicy;
+  /**
+   * The Agent Plugins package it was made for, noted when that is removed. Choices are found by
+   * the plugin's name, which another plugin can have.
+   */
+  readonly removedPlugin?: AgentPluginIdentity | undefined;
 }
 
 export interface ProjectSkillPreference {
@@ -144,6 +151,14 @@ export interface ScientSkillPolicyShape {
     release: SkillReleaseRef,
     active: boolean,
     invocationPolicy: SkillInvocationPolicy,
+  ) => Effect.Effect<void, ScientSkillPolicyError>;
+  /**
+   * Rewrites the choices for the skills of the Agent Plugins package with this name, or drops them
+   * (`undefined`). At once in memory: a failure means only that the file still has the old ones.
+   */
+  readonly rewritePluginChoices: (
+    pluginId: string,
+    rewrite: (choice: UserSkillActivation) => UserSkillActivation | undefined,
   ) => Effect.Effect<void, ScientSkillPolicyError>;
   readonly setProjectSkillPreference: (
     projectId: string,
@@ -223,6 +238,7 @@ function makeSnapshotService(
     snapshot: Effect.succeed(state.snapshot),
     snapshotIsComplete: Effect.succeed(state.snapshotIsComplete),
     setUserSkillActivation: () => Effect.void,
+    rewritePluginChoices: () => Effect.void,
     setProjectSkillPreference: () => Effect.void,
     trustProjectLock: (projectRoot) =>
       Effect.fail(
@@ -375,6 +391,29 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
             { release, active, invocationPolicy },
           ],
         }));
+      },
+    ),
+    rewritePluginChoices: Effect.fn("ScientSkillPolicy.rewritePluginChoices")(
+      function (pluginId, rewrite) {
+        return writePermit.withPermits(1)(
+          Effect.gen(function* () {
+            const current = yield* Ref.get(state);
+            const userSkills = current.snapshot.userSkills.flatMap((choice) => {
+              if (pluginPackageOf(choice.release) !== pluginId) return [choice];
+              const next = rewrite(choice);
+              return next === undefined ? [] : [next];
+            });
+            const before = current.snapshot.userSkills;
+            if (
+              userSkills.length === before.length &&
+              userSkills.every((choice, index) => choice === before[index])
+            )
+              return;
+            const snapshot = { ...current.snapshot, userSkills };
+            yield* Ref.set(state, { ...current, snapshot });
+            yield* persist(snapshot);
+          }),
+        );
       },
     ),
     setProjectSkillPreference: Effect.fn("ScientSkillPolicy.setProjectSkillPreference")(

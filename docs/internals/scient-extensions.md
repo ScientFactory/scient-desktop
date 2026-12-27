@@ -1641,6 +1641,13 @@ changes with an update.
   the write permit. A mismatch stops the install. A match installs the new package
   with its own data folder and connectors before removing the old ones. If the
   install fails, the old plugin keeps working.
+- **Skill choices.** The skill policy finds a package's choices by plugin id, which two
+  plugins can share. An update keeps them. Remove notes the removed package's identity
+  on each (`removedPlugin` in `scient-skills.json`); adding a package keeps those of the
+  same plugin (`isSameAgentPlugin`) and drops the others, and a replacement drops all. A
+  choice without the note, such as one left by a removal before Scient wrote it, is
+  dropped. If dropping them cannot be saved, the install still counts and a diagnostic
+  says they may return after a restart.
 
 Files keep their execute bit (written `0700`, other files `0600`). `PLUGIN_DATA` is
 `<stateDir>/scient-plugin-data/<name>/` (`<name>@<8 hex>` for a replacement or when a
