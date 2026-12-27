@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Three small files in the state folder.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Three small files in the state folder, and a limit on a page that may have crashed.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Electron from "electron";
@@ -27,6 +27,9 @@ export async function writeRulesExtension(stateDir: string): Promise<string> {
   return folder;
 }
 
+/** An extension's page that crashed never answers; nothing may wait on it for good. */
+const PAGE_MS = 10_000;
+
 /** Runs `code` in a hidden page of a loaded extension, and answers with its result. */
 export async function inExtensionPage(
   session: Electron.Session,
@@ -38,10 +41,21 @@ export async function inExtensionPage(
     show: false,
     webPreferences: { session, sandbox: true, contextIsolation: true },
   });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopped = new Promise<never>((_, reject) => {
+    const fail = () => reject(new Error("The extension's page did not answer"));
+    window.webContents.once("render-process-gone", fail);
+    timer = setTimeout(fail, PAGE_MS);
+  });
   try {
-    await window.loadURL(`chrome-extension://${id}/${page}`);
-    return await window.webContents.executeJavaScript(code);
+    return await Promise.race([
+      window
+        .loadURL(`chrome-extension://${id}/${page}`)
+        .then(() => window.webContents.executeJavaScript(code)),
+      stopped,
+    ]);
   } finally {
+    clearTimeout(timer);
     window.destroy();
   }
 }
