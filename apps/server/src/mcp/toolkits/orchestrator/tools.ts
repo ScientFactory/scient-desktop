@@ -307,7 +307,7 @@ const ThreadUpdateTool = Tool.make("scient_thread_update", {
 
 const ThreadSendTool = Tool.make("scient_thread_send", {
   description:
-    "Message a thread within your modes. If `readOnly`, message its parent. `mode:'auto'` starts idle threads, steers running ones or queues. `queue` adds a turn. `steer` is read between tool calls. `restart` interrupts then starts over. A finished child starts a new task and returns its `taskId`. Cite its `link` verbatim.",
+    "Message a thread within your modes. If `readOnly`, message its parent. `mode:'auto'` starts idle threads, steers running ones or queues. `queue`: later work. `steer`: read between tool calls. `restart` interrupts then restarts. A finished child starts a new task and returns its `taskId`. Cite its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,

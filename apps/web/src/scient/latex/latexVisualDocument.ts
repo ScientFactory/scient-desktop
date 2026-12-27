@@ -15193,10 +15193,14 @@ export function applyLatexVisualDocumentChange(
         () => {
           const outer = unnumberedLabels;
           const unnumbered = (unnumberedLabels = new Set<string>());
-          const change = withFileLineEnding(source, () =>
-            planLatexVisualDocumentChange(source, projection, nextContent, boundary, context),
-          );
-          unnumberedLabels = outer;
+          let change: ReturnType<typeof planLatexVisualDocumentChange>;
+          try {
+            change = withFileLineEnding(source, () =>
+              planLatexVisualDocumentChange(source, projection, nextContent, boundary, context),
+            );
+          } finally {
+            unnumberedLabels = outer;
+          }
           if (!change) return null;
           // An equation the text refers to keeps its number. A list item's body is a change of
           // its own: the document around it holds the references.

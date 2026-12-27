@@ -183,6 +183,11 @@ export const ConnectorAuthSummary = Schema.Union([
     scopes: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
     /** The user supplied their own OAuth client instead of dynamic registration. */
     usesOwnClient: Schema.Boolean,
+    /**
+     * A request was refused though its handshake asks for no sign-in, and it has none yet:
+     * `ConnectorUpdateInput.withoutSignIn` can try it again.
+     */
+    refusedCall: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("credential"),
@@ -556,9 +561,15 @@ export const LocalImportableServer = Schema.Struct({
 });
 export type LocalImportableServer = typeof LocalImportableServer.Type;
 
+/**
+ * A request header's name: an HTTP token (RFC 9110 §5.6.2), at most 64 characters. The server
+ * sends any of them, so forms check a name against this before anything is sent.
+ */
+export const CONNECTOR_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/;
+
 /** A request header a hosted server needs besides its sign-in or key, such as an organization. */
 export const ConnectorHeaderInput = Schema.Struct({
-  name: TrimmedNonEmptyString.check(Schema.isPattern(/^[A-Za-z0-9-]{1,64}$/)),
+  name: TrimmedNonEmptyString.check(Schema.isPattern(CONNECTOR_HEADER_NAME)),
   /** Absent when changing a connector's headers: the saved value stays. */
   value: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(65_536))),
   /** A key: hidden wherever the service repeats it. */
@@ -718,6 +729,11 @@ export const ConnectorUpdateInput = Schema.Struct({
   headers: Schema.optional(ConnectorHeadersInput),
   /** A hosted connector: its new path on the same origin, as a `movedTo` offered it. */
   url: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * A connector with `refusedCall`: check its handshake once and, if it still asks for no
+   * sign-in, use it without one again. No tool call is repeated; the next one says the rest.
+   */
+  withoutSignIn: Schema.optional(Schema.Literal(true)),
   /**
    * `chosen: true`: this project uses this connection for its service; it is made available there
    * and every other connection to the same address is withheld from the project, even while this

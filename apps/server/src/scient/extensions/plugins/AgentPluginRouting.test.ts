@@ -53,7 +53,7 @@ it.layer(layer)("Agent Plugin delivery", (it) => {
         } as unknown as ProviderRegistryShape;
         const routing = yield* AgentPluginRouting;
         yield* routing.publish([plugin({ hookEvents: ["Stop"] })]);
-        expect(yield* routing.plan(snapshot)).toBeUndefined();
+        expect((yield* routing.plan(Effect.succeed(snapshot)))?.dataDirs).toEqual({});
         expect(yield* nativeSkillNamesFor(Option.some(registry), id, "/project")).toEqual([
           "notes",
         ]);

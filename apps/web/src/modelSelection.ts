@@ -516,21 +516,14 @@ export function getTextGenerationModelOptionsByInstance(
 }
 
 // SCIENT-FORK:START
-/**
- * A dedicated model's first value: the default text-generation selection when `usable` accepts
- * it, else the first accepted provider default, then other listed generation model, environment
- * by environment with its own settings (the shown environment's first).
- */
-export function dedicatedModelSeed(
+/** Curated defaults can hide a shared writer model in the shown catalog alone. */
+export function generationModelCandidates(
   catalogs: ReadonlyArray<{
     readonly settings: UnifiedSettings;
     readonly providers: ReadonlyArray<ServerProvider>;
   }>,
-  defaultSelection: ModelSelection,
-  usable: (selection: ModelSelection) => boolean,
-): ModelSelection {
-  if (defaultSelection.model !== "" && usable(defaultSelection)) return defaultSelection;
-  for (const { settings, providers } of catalogs) {
+): ModelSelection[] {
+  return catalogs.flatMap(({ settings, providers }) => {
     const providerDefaults = providers.map((provider) =>
       resolveAppModelSelectionState(settings, [provider]),
     );
@@ -540,12 +533,8 @@ export function dedicatedModelSeed(
           option.isUnavailable ? [] : [createModelSelection(instanceId, option.slug)],
         ),
     );
-    const seed = [...providerDefaults, ...listed].find(
-      (candidate) => candidate.model !== "" && usable(candidate),
-    );
-    if (seed !== undefined) return seed;
-  }
-  return defaultSelection;
+    return [...providerDefaults, ...listed];
+  });
 }
 // SCIENT-FORK:END
 

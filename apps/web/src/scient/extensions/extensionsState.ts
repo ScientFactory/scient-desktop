@@ -303,6 +303,24 @@ export function extensionItemOperationKey(environmentId: EnvironmentId, item: st
   return JSON.stringify([environmentId, item]);
 }
 
+/**
+ * Per agent of one environment, when the wait for its own plugins and servers ends (epoch ms), or
+ * 0 once it ended: its check failed or the time passed. One wait covers both fields, since
+ * whatever is still missing at its end is unavailable. For pages that scan no inventory.
+ */
+export const agentCheckWaits = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<ReadonlyMap<string, number>>(new Map<string, number>()).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`extensions:agent-check-waits:${environmentId}`),
+  ),
+);
+
+/**
+ * How long an agent's check may stay unanswered. The server gives an agent's own read up to 30
+ * seconds, so one still silent after this has failed, or the reply was lost.
+ */
+export const AGENT_CHECK_WAIT_MS = 40_000;
+
 const extensionsAtoms = createExtensionsAtoms(connectionAtomRuntime);
 
 export const extensionsChanges = extensionsAtoms.changes;

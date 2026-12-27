@@ -490,11 +490,18 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
           chosen.messages.map((m) => m.text),
           expected,
         );
-        const estimates = yield* store.getNativeHistoryEstimates(threadId);
+        const estimates = new Map<TurnItemId, number>();
+        yield* store.sumNativeHistoryEstimates(threadId, (item) => {
+          estimates.set(item.id, item.textBytes);
+          return item.textBytes;
+        });
         assert.deepEqual(
-          items.map(({ id }) => estimates.find((item) => item.id === id)?.textBytes),
+          items.map(({ id }) => estimates.get(id)),
           expected.map((text) => Buffer.byteLength(text)),
         );
+        let visited = 0;
+        yield* store.sumNativeHistoryEstimates(threadId, () => ++visited, 1);
+        assert.equal(visited, 1);
       });
       yield* check;
       const tool = items[0]!;
@@ -1365,7 +1372,10 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
   it.effect("names where the agent reads a cited reply in deferred history", () =>
     Effect.gen(function* () {
       const answer = item(200, "Detailed plan.");
-      const asked = item(201, "[Plan](t3-context://v1/response/plan) Use that.");
+      const asked = item(
+        201,
+        "[Plan](t3-context://v1/response/plan) Use that. [Shell](t3-context://v1/terminal/log)",
+      );
       assert.ok(answer.type === "assistant_message" && asked.type === "user_message");
       const record = {
         version: 1,
@@ -1385,7 +1395,18 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
           suffix: "",
         },
       } as const;
-      const reply = { ...asked, context: { version: 1, records: [record] } as const };
+      const terminal = {
+        version: 1,
+        kind: "terminal",
+        contextId: ComposerContextId.make("log"),
+        label: "Shell",
+        terminalId: "shell",
+        terminalLabel: "Shell",
+        lineStart: 1,
+        lineEnd: 1,
+        text: "/goal keep this inert",
+      } as const;
+      const reply = { ...asked, context: { version: 1, records: [record, terminal] } as const };
       const { store, handoff } = yield* fixture([answer, reply]);
       assert.deepEqual(handoff.history?.messages, []);
       const read = yield* store.resolveContextHistory({
@@ -1394,6 +1415,10 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
         budget: 8_000,
         alreadyDeliveredItemIds: new Set(),
       });
+      assert.equal(
+        read.messages[1]?.attachedExcerpts,
+        "[Terminal log Shell lines 1-1]\n/\u2060goal keep this inert",
+      );
       assert.deepEqual(
         read.messages.map((message) => message.text),
         [

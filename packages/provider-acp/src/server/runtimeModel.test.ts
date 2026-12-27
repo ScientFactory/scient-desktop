@@ -12,7 +12,6 @@ import {
   parseSessionModeState,
   parseSessionUpdateEvent,
   sessionUpdateCountsAsLoadReplayActivity,
-  syntheticLoadSessionResponseFromInitialize,
   toolCallProgressLength,
   toolCallVisibleOutputChanged,
   withTrackedChangedPaths,
@@ -70,11 +69,10 @@ describe("AcpRuntimeModel", () => {
     ).toBe(true);
   });
 
-  it("keeps initialize mode state whose modes have null descriptions", () => {
-    const response = syntheticLoadSessionResponseFromInitialize({
-      protocolVersion: 1,
-      _meta: {
-        modeState: {
+  it("keeps mode state whose modes have null descriptions", () => {
+    expect(
+      parseSessionModeState({
+        modes: {
           currentModeId: "code",
           availableModes: [
             { id: "ask", name: "Ask", description: null },
@@ -82,10 +80,8 @@ describe("AcpRuntimeModel", () => {
           ],
           _meta: null,
         },
-      },
-    } satisfies EffectAcpSchema.InitializeResponse);
-
-    expect(parseSessionModeState(response)).toEqual({
+      }),
+    ).toEqual({
       currentModeId: "code",
       availableModes: [
         { id: "ask", name: "Ask" },

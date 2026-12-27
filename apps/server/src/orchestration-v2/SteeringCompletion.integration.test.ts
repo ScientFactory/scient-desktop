@@ -2545,7 +2545,7 @@ it.effect("does not re-deliver a queued delegated wake that Stop dropped", () =>
         messageId,
         status: "cancelled",
       });
-      yield* Fiber.join(wakeDropped);
+      // The provider leaves an unread result pending. Stop cancels it at run end.
       // The queued run leaves the queue only once the stopped run's reaction has finished.
       yield* queueMessage("message:sentinel");
       const sentinelDequeued = yield* runSettled(
@@ -2562,6 +2562,7 @@ it.effect("does not re-deliver a queued delegated wake that Stop dropped", () =>
       });
       yield* worker.drain();
       yield* Fiber.join(sentinelDequeued);
+      yield* Fiber.join(wakeDropped);
       const final = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(
         final.subagents.find((task) => task.id === taskId)?.completionDelivery?.state,

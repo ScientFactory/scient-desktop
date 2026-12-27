@@ -9,10 +9,14 @@ Workspace text reads, revision-checked updates and guarded renames use a
 truncated read can carry a revision. Check `truncated` before using the
 contents or revision for editing. A short read or a change in size,
 modification time or change time during a read makes the server read the file
-again, up to three more times. If it is still changing then, a LaTeX or
-Markdown file fails to read, so that no editor takes a partial text as its
-baseline, and the next change notice reads it again. Any other file is
-returned as it was last read. The recovery journal budgets each manuscript snapshot separately
+again, up to three more times. If it is still changing then, a LaTeX,
+Markdown or `.bib` file fails to read, and the next change notice reads it
+again: those are edited where the author's text wins over the file, so a
+partial text must never become their baseline. Any other file is returned as
+it was last read, so a log that a job keeps writing can be viewed. It is not
+marked truncated, which would close an editor's save session over a draft; its
+revision is of the bytes read, and a save against it is refused unless the
+file holds exactly those bytes. The recovery journal budgets each manuscript snapshot separately
 so that the baseline, current draft and pending publication can coexist.
 A failed checkpoint still blocks publication. The separate saved-content comparison can still read
 up to 8 MiB. That comparison does not grant permission to overwrite a file.

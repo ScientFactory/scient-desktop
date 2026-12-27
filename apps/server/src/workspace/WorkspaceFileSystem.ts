@@ -765,9 +765,11 @@ export const make = Effect.gen(function* () {
               after.ctimeMs !== stat.ctimeMs;
             if (!torn) break;
             if (attempt === 3) {
-              // Still being written. A growing log is shown as it stands; a paper is not
-              // opened from bytes the file never held, since its editor would write them back.
-              if (!/\.(?:tex|latex|ltx|md|markdown)$/iu.test(input.relativePath)) break;
+              // Still being written. A paper or bibliography is edited where the author's text
+              // wins over the file, so it waits for the next change. Any other file, such as a
+              // growing log, is shown as it stands: its revision is of these bytes, and a save
+              // against it is refused unless the file holds exactly them.
+              if (!/\.(?:tex|latex|ltx|md|markdown|bib)$/iu.test(input.relativePath)) break;
               return yield* new WorkspaceFileSystemOperationError({
                 workspaceRoot: input.cwd,
                 relativePath: input.relativePath,

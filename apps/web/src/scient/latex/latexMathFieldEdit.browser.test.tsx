@@ -298,6 +298,7 @@ describe("an edit in the mounted math field", () => {
     ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n", "\\hyperref[eq:uno]{see it}"],
     ["a \\in\\label{eq:a}t", "a \\in t", "\\crefrange{eq:x}{eq:uno}"],
     ["\\label{eq:a}c = d", "c = d", "\\ref {eq:uno}"],
+    ["\\label{eq:a}c = d", "c = d", "\\cref{eq:uno%secret\n,eq:x}"],
   ])(
     "changes the label of %j from its Label field, and Numbered off saves %j without %s",
     async (body, off, reference) => {
@@ -339,13 +340,15 @@ describe("an edit in the mounted math field", () => {
       const from = 1 + "Before".length;
       const to = editor(_fixture).state.doc.child(0).content.size;
       await act(() => editor(_fixture).commands.deleteRange({ from, to }));
-      const unreferenced = labelled.replace(reference, "");
+      // The author's comment stays where the reference was.
+      const comment = /%.*\n/u.exec(reference)?.[0] ?? "";
+      const unreferenced = labelled.replace(reference, comment);
       expect(_fixture.source).toBe(unreferenced);
       await press();
       await vi.waitFor(async () => {
         await advanceAdmissionClock(100);
         expect(_fixture.source).toBe(
-          original.replace(/Before[^]*After/u, () => `Before.\n\n\\[${off}\\]\n\nAfter`),
+          original.replace(/Before[^]*After/u, () => `Before${comment}.\n\n\\[${off}\\]\n\nAfter`),
         );
       });
       await act(() => editor(_fixture).commands.undo());

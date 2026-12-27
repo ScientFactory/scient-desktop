@@ -12,6 +12,7 @@ import {
   ProjectId,
   ThreadId,
   TurnId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
@@ -47,6 +48,7 @@ import { OrchestrationEffectWorkerV2 } from "../EffectWorker.ts";
 import { EffectOutboxV2 } from "../EffectOutbox.ts";
 import { CommandReceiptStoreV2 } from "../CommandReceiptStore.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { makeTurnItem, turnItemUpdatedEvent } from "../../../testkit/PersistenceFixtures.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { EventStoreV2 } from "../EventStore.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
@@ -1236,6 +1238,22 @@ it.live.each(
               (yield* orchestrator.getThreadProjection(threadId)).messages,
               source.messages,
             );
+            // The source retried under the same run id. Its old Stop no longer owns the turn.
+            yield* sink.write({
+              events: [
+                turnItemUpdatedEvent(
+                  "retired-stop",
+                  makeTurnItem(threadId, TurnItemId.make("retired-stop"), now, {
+                    type: "run_interrupt_request",
+                    message: "Stopped by user",
+                    status: "cancelled",
+                    runId: owner.runId,
+                    nodeId: owner.rootNodeId,
+                    providerThreadId: owner.providerThreadId,
+                  }),
+                ),
+              ],
+            });
           }
           if (["sql", "sql-ordinary"].includes(scenario.control))
             yield* sql.unsafe(`CREATE TRIGGER reject_buffer_item BEFORE INSERT ON orchestration_events

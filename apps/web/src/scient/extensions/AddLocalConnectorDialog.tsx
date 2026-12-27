@@ -328,6 +328,8 @@ export function AddLocalConnectorDialog({
   const [displayName, setDisplayName] = useState(entry ? entryName(entry) : (command?.name ?? ""));
   /** The one project it is for; null for every project. */
   const [projectId, setProjectId] = useState<ProjectId | null>(null);
+  /** The name and project of the command left with Back, for coming back to it. */
+  const [commandDraft, setCommandDraft] = useState({ displayName, projectId });
   const projects = useAddProjects(environmentId);
   const [variables, setVariables] = useState<ReadonlyArray<NamedValue>>(command?.variables ?? []);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -555,7 +557,8 @@ export function AddLocalConnectorDialog({
   };
 
   const submit = async () => {
-    if (busy !== null) return;
+    // A package's entry stays with the form, so once it is added only Done is left.
+    if (busy !== null || step.name === "check") return;
     if (step.name === "plugin") {
       setBusy("add");
       setError(null);
@@ -639,7 +642,9 @@ export function AddLocalConnectorDialog({
               ? gt`Add a skill`
               : gt`Add skills`
             : gt`Add your own`;
-  const showsSetup = pkg !== undefined || step.name === "bundle" || step.name === "command";
+  const showsSetup =
+    step.name !== "check" &&
+    (pkg !== undefined || step.name === "bundle" || step.name === "command");
   const description =
     step.name === "plugin"
       ? gt`Scient adds the supported skills and connectors. Plugin hooks require a compatible version of Scient Agent.`
@@ -962,6 +967,8 @@ export function AddLocalConnectorDialog({
                   title={gt`For developers: start a connector from the command that runs it, such as uvx my-server.`}
                   onClick={() => {
                     setError(null);
+                    setDisplayName(commandDraft.displayName);
+                    setProjectId(commandDraft.projectId);
                     setStep({ name: "command" });
                   }}
                 >
@@ -973,6 +980,10 @@ export function AddLocalConnectorDialog({
                   variant="outline"
                   onClick={() => {
                     setError(null);
+                    // They belong to the item just left. The next one may show neither field.
+                    if (step.name === "command") setCommandDraft({ displayName, projectId });
+                    setDisplayName("");
+                    setProjectId(null);
                     setStep({ name: "choose" });
                   }}
                 >

@@ -318,43 +318,48 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
       }),
     );
 
-    it.effect("refuses a paper that is still being written, and shows a growing log", () =>
-      Effect.gen(function* () {
-        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "growing.tex", "Paper.\n");
-        yield* writeTextFile(cwd, "growing.log", "Line.\n");
-        const open = vi.mocked(NodeFSP.open);
-        const original = open.getMockImplementation()!;
-        open.mockImplementation(async (name, flags, mode) => {
-          const handle = await original(name, flags, mode);
-          if (/growing\.(?:tex|log)$/u.test(String(name))) {
-            const stat = handle.stat.bind(handle);
-            // Another program writes between every look at the file.
-            vi.spyOn(handle, "stat").mockImplementation(async () => {
-              await NodeFSP.appendFile(String(name), "more\n");
-              return stat();
-            });
-          }
-          return handle;
-        });
-        try {
-          const paper = yield* service
-            .readFile({ cwd, relativePath: "growing.tex" })
-            .pipe(Effect.flip);
-          expect(paper).toMatchObject({
-            _tag: "WorkspaceFileSystemOperationError",
-            operation: "read",
+    it.effect(
+      "refuses a paper or bibliography that is still being written, and shows a growing log",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(cwd, "growing.tex", "Paper.\n");
+          yield* writeTextFile(cwd, "growing.bib", "@book{a}\n");
+          yield* writeTextFile(cwd, "growing.log", "Line.\n");
+          const open = vi.mocked(NodeFSP.open);
+          const original = open.getMockImplementation()!;
+          open.mockImplementation(async (name, flags, mode) => {
+            const handle = await original(name, flags, mode);
+            if (/growing\.(?:tex|bib|log)$/u.test(String(name))) {
+              const stat = handle.stat.bind(handle);
+              // Another program writes between every look at the file.
+              vi.spyOn(handle, "stat").mockImplementation(async () => {
+                await NodeFSP.appendFile(String(name), "more\n");
+                return stat();
+              });
+            }
+            return handle;
           });
-          const log = yield* service.readFile({ cwd, relativePath: "growing.log" });
-          expect(log.contents.startsWith("Line.\nmore\n")).toBe(true);
-        } finally {
-          open.mockImplementation(original);
-        }
-        const settled = yield* service.readFile({ cwd, relativePath: "growing.tex" });
-        expect(settled.truncated).toBe(false);
-        expect(settled.contents.startsWith("Paper.\nmore\n")).toBe(true);
-      }),
+          try {
+            for (const relativePath of ["growing.tex", "growing.bib"]) {
+              const refused = yield* service.readFile({ cwd, relativePath }).pipe(Effect.flip);
+              expect(refused).toMatchObject({
+                _tag: "WorkspaceFileSystemOperationError",
+                operation: "read",
+              });
+            }
+            const log = yield* service.readFile({ cwd, relativePath: "growing.log" });
+            expect(log.contents.startsWith("Line.\nmore\n")).toBe(true);
+            // Not marked incomplete, which would close an editor's save session over a draft.
+            expect(log.truncated).toBe(false);
+          } finally {
+            open.mockImplementation(original);
+          }
+          const settled = yield* service.readFile({ cwd, relativePath: "growing.tex" });
+          expect(settled.truncated).toBe(false);
+          expect(settled.contents.startsWith("Paper.\nmore\n")).toBe(true);
+        }),
     );
 
     it.effect("roundtrips complete large TeX revisions and refuses a truncated prefix", () =>
