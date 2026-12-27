@@ -1145,7 +1145,8 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
   only the password saved for that username. The report and the fill both ask `prefilledSignIn`,
   which takes one plain sign-in form: never boxes outside a form, a second identity or password box,
   a code box, or a form that changes a password. Nor one whose buttons, name, address or page path
-  say in English that it signs up, unless a button says it signs in (`formMaySignUp`); a sign-up form
+  say in English that it signs up, unless its first submit button says it signs in, and not through
+  another service (`formMaySignUp`); a sign-up form
   that says none of that looks the same and can fill. It is never submitted by itself, since a page
   confirming something else looks the same. An email box in a form that only
   signs up or subscribes takes no saved username (`joins` in `scientLoginFields.ts`). A connection's

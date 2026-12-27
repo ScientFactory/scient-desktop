@@ -241,13 +241,13 @@ export function loginValueFits(box: LoginBox, value: string, exact = false) {
 }
 
 function saysSignUp(said: string) {
-  return /sign[\s_-]?up|regist(er|ration)(?![a-z])|subscri(be|ption)(?![a-z])|newsletter|create[\s_-]?(an[\s_-]?)?account/i.test(
+  return /sign[\s_-]*up|regist(er|ration)(?![a-z])|subscri(be|ption)(?![a-z])|newsletter|create[\s_-]*((an?|your|my|new|free)[\s_-]*)*account/i.test(
     said,
   );
 }
 
 function saysSignIn(said: string) {
-  return /sign[\s_-]?in|log[\s_-]?in/i.test(said);
+  return /sign[\s_-]*in|log[\s_-]*in/i.test(said);
 }
 
 /**
@@ -266,12 +266,13 @@ function addressPurpose(address: string) {
 
 /**
  * Whether a form with a password box may be signing up: one of its buttons, its name, its address
- * or its page says so, and no button says it signs in. `buttons` are those the form owns, wherever
- * they stand; one that says neither is what its own address says.
+ * or its page says so. `buttons` are those the form owns, in page order, wherever they stand; one
+ * that says neither is what its own address says.
  */
 function formMaySignUp(form: PageForm, buttons: ReadonlyArray<PageButton>, pagePath: string) {
   const action = form.getAttribute("action") ?? "";
-  const says = buttons.map((button) => {
+  const submits = (button: PageButton) => ["submit", "image"].includes(button.type);
+  const says = (button: PageButton) => {
     const words = [
       button.textContent,
       button.value,
@@ -279,19 +280,20 @@ function formMaySignUp(form: PageForm, buttons: ReadonlyArray<PageButton>, pageP
       button.getAttribute("alt"),
     ].join(" ");
     if (saysSignIn(words) || saysSignUp(words)) return words;
-    return ["submit", "image"].includes(button.type)
-      ? addressPurpose(button.getAttribute("formaction") ?? action)
-      : "";
-  });
-  return (
-    !says.some(saysSignIn) &&
-    [
-      ...says,
-      form.getAttribute("aria-label") ?? "",
-      addressPurpose(action),
-      addressPurpose(pagePath),
-    ].some((said) => saysSignUp(said) && !saysSignIn(said))
-  );
+    return submits(button) ? addressPurpose(button.getAttribute("formaction") ?? action) : "";
+  };
+  // Enter presses the first submit button, so only that one can say the password signs in.
+  // "Sign in with Google" is a way in without it.
+  const first = buttons.find(submits);
+  const main = first ? says(first) : "";
+  const elsewhere = /\b(with|using|via)\b(?![\s\S]*(password|e-?mail|username))/i;
+  if (saysSignIn(main) && !elsewhere.test(main)) return false;
+  return [
+    ...buttons.map(says),
+    form.getAttribute("aria-label") ?? "",
+    addressPurpose(action),
+    addressPurpose(pagePath),
+  ].some((said) => saysSignUp(said) && !saysSignIn(said));
 }
 
 /** The login fields among a page's or a form's inputs, as indexes into `inputs`. */

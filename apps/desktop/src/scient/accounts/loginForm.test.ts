@@ -170,6 +170,18 @@ it("takes a page's own username only from one plain sign-in form, when reported 
     `<form id="entry"><input type="email" value="${ada}"><input type="password"></form><button form="entry">Create account</button>`,
     `<form action="/login"><input type="email" value="${ada}"><input type="password"><button formaction="/register">Continue</button></form>`,
     `<form><input type="email" value="${ada}"><input type="password"><button type="button">Show</button><button type="button">Sign up</button></form>`,
+    // Only the button that sends this password can say it signs in.
+    ...['type="button">Sign in with Google', 'type="reset">Back to sign in'].map(
+      (other) =>
+        `<form action="/register"><input name="username" value="${ada}"><input type="password"><button>Register</button><button ${other}</button></form>`,
+    ),
+    `<form><input type="email" value="${ada}"><input type="password"><button>Register</button><button>Sign in</button></form>`,
+    `<form><input type="email" value="${ada}"><button>Sign in with Google</button><input type="password"><button>Register</button></form>`,
+    // Markup breaks a label's words over lines, and sites word it their own way.
+    ...["Sign\n  up", "Create\n an  account", "Create your account", "Create a new account"].map(
+      (label) =>
+        `<form><input type="email" value="${ada}"><input type="password"><button>${label}</button></form>`,
+    ),
   ]) {
     using tab = show(html);
     expect([html, tab.named(), tab.fill(), tab.holdsSecret()]).toEqual([
@@ -204,6 +216,10 @@ it("takes a page's own username only from one plain sign-in form, when reported 
   {
     using tab = show(signIn.replace("</form>", "<button>Create account</button></form>"));
     expect([tab.named(), tab.fill()]).toEqual([ada, true]);
+    using byPassword = show(
+      signIn.replace("Sign in", "Sign\n in with password").replace("/login", "/register"),
+    );
+    expect(byPassword.named()).toBe(ada);
   }
   // The same document changes after it was reported: the late password goes nowhere.
   for (const change of [
