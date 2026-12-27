@@ -1,6 +1,30 @@
 import { GapCursor } from "@tiptap/pm/gapcursor";
-import { Selection, TextSelection } from "@tiptap/pm/state";
+import { Selection, TextSelection, type SelectionBookmark } from "@tiptap/pm/state";
+import type { Node as ProseMirrorNode, ResolvedPos } from "@tiptap/pm/model";
+import type { Mappable } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
+
+/**
+ * A caret on a line of its own after a display equation, whatever follows. ProseMirror keeps a
+ * gap caret only between two objects: before text, the next step would move it into that text.
+ */
+export class AfterDisplayCaret extends GapCursor {
+  static at(place: ResolvedPos): Selection {
+    return place.nodeBefore?.type.name === "latexDisplayMath"
+      ? new AfterDisplayCaret(place)
+      : Selection.near(place);
+  }
+  override map(doc: ProseMirrorNode, mapping: Mappable): Selection {
+    return AfterDisplayCaret.at(doc.resolve(mapping.map(this.head)));
+  }
+  override getBookmark(): SelectionBookmark {
+    const bookmark = (position: number): SelectionBookmark => ({
+      map: (mapping) => bookmark(mapping.map(position)),
+      resolve: (doc) => AfterDisplayCaret.at(doc.resolve(position)),
+    });
+    return bookmark(this.head);
+  }
+}
 
 /** Object activation belongs to the footer; it must not select document content. */
 export function preserveLatexCaret(view: EditorView) {

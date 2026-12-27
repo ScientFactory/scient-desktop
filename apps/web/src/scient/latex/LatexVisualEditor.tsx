@@ -393,6 +393,7 @@ import {
 import { createVisualProjectionCache, visualProjectionCache } from "./visualProjectionCache";
 import { latexNavigationEntries } from "./latexNavigationEntries";
 import {
+  AfterDisplayCaret,
   enterLatexObjectBody,
   handleLatexObjectClick,
   preserveLatexCaret,
@@ -9634,14 +9635,12 @@ function LatexVisualEditorReady(
             // At a paragraph's end the insertion selects the new display. A view that shows it
             // selected opens its field and moves focus there, so the caret goes after it in
             // this same transaction.
-            const { selection, doc } = tr;
+            const { selection } = tr;
             if (
               selection instanceof NodeSelection &&
               selection.node.type.name === "latexDisplayMath"
             )
-              tr.setSelection(
-                caretBetweenObjects(view, selection.$to) ?? afterLocalEdit(doc, selection.from),
-              ).scrollIntoView();
+              tr.setSelection(new AfterDisplayCaret(selection.$to)).scrollIntoView();
             return true;
           })
           .run();
@@ -9701,6 +9700,20 @@ function LatexVisualEditorReady(
             focusInlineField(cell, event.shiftKey ? "end" : "start");
             return true;
           }
+        }
+        // Delete closes the empty line this caret stands on. Before text, ProseMirror would
+        // select the whole next block instead, and the next key would replace it.
+        const standing = view.state.selection;
+        if (
+          event.key === "Delete" &&
+          event.target === view.dom &&
+          standing instanceof AfterDisplayCaret &&
+          !caretBetweenObjects(view, standing.$head)
+        ) {
+          event.preventDefault();
+          const next = Selection.findFrom(standing.$head, 1, true);
+          if (next) view.dispatch(view.state.tr.setSelection(next).scrollIntoView());
+          return true;
         }
         // Two paragraphs are a blank line, which ends an argument TeX reads as short.
         const { $from } = view.state.selection;
