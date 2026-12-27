@@ -655,7 +655,7 @@
     },
     {
       "path": "apps/server/src/scient/skills/ScientSkillPolicy.ts",
-      "anchor": "rewritePluginChoices",
+      "anchor": "settlePluginChoices",
       "purpose": "Keep the skill choices made for a plugin with that plugin, not with another of the same name."
     },
     {
