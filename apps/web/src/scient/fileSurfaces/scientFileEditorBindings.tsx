@@ -56,6 +56,7 @@ export function useScientFileEditorBindings<Annotation>({
   surfaceRef,
   externalPersistence,
   externalBindings,
+  isReplaying,
   applyingExternal,
   editorSelectionFrameRef,
   reportEditorSelectionRef,
@@ -78,6 +79,8 @@ export function useScientFileEditorBindings<Annotation>({
     externalPersistence: MarkdownPersistenceLease | undefined;
     onExternalVersionApplied: ((version: number) => void) | undefined;
   }>;
+  /** Whether the change being made is this view's own Undo or Redo, replayed by another view. */
+  isReplaying?: (() => boolean) | undefined;
   applyingExternal: MutableRefObject<boolean>;
   editorSelectionFrameRef: MutableRefObject<number | null>;
   reportEditorSelectionRef: MutableRefObject<() => void>;
@@ -99,6 +102,18 @@ export function useScientFileEditorBindings<Annotation>({
   const reportExternalVersion = useStableCallback((version: number) =>
     externalBindings.current.onExternalVersionApplied?.(version),
   );
+  const replayedVersion = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notes which document version this view's own Undo or Redo made
+  useLayoutEffect(
+    () =>
+      isReplaying
+        ? externalPersistence?.subscribe(() => {
+            if (isReplaying())
+              replayedVersion.current = externalPersistence.getSnapshot().editVersion;
+          })
+        : undefined,
+    [externalPersistence, isReplaying],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings a new version of the file into the open editor, which holds its own text.
   useLayoutEffect(() => {
     if (editor === null || outsideSource === null) return;
@@ -110,9 +125,8 @@ export function useScientFileEditorBindings<Annotation>({
     if (changeEnd === null) return;
     const { draftSource, editVersion } = externalPersistence.getSnapshot();
     if (draftSource === outsideSource) reportExternalVersion(editVersion);
-    // Under the writer's hands it is their own Undo or Redo: the caret goes where it changed.
-    const surface = surfaceRef.current;
-    if (!surface?.contains(surface.ownerDocument.activeElement)) return;
+    // Only the writer's own Undo or Redo takes the caret to the change.
+    if (replayedVersion.current !== editVersion) return;
     const caret = pierrePosition(SourceText.from(editor.getText()), changeEnd);
     editor.setViewState({ selections: [{ start: caret, end: caret, direction: 0 }] });
   }, [
@@ -122,7 +136,6 @@ export function useScientFileEditorBindings<Annotation>({
     outsideSource,
     projectedSource,
     reportExternalVersion,
-    surfaceRef,
   ]);
   const readShownSource = useStableCallback(() => shownSource?.() ?? editor?.getText() ?? "");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers an external-projection applier with the editor persistence layer until unmount

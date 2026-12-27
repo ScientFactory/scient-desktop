@@ -2885,6 +2885,7 @@ function LatexSurface(
               <LatexVisualSourcePane
                 nativeHistoryGeneration={nativeHistoryGeneration}
                 onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
+                isReplaying={sharedSource?.isReplaying}
                 citationOpener={citationOpener}
                 threadRef={props.threadRef}
                 onCite={props.onCite}
@@ -2928,6 +2929,7 @@ function LatexSurface(
                 persistence={persistence}
                 nativeHistoryGeneration={nativeHistoryGeneration}
                 onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
+                isReplaying={sharedSource?.isReplaying}
                 environmentId={props.environmentId}
                 cwd={props.cwd}
                 relativePath={props.relativePath}

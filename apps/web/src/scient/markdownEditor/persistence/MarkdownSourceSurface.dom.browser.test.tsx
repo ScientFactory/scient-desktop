@@ -1131,14 +1131,16 @@ describe("Markdown source persistence integration", () => {
     lease.release();
   });
 
-  // regression: LaTeX took a clean outside change as a new file, whose editor opened without focus
-  it("keeps the caret and the focus in a .tex Source when the file changes elsewhere", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
+  /** A .tex Source on its own session, focused; `shared` as while Visual holds the one history. */
+  async function openTex(
+    fixture: ReturnType<typeof _createFixture>,
+    source: string,
+    shared = false,
+  ) {
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
     const file = { ...target, relativePath: "paper.tex" };
-    let disk = { source: "First line.\n\nSecond line.\n", revision: "r0" };
+    let disk = { source, revision: "r0" };
     const registry = new MarkdownPersistenceRegistry({
       checkpointStore: createTestCheckpointStore(),
       reconcile: documentReconcileStrategy,
@@ -1156,42 +1158,72 @@ describe("Markdown source persistence integration", () => {
     });
     const lease = registry.acquire(file, {
       relativePath: file.relativePath,
-      contents: disk.source,
+      contents: source,
       revision: disk.revision,
-      byteLength: disk.source.length,
+      byteLength: source.length,
       truncated: false,
     })!;
-    const save = () =>
-      act(async () => {
-        expect(await lease.flushNow()).toBe(true);
-      });
-    await _fixture.root0.rerender(
-      <MarkdownSourceSurface
-        persistence={lease}
-        {...file}
-        composerDraftTarget={threadRef}
-        resolvedTheme="light"
-        revealRequestId={0}
-        wordWrap={false}
-        onPostRender={() => {}}
-      />,
-    );
+    fixture.cleanup.defer(() => lease.release());
+    const show = () =>
+      fixture.root0.rerender(
+        <MarkdownSourceSurface
+          persistence={lease}
+          {...file}
+          composerDraftTarget={threadRef}
+          resolvedTheme="light"
+          revealRequestId={0}
+          wordWrap={false}
+          onPostRender={() => {}}
+          {...(shared ? { onSessionEdit: () => {}, isReplaying: () => false } : {})}
+        />,
+      );
+    await show();
     const textbox = page.getByRole("textbox").last();
     await expect.element(textbox).toHaveAttribute("contenteditable", "true");
     await userEvent.click(textbox, { position: { x: 300, y: 5 } });
-    await userEvent.keyboard(" ONE");
-    await save();
-    expect(disk.source).toBe("First line. ONE\n\nSecond line.\n");
+    return {
+      show,
+      draft: () => lease.getSnapshot().draftSource,
+      save: () =>
+        act(async () => {
+          expect(await lease.flushNow()).toBe(true);
+        }),
+      /** Another program writes the file, and the document takes it. */
+      outside: async (next: string) => {
+        disk = { source: next, revision: disk.revision + "outside" };
+        await act(() => lease.noteFreshnessHint("changed"));
+        await expect.poll(() => lease.getSnapshot().draftSource).toBe(next);
+      },
+      shown: () => fixture.container.querySelector("diffs-container")!.shadowRoot!.textContent,
+    };
+  }
 
-    disk = { source: "Added.\n\nFirst line. ONE\n\nChanged line.\n", revision: "outside" };
-    await act(() => lease.noteFreshnessHint("changed"));
-    const host = _fixture.container.querySelector("diffs-container")!;
-    await expect.poll(() => host.shadowRoot!.textContent).toContain("Changed line.");
-    expect(document.activeElement).toBe(host);
+  // regression: LaTeX took a clean outside change as a new file, whose editor opened without focus
+  it("keeps the caret and the focus in a .tex Source when the file changes elsewhere", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openTex(_fixture, "First line.\n\nSecond line.\n");
+    await userEvent.keyboard(" ONE");
+    await tex.save();
+    expect(tex.draft()).toBe("First line. ONE\n\nSecond line.\n");
+
+    await tex.outside("Added.\n\nFirst line. ONE\n\nChanged line.\n");
+    await expect.poll(tex.shown).toContain("Changed line.");
+    expect(document.activeElement).toBe(_fixture.container.querySelector("diffs-container"));
     await userEvent.keyboard(" TWO");
-    await save();
-    expect(disk.source).toBe("Added.\n\nFirst line. ONE TWO\n\nChanged line.\n");
-    lease.release();
+    await tex.save();
+    expect(tex.draft()).toBe("Added.\n\nFirst line. ONE TWO\n\nChanged line.\n");
+  });
+
+  // regression: any change that arrived while Source had the focus was taken for its own Undo
+  it("leaves the caret where it is when another program rewrites text typed before", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openTex(_fixture, "First line.\n\nLast line.\n", true);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{End} X");
+    await tex.save();
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}{Home}");
+    await tex.outside("First line.\n\nLast line. Y\n");
+    await userEvent.keyboard("!");
+    expect(tex.draft()).toBe("!First line.\n\nLast line. Y\n");
   });
 
   it("does not dismiss a detached source editor during a rename hold", async () => {

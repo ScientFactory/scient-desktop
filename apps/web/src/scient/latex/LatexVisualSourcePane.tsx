@@ -40,6 +40,7 @@ export function LatexVisualSourcePane(
     | "threadRef"
     | "onCite"
     | "onSessionEdit"
+    | "isReplaying"
     | "nativeHistoryGeneration"
   > & {
     reveal: LatexVisualSourceReveal;
