@@ -1,5 +1,6 @@
 import { fakeTimers } from "../../../test/render";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 import type { optimisticFileAtom } from "~/components/files/projectFilesQueryState";
 import {

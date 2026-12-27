@@ -1,4 +1,4 @@
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import type { optimisticFileAtom } from "~/components/files/projectFilesQueryState";
 import { documentViewSubscription } from "../markdownEditor/persistence/documentViewNotifications";
 
