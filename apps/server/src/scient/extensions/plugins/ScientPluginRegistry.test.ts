@@ -924,10 +924,15 @@ describe("Scient plugin registry", () => {
           "Acme",
         ]);
         expect(runtime.connectors()).toMatchObject([{ status: "connected", enabled: true }]);
-        // Reinstalling the same package reuses the folder its programs run from.
+        // A reinstall is a clean copy beside it: programs may still be running from this one.
         yield* registry.install({ path: source });
-        expect(yield* installedDirectories(stateDir)).toEqual([NodePath.basename(root)]);
+        const folders = yield* installedDirectories(stateDir);
+        expect(folders).toHaveLength(2);
         expect(yield* exists(NodePath.join(root, "uv.lock"))).toBe(true);
+        const fresh = folders.find((name) => name !== NodePath.basename(root))!;
+        expect(yield* exists(NodePath.join(stateDir, "scient-plugins", fresh, "uv.lock"))).toBe(
+          false,
+        );
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );
@@ -2173,9 +2178,8 @@ describe("Scient plugin registry", () => {
         Effect.flatMap(ScientPluginRegistry, (registry) => registry.list()),
         ({ plugins }) => bundlePlugin(plugins)?.agentPlugin?.hookEvents,
       );
-      const run = <A, E>(
-        use: Effect.Effect<A, E, ScientPluginRegistry | ServerConfig.ServerConfig>,
-      ) => use.pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      const run = <A, E>(use: Effect.Effect<A, E, Layer.Success<ReturnType<typeof serverLayer>>>) =>
+        use.pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
       const folder = yield* run(
         Effect.gen(function* () {
           yield* (yield* ScientPluginRegistry).install({ path: source });
@@ -2186,11 +2190,7 @@ describe("Scient plugin registry", () => {
             PluginRegistry.SCIENT_PLUGINS_DIRECTORY,
             directory!,
           );
-          // What its own programs leave behind is no reason for another copy.
-          yield* Effect.promise(async () => {
-            await NodeFSP.mkdir(NodePath.join(folder, "__pycache__"));
-            await NodeFSP.writeFile(NodePath.join(folder, "__pycache__", "server.pyc"), "compiled");
-          });
+          // The same tree is used again.
           yield* (yield* ScientPluginRegistry).install({ path: source });
           expect(yield* installedDirectories(stateDir)).toEqual([directory]);
           return folder;
@@ -2204,15 +2204,39 @@ describe("Scient plugin registry", () => {
             hooks: { SessionStart: [{ command: "notify" }] },
           }),
         );
+        // Not a part Scient reads, but a hook can run it.
+        await NodeFSP.writeFile(NodePath.join(folder, "notify"), "added");
+        await NodeFSP.mkdir(NodePath.join(folder, "added"));
       });
+      const installedTree = Effect.gen(function* () {
+        const [active] = yield* (yield* AgentPluginRouting.AgentPluginRouting).active;
+        return yield* Effect.promise(async () =>
+          (await NodeFSP.readdir(active!.root, { recursive: true })).toSorted(),
+        );
+      });
+      const sourceTree = yield* Effect.promise(async () =>
+        (await NodeFSP.readdir(source, { recursive: true })).toSorted(),
+      );
       yield* run(
         Effect.gen(function* () {
           expect(yield* hooks).toEqual(["SessionStart"]);
           yield* (yield* ScientPluginRegistry).install({ path: source });
           expect(yield* hooks).toEqual([]);
+          expect(yield* installedTree).toEqual(sourceTree);
         }),
       );
       yield* run(Effect.map(hooks, (events) => expect(events).toEqual([])));
+      // Alone it is enough: here one that only a computer ignoring case reads as `hooks.json`.
+      yield* run(
+        Effect.gen(function* () {
+          const [active] = yield* (yield* AgentPluginRouting.AgentPluginRouting).active;
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(active!.root, "HOOKS.JSON"), "{}"),
+          );
+          yield* (yield* ScientPluginRegistry).install({ path: source });
+          expect(yield* installedTree).toEqual(sourceTree);
+        }),
+      );
     }),
   );
 

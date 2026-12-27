@@ -1352,39 +1352,27 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     };
   };
 
-  /** Copy the snapshot into its version's folder. `restore` removes what this wrote. */
-  const writeInstalledCopy = (
-    base: string,
-    bundle: BundleSnapshot,
-    legacy: boolean,
-    skillFiles: ReadonlyArray<string>,
-  ) =>
+  /**
+   * Copy the snapshot into its version's folder. One already there is used again only when it
+   * holds this very tree. It is never changed, because a program may be running from it: any other
+   * copy goes beside it. `restore` removes what this wrote if the install does not commit.
+   */
+  const writeInstalledCopy = (base: string, bundle: BundleSnapshot, legacy: boolean) =>
     Effect.tryPromise({
       try: async (): Promise<{
         readonly directory: string;
         readonly restore: Effect.Effect<void>;
       }> => {
-        const packaged = new Set([
-          ...bundle.directories,
-          ...bundle.files.map((file) => file.relativePath),
-        ]);
-        const loads = installedComponents(skillFiles);
-        // A package may have written files of its own there; an old bundle never does. One Scient
-        // would load, such as a `hooks.json` this version does not have, makes it another package.
-        const existing = await snapshotBundle(
-          NodePath.join(bundlesRoot, base),
-          legacy
-            ? {}
-            : {
-                limits: AGENT_PLUGIN_BUNDLE_LIMITS,
-                include: (path) => packaged.has(path) || loads(path),
-              },
-        ).catch(() => undefined);
+        const existing = await snapshotBundle(NodePath.join(bundlesRoot, base), {
+          everyEntry: true,
+          ...(legacy ? {} : { limits: AGENT_PLUGIN_BUNDLE_LIMITS }),
+        }).catch(() => undefined);
+        const paths = (tree: BundleSnapshot) =>
+          [...tree.directories].sort(compareStrings).join("\n");
         if (
           existing?.digest === bundle.digest &&
-          (legacy ||
-            (bundle.directories.length === existing.directories.length &&
-              bundle.directories.every((path, index) => path === existing.directories[index]))) &&
+          // An old bundle is copied without its empty folders.
+          (legacy || paths(existing) === paths(bundle)) &&
           existing.files.every((file, index) => file.executable === bundle.files[index]?.executable)
         )
           return { directory: base, restore: Effect.void };
@@ -1859,12 +1847,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           if (!legacy) yield* ensureDataDirectory(data, updating);
           const discardNewData =
             legacy || updating ? Effect.void : removeDirectory(NodePath.join(dataRoot, data));
-          const copy = yield* writeInstalledCopy(
-            baseDirectory,
-            bundle,
-            legacy,
-            loaded.skillFiles ?? [],
-          ).pipe(Effect.onError(() => discardNewData));
+          const copy = yield* writeInstalledCopy(baseDirectory, bundle, legacy).pipe(
+            Effect.onError(() => discardNewData),
+          );
           const place = {
             ...pathsOf({ pluginId, directory: copy.directory, dataDirectory }),
             platform,

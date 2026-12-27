@@ -68,6 +68,8 @@ export interface SnapshotOptions {
   readonly limits?: BundleLimits;
   /** Read only the entries (and the folders' contents) this admits; skip the rest unread. */
   readonly include?: (relativePath: string) => boolean;
+  /** Read version-control and Finder metadata too, to tell whether a tree holds anything more. */
+  readonly everyEntry?: boolean;
   /**
    * `inside` takes a link that resolves within the bundle as a copy of what it points to, and
    * leaves out any other without reading its target. By default a link refuses the bundle.
@@ -312,7 +314,7 @@ export async function snapshotBundle(
 
     for (const name of names.sort(compareStrings)) {
       checkAborted();
-      if (IGNORED_ENTRY_NAMES[name] === true) continue;
+      if (options.everyEntry !== true && IGNORED_ENTRY_NAMES[name] === true) continue;
       const relativePath = prefix === "" ? name : `${prefix}/${name}`;
       if (options.include !== undefined && !options.include(relativePath)) continue;
       if (name.includes("\\")) {
