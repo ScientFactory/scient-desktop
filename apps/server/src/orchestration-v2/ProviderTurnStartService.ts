@@ -4181,21 +4181,28 @@ export const layer: Layer.Layer<
               : preparedUserText;
           const text = slashCommand ? preparedUserText : withInlineContext(context, requestText);
           let ranBareCommand = false;
+          // SCIENT-FORK:START — A native command must not receive the automatic catalog as
+          // arguments. Keep selected skills in the comparison and the full prompt for a miss.
+          const commandText = usesRuntimeInstruction
+            ? preparedUserText
+            : (preparedSkills.textWithoutCatalogMarker ?? preparedUserText);
+          // SCIENT-FORK:END
           // A command may ignore its arguments, so anything added to the user's words (a file, a
           // joined steer, context) needs the full prompt.
           const commandName =
-            prompted &&
+            (prompted || commandText !== preparedUserText) &&
             !turnInput.resume &&
             !compact &&
             turnInput.message.attachments.length === 0 &&
-            preparedUserText === providerMessage.text
-              ? groupedCommandName(preparedUserText)
+            commandText === providerMessage.text
+              ? groupedCommandName(commandText)
               : undefined;
-          // The cached list only spares a path the adapter's live lookup, which has the final say.
+          // SCIENT-FORK: With only a trailing catalog, the adapter already sees a leading slash
+          // and can run a live command even when it has not reached the cached list yet.
           const bareCommand =
-            commandName !== undefined && (yield* isCachedCommand(commandName))
+            commandName !== undefined && (!prompted || (yield* isCachedCommand(commandName)))
               ? {
-                  text: preparedUserText,
+                  text: commandText,
                   onSend: Effect.sync(() => {
                     ranBareCommand = true;
                     inlineDeliveredHandoffs =

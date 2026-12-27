@@ -252,7 +252,7 @@ describe("Spec: Queue and Holds", () => {
   it.effect.each([
     { outcome: "sends the queued message after the limit", name: "once" },
     { outcome: "sends the queued message after the limit, asked twice,", name: "twice" },
-    { outcome: "keeps a later Stop's hold", name: "stopped" },
+    { outcome: "preserves a later Stop until the next continuation", name: "stopped" },
   ] as const)("$outcome when the rewind fails", ({ name }) => {
     const stopped = name === "stopped";
     const story = Story.make({

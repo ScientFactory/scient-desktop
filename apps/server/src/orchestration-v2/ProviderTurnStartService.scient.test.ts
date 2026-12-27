@@ -4,6 +4,8 @@ import { assert, it } from "@effect/vitest";
 import { skillReleaseKey } from "@scientfactory/scient-skills";
 import {
   CheckpointScopeId,
+  ContextHandoffId,
+  ContextTransferId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -38,6 +40,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.ts";
 import * as ScientSkillSession from "../scient/skills/ScientSkillSession.ts";
@@ -88,10 +91,13 @@ const registryLayer = McpSessionRegistry.layer.pipe(
 type PreparationChange = "stop-requested" | "run-interrupted" | "attempt-superseded";
 
 /**
- * One codex run with an explicitly selected skill. Its skill planner can change the
+ * One run with a Scient skill. Its skill planner can change the
  * run mid-preparation, after the scope is prepared and before `shouldStartProviderTurn`.
  */
-const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edit" | "cancel") {
+const makeStartFixture = Effect.fnUntraced(function* (
+  steer?: "unchanged" | "edit" | "cancel",
+  command?: { text: string; context: boolean; live: boolean; selected?: boolean },
+) {
   const now = DateTime.makeUnsafe("2026-11-18T12:00:00Z");
   const threadId = ThreadId.make("thread:skill-start");
   const runId = RunId.make("run:skill-start");
@@ -99,8 +105,8 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
   const attemptId = RunAttemptId.make("attempt:skill-start");
   const providerThreadId = ProviderThreadId.make("provider-thread:skill-start");
   const providerSessionId = ProviderSessionId.make("session:skill-start");
-  const instanceId = ProviderInstanceId.make("codex");
-  const driver = ProviderDriverKind.make("codex");
+  const driver = ProviderDriverKind.make(command ? "opencode" : "codex");
+  const instanceId = ProviderInstanceId.make(driver);
   const checkpointScopeId = CheckpointScopeId.make("scope:skill-start");
   const messageId = MessageId.make("message:skill-start");
   const providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] = {
@@ -148,7 +154,12 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
       interactionMode: "default",
       createdBy: "user",
       creationSource: "web",
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: threadId,
+        sideChat: command?.context === true,
+      },
       forkedFrom: null,
       activeProviderThreadId: providerThreadId,
       branch: null,
@@ -204,9 +215,9 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
         runId,
         nodeId: rootNodeId,
         role: "user",
-        text: `Continue $${release.name}`,
+        text: command?.text ?? `Continue $${release.name}`,
         attachments: [],
-        selectedScientSkillNames: [release.name],
+        selectedScientSkillNames: command && !command.selected ? [] : [release.name],
         streaming: false,
         createdBy: "user",
         creationSource: "web",
@@ -231,7 +242,26 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
     ],
     providerSessions: [],
     providerTurns: [],
-    contextHandoffs: [],
+    contextHandoffs: command?.context
+      ? [
+          {
+            id: ContextHandoffId.make("side-chat-context"),
+            transferId: ContextTransferId.make("side-chat-fork"),
+            threadId,
+            targetRunId: runId,
+            fromProviderThreadIds: [],
+            toProviderThreadId: providerThreadId,
+            coveredRunOrdinals: { from: 1, to: 1 },
+            strategy: "manual_context",
+            status: "ready",
+            summaryMessageId: null,
+            summaryText: "Earlier history",
+            createdByProviderInstanceId: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ]
+      : [],
     contextTransfers: [],
     turnItems: [],
     visibleTurnItems: [],
@@ -261,6 +291,8 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
       ],
     }));
   }
+  const catalogDelivery: string[] = [];
+  const commands: string[] = [];
   const offeredText = yield* Ref.make<string | undefined>(undefined);
   const plannedChange = yield* Ref.make<PreparationChange | undefined>(undefined);
   const stopRequested = yield* Ref.make(false);
@@ -313,8 +345,13 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
     events: Stream.never,
     ensureThread: () => Effect.succeed(providerThread),
     resumeThread: () => Effect.die("unused resumeThread"),
-    startTurn: ({ message }) =>
+    startTurn: ({ message, bareCommand }) =>
       publishedScope.pipe(
+        Effect.tap(() => {
+          if (!bareCommand) return Effect.void;
+          commands.push(bareCommand.text);
+          return command?.live ? bareCommand.onSend : Effect.void;
+        }),
         Effect.tap(() => Ref.set(offeredText, message.text)),
         Effect.flatMap((scope) => Ref.update(offeredScopes, (scopes) => [...scopes, scope])),
       ),
@@ -416,6 +453,23 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open: () => Effect.succeed(session),
         }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([
+            {
+              instanceId,
+              driver,
+              enabled: true,
+              installed: true,
+              status: "ready" as const,
+              version: null,
+              auth: { status: "authenticated" as const },
+              checkedAt: "2026-01-01T00:00:00Z",
+              models: [],
+              skills: [],
+              slashCommands: command?.context ? [{ name: "git/hello" }] : [],
+            },
+          ]),
+        }),
         Layer.mock(ProviderAuthService.ProviderAuthService)({
           tryHandlePromptCommand: () => Effect.succeed(false),
         }),
@@ -429,6 +483,7 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
           forkBaseline: () => Effect.succeed(Effect.void),
         }),
         Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {
+          observeSkills: (_id, _scope, delivery) => catalogDelivery.push(delivery),
           runStarted: () => Effect.void,
           turnCompleted: () => Effect.void,
           runSettled: () => Effect.void,
@@ -482,7 +537,7 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
                     description: release.description,
                     origin: release.origin,
                     activationScope: "user" as const,
-                    invocationPolicy: "explicit" as const,
+                    invocationPolicy: command ? ("automatic" as const) : ("explicit" as const),
                   },
                 ],
                 releases: new Map([[skillReleaseKey(release), release]]),
@@ -497,6 +552,8 @@ const makeStartFixture = Effect.fnUntraced(function* (steer?: "unchanged" | "edi
     start: Effect.gen(function* () {
       yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
     }).pipe(Effect.provide(layer)),
+    commands,
+    catalogDelivery,
     plannedChange,
     publishedScope,
     offeredScopes: Ref.get(offeredScopes),
@@ -550,5 +607,45 @@ it.effect.each(["unchanged", "edit", "cancel"] as const)(
         (yield* fixture.offeredScopes).map((scope) => scope?.skills.map((skill) => skill.name)),
         [steer === "unchanged" ? [release.name] : []],
       );
+    }).pipe(provideFixture),
+);
+
+it.effect.each([false, true])(
+  "offers OpenCode a grouped command without the catalog, cached with pending history: %s",
+  (context) =>
+    Effect.gen(function* () {
+      const text = "/git/hello WORLD";
+      const fixture = yield* makeStartFixture(undefined, { text, context, live: true });
+      yield* fixture.start;
+      assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
+      assert.deepEqual(fixture.commands, [text]);
+      assert.deepEqual(fixture.catalogDelivery, []);
+    }).pipe(provideFixture),
+);
+
+it.effect.each([
+  { text: "/git/hello WORLD", selected: false, context: true, candidate: true },
+  { text: "/tmp/report.pdf", selected: false, context: true, candidate: false },
+  { text: "/tmp/report.pdf", selected: false, context: false, candidate: true },
+  { text: "/git/hello WORLD", selected: true, context: true, candidate: false },
+])(
+  "keeps the prompt for $text with context=$context and selection=$selected",
+  ({ text, selected, context, candidate }) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeStartFixture(undefined, {
+        text,
+        context,
+        live: false,
+        selected,
+      });
+      yield* fixture.start;
+      assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
+      assert.deepEqual(fixture.commands, candidate ? [text] : []);
+      const offered = (yield* fixture.offeredText)!;
+      if (context) assert.include(offered, "Earlier history");
+      assert.include(offered, text);
+      assert.include(offered, "[Scient skills for this turn");
+      if (selected) assert.include(offered, "selected by the user");
+      assert.deepEqual(fixture.catalogDelivery, ["delivered"]);
     }).pipe(provideFixture),
 );
