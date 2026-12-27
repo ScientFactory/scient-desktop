@@ -1476,8 +1476,28 @@ describe("connector OAuth sign-in", () => {
       });
       expect(yield* challenges).toEqual([said]);
       expect((yield* first.runtime.list()).connectors).toMatchObject([
-        { auth: { type: "oauth" }, status: "needs-auth" },
+        { auth: { type: "oauth", refusedCall: true }, status: "needs-auth" },
       ]);
+      // The person's own retry is, where the handshake still asks for no sign-in.
+      const retry = first.runtime.update({ connectorId, withoutSignIn: true });
+      vendor.allowAnonymous = false;
+      expect((yield* Effect.flip(retry)).message).toBe(
+        "127.0.0.1 asks for sign-in. Sign in to use it.",
+      );
+      expect((yield* first.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth", refusedCall: true }, status: "needs-auth" },
+      ]);
+      vendor.allowAnonymous = true;
+      const asked = vendor.requests.length;
+      yield* retry;
+      // One handshake and no call again: the next call says the rest.
+      expect(vendor.requests.slice(asked).filter((sent) => sent.startsWith("POST"))).toEqual([
+        "POST /secure/mcp none",
+      ]);
+      expect((yield* first.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "none" }, status: "connected" },
+      ]);
+      expect(yield* refused(2)).toContain("sign in");
       // After a restart too: what the refused call said is kept with the connector.
       const harness = yield* makeHarness();
       harness.delivered.add(connectorId);
@@ -1491,9 +1511,13 @@ describe("connector OAuth sign-in", () => {
       });
       // Signing in again starts there as well, instead of dropping the sign-in it has.
       expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
-      expect((yield* harness.runtime.list()).connectors).toMatchObject([
-        { auth: { type: "oauth" }, status: "connected" },
-      ]);
+      const signedInAgain = (yield* harness.runtime.list()).connectors[0];
+      expect(signedInAgain).toMatchObject({ auth: { type: "oauth" }, status: "connected" });
+      // With a sign-in there is nothing to try without one.
+      expect(signedInAgain?.auth).not.toHaveProperty("refusedCall");
+      expect(
+        (yield* Effect.flip(harness.runtime.update({ connectorId, withoutSignIn: true }))).message,
+      ).toBe("127.0.0.1 can't be tried without sign-in.");
       // What it said was about that address.
       yield* harness.runtime.update({ connectorId, url: `${vendor.base}/secure/mcp/moved` });
       expect(yield* challenges).toEqual([undefined]);
@@ -2050,7 +2074,7 @@ describe("connector extra headers", () => {
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(saved);
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
-        { auth: { type: "oauth" }, status: "needs-auth" },
+        { auth: { type: "oauth", refusedCall: true }, status: "needs-auth" },
       ]);
     }).pipe(Effect.provide(testLayer)),
   );

@@ -399,6 +399,9 @@ const authSummary = (auth: ConnectorAuthRecord): ConnectorAuthSummary => {
         usesOwnClient: auth.usesOwnClient,
         ...(auth.issuer === undefined ? {} : { issuer: auth.issuer }),
         ...(auth.scopes === undefined ? {} : { scopes: auth.scopes }),
+        ...(auth.challenge !== undefined && auth.credentialRef === undefined
+          ? { refusedCall: true as const }
+          : {}),
       };
     case "credential":
       return {
@@ -657,6 +660,9 @@ const lostGrantMessage = (record: Pick<ConnectorRecord, "displayName">) =>
 
 const ACCESS_CHANGED = "Access to this connector changed in Scient.";
 const CALL_ACCESS_CHANGED = `${ACCESS_CHANGED} Scient stopped waiting. The call's outcome is unknown. Check the service before retrying.`;
+
+const changedWhileChecked = (record: Pick<ConnectorRecord, "displayName">) =>
+  `${record.displayName} changed while it was being checked. Try again.`;
 
 const movedSignInMessage = (record: Pick<ConnectorRecord, "displayName">) =>
   `Sign in again to use ${record.displayName} at its new address.`;
@@ -3354,7 +3360,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         "invalid-input",
         (yield* connectWithoutSignIn(record))
           ? `${record.displayName} does not require sign-in; it is now connected.`
-          : `${record.displayName} changed while it was being checked. Try again.`,
+          : changedWhileChecked(record),
       );
     }
     if (probe.type !== "auth-required" && probe.type !== "open")
@@ -4112,12 +4118,43 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       record.auth.credentialRef !== undefined
     )
       return;
-    // A request it refused showed that its open handshake proves nothing, whatever a save changes.
+    // A request it refused showed that its open handshake proves nothing, whatever a save
+    // changes. Trying it again is the person's own act (`tryWithoutSignIn`), not a save's.
     if (record.auth.challenge !== undefined) return;
     const { probe, secrets } = yield* handshakeWithoutSignIn(record);
     if (probe.type === "open") yield* connectWithoutSignIn(record);
     else if (probe.type !== "auth-required")
       yield* failed(probeFailure(probe, record.displayName, secrets).message);
+  });
+
+  /**
+   * The person's retry of a connector whose request was refused though its handshake asks for no
+   * sign-in: the headers may have been what it lacked, or the service may have opened. One
+   * handshake; no tool call is repeated, and the next one says the rest.
+   */
+  const tryWithoutSignIn = Effect.fn("ConnectorRuntime.tryWithoutSignIn")(function* (
+    connectorId: ConnectorId,
+  ) {
+    const record = yield* requireRecord(connectorId);
+    if (
+      record.status !== "needs-auth" ||
+      record.auth.type !== "oauth" ||
+      record.auth.challenge === undefined ||
+      record.auth.credentialRef !== undefined
+    )
+      return yield* extensionsError(
+        "invalid-input",
+        `${record.displayName} can't be tried without sign-in.`,
+      );
+    const { probe, secrets } = yield* handshakeWithoutSignIn(record);
+    if (probe.type === "auth-required")
+      return yield* extensionsError(
+        "sign-in-failed",
+        `${record.displayName} asks for sign-in. Sign in to use it.`,
+      );
+    if (probe.type !== "open") return yield* probeFailure(probe, record.displayName, secrets);
+    if (!(yield* connectWithoutSignIn(record)))
+      return yield* extensionsError("invalid-input", changedWhileChecked(record));
   });
 
   const test: ConnectorRuntimeShape["test"] = (input) => runTest(input);
@@ -5020,6 +5057,19 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         const saved = yield* setHeaders(input.connectorId, input.headers);
         // The headers are saved whatever the service says of them now.
         return yield* recheckWithHeaders(saved).pipe(Effect.ignore);
+      }
+      if (input.withoutSignIn === true) {
+        if (
+          Object.entries(input).some(
+            ([key, value]) =>
+              value !== undefined && key !== "connectorId" && key !== "withoutSignIn",
+          )
+        )
+          return yield* extensionsError(
+            "invalid-input",
+            "Try it without sign-in separately from other changes.",
+          );
+        return yield* tryWithoutSignIn(input.connectorId);
       }
       if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {
