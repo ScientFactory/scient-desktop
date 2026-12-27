@@ -7612,41 +7612,6 @@ function writtenDisplay(node: JSONContent, body: LatexVisualDocument): { lockedS
     : {};
 }
 
-/** Review may target literal prose in a statement with locked math siblings.
- * Reproduce the statement reader's locks before comparing the entire body.
- * Only the unmodified paragraph reader determines the character offsets. */
-export function statementReviewRange(
-  block: LatexVisualSourceBlock,
-  from: number,
-  to: number,
-  setup: LatexVisualSetup,
-) {
-  if (block.node.type !== "latexScientific" || block.node.attrs?.layout) return null;
-  const range = scientificSourceRanges(block.source, setup);
-  if (!range) return null;
-  const body = projectLatexVisualDocument(block.source.slice(range.from, range.to), 1, setup);
-  const locked = lockUnsupportedMath(body.content.content ?? [], setup, body);
-  const nodes = block.node.content;
-  if (
-    body.rawBlocks ||
-    !nodes ||
-    nodes.length !== body.blocks.length ||
-    locked.length !== nodes.length ||
-    nodes.some((node, i) => latexVisualNodeSignature(node) !== latexVisualNodeSignature(locked[i]!))
-  )
-    return null;
-  const paragraph = body.blocks[0];
-  if (nodes.length !== 1 || !paragraph || paragraph.node.type !== "paragraph") return null;
-  const start = block.from + range.from;
-  return latexVisualNodeSourceRange(
-    { ...paragraph, from: start + paragraph.from, to: start + paragraph.to },
-    from - 1,
-    to - 1,
-    setup,
-    1,
-  );
-}
-
 interface StatementUnit {
   readonly key: string;
   readonly locked: boolean;

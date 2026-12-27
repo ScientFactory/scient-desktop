@@ -567,12 +567,6 @@ function check(
   key = ENTER,
 ) {
   it(name, async () => {
-    const focus = PANEL_FOCUS.get(name);
-    if (focus) {
-      await activatePanel(fixture.source, command, focus, false);
-      await activatePanel(fixture.source, command, focus, true);
-      return;
-    }
     const focused = await activate(fixture, command, FIRST[0]!, false, key);
     if (expected) expect(focused.kind).toBe(expected);
     expect(await activate(fixture, command, FIRST[0]!, true, key)).toEqual(focused);
@@ -612,47 +606,6 @@ const LIKE_THEOREM = new Set(
     (name) => "Insert › Theorems & proofs › " + name,
   ),
 );
-// These commands open controls, so the next character must stay out of the document.
-const PANEL_FOCUS = new Map([
-  ["Document › Writing checks", "Language or search mode"],
-  ["Document › Local review", "Local review"],
-  ["Document › Local suggestions", "Local suggestions"],
-]);
-
-async function activatePanel(source: string, command: Command, focus: string, together: boolean) {
-  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-  await using mounted = await mount(source);
-  await atCaret(mounted.editor);
-  const selection = mounted.editor.state.selection;
-  await reachMenuItem(command.path);
-  using keys = recordKeys();
-  if (together) await batch([...ENTER, ...typing("q")]);
-  else {
-    await batch(ENTER);
-    await settled(1);
-    await batch(typing("q"));
-  }
-  const panel = page.getByRole("region", { name: command.path.at(-1)!, exact: true }).element();
-  expect(panel.checkVisibility()).toBe(true);
-  expect(keys.states).toHaveLength(2);
-  expect(keys.states[1]?.split("|")[0]).toBe(focus);
-  expect(panel.contains(document.activeElement)).toBe(true);
-  expect(mounted.editor.state.selection.eq(selection)).toBe(true);
-  expect(mounted.shown.source).toBe(source);
-
-  if (together) await batch([...ESCAPE, ...MID]);
-  else {
-    await batch(ESCAPE);
-    await settled(1);
-    await batch(MID);
-  }
-  expect(panel.checkVisibility()).toBe(false);
-  expect(placeKind()).toBe("caret");
-  await act(() => {
-    mounted.finish();
-  });
-  expect(mounted.shown.source).toBe(source.replace("Before", "BeforeMid"));
-}
 
 describe("writing menu commands", async () => {
   const seen = new Set<string>();
@@ -681,9 +634,7 @@ describe("writing menu commands", async () => {
       }
     }
   }
-  expect(
-    [...NO_FIELD, ...MENU_INPUTS, ...PANEL_FOCUS.keys()].filter((name) => !seen.has(name)),
-  ).toEqual([]);
+  expect([...NO_FIELD, ...MENU_INPUTS].filter((name) => !seen.has(name))).toEqual([]);
 });
 
 /** Selects the object the tools belong to. */
