@@ -69,6 +69,15 @@ import {
   workspaceFoldersTestLayer,
 } from "../../testkit/CheckpointFixtures.ts";
 
+// SCIENT-FORK:START checkpoint-settlement
+import * as SqlError from "effect/sql/SqlError";
+import { makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
+import {
+  CheckpointCaptureFinalAttempt,
+  isCheckpointSettlementPending,
+} from "./scient-fork/CheckpointCaptureFinalAttempt.ts";
+// SCIENT-FORK:END checkpoint-settlement
+
 // `git -C <cwd> -c <config> log ...` reads as `log`.
 const gitSubcommand = (args: ReadonlyArray<string>) => {
   let index = 0;
@@ -202,6 +211,128 @@ const seedCaptureContext = (input: {
   });
 
 it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
+  // SCIENT-FORK:START checkpoint-settlement
+  it.effect.each([
+    { scenario: "rejected", retry: false },
+    { scenario: "missing-scope", retry: false },
+    { scenario: "legacy-missing-scope", retry: false },
+    { scenario: "legacy", retry: true },
+    { scenario: "stop", retry: true },
+    { scenario: "locked", retry: true },
+    { scenario: "full", retry: true },
+  ] as const)("final checkpoint settlement ($scenario) retries=$retry", ({ scenario, retry }) =>
+    Effect.gen(function* () {
+      const key = `settlement-${scenario}`;
+      const threadId = ThreadId.make(`thread:${key}`);
+      const runId = RunId.make(`run:${key}`);
+      const scopeId = CheckpointScopeId.make(`scope:${key}`);
+      const rootNodeId = NodeId.make(`node:${key}`);
+      const providerThreadId = ProviderThreadId.make(`provider-thread:${key}`);
+      const now = yield* DateTime.now;
+      const status = scenario.startsWith("legacy") ? "waiting" : "completed";
+      yield* seedCaptureContext({
+        key,
+        threadId,
+        rootNodeId,
+        scopeId,
+        providerThreadId,
+        now,
+        run: makeRun(threadId, runId, now, {
+          providerThreadId,
+          rootNodeId,
+          status,
+          completedAt: status === "completed" ? now : null,
+        }),
+        nodeStatus: status,
+        readyBaseline: makeCheckpoint(threadId, scopeId, 0, now, { nodeId: rootNodeId }),
+      });
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      if (scenario === "stop") {
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        yield* projections.apply(
+          turnItemUpdatedEvent(
+            `event:${key}:stop`,
+            makeTurnItem(
+              threadId,
+              ids.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
+              now,
+              {
+                type: "run_interrupt_request",
+                runId,
+                nodeId: rootNodeId,
+                providerThreadId,
+                message: "Stopped by user",
+              },
+            ),
+          ),
+        );
+      }
+      const sink = yield* EventSink.EventSinkV2;
+      const capture = CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
+        service.execute({
+          threadId,
+          runId,
+          scopeId: scenario.endsWith("missing-scope")
+            ? CheckpointScopeId.make("scope:absent")
+            : scopeId,
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.fresh(CheckpointCaptureService.layer).pipe(
+            Layer.provide(
+              decoratedCheckpointServiceLayer({
+                capture: () =>
+                  Effect.fail(
+                    new CheckpointService.CheckpointCaptureError({
+                      scopeId,
+                      cause: "capture failed",
+                    }),
+                  ),
+              }),
+            ),
+          ),
+        ),
+        Effect.provideService(CheckpointCaptureFinalAttempt, true),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const code = scenario === "locked" ? 5 : scenario === "full" ? 13 : undefined;
+      const failure =
+        code === undefined
+          ? yield* Effect.acquireUseRelease(
+              sql.unsafe(`CREATE TRIGGER reject_checkpoint BEFORE INSERT ON orchestration_v2_projection_checkpoints
+              WHEN NEW.app_run_ordinal = 1 BEGIN SELECT RAISE(ABORT, 'Could not write checkpoint'); END;`),
+              () => Effect.flip(capture),
+              () => sql.unsafe("DROP TRIGGER reject_checkpoint").pipe(Effect.orDie),
+            )
+          : yield* capture.pipe(
+              Effect.provideService(EventSink.EventSinkV2, {
+                ...sink,
+                commitCommand: ({ events }) =>
+                  Effect.fail(
+                    new EventSink.EventSinkWriteError({
+                      eventCount: events.length,
+                      cause: new SqlError.SqlError({
+                        reason: SqlError.classifySqliteError({ errcode: code, errno: code }),
+                      }),
+                    }),
+                  ),
+              }),
+              Effect.flip,
+            );
+      assert.equal(isCheckpointSettlementPending(failure), retry);
+      if (retry) yield* capture;
+      const { run } = yield* projections.getCheckpointCaptureContext(threadId, { runId, scopeId });
+      assert.equal(run?.status, scenario === "stop" ? "interrupted" : "completed");
+      if (retry) {
+        const { checkpoints } = yield* projections.getThreadRecords(threadId, ["checkpoints"]);
+        assert.equal(checkpoints.find((entry) => entry.id === run?.checkpointId)?.status, "error");
+      } else {
+        assert.isNull(run?.checkpointId);
+      }
+    }),
+  );
+  // SCIENT-FORK:END checkpoint-settlement
+
   it.effect.each([{ ordinal: 1 }, { ordinal: 128 }])(
     "captures without decoding history or losing newer delegated completion, ordinal=$ordinal",
     ({ ordinal }) =>

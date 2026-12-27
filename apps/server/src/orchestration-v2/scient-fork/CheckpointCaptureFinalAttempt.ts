@@ -1,8 +1,8 @@
 /**
  * A run awaiting its turn-end capture holds the queue and Send: a `completed` run without a
  * checkpoint, or a legacy `waiting` run. On the final attempt, settle non-Git failures as an error
- * checkpoint without touching the workspace; if settlement itself fails, keep retrying past the
- * limit until committed or no longer awaiting capture.
+ * checkpoint without touching the workspace. A run already completed can also release the queue
+ * through T3's failed capture reaction if that checkpoint cannot be written.
  */
 import {
   CommandId,
@@ -20,7 +20,9 @@ import type {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 
 import { checkpointRefForScopeOrdinal } from "../CheckpointService.ts";
 import type * as EventSink from "../EventSink.ts";
@@ -47,15 +49,28 @@ export class CheckpointSettlementPendingError extends Schema.TaggedError<Checkpo
 
 const isCheckpointSettlementPendingError = Schema.is(CheckpointSettlementPendingError);
 
-/** True when a failure, through its wrapping causes, is an outstanding settlement. */
-export const isCheckpointSettlementPending = (failure: unknown): boolean => {
+const hasCause = (failure: unknown, matches: (cause: unknown) => boolean): boolean => {
   let current = failure;
   for (let depth = 0; depth < 8 && typeof current === "object" && current !== null; depth++) {
-    if (isCheckpointSettlementPendingError(current)) return true;
+    if (matches(current)) return true;
     current = (current as { readonly cause?: unknown }).cause;
   }
   return false;
 };
+
+export const isCheckpointSettlementPending = (failure: unknown): boolean =>
+  hasCause(failure, isCheckpointSettlementPendingError);
+
+const SQLITE_FULL = 13;
+const isRetryableWrite = (failure: unknown) =>
+  hasCause(
+    failure,
+    (cause) =>
+      SqlError.isSqlError(cause) &&
+      (cause.isRetryable ||
+        (Predicate.hasProperty(cause.reason.cause, "errcode") &&
+          cause.reason.cause.errcode === SQLITE_FULL)),
+  );
 
 interface CaptureTarget {
   readonly threadId: ThreadId;
@@ -82,7 +97,7 @@ interface SettlementDependencies {
 /**
  * Gives a run still awaiting capture an `error` checkpoint, completing a legacy `waiting` run and
  * interrupting one a Stop reached. The repeated run update releases what waited behind the
- * capture. False when nothing awaits it.
+ * capture. Return false to let the worker fail the capture.
  */
 const settleWaitingRun = Effect.fnUntraced(function* (
   deps: SettlementDependencies,
@@ -118,6 +133,7 @@ const settleWaitingRun = Effect.fnUntraced(function* (
     rootNode !== undefined && scope !== undefined && providerThread !== undefined
       ? { rootNode, scope, providerThread }
       : undefined;
+  if (!settlesRun && checkpointTarget === undefined) return false;
   const checkpoint: OrchestrationV2Checkpoint | undefined =
     checkpointTarget === undefined
       ? undefined
@@ -150,7 +166,7 @@ const settleWaitingRun = Effect.fnUntraced(function* (
   // As in the capture itself, never replay this snapshot's delegated completion.
   const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } = run;
   const nodeId = rootNode?.id;
-  yield* eventSink.commitCommand({
+  const commit = eventSink.commitCommand({
     commandId,
     threadId: target.threadId,
     commandType: "checkpoint.capture",
@@ -248,14 +264,22 @@ const settleWaitingRun = Effect.fnUntraced(function* (
           ]),
     ],
   });
-  return true;
+  // A Stop or legacy run still needs its terminal update. A completed run without a
+  // checkpoint needs the outbox to fail so the orchestrator reacts after capture.
+  return yield* commit.pipe(
+    Effect.as(checkpoint !== undefined || stopRequest !== undefined),
+    Effect.catchIf(
+      (cause) => !settlesRun && !isRetryableWrite(cause),
+      () => Effect.succeed(false),
+    ),
+  );
 });
 
 /**
  * Wraps one capture execution. On the last attempt, a failure settles a run
  * still awaiting capture instead of leaving it holding the queue; every other failure, and
- * every earlier attempt, fails as before so the worker retries. A settlement
- * that fails is reported as pending, so the worker retries it again.
+ * every earlier attempt, fails as before. Keep retrying if the run may still need
+ * settlement or if the checkpoint write can be retried.
  */
 export const settleUncapturedRunOnFinalAttempt =
   (deps: SettlementDependencies, target: CaptureTarget) =>
