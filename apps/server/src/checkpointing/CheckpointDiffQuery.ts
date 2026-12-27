@@ -572,6 +572,7 @@ export const make = Effect.gen(function* () {
         }
       }
       const missingBaseline = missingBaselines.length > 0 && !fromCheckpointAvailable;
+      // SCIENT-FORK:END
       if (missingBaseline) fromCheckpointRef = undefined;
       if (missingBaseline || (input.fromTurnCount > 0 && fromCheckpointRef === undefined)) {
         const candidates = projection.checkpoints
