@@ -1719,4 +1719,20 @@ describe("composer drafts across app windows", () => {
       expect(readStored(storage).state.draftThreadsByThreadKey[draftId]?.branch).toBe(expected);
     },
   );
+
+  it("keeps a newer reply when a pending erase is saved during promotion", async () => {
+    const storage = sharedLocalStorage();
+    using a = await openDraftWindow(storage);
+    startPromotion(a, "First reply");
+    using b = await openDraftWindow(storage);
+    a.store.getState().setPrompt(draftId, "");
+    b.store.getState().setPrompt(draftId, "New reply");
+    b.flush();
+    a.flush();
+    await Promise.resolve();
+    a.finalizePromotion(reserved);
+    a.flush();
+    using reopened = await openDraftWindow(storage);
+    expect(reopened.store.getState().getComposerDraft(reserved)?.prompt).toBe("New reply");
+  });
 });
