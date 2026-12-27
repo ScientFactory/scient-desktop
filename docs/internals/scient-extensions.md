@@ -282,9 +282,12 @@ vendor MCP endpoint (https)
 
 ### Persistent state
 
-`<stateDir>/scient-extensions.json` (versioned schema, formats 2–4,
+`<stateDir>/scient-extensions.json` (versioned schema, formats 2–5,
 atomic write; unreadable entries preserved and written back; a failed load
-never overwrites the file). The reader refuses a file over 4 MiB, so every
+never overwrites the file). The file is written in the oldest format that keeps
+what it holds, so an older build refuses a file it would misread: 3 once a
+connector names its agents, 4 with account labels or project choices, 5 with
+extra request headers. The reader refuses a file over 4 MiB, so every
 write is checked first: a change whose complete encoded file (preserved
 entries included) would exceed 4 MiB fails with `limit-reached` and nothing
 changes, and a format-1 migration that would exceed it is kept in memory
@@ -1489,7 +1492,12 @@ characters, no `--` or `..`), a wrongly typed field, or (from 1.1.0) a malformed
 Unknown fields, and 1.1.0 fields in a 1.0.0 manifest, are reported and ignored.
 A component file whose `$schema` names another version than `plugin.json`'s
 (§10.1), or that is malformed, turns off only that component. A bad server, hook
-event or handler is skipped. Every non-fatal problem is shown on the plugin's
+event or handler is skipped. So is a server whose name is blank: the spec does not
+rule it out, but a connector and the name agents call it by need one. The installed
+copy keeps the package's `mcp.json` as it is, and a build before this skip reads the
+blank key as a server and can then not list Extensions: remove such a plugin before
+going back to that build. Every
+non-fatal problem is shown on the plugin's
 page as a note, sent as `AgentPluginNote` data that the page words in the reader's
 language. The spec limits neither the size of `plugin.json` nor the number of
 servers, so only the package limits below apply. Servers follow the spec's rules:
@@ -1576,7 +1584,25 @@ plugin page.
 Each server is keyed by its normalized URL, or by `stdio:<name>:<sha256>` of its
 definition. An update keeps a connector whose key is unchanged, with its
 sign-in; this also carries a hosted connector across the move from a
-`scient.plugin.json` bundle to an Agent Plugins package of the same id.
+`scient.plugin.json` bundle to an Agent Plugins package of the same id. A stdio
+server whose definition changed keeps its connector by name, as an edit of the
+installed copy does: the id, on/off state, agents, projects and the name agents
+know stay, and `followPlugin` gives it the new launch. A hosted server is its
+address, so one that moves under the same name (or a server that changes type)
+gets a new connector. Known limit: that connector has a new connector's settings
+(on, for every agent and project), whatever the person chose for the old one, and
+a project's choice of account for the old address does not cover the new one.
+Carrying those over exactly needs one write in `ConnectorRuntime.addFromPlugin`
+that reads the old record, applies `choicesAfterMove` and makes the new one.
+The connectors an update drops are passed as `retiring`: they do not count
+against the connector limit while the new ones are made, and keep their server
+names until they are removed, so a name never says two connectors if that removal
+fails. The new connector of a server that moved under the label `Acme` is
+therefore `acme_2`, and stays so. Only a plugin replaced by a different one
+passes its connectors as `replacing`, which frees their names as well. `retiring`
+holds only when the dropped connectors are sure to be removed: while an unreadable
+record pauses cleanup (Reconciliation) they stay, turned off, so nothing is
+passed and they keep their places too.
 
 ### Earlier `scient.plugin.json` bundles
 
@@ -1607,6 +1633,14 @@ hosted HTTPS connectors. Their records omit `format` and refer to
   hooks only. Desktop never passes the package as `--plugin-dir`.
 - Before reusing an idle owner, the adapter compares its launch snapshot with
   current roots, digests and data paths, including an initially empty set.
+  Each comparison reads the agent's `agentPlugins` again. After a restart a
+  session can start before the first check of the agent; the provider status
+  cache restores `agentPlugins` with the version it was read from, and a session
+  that started without it is replaced once the check reports hook support. The
+  driver starts from the same saved status, so a first runtime-info read that fails
+  keeps what that version reported, and working hooks are not taken away. Support
+  is tied to a known version: saved or read while the version was unknown, it is
+  neither restored nor remembered, because two unknown versions need not be one build.
   The existing replacement path waits for active and background work to finish.
   Independent native installations remain under the provider's control.
 - Hook events are kept by format. A provider row's `hookEvents` are those in Claude
@@ -1675,7 +1709,11 @@ text generation keeps refusing to run while global hooks or MCP config exist
 - **State.** Installed plugins are recorded in `<stateDir>/scient-plugins.json`
   (versioned, atomic write, unreadable entries preserved and written back; an
   unreadable file is never overwritten and pauses changes), including the
-  connectors each plugin created. Ownership of a connector is dropped only when
+  connectors each plugin created. Every record is encoded with its schema before a
+  write, so a record the next start could not read fails the change with
+  `invalid-input` and nothing is saved. A record with a blank `publisher`, which a
+  build before that check saved for a blank author name, loads as "Not stated".
+  Ownership of a connector is dropped only when
   a complete connector inventory (no `state-unreadable` or
   `connector-record-unreadable` diagnostic) confirms it is gone; while the
   connector store is degraded ownership is kept, and changes to a plugin's own
@@ -1696,9 +1734,14 @@ text generation keeps refusing to run while global hooks or MCP config exist
   The `scient` name and `scient.` prefix are reserved.
 - **Lifecycle.** Every change is serialized and, once past read-only
   validation, runs uninterruptibly to completion. Reinstalling keeps owned
-  connectors whose key is unchanged, including their sign-in and enabled state.
+  connectors whose key is unchanged, and those of stdio servers whose definition
+  changed, including their sign-in and enabled state.
   New connectors are added before commit. Dropped ones lose their grant at
-  commit and reconciliation removes them afterwards. A server Scient cannot add
+  commit and reconciliation removes them afterwards. That removal, and the one a
+  failed install makes of what it added, is the plugin's (`removedBy: "plugin"`):
+  nothing is kept for Undo, neither a `removed` entry nor a local connector's
+  history record, since Undo could only bring back a connector the plugin no longer
+  owns. Removing the plugin keeps none either. A server Scient cannot add
   becomes a diagnostic and the rest installs. If a step fails, added connectors
   are rolled back and the new folder is removed. Revoking (disabling a
   plugin, or reinstalling a disabled one) happens before the record commits;
@@ -1720,9 +1763,15 @@ text generation keeps refusing to run while global hooks or MCP config exist
 - **Reconciliation.** At startup and before every change, plugin-sourced
   connectors are converged on the committed records: connectors no record owns
   (left by a crash or a failed rollback) are removed; connectors of a disabled
-  or unverified plugin are disabled; while the state file or any record is
-  unreadable, ownership is unknown and plugin connectors are disabled rather
-  than removed. Staging folders, unreferenced copies (of packages only at startup)
+  or unverified plugin are disabled; while the state file is unreadable,
+  ownership is unknown and plugin connectors are disabled rather than removed.
+  An unreadable record that shows whose it is makes only that plugin's connectors,
+  folders and data unknown, and cleanup goes on for the others. It shows that when
+  its id is a plugin id, its `directory` and `dataDirectory` carry that id, and the
+  connectors it lists are that plugin's. Any other unreadable record pauses cleanup
+  for all, and so does a readable one whose folders carry another id: a damaged id
+  must not give up the record's own copy, data and connectors.
+  Staging folders, unreferenced copies (of packages only at startup)
   and the `PLUGIN_DATA` of plugins no longer installed are deleted. Cleanup that cannot
   finish is reported as a diagnostic and retried on the next change; the
   connector stays denied meanwhile by grant-time eligibility.

@@ -3583,6 +3583,61 @@ describe("a plugin's hosted servers", () => {
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { connectorId: own, serverName: "guard" },
       ]);
+      // One its own update drops leaves its place at the limit, and keeps its name till it is gone.
+      for (let n = 1; n < 30; n += 1)
+        yield* harness.runtime.addFromPlugin({
+          ...server,
+          displayName: `other ${n}`,
+          url: `${server.url}?n=${n}`,
+        });
+      const moved = { ...server, url: `${server.url}?moved` };
+      expect((yield* Effect.flip(harness.runtime.addFromPlugin(moved))).reason).toBe(
+        "limit-reached",
+      );
+      const next = yield* harness.runtime.addFromPlugin({ ...moved, retiring: new Set([own]) });
+      expect(
+        (yield* harness.runtime.list()).connectors.filter((item) => item.displayName === "guard"),
+      ).toMatchObject([
+        { connectorId: own, serverName: "guard" },
+        { connectorId: next, serverName: "guard_2" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("keeps no Undo entry for a connector its plugin retires", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const add = harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url: `${vendor.base}/open/mcp`,
+        headers: {},
+      });
+      // The person's own removal can be undone; the plugin's retirement of a server cannot.
+      yield* harness.runtime.remove({ connectorId: yield* add });
+      expect((yield* harness.runtime.list()).removed).toHaveLength(1);
+      yield* harness.runtime.remove({ connectorId: yield* add, removedBy: "plugin" });
+      const listed = yield* harness.runtime.list();
+      expect(listed.connectors).toEqual([]);
+      expect(listed.removed).toHaveLength(1);
+      // Nor is a record of a program kept, which Undo by its id would bring back unowned: not
+      // when its plugin retires it, and not when the plugin is removed.
+      const program = harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "tools",
+        description: undefined,
+        program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
+      });
+      const retired = yield* program;
+      yield* harness.runtime.remove({ connectorId: retired, removedBy: "plugin" });
+      const uninstalled = yield* program;
+      yield* harness.runtime.removeByPlugin("guard");
+      for (const connectorId of [retired, uninstalled])
+        expect((yield* Effect.flip(harness.runtime.undo({ connectorId }))).reason).toBe(
+          "not-found",
+        );
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
