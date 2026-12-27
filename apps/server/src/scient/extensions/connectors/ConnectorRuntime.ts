@@ -866,29 +866,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   };
   const lifecycles = makeConnectorLifecycles();
   const { lifecycle, lifetimeOf, isLive } = lifecycles;
-  /**
-   * SHA-256 fingerprints of rejected non-OAuth secrets so unchanged bad keys stay blocked until
-   * updated. A saved connector's belongs to the record revision its refusal was saved for
-   * (`markStatus`), so a check of another revision that is answered late neither replaces nor
-   * clears it. A plugin's connector has no saved record: its fingerprint has no revision.
-   */
-  const rejectedCredentialFingerprints = new Map<
-    string,
-    { readonly fingerprint: string; readonly authRevision?: number }
-  >();
-  const rejectedFingerprintOf = (record: Pick<ConnectorRecord, "connectorId" | "authRevision">) => {
-    const rejected = rejectedCredentialFingerprints.get(record.connectorId);
-    return rejected === undefined ||
-      (rejected.authRevision ?? record.authRevision) !== record.authRevision
-      ? undefined
-      : rejected.fingerprint;
-  };
-  /** Says whether this revision of the record had one. */
-  const forgetRejectedFingerprint = (
-    record: Pick<ConnectorRecord, "connectorId" | "authRevision">,
-  ) =>
-    rejectedFingerprintOf(record) !== undefined &&
-    rejectedCredentialFingerprints.delete(record.connectorId);
+  /** SHA-256 fingerprints of rejected non-OAuth secrets so unchanged bad keys stay blocked until updated. */
+  const rejectedCredentialFingerprints = new Map<string, string>();
   /**
    * In a dev app, the last few tokens borrowed from the dev identity home that a service refused
    * (hashes). A lease names the newest, so the home lends a renewed token or none; a lent token
@@ -1309,19 +1288,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lastError: string,
     /** The service refused the sign-in for good: later requests keep hearing this. */
     refusal?: string,
-    /** The key it refused, which is not sent again unchanged. */
-    rejectedFingerprint?: string,
   ) =>
     isLive(record.connectorId)
       ? Effect.suspend(() => {
           let marked: ConnectorRecord | undefined;
-          const rejectAt = (authRevision: number) => {
-            if (rejectedFingerprint === undefined) return;
-            rejectedCredentialFingerprints.set(record.connectorId, {
-              fingerprint: rejectedFingerprint,
-              authRevision,
-            });
-          };
           return updateRecord(record.connectorId, (current, updatedAt) => {
             marked =
               current.authRevision !== record.authRevision
@@ -1343,19 +1313,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
-                if (marked === undefined) return;
-                rejectAt(marked.authRevision);
-                if (refusal !== undefined) lifecycles.rememberRefusal(marked, refusal);
+                if (refusal === undefined || marked === undefined) return;
+                lifecycles.rememberRefusal(marked, refusal);
               }),
             ),
-            Effect.catch((error) => {
-              // Unsaved, the record keeps the revision whose key was refused.
-              if (marked !== undefined) rejectAt(record.authRevision);
-              return Effect.logWarning("connector status could not be saved", {
+            Effect.catch((error) =>
+              Effect.logWarning("connector status could not be saved", {
                 connectorId: record.connectorId,
                 reason: error.reason,
-              });
-            }),
+              }),
+            ),
           );
         })
       : Effect.void;
@@ -1958,13 +1925,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   ) {
     const message = refusedKeyMessage(record);
     const rejected = Effect.gen(function* () {
-      yield* markStatus(
-        record,
-        "needs-credential",
-        message,
-        message,
-        secretFingerprint(refused.secrets),
-      ).pipe(brokenBy(record.connectorId, "connector_call", "rejected"));
+      rejectedCredentialFingerprints.set(record.connectorId, secretFingerprint(refused.secrets));
+      yield* markStatus(record, "needs-credential", message, message).pipe(
+        brokenBy(record.connectorId, "connector_call", "rejected"),
+      );
       return { type: "rejected", message } satisfies SendOutcome;
     });
     if (Option.isNone(github) || refused.borrowed === undefined) return yield* rejected;
@@ -1972,14 +1936,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const next: Credential = yield* credentialFor(record, scope);
     // Source Control has no other token for the account (and has said so): the refusal stands.
     if (next.type === "lost" && isLive(record.connectorId)) {
+      rejectedCredentialFingerprints.set(record.connectorId, secretFingerprint(refused.secrets));
       const latest = (yield* findRecord(record.connectorId)) ?? record;
-      yield* markStatus(
-        latest,
-        "needs-credential",
-        message,
-        message,
-        secretFingerprint(refused.secrets),
-      ).pipe(brokenBy(record.connectorId, "connector_call", "rejected"));
+      yield* markStatus(latest, "needs-credential", message, message).pipe(
+        brokenBy(record.connectorId, "connector_call", "rejected"),
+      );
       return { type: "rejected", message } satisfies SendOutcome;
     }
     if (next.type !== "ok") return next satisfies SendOutcome;
@@ -2053,7 +2014,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       !recheck &&
       record.auth.type !== "oauth" &&
       currentFingerprint !== undefined &&
-      rejectedFingerprintOf(record) === currentFingerprint
+      rejectedCredentialFingerprints.get(record.connectorId) === currentFingerprint
     ) {
       return { type: "rejected", message: refusedKeyMessage(record) } satisfies SendOutcome;
     }
@@ -2108,7 +2069,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           .pipe(Effect.exit);
     }
     if (!firstVerdict.refused) {
-      if (first.value.ok && forgetRejectedFingerprint(record)) {
+      if (first.value.ok && rejectedCredentialFingerprints.delete(record.connectorId)) {
         if (pluginHttp.has(record.connectorId)) {
           pluginRefusalBindingRevisions.delete(record.connectorId);
           bumpPluginKeyRevision(record.connectorId);
@@ -2125,9 +2086,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (pluginHttp.has(record.connectorId)) {
       if (
         currentFingerprint !== undefined &&
-        rejectedCredentialFingerprints.get(record.connectorId)?.fingerprint !== currentFingerprint
+        rejectedCredentialFingerprints.get(record.connectorId) !== currentFingerprint
       ) {
-        rejectedCredentialFingerprints.set(record.connectorId, { fingerprint: currentFingerprint });
+        rejectedCredentialFingerprints.set(record.connectorId, currentFingerprint);
         pluginRefusalBindingRevisions.set(record.connectorId, yield* accountsBindingRevision);
         bumpPluginKeyRevision(record.connectorId);
         yield* publishChange;
@@ -2191,13 +2152,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       } satisfies SendOutcome;
     }
     if (record.auth.type !== "oauth") {
+      if (currentFingerprint !== undefined) {
+        rejectedCredentialFingerprints.set(record.connectorId, currentFingerprint);
+      }
       const rejectedMessage = refusedKeyMessage(record);
       yield* markStatus(
         record,
         "needs-credential",
         "The service rejected the stored credential.",
         rejectedMessage,
-        currentFingerprint,
       ).pipe(brokenBy(record.connectorId, "connector_call", "rejected"));
       return {
         type: "rejected",
@@ -4014,7 +3977,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       (record.status === "needs-credential" &&
         (record.auth.type === "credential" || record.auth.type === "source-control"))
     ) {
-      forgetRejectedFingerprint(record);
+      rejectedCredentialFingerprints.delete(record.connectorId);
       yield* markConnected(record);
     } else if (record.lastError !== undefined) {
       yield* updateRecord(record.connectorId, (current, updatedAt) => ({
@@ -4145,8 +4108,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       if (Option.isNone(lent)) continue;
       if (Option.isSome(lent.value)) {
         const borrowedFp = secretFingerprint([Redacted.value(lent.value.value.token)]);
-        if (rejectedFingerprintOf(record) !== borrowedFp) {
-          forgetRejectedFingerprint(record);
+        const rejectedFp = rejectedCredentialFingerprints.get(record.connectorId);
+        if (rejectedFp === undefined || rejectedFp !== borrowedFp) {
+          rejectedCredentialFingerprints.delete(record.connectorId);
           if (record.status !== "connected") yield* markConnected(record);
         }
       } else if (record.status === "connected") {
@@ -5299,13 +5263,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         if (
           record.status === "needs-credential" &&
           record.auth.type === "credential" &&
-          rejectedFingerprintOf(record) !== undefined
+          rejectedCredentialFingerprints.has(record.connectorId)
         ) {
           const resolved = yield* credentialFor(record);
           if (resolved.type === "ok") {
             const fp = secretFingerprint(resolved.secrets);
-            if (fp !== rejectedFingerprintOf(record)) {
-              forgetRejectedFingerprint(record);
+            if (fp !== rejectedCredentialFingerprints.get(record.connectorId)) {
+              rejectedCredentialFingerprints.delete(record.connectorId);
               yield* markConnected(record);
             }
           }

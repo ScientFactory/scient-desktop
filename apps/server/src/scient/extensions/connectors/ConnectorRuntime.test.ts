@@ -126,8 +126,6 @@ interface FakeVendor {
   allowAnonymous?: boolean;
   /** The `x-tenant-key` a key service at `/gh/mcp` also asks for. */
   tenantKey?: string;
-  /** A request to `/gh/mcp` with this `x-tenant-key` is held before it is answered. */
-  heldTenantKey?: { readonly value: string } & Gate;
   /** With `allowAnonymous`: only the handshake and listing are open; a tool call is refused. */
   callsNeedSignIn?: boolean;
   /** Where a `/secure/mcp` refusal repeats the `x-tenant-key` it was sent. */
@@ -563,8 +561,6 @@ const handleVendor = async (
     return;
   }
   if (url.pathname.startsWith("/gh/mcp")) {
-    if (vendor.heldTenantKey && request.headers["x-tenant-key"] === vendor.heldTenantKey.value)
-      await passGate(vendor.heldTenantKey);
     if (vendor.tenantKey !== undefined && request.headers["x-tenant-key"] !== vendor.tenantKey) {
       response.writeHead(401);
       return response.end();
@@ -1938,43 +1934,6 @@ describe("connector extra headers", () => {
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { auth: { type: "oauth" }, status: "needs-auth" },
       ]);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("keeps the newer header key refused when an older check is refused after it", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      vendor.validTokens.add("entered-secret-value");
-      vendor.tenantKey = "first-tenant-key";
-      const tenantKey = (value: string) => [{ name: "X-Tenant-Key", value, secret: true }];
-      const { connector } = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/gh/mcp` },
-        credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
-        headers: tenantKey("first-tenant-key"),
-      });
-      const { connectorId } = connector;
-      harness.delivered.add(connectorId);
-      vendor.tenantKey = "rotated-tenant-key";
-      yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
-      // Two wrong values are saved one after the other; the first one's check is answered last.
-      const arrived = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      vendor.heldTenantKey = {
-        value: "older-wrong-key",
-        gate: release.promise,
-        arrived: arrived.resolve,
-      };
-      const older = yield* harness.runtime
-        .update({ connectorId, headers: tenantKey("older-wrong-key") })
-        .pipe(Effect.forkScoped);
-      yield* Effect.promise(() => arrived.promise);
-      yield* harness.runtime.update({ connectorId, headers: tenantKey("newer-wrong-key") });
-      release.resolve();
-      yield* Fiber.join(older);
-      // The newer value was refused and has not been checked since: it is not delivered.
-      const delivery = yield* harness.runtime.resolveDelivery({ projectId: PROJECT });
-      expect(delivery.skipped).toMatchObject([{ connectorId, reason: "needs-credential" }]);
-      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("needs-credential");
     }).pipe(Effect.provide(testLayer)),
   );
 
