@@ -142,6 +142,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     budgetMs = timeoutMs,
     persistent?: { readonly scientPersistentKey?: string },
     resumeTab?: PreviewTabId,
+    checkedTabId?: PreviewTabId,
   ) =>
     broker.invoke<A>({
       ...(chromeLifetime ? { chromeLifetime } : {}),
@@ -162,6 +163,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       },
       ...(budgetMs === undefined ? {} : { timeoutMs: budgetMs }),
       ...(resumeTab ? { tabId: resumeTab } : tabId === undefined ? {} : { tabId }),
+      ...(checkedTabId === undefined ? {} : { checkedTabId }),
     });
   // The check spends the action's budget, so the call still ends when the agent asked.
   const budgetMs = timeoutMs ?? PreviewAutomationBroker.PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS;
@@ -224,7 +226,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
             : Math.min(budgetMs, (yield* remainingMs) + (resume ? QUIET_WAIT_MS : 0));
           if (leftMs < 1) return yield* expired;
           // Only the tab we waited for can supply the new snapshot.
-          return yield* request(leftMs, persistent, resume ? tab.tabId : undefined);
+          return yield* request(leftMs, persistent, resume ? tab.tabId : undefined, tab.tabId);
         }),
       );
   // SCIENT-FORK:END

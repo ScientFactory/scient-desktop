@@ -1505,6 +1505,9 @@ const make = Effect.gen(function* () {
   };
 
   const sessionOpen = (tab: ServerTab) => !closedSessions.has(tabKey(tab.threadId, tab.tabId));
+  // SCIENT-FORK
+  const heldByPerson = (tab: ServerTab) =>
+    tab.guestDocument || tab.guestHistory || tab.privateSignIn?.() === true;
 
   // Closing the session makes the desktop destroy its webview, which drops an unload still in
   // progress, and `runBeforeUnload` resolves before it runs. So wait for the page's `pagehide`.
@@ -1568,7 +1571,7 @@ const make = Effect.gen(function* () {
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
     // SCIENT-FORK
-    if (tab.guestDocument || tab.guestHistory || tab.privateSignIn?.()) leftPrivate.add(key);
+    if (!closeSession && sessionOpen(tab) && heldByPerson(tab)) leftPrivate.add(key);
     tab.closing = true;
     // SCIENT-FORK:START
     tab.activityLifetime.abort();
@@ -1863,8 +1866,9 @@ const make = Effect.gen(function* () {
       human: new HumanControl(control),
       privateSignIn: () =>
         isolatedSignIns.has(snapshot.threadId) || privateSignIns.protected(snapshot.tabId),
-      guestDocument: false,
-      guestHistory: false,
+      // What was private on the page this one replaces stays so, until a new page loads here.
+      guestDocument: leftPrivate.has(tabKey(snapshot.threadId, snapshot.tabId)),
+      guestHistory: leftPrivate.has(tabKey(snapshot.threadId, snapshot.tabId)),
       activityLifetime: new AbortController(),
       temporaryViewer: null,
       guardInput: Function.constVoid,
@@ -2270,7 +2274,8 @@ const make = Effect.gen(function* () {
       ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
         ? snapshot.navStatus.url
         : // A tab with an address and no page loads it: after a restart, or once its window closed.
-          snapshot.navStatus._tag === "Success" && !adopted && !desktop
+          // Not a person's own page, whose address stays theirs.
+          snapshot.navStatus._tag === "Success" && !adopted && !desktop && !tab.guestDocument
           ? snapshot.navStatus.url
           : undefined);
     if (firstNavigation !== undefined) {
@@ -2960,74 +2965,92 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** A thread's tabs with an address but no page, since a restart or since their window closed. */
+  /**
+   * A thread's tabs with an address but no page yet, since a restart or since their window closed.
+   * One whose page is on its way counts: two requests at once mean the same tab.
+   */
   const waitingTabs = async (threadId: string) =>
     (await runPromise(manager.list({ threadId: ThreadId.make(threadId) }))).sessions.flatMap(
       (session) => {
         const { navStatus } = session;
-        const key = tabKey(session.threadId, session.tabId);
         return session.runtime === "server" &&
           navStatus._tag !== "Idle" &&
-          !tabs.has(key) &&
-          !pendingTabs.has(key) &&
+          !tabs.has(tabKey(session.threadId, session.tabId)) &&
           !heldPrivate(session)
           ? [{ session, url: navStatus.url, title: navStatus.title }]
           : [];
       },
     );
 
-  /** The tab a request that names none means: one with a page, or else the last used waiting one. */
+  /** The waiting tab a request means: the one it names, or the last used if none has a page. */
+  const waitingTarget = async (request: PreviewAutomationRequest) => {
+    if (persistentKeyOf(request.input) !== undefined) return undefined;
+    const waiting = await waitingTabs(request.threadId);
+    if (request.tabId !== undefined)
+      return waiting.find(({ session }) => session.tabId === request.tabId);
+    return latestThreadTab(request.threadId, request.agentSessionId) ? undefined : waiting.at(-1);
+  };
+
+  /** The tab a request that names none means: one with a page, or else a waiting one. */
   const currentThreadTab = async (request: PreviewAutomationRequest) => {
-    const open = latestThreadTab(request.threadId, request.agentSessionId);
-    if (open || persistentKeyOf(request.input) !== undefined) return open;
-    const last = (await waitingTabs(request.threadId)).at(-1);
-    return last && (await ensureTab(last.session).catch(() => undefined));
+    const waiting = await waitingTarget(request);
+    return waiting
+      ? await ensureTab(waiting.session).catch(() => undefined)
+      : latestThreadTab(request.threadId, request.agentSessionId);
   };
 
   /**
-   * A thread's status, its waiting tabs listed too. A look wakes none that a restart left asleep:
-   * whether the agent may use a tab's profile is decided from this answer, before anything loads.
+   * A thread's status, its waiting tabs listed too. A look loads none of them: whether the agent
+   * may use a tab's profile is decided from this answer.
    */
   const withWaitingTabs = async (
     request: PreviewAutomationRequest,
     read: () => Promise<PreviewAutomationStatus>,
   ): Promise<PreviewAutomationStatus> => {
     if (persistentKeyOf(request.input) !== undefined) return read();
-    const waitingRows = async () =>
-      (await waitingTabs(request.threadId)).map(({ session, url }) => ({
-        tabId: session.tabId,
-        url,
-        owner: session.automationOwner === undefined ? ("unclaimed" as const) : ("agent" as const),
-        ownedByCaller: session.automationOwner === request.agentSessionId,
-        visible: false,
-        ...(session.profileId === undefined ? {} : { profileId: session.profileId }),
-      }));
-    const waiting = await waitingTabs(request.threadId);
-    const open = latestThreadTab(request.threadId, request.agentSessionId);
-    const meant =
-      request.tabId === undefined
-        ? open
-          ? undefined
-          : waiting.at(-1)
-        : waiting.find(({ session }) => session.tabId === request.tabId && session.asleep);
-    if (!meant) {
-      const status = await read();
-      const rows = await waitingRows();
-      return rows.length === 0 ? status : { ...status, tabs: [...(status.tabs ?? []), ...rows] };
+    const target = await waitingTarget(request);
+    // A window that draws it has its page already, so joining it there loads nothing.
+    const drawn =
+      target !== undefined &&
+      !target.session.headless &&
+      (await runPromise(
+        desktopChannel.isAttached({ threadId: request.threadId, tabId: target.session.tabId }),
+      ));
+    if (drawn) {
+      noteDesktopClaim(target.session)(true);
+      await ensureTab(target.session).catch(Function.constVoid);
     }
-    const others = open && (await statusWithTitle(open, request.agentSessionId)).tabs;
-    return {
-      available: true,
-      visible: false,
-      notVisibleReason: NOT_VISIBLE_REASON,
-      tabId: meant.session.tabId,
-      url: meant.url,
-      title: meant.title || null,
-      loading: false,
-      ...(meant.session.viewport ? { viewportSetting: meant.session.viewport } : {}),
-      tabs: [...(others ?? []), ...(await waitingRows())],
-      ...profileStatus(),
-    };
+    const meant = drawn ? undefined : target;
+    const open = meant && latestThreadTab(request.threadId, request.agentSessionId);
+    const status = meant
+      ? {
+          ...(await statusWithTitle(undefined, request.agentSessionId)),
+          notVisibleReason: NOT_VISIBLE_REASON,
+          tabId: meant.session.tabId,
+          url: meant.url,
+          title: meant.title || null,
+          ...(meant.session.viewport ? { viewportSetting: meant.session.viewport } : {}),
+          ...(open ? { tabs: (await statusWithTitle(open, request.agentSessionId)).tabs } : {}),
+        }
+      : await read();
+    // Read last: a tab that lost its page meanwhile is listed already, and once.
+    const listed = new Set(status.tabs?.map(({ tabId }) => tabId));
+    const rows = (await waitingTabs(request.threadId)).flatMap(({ session, url }) =>
+      listed.has(session.tabId)
+        ? []
+        : [
+            {
+              tabId: session.tabId,
+              url,
+              owner:
+                session.automationOwner === undefined ? ("unclaimed" as const) : ("agent" as const),
+              ownedByCaller: session.automationOwner === request.agentSessionId,
+              visible: false,
+              ...(session.profileId === undefined ? {} : { profileId: session.profileId }),
+            },
+          ],
+    );
+    return rows.length === 0 ? status : { ...status, tabs: [...(status.tabs ?? []), ...rows] };
   };
   // SCIENT-FORK:END
 
@@ -4437,6 +4460,16 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK:END
       }
     }
+    // SCIENT-FORK:START — a tab with no page closes without loading one first.
+    if (request.operation === "close") {
+      const waiting = (await waitingTarget(request))?.session;
+      const own = waiting?.automationOwner === request.agentSessionId;
+      if (waiting && (own || agentAskedToClose(request))) {
+        await runPromise(manager.close({ threadId: request.threadId, tabId: waiting.tabId }));
+        return {};
+      }
+    }
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — include the handoff in the wait for an earlier recording start.
     const signInRead = request.scientSignIn === true && signInObservation(request);
     const signInInspection = signInRead && request.operation === "evaluate";
@@ -5022,6 +5055,8 @@ const make = Effect.gen(function* () {
         runFork(desktopChannel.closeWindow({ threadId: event.threadId, tabId: event.tabId }));
       // SCIENT-FORK:END
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
+      // SCIENT-FORK
+      if (event.type === "closed") leftPrivate.delete(key);
       if (!tab) return;
       if (event.type === "closed") {
         closedSessions.add(key);
@@ -6101,7 +6136,7 @@ const make = Effect.gen(function* () {
   yield* Effect.addFinalizer(() =>
     // SCIENT-FORK: first the tabs as they are, since ending their pages closes them.
     tabsSaver.finish.pipe(
-      Effect.andThen(
+      Effect.ensuring(
         Effect.promise(async () => {
           await contexts.close();
         }),
