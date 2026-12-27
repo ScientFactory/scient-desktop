@@ -18,6 +18,8 @@ vi.mock("./markdownPersistenceTransport", () => ({ createMarkdownPersistenceTran
 import {
   adoptRendererRegistry,
   documentKeepsCheckpoint,
+  documentReconcileStrategy,
+  documentTracksSourceChanges,
   keepBothVersions,
   MarkdownPersistenceRegistry,
   type MarkdownPersistenceTarget,
@@ -873,6 +875,38 @@ describe("a merge strategy per file", () => {
       }
     },
   );
+
+  it("merges what waited for typing as soon as it is handed over, with no pause to wait for", async () => {
+    let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
+    const io = transport(() => disk);
+    const lease = await new MarkdownPersistenceRegistry({
+      checkpointStore: durableStore().store,
+      createTransport: () => io,
+      reconcile: documentReconcileStrategy,
+      keepsCheckpoint: documentKeepsCheckpoint,
+      tracksSourceChanges: documentTracksSourceChanges,
+    }).open(texTarget);
+    let held = true;
+    const release = lease.registerUnpublishedInput!(() => held);
+    try {
+      disk = { source: "One. THEIRS\n\nTwo.\n", revision: "r2" };
+      void lease.refresh();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(lease.change("One.\n\nTwo. MINE\n", 0)).toBe(true);
+      held = false;
+      lease.resumeExternalUpdates();
+      held = true;
+      const both = "One. THEIRS\n\nTwo. MINE\n";
+      expect(lease.getSnapshot()).toMatchObject({ draftSource: both, conflict: null });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(
+        io.write.mock.calls.map(([intent]) => [intent.source, intent.expectedRevision]),
+      ).toEqual([[both, "r2"]]);
+    } finally {
+      release();
+      lease.release();
+    }
+  });
 
   it("refuses a second window that types before it has heard of the first one's save", async () => {
     let disk = { source: "Line.", revision: "r1" };

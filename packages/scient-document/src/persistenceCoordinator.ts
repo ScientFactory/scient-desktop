@@ -350,6 +350,8 @@ export class DocumentPersistenceCoordinator<
   private attemptMayHaveLanded = false;
   private reconciliationCount = 0;
   private reconciliationDeferred = false;
+  /** The newer file that waits for input a view holds. */
+  private readBehindInput: DocumentPersistenceReadResult | null = null;
   private missingCreationHold = false;
   /** What the last failed read threw. Only another read can clear this failure. */
   private readFailure: unknown = null;
@@ -410,6 +412,12 @@ export class DocumentPersistenceCoordinator<
   resumeExternalUpdates(): void {
     if (!this.reconciliationDeferred || this.disposed) return;
     this.reconciliationDeferred = false;
+    const disk = this.readBehindInput;
+    this.readBehindInput = null;
+    // Someone who goes on typing holds input again before another read is back, so what waited is
+    // merged now. The file is still read again before the next save.
+    if (disk !== null && this.externalUpdateHolds.size === 0 && this.renameHold === null)
+      this.acceptRead(disk, { type: "verify" });
     this.verificationNeeded = true;
     this.drive();
   }
@@ -1886,6 +1894,7 @@ export class DocumentPersistenceCoordinator<
             return false;
           }
           if (prepared === "defer") {
+            if (this.options.holdsUnpublishedInput?.()) this.readBehindInput = disk;
             this.reconciliationDeferred = true;
             this.verificationNeeded = true;
             this.publish();
@@ -1937,7 +1946,7 @@ export class DocumentPersistenceCoordinator<
       return false;
     }
     if (clean && this.options.holdsUnpublishedInput?.()) {
-      // Handed over, that input makes this a conflict the person's text wins.
+      this.readBehindInput = disk;
       this.reconciliationDeferred = true;
       this.verificationNeeded = true;
       this.publish();
