@@ -874,124 +874,147 @@ const pdfInput = {
   producerId: ArtifactProducerId.make("scient.browser-pdf"),
 };
 
+/** One folder and the servers that run on it, one after another, each to its normal stop. */
+const makeRestarts = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-browser-restart-" });
+  const saved = SavedTabs.layer.pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+    Layer.provide(NodeServices.layer),
+  );
+  return <A, E>(
+    run: Effect.Effect<
+      A,
+      E,
+      | Broker.PreviewAutomationBroker
+      | Manager.PreviewManager
+      | ServerBrowser.ServerBrowser
+      | Scope.Scope
+    >,
+  ) =>
+    Effect.suspend(() => {
+      contexts.length = 0;
+      contextRequests.length = 0;
+      managerEventsSubscribed = Promise.withResolvers<void>();
+      automationHostReady = Promise.withResolvers<void>();
+      return browserHostReady.pipe(
+        Effect.andThen(run),
+        Effect.scoped,
+        Effect.provide(Layer.fresh(layer).pipe(Layer.provide(saved))),
+      );
+    });
+}).pipe(Effect.provide(NodeServices.layer));
+const pageLoaded = (news: PubSub.Subscription<PreviewEvent>, tabId: string) =>
+  PubSub.take(news).pipe(
+    Effect.repeat({
+      until: (event) =>
+        event.type === "navigated" &&
+        event.tabId === tabId &&
+        event.snapshot.navStatus._tag === "Success",
+    }),
+  );
+/** Opens a tab as the person does, and waits for its page. */
+const openPersonTab = Effect.fn(function* (url: string) {
+  const manager = yield* Manager.PreviewManager;
+  const news = yield* manager.subscribeEvents;
+  const { tabId } = yield* manager.open({
+    threadId: scope.threadId,
+    url,
+    runtime: "server",
+    profileId: "profile-work",
+  });
+  yield* pageLoaded(news, tabId);
+  return PreviewTabId.make(tabId);
+});
+const askBrowser = <A = PreviewAutomationStatus>(
+  operation: PreviewAutomationOperation,
+  tabId?: PreviewTabId,
+  input: object = {},
+  providerSessionId = scope.providerSessionId,
+) =>
+  Effect.gen(function* () {
+    const broker = yield* Broker.PreviewAutomationBroker;
+    return yield* broker.invoke<A>({
+      scope: { ...scope, providerSessionId },
+      operation,
+      input,
+      ...(tabId === undefined ? {} : { tabId }),
+    });
+  });
+const tabIdsOf = Effect.gen(function* () {
+  const manager = yield* Manager.PreviewManager;
+  const { sessions } = yield* manager.list({ threadId: scope.threadId });
+  return sessions.map(({ tabId }) => tabId);
+});
+
 // regression: a restart for an update ended a conversation's tabs, and its agent, asked to go on,
 // was refused the one it had noted.
 it.effect("after a restart, an agent goes on in the tab it noted, and the others wait asleep", () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-browser-restart-" });
-    const saved = SavedTabs.layer.pipe(
-      Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
-    );
-    /** Runs one server on that folder, from its start to its normal stop. */
-    const server = <A, E>(
-      run: Effect.Effect<
-        A,
-        E,
-        | Broker.PreviewAutomationBroker
-        | Manager.PreviewManager
-        | ServerBrowser.ServerBrowser
-        | Scope.Scope
-      >,
-    ) =>
-      Effect.suspend(() => {
-        contexts.length = 0;
-        managerEventsSubscribed = Promise.withResolvers<void>();
-        automationHostReady = Promise.withResolvers<void>();
-        return browserHostReady.pipe(
-          Effect.andThen(run),
-          Effect.scoped,
-          Effect.provide(Layer.fresh(layer).pipe(Layer.provide(saved))),
-        );
-      });
-    /** Follows the tabs' news from here on; waits until one of them has its page. */
-    const followLoads = Effect.gen(function* () {
-      const news = yield* (yield* Manager.PreviewManager).subscribeEvents;
-      return (tabId: string) =>
-        PubSub.take(news).pipe(
-          Effect.repeat({
-            until: (event) =>
-              event.type === "navigated" &&
-              event.tabId === tabId &&
-              event.snapshot.navStatus._tag === "Success",
-          }),
-        );
-    });
-    const ask = (operation: "status" | "snapshot", tabId?: string) =>
-      Effect.gen(function* () {
-        const broker = yield* Broker.PreviewAutomationBroker;
-        return yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          operation,
-          input: {},
-          ...(tabId === undefined ? {} : { tabId: PreviewTabId.make(tabId) }),
-        });
-      });
+    const server = yield* makeRestarts;
     const url = (page: string) => `https://course.example/${page}`;
-
     const [enrolment, player] = yield* server(
-      Effect.gen(function* () {
-        const manager = yield* Manager.PreviewManager;
-        const open = (page: string) =>
-          manager.open({
-            threadId: scope.threadId,
-            url: url(page),
-            runtime: "server",
-            profileId: "profile-work",
-          });
-        const loaded = yield* followLoads;
-        const enrolment = yield* open("enrolment");
-        yield* loaded(enrolment.tabId);
-        const player = yield* open("player");
-        yield* loaded(player.tabId);
-        return [enrolment.tabId, player.tabId] as const;
-      }),
+      Effect.all([openPersonTab(url("enrolment")), openPersonTab(url("player"))]),
     );
 
-    contextRequests.length = 0;
     yield* server(
       Effect.gen(function* () {
-        const loaded = yield* followLoads;
-        const status = yield* ask("status", enrolment);
-        expect(status).toMatchObject({ tabId: enrolment, url: url("enrolment") });
-        expect(status.tabs).toEqual([
-          expect.objectContaining({ tabId: enrolment, url: url("enrolment") }),
-          expect.objectContaining({
-            tabId: player,
-            url: url("player"),
-            profileId: "profile-work",
-            owner: "unclaimed",
-            visible: false,
-          }),
-        ]);
-        // Only the page it asked for is open, once, in the profile it was in.
+        // A look answers from what is known. Whether the agent may use a tab's profile is decided
+        // from it, so nothing loads there yet.
+        const status = yield* askBrowser("status", enrolment);
+        expect(status).toMatchObject({
+          tabId: enrolment,
+          url: url("enrolment"),
+          title: "test page",
+          visible: false,
+        });
+        const waiting = (tabId: PreviewTabId, page: string) => ({
+          tabId,
+          url: url(page),
+          profileId: "profile-work",
+          owner: "unclaimed",
+          ownedByCaller: false,
+          visible: false,
+        });
+        expect(status.tabs).toEqual([waiting(enrolment, "enrolment"), waiting(player, "player")]);
+        expect(contextRequests).toEqual([]);
+
+        // A new tab leaves the others asleep, and only a status, which is checked, names them.
+        const opened = yield* askBrowser("open", undefined, { reuseExistingTab: false });
+        expect(opened.tabs).toHaveLength(1);
+        yield* askBrowser("close", PreviewTabId.make(opened.tabId!));
+        contextRequests.length = 0;
+        contexts.length = 0;
+
+        // Its next step there loads that page, once, in the profile it was in.
+        yield* askBrowser("snapshot", enrolment);
         expect(contextRequests).toEqual([{ profileId: "profile-work", isolated: false }]);
         expect(contexts[0]!.page.goto.mock.calls.map(([address]) => address)).toEqual([
           url("enrolment"),
         ]);
-        yield* loaded(enrolment);
-        const manager = yield* Manager.PreviewManager;
-        const { sessions } = yield* manager.list({ threadId: scope.threadId });
-        expect(new Map(sessions.map(({ tabId, asleep }) => [tabId, asleep ?? false]))).toEqual(
-          new Map([
-            [enrolment, false],
-            [player, true],
-          ]),
-        );
-        yield* manager.close({ threadId: scope.threadId, tabId: enrolment });
+        const both = yield* askBrowser("status");
+        expect(both.tabId).toBe(enrolment);
+        expect(both.tabs?.map(({ tabId }) => tabId)).toEqual([enrolment, player]);
+        yield* (yield* Manager.PreviewManager).close({
+          threadId: scope.threadId,
+          tabId: enrolment,
+        });
       }),
     );
 
     // Named or not, the tab still open is found. The one closed since is not.
     yield* server(
       Effect.gen(function* () {
-        expect(yield* Effect.flip(ask("snapshot", enrolment))).toMatchObject({
+        expect(yield* Effect.flip(askBrowser("snapshot", enrolment))).toMatchObject({
           _tag: "PreviewAutomationTabNotFoundError",
         });
+        expect((yield* askBrowser("status")).tabId).toBe(player);
         expect(contexts).toHaveLength(0);
-        const status = yield* ask("status");
-        expect(status).toMatchObject({ tabId: player, url: url("player") });
-        expect(status.tabs).toHaveLength(1);
+        yield* askBrowser("snapshot");
+        expect(contexts[0]!.page.goto).toHaveBeenCalledExactlyOnceWith(
+          url("player"),
+          expect.anything(),
+        );
       }),
     );
 
@@ -1000,21 +1023,68 @@ it.effect("after a restart, an agent goes on in the tab it noted, and the others
     desktopPageUrl = url("player");
     yield* server(
       Effect.gen(function* () {
-        const loaded = yield* followLoads;
-        expect(yield* ask("status", player)).toMatchObject({ tabId: player, url: url("player") });
+        const news = yield* (yield* Manager.PreviewManager).subscribeEvents;
+        yield* askBrowser("snapshot", player);
+        yield* pageLoaded(news, player);
         expect(desktopConnections).toHaveLength(1);
         expect(desktopConnections[0]!.context.page.goto).not.toHaveBeenCalled();
-        yield* loaded(player);
-        // Once that window closes, the page opens on the server instead of a blank one.
+        // Its window closes: an agent new to it still finds it, and its page opens on the server.
         desktopTabs.clear();
         const released = desktopReleased.promise;
         desktopDetaches.emit("detach", { threadId: scope.threadId, tabId: player });
         yield* Effect.promise(() => released);
-        expect(yield* ask("status", player)).toMatchObject({ tabId: player, url: url("player") });
+        expect(yield* askBrowser("status", undefined, {}, "agent-b")).toMatchObject({
+          tabId: player,
+          url: url("player"),
+          tabs: [{ tabId: player }],
+        });
+        yield* askBrowser("snapshot", undefined, {}, "agent-b");
         expect(contexts[0]!.page.goto).toHaveBeenCalledOnce();
       }),
     );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a page a person used privately, or a task's own tab, ends with the server", () =>
+  Effect.gen(function* () {
+    const server = yield* makeRestarts;
+    const ordinary = yield* server(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const ordinary = yield* openPersonTab("https://course.example/");
+        // Someone signs in here from another device, through a link the owner gave them.
+        const shared = yield* openPersonTab("https://signin.example/?state=private");
+        const permit = viewerPermit();
+        const viewer = yield* browser.attachViewer({
+          ...viewerInput(shared, true),
+          privateSignIn: () => true,
+          signal: permit.signal,
+        });
+        const { control } = yield* askBrowser("status", shared);
+        yield* viewer.input({
+          type: "takeControl",
+          temporary: true,
+          generation: control!.generation,
+        });
+        yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+        expect((yield* askBrowser("status", shared)).url).toBeNull();
+        // A task's tab belongs to the store its key is bound to, which only this server knows.
+        yield* reportWorkAndHome(browser);
+        const task = yield* askBrowser(
+          "open",
+          undefined,
+          keyed({
+            reuseExistingTab: false,
+            url: "https://task.example/",
+            profileId: "profile-work",
+          }),
+        );
+        expect(yield* tabIdsOf).toEqual([ordinary, shared, task.tabId]);
+        return ordinary;
+      }),
+    );
+    expect(yield* server(tabIdsOf)).toEqual([ordinary]);
+  }).pipe(Effect.scoped),
 );
 
 it.effect("opens each HUJI trial in its own context even with a desktop attached", () =>

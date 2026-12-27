@@ -1317,6 +1317,8 @@ export const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     ServerBrowser.layer.pipe(
       Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
+      // SCIENT-FORK: a restart keeps each conversation's browser tabs.
+      Layer.provide(SavedTabs.layer),
     ),
   ),
   Layer.provide(PreviewBrowser.layer),

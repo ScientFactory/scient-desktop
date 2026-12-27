@@ -31,7 +31,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { isHujiTrial } from "../scient/accounts/hujiTrial.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
-import { keepSaved, SavedTabs } from "../scient/browser/SavedTabs.ts";
+import { SavedTabs } from "../scient/browser/SavedTabs.ts";
 // SCIENT-FORK:END
 import { PreviewControlRequiredError } from "@t3tools/contracts/preview";
 
@@ -89,6 +89,10 @@ export class PreviewManager extends Context.Service<
     readonly profileTabs: (
       profileId: string,
     ) => Effect.Effect<ReadonlyArray<{ readonly threadId: string; readonly tabId: string }>>;
+    // SCIENT-FORK:END
+    // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+    /** Every conversation's open tabs. */
+    readonly sessions: Effect.Effect<ReadonlyArray<PreviewSessionSnapshot>>;
     // SCIENT-FORK:END
     readonly events: Stream.Stream<PreviewEvent>;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
@@ -162,13 +166,12 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   // SCIENT-FORK:END
   const eventsPubSub = yield* PubSub.unbounded<PreviewEvent>();
   // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
-  yield* keepSaved(
-    eventsPubSub,
-    Effect.map(SynchronizedRef.get(stateRef), ({ sessions }) => sessions.values()),
-  );
+  const allSessions = Effect.map(SynchronizedRef.get(stateRef), ({ sessions }) => [
+    ...sessions.values(),
+  ]);
   /** A desktop tab's id is only a count from one, so a tab from before the restart may have it. */
-  const unusedTabId = Effect.map(SynchronizedRef.get(stateRef), ({ sessions }) => {
-    const used = new Set([...sessions.values()].map((session) => session.tabId));
+  const unusedTabId = Effect.map(allSessions, (sessions) => {
+    const used = new Set(sessions.map((session) => session.tabId));
     let tabId = newPreviewTabId();
     while (used.has(tabId)) tabId = newPreviewTabId();
     return tabId;
@@ -561,6 +564,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     // SCIENT-FORK:START — Scient Accounts: a profile's open tabs, before it is removed.
     profileTabs,
     // SCIENT-FORK:END
+    // SCIENT-FORK: Scient Browser: a restart keeps each conversation's tabs.
+    sessions: allSessions,
     events,
     subscribeEvents: PubSub.subscribe(eventsPubSub),
   });

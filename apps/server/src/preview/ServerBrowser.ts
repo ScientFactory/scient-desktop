@@ -102,6 +102,9 @@ import {
   sameBinding,
 } from "../scient/browser/PersistentBrowserBinding.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+import { saveTabsOf } from "../scient/browser/SavedTabs.ts";
+// SCIENT-FORK:END
 import { publishBrowserPdfExport } from "../scient/documentArtifacts/BrowserPdfExportPublication.ts";
 import type { GeneratedDocumentStore } from "../scient/documentArtifacts/GeneratedDocumentStore.ts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
@@ -812,7 +815,12 @@ const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
 
 const make = Effect.gen(function* () {
   // SCIENT-FORK: Share the registry with Accounts before any phone viewer attaches.
-  const { privateSignIns } = yield* SignInAttempts.SignInAttempts;
+  const {
+    privateSignIns,
+    // SCIENT-FORK: Scient Browser: a restart keeps each conversation's tabs.
+    privateHistory,
+    pending: pendingSignIns,
+  } = yield* SignInAttempts.SignInAttempts;
   const config = yield* ServerConfig.ServerConfig;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
   const manager = yield* PreviewManager.PreviewManager;
@@ -875,8 +883,8 @@ const make = Effect.gen(function* () {
   // SCIENT-FORK:END
   const closedSessions = new Set<string>();
   // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
-  /** Set as the server stops, which ends the pages but closes no tab. */
-  let stopping = false;
+  /** Tabs whose page went, with its window, while what was on it was a person's own. */
+  const leftPrivate = new Set<string>();
   // SCIENT-FORK:END
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
@@ -1559,6 +1567,8 @@ const make = Effect.gen(function* () {
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
+    // SCIENT-FORK
+    if (tab.guestDocument || tab.guestHistory || tab.privateSignIn?.()) leftPrivate.add(key);
     tab.closing = true;
     // SCIENT-FORK:START
     tab.activityLifetime.abort();
@@ -1601,8 +1611,7 @@ const make = Effect.gen(function* () {
     // A window that closes leaves the session open: its next page takes the key's server store.
     if (closeSession || !(reopening || (tab.desktop && sessionOpen(tab)))) tabBindings.delete(key);
     // SCIENT-FORK:END
-    // SCIENT-FORK: stopping
-    if (closeSession && !stopping) {
+    if (closeSession) {
       runFork(manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(Effect.ignore));
     }
   };
@@ -2247,6 +2256,8 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK: a pop-up's window closes with its session from here on.
     if (popupId !== undefined) popupWindows.add(key);
     tabs.set(key, tab);
+    // SCIENT-FORK
+    leftPrivate.delete(key);
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
     if (desktop || adopted)
@@ -2936,21 +2947,87 @@ const make = Effect.gen(function* () {
   };
 
   // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
-  /** A thread's tabs whose pages have not loaded since a restart, the last used one last. */
-  const asleepTabs = async (threadId: string) =>
-    (await runPromise(manager.list({ threadId: ThreadId.make(threadId) }))).sessions.filter(
-      (session) =>
-        session.asleep &&
-        session.runtime === "server" &&
-        !tabs.has(tabKey(threadId, session.tabId)),
+  /** A person's own page: a sign-in, a code Scient typed, or what another device typed there. */
+  const heldPrivate = (session: PreviewSessionSnapshot) => {
+    const key = tabKey(session.threadId, session.tabId);
+    const tab = tabs.get(key);
+    return (
+      (tab ? tab.guestDocument || tab.guestHistory : leftPrivate.has(key)) ||
+      isolatedSignIns.has(session.threadId) ||
+      privateSignIns.protected(session.tabId) ||
+      privateHistory.has(session.tabId) ||
+      pendingSignIns.values().some(({ tabId }) => tabId === session.tabId)
+    );
+  };
+
+  /** A thread's tabs with an address but no page, since a restart or since their window closed. */
+  const waitingTabs = async (threadId: string) =>
+    (await runPromise(manager.list({ threadId: ThreadId.make(threadId) }))).sessions.flatMap(
+      (session) => {
+        const { navStatus } = session;
+        const key = tabKey(session.threadId, session.tabId);
+        return session.runtime === "server" &&
+          navStatus._tag !== "Idle" &&
+          !tabs.has(key) &&
+          !pendingTabs.has(key) &&
+          !heldPrivate(session)
+          ? [{ session, url: navStatus.url, title: navStatus.title }]
+          : [];
+      },
     );
 
-  /** The tab a request that names none means. When all are asleep, the last used one wakes. */
+  /** The tab a request that names none means: one with a page, or else the last used waiting one. */
   const currentThreadTab = async (request: PreviewAutomationRequest) => {
-    const awake = latestThreadTab(request.threadId, request.agentSessionId);
-    if (awake || persistentKeyOf(request.input) !== undefined) return awake;
-    const last = (await asleepTabs(request.threadId)).at(-1);
-    return last && (await ensureTab(last).catch(() => undefined));
+    const open = latestThreadTab(request.threadId, request.agentSessionId);
+    if (open || persistentKeyOf(request.input) !== undefined) return open;
+    const last = (await waitingTabs(request.threadId)).at(-1);
+    return last && (await ensureTab(last.session).catch(() => undefined));
+  };
+
+  /**
+   * A thread's status, its waiting tabs listed too. A look wakes none that a restart left asleep:
+   * whether the agent may use a tab's profile is decided from this answer, before anything loads.
+   */
+  const withWaitingTabs = async (
+    request: PreviewAutomationRequest,
+    read: () => Promise<PreviewAutomationStatus>,
+  ): Promise<PreviewAutomationStatus> => {
+    if (persistentKeyOf(request.input) !== undefined) return read();
+    const waitingRows = async () =>
+      (await waitingTabs(request.threadId)).map(({ session, url }) => ({
+        tabId: session.tabId,
+        url,
+        owner: session.automationOwner === undefined ? ("unclaimed" as const) : ("agent" as const),
+        ownedByCaller: session.automationOwner === request.agentSessionId,
+        visible: false,
+        ...(session.profileId === undefined ? {} : { profileId: session.profileId }),
+      }));
+    const waiting = await waitingTabs(request.threadId);
+    const open = latestThreadTab(request.threadId, request.agentSessionId);
+    const meant =
+      request.tabId === undefined
+        ? open
+          ? undefined
+          : waiting.at(-1)
+        : waiting.find(({ session }) => session.tabId === request.tabId && session.asleep);
+    if (!meant) {
+      const status = await read();
+      const rows = await waitingRows();
+      return rows.length === 0 ? status : { ...status, tabs: [...(status.tabs ?? []), ...rows] };
+    }
+    const others = open && (await statusWithTitle(open, request.agentSessionId)).tabs;
+    return {
+      available: true,
+      visible: false,
+      notVisibleReason: NOT_VISIBLE_REASON,
+      tabId: meant.session.tabId,
+      url: meant.url,
+      title: meant.title || null,
+      loading: false,
+      ...(meant.session.viewport ? { viewportSetting: meant.session.viewport } : {}),
+      tabs: [...(others ?? []), ...(await waitingRows())],
+      ...profileStatus(),
+    };
   };
   // SCIENT-FORK:END
 
@@ -3229,8 +3306,7 @@ const make = Effect.gen(function* () {
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
-    // SCIENT-FORK: asleep
-    const [viewport, title, asleep] = await Promise.all([
+    const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
@@ -3241,7 +3317,6 @@ const make = Effect.gen(function* () {
             tab.page.title().catch(() => ""),
             () => "",
           ).then((title) => title || null),
-      asleepTabs(tab.threadId),
     ]);
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
@@ -3286,19 +3361,7 @@ const make = Effect.gen(function* () {
           ownedByCaller: candidate.control.agentId === agentSessionId,
           visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
-        }))
-        // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
-        .concat(
-          asleep.map((session) => ({
-            tabId: session.tabId,
-            url: session.navStatus._tag === "Idle" ? null : session.navStatus.url,
-            owner: session.automationOwner === undefined ? "unclaimed" : "agent",
-            ownedByCaller: session.automationOwner === agentSessionId,
-            visible: false,
-            ...(session.profileId === undefined ? {} : { profileId: session.profileId }),
-          })),
-        ),
-      // SCIENT-FORK:END
+        })),
       ...profileStatus(),
       // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, mimeType, url, completedAt }) => ({
@@ -4058,32 +4121,33 @@ const make = Effect.gen(function* () {
     switch (request.operation) {
       // SCIENT-FORK:START — sent upstream: status reconnects like the other operations, or
       // the broker forgets the agent's tab after a desktop detach.
-      case "status": {
-        const current =
-          request.tabId === undefined
-            ? await currentThreadTab(request)
-            : ((await runPromise(
-                findTab(request.threadId, request.tabId).pipe(
-                  Effect.catchTags({
-                    ServerBrowserTabNotFoundError: () => Effect.void,
-                  }),
-                ),
-              )) ?? undefined);
-        // Another request's tab can't stand in for this one's.
-        const key = persistentKeyOf(input);
-        if (current && key !== undefined) {
-          if (!request.tabIdExplicit && tabBindingOf(current)?.key !== key)
-            return statusWithTitle(undefined, request.agentSessionId);
-          await checkTabBinding(current, request);
-        }
-        // SCIENT-FORK: Wait only for the interrupted tool, never inside the tab queue.
-        if (current && asRecord(input)?.waitForQuiet === true)
-          await current.human.waitForQuiet(
-            () => intervention(current) === "waiting",
-            deadlineMs - 1000,
-          );
-        return statusWithTitle(current, request.agentSessionId);
-      }
+      case "status":
+        return withWaitingTabs(request, async () => {
+          const current =
+            request.tabId === undefined
+              ? latestThreadTab(request.threadId, request.agentSessionId)
+              : ((await runPromise(
+                  findTab(request.threadId, request.tabId).pipe(
+                    Effect.catchTags({
+                      ServerBrowserTabNotFoundError: () => Effect.void,
+                    }),
+                  ),
+                )) ?? undefined);
+          // Another request's tab can't stand in for this one's.
+          const key = persistentKeyOf(input);
+          if (current && key !== undefined) {
+            if (!request.tabIdExplicit && tabBindingOf(current)?.key !== key)
+              return statusWithTitle(undefined, request.agentSessionId);
+            await checkTabBinding(current, request);
+          }
+          // SCIENT-FORK: Wait only for the interrupted tool, never inside the tab queue.
+          if (current && asRecord(input)?.waitForQuiet === true)
+            await current.human.waitForQuiet(
+              () => intervention(current) === "waiting",
+              deadlineMs - 1000,
+            );
+          return statusWithTitle(current, request.agentSessionId);
+        });
       // SCIENT-FORK:END
       case "open": {
         if (!request.agentSessionId)
@@ -6027,12 +6091,22 @@ const make = Effect.gen(function* () {
     Effect.forever,
     Effect.forkScoped,
   );
+  // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+  // A keyed tab's store is bound in memory, so without this server no task could go on in it.
+  const tabsSaver = yield* saveTabsOf(
+    manager,
+    (session) => tabBindings.has(tabKey(session.threadId, session.tabId)) || heldPrivate(session),
+  );
+  // SCIENT-FORK:END
   yield* Effect.addFinalizer(() =>
-    Effect.promise(async () => {
-      // SCIENT-FORK
-      stopping = true;
-      await contexts.close();
-    }),
+    // SCIENT-FORK: first the tabs as they are, since ending their pages closes them.
+    tabsSaver.finish.pipe(
+      Effect.andThen(
+        Effect.promise(async () => {
+          await contexts.close();
+        }),
+      ),
+    ),
   );
 
   const clearProfile = (profileId: string) =>

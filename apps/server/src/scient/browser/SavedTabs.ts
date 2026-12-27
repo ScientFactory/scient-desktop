@@ -9,13 +9,14 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../../config.ts";
 
 /** Restarts used to end every tab. Now the ones nobody closes end here, the longest unused first. */
 const MAX_SAVED_TABS = 200;
-/** What a crash can lose. A normal stop saves once more. */
+/** What a crash can lose. */
 const SAVE_DELAY = "2 seconds";
 
 const SavedTabsFile = Schema.fromJsonString(
@@ -26,8 +27,8 @@ const encodeFile = Schema.encodeSync(SavedTabsFile);
 const decodeTab = Schema.decodeUnknownOption(PreviewSessionSnapshot);
 
 /**
- * The tab as a restart brings it back, or null for one that ends with the server: a private one, an
- * agent's hidden one, an empty one, and a file's signed link, which stops working within the hour.
+ * The tab as a restart brings it back, or null for one that ends with the server: an Incognito one,
+ * an agent's hidden one, an empty one, and a file's signed link, which stops working within the hour.
  */
 function keptTab(session: PreviewSessionSnapshot): PreviewSessionSnapshot | null {
   const { navStatus, threadId, tabId, updatedAt } = session;
@@ -113,15 +114,26 @@ export const layer = Layer.effect(
   }),
 );
 
-/** Saves the tabs soon after each change, and once more when the server stops. */
-export const keepSaved = Effect.fn("SavedTabs.keepSaved")(function* (
-  events: PubSub.PubSub<PreviewEvent>,
-  sessions: Effect.Effect<Iterable<PreviewSessionSnapshot>>,
+/**
+ * Saves the server's tabs soon after each change, but for those that end with it. `finish` saves
+ * them once more and then stops: run first as the server stops, it keeps them as they were before
+ * their pages end.
+ */
+export const saveTabsOf = Effect.fn("SavedTabs.saveTabsOf")(function* (
+  manager: {
+    readonly sessions: Effect.Effect<ReadonlyArray<PreviewSessionSnapshot>>;
+    readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
+  },
+  endsWithServer: (session: PreviewSessionSnapshot) => boolean,
 ) {
   const { save } = yield* SavedTabs;
-  const saveNow = Effect.flatMap(sessions, save);
-  yield* Effect.addFinalizer(() => saveNow);
-  const changes = yield* PubSub.subscribe(events);
+  let finished = false;
+  const saveNow = Effect.gen(function* () {
+    if (finished) return;
+    const sessions = yield* manager.sessions;
+    yield* save(sessions.filter((session) => !endsWithServer(session)));
+  });
+  const changes = yield* manager.subscribeEvents;
   // A page that keeps renaming itself is still saved: the wait starts at the first change.
   yield* PubSub.take(changes).pipe(
     Effect.andThen(Effect.sleep(SAVE_DELAY)),
@@ -130,4 +142,5 @@ export const keepSaved = Effect.fn("SavedTabs.keepSaved")(function* (
     Effect.forever,
     Effect.forkScoped,
   );
+  return { finish: saveNow.pipe(Effect.andThen(Effect.sync(() => (finished = true)))) };
 });

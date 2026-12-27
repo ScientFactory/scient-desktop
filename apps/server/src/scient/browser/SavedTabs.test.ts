@@ -23,7 +23,7 @@ const makeHome = Effect.gen(function* () {
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-saved-tabs-" });
   const config = ServerConfig.layerTest(process.cwd(), baseDir);
   const layer = PreviewManager.layer.pipe(
-    Layer.provide(SavedTabs.layer),
+    Layer.provideMerge(SavedTabs.layer),
     Layer.provide(config),
     Layer.provide(NodeCrypto.layer),
   );
@@ -31,7 +31,15 @@ const makeHome = Effect.gen(function* () {
   return {
     file: path.join(stateDir, "server-browser", "open-tabs.json"),
     server: <A, E>(run: Effect.Effect<A, E, PreviewManager.PreviewManager>) =>
-      run.pipe(Effect.provide(Layer.fresh(layer))),
+      Effect.gen(function* () {
+        const saver = yield* SavedTabs.saveTabsOf(
+          yield* PreviewManager.PreviewManager,
+          () => false,
+        );
+        const result = yield* run;
+        yield* saver.finish;
+        return result;
+      }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layer))),
   };
 });
 
@@ -128,33 +136,50 @@ it.layer(NodeServices.layer)("SavedTabs", (it) => {
     }),
   );
 
-  it.effect("saves while the server runs, even as a page keeps renaming itself", () =>
-    Effect.gen(function* () {
-      const saves = yield* Queue.unbounded<ReadonlyArray<PreviewSessionSnapshot>>();
-      const recorded = Layer.succeed(SavedTabs.SavedTabs, {
-        load: Effect.succeed([]),
-        save: (sessions) => Queue.offer(saves, [...sessions]).pipe(Effect.asVoid),
-      });
-      yield* Effect.gen(function* () {
-        const tabId = yield* open("https://course.example/");
-        for (let half = 0; half < 6; half++) {
-          yield* report(tabId, {
-            _tag: "Success",
-            url: "https://course.example/",
-            title: `(${half}) Course`,
-          });
-          yield* TestClock.adjust("500 millis");
-        }
-        // regression: a crash runs no stop, and a wait restarted by each change never ended.
-        expect(yield* Queue.take(saves)).toMatchObject([
-          { tabId, navStatus: { url: "https://course.example/" } },
-        ]);
-      }).pipe(
-        Effect.provide(
-          PreviewManager.layer.pipe(Layer.provide(recorded), Layer.provide(NodeCrypto.layer)),
-        ),
-      );
-    }),
+  it.effect(
+    "saves while the server runs, even as a page renames itself, and not once it stops",
+    () =>
+      Effect.gen(function* () {
+        const saves = yield* Queue.unbounded<ReadonlyArray<PreviewSessionSnapshot>>();
+        const recorded = Layer.succeed(SavedTabs.SavedTabs, {
+          load: Effect.succeed([]),
+          save: (sessions) => Queue.offer(saves, [...sessions]).pipe(Effect.asVoid),
+        });
+        yield* Effect.gen(function* () {
+          const manager = yield* PreviewManager.PreviewManager;
+          const left = new Set<string>();
+          const saver = yield* SavedTabs.saveTabsOf(manager, ({ tabId }) => left.has(tabId));
+          const tabId = yield* open("https://course.example/");
+          left.add(yield* open("https://signin.example/"));
+          for (let half = 0; half < 6; half++) {
+            yield* report(tabId, {
+              _tag: "Success",
+              url: "https://course.example/",
+              title: `(${half}) Course`,
+            });
+            yield* TestClock.adjust("500 millis");
+          }
+          // regression: a crash runs no stop, and a wait restarted by each change never ended.
+          const kept = [expect.objectContaining({ tabId })];
+          expect(yield* Queue.take(saves)).toEqual(kept);
+          yield* TestClock.adjust("10 seconds");
+          yield* Queue.takeAll(saves);
+          // The stop saves first, then ends the pages, which closes their tabs.
+          yield* saver.finish;
+          yield* manager.close({ threadId, tabId });
+          yield* TestClock.adjust("10 seconds");
+          yield* saver.finish;
+          expect(yield* Queue.takeAll(saves)).toEqual([kept]);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            PreviewManager.layer.pipe(
+              Layer.provideMerge(recorded),
+              Layer.provide(NodeCrypto.layer),
+            ),
+          ),
+        );
+      }),
   );
 
   it.effect("starts without tabs when their file can't be read, and saves again", () =>
