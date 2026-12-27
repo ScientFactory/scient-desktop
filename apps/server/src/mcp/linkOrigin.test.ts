@@ -320,7 +320,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* lookup(laptop), []);
 
       const missing = (threadId: string) =>
-        call(laptop, "t3_thread_read", { threadId }).pipe(
+        call(laptop, "scient_thread_inspect", { threadId }).pipe(
           Effect.map((result) => failureOf(result)?.message),
         );
       assert.equal(yield* missing(id), `Thread ${id} was not found.`);
