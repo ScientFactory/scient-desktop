@@ -340,13 +340,15 @@ describe("an edit in the mounted math field", () => {
       const from = 1 + "Before".length;
       const to = editor(_fixture).state.doc.child(0).content.size;
       await act(() => editor(_fixture).commands.deleteRange({ from, to }));
-      const unreferenced = labelled.replace(reference, "");
+      // The author's comment stays where the reference was.
+      const comment = /%.*\n/u.exec(reference)?.[0] ?? "";
+      const unreferenced = labelled.replace(reference, comment);
       expect(_fixture.source).toBe(unreferenced);
       await press();
       await vi.waitFor(async () => {
         await advanceAdmissionClock(100);
         expect(_fixture.source).toBe(
-          original.replace(/Before[^]*After/u, () => `Before.\n\n\\[${off}\\]\n\nAfter`),
+          original.replace(/Before[^]*After/u, () => `Before${comment}.\n\n\\[${off}\\]\n\nAfter`),
         );
       });
       await act(() => editor(_fixture).commands.undo());
