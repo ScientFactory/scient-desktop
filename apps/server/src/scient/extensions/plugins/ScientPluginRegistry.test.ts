@@ -30,6 +30,8 @@ import {
 } from "../../skills/BuiltInSkillReleases.ts";
 import { ScientDocumentRuntimeToolkit } from "../../../mcp/toolkits/documents/tools.ts";
 import { BUILT_IN_PLUGIN_PARTS, OptionalBuiltInToolkits } from "./BuiltInPluginContents.ts";
+import { matchConnector } from "../ConnectorAgentControl.ts";
+import { connectorServerNameBase } from "../ConnectorIdentity.ts";
 import {
   ConnectorRuntime,
   ScientPluginRegistry,
@@ -222,11 +224,21 @@ const makeConnectorRuntime = () => {
             sequence += 1;
             addedInputs.push(input);
             const connectorId = ConnectorId.make(`con_plugin${String(sequence).padStart(6, "0")}`);
+            // As the runtime names them: only connectors the new one replaces free their names.
+            const taken = new Set(
+              connectors
+                .filter((connector) => !input.replacing?.has(connector.connectorId))
+                .map((connector) => connector.serverName),
+            );
+            const base = connectorServerNameBase(input.displayName);
+            let serverName = base;
+            for (let suffix = 2; taken.has(serverName); suffix += 1)
+              serverName = `${base}_${suffix}`;
             connectors = [
               ...connectors,
               {
                 connectorId,
-                serverName: `plugin-${sequence}`,
+                serverName,
                 displayName: input.displayName,
                 url: input.url ?? `scient-local:${connectorId}`,
                 source: { type: "plugin", pluginId: input.pluginId },
@@ -1539,6 +1551,53 @@ describe("Scient plugin registry", () => {
         ]);
         expect(runtime.connectors()[0]!.connectorId).not.toBe(old);
         expect((yield* sentPlugins).diagnostics).toEqual([]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("an update frees no place or name while cleanup cannot remove what it drops", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const at = (url: string) => bundleFiles({ connectors: [{ url, displayName: "Acme" }] });
+      const first = yield* writeBundle(at("https://mcp.acme.example/mcp"));
+      const second = yield* writeBundle(at("https://mcp.acme.example/v2/mcp"));
+      // A record that does not show whose it is: no connector's owner is known for sure.
+      yield* Effect.gen(function* () {
+        const stateDir = yield* stateDirectory;
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(stateDir, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(stateDir, PluginRegistry.SCIENT_PLUGINS_STATE_FILE),
+            JSON.stringify({ formatVersion: 1, plugins: [{ schema: "from a newer Scient" }] }),
+          );
+        });
+      }).pipe(
+        Effect.provide(
+          ServerConfig.layerTest(process.cwd(), baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: first });
+        const old = runtime.connectors()[0]!.connectorId;
+        const named = (name: string) => matchConnector(runtime.connectors(), name, undefined);
+        // At the limit, the old connector still has its place: the new server is left out.
+        runtime.faults.capacity = 1;
+        yield* registry.install({ path: second });
+        expect(runtime.addedInputs().at(-1)?.url).toBe("https://mcp.acme.example/mcp");
+        expect(runtime.connectors()).toMatchObject([{ connectorId: old, enabled: false }]);
+        expect((yield* sentPlugins).diagnostics.map((note) => note.message)).toContainEqual(
+          expect.stringContaining("Server 'Acme' was not added as a connector."),
+        );
+        // With room, it is added under a name of its own: each name still says which one.
+        runtime.faults.capacity = undefined;
+        yield* registry.install({ path: second });
+        expect(runtime.addedInputs().at(-1)?.replacing).toBeUndefined();
+        expect(named("acme")).toMatchObject({ summary: { connectorId: old, enabled: false } });
+        expect(named("acme_2")).toMatchObject({
+          summary: { url: "https://mcp.acme.example/v2/mcp", enabled: true },
+        });
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

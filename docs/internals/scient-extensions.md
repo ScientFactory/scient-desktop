@@ -1595,7 +1595,10 @@ a project's choice of account for the old address does not cover the new one.
 Carrying those over exactly needs one write in `ConnectorRuntime.addFromPlugin`
 that reads the old record, applies `choicesAfterMove` and makes the new one.
 Dropped connectors are passed as `replacing`, so they count neither against the
-connector limit nor as holders of a server name while the new ones are made.
+connector limit nor as holders of a server name while the new ones are made. That
+holds only when they are sure to be removed: while an unreadable record pauses
+cleanup (Reconciliation), an update's dropped connectors stay, turned off, so
+nothing is passed and they keep their places and names.
 
 ### Earlier `scient.plugin.json` bundles
 

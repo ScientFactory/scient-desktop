@@ -232,6 +232,13 @@ const pluginsOfPreserved = (
   return ids;
 };
 
+/**
+ * Whether cleanup removes a connector of `pluginId` that no record owns. Not while an unreadable
+ * record may be its owner (`unknown` is `pluginsOfPreserved`): then it is turned off and stays.
+ */
+const retiresConnectorsOf = (unknown: ReadonlySet<string> | undefined, pluginId: string) =>
+  unknown?.has(pluginId) === false;
+
 /** A server the plugin's layer makes into a connector, keyed for retention across updates. */
 interface PluginServerEntry {
   readonly key: string;
@@ -1023,7 +1030,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     const behind = new Set<string>();
     for (const { connector, pluginId, plugin, entry } of pluginConnectors) {
       const { connectorId, displayName } = connector;
-      if (entry === undefined && unknown?.has(pluginId) === false) {
+      if (entry === undefined && retiresConnectorsOf(unknown, pluginId)) {
         yield* attempt(
           // Not the person's removal: nothing is kept for an Undo the plugin could not honour.
           connectors.remove({ connectorId, removedBy: "plugin" }),
@@ -1524,11 +1531,18 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const toAdd = wanted.filter((server) => !retainedKeys.has(server.key));
           // What the install drops is removed once it commits. Until then it takes no place among
           // the connectors, so the limit and its name are free for the server that follows it.
+          // An update leaves that removal to cleanup. While cleanup cannot tell whose connectors
+          // are, the dropped ones stay, turned off, and so keep their places and their names.
           const dropped = different
             ? installed.record.connectors
-            : owned.filter(
-                (entry) => !retained.some((kept) => kept.connectorId === entry.connectorId),
-              );
+            : retiresConnectorsOf(
+                  pluginsOfPreserved(current.preserved, inventory.connectors),
+                  pluginId,
+                )
+              ? owned.filter(
+                  (entry) => !retained.some((kept) => kept.connectorId === entry.connectorId),
+                )
+              : [];
           const replacing = new Set(dropped.map((entry) => entry.connectorId));
 
           // Size the full candidate before creating/retiring anything. Count longest-ID
