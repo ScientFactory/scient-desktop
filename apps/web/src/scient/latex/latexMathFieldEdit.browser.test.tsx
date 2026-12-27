@@ -295,16 +295,18 @@ describe("an edit in the mounted math field", () => {
 
   it.each([
     // A label's own line goes with it: the blank line would not build.
-    ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n"],
-    ["a \\in\\label{eq:a}t", "a \\in t"],
+    ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n", "\\hyperref[eq:uno]{see it}"],
+    ["a \\in\\label{eq:a}t", "a \\in t", "\\crefrange{eq:x}{eq:uno}"],
+    ["\\label{eq:a}c = d", "c = d", "\\ref {eq:uno}"],
   ])(
-    "changes the label of %j from its Label field, and Numbered off saves %j",
-    async (body, off) => {
+    "changes the label of %j from its Label field, and Numbered off saves %j without %s",
+    async (body, off, reference) => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
       await mount(
         _fixture,
-        `Before\\ref{eq:uno}.\n\n\\begin{equation}${body}\\end{equation}\n\nAfter.`,
+        `Before${reference}.\n\n\\begin{equation}${body}\\end{equation}\n\nAfter.`,
+        "\\usepackage{hyperref,cleveref}",
       );
       const original = _fixture.source;
       await openField(_fixture);
@@ -335,8 +337,9 @@ describe("an edit in the mounted math field", () => {
       expect(_fixture.source).toBe(labelled);
       // Nothing refers to it any more: its label goes with its number.
       const from = 1 + "Before".length;
-      await act(() => editor(_fixture).commands.deleteRange({ from, to: from + 1 }));
-      const unreferenced = labelled.replace("\\ref{eq:uno}", "");
+      const to = editor(_fixture).state.doc.child(0).content.size;
+      await act(() => editor(_fixture).commands.deleteRange({ from, to }));
+      const unreferenced = labelled.replace(reference, "");
       expect(_fixture.source).toBe(unreferenced);
       await press();
       await vi.waitFor(async () => {
