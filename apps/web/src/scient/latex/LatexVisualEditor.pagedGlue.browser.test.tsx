@@ -452,9 +452,18 @@ it("matches full reflow through spill, split, join and late invalidation", async
   await document.fonts.ready;
   await stableLayout(editor);
   const root = editor.view.dom;
+  const opened = latexPagedKey.getState(editor.state)!;
+  const laidOut = vi.fn();
+  root.addEventListener("scient-latex-layout", laidOut, { once: true });
   editor.view.dispatch(editor.state.tr.insertText("z", 3, 3));
   await vi.waitFor(() => expect(visual.source).toBe(text.replace("Head", "Hezad")));
+  await vi.waitFor(() => expect(laidOut).toHaveBeenCalled());
   await stableLayout(editor);
+  // The line count is the same, so the settled plan is mapped along, not published again.
+  const typed = latexPagedKey.getState(editor.state)!;
+  expect(typed.revision).toBe(opened.revision);
+  expect(typed.plan).toBe(opened.plan);
+  expect(typed.geometry.at(-1)!.from).toBe(opened.geometry.at(-1)!.from + 1);
   await compareFresh(editor);
   const state = latexPagedKey.getState(editor.state)!;
   const i = state.geometry.findIndex((g) => g.page === 1);
