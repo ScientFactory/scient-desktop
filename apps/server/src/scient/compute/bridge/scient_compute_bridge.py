@@ -38,7 +38,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, BinaryIO, Callable, Optional, TextIO
+from typing import Any, Awaitable, BinaryIO, Callable, Optional, TextIO
 
 PROTOCOL_VERSION = 1
 FRAME_HEADER = struct.Struct(">I")
@@ -1061,6 +1061,10 @@ class ProtocolViolation(Exception):
     """An inbound message violated the stateful bridge protocol."""
 
 
+class StopRequested(Exception):
+    """The host asked the bridge to stop while it was waiting for a kernel."""
+
+
 class SourceConflict(Exception):
     """The submitted bytes no longer identify the requested saved source."""
 
@@ -1896,6 +1900,24 @@ class ScientBridge:
                 content = message.get("content", {})
                 return content if isinstance(content, dict) else {}
 
+    async def _unless_stopped(self, waiting: Awaitable[Any]) -> Any:
+        """Wait for a kernel, but give up at once when asked to stop.
+
+        A kernel can hang before it answers.  The host force-stops a bridge that
+        keeps waiting for it, and the kernel, in its own session, would live on.
+        """
+        answer = asyncio.ensure_future(waiting)
+        stopped = asyncio.ensure_future(self._stop.wait())
+        try:
+            await asyncio.wait({answer, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            if not answer.done():
+                raise StopRequested
+            return answer.result()
+        finally:
+            answer.cancel()
+            stopped.cancel()
+            await asyncio.gather(answer, stopped, return_exceptions=True)
+
     async def _start_kernel(self, payload: dict[str, Any]) -> None:
         if self._kernel_manager is not None:
             raise ProtocolViolation("A kernel is already running.")
@@ -1959,8 +1981,10 @@ class ScientBridge:
         self._kernel_pid = self._read_kernel_pid()
         self._kernel_client = self._kernel_manager.client()
         self._kernel_client.start_channels()
-        await self._kernel_client.wait_for_ready(timeout=self._startup_timeout)
-        info = await self._kernel_info()
+        await self._unless_stopped(
+            self._kernel_client.wait_for_ready(timeout=self._startup_timeout)
+        )
+        info = await self._unless_stopped(self._kernel_info())
         language = info.get("language_info", {})
         if not isinstance(language, dict):
             language = {}
@@ -2145,7 +2169,9 @@ class ScientBridge:
             self._kernel_pid = self._read_kernel_pid()
             self._kernel_client = self._kernel_manager.client()
             self._kernel_client.start_channels()
-            await self._kernel_client.wait_for_ready(timeout=self._startup_timeout)
+            await self._unless_stopped(
+                self._kernel_client.wait_for_ready(timeout=self._startup_timeout)
+            )
         finally:
             self._kernel_transitioning = False
         # Cancellation is a fact only after replacement succeeded.  If restart
@@ -2173,13 +2199,22 @@ class ScientBridge:
             self._diag("Graceful kernel shutdown returned while the kernel was still alive.")
         except Exception as error:  # noqa: BLE001 - escalation is the handler
             self._diag(f"Graceful kernel shutdown failed: {error}")
+        if not await self._kill_kernel():
+            raise RuntimeError("The kernel did not stop after forced shutdown.")
+
+    async def _kill_kernel(self) -> bool:
+        """Force the kernel to exit, and say whether it is gone."""
+        manager = self._kernel_manager
+        if manager is None or not manager.has_kernel:
+            return True
         try:
             await asyncio.wait_for(manager.shutdown_kernel(now=True), timeout=SHUTDOWN_TIMEOUT)
-        except Exception as error:  # noqa: BLE001 - the transport kills the tree
+        except Exception as error:  # noqa: BLE001 - liveness below is the verdict
             self._diag(f"Forced kernel shutdown failed: {error}")
-            raise RuntimeError("The kernel did not stop after forced shutdown.") from error
-        if manager.has_kernel and await self._kernel_alive():
-            raise RuntimeError("The kernel remained alive after forced shutdown.")
+        try:
+            return not manager.has_kernel or not await manager.is_alive()
+        except Exception:  # noqa: BLE001 - a kernel nobody can check may still run
+            return False
 
     async def _shutdown_kernel(self) -> None:
         self._kernel_transitioning = True
@@ -2952,7 +2987,9 @@ class ScientBridge:
                 pass
 
     async def run(self) -> int:
+        """Serve the host until it leaves.  Exit code 0 means no kernel is left behind."""
         loop = asyncio.get_running_loop()
+        exit_code = 0
         self._install_signal_handlers(loop)
         reader = InboundReader(self._stdin, loop)
         reader.start()
@@ -2980,6 +3017,9 @@ class ScientBridge:
                     break
                 try:
                     await self._dispatch(value)
+                except StopRequested:
+                    self._diag("Stop requested.")
+                    break
                 except Exception as error:  # noqa: BLE001 - reported, then stop
                     self._send_fatal(f"Protocol error: {error}")
                     with contextlib.suppress(Exception):
@@ -2997,16 +3037,12 @@ class ScientBridge:
             if self._kernel_client is not None:
                 with contextlib.suppress(Exception):
                     self._kernel_client.stop_channels()
-            if self._kernel_manager is not None and self._kernel_manager.has_kernel:
-                with contextlib.suppress(Exception):
-                    await asyncio.wait_for(
-                        self._kernel_manager.shutdown_kernel(now=True),
-                        timeout=SHUTDOWN_TIMEOUT,
-                    )
+            if not await self._kill_kernel():
+                exit_code = 1
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self._flush(), timeout=SHUTDOWN_TIMEOUT)
             self._outbound.close()
-        return 0
+        return exit_code
 
 
 async def _run(outbound: BinaryIO) -> int:
