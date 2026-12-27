@@ -592,80 +592,82 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
     }),
   );
 
-  it.live("advances the saved workspace's epoch alone, so stale build fences and exports refuse", () =>
-    plain(async (h) => {
-      await NodeFSP.writeFile(NodePath.join(h.cwd, "main.tex"), "A");
-      const before = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
-      expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).toBe(before);
-      await h.run(
-        h.methods.writeFile({
-          cwd: h.cwd,
-          relativePath: "main.tex",
-          contents: "B",
-          expectedRevision: revision("A"),
-        }),
-      );
-      const after = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
-      expect(after).not.toBe(before);
-      const artifact = NodePath.join(h.root, "artifact");
-      await expect(
-        h.run(
-          h.methods.withWorkspacePublicationFence({ cwd: h.cwd, expectedEpoch: before }, () =>
-            Effect.promise(() => NodeFSP.writeFile(artifact, "stale")),
+  it.live(
+    "advances the saved workspace's epoch alone, so stale build fences and exports refuse",
+    () =>
+      plain(async (h) => {
+        await NodeFSP.writeFile(NodePath.join(h.cwd, "main.tex"), "A");
+        const before = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+        expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).toBe(before);
+        await h.run(
+          h.methods.writeFile({
+            cwd: h.cwd,
+            relativePath: "main.tex",
+            contents: "B",
+            expectedRevision: revision("A"),
+          }),
+        );
+        const after = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+        expect(after).not.toBe(before);
+        const artifact = NodePath.join(h.root, "artifact");
+        await expect(
+          h.run(
+            h.methods.withWorkspacePublicationFence({ cwd: h.cwd, expectedEpoch: before }, () =>
+              Effect.promise(() => NodeFSP.writeFile(artifact, "stale")),
+            ),
           ),
-        ),
-      ).rejects.toMatchObject({ _tag: "WorkspaceFileTargetChangedError" });
-      await expect(NodeFSP.lstat(artifact)).rejects.toMatchObject({ code: "ENOENT" });
-      await h.run(
-        h.methods.withWorkspacePublicationFence({ cwd: h.cwd, expectedEpoch: after }, () =>
-          Effect.promise(() => NodeFSP.writeFile(artifact, "current")),
-        ),
-      );
-      expect(await NodeFSP.readFile(artifact, "utf8")).toBe("current");
-      const pdf = Buffer.from("%PDF-1.7\0binary");
-      const exported = await h.run(
-        h.methods.writeBinaryFile({
-          cwd: h.cwd,
-          relativePath: "main.pdf",
-          bytes: pdf,
-          mutationId: "pdf",
-          expectedMutationEpoch: after,
-        }),
-      );
-      expect(exported.publicationEpoch).toBe(
-        await h.run(h.methods.getMutationEpoch({ cwd: h.cwd })),
-      );
-      expect(exported.publicationEpoch).not.toBe(after);
-      expect(await NodeFSP.readFile(NodePath.join(h.cwd, "main.pdf"))).toEqual(pdf);
-      await expect(
-        h.run(
+        ).rejects.toMatchObject({ _tag: "WorkspaceFileTargetChangedError" });
+        await expect(NodeFSP.lstat(artifact)).rejects.toMatchObject({ code: "ENOENT" });
+        await h.run(
+          h.methods.withWorkspacePublicationFence({ cwd: h.cwd, expectedEpoch: after }, () =>
+            Effect.promise(() => NodeFSP.writeFile(artifact, "current")),
+          ),
+        );
+        expect(await NodeFSP.readFile(artifact, "utf8")).toBe("current");
+        const pdf = Buffer.from("%PDF-1.7\0binary");
+        const exported = await h.run(
           h.methods.writeBinaryFile({
             cwd: h.cwd,
             relativePath: "main.pdf",
-            bytes: Buffer.from("%PDF-1.7\0again"),
-            mutationId: "pdf-stale",
+            bytes: pdf,
+            mutationId: "pdf",
             expectedMutationEpoch: after,
           }),
-        ),
-      ).rejects.toMatchObject({ _tag: "WorkspaceFileTargetChangedError" });
-      // A save under a nested root advances the enclosing root's epoch too.
-      await NodeFSP.mkdir(NodePath.join(h.cwd, "chapter"));
-      const outer = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
-      await h.run(
-        h.methods.writeFile({
-          cwd: NodePath.join(h.cwd, "chapter"),
-          relativePath: "one.tex",
-          contents: "One",
-        }),
-      );
-      expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).not.toBe(outer);
-      // A save in another workspace leaves this one's epoch, and a build running in it, alone.
-      const other = NodePath.join(h.root, "other");
-      await NodeFSP.mkdir(other);
-      const settled = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
-      await h.run(h.methods.writeFile({ cwd: other, relativePath: "x.tex", contents: "X" }));
-      expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).toBe(settled);
-    }),
+        );
+        expect(exported.publicationEpoch).toBe(
+          await h.run(h.methods.getMutationEpoch({ cwd: h.cwd })),
+        );
+        expect(exported.publicationEpoch).not.toBe(after);
+        expect(await NodeFSP.readFile(NodePath.join(h.cwd, "main.pdf"))).toEqual(pdf);
+        await expect(
+          h.run(
+            h.methods.writeBinaryFile({
+              cwd: h.cwd,
+              relativePath: "main.pdf",
+              bytes: Buffer.from("%PDF-1.7\0again"),
+              mutationId: "pdf-stale",
+              expectedMutationEpoch: after,
+            }),
+          ),
+        ).rejects.toMatchObject({ _tag: "WorkspaceFileTargetChangedError" });
+        // A save under a nested root advances the enclosing root's epoch too.
+        await NodeFSP.mkdir(NodePath.join(h.cwd, "chapter"));
+        const outer = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+        await h.run(
+          h.methods.writeFile({
+            cwd: NodePath.join(h.cwd, "chapter"),
+            relativePath: "one.tex",
+            contents: "One",
+          }),
+        );
+        expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).not.toBe(outer);
+        // A save in another workspace leaves this one's epoch, and a build running in it, alone.
+        const other = NodePath.join(h.root, "other");
+        await NodeFSP.mkdir(other);
+        const settled = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+        await h.run(h.methods.writeFile({ cwd: other, relativePath: "x.tex", contents: "X" }));
+        expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).toBe(settled);
+      }),
   );
 });
 
