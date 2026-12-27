@@ -150,11 +150,13 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - **Typed private destinations.** A connector address a user or agent types may
   be a loopback or private (LAN, tailnet) address, reached only at that exact
   origin and only while its addresses stay in the class pinned when it was
-  added. An agent that can already run commands reaches the same network, so
-  this is intended. It is a finding when a catalog, registry or plugin address,
-  connector-supplied metadata, or a redirect reaches a non-public address; when
-  a public name reaches one after rebinding; or when anything reaches a
-  link-local or cloud metadata address.
+  added. A server address in the package of a plugin the user installed counts
+  as typed, under the same rules: installing it is as deliberate. An agent that
+  can already run commands reaches the same network, so this is intended. It is a
+  finding when an address from a catalog, a registry or a plugin that is not
+  installed, connector-supplied metadata, or a redirect reaches a non-public
+  address; when a public name reaches one after rebinding; or when anything
+  reaches a link-local or cloud metadata address.
 - **Short credentials.** Scient accepts any nonempty key, password, token or
   cookie and masks it as a substring in the forms the proxy decodes (plain,
   JSON escapes, percent up to three rounds, base64 of those), withholding what
