@@ -405,6 +405,93 @@ Second $\frac{1}{2}$.`,
   expect(readStoredRecovery(draftKey)).toBeNull();
 });
 
+/** The layout is settled and the browser has drawn every paragraph, so a click hits its text. */
+async function rendered(f: _Fixture) {
+  await vi.waitFor(async () => {
+    await advanceAdmissionClock();
+    // The clock is faked; an observer reports only after a frame of the browser.
+    await new Promise<void>((frame) => {
+      new IntersectionObserver((_, observer) => {
+        observer.disconnect();
+        frame();
+      }).observe(f.host);
+    });
+    expect(pagedLayoutSettled(editor(f).view)).toBe(true);
+    for (const line of f.host.querySelectorAll(".tiptap > p"))
+      expect(line.firstElementChild?.checkVisibility({ contentVisibilityAuto: true })).not.toBe(
+        false,
+      );
+  });
+}
+
+it("types each key into the formula clicked just before it, between two open formulas", async () => {
+  await using f = _createFixture();
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  await mount(f, "First $a+b$.\n\nSecond $c+d$.");
+  const original = f.source;
+  const hosts = readers(f);
+  for (const index of [0, 1]) {
+    selectFormula(f, index);
+    await advanceAdmissionClock(600);
+    await vi.waitFor(() =>
+      expect(hosts[index]!.querySelector<MathfieldElement>("math-field")?.hasFocus()).toBe(true),
+    );
+  }
+  const after = (index: number, letter: string) => {
+    const root = hosts[index]!.querySelector("math-field")!.shadowRoot!;
+    const glyph = [...root.querySelectorAll("*")].findLast(
+      (element) => !element.children.length && element.textContent === letter,
+    )!;
+    const rect = glyph.getBoundingClientRect();
+    return click(rect.left + 0.85 * rect.width, rect.top + 0.5 * rect.height);
+  };
+  await rendered(f);
+  const pressed: number[] = [];
+  f.host.addEventListener(
+    "pointerdown",
+    (event) => pressed.push(hosts.findIndex((host) => host.contains(event.target as Node))),
+    true,
+  );
+  await batch([
+    ...after(0, "b"),
+    ...press("x", "KeyX", 88, { text: "x" }),
+    ...after(1, "d"),
+    ...press("y", "KeyY", 89, { text: "y" }),
+  ]);
+  expect(pressed).toEqual([0, 1]);
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() =>
+    expect(f.source).toBe(original.replace("a+b", "a+bx").replace("c+d", "c+dy")),
+  );
+  expect(await heldKeys(draftKey)).toEqual([]);
+  // An open formula takes the height it is drawn with, so the text below it stays in place.
+  await rendered(f);
+  expect(f.host.querySelector(".scient-latex-pagination-gap")).toBeNull();
+});
+
+it("opens an equation where the click just before Alt+= put the caret", async () => {
+  await using f = _createFixture();
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  await mount(f, "First $a$ line.\n\nSecond $c+d$.");
+  const original = f.source;
+  editor(f).commands.focus("end");
+  await advanceAdmissionClock(600);
+  await rendered(f);
+  const text = document.createRange();
+  text.selectNodeContents(
+    [...f.host.querySelector(".tiptap p")!.childNodes].findLast((node) => node instanceof Text)!,
+  );
+  const rect = text.getBoundingClientRect();
+  await batch([
+    ...click(rect.right - 1, rect.top + 0.5 * rect.height),
+    ...press("=", "Equal", 187, { modifiers: 1 }),
+    ...press("x", "KeyX", 88, { text: "x" }),
+  ]);
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() => expect(f.source).not.toBe(original));
+  expect(f.source.replace(/\\\(|\\\)/gu, "$")).toBe(original.replace("line.", "line.$x$"));
+});
+
 it.each([false, true])(
   "hands off a queued digit and retires its receipt (erase before publication %s)",
   async (erase) => {
