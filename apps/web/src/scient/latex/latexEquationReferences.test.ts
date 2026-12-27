@@ -200,6 +200,14 @@ describe("reference counter dependencies", () => {
     expect(
       latexEquationReferencesKey.getState(state)?.equations.get(first.nodeSize)?.[0]?.number,
     ).toBe("1");
+    // A display inserted above the surviving one takes its number.
+    native = source(
+      "\\begin{equation}y=7\\end{equation}\n\nFirst words\n\n\\begin{equation}x+y\\end{equation}",
+    );
+    state = state.apply(state.tr.insert(0, schema.node("latexDisplayMath", { tex: "y=7" })));
+    const { equations } = latexEquationReferencesKey.getState(state)!;
+    expect(equations.get(0)?.[0]?.number).toBe("1");
+    expect(equations.get(1 + first.nodeSize)?.[0]?.number).toBe("2");
   });
   it("recounts row/label changes and source-wide counter controls", () => {
     let native = source("\\begin{align}x\\end{align}");
@@ -320,41 +328,77 @@ describe("linked bibliography presentation", () => {
     };
   };
 
-  it("uses first citation order across files, hiding comments, literals and uncited entries", () => {
-    const style = "\\bibliographystyle{IEEEtran}\\bibliography{first,second}";
-    const read = make("% \\cite{a}\n\\verb|\\cite{a}| \\cite[p. 4]{b,b,missing}" + style);
-    expect(read().items?.map((item) => item.label)).toEqual(["b"]);
-    expect(read().citations.has("missing")).toBe(false);
-    const both = read("\\cite{b,a}\\cite{b}" + style);
-    expect(both.citations.get("b")?.number).toBe("1");
-    expect(both.citations.get("a")?.number).toBe("2");
-    expect(both.items?.[0]?.body).toContain("B title");
-    expect(read("\\nocite{*}" + style).items?.map((item) => item.label)).toEqual(["a", "b"]);
-  });
-
-  it("updates the visible metadata, excludes ambiguous keys and sorts plain by author", () => {
-    const body = "\\cite{b,a}\\bibliographystyle{plain}\\bibliography{first,second}";
-    const read = make(body);
-    expect(read().citations.get("a")?.number).toBe("1");
-    expect(read(body, [...first, ...first, ...second]).citations.has("a")).toBe(false);
-    const updated = records("@article{a,author={A. Able},title={A title},year=2026}");
-    expect(read(body, updated).items?.[0]?.body).toContain("2026");
-  });
-
-  it("uses the compiler's printed list while it covers the cited keys", () => {
-    const compiled =
-      "\\begin{thebibliography}{1}\n\\bibitem{a} Printed text.\n\\end{thebibliography}";
-    const style = "\\bibliographystyle{unsrt}\\bibliography{first,second}";
-    const read = make("\\cite{a}" + style, compiled);
-    expect(read().items?.[0]?.body).toBe("Printed text.");
-    const next = read("\\cite{b}" + style);
-    expect(next.citations.has("a")).toBe(false);
-    expect(next.citations.get("b")?.number).toBe("1");
-    // The build also numbers what the text does not show: a citation made
-    // through the author's macro, or a cross-referenced parent.
-    const both =
-      "\\begin{thebibliography}{2}\n\\bibitem{a} First.\n\\bibitem{b} Second.\n\\end{thebibliography}";
-    expect(make("\\cite{b}" + style, both)().citations.get("b")?.number).toBe("2");
+  const list = (...items: string[]) =>
+    `\\begin{thebibliography}{${items.length}}\n${items.map((item) => `\\bibitem{${item}`).join("\n")}\n\\end{thebibliography}`;
+  const ieee = "\\bibliographystyle{IEEEtran}\\bibliography{first,second}";
+  const plain = "\\cite{b,a}\\bibliographystyle{plain}\\bibliography{first,second}";
+  const unsrt = "\\bibliographystyle{unsrt}\\bibliography{first,second}";
+  it.each<{
+    name: string;
+    body: string;
+    before?: string;
+    files?: typeof first;
+    compiled?: string;
+    numbers?: Record<string, string | undefined>;
+    labels?: string[];
+    text?: string;
+  }>([
+    {
+      name: "no commented, literal or missing citation",
+      body: "% \\cite{a}\n\\verb|\\cite{a}| \\cite[p. 4]{b,b,missing}" + ieee,
+      numbers: { missing: undefined },
+      labels: ["b"],
+    },
+    {
+      name: "the first citation order across files",
+      before: "\\cite{b}" + ieee,
+      body: "\\cite{b,a}\\cite{b}" + ieee,
+      numbers: { b: "1", a: "2" },
+      text: "B title",
+    },
+    { name: "every entry of \\nocite{*}", body: "\\nocite{*}" + ieee, labels: ["a", "b"] },
+    { name: "plain sorted by author", body: plain, numbers: { a: "1" } },
+    {
+      name: "no key that two entries claim",
+      body: plain,
+      files: [...first, ...first, ...second],
+      numbers: { a: undefined },
+    },
+    {
+      name: "metadata updated since",
+      body: plain,
+      files: records("@article{a,author={A. Able},title={A title},year=2026}"),
+      text: "2026",
+    },
+    {
+      name: "the compiler's printed list while it covers the cited keys",
+      body: "\\cite{a}" + unsrt,
+      compiled: list("a} Printed text."),
+      text: "Printed text.",
+    },
+    {
+      name: "its own numbers once the printed list misses a cited key",
+      before: "\\cite{a}" + unsrt,
+      body: "\\cite{b}" + unsrt,
+      compiled: list("a} Printed text."),
+      numbers: { a: undefined, b: "1" },
+    },
+    {
+      // The build also numbers what the text does not show: a citation made
+      // through the author's macro, or a cross-referenced parent.
+      name: "the compiler's number of an entry after one the text does not cite",
+      body: "\\cite{b}" + unsrt,
+      compiled: list("a} First.", "b} Second."),
+      numbers: { b: "2" },
+    },
+  ])("shows $name", ({ body, before = body, files, compiled, numbers = {}, labels, text }) => {
+    const read = make(before, compiled);
+    read();
+    const { citations, items } = read(body, files);
+    for (const [key, number] of Object.entries(numbers))
+      expect(citations.get(key)?.number, key).toBe(number);
+    if (labels) expect(items?.map((item) => item.label)).toEqual(labels);
+    if (text) expect(items?.[0]?.body).toContain(text);
   });
 });
 
