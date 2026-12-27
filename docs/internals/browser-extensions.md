@@ -28,9 +28,11 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
 - An extension's own pages open in small windows of their own, not as Scient tabs: its options
   page, and a link from its popup or page to another page of its own. Its links to web pages open
   as tabs of the same profile. `windows.getAll` lists those windows as `popup` and Scient's as
-  `normal`, and keeps to the kinds asked for.
+  `normal`, and keeps to the kinds asked for. An extension has twenty such windows at most, so a
+  page that opens itself as it loads stops; a window whose page never came closes.
 - In a narrow panel the toolbar shows the extension buttons that fit, whole; the rest are hidden
-  until the panel is wider. The address keeps 80 px and the menu stays in reach.
+  until the panel is wider, and take no key meanwhile. The address keeps 80 px and the menu stays
+  in reach.
 - A page waits up to 1.5 seconds for its profile's extensions, then opens without them.
 - As in Chrome, pages already open change only after a reload. The app offers one.
 - **Clear cookies** spares running extensions: clearing an extension's address stops its worker for
@@ -44,8 +46,9 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
   adding it fails and says so.
 - A toolbar icon an extension draws itself (`action.setIcon` with `imageData`, as Adblock Plus does
   on every tab) is sent to the library as pictures: the library drops the pixels, and the button
-  would be blank. Icons go in the order they were set, each as it was given then. A tab's own
-  icon that still can't be drawn shows the one every tab has.
+  would be blank. Icons go in the order they were set, each as it was given then: the details are
+  copied when the call is made, pixels included. A tab's own icon that still can't be drawn shows
+  the one every tab has.
 - A page of an extension that Scient opens for its own work (clearing storage, setting rules) gets
   ten seconds. An extension whose process crashed never answers.
 
@@ -143,8 +146,9 @@ In extension pages and workers the preload also:
   knows nothing of Scient's tabs or of the checks above; it can't replace a property kept so;
 - gives an API the manifest requires and Electron lacks (`identity`, `tabGroups`) an object whose
   events never fire and whose calls fail, so a worker that listens to it as it starts still runs;
-- answers `hasListener` and `hasListeners` on the library's events, which throw there. Zotero
-  asks as it starts, before it sets its icon.
+- keeps the listeners of the library's events itself, and gives the library one that calls them.
+  The library's own throw at `hasListener` (Zotero asks as it starts, before it sets its icon),
+  go on calling a listener that was removed, and call one twice that was added twice.
 
 An offscreen document gets none of this, nor the library's APIs: it has no world of its own for
 the preload, and Chrome gives it `chrome.runtime` alone.

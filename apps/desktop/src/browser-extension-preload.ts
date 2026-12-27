@@ -19,7 +19,7 @@ if (ownPage && process.contextIsolated) {
     args: [sendIcon],
     func: (send: typeof sendIcon) => {
       type Pixels = ImageData | Record<string, ImageData>;
-      type Icon = { imageData?: Pixels };
+      type Icon = { imageData?: Pixels | null };
       type Api = Record<string, unknown> & {
         runtime?: {
           id?: string;
@@ -84,10 +84,11 @@ if (ownPage && process.contextIsolated) {
         );
         Object.defineProperty(chrome, name, { value: api, configurable: true, enumerable: true });
       }
-      // The library's events throw when asked whether a listener is theirs, and Zotero asks as it
-      // starts. Each keeps its own.
-      type Heard = { hasListener: (listener: unknown) => boolean };
-      const listeners = new WeakMap<object, Set<unknown>>();
+      // The library's events throw when asked whether a listener is theirs (Zotero asks as it
+      // starts), never drop one that was removed, and take the same one twice. Each event keeps
+      // its own listeners instead, as Chrome does, and gives the library one that calls them.
+      type Listener = (...args: unknown[]) => void;
+      type Heard = { hasListener: (listener: Listener) => boolean };
       const never = () => {};
       const libraryEvent = (() => {
         for (const api of Object.values(chrome)) {
@@ -104,27 +105,45 @@ if (ownPage && process.contextIsolated) {
         return undefined;
       })();
       if (libraryEvent) {
-        type Listen = (this: object, listener: unknown) => void;
         const events = Object.getPrototypeOf(libraryEvent) as {
-          addListener: Listen;
-          removeListener: Listen;
-          hasListener: (this: object, listener: unknown) => boolean;
+          addListener: (this: object, listener: Listener) => void;
+          removeListener: (this: object, listener: Listener) => void;
+          hasListener: (this: object, listener: Listener) => boolean;
           hasListeners: (this: object) => boolean;
         };
         const { addListener, removeListener } = events;
+        /** `live` is the one the library has now: it can't take one back, only stop sending. */
+        const kept = new WeakMap<object, { readonly all: Set<Listener>; live?: object }>();
         events.addListener = function (listener) {
-          listeners.set(this, (listeners.get(this) ?? new Set()).add(listener));
-          addListener.call(this, listener);
+          if (typeof listener !== "function") return;
+          const mine = kept.get(this) ?? { all: new Set<Listener>() };
+          kept.set(this, mine);
+          mine.all.add(listener);
+          if (mine.live) return;
+          const live = (mine.live = {});
+          addListener.call(this, (...args) => {
+            if (mine.live !== live) return;
+            // A copy: a listener may add or remove others as it runs.
+            for (const each of Array.from(mine.all))
+              try {
+                each(...args);
+              } catch (error) {
+                // As an error nothing caught: the others still hear the event.
+                reportError(error);
+              }
+          });
         };
         events.removeListener = function (listener) {
-          listeners.get(this)?.delete(listener);
-          removeListener.call(this, listener);
+          const mine = kept.get(this);
+          if (!mine?.all.delete(listener) || mine.all.size > 0) return;
+          delete mine.live;
+          removeListener.call(this, never);
         };
         events.hasListener = function (listener) {
-          return listeners.get(this)?.has(listener) ?? false;
+          return kept.get(this)?.all.has(listener) ?? false;
         };
         events.hasListeners = function () {
-          return (listeners.get(this)?.size ?? 0) > 0;
+          return (kept.get(this)?.all.size ?? 0) > 0;
         };
       }
       // The library drops an icon given as pixels, and the button would be blank. The pixels go as
@@ -144,12 +163,21 @@ if (ownPage && process.contextIsolated) {
         // the caller may change what it gave meanwhile, or ask again for another tab.
         let earlier: Promise<unknown> = Promise.resolve();
         action.setIcon = (icon, done) => {
-          const given = { ...icon };
+          // Copied now, pixels and all: the caller may paint over them for its next tab.
+          let given: Icon = {};
+          let refused: unknown;
+          try {
+            given = structuredClone(icon ?? {});
+          } catch (error) {
+            refused = error ?? new TypeError("An icon's details can't be copied");
+          }
           const pixels = given.imageData;
           const sent = earlier.then(async () => {
-            if (!pixels) return void (await asGiven(given));
+            if (refused) throw refused;
+            // None given, not one that is no pixels: that would blank the button.
+            if (pixels === undefined || pixels === null) return void (await asGiven(given));
             const each: ReadonlyArray<readonly [string, ImageData]> =
-              pixels instanceof ImageData ? [["", pixels]] : Object.entries(pixels);
+              pixels instanceof ImageData ? [["", pixels]] : Object.entries(pixels as object);
             if (!each.length || each.some(([, one]) => !(one instanceof ImageData)))
               throw new TypeError("An icon's pixels are ImageData, one or by size");
             const pictures = await Promise.all(

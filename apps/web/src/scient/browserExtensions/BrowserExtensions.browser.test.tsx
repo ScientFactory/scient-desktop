@@ -66,6 +66,11 @@ it("keeps the menu and the address in a narrow panel, with the extension buttons
       expect(each.top >= row.bottom || (each.left >= row.left && each.right <= row.right)).toBe(
         true,
       );
+    // One that is not shown takes no key.
+    for (const { name } of extensions) {
+      const button = screen.getByLabelText(name).element() as HTMLElement;
+      expect(button.inert).toBe(box(button).top >= row.bottom);
+    }
     return buttons.filter((each) => each.top < row.bottom).length;
   };
   const menu = () => box(screen.getByLabelText("Menu").element());

@@ -122,6 +122,8 @@ const NEW_TAB_MS = 10_000;
 const POPUP_CLOSE_MS = 250;
 /** A popup not shown by then won't be; the next press opens a new one. */
 const POPUP_LOAD_MS = 3_000;
+/** An extension's own windows at once. A page that opens itself as it loads would never stop. */
+const OWN_WINDOWS = 20;
 const isWebPage = (url: string) => /^https?:\/\//i.test(url);
 const byte = (value: number) => Math.round(value).toString(16).padStart(2, "0");
 const cssColor = (color: ActionDetails["color"]) =>
@@ -229,6 +231,8 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     size?: { width?: number; height?: number },
     from = currentTab(),
   ) => {
+    const open = [...ownWindows.values()].filter(({ extensionId }) => extensionId === extension.id);
+    if (open.length >= OWN_WINDOWS) throw new Error("The extension has too many windows open");
     const parent = from?.window;
     const window = new Electron.BrowserWindow({
       width: size?.width ?? 800,
@@ -245,7 +249,13 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       parent?.off("closed", close);
     });
     follow(window.webContents, extension.id, from?.tabId);
-    await window.loadURL(url);
+    try {
+      await window.loadURL(url);
+    } catch (error) {
+      // A page that went on to another as it loaded is still a page; one that never came is not.
+      if ((error as { code?: string }).code !== "ERR_ABORTED") window.destroy();
+      throw error;
+    }
     return window;
   };
 

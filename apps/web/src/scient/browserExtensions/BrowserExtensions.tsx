@@ -14,6 +14,7 @@ import {
 } from "~/components/ui/menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
+import { observeResize } from "~/lib/observeResize";
 
 const NONE: ReadonlyArray<DesktopBrowserExtension> = [];
 
@@ -160,6 +161,17 @@ export function BrowserExtensionsMenu({
   );
 }
 
+/** A button on the line that is not shown takes no key, and no reader either. */
+function keepShownOnly(group: HTMLDivElement | null) {
+  if (!group) return undefined;
+  const mark = () => {
+    for (const each of group.children)
+      if (each instanceof HTMLElement) each.inert = each.offsetTop >= group.clientHeight;
+  };
+  mark();
+  return observeResize(group, mark);
+}
+
 /**
  * The toolbar buttons of the profile's running extensions; the toolbar shows it when one has a
  * button. A narrow panel shows the ones that fit, whole: the rest wrap to a line below that is not
@@ -172,10 +184,14 @@ export function BrowserExtensionButtons({
   readonly tabId: string | null;
   readonly extensions: ReadonlyArray<DesktopBrowserExtension>;
 }) {
+  // Made anew when a button comes or goes: which ones fit is found again.
+  const count = extensions.filter(({ action }) => action).length;
   return (
     <div
+      key={count}
+      ref={keepShownOnly}
       data-browser-extension-buttons
-      className="flex h-7 min-w-0 flex-wrap gap-x-1 gap-y-2 overflow-clip [overflow-clip-margin:2px] sm:h-6"
+      className="relative flex h-7 min-w-0 flex-wrap gap-x-1 gap-y-2 overflow-clip [overflow-clip-margin:2px] sm:h-6"
     >
       {/* The first line always takes its first item, even one too wide for it: this one. */}
       <span aria-hidden className="-me-1 h-7 w-0 sm:h-6" />
