@@ -95,45 +95,54 @@ describe("accepted Source projection in Visual history", () => {
     expect(applyDocumentSourcePatches(after + "XY", group.physical![0]!.patches)).toBe(before);
   });
 
-  it.each([
-    { editingBlocked: true },
-    { conflict: {} },
-    { error: "locked" },
-    { editVersion: 3 },
-    { draftSource: "external" },
-  ])("rejects a skipped or unsafe version %o", (extra) => {
+  type Fixture = ReturnType<typeof fixture>;
+  const takeFrom =
+    (current: typeof owner | undefined, start = before) =>
+    ({ history }: Fixture) =>
+      history.take(base, current, start, after, "", "");
+  it.each<[string, (f: Fixture) => void, ((f: Fixture) => unknown)?]>([
+    ...[
+      { editingBlocked: true },
+      { conflict: {} },
+      { error: "locked" },
+      { editVersion: 3 },
+      { draftSource: "external" },
+    ].flatMap((extra): [string, (f: Fixture) => void][] => [
+      [`an accept recorded with ${JSON.stringify(extra)}`, (f) => f.change(after, extra)],
+      [
+        `a version since changed to ${JSON.stringify(extra)}`,
+        (f) => {
+          f.change(after);
+          f.set(extra);
+        },
+      ],
+    ]),
+    [
+      "pending input",
+      (f) => {
+        f.change(after);
+        f.block();
+      },
+    ],
+    ["no owner", (f) => f.change(after), takeFrom(undefined)],
+    ["another document", (f) => f.change(after), takeFrom({ ...owner, documentId: "other" })],
+    ["another path", (f) => f.change(after), takeFrom({ ...owner, path: "b.tex" })],
+    ["a stale projection", (f) => f.change(after), takeFrom(owner, before.trim())],
+    [
+      "a skipped version that came back",
+      (f) => {
+        f.change(after);
+        f.set({ editVersion: 4 });
+        f.change(after + "!");
+      },
+      ({ history }) =>
+        history.take(owner, { ...owner, editVersion: 5 }, after, after + "!", "", ""),
+    ],
+  ])("refuses %s, and offers nothing afterwards", (_name, prepare, take = (f) => f.take()) => {
     const f = fixture();
-    f.change(after, extra);
+    prepare(f);
+    expect(take(f)).toBeNull();
     expect(f.take()).toBeNull();
-    const race = fixture();
-    race.change(after);
-    race.set(extra);
-    expect(race.take()).toBeNull();
-  });
-
-  it("refuses pending input, ambiguous owners, wrong paths, stale projections and ABA", () => {
-    const f = fixture();
-    f.change(after);
-    f.block();
-    expect(f.take()).toBeNull();
-    for (const current of [
-      undefined,
-      { ...owner, documentId: "other" },
-      { ...owner, path: "b.tex" },
-    ]) {
-      const h = fixture();
-      h.change(after);
-      expect(h.history.take(base, current, before, after, "", "")).toBeNull();
-      expect(h.take()).toBeNull();
-    }
-    const h = fixture();
-    h.change(after);
-    expect(h.history.take(base, owner, before.trim(), after, "", "")).toBeNull();
-    h.set({ editVersion: 4 });
-    h.change(after + "!");
-    expect(
-      h.history.take(owner, { ...owner, editVersion: 5 }, after, after + "!", "", ""),
-    ).toBeNull();
   });
 });
 

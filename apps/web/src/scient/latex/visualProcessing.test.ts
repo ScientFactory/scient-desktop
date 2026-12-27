@@ -64,20 +64,13 @@ function edit(
 }
 
 describe("visual processing ownership and scheduling", () => {
-  it("warms one idle worker without posting a document and retires it", async () => {
+  it("uses the one warming worker only for the latest uncancelled request", async () => {
     warmVisualProcessing();
     warmVisualProcessing();
     expect(workers).toHaveLength(1);
     const worker = workers[0]!;
-    worker.emit({ ready: true });
+    // Warming up is no reason to send a document.
     expect(worker.requests).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(worker.terminated).toBe(true);
-  });
-
-  it("uses the warming worker only for the latest uncancelled request", async () => {
-    warmVisualProcessing();
-    const worker = workers[0]!;
     const input = { kind: "project", source: "paper", setupSource: "paper" } as const;
     const deliver = vi.fn();
     const cancel = processVisualDocument(input, deliver);

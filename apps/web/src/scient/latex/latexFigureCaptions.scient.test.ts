@@ -24,34 +24,28 @@ const source = String.raw`\documentclass{article}
 \label{fig:both}
 \end{figure}
 \end{document}`;
-it("keeps a subreference and drawing verbatim when editing the second panel", () => {
+const lead = "See panel~\\subref{fig:one}.";
+
+it.each<[string, { panel?: string; caption?: string }, string | null]>([
+  ["the second panel's caption", { panel: "Other." }, source.replace("{Two.}", "{Other.}")],
+  [
+    "the words before a panel reference",
+    { caption: "Also " + lead },
+    source.replace("See panel", "Also See panel"),
+  ],
+  ["a caption without its reference", { caption: "Wrong" }, null],
+  ["another reference target", { caption: lead.replace("one", "two") }, null],
+  ["a loosened tie", { caption: lead.replace("~", " ") }, null],
+  ["a file read into the caption", { caption: "\\input{bad}" + lead }, null],
+])("keeps the drawings verbatim while editing %s, or refuses", (_name, edit, expected) => {
   const projection = projectLatexVisualDocument(source);
   const edited = structuredClone(projection.content);
-  const figure = edited.content!.find((n) => n.attrs?.kind === "figureLayout");
-  expect(figure?.attrs?.sourceMeta?.captionLocked).toBe(true);
-  expect(figure?.attrs?.items).toHaveLength(2);
-  figure!.attrs!.items[1].caption = "Other.";
+  const { attrs } = edited.content!.find((n) => n.attrs?.kind === "figureLayout")!;
+  expect(attrs!.sourceMeta.captionLocked).toBe(true);
+  expect(attrs!.items).toHaveLength(2);
+  expect(attrs!.caption).toBe(lead);
+  if (edit.panel) attrs!.items[1].caption = edit.panel;
+  if (edit.caption) attrs!.caption = edit.caption;
   const changed = applyLatexVisualDocumentChange(source, projection, edited);
-  expect(changed?.projection.source).toBe(source.replace("{Two.}", "{Other.}"));
-  figure!.attrs!.caption = "Wrong";
-  expect(applyLatexVisualDocumentChange(source, projection, edited)).toBeNull();
-});
-
-it("edits only the caption lead and keeps the original panel target", () => {
-  const original = projectLatexVisualDocument(source);
-  const changed = structuredClone(original.content);
-  const figure = changed.content!.find((n) => n.attrs?.kind === "figureLayout")!;
-  const caption = String(figure.attrs!.caption);
-  figure.attrs!.caption = "Also " + caption;
-  expect(applyLatexVisualDocumentChange(source, original, changed)?.projection.source).toBe(
-    source.replace("See panel", "Also See panel"),
-  );
-  for (const invalid of [
-    caption.replace("one", "two"),
-    caption.replace("~", " "),
-    "\\input{bad}" + caption,
-  ]) {
-    figure.attrs!.caption = invalid;
-    expect(applyLatexVisualDocumentChange(source, original, changed)).toBeNull();
-  }
+  expect(changed?.projection.source ?? null).toBe(expected);
 });

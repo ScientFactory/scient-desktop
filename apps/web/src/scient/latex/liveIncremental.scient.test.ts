@@ -41,14 +41,21 @@ function compare(source: string, expected: string, replacement: string) {
   expect(actual.source).toContain("% original\n\\unknown{keep}");
   return { before, actual };
 }
-it("keeps both neighbouring nodes through a longer denominator", () => {
-  const { before, actual } = compare(text, "23", "2345");
-  expect(actual.blocks[1]).toBe(before.blocks[1]);
-  expect(actual.blocks[3]!.node).toBe(before.blocks[3]!.node);
-  expect(actual.blocks[3]!.from).toBe(before.blocks[3]!.from + 2);
-});
-it("widens on a changed declaration and a scoped redefinition", () => {
-  const change = compare(text, "Paris", "Rome");
-  expect(change.actual.setup).not.toBe(change.before.setup);
-  compare(text.replace("Final.", "{\\renewcommand{\\town}{Oslo} \\town} \\town"), "Oslo", "Kyoto");
+it.each([
+  { name: "a longer denominator", source: text, from: "23", to: "2345", reuse: "neighbours" },
+  { name: "a changed declaration", source: text, from: "Paris", to: "Rome", reuse: "nothing" },
+  {
+    name: "a scoped redefinition",
+    source: text.replace("Final.", "{\\renewcommand{\\town}{Oslo} \\town} \\town"),
+    from: "Oslo",
+    to: "Kyoto",
+  },
+])("matches a fresh reading after $name", ({ source, from, to, reuse }) => {
+  const { before, actual } = compare(source, from, to);
+  if (reuse === "nothing") expect(actual.setup).not.toBe(before.setup);
+  if (reuse === "neighbours") {
+    expect(actual.blocks[1]).toBe(before.blocks[1]);
+    expect(actual.blocks[3]!.node).toBe(before.blocks[3]!.node);
+    expect(actual.blocks[3]!.from).toBe(before.blocks[3]!.from + 2);
+  }
 });
