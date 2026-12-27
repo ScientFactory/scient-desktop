@@ -18,6 +18,7 @@ vi.mock("./markdownPersistenceTransport", () => ({ createMarkdownPersistenceTran
 import {
   adoptRendererRegistry,
   documentKeepsCheckpoint,
+  keepBothVersions,
   MarkdownPersistenceRegistry,
   type MarkdownPersistenceTarget,
 } from "./markdownPersistenceRegistry";
@@ -732,7 +733,7 @@ describe("MarkdownPersistenceRegistry", () => {
 
 describe("a merge strategy per file", () => {
   const texTarget: MarkdownPersistenceTarget = { ...target, relativePath: "paper.tex" };
-  const conflictOnly = vi.fn(() => null);
+  const conflictOnly = vi.fn(keepBothVersions);
   const transport = (disk: () => { source: string; revision: string }) => ({
     read: async () => disk(),
     write: vi.fn(async (intent: MarkdownSaveIntent) => {
