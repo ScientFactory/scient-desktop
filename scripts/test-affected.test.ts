@@ -171,17 +171,22 @@ function cliFixture(realCache = false) {
       }
       write(
         "vite.config.ts",
-        'import {cachedTestTasks} from "./scripts/lib/cached-tests.ts"; export default {run:{tasks:cachedTestTasks(process.env.T3_CACHED_TESTS_FILE,import.meta.dirname)}};',
+        'import {cachedTestTasks} from "./scripts/lib/cached-tests.ts"; export default {test:{exclude:["**/masked.test.ts"]},run:{tasks:cachedTestTasks(process.env.T3_CACHED_TESTS_FILE,import.meta.dirname)}};',
       );
       write("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - infra/*\n");
       for (const dir of ["apps/marketing", "infra/scient-feedback"]) {
-        NodeFS.mkdirSync(NodePath.join(temp.path, dir), { recursive: true });
-        NodeFS.copyFileSync(
-          NodePath.join(root, dir, "package.json"),
-          NodePath.join(temp.path, dir, "package.json"),
-        );
         write(`${dir}/only.test.ts`, 'import {test} from "vite-plus/test"; test("passes",()=>{});');
       }
+      NodeFS.copyFileSync(
+        NodePath.join(root, "infra/scient-feedback/package.json"),
+        NodePath.join(temp.path, "infra/scient-feedback/package.json"),
+      );
+      // Exercise a Vite task with no scripts block, like Bitbucket Data Center.
+      write("apps/marketing/package.json", '{"name":"@t3tools/marketing","type":"module"}');
+      NodeFS.copyFileSync(
+        NodePath.join(root, "apps/marketing/vite.config.ts"),
+        NodePath.join(temp.path, "apps/marketing/vite.config.ts"),
+      );
     }
     git("init", "--quiet");
     git("config", "user.name", "Test");
@@ -249,24 +254,35 @@ describe("test:affected CLI", () => {
     expect(result.status).toBe(1);
   });
 
-  it("executes failing package tests hidden by Git's local exclude file", () => {
-    using repo = cliFixture(true);
-    repo.write("apps/marketing/change.ts", "");
-    repo.write(
-      "apps/marketing/vite.config.ts",
-      'export default {test:{exclude:["masked.test.ts"]}};',
-    );
-    repo.write("apps/marketing/masked.test.ts", 'throw new Error("excluded by Vitest")');
-    repo.write(".git/info/exclude", "ignored.test.ts\n");
-    repo.write(
-      "apps/marketing/ignored.test.ts",
-      'import {test} from "vite-plus/test"; test("ignored by git",()=>{throw new Error("local exclude probe")});',
-    );
-    const result = repo.run("HEAD");
-    expect(result.output).toContain("local exclude probe");
-    expect(result.output).not.toContain("excluded by Vitest");
-    expect(result.status).toBe(1);
-  });
+  it.each(["infra/scient-feedback", "apps/marketing"])(
+    "executes failing package tests hidden by Git's local exclude file in %s",
+    (dir) => {
+      using repo = cliFixture(true);
+      repo.write(`${dir}/change.ts`, "");
+      if (dir === "apps/marketing") {
+        repo.write(
+          `${dir}/vitest.config.ts`,
+          'export default {test:{exclude:["masked.test.ts"]}};',
+        );
+      }
+      repo.write(`${dir}/masked.test.ts`, 'throw new Error("excluded by Vitest")');
+      repo.write(".git/info/exclude", "ignored.test.ts\n");
+      repo.write(
+        `${dir}/ignored.test.ts`,
+        'import {test} from "vite-plus/test"; test("ignored by git",()=>{throw new Error("local exclude probe")});',
+      );
+      const result = repo.run("HEAD");
+      expect(result.output).toContain("local exclude probe");
+      expect(result.output).not.toContain("excluded by Vitest");
+      expect(result.status).toBe(1);
+      repo.write(
+        `${dir}/ignored.test.ts`,
+        'import {test} from "vite-plus/test"; test("ignored by git",()=>{});',
+      );
+      const fixed = repo.run("HEAD");
+      expect(fixed.status, fixed.output).toBe(0);
+    },
+  );
 
   it("retains scoped comparisons for unrelated dirt and fails closed for dirty Git inputs", () => {
     using repo = cliFixture();

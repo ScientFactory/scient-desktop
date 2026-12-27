@@ -28,6 +28,11 @@ expired), remove someone, or cancel links nobody has opened yet. A change applie
 once. Removing the last person and link ends sharing, as does archiving the thread.
 Removing someone stops their access; it cannot take back what they already saw.
 
+To see active invitations across threads, open **Settings → Sharing & access** and
+choose the machine. On mobile, choose it under **Settings → Environments**.
+Under **Shared threads**, choose **Stop sharing** beside a guest or unused link.
+Other guests keep their access.
+
 To share a read-only copy that people can open without your computer being on, use
 **Share › Link…** in the thread's menu.
 

@@ -93,7 +93,7 @@ laptop lid can still put it to sleep. To cover one thread with the setting off, 
 choice ends by itself about a minute after the thread and its subagents finish, and
 it covers the thread's next run if nothing is running yet.
 
-Work means a run or a background command, including one the agent left running, such
+Work includes a run, an agent still working in the background, or a command left running, such
 as a dev server, so stop those to let the computer sleep. The computer can sleep while
 a thread waits for an approval, an answer or a secret, watches a pull request, or waits
 for a usage limit to reset, even if it has a background command running. A run that has

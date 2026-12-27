@@ -21,7 +21,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
-import { CommandPalette } from "../components/CommandPalette";
+import { CommandPalette } from "../components/CommandPaletteHost";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
@@ -60,7 +60,7 @@ import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutAp
 import { DevReplayHost } from "../components/DevReplayHost";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
-import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
+import { ConnectOnboardingDialogHost } from "../components/cloud/ConnectOnboardingDialogHost";
 // SCIENT-FORK:START — on the desktop, signing in sets up Scient Connect.
 import { ScientConnectBridge } from "../scient/connect/ScientConnectBridge";
 // SCIENT-FORK:END
@@ -272,7 +272,7 @@ function RootRouteBranch() {
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />
       {/* SCIENT-FORK:START — on the desktop, signing in sets up Scient Connect; no wizard. */}
-      {isElectron ? <ScientConnectBridge /> : <ConnectOnboardingDialog />}
+      {isElectron ? <ScientConnectBridge /> : <ConnectOnboardingDialogHost />}
       {/* SCIENT-FORK:END */}
       <SshPasswordPromptDialog />
       <SnapShotCoordinator />

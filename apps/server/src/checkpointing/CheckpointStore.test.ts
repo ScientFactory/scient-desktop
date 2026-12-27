@@ -697,6 +697,11 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         const copy = { cwd: tmp, fromCheckpointRef: captured };
 
         yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: captured });
+        yield* checkpointStore.markCheckpointScope({
+          cwd: tmp,
+          checkpointRef: captured,
+          markRef: ref("mark"),
+        });
         yield* checkpointStore.captureHeadCheckpoint({ cwd: tmp, checkpointRef: ref("2"), head });
         expect(
           yield* checkpointStore.copyCheckpointRefIfUnchanged({
@@ -706,7 +711,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         ).toBe(true);
         yield* checkpointStore.deleteCheckpointRefs({
           cwd: tmp,
-          checkpointRefs: [captured, ref("2")],
+          checkpointRefs: [captured, ref("2"), ref("mark")],
         });
         // An invalid name aborts the batch, so the others are deleted one by one.
         yield* checkpointStore.deleteCheckpointRefs({

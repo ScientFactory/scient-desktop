@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- prompts are wrapped synchronously; Crypto.digest is effectful.
+import * as NodeCrypto from "node:crypto";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
@@ -153,7 +155,22 @@ export function t3AcpInstructions(
   return content?.rewrite?.(text) ?? text; // SCIENT-FORK: host product copy.
 }
 
-// SCIENT-FORK:START — the shared composer takes the exported input type.
+const T3_REQUEST_OPEN = "<user_request>\n";
+// SCIENT-FORK:START — the wrapper and replay digest name the host.
+const acpEnvelope = (element: string, product: string) => ({
+  requestClose: `\n</user_request>\n\n<${element}>\n`,
+  instructionsClose: `\n</${element}>`,
+  signature: `\n\n[${product} `,
+});
+const t3Envelope = acpEnvelope("t3_code_instructions", "T3 Code");
+const scientEnvelope = acpEnvelope("scient_instructions", "Scient");
+/**
+ * Ends the guidance with its digest. Replay can then tell T3's block from one a user pasted and
+ * edited, also after an update changes the guidance.
+ */
+const signed = (guidance: string, signature: string) =>
+  `${guidance}${signature}${NodeCrypto.createHash("sha256").update(guidance).digest("hex").slice(0, 16)}]`;
+
 export interface T3AcpPromptWithInstructionsInput {
   readonly prompt: string;
   readonly state: T3AcpInstructionState;
@@ -170,7 +187,10 @@ const sameCapabilities = (
     : left.size === right.size && [...left].every((capability) => right.has(capability));
 // SCIENT-FORK:END
 
-/** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
+/**
+ * ACP lacks system/developer fields; inject context on first prompt and tool/mode changes.
+ * The request goes first: Antigravity's compaction keeps only the start of each user message.
+ */
 // SCIENT-FORK:START — the shared composer takes the exported input type.
 export function t3AcpPromptWithInstructions(input: T3AcpPromptWithInstructionsInput): string {
   // SCIENT-FORK:END
@@ -186,15 +206,16 @@ export function t3AcpPromptWithInstructions(input: T3AcpPromptWithInstructionsIn
     return input.prompt;
   }
   // SCIENT-FORK:START — host wrapper identity.
-  const wrapperElement = input.content?.wrapperElement ?? "t3_code_instructions";
-  return `<${wrapperElement}>\n${t3AcpInstructions(input.state, input.content)}\n</${wrapperElement}>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  const { requestClose, instructionsClose, signature } =
+    input.content?.wrapperElement === "scient_instructions" ? scientEnvelope : t3Envelope;
+  return `${T3_REQUEST_OPEN}${input.prompt}${requestClose}${signed(t3AcpInstructions(input.state, input.content), signature)}${instructionsClose}`;
   // SCIENT-FORK:END
 }
 
 // SCIENT-FORK:START — Scient's envelopes use scient_* wrappers and its product name.
-const T3_PROMPT_START = /^<(?:t3_code|scient)(?:_orchestration)?_instructions>/;
+const T3_PROMPT_START = /^<(?:user_request|(?:t3_code|scient)(?:_orchestration)?_instructions)>/;
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
-  /^<(t3_code|scient)(?:_orchestration)?_instructions>[\s\S]*?<\/\1(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
+  /^<(t3_code|scient)(?:_orchestration)?_instructions>[\s\S]*?<\/\1(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/d;
 const T3_RUNTIME_STARTS = ["T3 Code", "Scient"].map(
   (product) => `<runtime_info>In case you're asked: you are running in ${product}`,
 );
@@ -210,6 +231,7 @@ const skipSection = (text: string, open: string, close: string): string | null =
 
 /** Whether `text` is exactly a buildRuntimeInstructions block; a quoted one with more text after is not. */
 function isT3RuntimeBlock(text: string): boolean {
+  if (!T3_RUNTIME_STARTS.some((start) => text.startsWith(start))) return false;
   const infoEnd = text.indexOf("</runtime_info>");
   if (infoEnd === -1 || /[\r\n]/.test(text.slice(0, infoEnd))) return false;
   const rest = skipSection(
@@ -228,9 +250,29 @@ function isT3RuntimeBlock(text: string): boolean {
   );
 }
 
-/** Whether text opens like T3's prompt envelope, before its end has been seen. */
-export function startsWithT3PromptInstructions(text: string): boolean {
-  return T3_PROMPT_START.test(text);
+/** The request in T3's request-first envelope; the last close wins because a request can quote an envelope. */
+function requestFirstRange(text: string): readonly [start: number, end: number] | undefined {
+  if (!text.startsWith(T3_REQUEST_OPEN)) return undefined;
+  // SCIENT-FORK:START — accept both products, including when one envelope quotes the other.
+  const t3End = text.lastIndexOf(t3Envelope.requestClose);
+  const scientEnd = text.lastIndexOf(scientEnvelope.requestClose);
+  const end = Math.max(t3End, scientEnd);
+  const { requestClose, instructionsClose, signature } =
+    scientEnd > t3End ? scientEnvelope : t3Envelope;
+  // SCIENT-FORK:END
+  if (end < T3_REQUEST_OPEN.length) return undefined;
+  const block = text.slice(end + requestClose.length);
+  const blockEnd = block.indexOf(instructionsClose);
+  if (blockEnd === -1) return undefined;
+  const guidanceEnd = block.lastIndexOf(signature, blockEnd);
+  if (
+    guidanceEnd === -1 ||
+    block.slice(0, blockEnd) !== signed(block.slice(0, guidanceEnd), signature)
+  ) {
+    return undefined;
+  }
+  const rest = block.slice(blockEnd + instructionsClose.length).trimStart();
+  return rest === "" || isT3RuntimeBlock(rest) ? [T3_REQUEST_OPEN.length, end] : undefined;
 }
 
 /** The display cut can split the envelope or a trailing runtime block. */
@@ -239,25 +281,25 @@ export function mayContainT3PromptInstructions(text: string): boolean {
   return T3_PROMPT_START.test(text) || T3_RUNTIME_STARTS.some((start) => text.includes(start));
 }
 
-/** Where the user's text ends before a trailing runtime block, or -1 when the text ends otherwise. */
-export function t3RuntimeSuffixStart(text: string): number {
+/** Where the user's own text sits in an echoed or replayed prompt; all of `text` when T3 added nothing. */
+export function t3UserTextRange(text: string): readonly [start: number, end: number] {
+  const requestFirst = requestFirstRange(text);
+  if (requestFirst !== undefined) return requestFirst;
+  const instructionsFirst = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text)?.indices;
+  const instructionsFirstRequest = instructionsFirst?.[2] ?? instructionsFirst?.[3];
+  if (instructionsFirstRequest !== undefined) return instructionsFirstRequest;
+  // ACP can append changed runtime instructions to a plain follow-up without a separator.
   // SCIENT-FORK: either product's runtime block.
   const start = Math.max(
     ...T3_RUNTIME_STARTS.map((runtimeStart) => text.lastIndexOf(runtimeStart)),
   );
-  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return -1;
-  return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length;
+  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return [0, text.length];
+  return [0, text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length];
 }
 
 /** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripT3PromptInstructions(text: string): string {
-  if (T3_PROMPT_START.test(text)) {
-    const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
-    return match?.[2] ?? match?.[3] ?? text; // SCIENT-FORK: group 1 is the wrapper name.
-  }
-  // ACP can append changed runtime instructions to a plain follow-up without a separator.
-  const end = t3RuntimeSuffixStart(text);
-  return end === -1 ? text : text.slice(0, end);
+  return text.slice(...t3UserTextRange(text));
 }
 
 const orchestrationInstructions = (

@@ -1,5 +1,7 @@
 import type { KeepAwakeWork } from "@t3tools/contracts/scientKeepAwake";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -10,6 +12,15 @@ import * as Schema from "effect/Schema";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import { summarizeWork, threadWork } from "./work.ts";
+
+/** Native agents can keep working after the turn ends without a pending task. */
+export const runningNativeAgents = (sql: SqlClient.SqlClient) => sql<{ thread_id: string }>`
+        SELECT agent.thread_id FROM orchestration_v2_projection_subagents AS agent
+          INDEXED BY orchestration_v2_projection_subagents_running_native_idx
+        JOIN orchestration_v2_projection_threads AS owner ON owner.thread_id = agent.thread_id
+        WHERE agent.origin = 'provider_native' AND agent.status = 'running'
+          AND owner.deleted_at IS NULL AND owner.archived_at IS NULL
+`;
 
 /** Long enough for a run to prepare its worktree and open a provider session. */
 const START_GRACE_MS = 5 * 60 * 1000;
@@ -36,6 +47,7 @@ export class KeepAwakeService extends Context.Service<
 export const layer = Layer.effect(
   KeepAwakeService,
   Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
     const store = yield* ProjectionStoreV2;
     const sessions = yield* ProviderSessionManagerV2;
 
@@ -58,26 +70,36 @@ export const layer = Layer.effect(
 
     const observe = Effect.gen(function* () {
       const index = yield* store.listActiveShellIndex();
-      const threadIds = index.filter((entry) => entry.mayBeLive).map((entry) => entry.id);
-      if (threadIds.length === 0) return { index, threads: [], now: 0 };
+      // Native agents can outlive the turn with no task in the provider's roster.
+      const native = new Set(
+        (yield* runningNativeAgents(sql).pipe(NodeSqliteClient.readOnly)).map(
+          (row) => row.thread_id,
+        ),
+      );
+      const threadIds = index
+        .filter((entry) => entry.mayBeLive || native.has(entry.id))
+        .map((entry) => entry.id);
+      if (threadIds.length === 0) return { index, threads: [], now: 0, native };
       const { threads } = yield* store.getShellSnapshot({ threadIds });
-      return { index, threads, now: yield* Clock.currentTimeMillis };
+      return { index, threads, native, now: yield* Clock.currentTimeMillis };
     });
 
     return KeepAwakeService.of({
       anyWorking: Effect.gen(function* () {
-        const { threads, now } = yield* observe;
-        const executing = threads.filter((shell) => threadWork(shell) === "executing");
+        const { threads, now, native } = yield* observe;
+        const executing = threads.filter(
+          (shell) => threadWork(shell, native.has(shell.id)) === "executing",
+        );
         if (executing.some((shell) => inStartGrace(shell, now))) return true;
         for (const shell of executing) if (yield* hasOwner(shell, now)) return true;
         return false;
       }).pipe(Effect.mapError((cause) => new KeepAwakeWorkError({ cause }))),
       work: Effect.gen(function* () {
-        const { index, threads, now } = yield* observe;
+        const { index, threads, now, native } = yield* observe;
         if (threads.length === 0) return { working: [], waiting: [] };
         const work = yield* Effect.forEach(threads, (shell) =>
           Effect.gen(function* () {
-            const state = threadWork(shell);
+            const state = threadWork(shell, native.has(shell.id));
             if (state !== "executing") return { threadId: shell.id, work: state };
             const owned = yield* hasOwner(shell, now);
             return {
