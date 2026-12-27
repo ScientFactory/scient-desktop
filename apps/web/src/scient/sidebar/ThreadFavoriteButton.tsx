@@ -1,6 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
-import { StarIcon, StarOffIcon } from "lucide-react";
+import { StarIcon } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "~/lib/utils";
@@ -11,81 +11,39 @@ const stopRowActivation = (event: ReactMouseEvent | ReactPointerEvent) => {
   event.stopPropagation();
 };
 
-/**
- * The star a starred thread's row always shows, beside its pin; clicking it unstars the thread.
- * Starring an unstarred thread is the row's hover control (`ThreadFavoriteHoverButton`).
- */
-export function ThreadFavoriteIndicator(props: { readonly threadRef: ScopedThreadRef }) {
-  const gt = useGT();
-  return (
-    <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          aria-label={gt`Remove from favorites`}
-          aria-pressed
-          data-testid="sidebar-thread-favorite"
-          onPointerDown={stopRowActivation}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            void toggleThreadFavorite(props.threadRef, true);
-          }}
-          className="group/unfavorite inline-flex shrink-0 cursor-pointer items-center rounded-sm text-warning outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        />
-      }
-      label={
-        <>
-          <T>Remove from favorites</T>
-        </>
-      }
-    >
-      <StarIcon
-        aria-hidden
-        className="size-3 shrink-0 fill-current group-hover/unfavorite:hidden group-focus-visible/unfavorite:hidden"
-      />
-      <StarOffIcon
-        aria-hidden
-        className="hidden size-3 shrink-0 group-hover/unfavorite:block group-focus-visible/unfavorite:block"
-      />
-    </SharedTooltipTrigger>
-  );
-}
-
-/** Stars the row's thread; one of the row's hover controls, beside Snooze and Settle. */
-export function ThreadFavoriteHoverButton(props: {
+/** Reserve one hit area so adding and removing a favorite never moves the button. */
+export function ThreadFavoriteButton(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly className?: string;
+  readonly favorite: boolean;
 }) {
   const gt = useGT();
+  const { favorite, threadRef } = props;
   return (
     <SharedTooltipTrigger
       side="inline-end"
       render={
         <button
           type="button"
-          aria-label={gt`Add to favorites`}
-          aria-pressed={false}
-          data-testid="sidebar-thread-add-favorite"
+          aria-label={favorite ? gt`Remove from favorites` : gt`Add to favorites`}
+          aria-pressed={favorite}
+          data-testid={favorite ? "sidebar-thread-favorite" : "sidebar-thread-add-favorite"}
           onPointerDown={stopRowActivation}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            void toggleThreadFavorite(props.threadRef, false);
+            void toggleThreadFavorite(threadRef, favorite);
           }}
           className={cn(
-            "inline-flex cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-warning",
-            props.className,
+            "ms-auto -me-1 inline-flex h-5 w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/60",
+            favorite
+              ? "text-warning"
+              : "pointer-events-none text-muted-foreground opacity-0 hover:text-warning focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
           )}
         />
       }
-      label={
-        <>
-          <T>Add to favorites</T>
-        </>
-      }
+      label={favorite ? <T>Remove from favorites</T> : <T>Add to favorites</T>}
     >
-      <StarIcon aria-hidden className="size-3" />
+      <StarIcon aria-hidden className={cn("size-3", favorite && "fill-current")} />
     </SharedTooltipTrigger>
   );
 }
