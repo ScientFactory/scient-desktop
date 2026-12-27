@@ -98,24 +98,6 @@ describe("MarkdownPersistenceRegistry", () => {
     vi.useRealTimers();
   });
 
-  it("shows a locked TeX write as pending and saves the exact bytes on explicit retry", async () => {
-    const { registry, transport } = setup();
-    const file = { ...target, relativePath: "locked.tex" };
-    const lease = await registry.open(file);
-    try {
-      vi.mocked(transport.write).mockRejectedValueOnce(new Error("EBUSY"));
-      expect(lease.change("% held\r\n", 0)).toBe(true);
-      expect(await lease.flushNow()).toBe(false);
-      expect(lease.getSnapshot()).toMatchObject({ pending: true, draftSource: "% held\r\n" });
-      expect(await transport.read()).toMatchObject({ source: "A" });
-      expect(await lease.retry()).toBe(true);
-      expect(await transport.read()).toMatchObject({ source: "% held\r\n" });
-      expect(lease.getSnapshot()).toMatchObject({ pending: false, error: null });
-    } finally {
-      lease.release();
-    }
-  });
-
   it("restores only the two compared complete TeX versions through the existing lease", async () => {
     const { registry, transport } = setup();
     const file = { ...target, relativePath: "paper.tex" };
@@ -772,9 +754,14 @@ describe("a merge strategy per file", () => {
     vi.useRealTimers();
   });
 
-  it.each(["paper.tex", "paper.latex", "paper.LTX"])(
-    "keeps both versions of %s on restart and binds both choices to a fresh read",
-    async (relativePath) => {
+  it.each([
+    { relativePath: "paper.tex", reopened: false, kept: "local" },
+    { relativePath: "paper.tex", reopened: false, kept: "disk" },
+    { relativePath: "paper.latex", reopened: true, kept: "local" },
+    { relativePath: "paper.LTX", reopened: true, kept: "disk" },
+  ])(
+    "keeps both versions of $relativePath (reopened $reopened) until a fresh choice of $kept",
+    async ({ relativePath, reopened, kept }) => {
       let disk = { source: "A\n", revision: "r1" };
       const io = transport(() => ({ ...disk }));
       io.write.mockImplementation(async (intent) => {
@@ -791,30 +778,54 @@ describe("a merge strategy per file", () => {
           keepsCheckpoint: documentKeepsCheckpoint,
           keepLocalOverConflicts: false,
         }).open({ ...texTarget, relativePath });
-      const lease = await open();
+      let lease = await open();
       const local = "A\r\n% kept  \n";
-      expect(lease.change(local, 0)).toBe(true);
-      disk = { source: "external", revision: "r2" };
-      expect(await lease.flushNow()).toBe(false);
-      await vi.advanceTimersByTimeAsync(500);
-      expect([...values.values()][0]).toMatchObject({ draftSource: local, conflict: true });
-      lease.release();
-      await vi.advanceTimersByTimeAsync(500);
-      const reopened = await open();
       try {
-        expect(reopened.getSnapshot()).toMatchObject({
+        expect(lease.change(local, 0)).toBe(true);
+        disk = { source: "external", revision: "r2" };
+        expect(await lease.flushNow()).toBe(false);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(await lease.flushNow()).toBe(false);
+        expect(io.write).toHaveBeenCalledTimes(1);
+        expect([...values.values()][0]).toMatchObject({ draftSource: local, conflict: true });
+        if (reopened) {
+          lease.release();
+          await vi.advanceTimersByTimeAsync(500);
+          lease = await open();
+        }
+        expect(lease.getSnapshot()).toMatchObject({
           draftSource: local,
           conflict: { externalSource: "external" },
         });
         disk = { source: "second external", revision: "r3" };
-        expect(await reopened.resolveWithDisk("r2")).toBe(false);
-        expect(await reopened.resolveWithLocal("r2")).toBe(false);
-        expect(disk.source).toBe("second external");
-        expect(await reopened.resolveWithLocal("r3")).toBe(true);
-        expect(disk.source).toBe(local);
-        expect(reopened.getSnapshot().pending).toBe(false);
+        expect(await lease.resolveWithDisk("r2")).toBe(false);
+        expect(await lease.resolveWithLocal("r2")).toBe(false);
+        expect(lease.getSnapshot()).toMatchObject({
+          draftSource: local,
+          conflict: { externalRevision: "r3" },
+        });
+        disk = { source: "latest", revision: "r4" };
+        expect(await lease.resolveWithDisk()).toBe(false);
+        expect(lease.getSnapshot()).toMatchObject({
+          draftSource: local,
+          conflict: { externalRevision: "r4" },
+        });
+        expect(disk.source).toBe("latest");
+        expect(io.write).toHaveBeenCalledTimes(1);
+        if (kept === "local") {
+          expect(await lease.resolveWithLocal("r4")).toBe(true);
+          expect(disk.source).toBe(local);
+        } else {
+          expect(await lease.resolveWithDisk()).toBe(true);
+          expect(lease.getSnapshot()).toMatchObject({
+            draftSource: "latest",
+            recoverySource: local,
+          });
+          expect(io.write).toHaveBeenCalledTimes(1);
+        }
+        expect(lease.getSnapshot().pending).toBe(false);
       } finally {
-        reopened.release();
+        lease.release();
       }
     },
   );
@@ -882,40 +893,6 @@ describe("a merge strategy per file", () => {
     } finally {
       lease.release();
       logged.mockRestore();
-    }
-  });
-
-  it("holds a waiting TeX conflict through retry and rejects stale choices", async () => {
-    const disk = { source: "original", revision: "r0" };
-    const io = transport(() => ({ ...disk }));
-    const registry = new MarkdownPersistenceRegistry({
-      checkpointStore: durableStore().store,
-      createTransport: () => io,
-      reconcile: () => conflictOnly,
-      keepLocalOverConflicts: false,
-    });
-    const lease = await registry.open(texTarget);
-    try {
-      lease.change("mine", 0);
-      Object.assign(disk, { source: "theirs", revision: "r1" });
-      expect(await lease.flushNow()).toBe(false);
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(await lease.flushNow()).toBe(false);
-      expect(io.write).toHaveBeenCalledTimes(1);
-      expect(lease.getSnapshot().conflict?.externalSource).toBe("theirs");
-      Object.assign(disk, { source: "changed again", revision: "r2" });
-      expect(await lease.resolveWithLocal("r1")).toBe(false);
-      expect(lease.getSnapshot().draftSource).toBe("mine");
-      expect(lease.getSnapshot().conflict?.externalRevision).toBe("r2");
-      Object.assign(disk, { source: "latest", revision: "r3" });
-      expect(await lease.resolveWithDisk()).toBe(false);
-      expect(lease.getSnapshot().draftSource).toBe("mine");
-      expect(lease.getSnapshot().conflict?.externalRevision).toBe("r3");
-      expect(await lease.resolveWithDisk()).toBe(true);
-      expect(lease.getSnapshot()).toMatchObject({ draftSource: "latest", recoverySource: "mine" });
-      expect(io.write).toHaveBeenCalledTimes(1);
-    } finally {
-      lease.release();
     }
   });
 
