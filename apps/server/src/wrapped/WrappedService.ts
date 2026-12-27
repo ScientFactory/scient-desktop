@@ -20,6 +20,7 @@ import * as UsageService from "../usage/UsageService.ts";
 import { resolveModelAliases } from "../usage/usageAggregation.ts";
 import { lookupRate, type RateTable } from "../usage/usagePricing.ts";
 import { makeModelResolver } from "./modelNames.ts";
+import { withoutPromptCopies } from "./scientPromptCopies.ts"; // SCIENT-FORK
 
 const readFailed = (cause: unknown) => new WrappedReadError({ cause });
 const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
@@ -43,6 +44,10 @@ interface PromptRow {
   readonly runId: string | null;
   readonly driver: string | null;
   readonly model: string | null;
+  // SCIENT-FORK:START — what tells a fork's copy of a prompt from the prompt itself.
+  readonly textLength: number | null;
+  readonly threadCreatedAt: string;
+  // SCIENT-FORK:END
 }
 
 interface TaskRow {
@@ -88,7 +93,10 @@ const make = Effect.gen(function* () {
       run.run_id AS "runId",
       COALESCE(run.provider, thread.default_provider) AS "driver",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
-        AS "model"
+        AS "model",
+      -- SCIENT-FORK: what tells a fork's copy of a prompt from the prompt itself.
+      length(json_extract(message.payload_json, '$.text')) AS "textLength",
+      thread.created_at AS "threadCreatedAt"
     FROM orchestration_v2_projection_messages AS message
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = message.thread_id
     LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
@@ -283,7 +291,8 @@ const make = Effect.gen(function* () {
               .filter(([, , usd]) => usd > 0),
           };
 
-    const prompts = promptRows
+    // SCIENT-FORK: a fork's copies of its parent's prompts are not counted again.
+    const prompts = withoutPromptCopies(promptRows)
       .map((row): WrappedHistory["prompts"][number] => {
         const named = model(row.driver, row.model);
         const typed =

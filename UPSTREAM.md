@@ -3548,3 +3548,19 @@ out, and Scient's sessions still apply such a choice after the reply; it waits f
 session-owned model in #1516. Not ported: #58094, because a view switch keeps the shared
 session in Scient rather than flushing it, and an explicit flush there includes edits typed while
 it runs.
+
+## Wrapped
+
+T3's Wrapped ranks the reader on T3 Code's published percentile table
+(`packages/shared/src/wrappedEveryone.ts`, kept identical to upstream). Scient keeps the table,
+because its own users are too few to rank against, and names no product: the comparison sentences
+in `apps/web/src/components/wrapped/slides.tsx` say "agent users" where T3 says "t3.codes users".
+The agents slide says "Your most-used agent changed N times" where T3 says "You switched N times",
+because it counts changes of the month's leader. Take T3's new sentences with the same two changes,
+then regenerate the catalogs and the phone bundle (`scripts/generate-mobile-wrapped.ts`).
+
+Scient forks have stored copies of the conversation they were made from (all history imported
+from v1, and history without runs since), so T3's prompt query returns such a prompt once per fork.
+`apps/server/src/wrapped/scientPromptCopies.ts` keeps one row per prompt (same instant, length and
+first character), in the oldest thread; `WrappedService.ts` selects the two extra columns and
+mounts it in three marked places. Test: `scientPromptCopies.test.ts`.
