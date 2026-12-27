@@ -25,8 +25,12 @@ supplies those, and Scient answers for the browser's own state.
 The rest of the desktop code is in `apps/desktop/src/scient/browserExtensions/`, the menu and
 toolbar buttons in `apps/web/src/scient/browserExtensions/`.
 
-- An extension's own pages open in small windows of their own, not as Scient tabs. Its links to web
-  pages open as tabs of the same profile.
+- An extension's own pages open in small windows of their own, not as Scient tabs: its options
+  page, and a link from its popup or page to another page of its own. Its links to web pages open
+  as tabs of the same profile. `windows.getAll` lists those windows as `popup` and Scient's as
+  `normal`, and keeps to the kinds asked for.
+- In a narrow panel the toolbar shows the extension buttons that fit, whole; the rest are hidden
+  until the panel is wider. The address keeps 80 px and the menu stays in reach.
 - A page waits up to 1.5 seconds for its profile's extensions, then opens without them.
 - As in Chrome, pages already open change only after a reload. The app offers one.
 - **Clear cookies** spares running extensions: clearing an extension's address stops its worker for
@@ -138,7 +142,12 @@ In extension pages and workers the preload also:
   extension loads, Chromium gives every open page and worker its own `chrome.tabs` again, which
   knows nothing of Scient's tabs or of the checks above; it can't replace a property kept so;
 - gives an API the manifest requires and Electron lacks (`identity`, `tabGroups`) an object whose
-  events never fire and whose calls fail, so a worker that listens to it as it starts still runs.
+  events never fire and whose calls fail, so a worker that listens to it as it starts still runs;
+- answers `hasListener` and `hasListeners` on the library's events, which throw there. Zotero
+  asks as it starts, before it sets its icon.
+
+An offscreen document gets none of this, nor the library's APIs: it has no world of its own for
+the preload, and Chrome gives it `chrome.runtime` alone.
 
 A package is refused when it is not the version the store named, when two of its names are one
 file on a disk (by case, or as `a/./b`), or when it is larger than 200 MB packed or 1 GB and 20,000

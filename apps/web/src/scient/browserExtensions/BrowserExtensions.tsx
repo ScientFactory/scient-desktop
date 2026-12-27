@@ -160,7 +160,11 @@ export function BrowserExtensionsMenu({
   );
 }
 
-/** The toolbar buttons of the profile's running extensions. */
+/**
+ * The toolbar buttons of the profile's running extensions; the toolbar shows it when one has a
+ * button. A narrow panel shows the ones that fit, whole: the rest wrap to a line below that is not
+ * shown, and the address keeps its place.
+ */
 export function BrowserExtensionButtons({
   tabId,
   extensions,
@@ -168,45 +172,54 @@ export function BrowserExtensionButtons({
   readonly tabId: string | null;
   readonly extensions: ReadonlyArray<DesktopBrowserExtension>;
 }) {
-  return extensions.map(({ id, name, action }) =>
-    action ? (
-      <SharedTooltipTrigger
-        key={id}
-        label={action.title ?? name}
-        render={
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            type="button"
-            className="relative"
-            aria-label={action.title ?? name}
-            disabled={tabId === null}
-            onClick={(event) => {
-              const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
-              if (tabId)
-                void window.desktopBridge?.browserExtensions?.press({
-                  tabId,
-                  id,
-                  anchor: { x, y, width, height },
-                });
-            }}
-          />
-        }
-      >
-        {action.icon ? (
-          <img src={action.icon} alt="" className="size-4" draggable={false} />
-        ) : (
-          <PuzzleIcon />
-        )}
-        {action.badge ? (
-          <span
-            className="absolute -end-0.5 -bottom-0.5 rounded-sm bg-primary px-0.5 text-[8px] leading-3 font-medium text-primary-foreground"
-            style={action.badgeColor ? { backgroundColor: action.badgeColor } : undefined}
+  return (
+    <div
+      data-browser-extension-buttons
+      className="flex h-7 min-w-0 flex-wrap gap-x-1 gap-y-2 overflow-clip [overflow-clip-margin:2px] sm:h-6"
+    >
+      {/* The first line always takes its first item, even one too wide for it: this one. */}
+      <span aria-hidden className="-me-1 h-7 w-0 sm:h-6" />
+      {extensions.map(({ id, name, action }) =>
+        action ? (
+          <SharedTooltipTrigger
+            key={id}
+            label={action.title ?? name}
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                type="button"
+                className="relative"
+                aria-label={action.title ?? name}
+                disabled={tabId === null}
+                onClick={(event) => {
+                  const { x, y, width, height } = event.currentTarget.getBoundingClientRect();
+                  if (tabId)
+                    void window.desktopBridge?.browserExtensions?.press({
+                      tabId,
+                      id,
+                      anchor: { x, y, width, height },
+                    });
+                }}
+              />
+            }
           >
-            {action.badge}
-          </span>
-        ) : null}
-      </SharedTooltipTrigger>
-    ) : null,
+            {action.icon ? (
+              <img src={action.icon} alt="" className="size-4" draggable={false} />
+            ) : (
+              <PuzzleIcon />
+            )}
+            {action.badge ? (
+              <span
+                className="absolute -end-0.5 -bottom-0.5 rounded-sm bg-primary px-0.5 text-[8px] leading-3 font-medium text-primary-foreground"
+                style={action.badgeColor ? { backgroundColor: action.badgeColor } : undefined}
+              >
+                {action.badge}
+              </span>
+            ) : null}
+          </SharedTooltipTrigger>
+        ) : null,
+      )}
+    </div>
   );
 }

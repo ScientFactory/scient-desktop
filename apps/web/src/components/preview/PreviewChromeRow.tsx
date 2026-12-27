@@ -225,7 +225,12 @@ export function PreviewChromeRow({
           }}
         >
           {/* SCIENT-FORK:END */}
-          <InputGroup ref={addressBar} variant="ghost" className="group/address h-7 flex-1">
+          <InputGroup
+            ref={addressBar}
+            variant="ghost"
+            // SCIENT-FORK: beside extension buttons the address keeps a width; they give way first.
+            className={cn("group/address h-7 flex-1", extensionActions ? "min-w-20" : null)}
+          >
             <Tooltip>
               <TooltipTrigger
                 render={

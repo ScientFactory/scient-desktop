@@ -1311,7 +1311,11 @@ export function PreviewView({
           // SCIENT-FORK:END
         }
         // SCIENT-FORK:START — Chrome extensions in the browser (docs/internals/browser-extensions.md).
-        extensionActions={<BrowserExtensionButtons tabId={runtimeTabId} extensions={extensions} />}
+        extensionActions={
+          extensions.some(({ action }) => action) ? (
+            <BrowserExtensionButtons tabId={runtimeTabId} extensions={extensions} />
+          ) : undefined
+        }
         // SCIENT-FORK:END
         trailingActions={
           moreMenuActions ? (
