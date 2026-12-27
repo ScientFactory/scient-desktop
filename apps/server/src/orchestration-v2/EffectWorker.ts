@@ -371,12 +371,12 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
-          // SCIENT-FORK:START — the pending start can leave a previous turn to interrupt.
+          // SCIENT-FORK:START — wait for the exact receipt or a confirmed decline.
           case "provider-run.interrupt": {
             const request = effect.request;
             return Effect.gen(function* () {
               const result = yield* providerTurnControl
-                .interruptPendingStart({ threadId: effect.threadId, ...request })
+                .resolvePendingStartInterrupt({ threadId: effect.threadId, ...request })
                 .pipe(Effect.mapError(toExecutionError(effect)));
               if (Option.isNone(result)) return;
               const target = {
@@ -384,8 +384,8 @@ export const layerExecutor: Layer.Layer<
                 providerTurnId: result.value.providerTurnId,
                 ...(request.keepDelegatedTasks ? { keepDelegatedTasks: true as const } : {}),
               };
-              // Keep this claim so the next launch cannot pass the retained turn's Stop.
-              if (result.value.kind === "retained")
+              // Keep this claim so the next launch cannot pass Stop.
+              if (result.value.kind === "interrupt")
                 return yield* executor.execute({
                   ...effect,
                   request: {

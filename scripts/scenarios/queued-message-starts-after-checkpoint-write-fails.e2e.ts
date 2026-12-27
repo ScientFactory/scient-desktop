@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -34,7 +35,7 @@ test(
       await queued.waitFor();
 
       const databasePath = await runPromise(
-        Effect.map(Path.Path, (path) => path.join(T3_HOME, "userdata", "statev2.sqlite")),
+        Effect.map(Path.Path, (path) => path.join(T3_HOME, SCENARIO_STATE_DIR, "statev2.sqlite")),
       );
       using db = new NodeSqlite.DatabaseSync(databasePath);
       db.exec(`

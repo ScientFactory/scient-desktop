@@ -257,6 +257,18 @@ it("reads a durable Stop after remount and clears it once its result is recorded
     status: "interrupted",
     title: "Interrupted",
   };
+  _fixture.input = {
+    ..._fixture.input,
+    projection: { ...base, turnItems: [{ ...request, status: "cancelled" }] },
+  };
+  await render(_fixture);
+  expect(_fixture.controller.isStopping).toBe(false);
+  _fixture.input = {
+    ..._fixture.input,
+    projection: { ...base, turnItems: [request, { ...result, status: "cancelled" }] },
+  };
+  await render(_fixture);
+  expect(_fixture.controller.isStopping).toBe(true);
   _fixture.input = { ..._fixture.input, projection: { ...base, turnItems: [request, result] } };
   await render(_fixture);
   expect(_fixture.controller.isStopping).toBe(false);
