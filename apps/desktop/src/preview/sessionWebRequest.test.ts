@@ -1,9 +1,17 @@
 import { expect, it } from "vite-plus/test";
 
 import {
+  securePageHeaderRules,
+  unspecifiedAddressRules,
+  userAgentRule,
+  type RequestRule,
+} from "./sessionRequestRules.ts";
+import {
+  answerWithRules,
   rewriteRequestHeaders,
   setTunnelBeforeRequest,
   watchBeforeRequest,
+  watchRequestOutcomes,
   type BeforeRequestSession,
 } from "./sessionWebRequest.ts";
 
@@ -70,6 +78,7 @@ const tunnel = {
     url.hostname = "localhost";
     respond({ redirectURL: url.toString() });
   },
+  rules: unspecifiedAddressRules,
 };
 
 it("keeps every tunnel scheme's redirect while a watch shares the session's listener", () => {
@@ -108,7 +117,7 @@ it("undoes a watch Electron refuses, the tunnel's patterns whole", () => {
   stop();
 });
 
-it("runs every header rewrite on one listener, Scient's own last, and stops with the last", () => {
+it("runs every header rewrite on one listener, in order, and stops with the last", () => {
   type Listener = (
     details: { url: string; requestHeaders: Record<string, string> },
     respond: (answer: { requestHeaders?: Record<string, string> }) => void,
@@ -129,26 +138,110 @@ it("runs every header rewrite on one listener, Scient's own last, and stops with
     return answer;
   };
   const stopBrowser = rewriteRequestHeaders(fake, {
-    owner: "browser",
     urls: ["https://*/*"],
     rewrite: (_, headers) => ({ ...headers, agent: "scient" }),
+    rules: [],
   });
   const stopFailing = rewriteRequestHeaders(fake, {
-    owner: "extension",
     urls: ["https://*/*"],
     rewrite: () => {
-      throw new Error("an extension's own failure");
+      throw new Error("its own failure");
     },
+    rules: [],
   });
-  const stopExtension = rewriteRequestHeaders(fake, {
-    owner: "extension",
+  const stopLater = rewriteRequestHeaders(fake, {
     urls: ["https://*/*"],
-    rewrite: (_, headers) => ({ ...headers, agent: "extension", extra: "1" }),
+    rewrite: (_, headers) => ({ ...headers, agent: "later", extra: "1" }),
+    rules: [],
   });
-  expect(send()).toEqual({ requestHeaders: { base: "1", agent: "scient", extra: "1" } });
-  stopExtension();
+  expect(send()).toEqual({ requestHeaders: { base: "1", agent: "later", extra: "1" } });
+  stopLater();
   stopFailing();
   expect(send()).toEqual({ requestHeaders: { base: "1", agent: "scient" } });
   stopBrowser();
   expect(current).toBeNull();
+});
+
+it("gives a session that runs extensions its rules in place of listeners, and takes them back", async () => {
+  const live = new Set<string>();
+  const on = (name: string) => (filter: unknown, listener?: unknown) =>
+    void (filter && listener ? live.add(name) : live.delete(name));
+  const fake = {
+    webRequest: {
+      onBeforeRequest: on("request"),
+      onBeforeSendHeaders: on("headers"),
+      onCompleted: on("completed"),
+      onErrorOccurred: on("failed"),
+    },
+  } as unknown as Parameters<typeof answerWithRules>[0];
+  rewriteRequestHeaders(fake, {
+    urls: ["https://*/*"],
+    rewrite: () => undefined,
+    rules: securePageHeaderRules({ "sec-ch-ua": "x" }),
+  });
+  watchRequestOutcomes(fake, { urls: ["https://*/*"], look: () => {} });
+  expect([...live].sort()).toEqual(["completed", "failed", "headers"]);
+
+  const given: number[] = [];
+  const stop = await answerWithRules(fake, async (rules) => void given.push(rules.length));
+  expect([...live]).toEqual([]);
+  // The tunnel's part arrives as rules too, and a watcher, which no rule can be, is refused.
+  await setTunnelBeforeRequest(fake, tunnel);
+  expect(given).toEqual([2, 4]);
+  expect([...live]).toEqual([]);
+  expect(() => watchBeforeRequest(fake, ["https://example.com/*"], () => {})).toThrow("extensions");
+  stop();
+  expect([...live].sort()).toEqual(["completed", "failed", "headers", "request"]);
+
+  // Rules that can't be given end it by themselves: Scient's listeners answer again.
+  await answerWithRules(fake, async (rules) => {
+    if (rules.length < 4) throw new Error("refused");
+  });
+  expect([...live]).toEqual([]);
+  await setTunnelBeforeRequest(fake, null);
+  expect([...live].sort()).toEqual(["completed", "failed", "headers"]);
+  await expect(answerWithRules(fake, () => Promise.reject(new Error("no")))).rejects.toThrow();
+  expect([...live].sort()).toEqual(["completed", "failed", "headers"]);
+});
+
+it("writes its rules for the addresses its listeners answer", () => {
+  const matches = (rule: RequestRule | undefined, url: string) =>
+    new RegExp(rule?.condition.regexFilter ?? "$^").test(url);
+  const [secure, local] = securePageHeaderRules({ a: "1" });
+  expect(secure?.condition.urlFilter).toBe("|https://");
+  for (const url of [
+    "http://localhost/",
+    "http://localhost:5173/a",
+    "http://app.localhost:3000",
+    "http://127.0.0.1:8080/x",
+    "http://[::1]:3000/",
+    "http://user@127.9.9.9/",
+  ])
+    expect([url, matches(local, url)]).toEqual([url, true]);
+  for (const url of [
+    "http://example.com/",
+    "http://localhost.evil.test/",
+    "http://127.0.0.1.evil.test/",
+    "http://evil.test/?http://localhost/",
+  ])
+    expect([url, matches(local, url)]).toEqual([url, false]);
+  expect(userAgentRule("https://accounts.google.com/", "E").condition.urlFilter).toBe(
+    "|https://accounts.google.com/",
+  );
+
+  const [redirect, refuse] = unspecifiedAddressRules;
+  const sent = (url: string) =>
+    redirect?.action.type === "redirect"
+      ? url.replace(
+          new RegExp(redirect.condition.regexFilter ?? "$^"),
+          redirect.action.redirect.regexSubstitution.replaceAll(/\\(\d)/g, "$$$1"),
+        )
+      : url;
+  expect(sent("http://0.0.0.0:5173/app?x=1")).toBe("http://localhost:5173/app?x=1");
+  expect(sent("https://u:p@[::]/")).toBe("https://u:p@localhost/");
+  expect(sent("http://0.0.0.0")).toBe("http://localhost");
+  expect(sent("http://0.0.0.0.evil.test/")).toBe("http://0.0.0.0.evil.test/");
+  expect(matches(refuse, "ws://0.0.0.0:5173/socket")).toBe(true);
+  expect(matches(refuse, "wss://[::]/")).toBe(true);
+  expect(matches(refuse, "ws://example.com/0.0.0.0")).toBe(false);
 });

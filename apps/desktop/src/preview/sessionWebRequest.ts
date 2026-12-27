@@ -1,8 +1,10 @@
 /**
- * The one owner of a browser session's `webRequest` listeners: Electron keeps a single listener per
- * event, so a second registration silently replaces the first. A listener's filter covers every
- * participant's addresses, so each checks the request it is given.
+ * The one owner of a session's `webRequest` listeners: Electron keeps one per event, and a second
+ * registration silently replaces the first. While a session has any, its pages send their requests
+ * past its extensions, so a session that runs extensions keeps none (`answerWithRules`).
  */
+import type { RequestRule } from "./sessionRequestRules.ts";
+
 type Details = Electron.OnBeforeRequestListenerDetails;
 type Respond = (response: Electron.CallbackResponse) => void;
 
@@ -11,6 +13,8 @@ export type BeforeRequestSession = Pick<Electron.Session, "webRequest">;
 interface Tunnel {
   readonly urls: ReadonlyArray<string>;
   readonly handle: (details: Details, respond: Respond) => void;
+  /** The same, for a session whose extensions answer its requests. */
+  readonly rules: ReadonlyArray<RequestRule>;
 }
 interface Watch {
   readonly urls: ReadonlyArray<string>;
@@ -20,15 +24,23 @@ interface Watch {
 const tunnels = new WeakMap<object, Tunnel>();
 const watches = new WeakMap<object, Set<Watch>>();
 
+interface Ruled {
+  readonly apply: (rules: ReadonlyArray<RequestRule>) => Promise<void>;
+  /** Registers the session's listeners as they now should be. */
+  readonly listen: () => void;
+}
+const ruled = new WeakMap<object, Ruled>();
+const applying = new WeakMap<object, Promise<void>>();
+
 const unspecified = (url: string) => {
   const host = URL.parse(url)?.hostname;
   return host === "0.0.0.0" || host === "[::]";
 };
 
-function listen(session: BeforeRequestSession) {
+function listenToRequests(session: BeforeRequestSession) {
   const tunnel = tunnels.get(session);
   const looking = [...(watches.get(session) ?? [])];
-  if (!tunnel && looking.length === 0) {
+  if (ruled.has(session) || (!tunnel && looking.length === 0)) {
     session.webRequest.onBeforeRequest(null);
     return;
   }
@@ -55,16 +67,19 @@ function listen(session: BeforeRequestSession) {
 function change(session: BeforeRequestSession, apply: () => void, undo: () => void) {
   apply();
   try {
-    listen(session);
+    listenToRequests(session);
   } catch (error) {
     undo();
-    listen(session);
+    listenToRequests(session);
     throw error;
   }
 }
 
-/** The loopback tunnel's redirect for a session, or none. */
-export function setTunnelBeforeRequest(session: BeforeRequestSession, tunnel: Tunnel | null) {
+/** The loopback tunnel's redirect for a session, or none. Settles once it is in force. */
+export function setTunnelBeforeRequest(
+  session: BeforeRequestSession,
+  tunnel: Tunnel | null,
+): Promise<void> {
   const before = tunnels.get(session);
   const set = (next: Tunnel | null | undefined) =>
     next ? tunnels.set(session, next) : tunnels.delete(session);
@@ -73,18 +88,21 @@ export function setTunnelBeforeRequest(session: BeforeRequestSession, tunnel: Tu
     () => set(tunnel),
     () => set(before),
   );
+  return giveRules(session);
 }
 
 /**
  * Looks at the session's requests to `urls` (never answers them) until the returned stop. The
  * listener is shared: a watcher sees others' requests too, and checks each one's destination.
- * Throws, registering nothing, when Electron refuses one of `urls`.
+ * Throws, registering nothing, when Electron refuses one of `urls`, and in a session whose
+ * extensions answer its requests: nothing there shows Scient a request.
  */
 export function watchBeforeRequest(
   session: BeforeRequestSession,
   urls: ReadonlyArray<string>,
   look: (details: Details) => void,
 ) {
+  if (ruled.has(session)) throw new Error("This session's requests go to its extensions");
   const watch: Watch = { urls, look };
   const set = () => watches.get(session) ?? new Set<Watch>();
   change(
@@ -94,20 +112,20 @@ export function watchBeforeRequest(
   );
   return () => {
     set().delete(watch);
-    listen(session);
+    listenToRequests(session);
   };
 }
 
 type RequestHeaders = Record<string, string>;
 interface HeaderRewrite {
-  /** Extensions rewrite first, so what a site needs from Scient (Google sign-in) is final. */
-  readonly owner: "extension" | "browser";
   readonly urls: ReadonlyArray<string>;
   /** The headers to send, or undefined to leave them as they are. */
   readonly rewrite: (
     details: Electron.OnBeforeSendHeadersListenerDetails,
     headers: RequestHeaders,
   ) => RequestHeaders | undefined;
+  /** The same, for a session whose extensions answer its requests. */
+  readonly rules: ReadonlyArray<RequestRule>;
 }
 const headerRewrites = new WeakMap<object, ReadonlyArray<HeaderRewrite>>();
 
@@ -115,19 +133,15 @@ function listenToHeaders(
   session: BeforeRequestSession,
   rewrites: ReadonlyArray<HeaderRewrite>,
 ): void {
-  if (rewrites.length === 0) {
+  if (ruled.has(session) || rewrites.length === 0) {
     session.webRequest.onBeforeSendHeaders(null);
     return;
   }
-  const inOrder = [
-    ...rewrites.filter((entry) => entry.owner === "extension"),
-    ...rewrites.filter((entry) => entry.owner === "browser"),
-  ];
   session.webRequest.onBeforeSendHeaders(
-    { urls: [...new Set(inOrder.flatMap((entry) => entry.urls))] },
+    { urls: [...new Set(rewrites.flatMap((entry) => entry.urls))] },
     (details, respond) => {
       let headers = details.requestHeaders;
-      for (const entry of inOrder) {
+      for (const entry of rewrites) {
         try {
           headers = entry.rewrite(details, headers) ?? headers;
         } catch {
@@ -145,6 +159,7 @@ export function rewriteRequestHeaders(session: BeforeRequestSession, entry: Head
     // Electron keeps its listener when it refuses a filter, so the list changes only afterwards.
     listenToHeaders(session, next);
     headerRewrites.set(session, next);
+    void giveRules(session);
   };
   set([...(headerRewrites.get(session) ?? []), entry]);
   return () => set((headerRewrites.get(session) ?? []).filter((other) => other !== entry));
@@ -172,7 +187,17 @@ const outcomeWatches = new WeakMap<object, ReadonlyArray<OutcomeWatch>>();
 
 /** Looks at how the session's requests end, answered or failed, for as long as it lives. */
 export function watchRequestOutcomes(session: OutcomeSession, watch: OutcomeWatch) {
-  const watching = [...(outcomeWatches.get(session) ?? []), watch];
+  outcomeWatches.set(session, [...(outcomeWatches.get(session) ?? []), watch]);
+  listenToOutcomes(session);
+}
+
+function listenToOutcomes(session: OutcomeSession) {
+  const watching = outcomeWatches.get(session) ?? [];
+  if (ruled.has(session) || watching.length === 0) {
+    for (const event of ["onCompleted", "onErrorOccurred"] as const)
+      (session.webRequest[event] as unknown as (listener: null) => void)(null);
+    return;
+  }
   const urls = [...new Set(watching.flatMap((entry) => entry.urls))];
   const look = (details: RequestOutcome) => {
     for (const entry of watching) {
@@ -185,5 +210,55 @@ export function watchRequestOutcomes(session: OutcomeSession, watch: OutcomeWatc
   };
   session.webRequest.onCompleted({ urls }, look);
   session.webRequest.onErrorOccurred({ urls }, look);
-  outcomeWatches.set(session, watching);
+}
+
+const rulesOf = (session: object): ReadonlyArray<RequestRule> => [
+  ...(headerRewrites.get(session) ?? []).flatMap((entry) => entry.rules),
+  ...(tunnels.get(session)?.rules ?? []),
+];
+
+/**
+ * Gives a ruled session Scient's rules as they are now, one change at a time. Rules that can't be
+ * given end the arrangement: Scient's listeners come back, and the extensions lose the requests.
+ */
+function giveRules(session: object): Promise<void> {
+  const entry = ruled.get(session);
+  if (!entry) return Promise.resolve();
+  const given = (applying.get(session) ?? Promise.resolve())
+    .then(() => (ruled.get(session) === entry ? entry.apply(rulesOf(session)) : undefined))
+    .catch(() => {
+      if (ruled.get(session) !== entry) return;
+      ruled.delete(session);
+      entry.listen();
+    });
+  applying.set(session, given);
+  return given;
+}
+
+/**
+ * From now until the returned stop, the session's extensions answer its requests, and `apply`
+ * carries Scient's own rules to them, now and whenever they change. Rejects, changing nothing, when
+ * the first rules can't be given.
+ */
+export async function answerWithRules(
+  session: BeforeRequestSession & OutcomeSession,
+  apply: Ruled["apply"],
+): Promise<() => void> {
+  const given = rulesOf(session);
+  await apply(given);
+  const listen = () => {
+    listenToRequests(session);
+    listenToHeaders(session, headerRewrites.get(session) ?? []);
+    if (outcomeWatches.has(session)) listenToOutcomes(session);
+  };
+  const entry: Ruled = { apply, listen };
+  ruled.set(session, entry);
+  listen();
+  // A participant may have changed while the first rules were on their way.
+  if (JSON.stringify(rulesOf(session)) !== JSON.stringify(given)) await giveRules(session);
+  return () => {
+    if (ruled.get(session) !== entry) return;
+    ruled.delete(session);
+    listen();
+  };
 }

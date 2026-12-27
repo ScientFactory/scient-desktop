@@ -27,6 +27,7 @@ import { keepSessionCookies } from "../scient/accounts/keepSessionCookies.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — requests have one owner per session.
 import { rewriteRequestHeaders } from "./sessionWebRequest.ts";
+import { securePageHeaderRules, userAgentRule } from "./sessionRequestRules.ts";
 import { clearSiteStorage } from "../scient/browserExtensions/clearSiteStorage.ts";
 // SCIENT-FORK:END
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
@@ -964,8 +965,12 @@ ${{ url: truncateForPrompt(url) }}`),
           // Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them.
           // SCIENT-FORK:START — a session keeps one listener per event, so requests have one owner.
           rewriteRequestHeaders(browserSession, {
-            owner: "browser",
             urls: ["http://*/*", "https://*/*"],
+            // The rewrite below as rules, for a session whose extensions answer its requests.
+            rules: [
+              ...securePageHeaderRules(clientHints),
+              userAgentRule("https://accounts.google.com/", electronUserAgent),
+            ],
             rewrite: ({ url, resourceType }, requestHeaders) => {
               // SCIENT-FORK:END
               let next = requestHeaders;
