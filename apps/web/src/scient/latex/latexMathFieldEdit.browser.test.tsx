@@ -262,6 +262,7 @@ describe("an edit in the mounted math field", () => {
       expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
     });
     // Nothing can refer to an equation without a number, so its label goes with it.
+    editor(_fixture).commands.setTextSelection(1);
     await openField(_fixture);
     await userEvent.click(_fixture.host.querySelector("[data-latex-number-toggle]")!);
     await vi.waitFor(async () => {
