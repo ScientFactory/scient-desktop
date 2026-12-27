@@ -298,6 +298,7 @@ describe("an edit in the mounted math field", () => {
     ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n", "\\hyperref[eq:uno]{see it}"],
     ["a \\in\\label{eq:a}t", "a \\in t", "\\crefrange{eq:x}{eq:uno}"],
     ["\\label{eq:a}c = d", "c = d", "\\ref {eq:uno}"],
+    ["\\label{eq:a}c = d", "c = d", "\\cref{eq:uno%secret\n,eq:x}"],
   ])(
     "changes the label of %j from its Label field, and Numbered off saves %j without %s",
     async (body, off, reference) => {

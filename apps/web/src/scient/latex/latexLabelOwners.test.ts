@@ -72,6 +72,9 @@ describe("a referenced label keeps what numbers it", () => {
     ["\\crefrange{d}{e}", false],
     ["\\ref {e}", false],
     ["\\zcref[S]{d,e}", false],
+    ["\\cref{e%secret, f\n,d}", false],
+    ["\\zcref{d,%secret\n  e%\n}", false],
+    ["\\cref{d%e\n}", true],
     ["\\ref{d}", true],
   ])("with %s in the text, an equation gives up its number and label: %s", (reference, saved) => {
     const equation = "\\begin{equation}\\label{e}a = b\\end{equation}";
