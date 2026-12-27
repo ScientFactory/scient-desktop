@@ -149,9 +149,10 @@ function packageName(manifest: Manifest, files: ReadonlyMap<string, Buffer>): st
 }
 
 /**
- * What Electron leaves out where no preload of Scient's runs: an extension's scripts on web pages,
- * and its own pages shown inside one. `chrome.storage.sync` and `.managed` are the local area, as
- * the library has them elsewhere, and `chrome.extension` exists. It runs first in each of them.
+ * Runs first in an extension's scripts on web pages and in its own pages, where no preload of
+ * Scient's does: `chrome.storage.sync` and `.managed` are the local area, `chrome.extension` exists.
+ * An offscreen document gets no camera or microphone: asking stops Electron whole
+ * (`VerifyMediaAccessPermission` in its `electron_extension_host_delegate.cc`).
  */
 const PAGE_SCRIPT = `(() => {
   for (const api of [globalThis.chrome, globalThis.browser]) {
@@ -165,6 +166,22 @@ const PAGE_SCRIPT = `(() => {
     const storage = api.storage;
     if (storage && storage.local) for (const area of ["sync", "managed"]) give(storage, area, storage.local);
   }
+  const media = globalThis.navigator && navigator.mediaDevices;
+  const runtime = globalThis.chrome && chrome.runtime;
+  if (!media || location.protocol !== "chrome-extension:" || !runtime) return;
+  // Such a page has no size and few APIs, from its first moment; elsewhere Chromium lists it.
+  const here = location.href;
+  const listed = !runtime.getContexts || runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] }).then(
+    (found) => found.some((each) => each.documentUrl === here),
+    () => true,
+  );
+  const offscreen = async () => (outerWidth === 0 && outerHeight === 0) || (await listed);
+  const { getUserMedia, enumerateDevices } = media;
+  media.getUserMedia = async (...given) => {
+    if (await offscreen()) throw new DOMException("Not available in an offscreen document", "NotAllowedError");
+    return getUserMedia.apply(media, given);
+  };
+  media.enumerateDevices = async () => ((await offscreen()) ? [] : enumerateDevices.call(media));
 })();
 `;
 
