@@ -41,6 +41,21 @@ import { mathReadingPreviewReady } from "./mathReadingPreview";
 // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- these tests measure each painted frame; no event says that nothing moved.
 const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
+/**
+ * The layout the next frame paints. A frame starts before the editor's own work in it, so a read
+ * there can see a move that is put back before paint. The newest resize observer reports last.
+ */
+async function painted() {
+  await frame();
+  await new Promise<void>((resolve) => {
+    const last = new ResizeObserver(() => {
+      last.disconnect();
+      resolve();
+    });
+    last.observe(document.documentElement);
+  });
+}
+
 /** Paragraphs of varied length, each followed by a display: lengthening one changes its page's glue. */
 function glue() {
   const words = "The estimate holds for every bounded interval of the real line ";
@@ -166,7 +181,7 @@ async function writeAt(
 }
 
 /** The largest distance of each line from where it started, over every frame until `stop`. */
-function track(lines: Record<string, () => number>) {
+function track(lines: Record<string, () => number>, next: () => Promise<unknown> = frame) {
   const origin = Object.fromEntries(Object.entries(lines).map(([name, read]) => [name, read()]));
   const worst = Object.fromEntries(Object.keys(lines).map((name) => [name, 0]));
   const sample = () => {
@@ -177,7 +192,7 @@ function track(lines: Record<string, () => number>) {
   const sampling = (async () => {
     while (run.on) {
       sample();
-      await frame();
+      await next();
     }
   })();
   return {
@@ -246,12 +261,17 @@ describe("the line being written", () => {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)));
     view.focus();
     await frame();
-    await type("q");
     const caret = () => view.coordsAtPos(view.state.selection.head).top;
-    const moved = track({ writing: caret });
+    // Held from the instant the key arrives: a formula drawn before it may still move the line.
+    const moved = new Promise<ReturnType<typeof track>>((resolve) => {
+      const start = () => resolve(track({ writing: caret }, painted));
+      view.dom.addEventListener("beforeinput", start, { capture: true, once: true });
+    });
+    await type("q");
     fonts.release();
     await settled(visual.editor);
-    expect((await moved.stop()).writing).toBeLessThanOrEqual(0.51);
+    // Holding rounds the scroll by up to 0.5 px each time; a lost hold moves by many lines.
+    expect((await (await moved).stop()).writing).toBeLessThan(3);
     expect(visualPageAt(view.state, end)).toBeGreaterThan(1);
   });
 
