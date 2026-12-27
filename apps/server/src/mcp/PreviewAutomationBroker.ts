@@ -75,8 +75,6 @@ export interface PreviewAutomationInvokeInput {
    * Scient's own evaluations leave it out, so they never claim the person's download.
    */
   readonly agentScript?: true;
-  /** For a request that names no tab: the one whose access was checked, whatever became current. */
-  readonly checkedTabId?: PreviewTabId;
   // SCIENT-FORK:END
   readonly operation: PreviewAutomationOperation;
   readonly input: unknown;
@@ -723,9 +721,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
 
       const requestSequence = current.requestSequence;
       const requestId = `preview-${requestSequence}`;
-      const tabId =
-        // SCIENT-FORK: checkedTabId
-        input.tabId ?? input.checkedTabId ?? (canReuseAssignedTab ? assigned.tabId : undefined);
+      const tabId = input.tabId ?? (canReuseAssignedTab ? assigned.tabId : undefined);
       const selectorDiagnostics = selectorDiagnosticsFromInput(input.input);
       const context: PreviewAutomationRequestErrorContext = {
         operation: input.operation,
