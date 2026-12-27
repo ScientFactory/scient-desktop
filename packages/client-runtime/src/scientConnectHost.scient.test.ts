@@ -306,3 +306,36 @@ it("keeps checking while the relay still shows an unanswered later attempt", asy
     vi.useRealTimers();
   }
 });
+
+it("a direct confirmation supersedes an early relay change", async () => {
+  vi.useFakeTimers();
+  const registry = AtomRegistry.make();
+  try {
+    for (const reported of [true, false]) {
+      const t = trackShutdown(
+        registry,
+        environmentId,
+        "Studio",
+        async () => ({ progress: "changed" }),
+        () => ON,
+        ON,
+        false,
+      );
+      const watched = t.watch();
+      await vi.advanceTimersByTimeAsync(100);
+      t.observe({
+        ...ON,
+        off: true,
+        phase: "idle",
+        shutdown: "stopped",
+        reported,
+        copy: "stopped",
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await watched).toBe(reported ? "stopped" : "local");
+    }
+  } finally {
+    registry.dispose();
+    vi.useRealTimers();
+  }
+});

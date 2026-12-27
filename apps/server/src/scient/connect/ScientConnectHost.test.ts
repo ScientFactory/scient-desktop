@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { ScientConnectHostStatus } from "@t3tools/contracts/scient/connectHost";
 import * as RelayClient from "@t3tools/shared/relayClient";
+import * as TestClock from "effect/testing/TestClock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -223,8 +224,10 @@ describe("ScientConnectHost", () => {
     return Effect.gen(function* () {
       yield* store.set(Journal.legacyOff, new Uint8Array([1]));
       expect(yield* Journal.blocked(store)).toBe(true);
+      expect(yield* Journal.copyBlocked(store)).toBe(true);
       yield* store.set("cloud-cli-desired-link", new Uint8Array([1]));
       expect(yield* Journal.blocked(store)).toBe(false);
+      expect(yield* Journal.copyBlocked(store)).toBe(false);
     });
   });
   it.effect("links once a window lends a sign-in, then leaves a connected computer alone", () => {
@@ -318,6 +321,43 @@ describe("ScientConnectHost", () => {
     }).pipe(Effect.scoped, Effect.provide(layer));
   });
 
+  it.effect("stops locally if the journal becomes unreadable", () => {
+    const { computer, layer, store, secrets } = makeComputer();
+    return Effect.gen(function* () {
+      computer.linkedAccount = "A";
+      yield* Journal.save(store, active);
+      const host = yield* make({ cloudConfigured: true });
+      yield* untilStatus((s) => s.phase === "connected")(host.status);
+      secrets.set("scient-connect-decisions-v1", new Uint8Array([0]));
+      expect((yield* Effect.flip(host.turnOff({ expected: installed })))._tag).toBe(
+        "ScientConnectHostSaveError",
+      );
+      expect(computer.linkedAccount).toBeNull();
+      expect(yield* Journal.copyBlocked(store)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  });
+  it.effect("reports a migrated unnumbered Off with no authority over numbered links", () => {
+    const { computer, layer, store } = makeComputer();
+    return Effect.gen(function* () {
+      computer.linkedAccount = "A";
+      yield* store.set(Journal.legacyOff, new Uint8Array([1]));
+      const host = yield* make({ cloudConfigured: true });
+      yield* untilStatus((s) => s.reported === true && s.shutdown === "stopped")(host.status);
+      expect(computer.reports.at(-1)).toMatchObject({ through: 0, stopped: true });
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  });
+  it.effect("the drain deadline starts at Off, even for a long-running upload", () =>
+    Effect.gen(function* () {
+      const { store } = makeComputer();
+      const upload = yield* Effect.forkChild(Journal.upload(store, Effect.never));
+      yield* TestClock.adjust("120 seconds");
+      expect(Journal.drained(store)).toBe(false);
+      Journal.beginDrain(store);
+      yield* TestClock.adjust("90 seconds");
+      expect(Option.isNone(yield* Fiber.join(upload))).toBe(true);
+      expect(Journal.drained(store)).toBe(true);
+    }),
+  );
   it.effect("leaves servers that are not the desktop app's own alone", () => {
     const { computer, layer } = makeComputer();
     return Effect.gen(function* () {

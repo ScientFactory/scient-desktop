@@ -1043,11 +1043,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const state = yield* Journal.read(secrets);
       const current = yield* connectIdentity();
       if (
-        !state?.identity ||
-        state.identity.relay !== current.relay ||
-        state.identity.environmentId !== current.environmentId ||
-        state.identity.environmentPublicKey !== current.environmentPublicKey ||
-        report.through > state.issued
+        !state ||
+        report.through > state.issued ||
+        (state.identity === null
+          ? report.through !== 0 || !state.off || state.cleanup?.through !== 0
+          : state.identity.relay !== current.relay ||
+            state.identity.environmentId !== current.environmentId ||
+            state.identity.environmentPublicKey !== current.environmentPublicKey)
       )
         return yield* new CloudLinkInternalError({ operation: "generate-link-proof" });
       const result = yield* sendProgress(current, report);

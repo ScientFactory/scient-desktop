@@ -399,10 +399,9 @@ const make = Effect.gen(function* () {
           const environmentCredential = yield* transactions
             .withTransaction(
               check(true).pipe(
-                Effect.andThen(links.upsert({ ...input, proof: verified, endpoint })),
                 Effect.tap(() =>
                   verified.connectGeneration
-                    ? Ordering.supersede(db, verified, input.userId).pipe(
+                    ? Ordering.previousOwners(db, verified, input.userId).pipe(
                         Effect.mapError(persistence),
                         Effect.tap((ids) =>
                           Effect.sync(() => {
@@ -412,6 +411,7 @@ const make = Effect.gen(function* () {
                       )
                     : Effect.void,
                 ),
+                Effect.andThen(links.upsert({ ...input, proof: verified, endpoint })),
                 Effect.andThen(
                   credentials.create({
                     environmentId: verified.environmentId,

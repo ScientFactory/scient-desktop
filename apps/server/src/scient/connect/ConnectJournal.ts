@@ -1,6 +1,7 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../../cloud/CliState.ts";
 import { ConnectBinding, ConnectCopy } from "@t3tools/contracts/relay";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -169,11 +170,14 @@ export const install = (
   );
 
 // A pause blocks entry before any settings write. Requests that already entered drain separately.
-const uploads = new WeakMap<Store, number>();
+const uploads = new WeakMap<Store, Set<Deferred.Deferred<void>>>();
+export const beginDrain = (store: Store) => {
+  for (const signal of uploads.get(store) ?? []) Deferred.doneUnsafe(signal, Effect.void);
+};
 export const copyBlocked = Effect.fn("ConnectJournal.copyBlocked")(
   function* (store: Store) {
     const state = yield* read(store);
-    if (!state) return Option.isSome(yield* store.get(legacyOff));
+    if (!state) return yield* blocked(store);
     return (
       (state.cleanup !== null && state.cleanup.copy !== "stopped") ||
       (volatileOff.has(store) && !state.off)
@@ -187,15 +191,30 @@ export const upload = <A, E, R>(store: Store, request: Effect.Effect<A, E, R>) =
     turn(
       store,
       Effect.gen(function* () {
-        if (yield* copyBlocked(store)) return false;
-        uploads.set(store, (uploads.get(store) ?? 0) + 1);
-        return true;
+        if (yield* copyBlocked(store)) return null;
+        const signal = yield* Deferred.make<void>();
+        const active = uploads.get(store) ?? new Set<Deferred.Deferred<void>>();
+        active.add(signal);
+        uploads.set(store, active);
+        return signal;
       }),
     ),
-    (allowed) => (allowed ? Effect.asSome(request) : Effect.succeed(Option.none<A>())),
-    (allowed) =>
+    (signal) =>
+      signal === null
+        ? Effect.succeed(Option.none<A>())
+        : Effect.raceFirst(
+            Effect.asSome(request),
+            Deferred.await(signal).pipe(
+              Effect.andThen(Effect.sleep("90 seconds")),
+              Effect.as(Option.none<A>()),
+            ),
+          ),
+    (signal) =>
       Effect.sync(() => {
-        if (allowed) uploads.set(store, (uploads.get(store) ?? 1) - 1);
+        if (signal === null) return;
+        const active = uploads.get(store);
+        active?.delete(signal);
+        if (!active?.size) uploads.delete(store);
       }),
   );
 

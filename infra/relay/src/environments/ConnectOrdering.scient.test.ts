@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { makePgliteRelayDb } from "../../testkit/PGliteRelayDb.ts";
+import * as RelayDb from "../db.ts";
+import * as AccountRecords from "../account/AccountRecords.ts";
 import { admit, record, outcome, exclusive } from "./ConnectOrdering.ts";
 
 it.effect(
@@ -55,4 +57,25 @@ it.effect(
       expect(yield* check(9)).toBe(false);
       expect(yield* outcome(db, "alice", observed)).toEqual({ progress: "unknown" });
     }),
+);
+
+it.effect("account deletion retries without releasing an active Connect operation", () =>
+  Effect.gen(function* () {
+    const { effectDb: db } = yield* makePgliteRelayDb;
+    const records = yield* AccountRecords.make.pipe(Effect.provideService(RelayDb.RelayDb, db));
+    const target = { userId: "alice", environmentId: "studio" };
+    yield* exclusive(
+      db,
+      target,
+      Effect.gen(function* () {
+        expect((yield* Effect.flip(records.deleteForUser(target)))._tag).toBe(
+          "AccountRecordsPersistenceError",
+        );
+        expect(yield* Effect.flip(exclusive(db, target, Effect.void))).toBe(
+          "Connect operation in progress",
+        );
+      }),
+    );
+    yield* records.deleteForUser(target);
+  }),
 );

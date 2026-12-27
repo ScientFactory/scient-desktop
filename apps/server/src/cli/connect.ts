@@ -326,7 +326,7 @@ export const acquireRelayClientForLink = Effect.fn("cloud.cli.acquire_relay_clie
 type LiveCloudActionResult =
   | { readonly status: "not-running" }
   | { readonly status: "server-gone" }
-  | { readonly status: "succeeded" }
+  | { readonly status: "succeeded"; readonly hostReporting?: boolean }
   | { readonly status: "failed"; readonly cause: Cause.Cause<unknown> };
 
 const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* (managed: boolean) {
@@ -352,7 +352,10 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* (man
     ),
   );
   return Exit.isSuccess(result)
-    ? ({ status: "succeeded" } satisfies LiveCloudActionResult)
+    ? ({
+        status: "succeeded",
+        hostReporting: result.value.hostReporting === true,
+      } satisfies LiveCloudActionResult)
     : ({ status: "failed", cause: result.cause } satisfies LiveCloudActionResult);
 });
 
@@ -444,6 +447,7 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
 
 type RelayUnlinkResult =
   | { readonly status: "not-authenticated" }
+  | { readonly status: "host-reporting" }
   | { readonly status: "revoked" }
   | { readonly status: "not-linked" };
 
@@ -540,6 +544,8 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       yield* Console.warn(
         `The relay-side environment record was not revoked.\nDeregister it from the Scient Connect page of your Scient account, or run \`${yield* resolveHostCliHint("connect login", input.baseDir)}\` and retry.`,
       );
+    } else if (input.relayResult.value.status === "host-reporting") {
+      yield* Console.log("The desktop will report shutdown to the relay.");
     } else if (input.relayResult.value.status === "revoked") {
       yield* Console.log("Revoked the relay-side environment record.");
     }
@@ -575,7 +581,9 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
     yield* Journal.save(secrets, Journal.beginOff(state));
   }
   const relayResult = yield* Effect.exit(
-    unlinkRelayEnvironment(state?.installed ?? state?.cleanup?.observed ?? null),
+    liveResult.status === "succeeded" && liveResult.hostReporting
+      ? Effect.succeed({ status: "host-reporting" } as const)
+      : unlinkRelayEnvironment(state?.installed ?? state?.cleanup?.observed ?? null),
   );
   // SCIENT-FORK:START — Scient Accounts: only with no server running does the CLI clear the stored
   // link itself; a running server's unlink clears it in its relay's turn, and one that failed
@@ -708,6 +716,7 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
       cleanup: null,
     });
   }
+  if (!state) yield* secrets.remove(Journal.legacyOff);
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
   // SCIENT-FORK:START — Scient Accounts: a running server drops the revoked link itself.
   const dropped = yield* dropRevokedLinkLive();

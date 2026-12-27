@@ -105,8 +105,10 @@ export function trackShutdown(
       if (status.shutdown === "failed") progress = "failed";
       if (status.shutdown === "saved" && (progress === "unknown" || progress === "sending"))
         progress = "saved";
-      if (status.shutdown === "stopped" && !throughTunnel && progress !== "stopped")
-        progress = status.reported ? "stopped" : "local";
+      if (status.shutdown === "stopped" && !throughTunnel) {
+        provisionalChange = false;
+        if (progress !== "stopped") progress = status.reported ? "stopped" : "local";
+      }
       if (status.copy) copy = status.copy;
     }
     publish();
@@ -114,13 +116,23 @@ export function trackShutdown(
   async function check() {
     if (reading || !current() || progress === "changed") return;
     observe(live());
+    const startedBeforeConfirmation = progress !== "local" && progress !== "stopped";
     reading = true;
     try {
       const result = await read();
       if (
         !current() ||
         !result ||
-        registry.get(shutdownNotices).some((n) => n.check === check && n.progress === "changed")
+        registry
+          .get(shutdownNotices)
+          .some(
+            (n) =>
+              n.check === check &&
+              (n.progress === "changed" ||
+                (startedBeforeConfirmation &&
+                  result.progress === "changed" &&
+                  (n.progress === "local" || n.progress === "stopped"))),
+          )
       )
         return;
       // The relay can already have committed a still-unanswered setup. Wait for its
@@ -176,7 +188,11 @@ export function trackShutdown(
         Effect.sleep(Math.max(0, Math.min(delay, until - Effect.runSync(Clock.currentTimeMillis)))),
       );
     }
-    if (current() && provisionalChange) {
+    if (
+      current() &&
+      provisionalChange &&
+      (progress === "sending" || progress === "saved" || progress === "unknown")
+    ) {
       progress = "changed";
       publish();
     }

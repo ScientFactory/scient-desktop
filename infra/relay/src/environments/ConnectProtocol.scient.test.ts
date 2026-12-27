@@ -8,7 +8,7 @@ const owner = Story.User.ref("owner");
 const host = Story.Host.ref("studio");
 const run = Story.make({ name: "scient-connect-shutdown" });
 
-const link = (generation: number, user = owner) =>
+const link = (generation: number | undefined, user = owner) =>
   Story.do("submit a numbered proof", (state) =>
     Effect.gen(function* () {
       const identity = state.ensureHost(host);
@@ -16,7 +16,7 @@ const link = (generation: number, user = owner) =>
         host: identity,
         nowSeconds: yield* state.nowSeconds,
         challenge: state.lastChallenge!,
-        connectGeneration: generation,
+        ...(generation ? { connectGeneration: generation } : {}),
       });
       const answer = yield* state.http("POST", "/v1/client/environment-links", {
         headers: {
@@ -30,7 +30,7 @@ const link = (generation: number, user = owner) =>
           managedTunnelsEnabled: true,
         }),
       });
-      if (answer.status === 200)
+      if (answer.status === 200 && generation)
         expect(answer.body).toMatchObject({
           connect: { generation, environmentPublicKey: identity.publicKeyPem.trim() },
         });
@@ -198,6 +198,9 @@ it.effect("moving a computer leaves no progress visible to its former owner", ()
     Story.User.startLink(other),
     link(8, other),
     Story.status(200),
+    Story.expect("the former owner's tunnel is gone", ({ ctx }) => {
+      expect([...ctx.cloudflare.tunnels.values()].filter((t) => !t.deletedAt)).toHaveLength(1);
+    }),
     report(7, true),
     check("unknown"),
     check("changed", other),
@@ -205,4 +208,27 @@ it.effect("moving a computer leaves no progress visible to its former owner", ()
     check("unknown"),
     check("stopped", other),
   ),
+);
+
+it.effect(
+  "a legacy retirement reaches the relay but cannot tear down the first numbered link",
+  () =>
+    run(
+      Story.User.startLink(owner),
+      link(undefined),
+      Story.status(200),
+      report(0, true),
+      Story.status(200),
+      Story.expect("legacy allocation released", ({ ctx }) => {
+        expect([...ctx.cloudflare.tunnels.values()].filter((t) => !t.deletedAt)).toHaveLength(0);
+      }),
+      Story.User.startLink(owner),
+      link(1),
+      Story.status(200),
+      report(0, true),
+      Story.status(200),
+      Story.expect("numbered allocation survived", ({ ctx }) => {
+        expect([...ctx.cloudflare.tunnels.values()].filter((t) => !t.deletedAt)).toHaveLength(1);
+      }),
+    ),
 );

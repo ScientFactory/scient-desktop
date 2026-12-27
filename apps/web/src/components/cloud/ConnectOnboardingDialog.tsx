@@ -231,6 +231,7 @@ function ConfiguredConnectOnboardingDialog() {
     }
     setIsApplying(true);
     const ok = await controller.reconcileCloudState({
+      operation: exposeEnvironment ? "onboard" : "activity",
       managedTunnel: exposeEnvironment,
       publish: publishAgentActivity,
     });

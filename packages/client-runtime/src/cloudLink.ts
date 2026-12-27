@@ -548,7 +548,7 @@ export function createCloudLinkCommands<R, E>(
 }
 
 export interface CloudLinkDesiredState {
-  readonly operation?: "on" | "off" | "activity" | "webhooks";
+  readonly operation?: "onboard" | "on" | "off" | "activity" | "webhooks";
   readonly computer?: string;
   readonly observedAdmission?: string;
   readonly managedTunnel: boolean;

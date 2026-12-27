@@ -622,7 +622,7 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
     );
     yield* worker((job) =>
       Effect.gen(function* () {
-        if (!job.through || !cloudLink.reportConnect) return true;
+        if (!cloudLink.reportConnect) return true;
         if (!job.reported) {
           yield* cloudLink
             .reportConnect({ through: job.through, stopped: job.stopped, copy: job.copy })
@@ -643,8 +643,11 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
           const result = yield* Journal.turn(
             secrets,
             Effect.gen(function* () {
-              const state = yield* Journal.read(secrets).pipe(Effect.mapError(saveError));
-              if (!state) return yield* saveError();
+              const state = yield* Journal.read(secrets).pipe(Effect.orElseSucceed(() => null));
+              if (!state) {
+                Journal.inhibit(secrets);
+                return "failed" as const;
+              }
               if (
                 input.expected &&
                 !Journal.same(input.expected, state.off ? state.cleanup?.observed : state.installed)
@@ -670,6 +673,7 @@ export const make = Effect.fn("ScientConnectHost.make")(function* (options: {
           const running = yield* Ref.getAndSet(attempt, null);
           yield* Ref.set(tokenWaiter, null);
           if (running) yield* Fiber.interrupt(running.fiber).pipe(Effect.forkIn(attemptsScope));
+          Journal.beginDrain(secrets);
           if (result === "failed") {
             yield* Effect.all([stopAccess.pipe(Effect.ignore), stopCloudCopy], { concurrency: 2 });
             yield* settle;

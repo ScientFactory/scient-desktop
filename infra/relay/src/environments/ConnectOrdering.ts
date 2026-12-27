@@ -119,6 +119,22 @@ export const outcome = Effect.fn("connect.outcome")(function* (
 });
 // SCIENT-FORK:END
 
+// Run both steps in the account deletion transaction. A crashed worker can leave an
+// expired lease behind. A live worker must keep its lease until provider I/O finishes.
+export const deleteExpiredOperations = (userId: string) =>
+  sql`delete from scient_connect_operations where user_id=${userId}
+      and expires_at < (extract(epoch from clock_timestamp()) * 1000)::bigint`;
+
+export const requireIdleAccount = Effect.fn("Ordering.requireIdleAccount")(function* (
+  db: Db,
+  userId: string,
+) {
+  const remaining = yield* db.execute(
+    sql`select 1 from scient_connect_operations where user_id=${userId} limit 1`,
+  );
+  if (remaining.rows.length) return yield* Effect.fail("Connect operation in progress" as const);
+});
+
 // Never keep a SQL transaction open across provider I/O. The provider itself also fences each
 // allocation write and destructive call by its allocation generation.
 export const exclusive = <A, E, R>(
@@ -149,16 +165,16 @@ export const exclusive = <A, E, R>(
 
 // Run inside the same transaction as link replacement. Never carry a former account into
 // a new generation, even if the linking request loses its HTTP response.
-export const supersede = Effect.fn("Ordering.supersede")(function* (
+export const previousOwners = Effect.fn("Ordering.previousOwners")(function* (
   db: Db,
   key: Key,
   userId: string,
 ) {
-  const now = DateTime.formatIso(yield* DateTime.now);
+  // Upsert reads webhook preferences before revoking these links.
   const rows = yield* db.execute<{
     user_id: string;
-  }>(sql`update relay_environment_links set revoked_at=${now},updated_at=${now}
-    where ${whereKey(key)} and user_id<>${userId} and revoked_at is null returning user_id`);
+  }>(sql`select user_id from relay_environment_links
+    where ${whereKey(key)} and user_id<>${userId} and revoked_at is null for update`);
   return rows.rows.map((row) => row.user_id);
 });
 

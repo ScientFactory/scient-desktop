@@ -286,7 +286,7 @@ export const createScientConnectReconcile =
       return { kind: "tracking" };
     }
 
-    if (operation === "on") {
+    if (operation === "on" || operation === "onboard") {
       if (!host.turnOn || status.mayTurnOn === false)
         return refused(msg("Turn it on at the computer"));
       const token = await settlePromise(client.readClerkToken);
@@ -311,6 +311,16 @@ export const createScientConnectReconcile =
           host.turnOn.describe(result.value, client.resolve) ??
             msg("Scient Connect is not on yet."),
         );
+      if (operation === "onboard") {
+        const saved = await client.updatePreferences({
+          target: { environmentId },
+          field: "activity",
+          ...(result.value.connect ? { expected: result.value.connect } : {}),
+          publishAgentActivity: desired.publish,
+        });
+        client.refreshState();
+        if (saved._tag === "Failure") return failure(saved);
+      }
       return { kind: "saved" };
     }
 

@@ -335,7 +335,8 @@ export const ConnectReport = Schema.Struct({
   environmentPublicKey: TrimmedNonEmptyString,
   report: Schema.NullOr(
     Schema.Struct({
-      through: ConnectGeneration,
+      // Zero retires only pre-upgrade, unnumbered links.
+      through: Schema.Union([Schema.Literal(0), ConnectGeneration]),
       stopped: Schema.Boolean,
       copy: ConnectCopy,
     }),

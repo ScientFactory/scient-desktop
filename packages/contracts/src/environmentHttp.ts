@@ -424,6 +424,7 @@ export class EnvironmentAuthenticatedAuth extends HttpApiMiddleware.Service<
 }) {}
 
 export const EnvironmentCloudRelayConfigResult = Schema.Struct({
+  hostReporting: Schema.optionalKey(Schema.Boolean),
   ok: Schema.Boolean,
   endpointRuntimeStatus: Schema.Unknown,
 });

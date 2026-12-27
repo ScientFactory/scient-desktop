@@ -138,11 +138,7 @@ export const make = Effect.gen(function* () {
   const api = yield* CloudApi;
   const secrets = yield* Effect.serviceOption(ServerSecretStore);
   const send = <A, E>(request: Effect.Effect<A, E>) =>
-    Option.isSome(secrets)
-      ? Journal.upload(secrets.value, request.pipe(Effect.timeoutOption("90 seconds"))).pipe(
-          Effect.map(Option.flatten),
-        )
-      : Effect.asSome(request);
+    Option.isSome(secrets) ? Journal.upload(secrets.value, request) : Effect.asSome(request);
   const store = yield* CloudSyncState;
   const source = yield* CloudSyncSource;
   const lock = yield* Semaphore.make(1);

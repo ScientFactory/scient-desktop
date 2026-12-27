@@ -259,6 +259,7 @@ export const layer = HttpApiBuilder.group(
               if (status.managed)
                 return {
                   ok: true,
+                  hostReporting: true,
                   endpointRuntimeStatus: {
                     status: status.shutdown === "stopped" ? "disabled" : "stopping",
                   },
@@ -296,7 +297,19 @@ export const layer = HttpApiBuilder.group(
         // SCIENT-FORK:END
         .handle("preferences", ({ payload }) =>
           requireEnvironmentScope(AuthRelayWriteScope).pipe(
-            Effect.andThen(toHttpError(cloudLink.updatePreferences(payload))),
+            Effect.andThen(
+              Effect.gen(function* () {
+                if (!payload.field && Option.isSome(connectHost)) {
+                  const current = yield* connectHost.value.status.pipe(Stream.runHead);
+                  if (Option.isSome(current) && current.value.managed)
+                    return yield* new EnvironmentHttpConflictError({
+                      message:
+                        "Update Scient before changing Agent activity or webhook settings on this computer.",
+                    });
+                }
+                return yield* toHttpError(cloudLink.updatePreferences(payload));
+              }),
+            ),
           ),
         )
         .handle("liveActivityPreference", ({ payload }) =>
