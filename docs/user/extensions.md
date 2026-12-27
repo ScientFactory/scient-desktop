@@ -186,7 +186,10 @@ its key. **Sign in** or **Reconnect** appears when signing in is possible; use
 **Key** row: choose another saved key or **Add new…** there when the key is gone or refused. If
 the service refuses the key you choose, the row says why and the service keeps the key it had. The
 **⋯** menu offers **Test**, which checks that the service answers and connects a service with a
-refused key again when it does. A service that loses its sign-in
+refused key again when it does. Some services answer without sign-in and then refuse a tool:
+**Sign in** opens the sign-in that the tool asked for. If the service should work without one,
+for example after you corrected a header, choose **⋯ → Try without sign-in**. A service that
+loses its sign-in
 or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in
 Accounts & secrets, with **Sign in** or **Manage**, until it works again.
 

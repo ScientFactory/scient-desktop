@@ -369,17 +369,26 @@ backed by the credential port, following MCP authorization 2025-11-25:
    place. Startup and Undo also repair older records marked as missing a key
    despite having no configured credential.
    A service may answer the handshake without sign-in and still refuse a tool
-   call. The probe then says nothing about its sign-in, so the refused answer's
-   `WWW-Authenticate` hints are saved with the connector (`auth.challenge`,
-   without any text that repeats a header marked as a key) and every sign-in
-   starts from them. Without them an open probe means no sign-in is needed.
-   Only a `POST`'s answer is kept: a bare `GET` may have followed a same-origin
-   move, and its answer is then another address's. A saved move drops the
-   hints. While they are kept, an open handshake does not connect it again,
-   whatever a header save changes. An open
-   probe's answer is applied only to the record that was probed (same
-   revision, address and sign-in state), so a sign-in, a header change or a
-   move that lands during the probe is never undone by it.
+   call or a stream. The probe then says nothing about its sign-in, so the
+   refused answer's `WWW-Authenticate` hints are saved with the connector
+   (`auth.challenge`, empty when it gave none) and every sign-in starts from
+   them; with none, sign-in starts from the service's own address. Without a
+   saved challenge an open probe means no sign-in is needed. Rules:
+   - Only the address that was asked: `ConnectorOutbound` marks an answer that
+     a followed redirect brought (`cameAfterRedirect`), and such an answer
+     still asks for sign-in but leaves no challenge. A saved move drops it.
+   - Hints go on to discovery and into the sign-in page's address, so one
+     that repeats a header marked as a key, plain or encoded, is dropped
+     before it is stored, and again when a header save marks a key.
+   - While a challenge is kept, an open handshake does not connect it again,
+     whatever a header save changes: a save never compares typed values with
+     saved ones. The summary says `refusedCall` while it has no sign-in, and
+     the person's **Try without sign-in** (`ConnectorUpdateInput.withoutSignIn`,
+     alone in its update) checks the handshake once and, if it still asks for
+     no sign-in, uses the connector without one. No call is repeated.
+   - An open probe's answer is applied only to the record that was probed
+     (same revision, address and sign-in state), so a sign-in, a header change
+     or a move that lands during the probe is never undone by it.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
    When neither exists and the sign-in can't start, the error says the service
    has no sign-in Scient can find and names the other routes (a request header,
@@ -582,7 +591,8 @@ unreadable ones can still be replaced. After the save a connector that it left n
 checked once with the new headers, unless the record has changed since (a call may use them
 before the check, and its refusal stands): a key connector as Test does, which connects it when the
 service answers or records the refusal again, and one that never signed in by its handshake,
-which connects it without a sign-in if the headers open it. The save stands either way, and
+which connects it without a sign-in if the headers open it (not one whose call was refused:
+see Try without sign-in above). The save stands either way, and
 a check that could not be made becomes the connector's error, for both kinds: a timeout, a
 busy or non-MCP answer, or a move (its new address is left out when it repeats a header key).
 A connector that has them is never taken for a duplicate of another
