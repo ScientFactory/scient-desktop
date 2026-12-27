@@ -9701,17 +9701,18 @@ function LatexVisualEditorReady(
             return true;
           }
         }
-        // Delete closes the empty line this caret stands on. Before text, ProseMirror would
-        // select the whole next block instead, and the next key would replace it.
+        // Delete closes the empty line this caret stands on when text follows, and does nothing
+        // before an object. ProseMirror would select what follows, and the next key replace it.
         const standing = view.state.selection;
         if (
           event.key === "Delete" &&
           event.target === view.dom &&
-          standing instanceof AfterDisplayCaret &&
-          !caretBetweenObjects(view, standing.$head)
+          standing instanceof AfterDisplayCaret
         ) {
           event.preventDefault();
-          const next = Selection.findFrom(standing.$head, 1, true);
+          const next = caretBetweenObjects(view, standing.$head)
+            ? null
+            : Selection.findFrom(standing.$head, 1, true);
           if (next) view.dispatch(view.state.tr.setSelection(next).scrollIntoView());
           return true;
         }
