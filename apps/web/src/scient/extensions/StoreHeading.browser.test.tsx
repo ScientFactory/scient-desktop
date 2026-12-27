@@ -39,10 +39,13 @@ const initial = {
   search: false,
   emptyRegistryPage: false,
   telegram: false,
-  /** A registry package that asks for a variable, and what adding it leaves behind. */
+  /** A registry package that asks for a variable. */
   setup: false,
-  connectors: [] as ReadonlyArray<unknown>,
 };
+/** What adding that package leaves behind: the list follows it as it follows a real inventory. */
+const connectors = Atom.make<ReadonlyArray<unknown>>([]);
+const inventoryOf = (added: ReadonlyArray<unknown>) =>
+  state.setup ? { connectors: added, plugins: [] } : undefined;
 /** The connector a later search answer names on that package. */
 const installedAs = Atom.make<string | undefined>(undefined);
 /** A search for that package: rows follow the atom as they follow a real answer. */
@@ -81,7 +84,7 @@ vi.mock("./ExtensionsPage", async (original) => ({
   useExtensionsEnvironment: () => ({
     environmentId: "local",
     canWrite: true,
-    inventory: state.setup ? { connectors: state.connectors, plugins: [] } : undefined,
+    inventory: inventoryOf(useAtomValue(connectors)),
     catalogError: state.catalogError,
     catalog: useAtomValue(loading)
       ? null
@@ -389,21 +392,18 @@ it("keeps a found package's setup form at its step while its row becomes its con
   await userEvent.fill(step, "checking");
   const rows = () => screen.container.querySelectorAll('[data-extension-row="Notes"]');
   // The list shows the new connector first, beside the package it came from.
-  state.connectors = [
-    {
-      connectorId: "con_notes0001",
-      displayName: "Notes",
-      serverName: "notes",
-      url: "local:notes",
-      auth: { type: "none" },
-      status: "connected",
-      enabled: true,
-    },
-  ];
-  await screen.rerender(
-    <RegistryContext value={fixture.registry}>
-      <DiscoverPage kind="plugins" />
-    </RegistryContext>,
+  await act(() =>
+    fixture.registry.set(connectors, [
+      {
+        connectorId: "con_notes0001",
+        displayName: "Notes",
+        serverName: "notes",
+        url: "local:notes",
+        auth: { type: "none" },
+        status: "connected",
+        enabled: true,
+      },
+    ]),
   );
   await expect.poll(() => rows().length).toBe(2);
   // Then the search names that connector on the package, and only the connector's row is left.
