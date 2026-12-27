@@ -22,6 +22,7 @@ import {
 import {
   ScientMathSourceToolbar,
   applyShownSource,
+  applyWithoutUndo,
   minimalSourceEdit,
   moveEditorToSource,
   scientEditorGutterUtility,
@@ -1396,6 +1397,8 @@ export function EditableFileEditor({
   const projectedSource = useRef<string | null>(null);
   const projectionReady = useRef(false);
   const [restorationBlocked, setRestorationBlocked] = useState(false);
+  // Undo that no longer fits the file. Markdown keeps it and pauses, since its Rich view can go on.
+  const dropsUndo = !viewBinding && !isMarkdownPreviewFile(relativePath);
   const externalBindings = useRef({ externalPersistence });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the latest document bindings for editor event handlers
   useLayoutEffect(() => {
@@ -1574,7 +1577,9 @@ export function EditableFileEditor({
         // Pierre writes one line ending; a mixed-ending draft is shown in its first one.
         const current = pierreForm(snapshot.draftSource);
         const edit = minimalSourceEdit(previous, current);
-        const prepared = attachedEditor.prepareExternalEdits(previous, [edit]);
+        const prepare = () => attachedEditor.prepareExternalEdits(previous, [edit]);
+        const prepared =
+          prepare() ?? (dropsUndo ? () => applyWithoutUndo(attachedEditor, prepare) : null);
         const latest = persistence.getSnapshot();
         if (
           prepared &&
@@ -1775,6 +1780,7 @@ export function EditableFileEditor({
     externalPersistence,
     externalBindings,
     sharesHistory: onSessionEdit !== undefined,
+    dropsUndo,
     isReplaying,
     applyingExternal,
     editorSelectionFrameRef,

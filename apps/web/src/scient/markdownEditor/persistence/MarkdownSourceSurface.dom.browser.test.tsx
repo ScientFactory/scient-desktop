@@ -1131,15 +1131,16 @@ describe("Markdown source persistence integration", () => {
     lease.release();
   });
 
-  /** A .tex Source on its own session, focused; `shared` as while Visual holds the one history. */
-  async function openTex(
+  /** A Source on its own session, focused; `shared` as while Visual holds the one history. */
+  async function openSource(
     fixture: ReturnType<typeof _createFixture>,
     source: string,
     shared = false,
+    relativePath = "paper.tex",
   ) {
     fixture.cleanup.defer(() => _cleanupFixture1(fixture));
     await _setupFixture0(fixture);
-    const file = { ...target, relativePath: "paper.tex" };
+    const file = { ...target, relativePath };
     let disk = { source, revision: "r0" };
     const registry = new MarkdownPersistenceRegistry({
       checkpointStore: createTestCheckpointStore(),
@@ -1204,7 +1205,7 @@ describe("Markdown source persistence integration", () => {
   // regression: LaTeX took a clean outside change as a new file, whose editor opened without focus
   it("keeps the caret and the focus in a .tex Source when the file changes elsewhere", async () => {
     await using _fixture = _createFixture();
-    const tex = await openTex(_fixture, "First line.\n\nSecond line.\n");
+    const tex = await openSource(_fixture, "First line.\n\nSecond line.\n");
     await userEvent.keyboard(" ONE");
     await tex.save();
     expect(tex.draft()).toBe("First line. ONE\n\nSecond line.\n");
@@ -1220,7 +1221,7 @@ describe("Markdown source persistence integration", () => {
   // regression: any change that arrived while Source had the focus was taken for its own Undo
   it("leaves the caret where it is when another program rewrites text typed before", async () => {
     await using _fixture = _createFixture();
-    const tex = await openTex(_fixture, "First line.\n\nLast line.\n", true);
+    const tex = await openSource(_fixture, "First line.\n\nLast line.\n", true);
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{End} X");
     await tex.save();
     await userEvent.keyboard("{ArrowUp}{ArrowUp}{Home}");
@@ -1232,7 +1233,7 @@ describe("Markdown source persistence integration", () => {
   // regression: the version moved on while the offsets were still read against the old text
   it("types at the caret after another program changed only the line endings", async () => {
     await using _fixture = _createFixture();
-    const tex = await openTex(_fixture, "A\nBC\n", true);
+    const tex = await openSource(_fixture, "A\nBC\n", true);
     await userEvent.keyboard("{ArrowDown}{Home}{ArrowRight}");
     await tex.outside("A\r\nBC\r\n");
     await userEvent.keyboard("X");
@@ -1247,7 +1248,7 @@ describe("Markdown source persistence integration", () => {
   // regression: an edit from Visual reloaded Source and dropped the text being composed
   it("keeps the text being composed when another view edits the document", async () => {
     await using _fixture = _createFixture();
-    const tex = await openTex(_fixture, "First line.\n\nLast line.\n", true);
+    const tex = await openSource(_fixture, "First line.\n\nLast line.\n", true);
     const input = cdp() as { send(method: string, options: object): Promise<unknown> };
     const composing = { text: "ni", selectionStart: 2, selectionEnd: 2 };
     await input.send("Input.imeSetComposition", composing);
@@ -1260,18 +1261,31 @@ describe("Markdown source persistence integration", () => {
     expect(tex.draft()).toBe("Added.\n\nFirst line. MORE你!\n\nLast line.\n");
   });
 
-  // regression: a paused Source has no editor, and every later version waited for one
-  it("keeps taking the file's newer versions while Source editing is paused", async () => {
+  // regression: undo that no longer fits the file locked Source, which has no other view to edit in
+  it("goes on in a .tex Source after another program replaces the word just typed", async () => {
     await using _fixture = _createFixture();
-    const tex = await openTex(_fixture, "First line.\n");
-    await userEvent.keyboard(" X");
+    const tex = await openSource(_fixture, "First line.\n");
+    await userEvent.keyboard(" WORD");
     await tex.save();
+    await tex.outside("First line. OUT\n");
+    await expect.poll(tex.shown).toContain("First line. OUT");
+    await userEvent.keyboard("!");
+    await tex.save();
+    expect(tex.draft()).toBe("First line. OUT!\n");
+  });
+
+  // regression: a paused Source has no editor, and every later version waited for one
+  it("keeps taking the file's newer versions while Markdown Source editing is paused", async () => {
+    await using _fixture = _createFixture();
+    const source = await openSource(_fixture, "First line.\n", false, "paper.md");
+    await userEvent.keyboard(" X");
+    await source.save();
     await _fixture.root0.rerender(null);
-    await tex.outside("First line. Y\n");
-    await tex.show();
+    await source.outside("First line. Y\n");
+    await source.show();
     const paused = () => _fixture.container.querySelector('[role="alert"]')?.textContent;
     await expect.poll(paused).toContain("Source editing is paused");
-    await tex.outside("Later line. Y\n");
+    await source.outside("Later line. Y\n");
     expect(paused()).toContain("Source editing is paused");
   });
 
