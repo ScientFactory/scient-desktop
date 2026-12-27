@@ -1868,6 +1868,10 @@ text generation keeps refusing to run while global hooks or MCP config exist
   and the `PLUGIN_DATA` of plugins no longer installed are deleted. Cleanup that cannot
   finish is reported as a diagnostic and retried on the next change; the
   connector stays denied meanwhile by grant-time eligibility.
+  Remove and Replace are done once their record is saved: a failure while clearing the
+  old plugin's folders or connectors is such a diagnostic, never an error. Until Scient
+  restarts, those are cleared and retried even while an unreadable record pauses the
+  rest, since their owner is known.
 - **What runs.** Scient never executes package content itself. A stdio server
   runs only as the local connector it became, under the local connector rules,
   and hooks run only inside agents that load the package.

@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests build plugin bundles on disk.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -182,6 +184,7 @@ const makeConnectorRuntime = () => {
     follow?: boolean | undefined;
     update?: ((connectorId: ConnectorId) => boolean) | undefined;
     remove?: ((connectorId: ConnectorId) => boolean) | undefined;
+    removeByPlugin?: boolean | undefined;
     beforeAdd?: Effect.Effect<void> | undefined;
     /** The runtime's limit on connectors; those a new one replaces or retires do not count. */
     capacity?: number | undefined;
@@ -260,14 +263,16 @@ const makeConnectorRuntime = () => {
     followPlugin: (input) =>
       faults.follow ? rejected("Move failed.") : Effect.sync(() => void followed.push(input)),
     removeByPlugin: (pluginId, keep) =>
-      Effect.sync(() => {
-        connectors = connectors.filter(
-          (connector) =>
-            connector.source.type !== "plugin" ||
-            connector.source.pluginId !== pluginId ||
-            keep?.has(connector.connectorId),
-        );
-      }),
+      faults.removeByPlugin
+        ? rejected("Removal failed.")
+        : Effect.sync(() => {
+            connectors = connectors.filter(
+              (connector) =>
+                connector.source.type !== "plugin" ||
+                connector.source.pluginId !== pluginId ||
+                keep?.has(connector.connectorId),
+            );
+          }),
     remove: (input) =>
       faults.remove?.(input.connectorId)
         ? rejected("Removal failed.")
@@ -419,6 +424,34 @@ const withUnwritableState = <A, E, R>(stateDir: string, use: Effect.Effect<A, E,
       }),
   );
 };
+
+/** Deleting `folder` fails while `use` runs, as on Windows with a file in it open. */
+const withUndeletable = <A, E, R>(folder: string, use: Effect.Effect<A, E, R>) => {
+  const { rm } = NodeFS.promises;
+  const patch = (next: typeof rm) =>
+    Effect.sync(() => {
+      NodeFS.promises.rm = next;
+      NodeModule.syncBuiltinESMExports();
+    });
+  return Effect.acquireUseRelease(
+    patch((path, options) =>
+      path === folder
+        ? Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" }))
+        : rm(path, options),
+    ),
+    () => use,
+    () => patch(rm),
+  );
+};
+
+const withUnreadableRecord = (stateDir: string) =>
+  Effect.promise(async () => {
+    await NodeFSP.mkdir(stateDir, { recursive: true });
+    await NodeFSP.writeFile(
+      NodePath.join(stateDir, PluginRegistry.SCIENT_PLUGINS_STATE_FILE),
+      JSON.stringify({ formatVersion: 1, plugins: [{ pluginId: "future.plugin" }] }),
+    );
+  });
 
 const installedDirectories = (stateDir: string) =>
   Effect.promise(() =>
@@ -1238,6 +1271,78 @@ describe("Scient plugin registry", () => {
         expect(yield* installedDirectories(yield* stateDirectory)).toEqual([]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
+  );
+
+  it.effect.each([
+    { change: "Remove", unreadable: false },
+    { change: "Remove", unreadable: true },
+    { change: "Replace", unreadable: false },
+    { change: "Replace", unreadable: true },
+  ])(
+    "$change succeeds when old data and connectors cannot go yet, and retries (unreadable record: $unreadable)",
+    ({ change, unreadable }) =>
+      Effect.gen(function* () {
+        const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+        const runtime = makeConnectorRuntime();
+        const source = yield* writeBundle(bundleFiles());
+        const other = yield* writeBundle({
+          ...bundleFiles(),
+          "plugin.json": JSON.stringify({
+            ...JSON.parse(bundleFiles()["plugin.json"]!),
+            author: { name: "Someone else" },
+          }),
+        });
+        if (unreadable) {
+          yield* Effect.flatMap(stateDirectory, withUnreadableRecord).pipe(
+            Effect.provide(
+              ServerConfig.layerTest(process.cwd(), baseDir).pipe(
+                Layer.provide(NodeServices.layer),
+              ),
+            ),
+          );
+        }
+        yield* Effect.gen(function* () {
+          const registry = yield* ScientPluginRegistry;
+          yield* registry.install({ path: source });
+          const [old] = runtime.connectors();
+          const oldData = NodePath.join(yield* stateDirectory, "scient-plugin-data", "acme.lab");
+          yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(oldData, "notes"), "old"));
+          const problems = Effect.map(registry.list(), ({ diagnostics }) =>
+            diagnostics.map(({ message }) => message).filter((text) => /could not/u.test(text)),
+          );
+          const before = yield* problems;
+          const act =
+            change === "Remove"
+              ? registry.remove({ pluginId: "acme.lab" })
+              : Effect.flatMap(expectRejected(registry.install({ path: other })), (refusal) =>
+                  registry.install({ path: other, replace: refusal.sameNamePlugin!.revision }),
+                );
+          runtime.faults.removeByPlugin = true;
+          runtime.faults.remove = (connectorId) => connectorId === old!.connectorId;
+          yield* withUndeletable(oldData, act);
+
+          expect(bundlePlugin((yield* registry.list()).plugins)?.publisher).toBe(
+            change === "Remove" ? undefined : "Someone else",
+          );
+          expect(yield* isEligible(old!)).toBe(false);
+          expect((yield* problems).filter((text) => !before.includes(text))).toEqual([
+            expect.stringContaining("no longer belongs to an installed plugin"),
+            expect.stringContaining("Leftover plugin files could not be removed"),
+          ]);
+
+          // The next change clears both, and what is installed never had the old folder.
+          runtime.faults.removeByPlugin = false;
+          runtime.faults.remove = undefined;
+          yield* registry.install({ path: change === "Remove" ? source : other });
+          const [active] = yield* (yield* AgentPluginRouting.AgentPluginRouting).active;
+          expect(yield* exists(NodePath.join(active!.data, "notes"))).toBe(false);
+          expect(yield* exists(NodePath.join(oldData, "notes"))).toBe(false);
+          expect(runtime.connectors().some((item) => item.connectorId === old!.connectorId)).toBe(
+            false,
+          );
+          expect(yield* problems).toEqual(before);
+        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      }),
   );
 
   it.effect("preserves an unreadable state file and refuses changes", () =>

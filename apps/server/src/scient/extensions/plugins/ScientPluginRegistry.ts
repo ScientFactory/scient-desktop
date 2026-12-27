@@ -678,6 +678,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   });
   const writePermit = yield* Semaphore.make(1);
   const changes = yield* PubSub.unbounded<void>();
+  /**
+   * What removed and replaced plugins still have to give up. It is known to be theirs, so it goes
+   * even while an unreadable record pauses the cleanup of the rest. Used under the write permit.
+   */
+  const retired = { folders: new Set<string>(), connectors: new Set<ConnectorId>() };
 
   const readPersisted = Effect.tryPromise({
     try: async (): Promise<
@@ -932,16 +937,19 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   /**
    * Remove folders no record names, and data of removed packages. Only `startup` removes a
    * package's version folder: until then a server or a session's hooks may still run from it.
+   * Answers how many are left.
    */
   const removeLeftovers = async (
     plugins: ReadonlyArray<InstalledPlugin>,
     startup: boolean,
     /** Plugins with a connector that still starts from an earlier version's folder. */
     behind: ReadonlySet<string>,
-    /** Plugins with an unreadable record, whose folders and data may still be theirs. */
-    unknown: ReadonlySet<string>,
+    /**
+     * Plugins with an unreadable record, whose folders and data may still be theirs. `undefined`
+     * when any plugin may be one: then only what `retired` names goes.
+     */
+    unknown: ReadonlySet<string> | undefined,
   ): Promise<number> => {
-    const kept = new Set([...behind, ...unknown]);
     let left = 0;
     const listed = (root: string) =>
       NodeFSP.readdir(root).catch((error: unknown): string[] => {
@@ -949,9 +957,18 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         return [];
       });
     const discard = (path: string) =>
-      NodeFSP.rm(path, { recursive: true, force: true }).catch(() => {
-        left += 1;
-      });
+      NodeFSP.rm(path, { recursive: true, force: true }).then(
+        () => true,
+        () => {
+          left += 1;
+          return false;
+        },
+      );
+    const inUse = new Set(plugins.flatMap(({ record }) => Object.values(pathsOf(record))));
+    for (const folder of retired.folders)
+      if (inUse.has(folder) || (await discard(folder))) retired.folders.delete(folder);
+    if (unknown === undefined) return left;
+    const kept = new Set([...behind, ...unknown]);
     const referenced = new Set(plugins.map((plugin) => plugin.record.directory));
     for (const name of await listed(bundlesRoot)) {
       if (referenced.has(name) || kept.has(name.split("@", 1)[0]!)) continue;
@@ -1030,7 +1047,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     const behind = new Set<string>();
     for (const { connector, pluginId, plugin, entry } of pluginConnectors) {
       const { connectorId, displayName } = connector;
-      if (entry === undefined && retiresConnectorsOf(unknown, pluginId)) {
+      if (
+        entry === undefined &&
+        (retired.connectors.has(connectorId) || retiresConnectorsOf(unknown, pluginId))
+      ) {
         yield* attempt(
           // Not the person's removal: nothing is kept for an Undo the plugin could not honour.
           connectors.remove({ connectorId, removedBy: "plugin" }),
@@ -1087,17 +1107,15 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         "The repaired plugin's connectors could not be recorded.",
       );
     }
-    if (unknown !== undefined) {
-      const left = yield* Effect.promise(() =>
-        removeLeftovers(current.plugins, startup, behind, unknown),
-      );
-      if (left > 0) {
-        problems.push({
-          code: "plugin-invalid",
-          subject: SCIENT_PLUGINS_DIRECTORY,
-          message: "Leftover plugin files could not be removed; Scient retries on the next change.",
-        });
-      }
+    const left = yield* Effect.promise(() =>
+      removeLeftovers(current.plugins, startup, behind, unknown),
+    );
+    if (left > 0) {
+      problems.push({
+        code: "plugin-invalid",
+        subject: SCIENT_PLUGINS_DIRECTORY,
+        message: "Leftover plugin files could not be removed; Scient retries on the next change.",
+      });
     }
     yield* Ref.update(state, (previous) => ({ ...previous, cleanupProblems: problems }));
   });
@@ -1164,6 +1182,22 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           message: "A plugin directory could not be removed.",
         }),
     }).pipe(Effect.ignore);
+
+  /**
+   * Clean up after a plugin whose removal or replacement is committed. That change is done, so a
+   * failure here never fails it: `reconcile` tries again, reports what is left and keeps trying.
+   */
+  const retire = Effect.fn("ScientPluginRegistry.retire")(function* (
+    { record }: InstalledPlugin,
+    keep?: ReadonlySet<ConnectorId>,
+  ) {
+    for (const { connectorId } of record.connectors) retired.connectors.add(connectorId);
+    const paths = pathsOf(record);
+    if (isLegacyDirectory(record.directory)) retired.folders.add(paths.root);
+    if (record.format === "agent-plugins") retired.folders.add(paths.data);
+    yield* connectors.removeByPlugin(record.pluginId, keep).pipe(Effect.ignore);
+    yield* reconcile;
+  });
 
   /**
    * Copy the snapshot into its version's folder, reusing one that still holds it. A folder already
@@ -1635,17 +1669,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             }
             yield* commit(candidateState(copy.directory, others, [...retained, ...added]));
           }).pipe(Effect.onError(() => rollback));
-          // Retire the old installation only after commit. An unrelated unreadable record
-          // can prevent reconciliation from cleaning up, but we know exactly which folder to remove.
-          if (different) {
-            yield* connectors
-              .removeByPlugin(pluginId, new Set(added.map((entry) => entry.connectorId)))
-              .pipe(Effect.ignore);
-            yield* removeDirectory(pathsOf(installed.record).data);
-          }
           // Only now are dropped connectors retired, retained ones moved to this version, and ones
           // Scient turned off for an unverified copy turned on. A failed state write changes none.
-          yield* reconcile;
+          yield* different
+            ? retire(installed, new Set(added.map((entry) => entry.connectorId)))
+            : reconcile;
           yield* Ref.update(state, (previous) => ({
             ...previous,
             cleanupProblems: [...previous.cleanupProblems, ...notes],
@@ -1661,10 +1689,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         const current = yield* requireWritable;
         const plugin = yield* findPlugin(current, input.pluginId);
         yield* commit(current.plugins.filter((entry) => entry !== plugin));
-        yield* connectors.removeByPlugin(input.pluginId);
-        const paths = pathsOf(plugin.record);
-        if (isLegacyDirectory(plugin.record.directory)) yield* removeDirectory(paths.root);
-        if (plugin.record.format === "agent-plugins") yield* removeDirectory(paths.data);
+        yield* retire(plugin);
       }),
     ).pipe(Effect.withSpan("ScientPluginRegistry.remove"));
 
