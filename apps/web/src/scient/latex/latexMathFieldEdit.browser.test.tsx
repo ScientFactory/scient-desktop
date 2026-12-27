@@ -74,7 +74,12 @@ const replaceLastLetter = (_fixture: _Fixture, letter: string) =>
   typeAtEnd(_fixture, `{Backspace}${letter}`);
 
 describe("an edit in the mounted math field", () => {
-  const MACROS = ["\\newcommand{\\vect}[1]{\\mathbf{#1}}", "\\def\\foo#1{\\mathsf{#1}}"].join("\n");
+  const left = (steps: number) => "{ArrowLeft}".repeat(steps);
+  const MACROS = [
+    "\\newcommand{\\sq}[1]{\\sqrt{#1}}",
+    "\\newcommand{\\vect}[1]{\\mathbf{#1}}",
+    "\\def\\foo#1{\\mathsf{#1}}",
+  ].join("\n");
   const multline = (label: string) =>
     `\t\\begin{multline}${label}\r\n\ta + b \\\\\r\n\t + c\r\n\t\\end{multline}`;
 
@@ -162,7 +167,14 @@ describe("an edit in the mounted math field", () => {
       "{ArrowLeft}{ArrowLeft}x",
       "\\boldsymbol{\\Delta}^\\text{opx}",
     ],
-    // A macro call stays the author's, whatever is typed beside it.
+    // MathLive writes one-digit arguments without braces; the author's braces stay.
+    [`\\frac{1}{2} mv^2`, `${left(6)}{Backspace}3`, `\\frac{1}{3} mv^2`],
+    [`\\frac{1}{2} mv^2`, `${left(6)}3`, `\\frac{1}{23} mv^2`],
+    [`\\frac{1}{2} mv^2`, `${left(4)}{Backspace}n`, `\\frac{1}{2} nv^2`],
+    ["\\sqrt{2} m", "{Backspace}n", "\\sqrt{2} n"],
+    // A macro call stays the author's, whatever is typed in it or beside it.
+    ["\\sq{2}", `${left(2)}3`, "\\sq{23}"],
+    ["E=\\sq{2} m", "{Backspace}n", "E=\\sq{2} n"],
     ["\\vect{v}", "_1", "\\vect{v}_1"],
     ["\\vect{v}", "{ArrowLeft}{ArrowRight}_1", "\\vect{v}_1"],
     ["\\foo{g}", "h", "\\foo{g}h"],

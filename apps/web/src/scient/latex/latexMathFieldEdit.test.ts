@@ -191,6 +191,13 @@ describe("mapping a field edit onto the authored formula", () => {
       r`\boldsymbol{\Delta}^\text{opx}`,
     ],
     [r`x^\text{op}`, r`x^{\text{op}}`, r`x^{\text{op}x}`, r`x^{\text{op}x}`],
+    [r`\frac{1}{2} m v^2`, r`\frac12mv^2`, r`\frac{1}{23}mv^2`, r`\frac{1}{23} m v^2`],
+    [r`\frac{1}{2} m v^2`, r`\frac12mv^2`, r`\frac13mv^2`, r`\frac{1}{3} m v^2`],
+    [r`\frac{1}{2} m v^2`, r`\frac12mv^2`, r`\frac12nv^2`, r`\frac{1}{2} n v^2`],
+    [r`\frac{1}{2} m v^2`, r`\frac12mv^2`, r`\frac123mv^2`, r`\frac{1}{2}3 m v^2`],
+    [r`\frac12 + c`, r`\frac12+c`, r`\frac{1}{23}+c`, r`\frac{1}{23} + c`],
+    [r`\sqrt{2} m`, r`\sqrt2m`, r`\sqrt2n`, r`\sqrt{2} n`],
+    [r`\sqrt{2} m`, r`\sqrt2m`, r`\sqrt{23}m`, r`\sqrt{23} m`],
     [r`\vect{v}`, r`\vect{v}`, r`\vect{v}_1`, r`\vect{v}_1`],
     // Undone again, the wrapper goes and its content stays.
     [r`\frac{a + b}{2}`, r`\frac{a+b}{2}`, "a+b", "a + b"],
