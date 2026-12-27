@@ -9,6 +9,10 @@ import {
   type ComponentPropsWithoutRef,
 } from "react";
 import type { TiptapEditorHTMLElement } from "@tiptap/core";
+import { msg } from "gt-react";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
+import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { afterEditorPaint } from "./afterEditorPaint";
 import { latexProseBeforeInput, latexProseCompositionEnd } from "./latexProseInput";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
@@ -56,6 +60,15 @@ function inputKept(
     : null;
 }
 
+/** Whether Enter would leave a blank line in `field`, where TeX ends a command's argument. */
+function endsLatexArgument(field: HTMLTextAreaElement, event: InputEvent) {
+  return (
+    event.inputType === "insertLineBreak" &&
+    (/\n[\t ]*$/u.test(field.value.slice(0, field.selectionStart)) ||
+      /^[\t ]*\n/u.test(field.value.slice(field.selectionEnd)))
+  );
+}
+
 /** The nearest state in the history's direction from `at` whose text is `text`, else -1. */
 function historyState(
   states: readonly { readonly text: string }[],
@@ -78,8 +91,11 @@ type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value" | "onChange"> & 
   onRemoveEmpty?: (direction: -1 | 1) => void;
   /** Scoped to a document and field; only unacknowledged input is journaled here. */
   draftKey?: string | undefined;
-  /** Prose, where a typed `'` is the apostrophe TeX prints for it. */
-  prose?: boolean;
+  /**
+   * Prose, where a typed `'` is the apostrophe TeX prints for it. It is one TeX argument, which a
+   * blank line would end, unless it holds `paragraphs`.
+   */
+  prose?: boolean | "paragraphs";
 };
 
 export function restoredLatexFieldDraft(key: string | undefined, value: string): string {
@@ -143,6 +159,10 @@ export function LatexTextField({
     states: { text: string; kept: LatexKeptRuns | null }[];
     at: number;
   } | null>(null);
+  const notice = useLatexActionNotice();
+  const refuseBlankLine = useStableCallback(() =>
+    notice(m(msg("This edit is unavailable in Visual. Edit this part in Source."))),
+  );
   const composing = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const [publication] = useState(() => createEditorBackgroundTask(180));
@@ -248,6 +268,11 @@ export function LatexTextField({
       journal.clear(draftKey);
     };
     const read = (event: InputEvent) => {
+      if (element && prose === true && endsLatexArgument(element, event)) {
+        event.preventDefault();
+        refuseBlankLine();
+        return;
+      }
       if (element && prose && latexProseBeforeInput(element, event)) return;
       if (element)
         beforeInput.current = {
@@ -263,7 +288,7 @@ export function LatexTextField({
       element?.removeEventListener("scient-latex-replace-field-draft", replace);
       element?.removeEventListener("beforeinput", read);
     };
-  }, [draftKey, id, journal, prose, publication, reportDraft]);
+  }, [draftKey, id, journal, prose, publication, refuseBlankLine, reportDraft]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists pending input to the journal on pagehide and checkpoint window events until unmount
   useEffect(() => {
     const persist = () => {
