@@ -54,6 +54,16 @@ if (process.type === "service-worker" || location.href.startsWith("chrome-extens
         );
         Object.defineProperty(chrome, name, { value: api, configurable: true, enumerable: true });
       }
+      // Each API stays the one it is now. When another extension loads, Chromium gives every open
+      // page and worker its own again, which know nothing of Scient's tabs; it can't replace
+      // these. An extension still can, and can add its own beside them.
+      for (const name of Object.keys(chrome))
+        Object.defineProperty(chrome, name, {
+          value: chrome[name],
+          configurable: false,
+          writable: true,
+          enumerable: true,
+        });
     },
   });
 // The store's own page, in a tab: its "Add to Chrome" button adds to the tab's profile.
