@@ -764,7 +764,20 @@ export const make = Effect.gen(function* () {
               after.size !== stat.size ||
               after.mtimeMs !== stat.mtimeMs ||
               after.ctimeMs !== stat.ctimeMs;
-            if (!torn || attempt === 3) break;
+            if (!torn) break;
+            if (attempt === 3) {
+              // Still being written. A growing log is shown as it stands; a paper is not
+              // opened from bytes the file never held, since its editor would write them back.
+              if (!/\.(?:tex|latex|ltx|md|markdown)$/iu.test(input.relativePath)) break;
+              return yield* new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+                operationPath: realTargetPath,
+                operation: "read",
+                cause: new Error("The file kept changing while it was read."),
+              });
+            }
             // The first repeat is immediate: one finished write is the usual case.
             if (attempt > 0) yield* Effect.sleep("25 millis");
             stat = after;
