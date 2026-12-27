@@ -37,3 +37,25 @@ it("reuses placement across owner replacement, split, join, wrapping and breaks"
     expect(incremental.pages).toBe(fresh.pages);
   }
 });
+
+it("retains placements for unchanged geometry and matches fresh flow after wrapping", () => {
+  const units = Array.from({ length: 42 }, () => ({ height: 22, key: {}, gap: 0 }));
+  function flow(items: PagedUnit[], previous?: PagedPlan) {
+    const iter = planPagedFlow(
+      items,
+      { height: 110, top: 10, bottom: 10, gap: 10 },
+      previous,
+      true,
+    );
+    let v = iter.next();
+    while (!v.done) v = iter.next();
+    return v.value;
+  }
+  const before = flow(units);
+  expect(flow(units.slice(), before).placements).toBe(before.placements);
+  const replacement = units.with(1, { height: 22, key: {}, gap: 0 });
+  expect(flow(replacement, before).placements).toBe(before.placements);
+  expect(flow(replacement, before).units[1]).toBe(replacement[1]);
+  const wrap = units.with(1, { height: 51, key: {}, gap: 0 });
+  expect(flow(wrap, before).placements).toEqual(flow(wrap).placements);
+});

@@ -2578,7 +2578,7 @@ function FilePreviewPanelContent({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Preload the Visual module for the requested file mode.
   useEffect(() => {
     if (pendingLatexPath && intendsLatexVisual(requestedLatexMode, revealLine))
-      preloadLatexVisual(pendingLatexPath);
+      preloadLatexVisual();
   }, [pendingLatexPath, requestedLatexMode, revealLine]);
   // SCIENT-FORK:START — require explicit admission from the host, including on older servers.
   const externalEditor =

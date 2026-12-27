@@ -2,7 +2,7 @@ import type { Editor, JSONContent } from "@tiptap/core";
 import { Fragment, type Node as DocumentNode, type Schema } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import type { Mapping } from "@tiptap/pm/transform";
-import { liveEnabled, openingBudget } from "./scientTeXSchedule";
+import { openingBudget } from "./latexInputTiming";
 
 /**
  * Meta on the transactions that add parsed blocks while a document opens.
@@ -35,13 +35,6 @@ const EXTRA_SLICE_LIMIT = 48_000;
 export function stagedSliceLimit(previousMs: number, loaded: number) {
   if (previousMs > 80) return 32_000;
   return Math.min(64_000, Math.max(48_000, loaded / 4));
-}
-
-// Expose the complete workload only during PM's synchronous insertion. The
-// visible opening slice itself stays eager. Never infer it from a stale DOM flag.
-const mounting = new WeakSet<Editor>();
-export function mountingLongDocument(editor: Editor) {
-  return mounting.has(editor);
 }
 
 // Projection JSON may outlive its editor in the reopen cache. A document
@@ -122,18 +115,8 @@ export function loadLatexVisualDocument(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inputActive = false;
   const staged = editor.view.dom.hasAttribute("data-stable-opening");
-  const live = liveEnabled();
-  const budget = live || staged ? openingBudget() : null;
+  const budget = staged ? openingBudget() : null;
   const listeners = new AbortController();
-  const insert = (transaction: Transaction) => {
-    if (!live || blocks.length <= 200) return editor.view.dispatch(transaction);
-    mounting.add(editor);
-    try {
-      editor.view.dispatch(transaction);
-    } finally {
-      mounting.delete(editor);
-    }
-  };
   const finish = (complete: boolean) => {
     listeners.abort();
     cancelled = true;
@@ -190,7 +173,7 @@ export function loadLatexVisualDocument(
       .setMeta(LATEX_VISUAL_LOADING, complete ? "done" : "loading")
       .setMeta("addToHistory", false)
       .setMeta("preventUpdate", true);
-    insert(transaction);
+    editor.view.dispatch(transaction);
     expected = editor.state.doc;
     forward = !forward;
     // Includes the layout ProseMirror forces while it syncs the selection.
@@ -257,7 +240,7 @@ export function loadLatexVisualDocument(
       .setMeta(LATEX_VISUAL_LOADING, "done")
       .setMeta("addToHistory", false)
       .setMeta("preventUpdate", true);
-    insert(transaction);
+    editor.view.dispatch(transaction);
     events.onDone(true);
     return transaction.mapping;
   };

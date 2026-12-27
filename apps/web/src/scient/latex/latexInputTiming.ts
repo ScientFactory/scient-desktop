@@ -13,37 +13,6 @@ function pendingInput() {
 export const COMPOSER_QUIET_MS = 150;
 export const COMPOSER_PROGRESS_MS = 250;
 
-// Defer at most one short burst at a time so sustained typing cannot starve pagination.
-export function inputBudget(pending = pendingInput) {
-  let until = 0,
-    limit = 0,
-    yielded = false;
-  return {
-    notify(now: number, composer = false) {
-      if (!limit) {
-        yielded = false;
-        limit = now + (composer ? COMPOSER_PROGRESS_MS : 80);
-      }
-      if (!composer) limit = Math.min(limit, now + 80);
-      until = Math.min(limit, now + (composer ? COMPOSER_QUIET_MS : 32));
-    },
-    defer(now: number) {
-      // A slow dispatch can exhaust the time allowance before the first
-      // animation frame. Protect that frame once, even under sustained input.
-      if ((limit !== 0 && !yielded) || now < until) {
-        yielded = true;
-        return true;
-      }
-      if (!yielded && pending()) {
-        yielded = true;
-        return true;
-      }
-      limit = 0;
-      yielded = false;
-      return false;
-    },
-  };
-}
 // An adjacent writer gets the next frame. During a continuous burst, still
 // admit one block per second, without the regular growing minimum slice.
 // An insertion can mount nested editors and take several hundred ms itself.
@@ -67,19 +36,4 @@ export function openingBudget(pending = pendingInput) {
       return now - last < 400 ? "single" : "normal";
     },
   };
-}
-
-export function liveEnabled() {
-  try {
-    return import.meta.env.DEV && localStorage.getItem("scient.live") === "on";
-  } catch {
-    return false;
-  }
-}
-
-export function traceLive(kind: string, detail: (number | string | boolean)[]) {
-  if (!import.meta.env.DEV) return;
-  const name = "live:" + kind;
-  if (performance.getEntriesByName(name).length >= 64) performance.clearMarks(name);
-  performance.mark(name, { detail });
 }

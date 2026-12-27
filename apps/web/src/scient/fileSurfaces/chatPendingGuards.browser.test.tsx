@@ -4,9 +4,7 @@ import { useLayoutEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import type { MarkdownPersistenceRegistryState } from "../markdownEditor/persistence/markdownPersistenceRegistry";
-import { withInkEdit } from "../markdownEditor/persistence/documentViewNotifications";
 import {
-  createGuardSource,
   useMarkdownPersistenceGuards,
   useMarkdownPersistenceNavigationGuards,
   useSelectedFilePending,
@@ -32,7 +30,6 @@ function createRegistry() {
 
 it("keeps chat still while a live document blocks close and global navigation", async () => {
   const registry = createRegistry();
-  const source = createGuardSource(registry);
   const workspace = { environmentId: EnvironmentId.make("one"), cwd: "/test" };
   const file = { ...workspace, relativePath: "paper.tex", pending: false, attention: false };
   const id = "file:paper.tex";
@@ -52,14 +49,14 @@ it("keeps chat still while a live document blocks close and global navigation", 
         genericPendingIds: new Set(["file:other.txt"]),
         onAttention: attention,
       },
-      source,
+      registry,
     );
     const global = useMarkdownPersistenceNavigationGuards(
       {
         ...workspace,
         genericPendingByWorkspace: new Map(),
       },
-      source,
+      registry,
     );
     const localRun = usePendingSurfaceDeparture(
       surface.pendingSurfaceIds,
@@ -97,9 +94,8 @@ it("keeps chat still while a live document blocks close and global navigation", 
   expect(close).toHaveBeenCalledTimes(1);
 });
 
-it("holds both panel notifications for Ink paint but keeps attention and close live", async () => {
+it("shows pending and attention in the panel while close waits", async () => {
   const registry = createRegistry();
-  const source = createGuardSource(registry);
   const workspace = { environmentId: EnvironmentId.make("one"), cwd: "/test" };
   const file = { ...workspace, relativePath: "paper.tex", pending: false, attention: false };
   registry.publish(file);
@@ -108,7 +104,7 @@ it("holds both panel notifications for Ink paint but keeps attention and close l
   let depart!: ReturnType<typeof usePendingSurfaceDeparture>;
   const commits = vi.fn();
   function Panel() {
-    const selected = useSelectedFilePending(workspace, "file:paper.tex", source);
+    const selected = useSelectedFilePending(workspace, "file:paper.tex", registry);
     const paths = useMarkdownPersistenceGuards(
       {
         ...workspace,
@@ -116,7 +112,7 @@ it("holds both panel notifications for Ink paint but keeps attention and close l
         genericPendingIds: new Set(),
         onAttention: attention,
       },
-      source,
+      registry,
     );
     const run = usePendingSurfaceDeparture(paths.pendingSurfaceIds, paths.departureOptions);
     useLayoutEffect(() => {
@@ -130,23 +126,14 @@ it("holds both panel notifications for Ink paint but keeps attention and close l
     return null;
   }
   await using view = await render(<Panel />, { router: false });
-  const ink = (needsAttention: boolean) =>
-    withInkEdit(
-      () => () => {},
-      () => registry.publish({ ...file, pending: true, attention: needsAttention }),
-      registry.subscribe,
-    );
-  commits.mockClear();
-  await act(async () => ink(false));
-  expect(commits).not.toHaveBeenCalled();
+  await act(async () => registry.publish({ ...file, pending: true }));
+  expect(commits).toHaveBeenLastCalledWith(true, true, 0);
   expect(depart([file.relativePath], close)).toBe(false);
-  await act(async () => ink(true));
+  await act(async () => registry.publish({ ...file, pending: true, attention: true }));
   expect(attention).toHaveBeenCalledWith(file.relativePath);
   expect(commits).toHaveBeenLastCalledWith(true, true, 1);
   await act(async () => registry.publish(file));
   expect(commits).toHaveBeenLastCalledWith(false, false, 0);
   expect(close).not.toHaveBeenCalled();
-  await act(async () => ink(false));
-  await vi.waitFor(() => expect(commits).toHaveBeenLastCalledWith(true, true, 0));
   await view.unmount();
 });

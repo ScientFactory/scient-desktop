@@ -7,13 +7,8 @@ import {
   type DocumentSourceEdit,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
-import type { LatexVisualEditRequest, LatexSourceEdit } from "./latexSourceEditPlan";
-import {
-  bindProjectSpan,
-  insertionSpan,
-  publishProjectSpans,
-  repeatedProjectSpans,
-} from "./latexProjectRanges";
+import type { LatexSourceEdit } from "./latexSourceEditPlan";
+import { bindProjectSpan, insertionSpan, repeatedProjectSpans } from "./latexProjectRanges";
 import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVisualDocument";
 import { latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
@@ -814,7 +809,6 @@ export function assembleVisualProject(
   result.missing = [...new Set(result.missing)];
   result.absent = [...absent].filter((path) => !files.has(path));
   result.errors = [...new Set(result.errors)];
-  publishProjectSpans(result.spans);
   return result;
 }
 
@@ -905,14 +899,11 @@ export function planVisualProjectEdit(
   edit: LatexSourceEdit,
   files: ReadonlyMap<string, VisualProjectFile>,
   root: string,
-  target?: LatexVisualEditRequest["expectedTarget"],
 ): VisualProjectEditPlan {
   const refused = (error: string): VisualProjectEditPlan => ({
     edits: new Map(),
     error,
   });
-  if (target && (edit.physical || edit.root || edit.patches.length !== 1))
-    return refused("The live selection no longer matches this edit.");
   if (edit.source !== document.source)
     return refused("The source changed while this edit was being prepared.");
   const byFile = new Map<string, DocumentSourcePatch[]>();
@@ -976,17 +967,6 @@ export function planVisualProjectEdit(
         return refused("The source map is no longer current. Reopen the document before editing.");
       const { from: start, to: end } = bound;
       const expected = document.source.slice(patch.start, patch.end);
-      if (
-        target &&
-        (span.path !== target.path ||
-          span.occurrence !== target.occurrence ||
-          start !== target.start ||
-          end !== target.end ||
-          file.revision !== target.revision ||
-          file.owner?.documentId !== target.documentId ||
-          file.owner.editVersion !== target.editVersion)
-      )
-        return refused("The live selection no longer matches this edit.");
       append(span.path, { start, end, replacement: patch.replacement, expected });
       const byAppearance = appearances.get(span.path) ?? new Map<number, string[]>();
       byAppearance.set(span.occurrence, [

@@ -1,4 +1,3 @@
-import { liveEnabled } from "./scientTeXSchedule";
 import type { SourceSpan, VisualProjectDocument, VisualProjectFile } from "./latexProjectVisual";
 import type { LatexEditorSourceSnapshot } from "./latexSourceEditPlan";
 
@@ -22,85 +21,11 @@ interface PhysicalRange extends Range {
   readonly occurrence?: number;
 }
 
-// Only the assembler publishes ordered spans. No owners, bytes, edit permissions
-// or previous revisions are indexed. The physical index is lazy.
-interface Bucket {
-  spans: SourceSpan[];
-  ordered: boolean;
-}
-interface Usage {
-  repeated: ReadonlySet<string>;
-  reads: number;
-  files?: Map<string, Bucket>;
-}
-const usage = new WeakMap<SourceSpan[], Usage>();
-
-export function publishProjectSpans(spans: SourceSpan[]) {
-  if (spans.length < 64 || !liveEnabled()) return;
-  // The assembler appends in source order. Protect those coordinates even before
-  // the first binary search. Do not pay to group all files on ordinary edits.
-  const first = new Map<string, number>();
-  const repeated = new Set<string>();
-  for (const span of spans) {
-    Object.freeze(span);
-    // Includes split their parent into several spans of the same occurrence.
-    if (span.path === null) continue;
-    const prior = first.get(span.path);
-    if (prior === undefined) first.set(span.path, span.occurrence);
-    else if (prior !== span.occurrence) repeated.add(span.path);
-  }
-  Object.freeze(spans);
-  usage.set(spans, { reads: 0, repeated });
-}
-
-function indexFor(spans: SourceSpan[], state: Usage) {
-  if (state.files) return state.files;
-  if (++state.reads < 9) return;
-  const files = new Map<string, Bucket>();
-  for (const span of spans) {
-    if (span.path === null) continue;
-    let bucket = files.get(span.path);
-    if (!bucket) {
-      bucket = { spans: [], ordered: true };
-      files.set(span.path, bucket);
-    }
-    const prev = bucket.spans.at(-1);
-    if (
-      prev &&
-      (prev.occurrence !== span.occurrence ||
-        prev.sourceFrom + (prev.to - prev.from) > span.sourceFrom)
-    )
-      bucket.ordered = false;
-    bucket.spans.push(span);
-  }
-  for (const bucket of files.values()) Object.freeze(bucket.spans);
-  state.files = files;
-  return files;
-}
-
-// The assembler already visits every appearance. Only skip expansion if it
-// proved this file was visited at most once in this immutable assembly.
 export function repeatedProjectSpans(
   document: VisualProjectDocument,
   path: string,
 ): readonly SourceSpan[] {
-  const state = document.spans.length >= 64 ? usage.get(document.spans) : undefined;
-  if (state && !state.repeated.has(path)) return [];
-  return state?.files?.get(path)?.spans ?? document.spans.filter((s) => s.path === path);
-}
-
-// Include equality for seams, including multiple empty appearances at one offset.
-function lowerBound(spans: SourceSpan[], offset: number, physical: boolean) {
-  let lo = 0,
-    hi = spans.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    const span = spans[mid]!;
-    const end = physical ? span.sourceFrom + (span.to - span.from) : span.to;
-    if (end < offset) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
+  return document.spans.filter((s) => s.path === path);
 }
 
 export function insertionSpan(
@@ -108,12 +33,8 @@ export function insertionSpan(
   offset: number,
   affinity: "before" | "after" | undefined,
 ) {
-  const spans = document.spans;
-  const ordered = spans.length >= 64 && usage.has(spans);
   let found: SourceSpan | undefined;
-  for (let i = ordered ? lowerBound(spans, offset, false) : 0; i < spans.length; i++) {
-    const span = spans[i]!;
-    if (ordered && span.from > offset) break;
+  for (const span of document.spans) {
     const interior = span.from < offset && offset < span.to;
     if (
       !interior &&
@@ -135,18 +56,10 @@ function coveringSpan(document: VisualProjectDocument, range: Range, path?: stri
   let first: SourceSpan | undefined;
   let previous: SourceSpan | undefined;
   let covered = from;
-  const state = document.spans.length >= 64 ? usage.get(document.spans) : undefined;
-  const index = state && path !== undefined ? indexFor(document.spans, state) : undefined;
-  const bucket = path !== undefined ? index?.get(path) : undefined;
-  if (index && path !== undefined && !bucket) return;
-  const spans = bucket?.spans ?? document.spans;
-  const ordered = bucket ? bucket.ordered : path === undefined && !!state;
-  for (let i = ordered ? lowerBound(spans, from, path !== undefined) : 0; i < spans.length; i++) {
-    const span = spans[i]!;
+  for (const span of document.spans) {
     if (path !== undefined && span.path !== path) continue;
     const start = path === undefined ? span.from : span.sourceFrom;
     const end = start + (span.to - span.from);
-    if (ordered && start >= to) break;
     if (end <= from || start >= to) continue;
     if (start > covered) return undefined;
     if (
@@ -166,7 +79,7 @@ function coveringSpan(document: VisualProjectDocument, range: Range, path?: stri
 }
 
 /** A synthetic span still has a null path. Empty insertions use the planner's affinity rules. */
-export function assembledRangeSpan(document: VisualProjectDocument, from: number, to: number) {
+function assembledRangeSpan(document: VisualProjectDocument, from: number, to: number) {
   return to <= document.source.length ? coveringSpan(document, { from, to }) : undefined;
 }
 

@@ -1,6 +1,6 @@
 import { latexBibliographyPath } from "./latexManuscript";
 import { useAtomValue } from "@effect/atom-react";
-import { sameScientTeXContext } from "./scientTeXContext";
+import { sameLatexProjectContext } from "./latexProjectContextMatch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DocumentSourceEditOutcome } from "@scientfactory/scient-document";
 import * as Option from "effect/Option";
@@ -74,9 +74,6 @@ interface FileState {
   persistence?: MarkdownPersistenceLease | undefined;
 }
 interface Props extends Omit<LatexVisualEditorProps, "pageAnchors"> {
-  renderLinkedReader?:
-    | ((snapshot: LatexEditorSourceSnapshot, files: number) => React.ReactNode)
-    | undefined;
   sourceNavigation?: LatexSourceNavigation | null | undefined;
   /** Where the pages of the last build begin, by file and line. */
   buildPageAnchors?: LatexBuildPageAnchors | null;
@@ -725,7 +722,7 @@ export function LatexProjectVisualEditor(props: Props) {
   const keepsSetup =
     setupSource === null ||
     (editorProjection !== null &&
-      sameScientTeXContext(editorProjection, { document, context, files }));
+      sameLatexProjectContext(editorProjection, { document, context, files }));
   const editorSnapshot =
     keepsSnapshot && keepsSetup
       ? editorProjection.editorSnapshot
@@ -959,13 +956,7 @@ export function LatexProjectVisualEditor(props: Props) {
       )
         return refuse(m(msg("The source changed while this edit was being prepared.")));
     }
-    const plan = planVisualProjectEdit(
-      current.document,
-      request.edit,
-      current.files,
-      root,
-      request.expectedTarget,
-    );
+    const plan = planVisualProjectEdit(current.document, request.edit, current.files, root);
     if (plan.error) return refuse(plan.error);
     if (!plan.edits.size) {
       setEditError(null);

@@ -61,7 +61,7 @@ Memory sampling needs Chromium. Available scenarios include the following.
   during a reopen. It checks focus and text and reports how many keys
   overlapped preparation. Scheduled latency includes waiting for dispatch
   and clock alignment uncertainty. Dispatch latency starts in the renderer.
-  Both end at an animation callback. Use desktop timing below for real chat.
+  Both end at an animation callback.
 - **scroll**: jumps to 25/50/75/95/10 % as a scrollbar drag would; time until
   the screen is ready, drift of the content under the reader from the first
   painted frame, and app scroll writes. Compare the change in scroll offset
@@ -95,31 +95,6 @@ cd apps/web && vp test bench --run --project browser --maxWorkers=1 \
 
 `LatexVisualEditor.typingRenders.browser.test.tsx` holds the cheap guard: typing
 renders no React component per key.
-
-## Local desktop timing
-
-In a Scient Dev window, set `sessionStorage["scient.visual.timings"] = "on"`
-before opening standard Visual. Type in chat during opening and again after
-the paper appears. Click a formula and immediately type. Read the local
-performance timeline in that window.
-
-```js
-console.table(
-  performance
-    .getEntriesByType("measure")
-    .filter((entry) => entry.name.startsWith("scient-visual:"))
-    .map(({ name, startTime, duration }) => ({ name, startTime, duration })),
-);
-```
-
-`ready` starts at the Visual surface commit, so earlier file selection and
-file reads can be outside the interval. `chat` and `paper` record keydown
-to dispatch and to the next animation callback. `opening` means a Visual
-session was still preparing when the key arrived. `after` covers later keys.
-`equation-with-input` measures successful pointer handoff with queued input.
-Use the equation scenario above to verify the actual digit and source.
-Durations are in milliseconds. Each series resets after 256 samples.
-Remove the session storage key and close Visual to stop recording.
 
 ## Results
 

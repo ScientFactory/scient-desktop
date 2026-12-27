@@ -6,7 +6,7 @@ import { paperZoom } from "./latexNaturalMeasurement";
 /** offsetWidth rounds to whole pixels. At fit zoom that error accumulates
  * across every page when a screen distance is converted to document space. */
 export function pageScale(root: HTMLElement, screenWidth: number) {
-  if (root.closest("[data-live-typesetting], [data-stable-opening]")) {
+  if (root.closest("[data-stable-opening]")) {
     const style = getComputedStyle(root);
     const width = parseFloat(style.width);
     if (style.boxSizing === "border-box" && width > 0) return screenWidth / width;

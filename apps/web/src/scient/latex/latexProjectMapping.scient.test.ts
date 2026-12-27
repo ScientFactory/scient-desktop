@@ -1,5 +1,5 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { expect, it, vi, afterEach } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { assembleLatexProject } from "./latexProjectContext";
 import {
   projectSelectionRange as select,
@@ -8,14 +8,11 @@ import {
 } from "./latexProjectRanges";
 import { planVisualProjectEdit as plan } from "./latexProjectVisual";
 import { createLatexEditorSourceSnapshot as snapshot } from "./latexSourceEditPlan";
-import { projectLatexVisualDocument as parse } from "./latexVisualDocument";
-import { LiveIndex } from "./scientTeXLive";
 
 const main = "root.tex";
 const twin = "Twin $\\frac{1}{2}$ here.";
 const text = "% keep \u{1f331} e\u0301\r\n\r\n" + twin + "\r\n\r\n" + twin + "\r\n";
 function fixture(n = 1, repeat = false, prefix = "Lead") {
-  vi.stubGlobal("localStorage", { getItem: () => "on" });
   const file = (contents: string, documentId: string) => ({
     contents,
     revision: "a",
@@ -40,29 +37,19 @@ function fixture(n = 1, repeat = false, prefix = "Lead") {
   const editorSnapshot = snapshot(document.source, root, context.setupSource);
   return { document, files, editorSnapshot };
 }
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 const insert = (source: string, start: number) => ({
   source,
   patches: [{ start, end: start, expected: "", replacement: "7" }],
 });
-function loaded(p: ReturnType<typeof fixture>) {
-  const live = new LiveIndex();
-  live.install(parse(p.document.source, 0, p.editorSnapshot.setupSource), p);
-  return live;
-}
-it("maps indexed UTF-16 offsets against independent input positions and an uncached guard", () => {
+it("maps UTF-16 offsets against independent input positions", () => {
   const p = fixture(40, true),
     {
       document,
       files,
       editorSnapshot: { id: snapshotId },
     } = p;
-  const guard = { ...p, document: { ...document, spans: document.spans.map((s) => ({ ...s })) } };
   const locations = [...document.source.matchAll(/% keep /gu)].map((m) => m.index);
   expect(locations.length).toBe(41);
-  expect(Object.isFrozen(guard.document.spans)).toBe(false);
   for (const [i, at] of locations.entries()) {
     const path = "part" + (i % 40) + ".tex",
       file = files.get(path)!;
@@ -82,120 +69,46 @@ it("maps indexed UTF-16 offsets against independent input positions and an uncac
         { snapshotId, physical },
       ]) {
         expect(map(p, req)).toEqual(expected);
-        expect(map(guard, req)).toEqual(expected);
       }
-    }
-  }
-  expect(Object.isFrozen(document.spans)).toBe(true);
-  for (const span of document.spans) {
-    for (const pos of [span.from, span.to, span.from + 1]) {
-      for (const side of ["before", "after", undefined] as const) {
-        expect(insertionSpan(document, pos, side)).toEqual(
-          insertionSpan(guard.document, pos, side),
-        );
-      }
-      const assembled = { from: pos, to: pos + 1 };
-      expect(map(p, { snapshotId, assembled })).toEqual(map(guard, { snapshotId, assembled }));
     }
   }
   const shifted = fixture(40, true, "Longer");
   expect(select(shifted, snapshotId, { from: 1, to: 3 })).toBeNull();
   expect(shifted.document.spans).not.toBe(document.spans);
 });
-it("publishes only large opt-in assemblies and keeps ordinary edits valid", () => {
+it("keeps ordinary edits valid in small and large assemblies", () => {
   for (const n of [0, 40]) {
     const p = fixture(n);
-    for (let i = 0; i < (n ? 2 : 15); i++)
-      expect(plan(p.document, insert(p.document.source, 3), p.files, main).error).toBeNull();
-    expect(Object.isFrozen(p.document.spans)).toBe(n === 40);
+    expect(plan(p.document, insert(p.document.source, 3), p.files, main).error).toBeNull();
   }
 });
-it("binds only the shifted second denominator and verifies every planner assertion", () => {
+it("binds only the shifted second denominator", () => {
   for (const prefix of ["Lead", "Leadx", "Lead", "Leadx"]) {
     const p = fixture(1, false, prefix),
       path = "part0.tex",
       source = p.document.source;
-    const live = loaded(p),
-      edit = insert(source, source.lastIndexOf("2}") + 1);
-    const target = live.target(p, edit)!;
+    const edit = insert(source, source.lastIndexOf("2}") + 1);
     const start = text.lastIndexOf("2}") + 1;
-    const expected = {
-      path,
-      occurrence: 2,
-      revision: "a",
-      documentId: "part0",
-      editVersion: 3,
-      start,
-      end: start,
-    };
-    expect(target).toMatchObject({
-      role: "denominator",
-      start,
-      end: start,
-      origin: { physical: { path, occurrence: 2 } },
-    });
-    const routed = plan(p.document, edit, p.files, main, expected);
+    const routed = plan(p.document, edit, p.files, main);
     expect([...routed.edits.keys()]).toEqual([path]);
     expect(applyDocumentSourcePatches(text, routed.edits.get(path)!.patches)).toBe(
       text.slice(0, start) + "7" + text.slice(start),
     );
-    for (const change of [
-      { occurrence: 1 },
-      { documentId: "other" },
-      { path: main },
-      { editVersion: 4 },
-      { revision: "b" },
-      { start: 1 },
-      { end: 1 },
-    ]) {
-      expect(plan(p.document, edit, p.files, main, { ...expected, ...change }).edits.size).toBe(0);
-    }
   }
 });
-it("does not let an identical assembled slice silently change occurrence, owner, setup or bytes", () => {
+it("refuses an edit once the included file's bytes changed", () => {
   const p = fixture(),
-    live = loaded(p),
     path = "part0.tex",
     source = p.document.source;
   const edit = insert(source, source.lastIndexOf("2}") + 1);
-  const query = (occurrence: number) =>
-    live.target(
-      {
-        ...p,
-        document: {
-          ...p.document,
-          spans: p.document.spans.map((s) => (s.path === path ? { ...s, occurrence } : s)),
-        },
-      },
-      edit,
-    );
-  expect(query(2)).toBeTruthy();
-  expect(query(3)).toBeNull();
-  expect(
-    live.target({ ...p, editorSnapshot: { ...p.editorSnapshot, setupSource: "different" } }, edit),
-  ).toBeNull();
-  const f = p.files.get(path)!;
-  p.files.set(path, { ...f, revision: "saved" });
-  expect(live.target(p, edit)?.origin.physical.revision).toBe("saved");
-  for (const change of [
-    { contents: "X" + text.slice(1) },
-    { truncated: true },
-    { owner: { ...f.owner, editVersion: 4 } },
-    { owner: { ...f.owner, documentId: "other" } },
-  ]) {
-    p.files.set(path, { ...f, ...change });
-    expect(live.target(p, edit)).toBeNull();
-  }
-  p.files.set(path, { ...f, contents: "X" + text.slice(1) });
+  p.files.set(path, { ...p.files.get(path)!, contents: "X" + text.slice(1) });
   expect(plan(p.document, edit, p.files, main).edits.size).toBe(0);
 });
-it("keeps repeated appearances selectable but routes only consistent edits once", () => {
+it("routes only consistent edits of repeated appearances, once", () => {
   const p = fixture(34, true),
     source = p.document.source;
-  const live = loaded(p),
-    first = insert(source, source.indexOf(text) + text.lastIndexOf("2}") + 1),
+  const first = insert(source, source.indexOf(text) + text.lastIndexOf("2}") + 1),
     last = insert(source, source.lastIndexOf(twin) + twin.indexOf("2}") + 1);
-  expect(live.target(p, last)).toBeNull();
   const different = insert(source, source.indexOf("2}") + 1);
   expect(
     plan(p.document, { source, patches: [...different.patches, ...last.patches] }, p.files, main)
@@ -213,7 +126,7 @@ it("keeps repeated appearances selectable but routes only consistent edits once"
     ).edits.size,
   ).toBe(0);
 });
-it("refuses physical aliases even without a live assertion", () => {
+it("refuses physical aliases", () => {
   const p = fixture(2);
   p.files.set("part1.tex", p.files.get("part0.tex")!);
   const source = p.document.source;

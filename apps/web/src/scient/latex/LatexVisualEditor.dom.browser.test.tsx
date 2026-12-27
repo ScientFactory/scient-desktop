@@ -14,7 +14,6 @@ vi.mock("./LatexMathField", () => ({
   LatexMathField: ({ value, ref }: { value: string; ref: Ref<LatexMathFieldHandle> }) => {
     useImperativeHandle(ref, () => ({
       flush: () => true,
-      syncHistory: () => {},
       getSource: () => value,
       focus: () => {},
       isEmpty: () => value.length === 0,
