@@ -55,7 +55,7 @@ export function latexLabelReferenced(source: string, label: string): boolean {
     if (!command.name.endsWith("ref")) return false;
     const at = command.to + (source[command.to] === "*" ? 1 : 0);
     const keys = arg(source, arg(source, at, "[", "]")?.end ?? at)?.value;
-    return keys !== undefined && keys.split(",").some((key) => key.trim() === label);
+    return keys !== undefined && referenceKeys(keys).includes(label);
   });
 }
 
@@ -73,6 +73,12 @@ const RANGES = new Set("crefrange Crefrange cpagerefrange Cpagerefrange vrefrang
 /** A key as TeX reads it: its comments, and the line end and indent after each, skipped. */
 export const latexKeyWithoutComments = (value: string) =>
   value.replace(/%[^\n]*(?:\n[\t ]*|$)/gu, "");
+
+/** The labels a reference's argument names. */
+const referenceKeys = (value: string) =>
+  latexKeyWithoutComments(value)
+    .split(",")
+    .map((key) => key.trim());
 
 function labelKey(
   source: string,
@@ -117,7 +123,7 @@ function readLabelFacts(source: string) {
         references.push({
           from: reference.from,
           to: reference.to,
-          keys: reference.value.split(",").map((key) => key.trim()),
+          keys: referenceKeys(reference.value),
         });
   }
   const uses = new Map<string, number>();
