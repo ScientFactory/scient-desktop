@@ -531,17 +531,18 @@
   content-visibility: visible;
 }
 /* Float skips belong to the outer block so adjacent floats share one skip.
-   Keep these margins in force when computing the first live origins, before publication. */
-.scient-latex-visual-paper[data-paged]
+   Not only once [data-paged] is set: the first pass measures blocks before it sets that,
+   and would place what follows a float without the float's skips. */
+.scient-latex-visual-paper
   .react-renderer:has(> .scient-latex-rich-preview[data-kind="table"] figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer:has(> .scient-latex-content-layout[data-layout="contentFloat"]) {
   margin-block: calc(12 * 96px / 72.27);
 }
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer
   > .scient-latex-rich-preview[data-kind="table"]:has(figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer
   > .scient-latex-content-layout[data-layout="contentFloat"] {
   margin-block: 0;
