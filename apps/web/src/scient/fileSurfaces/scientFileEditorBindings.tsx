@@ -181,7 +181,7 @@ export function useScientFileEditorBindings<Annotation>({
             const prepared =
               prepare() ??
               (dropsUndo && !sharesHistory && shown === update.previousSource
-                ? () => applyWithoutUndo(editor, prepare)
+                ? prepareWithoutUndo(editor, prepare)
                 : null);
             if (!prepared) return null;
             return () => {
@@ -400,24 +400,30 @@ export function moveEditorToSource<Annotation>(
   // The editor keeps its own line ending, whatever the source has: endings are no part of the edit.
   const shown = pierreText(source, pierreLineEnding(previous));
   const edit = minimalSourceEdit(previous, shown);
-  const rebased = editor.prepareExternalEdits(previous, [edit]);
-  applyShownSource({ applyingExternal }, source, () => {
-    if (rebased !== null) rebased();
-    else applyWithoutUndo(editor, () => editor.prepareExternalEdits(previous, [edit]));
-  });
+  const prepare = () => editor.prepareExternalEdits(previous, [edit]);
+  const prepared = prepare() ?? prepareWithoutUndo(editor, prepare);
+  if (prepared !== null) applyShownSource({ applyingExternal }, source, prepared);
 }
 
 /**
- * Applies an outside edit your own undo could not be rebased around: without a history to rebase,
- * Pierre takes the edit and clears what it had recorded. Your next edits are recorded again.
+ * An outside edit your own undo could not be rebased around: without a history to rebase, Pierre
+ * takes it, and clears what it had recorded only as it is applied. Your next edits are recorded
+ * again. Null, with your undo kept, when Pierre refuses the edit for another reason.
  */
-export function applyWithoutUndo<Annotation>(
+export function prepareWithoutUndo<Annotation>(
   editor: Editor<"file", Annotation, undefined>,
   prepare: () => (() => void) | null,
-) {
-  editor.setOptions({ externalHistory: true });
-  prepare()!();
-  editor.setOptions({ externalHistory: false });
+): (() => void) | null {
+  const withoutHistory = <Result,>(run: () => Result): Result => {
+    editor.setOptions({ externalHistory: true });
+    try {
+      return run();
+    } finally {
+      editor.setOptions({ externalHistory: false });
+    }
+  };
+  // Pierre applies an edit only in the history setting it was prepared in.
+  return withoutHistory(prepare) && (() => withoutHistory(() => prepare()?.()));
 }
 
 /**
