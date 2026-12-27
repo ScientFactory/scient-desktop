@@ -1165,8 +1165,22 @@ export function closingBrace(source: string, opening: number): number | null {
   return null;
 }
 
+/** The line end of the file being written: what a fragment of it without one takes. */
+let fileLineEnding = "\n";
+
 function sourceLineEnding(source: string) {
-  return source.includes("\r\n") ? "\r\n" : "\n";
+  return source.includes("\r\n") ? "\r\n" : source.includes("\n") ? "\n" : fileLineEnding;
+}
+
+/** Runs `write`, which may write fragments of `source`, with the line end of `source` for them. */
+function withFileLineEnding<T>(source: string, write: () => T): T {
+  const outer = fileLineEnding;
+  fileLineEnding = sourceLineEnding(source);
+  try {
+    return write();
+  } finally {
+    fileLineEnding = outer;
+  }
 }
 
 type FieldPatch = LatexSourceRange & { value: string };
@@ -15172,12 +15186,8 @@ export function applyLatexVisualDocumentChange(
         setup.math.packages.preamble,
         literalSettingsBody(source, declarations ?? source),
         () => {
-          const change = planLatexVisualDocumentChange(
-            source,
-            projection,
-            nextContent,
-            boundary,
-            context,
+          const change = withFileLineEnding(source, () =>
+            planLatexVisualDocumentChange(source, projection, nextContent, boundary, context),
           );
           if (!change) return null;
           const patches =
