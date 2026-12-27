@@ -143,45 +143,72 @@ function packageName(manifest: Manifest, files: ReadonlyMap<string, Buffer>): st
 }
 
 /**
- * Electron has no `chrome.storage.sync` or `.managed`. In an extension's own pages and worker the
- * library gives them the local area; this does the same in its scripts on web pages, which nothing
- * else of Scient's reaches. It runs first in each of them.
+ * What Electron leaves out where no preload of Scient's runs: an extension's scripts on web pages,
+ * and its own pages shown inside one. `chrome.storage.sync` and `.managed` are the local area, as
+ * the library has them elsewhere, and `chrome.extension` exists. It runs first in each of them.
  */
-const STORAGE_SCRIPT = `(() => {
+const PAGE_SCRIPT = `(() => {
   for (const api of [globalThis.chrome, globalThis.browser]) {
-    const storage = api && api.storage;
-    if (!storage || !storage.local) continue;
-    for (const area of ["sync", "managed"])
+    if (!api) continue;
+    const give = (owner, name, value) => {
       try {
-        Object.defineProperty(storage, area, { value: storage.local, configurable: true, enumerable: true });
+        Object.defineProperty(owner, name, { value, configurable: true, enumerable: true });
       } catch {}
+    };
+    if (!api.extension) give(api, "extension", { inIncognitoContext: false });
+    const storage = api.storage;
+    if (storage && storage.local) for (const area of ["sync", "managed"]) give(storage, area, storage.local);
   }
 })();
 `;
 
+const names = (value: unknown): ReadonlyArray<unknown> => (Array.isArray(value) ? value : []);
+
 /**
  * The manifest as Scient loads it: with the key that gives the unpacked copy its store id, and the
- * storage script before the extension's own page scripts. Refuses what isn't a current extension.
+ * page script before the extension's own. One that can add scripts to pages later gets it in every
+ * page, as those scripts share its world. Refuses what isn't a current extension.
  */
-export function preparedManifest(manifest: Manifest, key: string, storageScript: string): Manifest {
+export function preparedManifest(manifest: Manifest, key: string, pageScript: string): Manifest {
   if (manifest.manifest_version !== 3 || manifest.theme !== undefined || manifest.app !== undefined)
     throw new Error("Not an extension this browser can run");
   if (typeof manifest.version !== "string" || !VERSION.test(manifest.version))
     throw new Error("The package has no version");
-  const scripts = Array.isArray(manifest.content_scripts) ? manifest.content_scripts : undefined;
-  return {
-    ...manifest,
-    key,
-    ...(scripts
-      ? {
-          content_scripts: scripts.map((entry: { js?: string[]; world?: string }) =>
-            entry.world === "MAIN" || !entry.js?.length
-              ? entry
-              : { ...entry, js: [storageScript, ...entry.js] },
-          ),
-        }
-      : {}),
+  const scripts = names(manifest.content_scripts) as ReadonlyArray<{
+    js?: string[];
+    world?: string;
+  }>;
+  const addsScripts = [
+    ...names(manifest.permissions),
+    ...names(manifest.optional_permissions),
+  ].includes("scripting");
+  const everywhere = {
+    matches: ["<all_urls>"],
+    js: [pageScript],
+    run_at: "document_start",
+    all_frames: true,
+    match_about_blank: true,
   };
+  const prepared = [
+    ...(addsScripts ? [everywhere] : []),
+    ...scripts.map((entry) =>
+      entry.world === "MAIN" || !entry.js?.length
+        ? entry
+        : { ...entry, js: [pageScript, ...entry.js] },
+    ),
+  ];
+  return { ...manifest, key, ...(prepared.length > 0 ? { content_scripts: prepared } : {}) };
+}
+
+/** A page of the extension's with the page script as its first, after a doctype it starts with. */
+function withPageScript(page: Buffer, pageScript: string): Buffer {
+  // Byte for byte: a page need not be UTF-8.
+  const text = page.toString("latin1");
+  const start = /^(?:\xEF\xBB\xBF)?(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i.exec(text)?.[0] ?? "";
+  return Buffer.from(
+    `${start}<script src="/${pageScript}"></script>${text.slice(start.length)}`,
+    "latin1",
+  );
 }
 
 /** Unpacks a checked store package beside any other version of it. */
@@ -194,11 +221,16 @@ export async function installPackage(
   const raw = files.get("manifest.json");
   if (!raw) throw new Error("The package has no manifest");
   const original = JSON.parse(raw.toString("utf8").replace(/^\uFEFF/, "")) as Manifest;
-  let storageScript = "scient-storage.js";
-  while (files.has(storageScript)) storageScript = `scient-${storageScript}`;
-  const manifest = preparedManifest(original, key, storageScript);
+  let pageScript = "scient-page.js";
+  while (files.has(pageScript)) pageScript = `scient-${pageScript}`;
+  const manifest = preparedManifest(original, key, pageScript);
   files.set("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2)));
-  files.set(storageScript, Buffer.from(STORAGE_SCRIPT));
+  files.set(pageScript, Buffer.from(PAGE_SCRIPT));
+  // Sandboxed pages have no extension APIs to complete, and may not load the script.
+  const sandboxed = names((original.sandbox as { pages?: unknown } | undefined)?.pages);
+  for (const [file, content] of files)
+    if (/\.html?$/i.test(file) && !sandboxed.includes(file) && !sandboxed.includes(`/${file}`))
+      files.set(file, withPageScript(content, pageScript));
   const version = manifest.version as string;
   const name = packageName(original, files) || id;
 
@@ -213,7 +245,8 @@ export async function installPackage(
     }
     await deleteFolder(folder);
     await moveFolder(staging, folder);
-    await NodeFSP.writeFile(about(folder), JSON.stringify({ name }));
+    // The store's own manifest stays beside it, for a later Scient that prepares it differently.
+    await NodeFSP.writeFile(about(folder), JSON.stringify({ name, manifest: original }));
   } catch (error) {
     await deleteFolder(staging).catch(() => undefined);
     throw error;

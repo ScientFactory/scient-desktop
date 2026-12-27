@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { makeBrowserExtensions } from "./BrowserExtensions.ts";
 import type { ChromeApi } from "./chromeApi.ts";
 import { openCrx } from "./crx.ts";
-import { installPackage, removeFolder } from "./package.ts";
+import { installPackage, preparedManifest, removeFolder } from "./package.ts";
 import { mayHave } from "./permissions.ts";
 import { compareVersions, storeVersions } from "./store.ts";
 
@@ -105,6 +105,7 @@ const files = (version: string) => ({
   "manifest.json": JSON.stringify({ ...manifest, version }),
   "_locales/en/messages.json": JSON.stringify({ appname: { message: "One" } }),
   "page.js": "1",
+  "popup.html": "<!-- ours -->\n<!DOCTYPE html><html><script src=popup.js></script>",
 });
 const good = pack(zip(files("1.0")));
 
@@ -402,12 +403,19 @@ it("opens only a package signed by the key it is named after, and unpacks it for
   expect(unpacked).toMatchObject({ version: "1.0", name: "One" });
   const read = JSON.parse(await NodeFSP.readFile(`${unpacked.folder}/manifest.json`, "utf8"));
   expect(read.key).toBe(key.der.toString("base64"));
-  // The storage script runs first where the extension's own scripts share its world.
-  expect(read.content_scripts.map((each: { js: string[] }) => each.js)).toEqual([
-    ["scient-storage.js", "page.js"],
-    ["main.js"],
-  ]);
-  await NodeFSP.access(`${unpacked.folder}/scient-storage.js`);
+  // Scient's page script runs first where the extension's own scripts share its world,
+  // and in every page for one that can add scripts later.
+  const scripts = (from: { content_scripts: Array<{ js: string[] }> }) =>
+    from.content_scripts.map((each) => each.js);
+  expect(scripts(read)).toEqual([["scient-page.js", "page.js"], ["main.js"]]);
+  await NodeFSP.access(`${unpacked.folder}/scient-page.js`);
+  expect(await NodeFSP.readFile(`${unpacked.folder}/popup.html`, "utf8")).toBe(
+    '<!-- ours -->\n<!DOCTYPE html><script src="/scient-page.js"></script><html><script src=popup.js></script>',
+  );
+  const adding = { ...manifest, content_scripts: undefined, optional_permissions: ["scripting"] };
+  expect(preparedManifest(adding, "key", "p.js")).toMatchObject({
+    content_scripts: [{ matches: ["<all_urls>"], js: ["p.js"], run_at: "document_start" }],
+  });
 });
 
 it("reads the store's offers by id, and grants only what a manifest names", async () => {

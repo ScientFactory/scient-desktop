@@ -1,7 +1,7 @@
 /**
- * The one owner of a session's `webRequest` listeners: Electron keeps one per event, and a second
- * registration silently replaces the first. While a session has any, its pages send their requests
- * past its extensions, so a session that runs extensions keeps none (`answerWithRules`).
+ * The one owner of a browser session's `webRequest` listeners: Electron keeps one per event, and a
+ * second registration silently replaces the first. While a session has any, its pages send their
+ * requests past its extensions, so one that runs extensions keeps none (`answerWithRules`).
  */
 import type { RequestRule } from "./sessionRequestRules.ts";
 
