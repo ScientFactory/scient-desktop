@@ -36,7 +36,8 @@ function prefilledSignIn(login: LoginFieldsKit) {
       "button, input[type=submit], input[type=image], input[type=button]",
     ),
   ).filter((button) => button.form === form && login.visible(button));
-  if (login.maySignUp(form, buttons, location.pathname)) return null;
+  if (login.maySignUp(form, buttons, { path: location.pathname, title: document.title }))
+    return null;
   const own = inputs.filter((input) => input.form === form);
   const fields = login.collect(own);
   const username = fields.inputs[fields.username];

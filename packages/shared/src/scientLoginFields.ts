@@ -64,9 +64,13 @@ interface PageCheckbox extends PageInput {
   readonly checked: boolean;
 }
 
-interface PageButton extends PageElement {
-  readonly type: string;
+interface PageNode {
   readonly textContent: string | null;
+  readonly childNodes: ArrayLike<PageNode>;
+}
+
+interface PageButton extends PageElement, PageNode {
+  readonly type: string;
   readonly value: string;
   getAttribute(name: string): string | null;
 }
@@ -247,7 +251,7 @@ function saysSignUp(said: string) {
 }
 
 function saysSignIn(said: string) {
-  return /sign[\s_-]*in|log[\s_-]*in/i.test(said);
+  return /sign[\s_-]?in|log[\s_-]?in/i.test(said);
 }
 
 /**
@@ -266,34 +270,33 @@ function addressPurpose(address: string) {
 
 /**
  * Whether a form with a password box may be signing up: one of its buttons, its name, its address
- * or its page says so. `buttons` are those the form owns, in page order, wherever they stand; one
- * that says neither is what its own address says.
+ * or its page says so, even beside a button that signs in. `buttons` are those the form owns,
+ * wherever they stand.
  */
-function formMaySignUp(form: PageForm, buttons: ReadonlyArray<PageButton>, pagePath: string) {
-  const action = form.getAttribute("action") ?? "";
-  const submits = (button: PageButton) => ["submit", "image"].includes(button.type);
-  const says = (button: PageButton) => {
-    const words = [
-      button.textContent,
-      button.value,
-      button.getAttribute("aria-label"),
-      button.getAttribute("alt"),
-    ].join(" ");
-    if (saysSignIn(words) || saysSignUp(words)) return words;
-    return submits(button) ? addressPurpose(button.getAttribute("formaction") ?? action) : "";
-  };
-  // Enter presses the first submit button, so only that one can say the password signs in.
-  // "Sign in with Google" is a way in without it.
-  const first = buttons.find(submits);
-  const main = first ? says(first) : "";
-  const elsewhere = /\b(with|using|via)\b(?![\s\S]*(password|e-?mail|username))/i;
-  if (saysSignIn(main) && !elsewhere.test(main)) return false;
+function formMaySignUp(
+  form: PageForm,
+  buttons: ReadonlyArray<PageButton>,
+  page: { readonly path: string; readonly title: string },
+) {
+  // "Register" and "now" in two elements read "Registernow" together.
+  const words = (node: PageNode): string =>
+    node.childNodes.length > 0
+      ? Array.from(node.childNodes, words).join(" ")
+      : (node.textContent ?? "");
   return [
-    ...buttons.map(says),
+    ...buttons.flatMap((button) => [
+      button.textContent ?? "",
+      words(button),
+      button.value,
+      button.getAttribute("aria-label") ?? "",
+      button.getAttribute("alt") ?? "",
+      addressPurpose(button.getAttribute("formaction") ?? ""),
+    ]),
     form.getAttribute("aria-label") ?? "",
-    addressPurpose(action),
-    addressPurpose(pagePath),
-  ].some((said) => saysSignUp(said) && !saysSignIn(said));
+    addressPurpose(form.getAttribute("action") ?? ""),
+    addressPurpose(page.path),
+    page.title,
+  ].some(saysSignUp);
 }
 
 /** The login fields among a page's or a form's inputs, as indexes into `inputs`. */

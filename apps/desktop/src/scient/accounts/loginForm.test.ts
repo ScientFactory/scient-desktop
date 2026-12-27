@@ -170,15 +170,28 @@ it("takes a page's own username only from one plain sign-in form, when reported 
     `<form id="entry"><input type="email" value="${ada}"><input type="password"></form><button form="entry">Create account</button>`,
     `<form action="/login"><input type="email" value="${ada}"><input type="password"><button formaction="/register">Continue</button></form>`,
     `<form><input type="email" value="${ada}"><input type="password"><button type="button">Show</button><button type="button">Sign up</button></form>`,
-    // Only the button that sends this password can say it signs in.
-    ...['type="button">Sign in with Google', 'type="reset">Back to sign in'].map(
+    // Nothing that also says it signs in makes up for one word of signing up.
+    signIn.replace("</form>", "<button>Create account</button></form>"),
+    ...[
+      'type="button">Sign in with Google',
+      'type="reset">Back to sign in',
+      ">Sign in",
+      "><span>Sign\n in with</span><span>Google</span>",
+      ">Sign in with Google (passwordless)",
+    ].map(
       (other) =>
-        `<form action="/register"><input name="username" value="${ada}"><input type="password"><button>Register</button><button ${other}</button></form>`,
+        `<form action="/register"><input name="username" value="${ada}"><button ${other}</button><input type="password"><button>Register</button></form>`,
     ),
-    `<form><input type="email" value="${ada}"><input type="password"><button>Register</button><button>Sign in</button></form>`,
-    `<form><input type="email" value="${ada}"><button>Sign in with Google</button><input type="password"><button>Register</button></form>`,
-    // Markup breaks a label's words over lines, and sites word it their own way.
-    ...["Sign\n  up", "Create\n an  account", "Create your account", "Create a new account"].map(
+    // Markup breaks a label's words over lines and elements, and sites word it their own way.
+    ...[
+      "Sign\n  up",
+      "Create\n an  account",
+      "Create your account",
+      "Create a new account",
+      "Register and sign\n in",
+      "<span>Register</span><span>now</span>",
+      "Register<b>now</b>",
+    ].map(
       (label) =>
         `<form><input type="email" value="${ada}"><input type="password"><button>${label}</button></form>`,
     ),
@@ -191,16 +204,24 @@ it("takes a page's own username only from one plain sign-in form, when reported 
       false,
     ]);
   }
-  // Nor on a sign-up page whose form doesn't say so; one that says it signs in still does.
+  // Nor on a sign-up page, by its address or its title, whatever its form says.
   {
     const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
     const before = location.href;
     using _url = { [Symbol.dispose]: () => happy.setURL(before) };
     happy.setURL(new URL("/register", before).href);
-    using plain = show(signIn.replace("Sign in", "Continue").replace("/login", "/next"));
-    expect([plain.named(), plain.fill(), plain.holdsSecret()]).toEqual([undefined, false, false]);
-    using signsIn = show(signIn);
-    expect(signsIn.named()).toBe(ada);
+    for (const html of [signIn, signIn.replace("Sign in", "Continue").replace("/login", "/next")]) {
+      using tab = show(html);
+      expect([tab.named(), tab.fill(), tab.holdsSecret()]).toEqual([undefined, false, false]);
+    }
+  }
+  {
+    using _title = { [Symbol.dispose]: () => (document.title = "") };
+    document.title = "Create your account";
+    using titled = show(signIn);
+    expect([titled.named(), titled.fill()]).toEqual([undefined, false]);
+    document.title = "Sign in to your account";
+    expect(titled.named()).toBe(ada);
   }
   // Only its own form's "Remember me" is ticked.
   {
@@ -211,15 +232,6 @@ it("takes a page's own username only from one plain sign-in form, when reported 
     expect(tab.fill()).toBe(true);
     const boxes = [...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
     expect(boxes.map((box) => box.checked)).toEqual([false, true]);
-  }
-  // A form that signs in and up is a sign-in.
-  {
-    using tab = show(signIn.replace("</form>", "<button>Create account</button></form>"));
-    expect([tab.named(), tab.fill()]).toEqual([ada, true]);
-    using byPassword = show(
-      signIn.replace("Sign in", "Sign\n in with password").replace("/login", "/register"),
-    );
-    expect(byPassword.named()).toBe(ada);
   }
   // The same document changes after it was reported: the late password goes nowhere.
   for (const change of [
