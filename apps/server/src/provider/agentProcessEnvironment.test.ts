@@ -1,4 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- One test starts a real child process.
+import * as NodeChildProcess from "node:child_process";
+
 import { describe, expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   agentProcessEnvironment as buildEnvironment,
@@ -187,10 +191,21 @@ describe("agent process environment", () => {
     );
     expect(merged).toEqual(env);
     // Windows: one variable per case-insensitive name, never a masked duplicate.
-    const windows = withoutInheritedEnvironment({ Path: "C:\\bin" }, "win32", {
-      PATH: "C:\\bin",
-      T3CODE_PORT: "1",
-    });
-    expect(windows).toEqual({ Path: "C:\\bin", T3CODE_PORT: undefined });
+    const parent = { PATH: "C:\\old", LAB_MODE: "inherited", T3CODE_PORT: "1" };
+    const windows = withoutInheritedEnvironment(
+      { Path: "C:\\bin", lab_mode: "configured" },
+      "win32",
+      parent,
+    );
+    expect(windows).toEqual({ PATH: "C:\\bin", LAB_MODE: "configured", T3CODE_PORT: undefined });
+    // What a real child gets from Node there.
+    if (HostProcess.Platform.defaultValue() === "win32") {
+      const child = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["-p", "[process.env.lab_mode, process.env.T3CODE_PORT].join()"],
+        { env: { ...parent, ...windows }, encoding: "utf8" },
+      );
+      expect(child.stdout.trim()).toBe("configured,");
+    }
   });
 });

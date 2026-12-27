@@ -69,7 +69,17 @@ export const withoutInheritedEnvironment = (
     Object.entries(env).flatMap(([name, value]) => (value === undefined ? [] : [normalize(name)])),
   );
   const masked: NodeJS.ProcessEnv = {};
-  for (const name of Object.keys(inherited))
+  const given = { ...env };
+  for (const name of Object.keys(inherited)) {
     if (!kept.has(normalize(name))) masked[name] = undefined;
-  return { ...masked, ...env };
+    else if (given[name] === undefined) {
+      // Windows: of two spellings Node passes on the first in sort order, even if `undefined`.
+      const spelled = Object.keys(given).filter(
+        (other) => given[other] !== undefined && normalize(other) === normalize(name),
+      );
+      given[name] = given[spelled[0]!];
+      for (const other of spelled) delete given[other];
+    }
+  }
+  return { ...masked, ...given };
 };
