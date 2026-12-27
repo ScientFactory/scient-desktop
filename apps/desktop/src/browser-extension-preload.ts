@@ -1,11 +1,15 @@
 // Runs in extension pages and workers, and on the Chrome Web Store; other web pages get nothing.
 import { contextBridge, ipcRenderer } from "electron";
 
+import { BROWSER_EXTENSIONS_SENDER_TAB_CHANNEL } from "./ipc/channels.ts";
 import { makeStorePageApi, STORE_ORIGIN } from "./scient/browserExtensions/storePage.ts";
 
 /** A toolbar icon as pictures, sent the way the library sends one. Its name is checked there. */
 const sendIcon = (id: string, details: object) =>
   ipcRenderer.invoke("crx-msg", id, "browserAction.setIcon", details).then(() => undefined);
+/** Scient's account of a tab, at once: a message's listeners run as it arrives. `false`: no tab. */
+const senderTab = (id: unknown): object | false | null =>
+  ipcRenderer.sendSync(BROWSER_EXTENSIONS_SENDER_TAB_CHANNEL, id) as object | false | null;
 
 const ownPage =
   process.type === "service-worker" || location.href.startsWith("chrome-extension://");
@@ -16,16 +20,18 @@ if (ownPage && process.contextIsolated) {
   require("./scient/browserExtensions/preloadFirst.ts");
   require("electron-chrome-extensions/preload");
   contextBridge.executeInMainWorld({
-    args: [sendIcon],
-    func: (send: typeof sendIcon) => {
+    args: [sendIcon, senderTab],
+    func: (send: typeof sendIcon, tabOf: typeof senderTab) => {
       type Pixels = ImageData | Record<string, ImageData>;
-      type Icon = { imageData?: Pixels | null };
+      type Icon = { imageData?: Pixels | null; path?: unknown };
+      type Button = { setIcon?: (icon: Icon, done?: () => void) => unknown };
       type Api = Record<string, unknown> & {
-        runtime?: {
+        runtime?: Record<string, unknown> & {
           id?: string;
           getManifest?: () => { permissions?: unknown; manifest_version?: number };
         };
-        action?: { setIcon?: (icon: Icon, done?: () => void) => unknown };
+        action?: Button;
+        browserAction?: Button;
       };
       const page = globalThis as unknown as { chrome?: Api; scientFreeze?: typeof Object.freeze };
       if (page.scientFreeze) Object.freeze = page.scientFreeze;
@@ -146,12 +152,88 @@ if (ownPage && process.contextIsolated) {
           return (kept.get(this)?.all.size ?? 0) > 0;
         };
       }
+      // What a message says of the tab it came from is Electron's: the tab's id, address and title,
+      // with every tab in window 0 and none in front, and a popup counted as a tab. Scient's account
+      // of the tab goes over it before a listener hears the message; a page that is no tab has
+      // none, as in Chrome.
+      const told = new WeakSet<object>();
+      const whole = (sender: unknown) => {
+        const from = sender as { tab?: { id?: unknown } } | null | undefined;
+        if (!from?.tab || told.has(from)) return;
+        told.add(from);
+        const tab = tabOf(from.tab.id);
+        if (tab) Object.assign(from.tab, tab);
+        else if (tab === false) delete from.tab;
+      };
+      type Messages = {
+        addListener: (listener: Listener, ...rest: unknown[]) => void;
+        removeListener: (listener: Listener) => void;
+        hasListener: (listener: Listener) => boolean;
+      };
+      const senders: ReadonlyArray<readonly [string, (args: ReadonlyArray<unknown>) => unknown]> = [
+        ["onMessage", (args) => args[1]],
+        ["onMessageExternal", (args) => args[1]],
+        ["onConnect", ([port]) => (port as { sender?: unknown } | undefined)?.sender],
+        ["onConnectExternal", ([port]) => (port as { sender?: unknown } | undefined)?.sender],
+      ];
+      for (const [name, senderOf] of senders) {
+        const heard = chrome.runtime?.[name] as Messages | undefined;
+        if (typeof heard?.addListener !== "function") continue;
+        const { addListener, removeListener, hasListener } = heard;
+        const given = new Map<Listener, Listener>();
+        heard.addListener = (listener, ...rest) => {
+          if (typeof listener !== "function") return addListener.call(heard, listener, ...rest);
+          const mine =
+            given.get(listener) ??
+            function (this: unknown, ...args: unknown[]) {
+              try {
+                whole(senderOf(args));
+              } catch {
+                // The message is heard as Electron gave it.
+              }
+              return listener.apply(this, args) as void;
+            };
+          given.set(listener, mine);
+          addListener.call(heard, mine, ...rest);
+        };
+        heard.removeListener = (listener) => {
+          const mine = given.get(listener);
+          if (!mine) return;
+          removeListener.call(heard, mine);
+          given.delete(listener);
+        };
+        heard.hasListener = (listener) => {
+          const mine = given.get(listener);
+          return mine ? hasListener.call(heard, mine) : false;
+        };
+      }
+      // An icon's file is named as a page names any file: from where the page is, or by its whole
+      // address. The library takes a path from the package's top, so each becomes one.
+      const fromTop = (path: unknown) => {
+        if (typeof path !== "string") return path;
+        try {
+          const url = new URL(path, location.href);
+          return url.origin === location.origin ? decodeURIComponent(url.pathname) : path;
+        } catch {
+          return path;
+        }
+      };
+      const named = (path: unknown) =>
+        path && typeof path === "object"
+          ? Object.fromEntries(Object.entries(path).map(([size, one]) => [size, fromTop(one)]))
+          : fromTop(path);
+      const id = chrome.runtime?.id;
+      const version = chrome.runtime?.getManifest?.().manifest_version;
+      const { browserAction } = chrome;
+      const byPath = browserAction?.setIcon;
+      if (browserAction && byPath && version !== 3)
+        browserAction.setIcon = (icon, ...rest) =>
+          byPath(icon?.path === undefined ? icon : { ...icon, path: named(icon.path) }, ...rest);
       // The library drops an icon given as pixels, and the button would be blank. The pixels go as
       // pictures instead, which it draws.
       const { action } = chrome;
-      const id = chrome.runtime?.id;
       const asGiven = action?.setIcon;
-      if (action && asGiven && id && chrome.runtime?.getManifest?.().manifest_version === 3) {
+      if (action && asGiven && id && version === 3) {
         const picture = async (pixels: ImageData) => {
           const canvas = new OffscreenCanvas(pixels.width, pixels.height);
           canvas.getContext("2d")?.putImageData(pixels, 0, 0);
@@ -172,6 +254,7 @@ if (ownPage && process.contextIsolated) {
             refused = error ?? new TypeError("An icon's details can't be copied");
           }
           const pixels = given.imageData;
+          if (given.path !== undefined) given.path = named(given.path);
           const sent = earlier.then(async () => {
             if (refused) throw refused;
             // None given, not one that is no pixels: that would blank the button.

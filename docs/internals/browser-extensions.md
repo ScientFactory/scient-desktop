@@ -49,6 +49,9 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
   would be blank. Icons go in the order they were set, each as it was given then: the details are
   copied when the call is made, pixels included. A tab's own icon that still can't be drawn shows
   the one every tab has.
+- An icon's file is named as a page names any file: from the folder the page is in, or by its
+  whole `chrome-extension://` address, which is how Zotero names its own. The library takes a path
+  from the package's top, so the preload makes each one of those.
 - A page of an extension that Scient opens for its own work (clearing storage, setting rules) gets
   ten seconds. An extension whose process crashed never answers.
 
@@ -149,6 +152,17 @@ In extension pages and workers the preload also:
 - keeps the listeners of the library's events itself, and gives the library one that calls them.
   The library's own throw at `hasListener` (Zotero asks as it starts, before it sets its icon),
   go on calling a listener that was removed, and call one twice that was added twice.
+- completes the tab a message came from (`sender.tab` of `runtime.onMessage` and `onConnect`).
+  Electron fills in its id, address and title and nothing else: every tab is in window 0 and none
+  is in front, and a popup counts as a tab. Zotero sets its button only for the tab in front, so
+  the button never followed the page. Before a listener hears the message, the preload asks the
+  main process for the tab as Scient knows it, and waits for the answer: listeners run as the
+  message arrives, so the answer can't come later. A popup or background page has no tab, as in
+  Chrome. A web page that is not a tab yet keeps what Electron said. One message costs about
+  0.06 ms more.
+
+A tab's `index` is its place among its window's tabs, in `tabs.get`, `tabs.query` and messages
+alike. The library has none (-1), and numbered a query's results by where each came in the answer.
 
 An offscreen document gets none of this, nor the library's APIs: it has no world of its own for
 the preload, and Chrome gives it `chrome.runtime` alone.

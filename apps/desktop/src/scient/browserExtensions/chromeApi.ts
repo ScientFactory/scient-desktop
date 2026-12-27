@@ -12,8 +12,17 @@ import {
   watchPreviewTabs,
   type PreviewTab,
 } from "../multiWindow/previewTabs.ts";
+import { BROWSER_EXTENSIONS_SENDER_TAB_CHANNEL } from "../../ipc/channels.ts";
 import { answerWithRules } from "../../preview/sessionWebRequest.ts";
-import { answerFor, eventFor, refusal, seesTab, siteOf, type Asker } from "./access.ts";
+import {
+  answerFor,
+  eventFor,
+  refusal,
+  seesTab,
+  siteOf,
+  withoutPage,
+  type Asker,
+} from "./access.ts";
 import { grantsOf, mayHave } from "./permissions.ts";
 import { inExtensionPage, setRequestRules, writeRulesExtension } from "./requestRules.ts";
 import { matchesWindowQuery, splitWindowQuery, type WindowQuery } from "./tabQuery.ts";
@@ -159,6 +168,42 @@ function checkListenerCalls(delegate: Delegate) {
     Electron.ipcMain.on(channel, own);
     delegate[key] = own;
   }
+}
+
+/** Each session's account of the tab a message came from; `false` for a page that is no tab. */
+const senderTabs = new WeakMap<Electron.Session, (id: unknown) => object | false | null>();
+let answersPages = false;
+/**
+ * Electron tells an extension the id, address and title of the tab a message came from, and no
+ * more: every tab is in window 0 and none is in front, and a popup counts as a tab. The page or
+ * worker that hears the message asks here for the rest as it arrives (`browser-extension-preload.ts`).
+ */
+function answerSenderTabs(session: Electron.Session, find: (id: unknown) => object | false | null) {
+  // Always an answer: the page or worker that asked waits for it.
+  const tabOf = (id: unknown) => {
+    try {
+      return find(id);
+    } catch {
+      return null;
+    }
+  };
+  senderTabs.set(session, tabOf);
+  const listening = new WeakSet<object>();
+  session.serviceWorkers.on("running-status-changed", ({ runningStatus, versionId }) => {
+    if (runningStatus !== "starting") return;
+    const worker = session.serviceWorkers.getWorkerFromVersionID(versionId);
+    if (!worker?.scope.startsWith("chrome-extension://") || listening.has(worker)) return;
+    listening.add(worker);
+    worker.ipc.on(BROWSER_EXTENSIONS_SENDER_TAB_CHANNEL, (event, id: unknown) => {
+      event.returnValue = tabOf(id);
+    });
+  });
+  if (answersPages) return;
+  answersPages = true;
+  Electron.ipcMain.on(BROWSER_EXTENSIONS_SENDER_TAB_CHANNEL, (event, id: unknown) => {
+    const own = event.senderFrame?.url.startsWith("chrome-extension://");
+    event.returnValue = (own ? senderTabs.get(event.sender.session)?.(id) : null) ?? null;
+  });
 }
 
 /** The extension APIs for one browser session. A session has one, kept for as long as it lives. */
@@ -316,12 +361,30 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   // Answers come from the page as it is now. The cache stays the last state told to extensions,
   // which `tabs.onUpdated` compares against.
   const told = store.tabDetailsCache as Map<number, TabDetails>;
+  /** Where a page is among its window's: the library has no place for a tab. */
+  const placeOf = (page: Electron.WebContents | undefined) => {
+    const window = page && windowOf(page);
+    return page
+      ? pages()
+          .filter((each) => windowOf(each) === window)
+          .indexOf(page)
+      : -1;
+  };
   api.tabs.getTabDetails = (page) => {
     const before = told.get(page.id);
     const now = api.tabs.createTabDetails(page);
     if (before) told.set(page.id, before);
+    now.index = placeOf(page);
     return now;
   };
+  answerSenderTabs(session, (id) => {
+    const page = pages().find((each) => each.id === id);
+    if (page) return withoutPage({ ...api.tabs.getTabDetails(page) });
+    // A popup, a background page: a page of an extension's that is in no tab. A web page that is
+    // not a tab yet keeps what Electron said of it.
+    const other = typeof id === "number" ? Electron.webContents.fromId(id) : undefined;
+    return other?.getURL().startsWith("chrome-extension://") ? false : null;
+  });
   const describeWindow = api.windows.createWindowDetails.bind(api.windows);
   api.windows.createWindowDetails = (window) => {
     const details = describeWindow(window);
@@ -378,14 +441,22 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       const asker = askerOf(event.extension);
       // Asking by address or title would otherwise tell it which pages are open.
       const byPage = query.url !== undefined || query.title !== undefined;
-      return api.tabs
-        .query(event, rest)
-        .filter(
-          ({ id, windowId, url = "" }) =>
-            matchesWindowQuery(windows, windowId, last, ownWindow(windowId) ? "popup" : "normal") &&
-            (!byPage || seesTab(asker, id, url)),
-        )
-        .map((tab, index) => ({ ...tab, index }));
+      return (
+        api.tabs
+          .query(event, rest)
+          .filter(
+            ({ id, windowId, url = "" }) =>
+              matchesWindowQuery(
+                windows,
+                windowId,
+                last,
+                ownWindow(windowId) ? "popup" : "normal",
+              ) &&
+              (!byPage || seesTab(asker, id, url)),
+          )
+          // The library numbers the ones it found, whichever they were.
+          .map((tab) => ({ ...tab, index: placeOf(pages().find(({ id }) => id === tab.id)) }))
+      );
     },
     "tabs.create": async ({ extension }, details: { url?: string } = {}) =>
       api.tabs.getTabDetails((await openTab(extension, details.url))[0]),

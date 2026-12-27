@@ -49,7 +49,7 @@ const reachesCookie = ({ manifest }: Asker, cookie: Cookie | undefined) =>
     `${cookie?.secure ? "https" : "http"}://${(cookie?.domain ?? "").replace(/^\./, "")}${cookie?.path ?? "/"}`,
   );
 
-const withoutPage = (tab: Record<string, unknown>) =>
+export const withoutPage = (tab: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(tab).filter(([key]) => !PAGE_FIELDS.includes(key)));
 /** Tabs, alone, listed or inside their windows, without the pages it may not know. */
 function withoutPages(asker: Asker, value: unknown): unknown {

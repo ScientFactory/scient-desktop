@@ -202,6 +202,8 @@ export const BROWSER_EXTENSIONS_CHANNEL = "scient:browser-extensions";
 export const BROWSER_EXTENSIONS_CHANGED_CHANNEL = "scient:browser-extensions:changed";
 /** From the Chrome Web Store's page in a tab, not from the app's own windows. */
 export const BROWSER_EXTENSIONS_STORE_CHANNEL = "scient:browser-extensions:store";
+/** From an extension's own page or worker: the tab a message came from, answered at once. */
+export const BROWSER_EXTENSIONS_SENDER_TAB_CHANNEL = "scient:browser-extensions:sender-tab";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — spelling dictionaries follow the language being written.
 export const NOTE_SPELLING_SAMPLE_CHANNEL = "scient:spelling:note-sample";
