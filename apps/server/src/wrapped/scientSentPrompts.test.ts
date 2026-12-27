@@ -47,9 +47,9 @@ describe("promptsSentHere", () => {
       // The same word sent twice, at different moments.
       prompt("a", "2026-09-07T05:40:00.000Z", "2026-09-07T05:48:10.123Z", "yes"),
       prompt("a", "2026-09-07T05:40:00.000Z", "2026-09-07T05:49:30.000Z", "yes"),
-      // The same moment in two threads, with different text.
+      // The same moment in other threads, with another length or another first character.
       prompt("b", "2026-09-07T05:41:00.000Z", "2026-09-07T05:48:10.123Z", "no"),
-      prompt("c", "2026-09-07T05:42:00.000Z", "2026-09-07T05:48:10.123Z", "yet"),
+      prompt("c", "2026-09-07T05:42:00.000Z", "2026-09-07T05:48:10.123Z", "now"),
     ];
 
     expect(promptsSentHere(rows)).toHaveLength(4);
