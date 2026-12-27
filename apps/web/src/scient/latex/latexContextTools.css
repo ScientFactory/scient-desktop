@@ -22,6 +22,27 @@
   min-width: 0;
   max-width: 60%;
 }
+/* Fields shown in the footer itself keep their width. Where the caret is gives way first; a count
+   that no longer fits whole wraps out of the one line shown. */
+.scient-latex-reader-footer:has(.scient-latex-context-tools[data-inline]) {
+  .scient-document-footer-options {
+    flex: 1 1 auto;
+  }
+  .scient-document-footer-status {
+    flex: 0 1000 auto;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    justify-content: flex-end;
+    min-width: 0;
+    height: 1lh;
+    overflow: hidden;
+    line-height: 1.4;
+  }
+  .scient-document-footer-position {
+    flex: 1 1 0;
+    max-width: max-content;
+  }
+}
 .scient-latex-context-inspector {
   position: absolute;
   z-index: 60;
@@ -174,6 +195,12 @@
   height: var(--scient-document-footer-control-height, 28px);
   white-space: nowrap;
   font: var(--scient-document-footer-font-size, 11px)/16px var(--font-sans);
+}
+@container scient-document-footer (max-width: 500px) {
+  .scient-latex-context-tools[data-inspector][data-inline]
+    .scient-latex-context-toolbar[data-context-presentation="inline"]:not([hidden]) {
+    gap: 2px;
+  }
 }
 .scient-latex-context-tools[data-inspector][data-inline]
   .scient-latex-context-toolbar[data-context-presentation="inline"]
