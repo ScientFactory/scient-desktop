@@ -118,6 +118,8 @@ const makeStartFixture = Effect.fnUntraced(function* (
   const instanceId = ProviderInstanceId.make(driver);
   const checkpointScopeId = CheckpointScopeId.make("scope:skill-start");
   const messageId = MessageId.make("message:skill-start");
+  // The previous provider never answered. The new provider has the history as text,
+  // so only the image from the previous request still needs to travel with the prompt.
   const missed = command?.context === "image";
   const priorThread = ProviderThreadId.make("previous");
   const prior = makeRun(threadId, RunId.make("previous"), now, {
@@ -308,7 +310,7 @@ const makeStartFixture = Effect.fnUntraced(function* (
       ...run,
       id: RunId.make("run:skill-steer"),
       userMessageId: steerId,
-      ordinal: 2,
+      ordinal: run.ordinal + 1,
       status: "queued" as const,
       steerWhenReadyRunId: runId,
     };
@@ -683,25 +685,36 @@ it.effect.each(["unchanged", "edit", "cancel"] as const)(
     }).pipe(provideFixture),
 );
 
-it.effect("defers history and the skill catalog when OpenCode runs a grouped command", () =>
-  Effect.gen(function* () {
-    const text = "/git/hello WORLD";
-    const fixture = yield* makeStartFixture(undefined, { text, context: true, live: true });
-    yield* fixture.start;
-    assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
-    assert.deepEqual(fixture.commands, [text]);
-    assert.deepEqual(fixture.catalogDelivery, []);
-  }).pipe(provideFixture),
+it.effect.each([true, "image"] as const)(
+  "defers pending context and the skill catalog when OpenCode runs a grouped command: %s",
+  (context) =>
+    Effect.gen(function* () {
+      const text = "/git/hello WORLD";
+      const fixture = yield* makeStartFixture(undefined, { text, context, live: true });
+      yield* fixture.start;
+      assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
+      assert.deepEqual(fixture.commands, [text]);
+      assert.deepEqual(fixture.catalogDelivery, []);
+      if (context === "image") assert.deepEqual(fixture.files, ["missed.png"]);
+    }).pipe(provideFixture),
 );
 
-it.effect.each(["plain", "selected", "steer", "image"] as const)(
-  "without pending history a cached grouped command loses only the catalog: %s",
-  (kind) =>
+it.effect.each([
+  ["plain", false],
+  ["selected", false],
+  ["steer", false],
+  ["image", false],
+  ["selected", true],
+  ["steer", true],
+  ["image", true],
+] as const)(
+  "without inline history a cached grouped command loses only the catalog: %s, recovered image: %s",
+  ([kind, recovered]) =>
     Effect.gen(function* () {
       const text = "/git/hello WORLD";
       const fixture = yield* makeStartFixture(kind === "steer" ? "unchanged" : undefined, {
         text,
-        context: false,
+        context: recovered ? "image" : false,
         live: true,
         selected: kind === "selected",
         image: kind === "image",
@@ -715,7 +728,10 @@ it.effect.each(["plain", "selected", "steer", "image"] as const)(
       assert.include(offered, text);
       if (kind === "selected") assert.include(offered, "selected by the user");
       if (kind === "steer") assert.include(offered, "Do this too");
-      if (kind === "image") assert.deepEqual(fixture.files, ["diagram.png"]);
+      assert.deepEqual(fixture.files, [
+        ...(recovered ? ["missed.png"] : []),
+        ...(kind === "image" ? ["diagram.png"] : []),
+      ]);
       if (kind === "plain") assert.equal(offered, text);
     }).pipe(provideFixture),
 );
@@ -745,29 +761,5 @@ it.effect.each([
       assert.include(offered, "[Scient skills for this turn");
       if (selected) assert.include(offered, "selected by the user");
       assert.deepEqual(fixture.catalogDelivery, ["delivered"]);
-    }).pipe(provideFixture),
-);
-
-it.effect.each([false, true])(
-  "a recovered image without inline history preserves grouped command delivery, selection: %s",
-  (selected) =>
-    Effect.gen(function* () {
-      const text = "/git/hello WORLD";
-      const fixture = yield* makeStartFixture(undefined, {
-        text,
-        context: "image",
-        live: true,
-        selected,
-      });
-      yield* fixture.start;
-      assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
-      assert.deepEqual(fixture.files, ["missed.png"]);
-      assert.deepEqual(fixture.commands, selected ? [] : [text]);
-      if (selected) {
-        const offered = (yield* fixture.offeredText)!;
-        assert.include(offered, "selected by the user");
-        assert.notInclude(offered, "[Scient skills for this turn");
-        assert.deepEqual(fixture.catalogDelivery, ["dropped"]);
-      }
     }).pipe(provideFixture),
 );
