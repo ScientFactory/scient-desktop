@@ -4,6 +4,7 @@
  */
 import type { MathfieldElement } from "mathlive";
 import { describe, expect, it } from "vite-plus/test";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { mathInputPlace } from "./mathFieldInputPlace";
 import {
   latexMathTokenKeys,
@@ -170,7 +171,20 @@ describe("mapping a field edit onto the authored formula", () => {
 
   // The spellings are MathLive's own, before and after the keys. Only the inserted tokens are
   // written: what a new fraction or script encloses keeps the author's bytes.
-  it.each([
+  const half = r`\frac{1}{2}`;
+  const nested = r`\frac{1}{\frac{3}{2}}`;
+  const nestedSpelling = r`\frac{1}{\frac32}`;
+  const nestedEdited = r`\frac{1}{\frac{3}{27}}`;
+  const aligned = "x &= \\frac{1}{2} \\\\\n y &= \\frac{1}{2}";
+  const alignedEdited = "x &= \\frac{1}{2} \\\\\n y &= \\frac{1}{27}";
+  const alignedSpelling = r`x & =\frac12\\ y & =\frac12`;
+  const alignedEditedSpelling = r`x & =\frac12\\ y & =\frac{1}{27}`;
+  const matrix =
+    "\\vect p = \\begin{pmatrix}\n \\tfrac12&\\tfrac12\\\\[2pt]\n \\tfrac14&\\tfrac14\n\\end{pmatrix}";
+  const matrixSpelling = r`\vectp=\begin{pmatrix}\tfrac12 & \tfrac12\\[2 pt] \tfrac14 & \tfrac14\end{pmatrix}`;
+  const twoCells = (text: string) =>
+    text.replace("\\tfrac12", "\\tfrac{1}{23}").replace("\\tfrac14", "\\tfrac{1}{4d}");
+  it.each<[string, string, string, string | null]>([
     ["a", "a", r`\frac{a}{2}`, r`\frac{a}{2}`],
     ["a + b", "a+b", r`a+\frac{b}{2}`, r`a + \frac{b}{2}`],
     ["a", "a", r`\frac{af\left(x\right)}{2}`, r`\frac{af\left(x\right)}{2}`],
@@ -201,18 +215,68 @@ describe("mapping a field edit onto the authored formula", () => {
     [r`\vect{v}`, r`\vect{v}`, r`\vect{v}_1`, r`\vect{v}_1`],
     // Undone again, the wrapper goes and its content stays.
     [r`\frac{a + b}{2}`, r`\frac{a+b}{2}`, "a+b", "a + b"],
-  ])("saves %s, spelled %s, edited to %s", (authored, baseline, next, saved) => {
-    expect(narrowMathFieldEdit(authored, baseline, next)).toBe(saved);
-  });
-
-  it("refuses a wrapper whose place in the source is not certain", () => {
+    // One denominator of a repeated row, and back; the whole old grid must agree.
+    [aligned, alignedSpelling, alignedEditedSpelling, alignedEdited],
+    [alignedEdited, alignedEditedSpelling, alignedSpelling, aligned],
+    [aligned.replace("y", "z"), alignedSpelling, alignedEditedSpelling, null],
+    // Two cells at once, keeping the macro, the row spacing and the equal cells beside them.
+    [matrix, matrixSpelling, twoCells(matrixSpelling), twoCells(matrix)],
+    [twoCells(matrix), twoCells(matrixSpelling), matrixSpelling, matrix],
+    [matrix.replace("12", "17"), matrixSpelling, twoCells(matrixSpelling), null],
+    [matrix.replace("12", "12x"), matrixSpelling, twoCells(matrixSpelling), null],
+    [matrix.replace("12", "1% keep\n2"), matrixSpelling, twoCells(matrixSpelling), null],
+    // The second of two equal shorthand fractions.
+    [
+      r`\tfrac12 + \tfrac12`,
+      r`\tfrac12+\tfrac12`,
+      r`\tfrac12+\tfrac{1+x}{2}`,
+      r`\tfrac12 + \tfrac{1+x}{2}`,
+    ],
+    [r`\tfrac12 + \tfrac12`, r`\tfrac12+\tfrac12`, r`\tfrac12+\tfrac{1+x}{2`, null],
+    // A braced digit fraction MathLive spells compactly.
+    [half, r`\frac12`, r`\frac{1}{27}`, r`\frac{1}{27}`],
+    [r`\frac{1}{27}`, r`\frac{1}{27}`, r`\frac12`, half],
+    [half, r`\frac12`, r`\frac72`, r`\frac{7}{2}`],
+    [half, r`\frac13`, r`\frac{1}{27}`, null],
+    ["x+" + half, r`\frac12`, r`\frac{1}{27}`, null],
+    [half + "%note", r`\frac12`, r`\frac{1}{27}`, null],
+    // The same inside another fraction.
+    [nested, nestedSpelling, nestedEdited, nestedEdited],
+    [nestedEdited, nestedEdited, nestedSpelling, nested],
+    [nested, nestedSpelling.replace("32", "42"), nestedEdited, null],
+    [nested, nestedSpelling, r`\frac{\frac{3}{27}}{1}`, null],
+    [nested + "% keep", nestedSpelling, nestedEdited, null],
+    ["a+" + nested, "a+" + nestedSpelling, "a+" + nestedEdited, "a+" + nestedEdited],
+    [
+      r`\frac{\frac{1}{2}}{\frac{1}{2}}`,
+      r`\frac{\frac12}{\frac12}`,
+      r`\frac{\frac12}{\frac{1}{27}}`,
+      r`\frac{\frac{1}{2}}{\frac{1}{27}}`,
+    ],
     // Either `x` could be the one enclosed, and the source spaces them differently.
-    expect(narrowMathFieldEdit("x  x x", "xxx", r`\frac{x}{2}x`)).toBeNull();
+    ["x  x x", "xxx", r`\frac{x}{2}x`, null],
     // The author's own group is not in the field's spelling.
-    expect(narrowMathFieldEdit("{a} + b", "a+b", r`\frac{a}{2}+b`)).toBeNull();
+    ["{a} + b", "a+b", r`\frac{a}{2}+b`, null],
     // A formula with a comment, or one the field does not spell token by token.
-    expect(narrowMathFieldEdit("a % note\n+ b", "a+b", r`a+\frac{b}{2}`)).toBeNull();
-    expect(narrowMathFieldEdit("a + c", "a+b", r`\frac{a}{2}+b`)).toBeNull();
+    ["a % note\n+ b", "a+b", r`a+\frac{b}{2}`, null],
+    ["a + c", "a+b", r`\frac{a}{2}+b`, null],
+  ])(
+    "maps %j, spelled %j and edited to %j, to its source or refuses",
+    (authored, baseline, next, saved) => {
+      expect(narrowMathFieldEdit(authored, baseline, next)).toBe(saved);
+    },
+  );
+
+  it("reaches the physical digit of a nested fraction in the document", () => {
+    const text = "Earlier.\n\nThe text\n\\[\n  T_n = \\frac{n}{\\frac{3}{2}}.\n\\]\n\nLater.";
+    const doc = projectLatexVisualDocument(text);
+    const next = structuredClone(doc.content);
+    const math = next.content!.find((node) => node.type === "latexDisplayMath")!;
+    const before = "T_{n}=\\frac{n}{\\frac{3}{2}}.";
+    math.attrs!.tex = narrowMathFieldEdit(math.attrs!.tex, before, before.replace("{2}", "{27}"));
+    expect(applyLatexVisualDocumentChange(text, doc, next)?.source).toBe(
+      text.replace("{2}", "{27}"),
+    );
   });
 
   it("refuses an edit inside a construct MathLive spelled differently", () => {
