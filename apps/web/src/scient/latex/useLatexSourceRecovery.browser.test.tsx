@@ -171,63 +171,64 @@ describe("Source recovery without a Visual editor", () => {
     expect(_fixture.recovery.recovery?.source).toBe(newer);
     expect(readStoredRecovery(key)?.source).toBe(newer);
   });
-  it.each(["draft", "\\frac{1}{27}"])(
-    "recovers one interrupted %s over changed disk",
-    async (edit) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await mount(_fixture);
-      const unsaved = base.replace("Original", edit) + "\r\n% untouched \u{1F9ED}\n\\opaque{a}\r\n";
-      await act(async () => {
-        lease.change(unsaved, lease.getSnapshot().editVersion);
-      });
-      expect(lease.getSnapshot().pending).toBe(true);
-      window.dispatchEvent(new Event("pagehide"));
-      expect(readPersistedVisualDraft(key)?.source).toBe(unsaved);
-      expect(disk.source).toBe(base);
-      await act(async () => await _fixture.root0.rerender(null));
-      lease.release();
-      disk = { source: newer, revision: "external" };
-      lease = openLease();
-      await mount(_fixture);
-      expect(_fixture.recovery.recovery?.source).toBe(unsaved);
-      expect(_fixture.recovery.apply(base)).toBe(false);
-      expect(disk.source).toBe(newer);
-      expect(write).not.toHaveBeenCalled();
-      await act(async () => {
-        expect(_fixture.recovery.apply(newer)).toBe(true);
-      });
-      expect(_fixture.recovery.apply(newer)).toBe(false);
-      expect(lease.getSnapshot().draftSource).toBe(unsaved);
-      await act(async () => {
-        expect(await lease.flushNow()).toBe(true);
-      });
-      expect(write).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ source: unsaved, expectedRevision: "external" }),
-      );
-      expect(disk.source).toBe(unsaved);
-      expect(readStoredRecovery(key)).toBeNull();
-      expect(readPersistedVisualDraft(key)).toBeNull();
-    },
-  );
+  it("recovers one interrupted fraction with its mixed line endings over changed disk", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture);
+    const unsaved =
+      base.replace("Original", "\\frac{1}{27}") + "\r\n% untouched \u{1F9ED}\n\\opaque{a}\r\n";
+    await act(async () => {
+      lease.change(unsaved, lease.getSnapshot().editVersion);
+    });
+    expect(lease.getSnapshot().pending).toBe(true);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readPersistedVisualDraft(key)?.source).toBe(unsaved);
+    expect(disk.source).toBe(base);
+    await act(async () => await _fixture.root0.rerender(null));
+    lease.release();
+    disk = { source: newer, revision: "external" };
+    lease = openLease();
+    await mount(_fixture);
+    expect(_fixture.recovery.recovery?.source).toBe(unsaved);
+    expect(_fixture.recovery.apply(base)).toBe(false);
+    expect(disk.source).toBe(newer);
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(_fixture.recovery.apply(newer)).toBe(true);
+    });
+    expect(_fixture.recovery.apply(newer)).toBe(false);
+    expect(lease.getSnapshot().draftSource).toBe(unsaved);
+    await act(async () => {
+      expect(await lease.flushNow()).toBe(true);
+    });
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ source: unsaved, expectedRevision: "external" }),
+    );
+    expect(disk.source).toBe(unsaved);
+    expect(readStoredRecovery(key)).toBeNull();
+    expect(readPersistedVisualDraft(key)).toBeNull();
+  });
   it("retains a failed save through retry until the exact source is acknowledged", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
     await mount(_fixture);
+    const held = mine + "\r\n% held\r\n";
     write.mockRejectedValueOnce(offline);
     await act(async () => {
-      lease.change(mine, lease.getSnapshot().editVersion);
+      lease.change(held, lease.getSnapshot().editVersion);
       expect(await lease.flushNow()).toBe(false);
     });
     window.dispatchEvent(new Event("pagehide"));
-    expect(readPersistedVisualDraft(key)?.source).toBe(mine);
+    expect(readPersistedVisualDraft(key)?.source).toBe(held);
+    expect(lease.getSnapshot()).toMatchObject({ pending: true, draftSource: held });
     expect(disk.source).toBe(base);
     await act(async () => {
       expect(await lease.retry()).toBe(true);
     });
-    expect(disk.source).toBe(mine);
+    expect(disk.source).toBe(held);
+    expect(lease.getSnapshot()).toMatchObject({ pending: false, error: null });
     expect(readPersistedVisualDraft(key)).toBeNull();
   });
   it.each(["in flight", "coalesced", "second undo"])(
@@ -240,6 +241,7 @@ describe("Source recovery without a Visual editor", () => {
       const first = base.replace("Original", "\\frac{1}{27} and \\frac{1}{2}");
       const twin = base.replace("Original", "\\frac{1}{2} and \\frac{1}{27}");
       const original = base.replace("Original", "\\frac{1}{2} and \\frac{1}{2}");
+      const typedOn = base.replace("Original", "\\frac{1}{2} and \\frac{1}{278}");
       const change = (text: string) =>
         expect(lease.change(text, lease.getSnapshot().editVersion)).toBe(true);
       change(original);
@@ -259,10 +261,11 @@ describe("Source recovery without a Visual editor", () => {
         // Also exercise coalescing two consecutive accepted versions.
         expect(readPersistedVisualDraft(key)).toBeNull();
         expect(flushVisualDraft(key)).toBe(true);
-        change(twin.replace("27", "278"));
+        change(typedOn);
         if (order === "second undo") change(original);
       }
-      const active = lease.getSnapshot().draftSource;
+      const active = publishing ? twin : order === "coalesced" ? typedOn : original;
+      expect(lease.getSnapshot().draftSource).toBe(active);
       const startup = publishing ? readStartupRecovery(key, { source: active }).recovery : null;
       if (publishing) {
         expect(readPersistedVisualDraft(key)?.source).toBe(twin);
