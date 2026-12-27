@@ -673,7 +673,8 @@ const LatexSourceAttributes = Extension.create({
       {
         types: ["paragraph", "heading", "bulletList", "orderedList", "blockquote"],
         attributes: {
-          referenceLabel: { default: null, rendered: false },
+          // A label, like a star, is one heading's: the paragraph Enter starts below has neither.
+          referenceLabel: { default: null, rendered: false, keepOnSplit: false },
           sourceId: { default: null, rendered: false },
           latexCommand: {
             default: null,
@@ -689,6 +690,7 @@ const LatexSourceAttributes = Extension.create({
           unnumbered: {
             default: false,
             rendered: true,
+            keepOnSplit: false,
             renderHTML: (attributes: Record<string, unknown>) =>
               attributes.unnumbered === true ? { "data-latex-unnumbered": "" } : {},
           },
