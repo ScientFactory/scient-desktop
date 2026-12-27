@@ -1099,6 +1099,8 @@ export const OrchestrationV2Run = Schema.Struct({
   /** Policy carried from the admitted intent to its replacement start. */
   steeringRuntimePolicy: Schema.optional(OrchestrationV2ProviderRuntimePolicy),
   queueHeld: Schema.optional(Schema.Boolean),
+  // SCIENT-FORK: a user Stop owns this hold until Send or Resume. Null means unowned, absent means legacy or ineligible.
+  queueStoppedByRunId: Schema.optional(Schema.NullOr(RunId)),
   /** Captured legacy queue options; only an explicit resume grants delivery authority. */
   legacyQueue: Schema.optional(
     Schema.Struct({
@@ -2686,6 +2688,8 @@ function turnItemSchema<
       message: Schema.String,
       /** The thread whose agent asked for the stop, when a person did not. */
       stoppedBy: Schema.optional(OrchestrationV2ThreadReference),
+      // SCIENT-FORK: a user Stop also holds the queue when this request is attributed to an automatic interrupt.
+      userQueueHold: Schema.optional(Schema.Literal(true)),
       /** Set when the provider did not confirm the stop in time; clients then offer Force stop. */
       unresponsiveAt: Schema.optionalKey(timestamp),
     }),

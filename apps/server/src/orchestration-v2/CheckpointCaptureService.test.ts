@@ -218,6 +218,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
     { scenario: "legacy-missing-scope", retry: false },
     { scenario: "legacy", retry: true },
     { scenario: "stop", retry: true },
+    { scenario: "cancelled-request", retry: false },
+    { scenario: "cancelled-result", retry: true },
     { scenario: "locked", retry: true },
     { scenario: "full", retry: true },
   ] as const)("final checkpoint settlement ($scenario) retries=$retry", ({ scenario, retry }) =>
@@ -247,25 +249,26 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         readyBaseline: makeCheckpoint(threadId, scopeId, 0, now, { nodeId: rootNodeId }),
       });
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      if (scenario === "stop") {
+      const stopped = scenario === "stop" || scenario === "cancelled-result";
+      if (stopped || scenario === "cancelled-request") {
         const ids = yield* IdAllocator.IdAllocatorV2;
-        yield* projections.apply(
-          turnItemUpdatedEvent(
-            `event:${key}:stop`,
-            makeTurnItem(
-              threadId,
-              ids.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
-              now,
-              {
-                type: "run_interrupt_request",
+        for (const signal of ["interrupt-request", "interrupt-result"] as const) {
+          if (signal === "interrupt-result" && scenario !== "cancelled-result") continue;
+          yield* projections.apply(
+            turnItemUpdatedEvent(
+              `event:${key}:${signal}`,
+              makeTurnItem(threadId, ids.derive.runSignalTurnItem({ runId, signal }), now, {
+                type:
+                  signal === "interrupt-request" ? "run_interrupt_request" : "run_interrupt_result",
                 runId,
                 nodeId: rootNodeId,
                 providerThreadId,
+                status: signal === "interrupt-request" && stopped ? "completed" : "cancelled",
                 message: "Stopped by user",
-              },
+              }),
             ),
-          ),
-        );
+          );
+        }
       }
       const sink = yield* EventSink.EventSinkV2;
       const capture = CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
@@ -320,10 +323,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               Effect.flip,
             );
       assert.equal(isCheckpointSettlementPending(failure), retry);
-      if (retry) yield* capture;
+      const retryAfterRejection = retry || scenario === "cancelled-request";
+      if (retryAfterRejection) yield* capture;
       const { run } = yield* projections.getCheckpointCaptureContext(threadId, { runId, scopeId });
-      assert.equal(run?.status, scenario === "stop" ? "interrupted" : "completed");
-      if (retry) {
+      assert.equal(run?.status, stopped ? "interrupted" : "completed");
+      if (retryAfterRejection) {
         const { checkpoints } = yield* projections.getThreadRecords(threadId, ["checkpoints"]);
         assert.equal(checkpoints.find((entry) => entry.id === run?.checkpointId)?.status, "error");
       } else {
