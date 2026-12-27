@@ -434,7 +434,7 @@ export class MarkdownPersistenceRegistry {
       snapshot.authorizedCurrentReview !== null ||
       snapshot.attention !== null ||
       snapshot.currentMissing ||
-      (snapshot.conflict && isManuscript(entry.target.relativePath)) ||
+      snapshot.conflict !== null ||
       this.options.keepsCheckpoint?.(entry.target) !== false
     )
       return snapshot;
@@ -748,7 +748,9 @@ export class MarkdownPersistenceRegistry {
         : {}),
       reconcile,
       trackSourceChanges: this.options.tracksSourceChanges?.(target) ?? true,
-      keepLocalOverConflicts: this.options.keepLocalOverConflicts ?? true,
+      // Only Markdown writes one version over the other; the rest leave the file and ask.
+      keepLocalOverConflicts:
+        reconcile === reconcileMarkdownDocument && (this.options.keepLocalOverConflicts ?? true),
       source: initial.contents,
       revision: initial.revision,
       ...(draftSource === undefined ? {} : { draftSource }),

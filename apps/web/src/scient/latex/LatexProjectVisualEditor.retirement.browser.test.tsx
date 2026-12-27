@@ -1142,7 +1142,7 @@ describe("retiring the project's recovery copy", () => {
   });
 
   it.each([path, "one.tex"])(
-    "takes edits in every file while %s waits on a conflict, and still offers the outside version",
+    "takes edits in every file while %s waits on a conflict, and leaves that file as it is",
     async (held) => {
       await using fixture = await setup();
       disk.set(path, { source: tex("Root.\n\n\\input{one}\n\n\\input{two}"), revision: "r1" });
@@ -1171,9 +1171,9 @@ describe("retiring the project's recovery copy", () => {
       await editCurrent(`${passage}, mine.`, `${passage}, mine too.`);
       const mine = theirs.replace("theirs", "mine too");
       expect(conflicted.getSnapshot().draftSource).toBe(mine);
-      await act(async () => acknowledge());
-      expect(disk.get(held)!.source).toBe(mine);
-      expect(conflicted.getSnapshot()).toMatchObject({ conflict: null, recoverySource: theirs });
+      await settle(5000);
+      expect(disk.get(held)!.source).toBe(theirs);
+      expect(conflicted.getSnapshot()).toMatchObject({ conflict, draftSource: mine });
     },
   );
 

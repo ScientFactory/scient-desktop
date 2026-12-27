@@ -213,6 +213,43 @@ describe("Markdown persistence feedback", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it.each(["Use the file", "Keep my draft"])(
+    "asks about typing held back from a changed text file: %s",
+    async (choice) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+      const write = vi.fn(async () => ({ revision: "written" }));
+      const coordinator = new DocumentPersistenceCoordinator({
+        reconcile: reconcileMarkdown,
+        source: "base",
+        revision: "r0",
+        draftSource: "mine",
+        initialConflict: { externalSource: "theirs", externalRevision: "r1" },
+        write,
+        read: async () => ({ source: "theirs", revision: "r1" }),
+        classifyFailure: () => "terminal",
+      });
+      const target = {
+        environmentId: EnvironmentId.make("test"),
+        cwd: "/synthetic",
+        relativePath: "refs.bib",
+      };
+      const host = await mount(_fixture, coordinator, {}, { target });
+      expect(host.textContent).toContain("File changed on disk");
+      expect(write).not.toHaveBeenCalled();
+      await act(() => click(host, "Review changes"));
+      await act(() => click(document.body, choice));
+      const kept = choice === "Keep my draft";
+      expect(write).toHaveBeenCalledTimes(kept ? 1 : 0);
+      expect(coordinator.getSnapshot()).toMatchObject({
+        draftSource: kept ? "mine" : "theirs",
+        conflict: null,
+        pending: false,
+      });
+    },
+  );
+
   it("keeps saving and gives the reason and a way to keep the text, not a Try again", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

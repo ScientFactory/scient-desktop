@@ -5,6 +5,8 @@ import { ChevronDown, ChevronUp, Copy, Download } from "lucide-react";
 import { T, useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
+import { isLatexManuscript } from "../../latex/latexManuscript";
+import { isScientMarkdownDocumentPath } from "../markdownDocumentPaths";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import {
   documentFailureCode,
@@ -165,7 +167,13 @@ export function ScientMarkdownPersistenceNotice({
     createPersistenceNoticeOperation({ regionRef, setBusy })(operation);
 
   if (!issue) {
-    const restored = snapshot.restoredDraft;
+    // Markdown settles a conflict by itself, and a LaTeX paper asks in its own surface.
+    const { relativePath } = persistence.target;
+    const held =
+      !isScientMarkdownDocumentPath(relativePath) && !isLatexManuscript(relativePath)
+        ? snapshot.conflict
+        : null;
+    const restored = snapshot.restoredDraft || held !== null;
     const other = restored
       ? (snapshot.conflict?.externalSource ?? snapshot.baselineSource)
       : snapshot.recoverySource;
@@ -178,6 +186,7 @@ export function ScientMarkdownPersistenceNotice({
         persistence={persistence}
         other={other}
         restored={restored}
+        held={held?.externalRevision}
         draft={snapshot.draftSource}
         elsewhere={snapshot.recoveryFromElsewhere}
       />
@@ -309,12 +318,15 @@ function DocumentVersionNotice({
   persistence,
   other,
   restored,
+  held,
   draft,
   elsewhere,
 }: {
   persistence: MarkdownPersistenceLease;
   other: string;
   restored: boolean;
+  /** The file's revision, when it is this session's own typing that waits for the choice. */
+  held: string | undefined;
   draft: string;
   elsewhere: boolean;
 }) {
@@ -331,11 +343,13 @@ function DocumentVersionNotice({
       info
       label={label}
       detail={
-        restored
-          ? gt`This is an unsaved draft from an earlier session, and the file has changed since.`
-          : elsewhere
-            ? gt`This file also changed elsewhere. Your version was saved.`
-            : gt`Your earlier edits can still be restored.`
+        held !== undefined
+          ? undefined
+          : restored
+            ? gt`This is an unsaved draft from an earlier session, and the file has changed since.`
+            : elsewhere
+              ? gt`This file also changed elsewhere. Your version was saved.`
+              : gt`Your earlier edits can still be restored.`
       }
     >
       <FileVersionReview
@@ -352,7 +366,9 @@ function DocumentVersionNotice({
               variant="ghost"
               onClick={() => {
                 close();
-                void persistence.resolveRestoredDraft("file");
+                void (held === undefined
+                  ? persistence.resolveRestoredDraft("file")
+                  : persistence.resolveWithDisk(held));
               }}
             >
               <T>Use the file</T>
@@ -362,7 +378,9 @@ function DocumentVersionNotice({
               variant="outline"
               onClick={() => {
                 close();
-                void persistence.resolveRestoredDraft("keep");
+                void (held === undefined
+                  ? persistence.resolveRestoredDraft("keep")
+                  : persistence.resolveWithLocal(held));
               }}
             >
               <T>Keep my draft</T>
