@@ -183,9 +183,23 @@ Statement.
     .not.toBeNull();
 
   await typeAfter(editor!, "Para alpha.", "{Enter}new");
-  await userEvent.keyboard(
-    "{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}{ControlOrMeta>}b{/ControlOrMeta}",
-  );
+  // A quick typist's shortcut arrives before the editor has read the selection the browser made.
+  const mac = navigator.platform.startsWith("Mac");
+  await act(() => {
+    const { anchorNode: written } = document.getSelection()!;
+    expect(written!.textContent).toBe("new");
+    document.getSelection()!.setBaseAndExtent(written!, 3, written!, 0);
+    editor!.view.dom.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "b",
+        code: "KeyB",
+        ctrlKey: !mac,
+        metaKey: mac,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
   await expect.poll(() => shown.source).toContain(String.raw`\textbf{new}`);
   for (let undo = 0; undo < 4 && shown.source !== source; undo++)
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");

@@ -11673,7 +11673,12 @@ function LatexVisualEditorReady(
             Boolean(command && latexSelectionCommand(command)))
         );
       },
-      execute: (id) => shortcutAction(id),
+      execute: (id) => {
+        // Shift+Arrow can still be ahead of selectionchange: act on the range the author sees.
+        const { view } = latexEditingTarget(editor);
+        if (view.state.selection instanceof TextSelection) readLiveSelection(view, true);
+        return shortcutAction(id);
+      },
     });
   }, [editor, shortcutAction]);
   const renameDocumentLabel = (before: string, after: string, fieldId?: string) => {
