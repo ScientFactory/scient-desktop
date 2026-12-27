@@ -267,23 +267,36 @@ describe("Spec: Queue and Holds", () => {
     ];
     return story(
       Story.runningTurn(t1, "limited"),
-      Story.when(Thread.queue(t1, "follow-up")),
+      // SCIENT-FORK: failure already holds the user's message. Only the notification
+      // waits behind the limit without a hold, so the rewind takes ownership of it.
+      Story.when(
+        Thread.queue(t1, "follow-up", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: { source: { kind: "system" }, outcome: "completed", summary: "Done" },
+        }),
+        Thread.queue(t1, "user message"),
+      ),
       Story.emit(Provider.turnFailed(t1, usageLimitReached)),
+      Story.runs(t1, ["failed", "queued", "queued:held"]),
       Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
-      Story.runs(t1, ["failed", "queued:held"]),
+      Story.runs(t1, ["failed", "queued:held", "queued:held"]),
       ...(stopped ? [Story.when(Thread.stop(t1))] : []),
       ...(name === "twice" ? [Story.when(Thread.rollback(t1, 0, { restoreFiles: false }))] : []),
       // The effect worker gives up after five attempts, for each request.
       ...Array.from({ length: name === "twice" ? 10 : 5 }, () => failedAttempt).flat(),
-      Story.runs(t1, ["failed", stopped ? "queued:held" : "queued"]),
+      Story.runs(t1, ["failed", stopped ? "queued:held" : "queued", "queued:held"]),
       Story.advance("61 minutes"),
       // The automatic continuation is an agent's message, which releases no hold on a user's.
       Story.when(Thread.send(t1, "continue", { createdBy: "agent", creationSource: "server" })),
       Story.turnStarts(t1, "continue"),
       Story.emit(Provider.turnCompleted(t1)),
-      ...(stopped
-        ? [Story.runs(t1, ["failed", "queued:held", "completed"])]
-        : [Story.turnStarts(t1, "follow-up"), Story.emit(Provider.turnCompleted(t1))]),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "user message"),
+      Story.emit(Provider.turnCompleted(t1)),
     );
   });
 

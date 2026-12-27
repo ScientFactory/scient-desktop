@@ -580,6 +580,10 @@ describe("Spec: Thread Stop & Held Queues", () => {
             ]),
         Story.call(Provider.startTurn, { threadId: thread }),
         Story.when(Thread.stop(thread)),
+        // SCIENT-FORK:START — let Codex decline the stopped start before targeting its previous turn.
+        Story.succeed(Provider.startTurn),
+        Story.projection(thread, ({ providerTurns }) => assert.lengthOf(providerTurns, 1)),
+        // SCIENT-FORK:END
         Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
         Story.runs(thread, start === "new turn" ? ["completed", "interrupted"] : ["interrupted"]),
         // A send can claim the thread before the interrupt finishes clearing older work.
@@ -922,6 +926,10 @@ describe("Regressions: Steering & Stop Safety", () => {
 
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnInterrupted(t1)),
+      // SCIENT-FORK:START — Stop holds input queued before the provider settles.
+      Story.runs(t1, ["interrupted", "queued:held"]),
+      Story.when(Thread.resumeQueue(t1)),
+      // SCIENT-FORK:END
       Story.turnStarts(t1, "follow up after stop"),
       Story.runs(t1, ["interrupted", "running"]),
     );

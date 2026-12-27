@@ -107,6 +107,7 @@ import * as Cache from "effect/Cache";
 import { ImmediateStartInterrupts } from "./scient-fork/PendingStartInterrupt.ts";
 import {
   cancelDeclinedPendingStart,
+  retainedTurnInterrupt,
   settleCancelledStart,
   type PendingStartPreparation,
 } from "./scient-fork/PendingStartOwner.ts";
@@ -1184,6 +1185,8 @@ export const layer: Layer.Layer<
           // after the turn settled may only be in the store.
           keepStoredContextUsage: true,
           effects: [
+            // SCIENT-FORK: queue earlier work's Stop before a follow-up can claim this thread.
+            ...retainedTurnInterrupt(input.pendingStartOwner),
             {
               id: `effect:checkpoint.capture:${input.run.id}`,
               commandId: checkpointCaptureCommandId,

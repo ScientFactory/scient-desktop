@@ -1,5 +1,6 @@
 /** A start the app declined before native acceptance. Its cancellation commits only
  * while every captured owner is still current. */
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import type {
   CheckpointScopeId,
   NodeId,
@@ -347,17 +348,33 @@ export const pendingStartCancellation =
       if (!matchesPendingStartOwner(current, owner)) return undefined;
       const live = yield* providerSessions.get(input.providerSessionId);
       if (Option.isNone(live) || live.value !== input.session) return undefined;
-      if (owner.retainedTurn !== undefined) {
-        // The new turn was never offered. Stop retained work through its real
-        // previous native turn, preserving shared-session and receipt identity.
-        yield* input.session.interruptTurn({
-          providerThread: input.providerThread,
-          providerTurnId: owner.retainedTurn.id,
-          requestRuntimeRestart: true,
-        });
-      }
       return owner;
     });
+
+/** Once the start is proven declined, stop retained work through T3's durable
+ * interrupt. The turn and session are rechecked in the cancellation transaction. */
+export function retainedTurnInterrupt(
+  owner: PendingStartOwner | undefined,
+): ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2> {
+  if (owner?.retainedTurn === undefined || owner.providerThread.providerSessionId === null)
+    return [];
+  const id = `effect:provider-turn.interrupt:${owner.activeAttemptId}:${owner.retainedTurn.id}`;
+  return [
+    {
+      id,
+      commandId: CommandId.make(`command:${id}`),
+      threadId: owner.threadId,
+      request: {
+        type: "provider-turn.interrupt",
+        providerSessionId: owner.providerThread.providerSessionId,
+        providerThreadId: owner.providerThread.id,
+        providerTurnId: owner.retainedTurn.id,
+        // Delegated work has its own Stop. A plain interrupt leaves it running.
+        keepDelegatedTasks: true,
+      },
+    },
+  ];
+}
 
 /** The final write that settles a declined start as interrupted, keeping its provider thread. */
 interface DeclinedStartFinalWrite {

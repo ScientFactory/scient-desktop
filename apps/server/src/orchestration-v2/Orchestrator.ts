@@ -19396,6 +19396,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* stopRemainingWork();
     // SCIENT-FORK:START — keep the shared Stop plan; only its native control effect differs.
     if (providerTurn === undefined) {
+      // This session's start may already have been accepted. Only a declined start
+      // can safely target its previous turn; otherwise Stop waits for the new receipt.
+      additionalInterrupts.delete(providerThread.id);
       // Effects run in order. A missing receipt must not delay other providers' interrupts.
       yield* Ref.update(effects, (existing) => [
         ...existing,

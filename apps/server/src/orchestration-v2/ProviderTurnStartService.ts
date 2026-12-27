@@ -4187,7 +4187,6 @@ export const layer: Layer.Layer<
             prompted &&
             !turnInput.resume &&
             !compact &&
-            missedAttachments.length === 0 &&
             turnInput.message.attachments.length === 0 &&
             preparedUserText === providerMessage.text
               ? groupedCommandName(preparedUserText)
