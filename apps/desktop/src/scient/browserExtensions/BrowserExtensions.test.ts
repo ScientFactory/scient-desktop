@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import type * as Electron from "electron";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
+import { answerFor, eventFor, refusal, type Asker } from "./access.ts";
 import { makeBrowserExtensions } from "./BrowserExtensions.ts";
 import type { ChromeApi } from "./chromeApi.ts";
 import { openCrx } from "./crx.ts";
@@ -501,6 +502,62 @@ it("reads the store's offers by id, and grants only what a manifest names", asyn
   const elsewhere = async () =>
     Object.defineProperty(new Response("<gupdate/>"), "url", { value: "https://other.test/" });
   await expect(storeVersions([id], "152.0.0.0", elsewhere)).rejects.toThrow("elsewhere");
+});
+
+it("gives an extension, of what the library answers, only what its manifest names", () => {
+  const asker = (manifest: object, usedOn: Array<[number, string]> = []): Asker => ({
+    manifest: manifest as Record<string, unknown>,
+    usedOn: new Map(usedOn),
+  });
+  const none = asker({});
+  const one = asker({
+    permissions: ["cookies", "activeTab"],
+    host_permissions: ["https://*.example.com/*"],
+  });
+  const tab = (url: string) => ({ id: 7, windowId: 1, url, title: "Private", active: true });
+  const [mine, bank] = [tab("https://www.example.com/a"), tab("https://bank.test/account")];
+  const cookie = (domain: string) => ({ name: "sid", value: "secret", domain, secure: true });
+  const get = (url: string) => [{ url, name: "sid" }];
+
+  // Calls: cookies need the permission and the site; the rest goes through.
+  expect(refusal(none, "cookies.get", get("https://bank.test/"))).toContain("cookies");
+  expect(refusal(none, "cookies.getAll", [{}])).toContain("cookies");
+  expect(refusal(none, "webNavigation.getAllFrames", [{ tabId: 7 }])).toContain("webNavigation");
+  expect(refusal(one, "cookies.set", get("https://bank.test/"))).toContain("site");
+  expect(refusal(one, "cookies.remove", [{}])).toContain("site");
+  expect(refusal(one, "cookies.get", get("https://www.example.com/"))).toBeUndefined();
+  expect(refusal(none, "tabs.query", [{}])).toBeUndefined();
+
+  // Answers: only its sites' cookies, and a tab's page only where it has the site.
+  expect(answerFor(one, "cookies.getAll", [cookie(".example.com"), cookie("bank.test")])).toEqual([
+    cookie(".example.com"),
+  ]);
+  const hidden = { id: 7, windowId: 1, active: true };
+  expect(answerFor(none, "tabs.query", [mine, bank])).toEqual([hidden, hidden]);
+  expect(answerFor(one, "tabs.query", [mine, bank])).toEqual([mine, hidden]);
+  expect(answerFor(one, "windows.getAll", [{ id: 1, tabs: [bank] }])).toEqual([
+    { id: 1, tabs: [hidden] },
+  ]);
+  expect(answerFor(asker({ optional_permissions: ["tabs"] }), "tabs.get", bank)).toEqual(bank);
+  // Used on that tab, it knows the page for as long as the tab stays on that site.
+  const used = asker({ permissions: ["activeTab"] }, [[7, "https://bank.test"]]);
+  expect(answerFor(used, "tabs.get", bank)).toEqual(bank);
+  expect(answerFor(used, "tabs.get", tab("https://other.test/"))).toEqual(hidden);
+
+  // Events: the same, and one that would say nothing is not sent.
+  const changed = (domain: string) => [{ removed: false, cookie: cookie(domain) }];
+  expect(eventFor(none, "cookies.onChanged", changed("www.example.com"))).toBeUndefined();
+  expect(eventFor(one, "cookies.onChanged", changed("bank.test"))).toBeUndefined();
+  expect(eventFor(one, "cookies.onChanged", changed("www.example.com"))).toBeDefined();
+  expect(eventFor(none, "webNavigation.onCommitted", [{ url: bank.url }])).toBeUndefined();
+  expect(eventFor(none, "tabs.onUpdated", [7, { url: bank.url }, bank])).toBeUndefined();
+  expect(eventFor(none, "tabs.onUpdated", [7, { status: "complete", title: "x" }, bank])).toEqual([
+    7,
+    { status: "complete" },
+    hidden,
+  ]);
+  expect(eventFor(none, "browserAction.onClicked", [bank])).toEqual([hidden]);
+  expect(eventFor(used, "contextMenus.onClicked", [{}, bank])).toBeUndefined();
 });
 
 it("finishes a removal that left settings before the extension starts again, or doesn't start", async () => {

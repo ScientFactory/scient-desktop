@@ -13,6 +13,7 @@ import {
   type PreviewTab,
 } from "../multiWindow/previewTabs.ts";
 import { answerWithRules } from "../../preview/sessionWebRequest.ts";
+import { answerFor, eventFor, refusal, seesTab, type Asker } from "./access.ts";
 import { mayHave } from "./permissions.ts";
 import { inExtensionPage, setRequestRules, writeRulesExtension } from "./requestRules.ts";
 import { matchesWindowQuery, splitWindowQuery, type WindowQuery } from "./tabQuery.ts";
@@ -26,11 +27,17 @@ interface MessageEvent {
   readonly senderFrame?: { readonly url: string } | null;
   readonly serviceWorker?: { readonly scope: string };
 }
+interface Listener {
+  readonly type: string;
+  readonly extensionId: string;
+  readonly host?: Electron.WebContents;
+}
 interface TabDetails {
   id: number;
   windowId: number;
   active: boolean;
   index: number;
+  url?: string;
 }
 interface WindowDetails {
   type: string;
@@ -46,9 +53,17 @@ interface Internals {
   readonly ctx: {
     readonly router: {
       readonly handlers: Map<string, unknown>;
+      readonly listeners: Map<string, ReadonlyArray<Listener>>;
       handle(name: string, handler: Handler): void;
+      addListener(listener: Listener, extensionId: string, name: string): void;
+      sendEvent(extensionId: string | undefined, name: string, ...args: unknown[]): void;
       broadcastEvent(name: string, ...args: unknown[]): void;
-      onExtensionMessage(event: MessageEvent, extensionId: string, ...rest: unknown[]): unknown;
+      onExtensionMessage(
+        event: MessageEvent,
+        extensionId: string,
+        name: string,
+        ...args: unknown[]
+      ): unknown;
     };
     readonly store: NodeJS.EventEmitter & Record<string, unknown>;
   };
@@ -259,15 +274,32 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   api.tabs.onActivated = () => {};
   api.browserAction.onUpdate = host.onChange;
 
+  /** The tabs each extension was used on, with the site each showed then. */
+  const used = new Map<string, Map<number, string>>();
+  const use = (id: string, page: { readonly id: number; readonly url?: string } | undefined) => {
+    const origin = URL.parse(page?.url ?? "")?.origin;
+    if (!page || !origin) return;
+    used.set(id, (used.get(id) ?? new Map<number, string>()).set(page.id, origin));
+  };
+  const askerOf = ({ id, manifest }: Electron.Extension): Asker => ({
+    manifest: manifest as Record<string, unknown>,
+    usedOn: used.get(id) ?? new Map(),
+  });
+
   const ownWindow = (id: number) => [...ownWindows.keys()].find((window) => window.id === id);
   const handlers: Record<string, Handler> = {
-    "tabs.query": (event, query: WindowQuery = {}) => {
+    "tabs.query": (event, query: WindowQuery & { url?: unknown; title?: unknown } = {}) => {
       const { windows, rest } = splitWindowQuery(query);
       const last = lastWindow()?.id;
+      const asker = askerOf(event.extension);
+      // Asking by address or title would otherwise tell it which pages are open.
+      const byPage = query.url !== undefined || query.title !== undefined;
       return api.tabs
         .query(event, rest)
-        .filter(({ windowId }) =>
-          matchesWindowQuery(windows, windowId, last, ownWindow(windowId) ? "popup" : "normal"),
+        .filter(
+          ({ id, windowId, url = "" }) =>
+            matchesWindowQuery(windows, windowId, last, ownWindow(windowId) ? "popup" : "normal") &&
+            (!byPage || seesTab(asker, id, url)),
         )
         .map((tab, index) => ({ ...tab, index }));
     },
@@ -308,16 +340,54 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     "windows.remove": (_event, id: number) => ownWindow(id)?.destroy(),
   };
   for (const [name, handler] of Object.entries(handlers)) router.handle(name, handler);
-  // Its toolbar element's own entry points, which ask for no extension.
-  for (const name of ["getState", "activate", "addObserver", "removeObserver"])
-    router.handlers.delete(`browserAction.${name}`);
-  // A message says which extension it is from; the page or worker it came from must be that one's.
+  const withdrawn = [
+    // Its toolbar element's own entry points, which ask for no extension.
+    ...["getState", "activate", "addObserver", "removeObserver"].map(
+      (name) => `browserAction.${name}`,
+    ),
+    // Desktop apps: it never ends the ones it starts for a single message, nor with the extension.
+    ...["connectNative", "disconnectNative", "sendNativeMessage"].map((name) => `runtime.${name}`),
+    // Manifest V2's; the current one is Electron's own, which checks the page's site.
+    "tabs.insertCSS",
+  ];
+  for (const name of withdrawn) router.handlers.delete(name);
+
+  // The library takes a caller's word for which extension it is, and checks no permission
+  // (`access.ts`). A call comes from that extension's own page or worker, and gets what its
+  // manifest allows; so does every event.
   const onMessage = router.onExtensionMessage.bind(router);
-  router.onExtensionMessage = async (event, extensionId, ...rest) => {
+  router.onExtensionMessage = async (event, extensionId, name, ...args) => {
     const from = event.type === "frame" ? event.senderFrame?.url : event.serviceWorker?.scope;
-    if (!extensionId || !from?.startsWith(`chrome-extension://${extensionId}/`))
-      throw new Error("Unknown extension");
-    return await onMessage(event, extensionId, ...rest);
+    const extension =
+      extensionId && from?.startsWith(`chrome-extension://${extensionId}/`)
+        ? session.extensions.getExtension(extensionId)
+        : null;
+    if (!extension) throw new Error("Unknown extension");
+    const refused = refusal(askerOf(extension), name, args);
+    if (refused) throw new Error(`${name}: ${refused}`);
+    const answer = await onMessage(event, extensionId, name, ...args);
+    return answerFor(askerOf(extension), name, answer);
+  };
+  const addListener = router.addListener.bind(router);
+  router.addListener = (listener, extensionId, name) => {
+    // A worker's events go to the worker of the extension named, whoever asked.
+    const from = listener.type === "frame" ? listener.host?.getURL() : undefined;
+    if (listener.type === "frame" && !from?.startsWith(`chrome-extension://${extensionId}/`))
+      return;
+    if (session.extensions.getExtension(extensionId)) addListener(listener, extensionId, name);
+  };
+  const sendEvent = router.sendEvent.bind(router);
+  router.sendEvent = (target, name, ...args) => {
+    const listening = (router.listeners.get(name) ?? []).map(({ extensionId }) => extensionId);
+    for (const id of new Set(target ? [target] : listening)) {
+      const extension = session.extensions.getExtension(id);
+      if (!extension) continue;
+      // A press on its button or its menu item is the person using it on that tab.
+      if (name === "browserAction.onClicked") use(id, args[0] as TabDetails | undefined);
+      if (name === "contextMenus.onClicked") use(id, args[1] as TabDetails | undefined);
+      const heard = eventFor(askerOf(extension), name, args);
+      if (heard) sendEvent(id, name, ...heard);
+    }
   };
   /** Pressing the button closes its open popup first, by taking the focus: that press is a close. */
   let closed = { id: "", tabId: "", at: 0 };
@@ -341,7 +411,10 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       known.add(guest);
       store.emit("tab-added", guest);
       const { id } = guest;
-      guest.once("destroyed", () => store.emit("tab-removed", id));
+      guest.once("destroyed", () => {
+        store.emit("tab-removed", id);
+        for (const tabs of used.values()) tabs.delete(id);
+      });
     }
     const window = lastWindow();
     const active = window && activeIn(window);
@@ -412,6 +485,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     stopAnsweringRequests();
   };
   const closeOwn = (id: string) => {
+    used.delete(id);
     api.browserAction.popup?.destroy();
     api.browserAction.popup = undefined;
     for (const [window, { extensionId }] of ownWindows) if (extensionId === id) window.destroy();
@@ -486,6 +560,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
         api.browserAction.popup = undefined;
       }
       opening = { id, tabId, at: performance.now() };
+      use(id, { id: tab.guest.id, url: tab.guest.getURL() });
       // The library measures from the window's outer corner, which a maximized window on Windows
       // has off the screen; the button's place is the page's.
       const outer = tab.window.getBounds();
