@@ -3,7 +3,7 @@ import type { DocumentSourcePatch } from "@scientfactory/scient-document";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { markdownViewIsActive, type MarkdownViewBinding } from "../host/MarkdownPairedViews";
-import { sourceEditHistoryOptions } from "../host/sourceLineEndings";
+import { carrySourcePatches, sourceEditHistoryOptions } from "../host/sourceLineEndings";
 import type { MarkdownPersistenceLease } from "./markdownPersistenceRegistry";
 
 /**
@@ -42,11 +42,18 @@ export function useMarkdownSourcePersistence(
   /**
    * Exact edits from the source editor, planned against the source it shows. Returns the new
    * accepted source, or null when refused; the editor then reloads the accepted source.
+   * `heldAt` is the source it shows when it held newer ones back during a composition.
    */
-  const onSourcePatches = (patches: ReadonlyArray<DocumentSourcePatch>): string | null => {
+  const onSourcePatches = (
+    planned: ReadonlyArray<DocumentSourcePatch>,
+    heldAt?: string,
+  ): string | null => {
     if (!mayEdit()) return null;
+    const { draftSource, editVersion } = persistence.getSnapshot();
+    const patches =
+      heldAt === undefined ? planned : carrySourcePatches(planned, heldAt, draftSource);
     const outcome = persistence.applyEdit({
-      basedOnVersion: appliedVersion.current!,
+      basedOnVersion: heldAt === undefined ? appliedVersion.current! : editVersion,
       patches,
       ...sourceEditHistoryOptions(patches),
     });

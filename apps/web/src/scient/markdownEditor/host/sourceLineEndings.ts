@@ -1,5 +1,7 @@
 import {
+  diffSourceLines,
   DocumentSourcePatchError,
+  mapSourceOffset,
   normalizeSourceLineBreaks,
   sourcePatchesFromNormalizedEdits,
   type DocumentChangeOptions,
@@ -80,6 +82,26 @@ export function sourceOffsetOfPierrePosition(
   const next = position.line + 1 < text.lineCount ? text.lineStart(position.line + 1) : text.length;
   const contentEnd = next - text.lineEndingOf(position.line).length;
   return start + position.character > contentEnd ? null : start + position.character;
+}
+
+/**
+ * Edits planned on `shown`, moved to where they belong in the newer `current`. An insertion always
+ * finds a place, after text added at the same point; a replaced range that changed is kept.
+ */
+export function carrySourcePatches(
+  patches: ReadonlyArray<DocumentSourcePatch>,
+  shown: string,
+  current: string,
+): ReadonlyArray<DocumentSourcePatch> {
+  const newer = diffSourceLines(shown, current);
+  return patches.map(({ start, end, replacement }) => {
+    const from = mapSourceOffset(newer, start);
+    const to = start === end ? from : mapSourceOffset(newer, end, -1);
+    if (current.slice(from, to) === shown.slice(start, end))
+      return { start: from, end: to, replacement };
+    const after = mapSourceOffset(newer, end);
+    return { start: after, end: after, replacement };
+  });
 }
 
 /**
