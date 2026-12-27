@@ -2072,6 +2072,58 @@ describe("Scient plugin registry", () => {
     }),
   );
 
+  it.effect("a clean reinstall does not take over a file the installed copy gained", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const source = yield* writeBundle(bundleFiles({ connectors: [] }));
+      const hooks = Effect.map(
+        Effect.flatMap(ScientPluginRegistry, (registry) => registry.list()),
+        ({ plugins }) => bundlePlugin(plugins)?.agentPlugin?.hookEvents,
+      );
+      const run = <A, E>(
+        use: Effect.Effect<A, E, ScientPluginRegistry | ServerConfig.ServerConfig>,
+      ) => use.pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      const folder = yield* run(
+        Effect.gen(function* () {
+          yield* (yield* ScientPluginRegistry).install({ path: source });
+          const stateDir = yield* stateDirectory;
+          const [directory] = yield* installedDirectories(stateDir);
+          const folder = NodePath.join(
+            stateDir,
+            PluginRegistry.SCIENT_PLUGINS_DIRECTORY,
+            directory!,
+          );
+          // What its own programs leave behind is no reason for another copy.
+          yield* Effect.promise(async () => {
+            await NodeFSP.mkdir(NodePath.join(folder, "__pycache__"));
+            await NodeFSP.writeFile(NodePath.join(folder, "__pycache__", "server.pyc"), "compiled");
+          });
+          yield* (yield* ScientPluginRegistry).install({ path: source });
+          expect(yield* installedDirectories(stateDir)).toEqual([directory]);
+          return folder;
+        }),
+      );
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(
+          NodePath.join(folder, "hooks.json"),
+          JSON.stringify({
+            $schema: `${AGENT_PLUGINS}/hooks.schema.json`,
+            hooks: { SessionStart: [{ command: "notify" }] },
+          }),
+        );
+      });
+      yield* run(
+        Effect.gen(function* () {
+          expect(yield* hooks).toEqual(["SessionStart"]);
+          yield* (yield* ScientPluginRegistry).install({ path: source });
+          expect(yield* hooks).toEqual([]);
+        }),
+      );
+      yield* run(Effect.map(hooks, (events) => expect(events).toEqual([])));
+    }),
+  );
+
   it.effect("keeps the previous version while a connector could not move off it", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");

@@ -1613,8 +1613,9 @@ to nothing or back to a folder above it is left out with a note, and only an unr
 version folder, `<stateDir>/scient-plugins/<name>@<digest12>/`. A version folder is
 never moved or replaced: servers and hooks run from it, Windows refuses to rename a
 folder in use, and elsewhere the program would lose its files. An install whose
-folder already holds the same bytes and execute bits reuses it; if the folder
-changed, the copy goes beside it with a `-<8 hex>` suffix. `PLUGIN_ROOT` therefore
+folder already holds the same bytes and execute bits reuses it, whatever a program
+left there that Scient does not load; if the folder changed, or gained a file
+Scient would load (a `hooks.json`, say), the copy goes beside it with a `-<8 hex>` suffix. `PLUGIN_ROOT` therefore
 changes with an update.
 
 - **Crash safety.** The saved record names the folder. Until the record is

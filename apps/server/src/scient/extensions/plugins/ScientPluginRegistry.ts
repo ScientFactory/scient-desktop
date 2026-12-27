@@ -1214,7 +1214,12 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
    * that, and elsewhere the program would lose its files): a changed one gets a new folder beside
    * it. `restore` removes what this wrote if the install does not commit.
    */
-  const writeInstalledCopy = (base: string, bundle: BundleSnapshot, legacy: boolean) =>
+  const writeInstalledCopy = (
+    base: string,
+    bundle: BundleSnapshot,
+    legacy: boolean,
+    skillFiles: ReadonlyArray<string>,
+  ) =>
     Effect.tryPromise({
       try: async (): Promise<{
         readonly directory: string;
@@ -1224,12 +1229,17 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           ...bundle.directories,
           ...bundle.files.map((file) => file.relativePath),
         ]);
-        // A package may have written files of its own there; an old bundle never does.
+        const loads = installedComponents(skillFiles);
+        // A package may have written files of its own there; an old bundle never does. One Scient
+        // would load, such as a `hooks.json` this version does not have, makes it another package.
         const existing = await snapshotBundle(
           NodePath.join(bundlesRoot, base),
           legacy
             ? {}
-            : { limits: AGENT_PLUGIN_BUNDLE_LIMITS, include: (path) => packaged.has(path) },
+            : {
+                limits: AGENT_PLUGIN_BUNDLE_LIMITS,
+                include: (path) => packaged.has(path) || loads(path),
+              },
         ).catch(() => undefined);
         if (
           existing?.digest === bundle.digest &&
@@ -1609,9 +1619,12 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           if (!legacy) yield* ensureDataDirectory(data, updating);
           const discardNewData =
             legacy || updating ? Effect.void : removeDirectory(NodePath.join(dataRoot, data));
-          const copy = yield* writeInstalledCopy(baseDirectory, bundle, legacy).pipe(
-            Effect.onError(() => discardNewData),
-          );
+          const copy = yield* writeInstalledCopy(
+            baseDirectory,
+            bundle,
+            legacy,
+            loaded.skillFiles ?? [],
+          ).pipe(Effect.onError(() => discardNewData));
           const place = {
             ...pathsOf({ pluginId, directory: copy.directory, dataDirectory }),
             platform,
