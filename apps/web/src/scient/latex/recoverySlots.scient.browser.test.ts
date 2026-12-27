@@ -92,7 +92,7 @@ describe("recovery writes with unreadable neighbors", () => {
     const original = `[${unrecognized},${neighbor},null]`;
     localStorage.setItem(queue, original);
     try {
-      const first = parkUnappliedInput(key, "first edit", "interaction");
+      const first = parkUnappliedInput(key, "first edit", "interaction", null);
       const latest = parkUnappliedInput(key, "latest edit", "interaction", first);
       expect(first.parked).toBe(true);
       expect(latest.parked).toBe(true);
