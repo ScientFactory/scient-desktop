@@ -1328,6 +1328,18 @@ export function PreviewView({
                     environmentId={threadRef.environmentId}
                     profileId={activeProfileId}
                     extensions={extensions}
+                    onOpenStore={() =>
+                      void openPreviewSession({
+                        openPreview: open,
+                        threadRef,
+                        url: "https://chromewebstore.google.com/category/extensions",
+                        viewport,
+                        profileId: activeProfileId,
+                      }).then((result) => {
+                        if (result._tag === "Success")
+                          useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+                      })
+                    }
                   />
                   {previewBridge && tabId ? (
                     <>

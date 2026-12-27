@@ -62,10 +62,17 @@ interface Props {
   readonly environmentId: string;
   readonly profileId: string;
   readonly extensions: ReadonlyArray<DesktopBrowserExtension>;
+  /** Opens the Chrome Web Store as a tab of the same profile. */
+  readonly onOpenStore: () => void;
 }
 
-/** Turns extensions on, off, or away, for the tab's own profile. */
-export function BrowserExtensionsMenu({ environmentId, profileId, extensions }: Props) {
+/** Turns extensions on, off, or away, for the tab's own profile, and leads to more of them. */
+export function BrowserExtensionsMenu({
+  environmentId,
+  profileId,
+  extensions,
+  onOpenStore,
+}: Props) {
   const messages = useMessages();
   const gt = useGT();
   const [changing, setChanging] = useState<string>();
@@ -144,6 +151,10 @@ export function BrowserExtensionsMenu({ environmentId, profileId, extensions }: 
               </T>
             </MenuItem>
           ))}
+        <MenuSeparator />
+        <MenuItem inset onClick={onOpenStore}>
+          <T>Chrome Web Store</T>
+        </MenuItem>
       </MenuSubPopup>
     </MenuSub>
   );
