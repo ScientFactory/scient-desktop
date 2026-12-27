@@ -49,12 +49,13 @@ export function checkpointVisualDraft(
   const draft = files ? { source: null, baseRevision, files } : { source, baseRevision };
   const queued = drafts.get(key)?.draft;
   const owned = written.get(key);
+  // A confirmed save can advance the baseline while the same lease still owns
+  // a pending predecessor. Match the predecessor's original checkpoint.
   if (
     !files &&
     previous &&
     owned &&
     !held.has(key) &&
-    previous.baseRevision === baseRevision &&
     (same(previous, owned.draft) ||
       (queued && same(previous, queued) && superseded.get(key) === owned.identity))
   ) {

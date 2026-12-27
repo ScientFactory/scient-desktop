@@ -240,14 +240,13 @@ function offered(
 function readQueue(key: string) {
   try {
     const raw = localStorage.getItem(parkedKey(key));
-    const stored: unknown = JSON.parse(raw ?? "[]");
-    if (!Array.isArray(stored)) return null;
-    const entries = stored
+    const decoded: unknown = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(decoded)) return null;
+    const records: readonly unknown[] = decoded;
+    const entries = records
       .filter(isParkedEntry)
       .map((entry) => ({ entry, identity: serialize(entry) }));
-    // Valid neighbors are still readable. Rewriting a partial decode would
-    // destroy the only copy of the entries we did not understand.
-    return { entries, expected: entries.length === stored.length ? raw : undefined };
+    return { raw, records, entries };
   } catch {
     return null;
   }
@@ -257,14 +256,10 @@ function readParked(key: string) {
   return readQueue(key)?.entries ?? [];
 }
 
-function writeParked(
-  key: string,
-  expected: string | null | undefined,
-  identities: readonly string[],
-): boolean {
+function writeParked(key: string, expected: string | null, records: readonly unknown[]): boolean {
   try {
-    const value = identities.length === 0 ? null : `[${identities.join(",")}]`;
-    if (expected === undefined || localStorage.getItem(parkedKey(key)) !== expected) return false;
+    const value = records.length === 0 ? null : JSON.stringify(records);
+    if (localStorage.getItem(parkedKey(key)) !== expected) return false;
     if (value === null) localStorage.removeItem(parkedKey(key));
     else localStorage.setItem(parkedKey(key), value);
     return localStorage.getItem(parkedKey(key)) === value;
@@ -287,7 +282,10 @@ function park(key: string, entry: ParkedEntry): boolean {
     )
   )
     return true;
-  return writeParked(key, queue.expected, [identity, ...existing.map((item) => item.identity)]);
+  return (
+    existing.length === queue.records.length &&
+    writeParked(key, queue.raw, [entry, ...queue.records])
+  );
 }
 
 /** A typing snapshot holds editor content over an older source; recover it as source when possible. */
@@ -530,9 +528,13 @@ export function parkUnconvertedInput(
   const identity = serialize(entry);
   const queue = readQueue(key);
   const remaining = (queue?.entries ?? [])
-    .map((item) => item.identity)
-    .filter((item) => item !== identity && item !== previous?.identity);
-  if (!writeParked(key, queue?.expected, [identity, ...remaining])) {
+    .filter((item) => item.identity !== identity && item.identity !== previous?.identity)
+    .map((item) => item.entry);
+  if (
+    !queue ||
+    queue.entries.length !== queue.records.length ||
+    !writeParked(key, queue.raw, [entry, ...remaining])
+  ) {
     window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
     return offered(entry, UNSTORED + serialize(entry), false);
   }
@@ -588,13 +590,11 @@ export function removeRecovery(key: string, recovery: LatexVisualRecovery): bool
   if (recovery.parked) {
     const queue = readQueue(key);
     if (!queue) return false;
-    const identities = queue.entries.map((item) => item.identity);
-    if (!identities.includes(recovery.identity)) return true;
-    return writeParked(
-      key,
-      queue.expected,
-      identities.filter((identity) => identity !== recovery.identity),
+    // Keep unrecognized neighbors while removing the exact entry shown to the user.
+    const remaining = queue.records.filter(
+      (record) => !isParkedEntry(record) || serialize(record) !== recovery.identity,
     );
+    return remaining.length === queue.records.length || writeParked(key, queue.raw, remaining);
   }
   if (recovery.identity.startsWith(UNSTORED)) return true;
   if (recovery.identity.startsWith(LIVE_TYPING))
