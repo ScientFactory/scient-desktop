@@ -133,6 +133,26 @@ describe("agent process environment", () => {
     expect(environment).not.toHaveProperty("T3CODE_OTLP_HEADERS");
   });
 
+  it("replaces an inherited Windows variable written in another case", () => {
+    const configured = {
+      baseEnv: { LAB_MODE: "inherited", Path: "C:\\bin" },
+      instanceEnvironment: [
+        { name: "lab_mode", value: "first", sensitive: false },
+        { name: "Lab_Mode", value: "configured", sensitive: false },
+      ],
+    };
+    const windows = agentProcessEnvironment({ ...configured, platform: "win32" });
+    expect(windows).toMatchObject({ Lab_Mode: "configured", Path: "C:\\bin" });
+    expect(windows).not.toHaveProperty("LAB_MODE");
+    expect(windows).not.toHaveProperty("lab_mode");
+    // Elsewhere the spellings are different variables.
+    expect(agentProcessEnvironment(configured)).toMatchObject({
+      LAB_MODE: "inherited",
+      lab_mode: "first",
+      Lab_Mode: "configured",
+    });
+  });
+
   it("keeps Scient's loopback endpoints out of an inherited proxy", () => {
     const environment = agentProcessEnvironment({
       baseEnv: { HTTPS_PROXY: "http://proxy.corp:3128", NO_PROXY: "corp.internal, localhost" },
