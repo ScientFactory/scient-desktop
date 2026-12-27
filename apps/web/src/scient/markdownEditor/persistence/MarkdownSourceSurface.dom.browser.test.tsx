@@ -4,6 +4,7 @@ import "../../../index.css";
 import { EditStateManager, type Editor } from "@pierre/diffs/edit";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vitest/browser";
 
 type ObservedEditor = Pick<
   Editor<"file", unknown, undefined>,
@@ -65,7 +66,10 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
 });
 
 import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
-import { MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
+import {
+  documentReconcileStrategy,
+  MarkdownPersistenceRegistry,
+} from "./markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
 import { RenderedAlone } from "../host/renderedAlone.testkit";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
@@ -1124,6 +1128,69 @@ describe("Markdown source persistence integration", () => {
     expect(write).toHaveBeenCalledWith(
       expect.objectContaining({ source: "BC", expectedRevision: "rB" }),
     );
+    lease.release();
+  });
+
+  // regression: LaTeX took a clean outside change as a new file, whose editor opened without focus
+  it("keeps the caret and the focus in a .tex Source when the file changes elsewhere", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const file = { ...target, relativePath: "paper.tex" };
+    let disk = { source: "First line.\n\nSecond line.\n", revision: "r0" };
+    const registry = new MarkdownPersistenceRegistry({
+      checkpointStore: createTestCheckpointStore(),
+      reconcile: documentReconcileStrategy,
+      createTransport: () => ({
+        write: async (intent) => {
+          if (intent.expectedRevision !== disk.revision) throw "conflict";
+          disk = { source: intent.source, revision: disk.revision + "!" };
+          return { revision: disk.revision };
+        },
+        read: async () => disk,
+        classifyFailure: () => "conflict",
+        subscribe: () => () => {},
+        project: () => {},
+      }),
+    });
+    const lease = registry.acquire(file, {
+      relativePath: file.relativePath,
+      contents: disk.source,
+      revision: disk.revision,
+      byteLength: disk.source.length,
+      truncated: false,
+    })!;
+    const save = () =>
+      act(async () => {
+        expect(await lease.flushNow()).toBe(true);
+      });
+    await _fixture.root0.rerender(
+      <MarkdownSourceSurface
+        persistence={lease}
+        {...file}
+        composerDraftTarget={threadRef}
+        resolvedTheme="light"
+        revealRequestId={0}
+        wordWrap={false}
+        onPostRender={() => {}}
+      />,
+    );
+    const textbox = page.getByRole("textbox").last();
+    await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+    await userEvent.click(textbox, { position: { x: 300, y: 5 } });
+    await userEvent.keyboard(" ONE");
+    await save();
+    expect(disk.source).toBe("First line. ONE\n\nSecond line.\n");
+
+    disk = { source: "Added.\n\nFirst line. ONE\n\nChanged line.\n", revision: "outside" };
+    await act(() => lease.noteFreshnessHint("changed"));
+    const host = _fixture.container.querySelector("diffs-container")!;
+    await expect.poll(() => host.shadowRoot!.textContent).toContain("Changed line.");
+    expect(document.activeElement).toBe(host);
+    await userEvent.keyboard(" TWO");
+    await save();
+    expect(disk.source).toBe("Added.\n\nFirst line. ONE TWO\n\nChanged line.\n");
     lease.release();
   });
 

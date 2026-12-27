@@ -57,26 +57,29 @@ export type { MarkdownPersistenceTarget } from "./markdownPersistenceTransport";
 export type DocumentReconcileStrategy = ReconcileDocument<DocumentPatchReconciliation>;
 
 /**
+ * A clean draft has nothing to merge: it takes the file, reached by exact line patches so
+ * separated changes stay separate (and undo steps on unchanged text survive). An open editor
+ * applies them in place, which keeps the caret and the focus.
+ */
+const takeFile = (local: string, disk: string): DocumentPatchReconciliation => ({
+  source: disk,
+  patches: diffSourceLines(local, disk).map(({ start, end, replacement }) => ({
+    start,
+    end,
+    replacement,
+  })),
+});
+
+/**
  * Never merge: an outside change over unsaved edits keeps both versions and
  * asks. For formats that have no safe merge yet.
  */
-export const keepBothVersions: DocumentReconcileStrategy = () => null;
+export const keepBothVersions: DocumentReconcileStrategy = (base, local, disk) =>
+  base === local ? takeFile(local, disk) : null;
 
-/**
- * Markdown's merge. A clean draft has nothing to merge: it takes the file, reached by exact line
- * patches so separated changes stay separate (and undo steps on unchanged text survive).
- */
+/** Markdown's merge. */
 export const reconcileMarkdownDocument: DocumentReconcileStrategy = (base, local, disk, context) =>
-  base === local
-    ? {
-        source: disk,
-        patches: diffSourceLines(local, disk).map(({ start, end, replacement }) => ({
-          start,
-          end,
-          replacement,
-        })),
-      }
-    : reconcileMarkdown(base, local, disk, context);
+  base === local ? takeFile(local, disk) : reconcileMarkdown(base, local, disk, context);
 
 /** Markdown retains its existing reconciliation; native documents keep both versions. */
 export function documentReconcileStrategy(
@@ -730,6 +733,7 @@ export class MarkdownPersistenceRegistry {
       !landedAt(checkpoint.renameIntent, projectFileOperationKey(target))
         ? checkpoint.renameIntent
         : null;
+    const holdsUnpublishedInput = () => [...unpublishedInputs].some((pending) => pending());
     const coordinator = new DocumentPersistenceCoordinator<DocumentPatchReconciliation>({
       ...(initialConflict === undefined ? {} : { initialConflict }),
       ...(initialCurrentMissing ? { initialCurrentMissing: true } : {}),
@@ -749,9 +753,9 @@ export class MarkdownPersistenceRegistry {
       revision: initial.revision,
       ...(draftSource === undefined ? {} : { draftSource }),
       ...this.transportIo(() => entry, transport),
-      holdsUnpublishedInput: () => [...unpublishedInputs].some((pending) => pending()),
+      holdsUnpublishedInput,
       prepareExternalUpdate: (update) => {
-        if (entry.pendingInput !== null) return "defer";
+        if (entry.pendingInput !== null || holdsUnpublishedInput()) return "defer";
         const prepared = [...projections.values()].map((prepare) => prepare(update));
         if (prepared.includes("defer")) return "defer";
         if (prepared.includes(null)) return null;
