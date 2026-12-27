@@ -413,13 +413,11 @@ export const ScientAgentDriver: ScientProviderDriver<
                   // A failed read keeps what this build last reported. A check that failed before it
                   // saw a version is no sign of another build: only a different version is.
                   // Forgetting here would restart running sessions without their plugin hooks.
-                  Ref.modify(lastCapabilities, (last) => {
+                  Ref.modify(lastCapabilities, (saved) => {
                     const { version } = snapshot;
-                    const known =
-                      read ??
-                      (version === null || last?.version === version
-                        ? last?.capabilities
-                        : undefined);
+                    // Once another build was seen, nothing the previous one could do is known.
+                    const last = version === null || saved?.version === version ? saved : undefined;
+                    const known = read ?? last?.capabilities;
                     return [
                       known,
                       known === undefined || version === null

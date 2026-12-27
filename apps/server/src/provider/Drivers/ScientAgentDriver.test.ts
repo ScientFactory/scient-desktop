@@ -86,12 +86,13 @@ const testLayer = layerConfigConsistentTestProviderHost.pipe(
  */
 const installAgent = Effect.fn("installAgent")(function* (
   mode: "works" | "capabilities-unread" | "version-unknown" = "works",
+  version = "0.1.0",
 ) {
   const { baseDir } = yield* ServerConfig;
   const marker = NodePath.join(baseDir, "launched-paths.jsonl");
   // Read at each launch: the tests share one installed agent.
   const modeFile = NodePath.join(baseDir, "agent-mode");
-  NodeFS.writeFileSync(modeFile, mode);
+  NodeFS.writeFileSync(modeFile, `${mode} ${version}`);
   // And one folder: a case reads only the launches it made itself.
   NodeFS.rmSync(marker, { force: true });
   const artifact = {
@@ -105,9 +106,9 @@ const installAgent = Effect.fn("installAgent")(function* (
   const script = `#!${process.execPath}
 const fs = require("node:fs");
 fs.appendFileSync(${encodeJson(marker)}, JSON.stringify(process.argv[1]) + "\\n");
-const mode = fs.readFileSync(${encodeJson(modeFile)}, "utf8");
+const [mode, version] = fs.readFileSync(${encodeJson(modeFile)}, "utf8").split(" ");
 if (process.argv.includes("--runtime-info") && (mode === "works" || process.env.SCIENT_AGENT_DISABLE_PLUGIN_HOOKS === "1")) {
-  process.stdout.write(JSON.stringify({product:"scient-agent",version:"0.1.0",upstream:{name:"oh-my-pi",version:"18.4.8"},rpcProtocolVersions:[1,2]}) + "\\n");
+  process.stdout.write(JSON.stringify({product:"scient-agent",version,upstream:{name:"oh-my-pi",version:"18.4.8"},rpcProtocolVersions:[1,2]}) + "\\n");
   process.exit(0);
 }
 process.stderr.write(mode === "version-unknown" ? "Broken.\\n" : "No models available.\\n");
@@ -172,7 +173,7 @@ const firstCheckAfterRestart = Effect.fn("firstCheckAfterRestart")(function* (
 
 it.layer(testLayer)("ScientAgentDriver", (it) => {
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "keeps the Agent Plugins support of the same build when a read of it or a whole check fails",
+    "keeps the Agent Plugins support of the same build, and no other, when a check fails",
     () =>
       Effect.gen(function* () {
         yield* installAgent("capabilities-unread");
@@ -188,6 +189,14 @@ it.layer(testLayer)("ScientAgentDriver", (it) => {
         const failed = yield* instance.snapshotForCwd!(baseDir);
         expect(failed).toMatchObject({ installed: true, version: null });
         expect(failed.agentPlugins).toEqual(AGENT_PLUGINS);
+
+        // Another build does, even when what it can do could not be read: the first is forgotten.
+        yield* installAgent("capabilities-unread", "0.2.0");
+        expect((yield* instance.snapshotForCwd!(baseDir)).version).toBe("0.2.0");
+        yield* installAgent("version-unknown", "0.2.0");
+        const later = yield* instance.snapshotForCwd!(baseDir);
+        expect(later.version).toBeNull();
+        expect(later.agentPlugins).toBeUndefined();
       }).pipe(Effect.scoped),
   );
 
