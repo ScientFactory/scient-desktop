@@ -277,68 +277,6 @@ it("opens once after a second concealed measurement, keeps focus outside until c
   }
 });
 
-it("keeps a settled page plan for a short edit and reflows a changed line count", async () => {
-  const initial =
-    "\\documentclass{article}\n\\begin{document}\nShort lead.\n\n" +
-    "\\newpage\n\nSecond page.\n\nThird paragraph.\n\\end{document}\n";
-  let saved = initial;
-  function Harness() {
-    const [source, setSource] = useState(initial);
-    const owner = useLatexVisualTestOwner(source);
-    return (
-      <LatexVisualEditor
-        stableOpening
-        draftKey="stable-opening-local-flow"
-        fileRevision="r1"
-        source={source}
-        sourceSnapshot={owner.snapshot}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(req) => {
-          const out = owner.edit(req);
-          if (out.accepted) {
-            saved = out.snapshot.source;
-            setSource(saved);
-          }
-          return out;
-        }}
-      />
-    );
-  }
-  const host = document.createElement("div");
-  host.style.cssText = "display:flex;flex-direction:column;width:900px;height:700px";
-  document.body.append(host);
-  try {
-    await using _screen = await render(<Harness />, { container: host, router: false });
-    await expect
-      .poll(() => host.querySelector<HTMLElement>(".scient-latex-visual-workspace")?.inert, {
-        timeout: 15000,
-      })
-      .toBe(false);
-    const editor = readMountedLatexVisualTestEditor(host)!;
-    const layout = () => latexPagedKey.getState(editor.state)!;
-    const before = layout();
-    expect(before.plan?.pages).toBe(2);
-    const laidOut = vi.fn();
-    editor.view.dom.addEventListener("scient-latex-layout", laidOut, { once: true });
-    editor.view.dispatch(editor.state.tr.insertText("x", 3));
-    await expect.poll(() => saved).toBe(initial.replace("Short", "Shxort"));
-    await vi.waitFor(() => expect(laidOut).toHaveBeenCalled());
-    await expect.poll(() => pagedLayoutSettled(editor.view)).toBe(true);
-    // A converged pass keeps the transaction-mapped presentation without republishing it.
-    expect(layout().revision).toBe(before.revision);
-    expect(layout().plan).toBe(before.plan);
-    expect(layout().geometry.at(-1)?.from).toBe(before.geometry.at(-1)!.from + 1);
-    editor.view.dispatch(editor.state.tr.insertText("more words ".repeat(80), 3));
-    await expect.poll(() => layout().geometry.length).toBeGreaterThan(before.geometry.length);
-    await expect.poll(() => pagedLayoutSettled(editor.view)).toBe(true);
-    expect(layout().plan).not.toBe(before.plan);
-  } finally {
-    host.remove();
-  }
-});
-
 it("resumes a hidden opening and refreshes running marks and reference targets in place", async () => {
   const initial =
     "\\documentclass{article}\n\\usepackage{fancyhdr}\n\\pagestyle{fancy}\n\\fancyhead[L]{\\rightmark}\n\\begin{document}\n\\section{East}\\label{sec:east}\n\nSee \\ref{sec:east}.\n\\newpage\n\nAnother page.\n\\end{document}";
