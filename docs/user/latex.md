@@ -627,6 +627,9 @@ the compiled PDF remains authoritative. Table references also show the derived
 caption number and navigate to their labelled table. The label must exist in the
 document; an unlabelled nonfloating table does not create a reference target.
 
+After following a reference, use **Back to reference** in the footer to
+return. Clicking elsewhere clears the return action and highlight.
+
 Direct visual edits update the document as you type. To edit the code, click
 the formula and choose the **Edit LaTeX** code icon in the footer. This opens
 a separate draft with a local preview. **Apply** or Ctrl/Cmd+Enter commits
@@ -1784,31 +1787,6 @@ Very deeply nested groups can also prevent Visual from opening even in a small f
 <a id="selection-and-editing-scope"></a>
 
 <a id="empty-elements-and-editing-guides"></a>
-
-## Check writing and review changes locally
-
-In Visual or the Visual pane of Split, open **Document**.
-
-- **Writing checks** finds common English or Hebrew errors, wordy academic
-  English, bold or italic text, or a complete simple inline formula.
-  Inspect the match and choose **Replace once** to change it.
-- **Local review** lets you comment on plain prose or suggest a replacement
-  in one file. **Compare selected** shows the original, current and proposed
-  text. Reattach a stale comment before accepting a change. Accepting edits
-  the draft and supports Undo. Recording a comment leaves the paper unchanged.
-  The app saves notes and a full copy of each reviewed file version on this
-  device. Each review has a 4 MiB limit, and browser storage can fill sooner.
-  If saving fails, copy your unsaved text before closing. **Delete local review**
-  removes all notes and review copies for this review after confirmation.
-  It leaves the manuscript and its recovery drafts intact.
-- **Local suggestions** runs a local example on selected excerpts. Pin a
-  second excerpt to compare two passages. Accept or reject proposals
-  individually. Clear the excerpts or close the editor to release them.
-
-The source panel shares the space above the footer with review and
-suggestions. Close the panel to return to the previous tool.
-After following a reference, use **Back to reference** in the footer to
-return. Clicking elsewhere clears the return action and highlight.
 
 ## Select text, structures and document content
 

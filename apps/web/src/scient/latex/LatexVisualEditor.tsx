@@ -1,8 +1,4 @@
 import { useLatexWorkspaceDock } from "./useLatexWorkspaceDock";
-import { LatexLocalSuggestions } from "./LatexLocalSuggestions";
-import { LatexLocalReview } from "./LatexLocalReview";
-import { reviewMapping } from "./latexReviewMapping";
-import { LatexWritingChecks } from "./LatexWritingChecks";
 import { LocalArtworkContext, LatexLocalSourcePanel } from "./LatexLocalSourcePanel";
 import {
   literalParameters,
@@ -13638,40 +13634,6 @@ function LatexVisualEditorReady(
     setSettingsOpen(true);
   };
   const readerHost = useContext(ReaderBarHostContext);
-  const mapReview = () => {
-    if (
-      !editor ||
-      readOnly ||
-      editor.isDestroyed ||
-      editor.view.composing ||
-      opening.preparing ||
-      props.projectIncomplete ||
-      blockSource ||
-      !commitTyping() ||
-      deferredSource.current ||
-      currentSnapshot.current.id !== props.sourceSnapshot.id ||
-      projection.current.generated ||
-      currentSource.current !== projection.current.source
-    )
-      return null;
-    const project = props.readLiveProject?.() ?? null;
-    if (props.readLiveProject && !project) return null;
-    return reviewMapping(
-      editor,
-      projection.current,
-      (index) => projectedBlockAt(editor.state.doc, index),
-      currentSnapshot.current.id,
-      project,
-      singleFile ? props.sourceOwner : undefined,
-      props.documentPersistence,
-    );
-  };
-  const [suggestionFocus, setSuggestionFocus] = useState(0);
-  const [reviewFocus, setReviewFocus] = useState(0);
-  const [reviewState, setReviewState] = useState<"idle" | "open" | "hidden" | "suggestions">(
-    "idle",
-  );
-  const [checking, setChecking] = useState(false);
   const renderDocumentItems = () => (
     <>
       <MenuSub onOpenChange={setTitleMenuOpen}>
@@ -13738,10 +13700,7 @@ function LatexVisualEditorReady(
       {readOnly ? null : (
         <DockCommandItem
           aria-keyshortcuts={menuShortcut("pdf.find")?.ariaKeyShortcuts}
-          onClick={() => {
-            setChecking(false);
-            find.show();
-          }}
+          onClick={() => find.show()}
         >
           <span>
             <T>Find & Replace</T>
@@ -13749,42 +13708,6 @@ function LatexVisualEditorReady(
           <MenuShortcut aria-hidden="true" dir="ltr">
             {menuShortcut("pdf.find")?.display}
           </MenuShortcut>
-        </DockCommandItem>
-      )}
-      {!readOnly && (
-        <DockCommandItem
-          onClick={() => {
-            if (find.open) find.close();
-            setChecking(true);
-          }}
-        >
-          <T>Writing checks</T>
-        </DockCommandItem>
-      )}
-      {!readOnly && (
-        <DockCommandItem
-          disabled={!!blockSource}
-          onClick={() => {
-            if (find.open) find.close();
-            setChecking(false);
-            setReviewFocus((n) => n + 1);
-            setReviewState("open");
-          }}
-        >
-          <T>Local review</T>
-        </DockCommandItem>
-      )}
-      {!readOnly && (
-        <DockCommandItem
-          disabled={!!blockSource}
-          onClick={() => {
-            if (find.open) find.close();
-            setChecking(false);
-            setSuggestionFocus((n) => n + 1);
-            setReviewState("suggestions");
-          }}
-        >
-          <T>Local suggestions</T>
         </DockCommandItem>
       )}
       {readerHost?.documentActions}
@@ -13830,76 +13753,9 @@ function LatexVisualEditorReady(
     selected: selectedWords,
   };
   // The same find and replace bar as the Markdown editor.
-  const searchBar =
-    checking && !find.open && editor && !readOnly ? (
-      <LatexWritingChecks
-        editor={editor}
-        prepare={() => !editor.view.composing && commitTyping()}
-        inspect={(hit, math) => {
-          const { doc, tr } = editor.state;
-          const start = doc.resolve(hit.from);
-          const block = projectedBlockAt(doc, start.index(0));
-          const setup = projection.current.setup;
-          if (
-            !block?.editable ||
-            !setup ||
-            projection.current.generated ||
-            projection.current.source !== currentSource.current
-          )
-            return null;
-          const pos = start.posAtIndex(start.index(0), 0);
-          const span = latexVisualNodeSourceRange(block, hit.from - pos, hit.to - pos, setup);
-          if (!span?.precise) return null;
-          let { from, to } = span;
-          if (math) {
-            const raw = currentSource.current.slice(from, to);
-            if (raw === "$" + hit.original + "$") {
-              from++;
-              to--;
-            } else if (raw === "\\(" + hit.original + "\\)") {
-              from += 2;
-              to -= 2;
-            } else return null;
-          }
-          const owner = bindLocal(from, to);
-          if (!owner || currentSource.current.slice(from, to) !== hit.original) return null;
-          // A search range must not activate a MathLive receiver.
-          const selection = TextSelection.create(doc, hit.from, hit.to);
-          editor.view.dispatch(tr.setSelection(selection).setMeta("addToHistory", false));
-          const dom = editor.view.domAtPos(hit.from);
-          const node = math ? editor.view.nodeDOM(hit.from) : dom.node;
-          (node instanceof HTMLElement ? node : node?.parentElement)?.scrollIntoView({
-            block: "nearest",
-          });
-          return { path: owner.path, key: owner.key, from, to };
-        }}
-        replace={({ from, to, key }, value, hit) => {
-          if (editor.view.composing || !commitTyping()) return gt`Finish typing first.`;
-          const selection = editor.state.selection;
-          if (selection.from !== hit.from || selection.to !== hit.to)
-            return gt`The selection changed. Check again.`;
-          if (
-            bindLocal(from, to)?.key !== key ||
-            currentSource.current.slice(from, to) !== hit.original
-          )
-            return gt`The source changed. Check again.`;
-          const edit = latexVisualBlockSourceEdit(
-            currentSource.current,
-            { from, to, source: hit.original },
-            value,
-          );
-          return edit && commitDocumentSource(edit, undefined, hit.from)
-            ? null
-            : gt`This edit needs Source.`;
-        }}
-        close={() => {
-          setChecking(false);
-          editor.view.focus();
-        }}
-      />
-    ) : find.open ? (
-      <ScientFindBar controller={find.controller} snapshot={find.snapshot} />
-    ) : null;
+  const searchBar = find.open ? (
+    <ScientFindBar controller={find.controller} snapshot={find.snapshot} />
+  ) : null;
   const localAction = (
     <VisualLocalAction
       target={localObject}
@@ -13908,16 +13764,7 @@ function LatexVisualEditorReady(
       open={() => openBlockSource()}
     />
   );
-  const dock = blockSource
-    ? "source"
-    : readOnly || find.open || checking
-      ? undefined
-      : reviewState === "open"
-        ? "review"
-        : reviewState === "suggestions"
-          ? "suggestions"
-          : undefined;
-  useLatexWorkspaceDock(editor, visualScroll, dock, blockSource?.anchor);
+  useLatexWorkspaceDock(editor, visualScroll, !!blockSource, blockSource?.anchor);
   const restoreLocal = () => {
     if (!editor || editor.isDestroyed) return;
     if (blockSource?.anchor?.isConnected && blockSource.anchor.tabIndex >= 0)
@@ -14726,67 +14573,8 @@ function LatexVisualEditorReady(
                                   }}
                                 />
                               </div>
-                              <div
-                                className="scient-latex-workspace-dock"
-                                hidden={!dock}
-                                data-tool={dock}
-                              >
+                              <div className="scient-latex-workspace-dock" hidden={!blockSource}>
                                 {localPanel}
-                                {suggestionFocus > 0 && editor && (
-                                  <LatexLocalSuggestions
-                                    key={"suggestions:" + props.draftKey}
-                                    focusRequest={suggestionFocus}
-                                    editor={editor}
-                                    version={props.sourceSnapshot.id}
-                                    visible={dock === "suggestions"}
-                                    mapping={mapReview}
-                                    apply={(edit) => commitDocumentSource(edit)}
-                                    source={({ from, to, anchor }) => {
-                                      const owner = props.resolveSourceOwner?.(
-                                        currentSource.current,
-                                        from,
-                                        to,
-                                      );
-                                      if (
-                                        owner &&
-                                        props.onRevealSource &&
-                                        owner.path === anchor.path &&
-                                        owner.from === anchor.from &&
-                                        owner.to === anchor.to &&
-                                        owner.source.slice(owner.from, owner.to) ===
-                                          currentSource.current.slice(from, to)
-                                      ) {
-                                        props.onRevealSource({ ...owner, precise: true });
-                                      } else if (
-                                        !props.resolveSourceOwner &&
-                                        singleFile &&
-                                        props.onOpenSourceAt
-                                      ) {
-                                        props.onOpenSourceAt(from);
-                                      } else return false;
-                                      return true;
-                                    }}
-                                    close={() => {
-                                      setReviewState("hidden");
-                                      editor.view.focus();
-                                    }}
-                                  />
-                                )}
-                                {reviewFocus > 0 && editor && (
-                                  <LatexLocalReview
-                                    key={props.draftKey}
-                                    scope={props.draftKey}
-                                    focusRequest={reviewFocus}
-                                    editor={editor}
-                                    visible={dock === "review"}
-                                    mapping={mapReview}
-                                    apply={(edit) => commitDocumentSource(edit)}
-                                    close={() => {
-                                      setReviewState("hidden");
-                                      editor.view.focus();
-                                    }}
-                                  />
-                                )}
                               </div>
                               {(props.sourceError ?? notice) !== null ? (
                                 <LatexVisualNotice message={props.sourceError ?? notice}>
