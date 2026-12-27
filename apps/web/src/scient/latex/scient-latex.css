@@ -483,10 +483,6 @@
   border: 0;
   box-shadow: none;
 }
-/* The unmeasured tail keeps the natural paper background. */
-.scient-latex-visual-paper[data-paged-prefix] {
-  background: white;
-}
 .scient-latex-page-sheets {
   position: absolute;
   inset: 0;
