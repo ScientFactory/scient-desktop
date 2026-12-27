@@ -83,7 +83,6 @@ export class SourceSessionHistory {
     this.pending = undefined;
     if (
       old.conflict ||
-      old.error ||
       old.editingBlocked ||
       this.source.target.environmentId !== lease.target.environmentId ||
       this.source.target.cwd !== lease.target.cwd ||
@@ -91,7 +90,6 @@ export class SourceSessionHistory {
       next.editVersion !== old.editVersion + 1 ||
       next.draftSource !== text ||
       next.conflict ||
-      next.error ||
       next.editingBlocked ||
       lease.getPendingInput()
     )
@@ -162,7 +160,6 @@ export class SourceSessionHistory {
       state.editVersion !== receipt.to.editVersion ||
       state.draftSource !== after ||
       state.conflict ||
-      state.error ||
       state.editingBlocked ||
       writer.getPendingInput() ||
       writer.target.relativePath !== receipt.to.path ||
