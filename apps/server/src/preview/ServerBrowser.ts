@@ -4278,13 +4278,16 @@ const make = Effect.gen(function* () {
               "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
             reason: "tabRequired",
           });
-        // SCIENT-FORK:START — A session's own tab may still be reopening. Let its earlier
-        // starts find it before choosing which other agents' starts on that tab to wait for.
+        // SCIENT-FORK:START — Without a broker assignment our tab may still be reopening.
+        // An assigned tab already has a target, even when the caller didn't name it.
         const earlierStarts = [...startsFindingTab];
         const remaining: typeof earlierStarts = [];
         for (const start of earlierStarts) {
           if (start.request.threadId !== request.threadId) continue;
-          if (!request.tabIdExplicit && start.request.agentSessionId === request.agentSessionId)
+          if (
+            request.tabId === undefined &&
+            start.request.agentSessionId === request.agentSessionId
+          )
             await start.found.catch(Function.constVoid);
           else remaining.push(start);
         }
