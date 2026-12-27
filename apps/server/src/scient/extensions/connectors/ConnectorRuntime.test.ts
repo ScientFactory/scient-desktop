@@ -124,8 +124,11 @@ interface Gate {
 interface FakeVendor {
   base: string;
   allowAnonymous?: boolean;
-  /** With `allowAnonymous`: only the handshake and listing are open; a tool call needs the sign-in. */
-  callsNeedSignIn?: boolean;
+  /**
+   * With `allowAnonymous`: only the handshake and listing are open; a tool call needs the sign-in,
+   * and its refusal may leave out where the sign-in is.
+   */
+  callsNeedSignIn?: boolean | "without hints";
   /** With `allowAnonymous`: a GET stream needs the sign-in. */
   streamsNeedSignIn?: boolean;
   /** The `x-tenant-key` a key service at `/gh/mcp` also asks for. */
@@ -318,7 +321,12 @@ const handleMcp = async (
     message.method === "tools/call" &&
     !vendor.validTokens.has(authorization.replace(/^Bearer /, ""))
   ) {
-    response.writeHead(401, { "www-authenticate": signInChallenge(request, "calls", "calls") });
+    response.writeHead(
+      401,
+      vendor.callsNeedSignIn === true
+        ? { "www-authenticate": signInChallenge(request, "calls", "calls") }
+        : {},
+    );
     return void response.end();
   }
   switch (message.method) {
@@ -1515,16 +1523,51 @@ describe("connector OAuth sign-in", () => {
       });
       // Signing in again starts there as well, instead of dropping the sign-in it has.
       expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
-      const signedInAgain = (yield* harness.runtime.list()).connectors[0];
-      expect(signedInAgain).toMatchObject({ auth: { type: "oauth" }, status: "connected" });
-      // With a sign-in there is nothing to try without one.
-      expect(signedInAgain?.auth).not.toHaveProperty("refusedCall");
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth" }, status: "connected" },
+      ]);
+      // With a sign-in there is nothing to try without one, even once the service refuses it.
+      vendor.validTokens.clear();
+      vendor.refreshMode = "invalid_grant";
+      yield* readText(yield* harness.proxy(connectorId, toolCall(4)));
+      const lost = (yield* harness.runtime.list()).connectors[0];
+      expect(lost).toMatchObject({ auth: { type: "oauth" }, status: "needs-auth" });
+      expect(lost?.auth).not.toHaveProperty("refusedCall");
       expect(
         (yield* Effect.flip(harness.runtime.update({ connectorId, withoutSignIn: true }))).message,
       ).toBe("127.0.0.1 can't be tried without sign-in.");
       // What it said was about that address.
       yield* harness.runtime.update({ connectorId, url: `${vendor.base}/secure/mcp/moved` });
       expect(yield* challenges).toEqual([undefined]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("signs in from the service's own address after a refused call that gave no hints", () =>
+    Effect.gen(function* () {
+      vendor.allowAnonymous = true;
+      vendor.callsNeedSignIn = "without hints";
+      const harness = yield* makeHarness();
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp` },
+      });
+      const { connectorId } = connector;
+      harness.delivered.add(connectorId);
+      yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+      // The refusal is kept though it said nothing, so the open handshake is not believed again.
+      expect(
+        JSON.parse(yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"))),
+      ).toMatchObject({ connectors: [{ status: "needs-auth", auth: { challenge: {} } }] });
+      expect((yield* harness.runtime.list()).connectors[0]?.auth).toMatchObject({
+        refusedCall: true,
+      });
+      expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
+      expect(vendor.requests).toContain(
+        "GET /.well-known/oauth-protected-resource/secure/mcp none",
+      );
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
+        id: 2,
+        result: { content: [{ text: "found" }] },
+      });
     }).pipe(Effect.provide(testLayer)),
   );
 
