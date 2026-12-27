@@ -28,7 +28,7 @@ function createRegistry() {
   };
 }
 
-it("keeps chat still while a live document blocks close and global navigation", async () => {
+it("keeps chat still and the panel current while a live document blocks close and navigation", async () => {
   const registry = createRegistry();
   const workspace = { environmentId: EnvironmentId.make("one"), cwd: "/test" };
   const file = { ...workspace, relativePath: "paper.tex", pending: false, attention: false };
@@ -70,7 +70,39 @@ it("keeps chat still while a live document blocks close and global navigation", 
     });
     return <span>{surface.attentionSurfaceIds.has(id) ? "attention" : "ok"}</span>;
   }
-  await using view = await render(<Chat />, { router: false });
+  const panelAttention = vi.fn();
+  const closePanel = vi.fn();
+  const commits = vi.fn();
+  let departPanel!: ReturnType<typeof usePendingSurfaceDeparture>;
+  function Panel() {
+    const selected = useSelectedFilePending(workspace, id, registry);
+    const paths = useMarkdownPersistenceGuards(
+      {
+        ...workspace,
+        idKind: "path",
+        genericPendingIds: new Set(),
+        onAttention: panelAttention,
+      },
+      registry,
+    );
+    const run = usePendingSurfaceDeparture(paths.pendingSurfaceIds, paths.departureOptions);
+    useLayoutEffect(() => {
+      departPanel = run;
+      commits(
+        selected,
+        paths.pendingSurfaceIds.has(file.relativePath),
+        paths.attentionSurfaceIds.size,
+      );
+    });
+    return null;
+  }
+  await using view = await render(
+    <>
+      <Chat />
+      <Panel />
+    </>,
+    { router: false },
+  );
   rendered.mockClear();
   await act(async () => registry.publish({ ...file, pending: true }));
   expect(rendered).not.toHaveBeenCalled();
@@ -83,57 +115,19 @@ it("keeps chat still while a live document blocks close and global navigation", 
   expect(rendered).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledTimes(1);
   expect(navigate).toHaveBeenCalledTimes(1);
+  await act(async () => registry.publish({ ...file, pending: true }));
+  expect(commits).toHaveBeenLastCalledWith(true, true, 0);
+  expect(departPanel([file.relativePath], closePanel)).toBe(false);
   await act(async () => {
-    registry.publish({ ...file, pending: true });
     expect(depart([id], close)).toBe(false);
     registry.publish({ ...file, pending: true, attention: true });
   });
   expect(attention).toHaveBeenCalledWith(id);
+  expect(panelAttention).toHaveBeenCalledWith(file.relativePath);
   expect(view.container.textContent).toContain("attention");
-  await act(async () => registry.publish(file));
-  expect(close).toHaveBeenCalledTimes(1);
-});
-
-it("shows pending and attention in the panel while close waits", async () => {
-  const registry = createRegistry();
-  const workspace = { environmentId: EnvironmentId.make("one"), cwd: "/test" };
-  const file = { ...workspace, relativePath: "paper.tex", pending: false, attention: false };
-  registry.publish(file);
-  const close = vi.fn();
-  const attention = vi.fn();
-  let depart!: ReturnType<typeof usePendingSurfaceDeparture>;
-  const commits = vi.fn();
-  function Panel() {
-    const selected = useSelectedFilePending(workspace, "file:paper.tex", registry);
-    const paths = useMarkdownPersistenceGuards(
-      {
-        ...workspace,
-        idKind: "path",
-        genericPendingIds: new Set(),
-        onAttention: attention,
-      },
-      registry,
-    );
-    const run = usePendingSurfaceDeparture(paths.pendingSurfaceIds, paths.departureOptions);
-    useLayoutEffect(() => {
-      depart = run;
-      commits(
-        selected,
-        paths.pendingSurfaceIds.has(file.relativePath),
-        paths.attentionSurfaceIds.size,
-      );
-    });
-    return null;
-  }
-  await using view = await render(<Panel />, { router: false });
-  await act(async () => registry.publish({ ...file, pending: true }));
-  expect(commits).toHaveBeenLastCalledWith(true, true, 0);
-  expect(depart([file.relativePath], close)).toBe(false);
-  await act(async () => registry.publish({ ...file, pending: true, attention: true }));
-  expect(attention).toHaveBeenCalledWith(file.relativePath);
   expect(commits).toHaveBeenLastCalledWith(true, true, 1);
   await act(async () => registry.publish(file));
   expect(commits).toHaveBeenLastCalledWith(false, false, 0);
-  expect(close).not.toHaveBeenCalled();
-  await view.unmount();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(closePanel).not.toHaveBeenCalled();
 });
