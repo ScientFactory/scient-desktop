@@ -787,7 +787,7 @@ describe("managed runtime release discovery", () => {
         antigravity: { ...antigravity, artifacts: { ...antigravity.artifacts, ...musl } },
       },
     };
-    // The published release stays readable and can still be bundled.
+    // The published release stays readable.
     expect(validateManagedRuntimeCandidate(published, "antigravity")).toEqual(
       published.providers.antigravity,
     );
