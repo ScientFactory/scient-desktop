@@ -149,6 +149,8 @@ it("ends each wait at its time, also after a check that answered without the mis
   expect(text()).not.toContain("Checking…");
 
   await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+  // The click is a real event: the page repaints on its own time, not on the test's clock.
+  await expect.element(screen.getByText("Checking…")).toBeVisible();
   await advanceTestClock(signal, 39_999);
   expect(act).toHaveBeenCalled();
   expect(text()).toContain("Checking…");
