@@ -124,12 +124,19 @@ interface Gate {
 interface FakeVendor {
   base: string;
   allowAnonymous?: boolean;
+  /**
+   * With `allowAnonymous`: only the handshake and listing are open; a tool call needs the sign-in,
+   * and its refusal may leave out where the sign-in is.
+   */
+  callsNeedSignIn?: boolean | "without hints";
+  /** With `allowAnonymous`: a GET stream needs the sign-in. */
+  streamsNeedSignIn?: boolean;
   /** The `x-tenant-key` a key service at `/gh/mcp` also asks for. */
   tenantKey?: string;
-  /** With `allowAnonymous`: only the handshake and listing are open; a tool call is refused. */
-  callsNeedSignIn?: boolean;
   /** Where a `/secure/mcp` refusal repeats the `x-tenant-key` it was sent. */
   echoKeyIn?: "scope" | "encoded scope" | "metadata address";
+  /** The token endpoint grants the scope the sign-in page was asked for, not `read`. */
+  grantsAskedScope?: boolean;
   /** Registration issues a client secret, which the token endpoint is then sent. */
   clientSecrets?: boolean;
   /** `/secure/mcp` names another server, `/as2`, whose metadata claims to be `/as`. */
@@ -141,12 +148,17 @@ interface FakeVendor {
   exchange: Gate;
   /** Holds every `initialize` answer. */
   handshake: Gate;
+  /** Holds every protected-resource metadata answer, the first step of sign-in discovery. */
+  metadata: Gate;
   /** Tokens answered with HTTP 403: naming an auth error in JSON, or with a `WWW-Authenticate` challenge. */
   forbiddenTokens: Map<string, "json" | "challenge" | "invalid-token">;
   refreshCount: number;
   registrations: Array<Record<string, unknown>>;
   tokenRequests: Array<Record<string, string>>;
-  codes: Map<string, { challenge: string; redirectUri: string; resource: string | null }>;
+  codes: Map<
+    string,
+    { challenge: string; redirectUri: string; resource: string | null; scope: string | null }
+  >;
   /** Requests that reached an authenticated MCP endpoint. */
   upstream: UpstreamRequest[];
   revocations: string[];
@@ -191,7 +203,12 @@ const json = (response: NodeHttp.ServerResponse, status: number, body: unknown, 
   response.end(JSON.stringify(body));
 };
 
-const issueTokens = (response: NodeHttp.ServerResponse, ttl: number, grant: string) => {
+const issueTokens = (
+  response: NodeHttp.ServerResponse,
+  ttl: number,
+  grant: string,
+  scope = "read",
+) => {
   vendor.tokenSerial += 1;
   const accessToken = vendor.shortTokens
     ? `short-${vendor.tokenSerial}`
@@ -205,7 +222,7 @@ const issueTokens = (response: NodeHttp.ServerResponse, ttl: number, grant: stri
     refresh_token: vendor.shortTokens
       ? `rshort-${vendor.tokenSerial}`
       : `vendor-refresh-token-${vendor.tokenSerial}`,
-    scope: "read",
+    scope,
   });
 };
 
@@ -228,8 +245,12 @@ const authServerMetadata = (issuer: string) => ({
 
 const sse = (message: unknown) => `event: message\ndata: ${JSON.stringify(message)}\n\n`;
 
-/** What a refused `/secure/mcp` request is told about signing in. */
-const signInChallenge = (request: NodeHttp.IncomingMessage) => {
+/** What a refused request is told about signing in; a refused call names its own document. */
+const signInChallenge = (
+  request: NodeHttp.IncomingMessage,
+  document: "secure/mcp" | "calls",
+  scope: string,
+) => {
   const key = String(request.headers["x-tenant-key"]);
   const echo = {
     scope: ` ${key}`,
@@ -237,7 +258,7 @@ const signInChallenge = (request: NodeHttp.IncomingMessage) => {
     "metadata address": `/${key}`,
   };
   const at = vendor.echoKeyIn;
-  return `Bearer resource_metadata="${vendor.base}/.well-known/oauth-protected-resource/secure/mcp${at === "metadata address" ? echo[at] : ""}", scope="read${at === undefined || at === "metadata address" ? "" : echo[at]}"`;
+  return `Bearer resource_metadata="${vendor.base}/.well-known/oauth-protected-resource/${document}${at === "metadata address" ? echo[at] : ""}", scope="${scope}${at === undefined || at === "metadata address" ? "" : echo[at]}"`;
 };
 
 const handleMcp = async (
@@ -283,7 +304,9 @@ const handleMcp = async (
   }
   if (request.method === "GET") {
     if (challenge === undefined) {
-      response.writeHead(405);
+      if (vendor.streamsNeedSignIn)
+        response.writeHead(401, { "www-authenticate": signInChallenge(request, "calls", "calls") });
+      else response.writeHead(405);
       response.end();
       return;
     }
@@ -303,8 +326,17 @@ const handleMcp = async (
     return;
   }
   const result = (value: unknown) => ({ jsonrpc: "2.0", id: message.id, result: value });
-  if (vendor.callsNeedSignIn && message.method === "tools/call") {
-    response.writeHead(401, { "www-authenticate": signInChallenge(request) });
+  if (
+    vendor.callsNeedSignIn &&
+    message.method === "tools/call" &&
+    !vendor.validTokens.has(authorization.replace(/^Bearer /, ""))
+  ) {
+    response.writeHead(
+      401,
+      vendor.callsNeedSignIn === true
+        ? { "www-authenticate": signInChallenge(request, "calls", "calls") }
+        : {},
+    );
     return void response.end();
   }
   switch (message.method) {
@@ -569,7 +601,7 @@ const handleVendor = async (
   }
   if (url.pathname.startsWith("/secure/mcp")) {
     if (vendor.allowAnonymous) return handleMcp(request, response, undefined);
-    return handleMcp(request, response, signInChallenge(request));
+    return handleMcp(request, response, signInChallenge(request, "secure/mcp", "read"));
   }
   switch (url.pathname) {
     case "/tenant/mcp":
@@ -586,6 +618,8 @@ const handleVendor = async (
     case "/pivot/mcp":
       return handleMcp(request, response, `Bearer resource_metadata="${internalBase}/prm"`);
     case "/.well-known/oauth-protected-resource/secure/mcp":
+    case "/.well-known/oauth-protected-resource/calls":
+      await passGate(vendor.metadata);
       return json(response, 200, {
         resource: `${vendor.base}/secure/mcp`,
         authorization_servers: [`${vendor.base}/${vendor.impostorServer ? "as2" : "as"}`],
@@ -669,7 +703,12 @@ const handleVendor = async (
         ) {
           return json(response, 400, { error: "invalid_grant" });
         }
-        return issueTokens(response, vendor.accessTokenTtlSeconds, "authorization_code");
+        return issueTokens(
+          response,
+          vendor.accessTokenTtlSeconds,
+          "authorization_code",
+          (vendor.grantsAskedScope ? issued.scope : null) ?? undefined,
+        );
       }
       if (form.grant_type === "refresh_token") {
         vendor.refreshCount += 1;
@@ -705,6 +744,7 @@ const resetVendor = (base: string): FakeVendor => ({
   refresh: { gate: undefined, arrived: undefined },
   exchange: { gate: undefined, arrived: undefined },
   handshake: { gate: undefined, arrived: undefined },
+  metadata: { gate: undefined, arrived: undefined },
   forbiddenTokens: new Map(),
   refreshCount: 0,
   registrations: [],
@@ -990,6 +1030,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       challenge: authorizationUrl.searchParams.get("code_challenge") ?? "",
       redirectUri: authorizationUrl.searchParams.get("redirect_uri") ?? "",
       resource: authorizationUrl.searchParams.get("resource"),
+      scope: authorizationUrl.searchParams.get("scope"),
     });
     const callback = new URL(authorizationUrl.searchParams.get("redirect_uri") ?? "");
     callback.searchParams.set("state", authorizationUrl.searchParams.get("state") ?? "");
@@ -1428,26 +1469,376 @@ describe("connector OAuth sign-in", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("starts no sign-in from a refused handshake's hint that repeats a header key", () =>
+  it.live("signs in where a refused call said to, though the handshake asks for no sign-in", () =>
+    Effect.gen(function* () {
+      vendor.allowAnonymous = true;
+      vendor.callsNeedSignIn = true;
+      const first = yield* makeHarness();
+      const { connector } = yield* first.runtime.add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp` },
+      });
+      const { connectorId } = connector;
+      expect(connector).toMatchObject({ auth: { type: "none" }, status: "connected" });
+      first.delivered.add(connectorId);
+      const refused = (id: number) =>
+        first.proxy(connectorId, toolCall(id)).pipe(Effect.flatMap(readText));
+      const challenges = Effect.promise(() => NodeFSP.readFile(first.statePath, "utf8")).pipe(
+        Effect.map((state) =>
+          (
+            JSON.parse(state) as { connectors: Array<{ auth: { challenge?: unknown } }> }
+          ).connectors.map(({ auth }) => auth.challenge),
+        ),
+      );
+      const said = {
+        resourceMetadata: `${vendor.base}/.well-known/oauth-protected-resource/calls`,
+        scope: "calls",
+      };
+      expect(yield* refused(1)).toContain("sign in");
+      expect(yield* challenges).toEqual([said]);
+      // Its handshake was open all along, so a save is no reason to deliver it again, whatever
+      // the save changes: which headers would have done it is not for a save to tell.
+      yield* first.runtime.update({ connectorId, headers: [] });
+      yield* first.runtime.update({
+        connectorId,
+        headers: [{ name: "X-Org", value: "acme", secret: false }],
+      });
+      expect(yield* challenges).toEqual([said]);
+      expect((yield* first.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth", refusedCall: true }, status: "needs-auth" },
+      ]);
+      // The person's own retry is, where the handshake still asks for no sign-in.
+      const retry = first.runtime.update({ connectorId, withoutSignIn: true });
+      vendor.allowAnonymous = false;
+      expect((yield* Effect.flip(retry)).message).toBe(
+        "127.0.0.1 asks for sign-in. Sign in to use it.",
+      );
+      expect((yield* first.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth", refusedCall: true }, status: "needs-auth" },
+      ]);
+      vendor.allowAnonymous = true;
+      const asked = vendor.requests.length;
+      yield* retry;
+      // One handshake and no call again: the next call says the rest.
+      expect(vendor.requests.slice(asked).filter((sent) => sent.startsWith("POST"))).toEqual([
+        "POST /secure/mcp none",
+      ]);
+      expect((yield* first.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "none" }, status: "connected" },
+      ]);
+      expect(yield* refused(2)).toContain("sign in");
+      // After a restart too: what the refused call said is kept with the connector.
+      const harness = yield* makeHarness();
+      harness.delivered.add(connectorId);
+      const signedIn = yield* harness.signIn(connectorId);
+      expect(signedIn.response.status).toBe(200);
+      expect(signedIn.authorizationUrl.searchParams.get("scope")).toBe("calls");
+      expect(vendor.requests).toContain("GET /.well-known/oauth-protected-resource/calls none");
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(3)))).toMatchObject({
+        id: 3,
+        result: { content: [{ text: "found" }] },
+      });
+      // Signing in again starts there as well, instead of dropping the sign-in it has.
+      expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth" }, status: "connected" },
+      ]);
+      // With a sign-in there is nothing to try without one, even once the service refuses it.
+      vendor.validTokens.clear();
+      vendor.refreshMode = "invalid_grant";
+      yield* readText(yield* harness.proxy(connectorId, toolCall(4)));
+      const lost = (yield* harness.runtime.list()).connectors[0];
+      expect(lost).toMatchObject({ auth: { type: "oauth" }, status: "needs-auth" });
+      expect(lost?.auth).not.toHaveProperty("refusedCall");
+      expect(
+        (yield* Effect.flip(harness.runtime.update({ connectorId, withoutSignIn: true }))).message,
+      ).toBe("127.0.0.1 can't be tried without sign-in.");
+      // What it said was about that address.
+      yield* harness.runtime.update({ connectorId, url: `${vendor.base}/secure/mcp/moved` });
+      expect(yield* challenges).toEqual([undefined]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("signs in from the service's own address after a refused call that gave no hints", () =>
+    Effect.gen(function* () {
+      vendor.allowAnonymous = true;
+      vendor.callsNeedSignIn = "without hints";
+      const harness = yield* makeHarness();
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp` },
+      });
+      const { connectorId } = connector;
+      harness.delivered.add(connectorId);
+      yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+      // The refusal is kept though it said nothing, so the open handshake is not believed again.
+      expect(
+        JSON.parse(yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"))),
+      ).toMatchObject({ connectors: [{ status: "needs-auth", auth: { challenge: {} } }] });
+      expect((yield* harness.runtime.list()).connectors[0]?.auth).toMatchObject({
+        refusedCall: true,
+      });
+      expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
+      expect(vendor.requests).toContain(
+        "GET /.well-known/oauth-protected-resource/secure/mcp none",
+      );
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
+        id: 2,
+        result: { content: [{ text: "found" }] },
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("shows a sign-in's scopes without a header key, marked before or after it", () =>
     Effect.gen(function* () {
       const key = "tenant-secret-value";
-      const repeats = (text: string) =>
-        text.includes(key) || text.includes(Buffer.from(key).toString("base64"));
+      vendor.allowAnonymous = true;
+      vendor.callsNeedSignIn = true;
+      vendor.echoKeyIn = "scope";
+      vendor.grantsAskedScope = true;
       const harness = yield* makeHarness();
-      for (const echoKeyIn of ["scope", "encoded scope", "metadata address"] as const) {
-        vendor.echoKeyIn = echoKeyIn;
+      for (const first of ["save", "sign-in"] as const) {
         const { connector } = yield* harness.runtime.add({
-          target: { type: "url", url: `${vendor.base}/secure/mcp/${echoKeyIn.length}` },
-          headers: [{ name: "X-Tenant-Key", value: key, secret: true }],
+          target: { type: "url", url: `${vendor.base}/secure/mcp/${first}` },
+          headers: [{ name: "X-Tenant-Key", value: key, secret: false }],
         });
-        const { authorizationUrl } = yield* harness.runtime.startSignIn({
-          connectorId: connector.connectorId,
-          callbackOrigin: CALLBACK_ORIGIN,
+        const { connectorId } = connector;
+        harness.delivered.add(connectorId);
+        // The refusal names a scope that repeats the header, which is no key yet, and the
+        // sign-in page is asked for it.
+        yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+        const { callback } = yield* harness.authorize(connectorId);
+        const markKey = harness.runtime.update({
+          connectorId,
+          headers: [{ name: "X-Tenant-Key", secret: true }],
         });
-        expect(repeats(decodeURIComponent(authorizationUrl)), echoKeyIn).toBe(false);
+        const scopes = Effect.map(harness.runtime.list(), ({ connectors }) => {
+          const { auth } = connectors.find((listed) => listed.connectorId === connectorId)!;
+          return auth.type === "oauth" ? auth.scopes : undefined;
+        });
+        if (first === "save") yield* markKey;
+        expect((yield* harness.send(new Request(callback.href))).status, first).toBe(200);
+        if (first === "sign-in") {
+          expect(yield* scopes).toEqual(["calls", key]);
+          yield* markKey;
+        }
+        expect(yield* scopes, first).toEqual(["calls"]);
       }
-      expect(vendor.requests.filter(repeats)).toEqual([]);
+      expect(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ).not.toContain(key);
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["handshake", "saved sign-in's read", "metadata"] as const)(
+    "gives no sign-in page from hints a header save or a move overtook during its %s",
+    (held) =>
+      Effect.gen(function* () {
+        const key = "tenant-secret-value";
+        vendor.allowAnonymous = true;
+        vendor.callsNeedSignIn = true;
+        vendor.echoKeyIn = "scope";
+        // Holds the next read of one vault entry: the sign-in a restarted Scient has yet to load.
+        const vault: Gate & { ref?: string } = { gate: undefined, arrived: undefined };
+        const options: Parameters<typeof makeHarness>[0] = {
+          wrapCredentials: (store) => ({
+            ...store,
+            readOwned: (ref, owner) => {
+              if (ref !== vault.ref) return store.readOwned(ref, owner);
+              delete vault.ref;
+              return Effect.andThen(
+                Effect.promise(() => passGate(vault)),
+                store.readOwned(ref, owner),
+              );
+            },
+          }),
+        };
+        let harness = yield* makeHarness(options);
+        for (const change of ["key", "move"] as const) {
+          const url = `${vendor.base}/secure/mcp/${change}`;
+          const { connector } = yield* harness.runtime.add({
+            target: { type: "url", url },
+            headers: [{ name: "X-Tenant-Key", value: key, secret: false }],
+          });
+          const { connectorId } = connector;
+          harness.delivered.add(connectorId);
+          // Its refusal repeats the header in its scope, which is no key yet.
+          yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+          if (held === "saved sign-in's read") {
+            // Signed in, then restarted: signing in again reads the saved sign-in first.
+            yield* harness.signIn(connectorId);
+            harness = yield* makeHarness(options);
+            const state = JSON.parse(
+              yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+            ) as { connectors: ReadonlyArray<{ auth: { credentialRef: string } }> };
+            vault.ref = state.connectors.at(-1)!.auth.credentialRef;
+          }
+          const asked = vendor.requests.length;
+          const gate = gateOf(held === "saved sign-in's read" ? vault : vendor[held]);
+          const started = yield* harness.runtime
+            .startSignIn({ connectorId, callbackOrigin: CALLBACK_ORIGIN })
+            .pipe(
+              Effect.map(({ authorizationUrl }) => decodeURIComponent(authorizationUrl)),
+              Effect.catch((error) => Effect.succeed(error.message)),
+              Effect.forkScoped,
+            );
+          yield* Effect.promise(() => gate.arrived);
+          yield* harness.runtime.update(
+            change === "key"
+              ? { connectorId, headers: [{ name: "X-Tenant-Key", secret: true }] }
+              : { connectorId, url: `${url}/moved` },
+          );
+          gate.release();
+          expect(yield* Fiber.join(started), change).toBe(
+            "127.0.0.1 changed while it was being checked. Try again.",
+          );
+          // Overtaken before discovery began, the old hints are not followed anywhere either.
+          if (held !== "metadata")
+            expect(
+              vendor.requests.slice(asked).filter((sent) => sent.includes("/.well-known/")),
+              change,
+            ).toEqual([]);
+        }
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["before its callback", "while its code is exchanged", "while its grant is saved"])(
+    "lets no earlier sign-in undo a try without sign-in made %s",
+    (order) =>
+      Effect.gen(function* () {
+        vendor.allowAnonymous = true;
+        vendor.callsNeedSignIn = true;
+        // Holds the callback while it stores its grant, which it does under the connector's lock.
+        const storing: Gate = { gate: undefined, arrived: undefined };
+        const atLock = Promise.withResolvers<void>();
+        const harness = yield* makeHarness({
+          onConnectorLock: () => atLock.resolve(),
+          wrapCredentials: (store) => ({
+            ...store,
+            put: (...input) =>
+              Effect.andThen(
+                Effect.promise(() => passGate(storing)),
+                store.put(...input),
+              ),
+          }),
+        });
+        const { connector } = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+        });
+        const { connectorId } = connector;
+        harness.delivered.add(connectorId);
+        const refused = (id: number) =>
+          harness.proxy(connectorId, toolCall(id)).pipe(Effect.flatMap(readText));
+        yield* refused(1);
+        // The sign-in page is open in the browser when the person tries without it instead.
+        const { callback } = yield* harness.authorize(connectorId);
+        const finish = harness.send(new Request(callback.href)).pipe(Effect.flatMap(readText));
+        const retry = harness.runtime.update({ connectorId, withoutSignIn: true });
+        const listed = Effect.map(harness.runtime.list(), ({ connectors }) => connectors);
+        if (order === "while its grant is saved") {
+          const stored = gateOf(storing);
+          const finishing = yield* Effect.forkScoped(finish);
+          yield* Effect.promise(() => stored.arrived);
+          // The retry has its answer and reaches the lock, where it waits: the callback's save
+          // is not cut in two.
+          const retrying = yield* retry.pipe(Effect.flip, Effect.forkScoped);
+          yield* Effect.promise(() => atLock.promise);
+          stored.release();
+          expect(yield* Fiber.join(finishing)).toContain("is connected");
+          expect((yield* Fiber.join(retrying)).message).toBe(
+            "127.0.0.1 changed while it was being checked. Try again.",
+          );
+          expect(yield* listed).toMatchObject([{ auth: { type: "oauth" }, status: "connected" }]);
+          return;
+        }
+        const exchange = gateOf(vendor.exchange);
+        const finishing =
+          order === "while its code is exchanged" ? yield* Effect.forkScoped(finish) : undefined;
+        if (finishing) yield* Effect.promise(() => exchange.arrived);
+        // It works without sign-in, and the next call is refused again: that asks anew.
+        yield* retry;
+        yield* refused(2);
+        exchange.release();
+        expect(yield* finishing ? Fiber.join(finishing) : finish).toContain(
+          finishing ? "changed while signing in" : "invalid or has expired",
+        );
+        expect(yield* listed).toMatchObject([
+          { auth: { type: "oauth", refusedCall: true }, status: "needs-auth" },
+        ]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps what a refused stream said about signing in, unless another address said it", () =>
+    Effect.gen(function* () {
+      vendor.allowAnonymous = true;
+      vendor.streamsNeedSignIn = true;
+      const harness = yield* makeHarness();
+      const stream = Effect.fnUntraced(function* (path: string) {
+        const { connector } = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}${path}` },
+        });
+        harness.delivered.add(connector.connectorId);
+        return harness.forwardStream(connector.connectorId).pipe(Effect.scoped);
+      });
+      // Only its stream needs the sign-in, so only the stream's own answer says where it is.
+      yield* yield* stream("/secure/mcp");
+      // A bare GET that followed a move was answered by another address.
+      const moved = yield* stream("/open/mcp");
+      vendor.moves.set("/open/mcp", { status: 307, location: "/pivot/mcp" });
+      yield* moved;
+      const state = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ) as { connectors: ReadonlyArray<{ status: string; auth: { challenge?: unknown } }> };
+      expect(state.connectors.map(({ status, auth }) => [status, auth.challenge])).toEqual([
+        [
+          "needs-auth",
+          {
+            resourceMetadata: `${vendor.base}/.well-known/oauth-protected-resource/calls`,
+            scope: "calls",
+          },
+        ],
+        ["needs-auth", undefined],
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["handshake", "tool call", "tool call made before it was a key"] as const)(
+    "starts no sign-in from a refused %s's hint that repeats a header key",
+    (refused) =>
+      Effect.gen(function* () {
+        const key = "tenant-secret-value";
+        const repeats = (text: string) =>
+          text.includes(key) || text.includes(Buffer.from(key).toString("base64"));
+        const keyLater = refused === "tool call made before it was a key";
+        if (refused !== "handshake") {
+          vendor.allowAnonymous = true;
+          vendor.callsNeedSignIn = true;
+        }
+        const harness = yield* makeHarness();
+        for (const echoKeyIn of ["scope", "encoded scope", "metadata address"] as const) {
+          vendor.echoKeyIn = echoKeyIn;
+          const { connector } = yield* harness.runtime.add({
+            target: { type: "url", url: `${vendor.base}/secure/mcp/${echoKeyIn.length}` },
+            headers: [{ name: "X-Tenant-Key", value: key, secret: !keyLater }],
+          });
+          harness.delivered.add(connector.connectorId);
+          if (refused !== "handshake")
+            yield* readText(yield* harness.proxy(connector.connectorId, toolCall(1)));
+          // The save keeps the refusal, but not a hint that repeats what is now a key.
+          if (keyLater)
+            yield* harness.runtime.update({
+              connectorId: connector.connectorId,
+              headers: [{ name: "X-Tenant-Key", secret: true }],
+            });
+          const { authorizationUrl } = yield* harness.runtime.startSignIn({
+            connectorId: connector.connectorId,
+            callbackOrigin: CALLBACK_ORIGIN,
+          });
+          expect(repeats(decodeURIComponent(authorizationUrl)), echoKeyIn).toBe(false);
+        }
+        expect(vendor.requests.filter(repeats)).toEqual([]);
+        expect(
+          repeats(yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"))),
+        ).toBe(false);
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("uses a registered client only with the server whose own metadata names it", () =>
@@ -1932,7 +2323,7 @@ describe("connector extra headers", () => {
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(saved);
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
-        { auth: { type: "oauth" }, status: "needs-auth" },
+        { auth: { type: "oauth", refusedCall: true }, status: "needs-auth" },
       ]);
     }).pipe(Effect.provide(testLayer)),
   );

@@ -183,6 +183,11 @@ export const ConnectorAuthSummary = Schema.Union([
     scopes: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
     /** The user supplied their own OAuth client instead of dynamic registration. */
     usesOwnClient: Schema.Boolean,
+    /**
+     * A request was refused though its handshake asks for no sign-in, and it has none yet:
+     * `ConnectorUpdateInput.withoutSignIn` can try it again.
+     */
+    refusedCall: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("credential"),
@@ -724,6 +729,11 @@ export const ConnectorUpdateInput = Schema.Struct({
   headers: Schema.optional(ConnectorHeadersInput),
   /** A hosted connector: its new path on the same origin, as a `movedTo` offered it. */
   url: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * A connector with `refusedCall`: check its handshake once and, if it still asks for no
+   * sign-in, use it without one again. No tool call is repeated; the next one says the rest.
+   */
+  withoutSignIn: Schema.optional(Schema.Literal(true)),
   /**
    * `chosen: true`: this project uses this connection for its service; it is made available there
    * and every other connection to the same address is withheld from the project, even while this

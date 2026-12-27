@@ -226,6 +226,11 @@ function ConnectorMenuItems({
           {connector.status === "connected" ? gt`Sign in again` : gt`Sign in`}
         </MenuItem>
       ) : null}
+      {allowed.tryWithoutSignIn ? (
+        <MenuItem disabled={actions.locked} onClick={() => void actions.tryWithoutSignIn()}>
+          <T>Try without sign-in</T>
+        </MenuItem>
+      ) : null}
       <MenuItem
         disabled={actions.locked}
         onClick={() => void actions.setEnabled(!connector.enabled)}
