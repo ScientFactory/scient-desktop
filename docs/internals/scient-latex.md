@@ -12,7 +12,8 @@ modification time or change time during a read makes the server read the file
 again, up to three more times. If it is still changing then, a LaTeX or
 Markdown file fails to read, so that no editor takes a partial text as its
 baseline, and the next change notice reads it again. Any other file is
-returned as it was last read. The recovery journal budgets each manuscript snapshot separately
+returned as it was last read and marked truncated, so it can be viewed and is
+not edited from that read. The recovery journal budgets each manuscript snapshot separately
 so that the baseline, current draft and pending publication can coexist.
 A failed checkpoint still blocks publication. The separate saved-content comparison can still read
 up to 8 MiB. That comparison does not grant permission to overwrite a file.

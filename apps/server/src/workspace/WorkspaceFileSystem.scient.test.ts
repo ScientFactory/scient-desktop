@@ -318,43 +318,47 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
       }),
     );
 
-    it.effect("refuses a paper that is still being written, and shows a growing log", () =>
-      Effect.gen(function* () {
-        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "growing.tex", "Paper.\n");
-        yield* writeTextFile(cwd, "growing.log", "Line.\n");
-        const open = vi.mocked(NodeFSP.open);
-        const original = open.getMockImplementation()!;
-        open.mockImplementation(async (name, flags, mode) => {
-          const handle = await original(name, flags, mode);
-          if (/growing\.(?:tex|log)$/u.test(String(name))) {
-            const stat = handle.stat.bind(handle);
-            // Another program writes between every look at the file.
-            vi.spyOn(handle, "stat").mockImplementation(async () => {
-              await NodeFSP.appendFile(String(name), "more\n");
-              return stat();
-            });
-          }
-          return handle;
-        });
-        try {
-          const paper = yield* service
-            .readFile({ cwd, relativePath: "growing.tex" })
-            .pipe(Effect.flip);
-          expect(paper).toMatchObject({
-            _tag: "WorkspaceFileSystemOperationError",
-            operation: "read",
+    it.effect(
+      "refuses a paper that is still being written, and shows a growing log as incomplete",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(cwd, "growing.tex", "Paper.\n");
+          yield* writeTextFile(cwd, "growing.log", "Line.\n");
+          const open = vi.mocked(NodeFSP.open);
+          const original = open.getMockImplementation()!;
+          open.mockImplementation(async (name, flags, mode) => {
+            const handle = await original(name, flags, mode);
+            if (/growing\.(?:tex|log)$/u.test(String(name))) {
+              const stat = handle.stat.bind(handle);
+              // Another program writes between every look at the file.
+              vi.spyOn(handle, "stat").mockImplementation(async () => {
+                await NodeFSP.appendFile(String(name), "more\n");
+                return stat();
+              });
+            }
+            return handle;
           });
-          const log = yield* service.readFile({ cwd, relativePath: "growing.log" });
-          expect(log.contents.startsWith("Line.\nmore\n")).toBe(true);
-        } finally {
-          open.mockImplementation(original);
-        }
-        const settled = yield* service.readFile({ cwd, relativePath: "growing.tex" });
-        expect(settled.truncated).toBe(false);
-        expect(settled.contents.startsWith("Paper.\nmore\n")).toBe(true);
-      }),
+          try {
+            const paper = yield* service
+              .readFile({ cwd, relativePath: "growing.tex" })
+              .pipe(Effect.flip);
+            expect(paper).toMatchObject({
+              _tag: "WorkspaceFileSystemOperationError",
+              operation: "read",
+            });
+            const log = yield* service.readFile({ cwd, relativePath: "growing.log" });
+            expect(log.contents.startsWith("Line.\nmore\n")).toBe(true);
+            // Shown, and incomplete: an editor does not take it as a file to save over.
+            expect(log.truncated).toBe(true);
+          } finally {
+            open.mockImplementation(original);
+          }
+          const settled = yield* service.readFile({ cwd, relativePath: "growing.tex" });
+          expect(settled.truncated).toBe(false);
+          expect(settled.contents.startsWith("Paper.\nmore\n")).toBe(true);
+        }),
     );
 
     it.effect("roundtrips complete large TeX revisions and refuses a truncated prefix", () =>

@@ -727,6 +727,7 @@ export const make = Effect.gen(function* () {
           let stat = yield* statHandle;
           let fileBytes: Buffer = Buffer.alloc(0);
           let offset = 0;
+          let stillChanging = false;
           // A file another program is still writing is read again: a torn read
           // is no revision to edit against. Publication rechecks every byte.
           for (let attempt = 0; ; attempt++) {
@@ -765,9 +766,13 @@ export const make = Effect.gen(function* () {
               after.ctimeMs !== stat.ctimeMs;
             if (!torn) break;
             if (attempt === 3) {
-              // Still being written. A growing log is shown as it stands; a paper is not
-              // opened from bytes the file never held, since its editor would write them back.
-              if (!/\.(?:tex|latex|ltx|md|markdown)$/iu.test(input.relativePath)) break;
+              // Still being written, so these bytes are no revision to edit against. A paper
+              // waits for the next change. Any other file, such as a growing log, is shown as
+              // it stands and marked incomplete, which no editor takes as its baseline.
+              if (!/\.(?:tex|latex|ltx|md|markdown)$/iu.test(input.relativePath)) {
+                stillChanging = true;
+                break;
+              }
               return yield* new WorkspaceFileSystemOperationError({
                 workspaceRoot: input.cwd,
                 relativePath: input.relativePath,
@@ -781,7 +786,7 @@ export const make = Effect.gen(function* () {
             if (attempt > 0) yield* Effect.sleep("25 millis");
             stat = after;
           }
-          const truncated = stat.size > maxBytes;
+          const truncated = stillChanging || stat.size > maxBytes;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
