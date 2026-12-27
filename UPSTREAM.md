@@ -3561,9 +3561,11 @@ then regenerate the catalogs and the phone bundle (`scripts/generate-mobile-wrap
 
 Scient forks have stored copies of the conversation they were made from (all history imported
 from v1, and history without runs since), so T3's prompt query returns such a prompt once per fork.
-T3's query also knows only its own imports by thread id; Scient has two more: a session imported
-into an ordinary thread (message ids starting `import:`) and the history a conversation import
-brings (older than its thread). `apps/server/src/wrapped/scientSentPrompts.ts` keeps one row per
+T3's query also knows only its own imports by thread id. Three more reach ordinary threads: a
+session the legacy importer brought (message ids starting `import:`), a native session's history
+(`importedHistory.ts`: run-less, message id = thread id, `:`, six digits; T3's own code, which its
+query misses) and the history a conversation import brings (never later than its thread, and equal
+to it when the sender's clock ran ahead). `apps/server/src/wrapped/scientSentPrompts.ts` keeps one row per
 prompt (same instant, length and first character), in the oldest thread, then drops imported ones;
 `WrappedService.ts` selects the three extra columns and mounts it in three marked places. Test:
 `scientSentPrompts.test.ts`.

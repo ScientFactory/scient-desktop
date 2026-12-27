@@ -96,14 +96,22 @@ const make = Effect.gen(function* () {
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
         AS "model",
       -- SCIENT-FORK:START. What tells a prompt sent here from a fork's copy or an import:
-      -- a session imported into an ordinary thread, or the history a conversation import brought.
+      -- a session imported into an ordinary thread (two id forms: the legacy importer's, and
+      -- importedHistory.ts's thread id plus six digits), or what a conversation import brought,
+      -- which is never later than its thread.
       length(json_extract(message.payload_json, '$.text')) AS "textLength",
       thread.created_at AS "threadCreatedAt",
       (
         message.message_id LIKE 'import:%'
         OR (
+          run.run_id IS NULL
+          AND length(message.message_id) = length(message.thread_id) + 7
+          AND substr(message.message_id, 1, length(message.thread_id) + 1) = message.thread_id || ':'
+          AND substr(message.message_id, -6) GLOB '[0-9][0-9][0-9][0-9][0-9][0-9]'
+        )
+        OR (
           json_extract(thread.payload_json, '$.conversationImport') IS NOT NULL
-          AND message.created_at < thread.created_at
+          AND message.created_at <= thread.created_at
         )
       ) AS "imported"
       -- SCIENT-FORK:END
