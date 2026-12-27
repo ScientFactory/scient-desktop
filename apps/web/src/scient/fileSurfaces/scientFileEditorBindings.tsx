@@ -59,6 +59,7 @@ export function useScientFileEditorBindings<Annotation>({
   externalPersistence,
   externalBindings,
   sharesHistory,
+  dropsUndo,
   isReplaying,
   applyingExternal,
   editorSelectionFrameRef,
@@ -84,6 +85,8 @@ export function useScientFileEditorBindings<Annotation>({
   }>;
   /** Undo and redo belong to a history shared with another view, not to this editor. */
   sharesHistory: boolean;
+  /** Undo that no longer fits a newer version is dropped: no other view can take the writer on. */
+  dropsUndo: boolean;
   /** Whether the change being made is this view's own Undo or Redo, replayed by another view. */
   isReplaying?: (() => boolean) | undefined;
   applyingExternal: MutableRefObject<boolean>;
@@ -172,12 +175,14 @@ export function useScientFileEditorBindings<Annotation>({
       viewActive
         ? externalPersistence?.registerExternalProjection((update) => {
             if (!editor || !editor.getFile() || editor.isComposing) return "defer";
-            const prepared = prepareShownSourceEdits(
-              editor,
-              readShownSource(),
-              update.previousSource,
-              update.patches,
-            );
+            const shown = readShownSource();
+            const prepare = () =>
+              prepareShownSourceEdits(editor, shown, update.previousSource, update.patches);
+            const prepared =
+              prepare() ??
+              (dropsUndo && !sharesHistory && shown === update.previousSource
+                ? () => applyWithoutUndo(editor, prepare)
+                : null);
             if (!prepared) return null;
             return () => {
               applyShownSource({ applyingExternal, projectedSource }, update.source, prepared);
@@ -187,9 +192,11 @@ export function useScientFileEditorBindings<Annotation>({
         : undefined,
     [
       applyingExternal,
+      dropsUndo,
       editor,
       externalPersistence,
       markShown,
+      sharesHistory,
       viewActive,
       projectedSource,
       readShownSource,
@@ -395,15 +402,22 @@ export function moveEditorToSource<Annotation>(
   const edit = minimalSourceEdit(previous, shown);
   const rebased = editor.prepareExternalEdits(previous, [edit]);
   applyShownSource({ applyingExternal }, source, () => {
-    if (rebased !== null) {
-      rebased();
-      return;
-    }
-    // Without a history to rebase, Pierre takes the edit and clears what it had recorded.
-    editor.setOptions({ externalHistory: true });
-    editor.prepareExternalEdits(previous, [edit])!();
-    editor.setOptions({ externalHistory: false });
+    if (rebased !== null) rebased();
+    else applyWithoutUndo(editor, () => editor.prepareExternalEdits(previous, [edit]));
   });
+}
+
+/**
+ * Applies an outside edit your own undo could not be rebased around: without a history to rebase,
+ * Pierre takes the edit and clears what it had recorded. Your next edits are recorded again.
+ */
+export function applyWithoutUndo<Annotation>(
+  editor: Editor<"file", Annotation, undefined>,
+  prepare: () => (() => void) | null,
+) {
+  editor.setOptions({ externalHistory: true });
+  prepare()!();
+  editor.setOptions({ externalHistory: false });
 }
 
 /**
