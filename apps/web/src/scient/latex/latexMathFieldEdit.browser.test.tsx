@@ -286,7 +286,7 @@ describe("an edit in the mounted math field", () => {
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     await mount(
       _fixture,
-      "Before.\n\n\\begin{equation}\\label{eq:a}c = d\\end{equation}\n\nAfter.",
+      "Before\\ref{eq:uno}.\n\n\\begin{equation}\\label{eq:a}c = d\\end{equation}\n\nAfter.",
     );
     const original = _fixture.source;
     await openField(_fixture);
@@ -301,10 +301,24 @@ describe("an edit in the mounted math field", () => {
       await advanceAdmissionClock(100);
       expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
     });
-    // Nothing can refer to an equation without a number, so its label goes with it.
-    editor(_fixture).commands.setTextSelection(1);
-    await openField(_fixture);
-    await userEvent.click(_fixture.host.querySelector("[data-latex-number-toggle]")!);
+    // Back in the equation, the field takes the keys again.
+    await userEvent.click(page.getByText("After."));
+    await userEvent.click(_fixture.host.querySelector(".scient-latex-visual-display-math")!);
+    expect(document.activeElement?.tagName).toBe("MATH-FIELD");
+    // The switch has no size without the app's utility styles, so press it in the page.
+    const press = () =>
+      act(() => _fixture.host.querySelector<HTMLElement>("[data-latex-number-toggle]")!.click());
+    const labelled = _fixture.source;
+    await press();
+    await advanceAdmissionClock(600);
+    await expect
+      .element(page.getByText("The text refers to this equation. Remove those references first."))
+      .toBeInTheDocument();
+    expect(_fixture.source).toBe(labelled);
+    // Nothing refers to it any more: its label goes with its number.
+    const from = 1 + "Before".length;
+    await act(() => editor(_fixture).commands.deleteRange({ from, to: from + 1 }));
+    await press();
     await vi.waitFor(async () => {
       await advanceAdmissionClock(100);
       expect(_fixture.source).toMatch(/Before\.\n\n\\\[\s*c = d\s*\\\]\n\nAfter\./u);

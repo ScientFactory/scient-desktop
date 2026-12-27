@@ -2916,8 +2916,10 @@ function serializeNumberedMath(
     (original.wrapper ?? "bracket") !== (attributes.wrapper ?? "bracket")
   ) {
     // The compact Numbered control may change a single equation's wrapper,
-    // including one with a label. Tags and per-row metadata stay protected.
-    const switched = withMathNumbering(source, attributes.environment === "equation");
+    // including one with a label, which goes when its number does. Tags and per-row
+    // metadata stay protected.
+    const plain = attributes.numbering ? null : withMathReferenceLabel(source, "");
+    const switched = withMathNumbering(plain ?? source, attributes.environment === "equation");
     if (switched === null) return null;
     const parsed = parseLatexVisualMathSource(switched, true);
     if (
