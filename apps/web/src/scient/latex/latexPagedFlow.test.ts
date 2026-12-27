@@ -94,6 +94,7 @@ describe("page and column flow", () => {
       [unit(60), unit(10, { keepWithNext: true })],
       [unit(40), unit(20, { gap: 10, gapShrink: 10 })],
       [unit(10), unit(0, { stretch: true })],
+      [unit(45, { shrink: 10 }), unit(30)],
     ]) {
       const previous = plan([...kept, unit(20)]);
       expect(plan(kept, previous).placements).toEqual(plan(kept).placements);
