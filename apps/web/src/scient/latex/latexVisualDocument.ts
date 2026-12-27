@@ -146,7 +146,7 @@ import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSourc
 import { latexNoteSource } from "./latexNoteSource";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import { latexItemOpener, type LatexItemProof } from "./latexItemOwners";
-import { latexRepeatsLabel } from "./latexLabelAuthoring";
+import { latexLosesReferencedLabel, latexRepeatsLabel } from "./latexLabelAuthoring";
 import { latexFrontMatterText, latexMathGlyphs } from "./latexFrontMatter";
 import {
   latexFieldPiecesEdit,
@@ -2905,6 +2905,9 @@ export function parseLatexVisualMathSource(
   });
 }
 
+/** The labels equations lose with their number in the change being written. */
+let unnumberedLabels: Set<string> | null = null;
+
 function serializeNumberedMath(
   attributes: LatexVisualMathAttributes,
   source: string,
@@ -2936,6 +2939,8 @@ function serializeNumberedMath(
     const plain = attributes.numbering ? null : withMathReferenceLabel(source, "");
     const switched = withMathNumbering(plain ?? source, attributes.environment === "equation");
     if (switched === null) return null;
+    const label = plain === null ? null : singleMathReferenceLabel(source);
+    if (label) unnumberedLabels?.add(label);
     const parsed = parseLatexVisualMathSource(switched, true);
     if (
       !parsed ||
@@ -15186,10 +15191,19 @@ export function applyLatexVisualDocumentChange(
         setup.math.packages.preamble,
         literalSettingsBody(source, declarations ?? source),
         () => {
+          const outer = unnumberedLabels;
+          const unnumbered = (unnumberedLabels = new Set<string>());
           const change = withFileLineEnding(source, () =>
             planLatexVisualDocumentChange(source, projection, nextContent, boundary, context),
           );
+          unnumberedLabels = outer;
           if (!change) return null;
+          // An equation the text refers to keeps its number. A list item's body is a change of
+          // its own: the document around it holds the references.
+          for (const label of unnumbered) {
+            outer?.add(label);
+            if (latexLosesReferencedLabel(change.source, label)) return null;
+          }
           const patches =
             change.edit.source === projection.source
               ? splitAroundLockedCaptions(projection, change.edit.patches)
