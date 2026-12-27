@@ -20,7 +20,7 @@ import * as UsageService from "../usage/UsageService.ts";
 import { resolveModelAliases } from "../usage/usageAggregation.ts";
 import { lookupRate, type RateTable } from "../usage/usagePricing.ts";
 import { makeModelResolver } from "./modelNames.ts";
-import { withoutPromptCopies } from "./scientPromptCopies.ts"; // SCIENT-FORK
+import { promptsSentHere } from "./scientSentPrompts.ts"; // SCIENT-FORK
 
 const readFailed = (cause: unknown) => new WrappedReadError({ cause });
 const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
@@ -44,9 +44,10 @@ interface PromptRow {
   readonly runId: string | null;
   readonly driver: string | null;
   readonly model: string | null;
-  // SCIENT-FORK:START — what tells a fork's copy of a prompt from the prompt itself.
+  // SCIENT-FORK:START — what tells a prompt sent here from a fork's copy or an import.
   readonly textLength: number | null;
   readonly threadCreatedAt: string;
+  readonly imported: number;
   // SCIENT-FORK:END
 }
 
@@ -94,9 +95,18 @@ const make = Effect.gen(function* () {
       COALESCE(run.provider, thread.default_provider) AS "driver",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
         AS "model",
-      -- SCIENT-FORK: what tells a fork's copy of a prompt from the prompt itself.
+      -- SCIENT-FORK:START. What tells a prompt sent here from a fork's copy or an import:
+      -- a session imported into an ordinary thread, or the history a conversation import brought.
       length(json_extract(message.payload_json, '$.text')) AS "textLength",
-      thread.created_at AS "threadCreatedAt"
+      thread.created_at AS "threadCreatedAt",
+      (
+        message.message_id LIKE 'import:%'
+        OR (
+          json_extract(thread.payload_json, '$.conversationImport') IS NOT NULL
+          AND message.created_at < thread.created_at
+        )
+      ) AS "imported"
+      -- SCIENT-FORK:END
     FROM orchestration_v2_projection_messages AS message
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = message.thread_id
     LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
@@ -291,8 +301,8 @@ const make = Effect.gen(function* () {
               .filter(([, , usd]) => usd > 0),
           };
 
-    // SCIENT-FORK: a fork's copies of its parent's prompts are not counted again.
-    const prompts = withoutPromptCopies(promptRows)
+    // SCIENT-FORK: a fork's copies and imported prompts were not sent here.
+    const prompts = promptsSentHere(promptRows)
       .map((row): WrappedHistory["prompts"][number] => {
         const named = model(row.driver, row.model);
         const typed =
