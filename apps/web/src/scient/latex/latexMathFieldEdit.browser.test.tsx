@@ -279,60 +279,6 @@ describe("live math history", () => {
   }
 
   // The shipped editor does not do this: only a removed experiment did.
-  it.fails.each(["immediate", "published", "backward", "forward"])(
-    "restores the same denominator before the next key (%s)",
-    async (mode) => {
-      await using fixture = _createFixture();
-      await start(fixture);
-      const original = fixture.source;
-      const field = await openField(fixture);
-      await userEvent.keyboard("{ArrowLeft}");
-      if (mode === "backward") await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
-      if (mode === "forward") await userEvent.keyboard("{ArrowLeft}{Shift>}{ArrowRight}{/Shift}");
-      const selection = structuredClone(field.selection);
-      const selected = !field.selectionIsCollapsed;
-      expect(selected).toBe(mode === "backward" || mode === "forward");
-      const expected = (key: string) =>
-        original.replace("\\frac{1}{2}\\]", "\\frac{1}{" + (selected ? "" : "2") + key + "}\\]");
-      await userEvent.keyboard("7");
-      if (mode !== "immediate") {
-        await advanceAdmissionClock(600);
-        expect(fixture.source).toBe(expected("7"));
-      }
-      await userEvent.keyboard("{Control>}z{/Control}");
-      expect(fixture.source).toBe(original);
-      expect(field.selection).toEqual(selection);
-      expect(document.activeElement).toBe(field);
-      await userEvent.keyboard("8");
-      await advanceAdmissionClock(600);
-      expect(fixture.source).toBe(expected("8"));
-    },
-  );
-
-  // The shipped editor does not do this: only a removed experiment did.
-  it.fails("enters inline math from the near edge in both directions", async () => {
-    await using fixture = _createFixture();
-    await start(fixture);
-    const initial = fixture.source;
-    const owner = editor(fixture);
-    const pos = 1 + "Twin ".length;
-    for (const forward of [true, false, true]) {
-      owner.commands.setTextSelection(forward ? pos : pos + 1);
-      owner.view.focus();
-      await userEvent.keyboard(forward ? "{ArrowRight}" : "{ArrowLeft}");
-      await vi.waitFor(async () => {
-        await advanceAdmissionClock(80);
-        const math = fixture.host.querySelector<MathfieldElement>("math-field");
-        expect(document.activeElement).toBe(math);
-        expect(math?.position).toBe(forward ? 0 : math!.lastOffset);
-      });
-      await userEvent.keyboard("{Escape}");
-      await advanceAdmissionClock(200);
-    }
-    expect(fixture.source).toBe(initial);
-  });
-
-  // The shipped editor does not do this: only a removed experiment did.
   it.fails("hands the keyboard to the mounted field in the pointer task", async () => {
     await using fixture = _createFixture();
     await start(fixture);

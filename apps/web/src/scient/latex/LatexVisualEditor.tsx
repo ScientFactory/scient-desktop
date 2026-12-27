@@ -2296,7 +2296,6 @@ function LatexInlineCommandView({
       data-selected={selected || undefined}
       data-equation-reference={!!equationReference || undefined}
       data-statement-label={statementLabel || undefined}
-      data-prose-label={name === "label" && !statementLabel ? true : undefined}
       data-prose-command={isLink || name === "footnote" || name === "hypertarget" || undefined}
       data-link={isExternalLink ? "url" : isLink ? "internal" : undefined}
       data-footnote-editor={(name === "footnote" && textEditing) || undefined}
