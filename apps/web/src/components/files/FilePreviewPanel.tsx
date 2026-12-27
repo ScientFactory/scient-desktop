@@ -1777,7 +1777,8 @@ export function EditableFileEditor({
     onEditorSelectionChange,
     onRunShortcut,
     outsideSource: updatesInPlace && outsideChange ? contents : null,
-    viewActive,
+    // A paused Source has no editor to update in place: waiting for one would hold every refresh.
+    viewActive: viewActive && !restorationBlocked,
     projectedSource,
     shownSource,
     onShown,
