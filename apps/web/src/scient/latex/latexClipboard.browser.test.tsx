@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 
 import type { Editor } from "@tiptap/core";
-import { EditorState, NodeSelection } from "@tiptap/pm/state";
+import { closeHistory } from "@tiptap/pm/history";
+import { EditorState, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
@@ -17,6 +18,7 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { mountVisual, type MountedVisual } from "./latexVisualBrowser.testkit";
+import { AfterDisplayCaret } from "./latexObjectCaret";
 import { createWorkspaceFocusController } from "~/lib/workspaceFocus";
 import "./scient-latex.css";
 
@@ -655,7 +657,11 @@ it("moves a paragraph Visual would respell by cut and paste, keeping its bytes",
 it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   await using fixture = clipboardFixture();
   const table = "\\begin{tabular}{ll}\nName & Value \\\\\nA & 1 \\\\\n\\end{tabular}";
-  const editor = await fixture.mount(`AB.\n\nNext.\n\nMiddle.\n\n${table}\n\nEnd.`);
+  const shown = "\\begin{equation}\ny = 2\n\\end{equation}";
+  const raw = "\\begin{mystery}\nkept as written\n\\end{mystery}";
+  const editor = await fixture.mount(
+    `AB.\n\nNext.\n\nMiddle.\n\n${table}\n\nShown.\n\n${shown}\n\nRaw.\n\n${raw}\n\nEnd.`,
+  );
   const original = fixture.source;
   const paste = (text: string, at = 2) => {
     editor.commands.setTextSelection(at);
@@ -681,14 +687,31 @@ it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
     ["Middle.", "def", `\n\n${table}`, `\n\ndef\n\n${table}`],
     ["End.", "ghi", "", "\n\nghi"],
     ["Next.", "{Delete}jk", "\n\nMiddle.", "\n\njkMiddle."],
+    // Before an object Delete does nothing: it selected the object, and the next key replaced it.
+    ["def", "{Delete}lm", `\n\n${table}`, `\n\nlm\n\n${table}`],
+    ["Shown.", "{Delete}no", `\n\n${shown}`, `\n\nno\n\n${shown}`],
+    ["Raw.", "{Delete}pq", `\n\n${raw}`, `\n\npq\n\n${raw}`],
   ] as const) {
     editor.view.focus();
     paste(equation, after(editor, line));
     await expect.poll(() => globalThis.document.activeElement).not.toBe(globalThis.document.body);
+    editor.view.dispatch(closeHistory(editor.state.tr));
     await userEvent.keyboard(keys);
+    const put = expected.replace(line + below, () => `${line}\n\n${equation}${below}`);
     expected = expected.replace(line + below, () => `${line}\n\n${equation}${typed}`);
     await expect.poll(() => fixture.source).toBe(expected);
+    editor.commands.undo();
+    await expect.poll(() => fixture.source).toBe(put);
+    editor.commands.redo();
+    await expect.poll(() => fixture.source).toBe(expected);
   }
+  // The caret does not pass to the equation before when the pasted one is removed.
+  paste(equation, after(editor, "End."));
+  const { head } = editor.state.selection;
+  const second = editor.schema.nodes.latexDisplayMath!.create({ tex: "w" });
+  const two = editor.state.apply(editor.state.tr.insert(head, second));
+  expect(two.selection).toBeInstanceOf(AfterDisplayCaret);
+  expect(two.apply(two.tr.delete(head, head + 1)).selection).toBeInstanceOf(TextSelection);
 });
 
 it.each([
