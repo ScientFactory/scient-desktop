@@ -226,7 +226,13 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
             : Math.min(budgetMs, (yield* remainingMs) + (resume ? QUIET_WAIT_MS : 0));
           if (leftMs < 1) return yield* expired;
           // Only the tab we waited for can supply the new snapshot.
-          return yield* request(leftMs, persistent, resume ? tab.tabId : undefined, tab.tabId);
+          return yield* request(
+            leftMs,
+            persistent,
+            resume ? tab.tabId : undefined,
+            // A stop finds the recording itself, which can be on a tab still opening.
+            operation === "recordingStop" ? undefined : tab.tabId,
+          );
         }),
       );
   // SCIENT-FORK:END
