@@ -9,7 +9,7 @@ import type { ChromeApi, ChromeApiHost } from "./chromeApi.ts";
 import {
   deleteOtherVersions,
   deletePackage,
-  installedPackage,
+  installedPackages,
   installPackage,
   removeFolder,
   type InstalledPackage,
@@ -48,9 +48,14 @@ interface Running {
   readonly profile: string;
   readonly api: Promise<ChromeApi>;
   readonly loaded: Set<string>;
+  /** About to load: the copy chosen for it stays until it has, or has failed. */
+  readonly starting: Set<string>;
   readonly failed: Set<string>;
-  /** Loaded at some point since the app started, so its storage may still be open. */
-  readonly opened: Set<string>;
+  /**
+   * Loaded at some point since the app started, so its storage may still be open; each with the
+   * copy that ran last.
+   */
+  readonly opened: Map<string, InstalledPackage>;
 }
 
 const keyOf = ({ environmentId, profileId }: ExtensionProfile) =>
@@ -68,6 +73,8 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
   const offered = new WeakSet<Electron.Session>();
   /** Packages already fetched again since the app started; a second damage is not a download's. */
   const repaired = new Set<string>();
+  /** Versions Electron would not load, as `id@version`: not fetched again while the app runs. */
+  const refused = new Set<string>();
   /** Names read from packages so far. */
   const names = new Map<string, string>();
   const nameOf = (id: string) =>
@@ -85,13 +92,19 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
   const inPackages = <A>(work: () => Promise<A>) => inTurn("packages", work);
 
   const isOn = (profile: ExtensionProfile, id: string) => state.status(profile, id) === "on";
-  const isLoaded = (id: string) => [...running.values()].some(({ loaded }) => loaded.has(id));
+  /** Whether another session runs it or is about to: the copies on disk are then not this one's to delete. */
+  const isHeld = (id: string, by: Running) =>
+    [...running.values()].some(
+      (each) => each !== by && (each.loaded.has(id) || each.starting.has(id)),
+    );
 
-  const unpacked = async (id: string) => {
-    const found = await installedPackage(root, id);
-    if (found) names.set(id, found.name);
+  /** Its unpacked copies, newest first. */
+  const copies = async (id: string) => {
+    const found = await installedPackages(root, id);
+    if (found[0]) names.set(id, found[0].name);
     return found;
   };
+  const unpacked = async (id: string) => (await copies(id))[0];
   /** The store's current package, unpacked beside any copy already here. */
   const fetched = async (id: string): Promise<InstalledPackage> => {
     const offer = (await storeVersions([id], options.chromeVersion, options.download)).get(id);
@@ -99,6 +112,7 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
     const installed = await installPackage(
       root,
       id,
+      offer.version,
       await storePackage(id, offer, options.download),
     );
     names.set(id, installed.name);
@@ -115,8 +129,9 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
         profile: keyOf(profile),
         api,
         loaded: new Set(),
+        starting: new Set(),
         failed: new Set(),
-        opened: new Set(),
+        opened: new Map(),
       };
       running.set(session, current);
     }
@@ -125,30 +140,49 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
   const sessionsOf = (profile: ExtensionProfile) =>
     [...running].filter(([, each]) => each.profile === keyOf(profile));
 
-  /** Loads its newest package, fetching one that is missing or damaged. */
+  /**
+   * Loads its newest copy that Electron takes, fetching one when none is here or none loads. The
+   * other copies go only once one runs: a newer one that doesn't load leaves the older to run.
+   */
   const start = async (current: Running, id: string) => {
     const api = await current.api;
-    const { folder } = await inPackages(async () => {
-      const found = (await unpacked(id)) ?? (await fetched(id));
-      // An update that arrived while it ran is in use from here on; nothing holds the old copy.
-      if (!isLoaded(id)) await deleteOtherVersions(root, id, found.version);
-      return found;
-    });
-    current.opened.add(id);
+    const tryEach = async (found: ReadonlyArray<InstalledPackage>) => {
+      let failure: unknown = new Error("No copy of it is here");
+      for (const each of found)
+        try {
+          await api.load(id, each.folder);
+          return each;
+        } catch (error) {
+          failure = error;
+          refused.add(`${id}@${each.version}`);
+        }
+      throw failure;
+    };
     try {
-      await api.load(id, folder);
-    } catch (error) {
-      const fresh = await inPackages(async () => {
-        // Another profile may have repaired it meanwhile, or be running it.
-        if (repaired.has(id)) return (await unpacked(id))?.folder ?? folder;
-        if (isLoaded(id)) throw error;
-        const replaced = await fetched(id);
-        repaired.add(id);
-        return replaced.folder;
+      // Marked before the packages' turn ends: no other start may delete what this one loads.
+      const found = await inPackages(async () => {
+        const here = await copies(id);
+        current.starting.add(id);
+        return here.length > 0 ? here : [await fetched(id)];
       });
-      await api.load(id, fresh);
+      const ran = await tryEach(found).catch(async (error: unknown) => {
+        const fresh = await inPackages(async () => {
+          // Another profile may have repaired it meanwhile, or be running it.
+          if (repaired.has(id)) return await copies(id);
+          if (isHeld(id, current)) throw error;
+          repaired.add(id);
+          return [await fetched(id)];
+        });
+        return await tryEach(fresh);
+      });
+      current.opened.set(id, ran);
+      current.loaded.add(id);
+      await inPackages(async () => {
+        if (!isHeld(id, current)) await deleteOtherVersions(root, id, ran.version);
+      }).catch(() => undefined);
+    } finally {
+      current.starting.delete(id);
     }
-    current.loaded.add(id);
   };
 
   const stop = async (current: Running, id: string) => {
@@ -185,15 +219,24 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
 
   /**
    * Its own data goes with it. One that ran since the app started is asked to clear it, as its
-   * storage may be open; for any other the files go, and nothing has to start.
+   * storage may be open: in the copy that ran, never a newer one that has not run yet. For any
+   * other the files go, and nothing has to start.
    */
-  const erase = async (session: Electron.Session, current: Running | undefined, id: string) => {
-    if (current?.opened.has(id)) {
+  const erase = async (
+    session: Electron.Session,
+    current: Running | undefined,
+    id: string,
+    copy = current?.opened.get(id),
+  ) => {
+    if (current && copy) {
       const api = await current.api;
       try {
-        const found = await inPackages(() => unpacked(id));
-        if (found) await api.load(id, found.folder);
-        if (found || current.loaded.has(id)) await api.clearStorage(id);
+        const here = await NodeFSP.access(NodePath.join(copy.folder, "manifest.json")).then(
+          () => true,
+          () => false,
+        );
+        if (here) await api.load(id, copy.folder);
+        if (here || current.loaded.has(id)) await api.clearStorage(id);
       } catch (error) {
         options.warn("An extension's settings could not be cleared by itself", error);
       }
@@ -223,10 +266,12 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
       ),
     );
     if (!left.includes(true)) return;
-    // Only the extension itself can make Chromium give up a database it failed to clear.
-    if (current?.opened.has(id))
-      await inPackages(async () => (await unpacked(id)) ?? (await fetched(id)));
-    await erase(session, current, id);
+    // Only the extension itself can make Chromium give up a database it failed to clear. The person
+    // is adding it again, so its newest copy is the one to run.
+    const copy = current?.opened.has(id)
+      ? await inPackages(async () => (await unpacked(id)) ?? (await fetched(id)))
+      : undefined;
+    await erase(session, current, id, copy);
   };
 
   /** Packages no profile has any more. */
@@ -341,8 +386,14 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
     /** What the profile has, on or off, as the Chrome Web Store's own page asks. */
     async added(profile: ExtensionProfile) {
       const found: Array<{ id: string; name: string; version: string; on: boolean }> = [];
+      const ran = (id: string) =>
+        sessionsOf(profile)
+          .map(([, each]) => each.loaded.has(id) && each.opened.get(id))
+          .find(Boolean);
       for (const id of state.ids(profile)) {
-        const version = (await unpacked(id).catch(() => undefined))?.version ?? "";
+        // The copy that runs, not a newer one waiting for the next start.
+        const copy = ran(id) || (await unpacked(id).catch(() => undefined));
+        const version = copy ? copy.version : "";
         found.push({ id, name: nameOf(id), version, on: isOn(profile, id) });
       }
       return found;
@@ -365,7 +416,13 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
         await inPackages(async () => {
           const have = await unpacked(id);
           if (!have || !state.used(id) || compareVersions(offer.version, have.version) <= 0) return;
-          await installPackage(root, id, await storePackage(id, offer, options.download));
+          if (refused.has(`${id}@${offer.version}`)) return;
+          await installPackage(
+            root,
+            id,
+            offer.version,
+            await storePackage(id, offer, options.download),
+          );
         }).catch((error: unknown) => options.warn(`${nameOf(id)} did not update`, error));
     },
 

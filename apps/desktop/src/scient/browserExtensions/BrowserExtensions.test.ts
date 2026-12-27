@@ -139,8 +139,12 @@ const store =
     return new Response(new Uint8Array(now?.file ?? Buffer.from("no")));
   };
 
-function setUp(options: { load?: () => Promise<void>; file?: Buffer; version?: string } = {}) {
+function setUp(
+  options: { load?: (version: string) => Promise<void>; file?: Buffer; version?: string } = {},
+) {
   const loaded = new Map<Electron.Session, Map<string, string>>();
+  /** Every version Electron was asked to load, in order. */
+  const asked: string[] = [];
   const made: Electron.Session[] = [];
   const cleared: Electron.Session[] = [];
   const offered: Electron.Session[] = [];
@@ -166,7 +170,8 @@ function setUp(options: { load?: () => Promise<void>; file?: Buffer; version?: s
         loaded.set(session, here);
         return {
           load: async (each: string, from: string) => {
-            await options.load?.();
+            asked.push(NodePath.basename(from));
+            await options.load?.(NodePath.basename(from));
             const read = await NodeFSP.readFile(NodePath.join(from, "manifest.json"), "utf8");
             here.set(each, (JSON.parse(read) as { version: string }).version);
           },
@@ -181,6 +186,7 @@ function setUp(options: { load?: () => Promise<void>; file?: Buffer; version?: s
   return {
     make,
     made,
+    asked,
     cleared,
     offered,
     offer,
@@ -319,10 +325,42 @@ it("fetches a newer version beside the one running, and uses it from the next st
     ["1.0", "1.0.json", "1.10", "1.10.json"].sort(),
   );
 
+  // Turned off and removed meanwhile, it clears its storage in the copy that ran, not the new one.
+  await extensions.set(session, main, id, "off");
+  await extensions.set(session, main, id, "on");
+  expect(app.version(session)).toBe("1.10");
+  await extensions.set(fakeSession(), other, id, "on");
+  await extensions.set(session, main, id, "off");
+  Object.assign(app.offer, { version: "1.11", file: pack(zip(files("1.11"))) });
+  await extensions.update();
+  await extensions.set(session, main, id, "absent");
+  expect(app.cleared).toEqual([session]);
+  expect(app.asked).toEqual(["1.0", "1.10", "1.10", "1.10"]);
+
+  // A package that is not the version the store named never lands, least of all on the one running.
+  const running = fakeSession();
+  const next = app.make();
+  await next.prepare(running, other);
+  Object.assign(app.offer, { version: "1.12" });
+  await next.update();
+  expect(app.version(running)).toBe("1.11");
+  expect((await NodeFSP.readdir(versions())).sort()).toEqual(["1.11", "1.11.json"]);
+
+  // A newer copy Electron won't load leaves the older one to run, and is not fetched again.
+  Object.assign(app.offer, { version: "2.0", file: pack(zip(files("2.0"))) });
+  await next.update();
+  const refusing = setUp({
+    version: "2.0",
+    file: app.offer.file,
+    load: async (version) => (version === "2.0" ? Promise.reject(new Error("no")) : undefined),
+  });
   const later = fakeSession();
-  await app.make().prepare(later, main);
-  expect(app.version(later)).toBe("1.10");
-  expect((await NodeFSP.readdir(versions())).sort()).toEqual(["1.10", "1.10.json"]);
+  const last = refusing.make();
+  await last.prepare(later, other);
+  expect(refusing.version(later)).toBe("1.11");
+  await last.update();
+  expect(refusing.downloads).toBe(0);
+  expect((await NodeFSP.readdir(versions())).sort()).toEqual(["1.11", "1.11.json"]);
   expect([compareVersions("1.10", "1.9"), compareVersions("2", "2.0.0")]).toEqual([1, 0]);
 });
 
@@ -394,12 +432,16 @@ it("opens only a package signed by the key it is named after, and unpacks it for
   expect(() => openCrx(archive)).toThrow("Not a Chrome extension package");
 
   const escaping = zip({ ...files("1.0"), "../out.js": "1" });
-  await expect(installPackage(folder, id, openCrx(pack(escaping)))).rejects.toThrow();
+  const install = (archive: Buffer) => installPackage(folder, id, "1.0", openCrx(pack(archive)));
+  await expect(install(escaping)).rejects.toThrow();
   const old = zip({ "manifest.json": JSON.stringify({ ...manifest, manifest_version: 2 }) });
-  await expect(installPackage(folder, id, openCrx(pack(old)))).rejects.toThrow("can run");
+  await expect(install(old)).rejects.toThrow("can run");
+  // A second manifest that a disk without case would write over the checked one.
+  await expect(install(zip({ ...files("1.0"), "Manifest.JSON": "{}" }))).rejects.toThrow("twice");
+  await expect(install(zip(files("1.1")))).rejects.toThrow("store named");
   expect(await NodeFSP.readdir(folder)).toEqual([]);
 
-  const unpacked = await installPackage(folder, id, openCrx(good));
+  const unpacked = await installPackage(folder, id, "1.0", openCrx(good));
   expect(unpacked).toMatchObject({ version: "1.0", name: "One" });
   const read = JSON.parse(await NodeFSP.readFile(`${unpacked.folder}/manifest.json`, "utf8"));
   expect(read.key).toBe(key.der.toString("base64"));
@@ -411,6 +453,17 @@ it("opens only a package signed by the key it is named after, and unpacks it for
   await NodeFSP.access(`${unpacked.folder}/scient-page.js`);
   expect(await NodeFSP.readFile(`${unpacked.folder}/popup.html`, "utf8")).toBe(
     '<!-- ours -->\n<!DOCTYPE html><script src="/scient-page.js"></script><html><script src=popup.js></script>',
+  );
+  // A page with no doctype gets it at its start, behind a byte order mark, however it begins.
+  const comments = `\uFEFF${"<!-- a -->".repeat(50_000)}<p>`;
+  const odd = await installPackage(
+    folder,
+    id,
+    "1.0",
+    openCrx(pack(zip({ ...files("1.0"), "odd.html": comments }))),
+  );
+  expect(await NodeFSP.readFile(`${odd.folder}/odd.html`, "utf8")).toBe(
+    `\uFEFF<script src="/scient-page.js"></script>${comments.slice(1)}`,
   );
   const adding = { ...manifest, content_scripts: undefined, optional_permissions: ["scripting"] };
   expect(preparedManifest(adding, "key", "p.js")).toMatchObject({
@@ -443,6 +496,11 @@ it("reads the store's offers by id, and grants only what a manifest names", asyn
   const narrow = { host_permissions: ["https://*.example.com/*"] };
   expect(mayHave(narrow, { origins: ["https://www.example.com/*"] })).toBe(true);
   expect(mayHave(narrow, { origins: ["https://example.com.evil.test/*"] })).toBe(false);
+
+  // An answer the store's address was sent elsewhere for is not the store's.
+  const elsewhere = async () =>
+    Object.defineProperty(new Response("<gupdate/>"), "url", { value: "https://other.test/" });
+  await expect(storeVersions([id], "152.0.0.0", elsewhere)).rejects.toThrow("elsewhere");
 });
 
 it("finishes a removal that left settings before the extension starts again, or doesn't start", async () => {

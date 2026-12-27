@@ -54,12 +54,13 @@ const VERSION = /^\d+(?:\.\d+){0,3}$/;
 /** Beside each unpacked version, what Scient read from it once. */
 const about = (folder: string) => `${folder}.json`;
 
-/** The newest unpacked copy of an extension, or undefined. */
-export async function installedPackage(
+/** The whole unpacked copies of an extension, newest first. */
+export async function installedPackages(
   root: string,
   id: string,
-): Promise<InstalledPackage | undefined> {
+): Promise<ReadonlyArray<InstalledPackage>> {
   const versions = await NodeFSP.readdir(NodePath.join(root, id)).catch(() => [] as string[]);
+  const found: InstalledPackage[] = [];
   for (const version of versions
     .filter((name) => VERSION.test(name))
     .sort(compareVersions)
@@ -70,12 +71,12 @@ export async function installedPackage(
       const { name } = JSON.parse(await NodeFSP.readFile(about(folder), "utf8")) as {
         name: string;
       };
-      return { folder, version, name };
+      found.push({ folder, version, name });
     } catch {
       // Not a whole copy.
     }
   }
-  return undefined;
+  return found;
 }
 
 export const deletePackage = (root: string, id: string) => removeFolder(NodePath.join(root, id));
@@ -98,6 +99,8 @@ async function readZip(archive: Buffer) {
     ),
   );
   const files = new Map<string, Buffer>();
+  /** As a disk that ignores case has them: there, a second `Manifest.json` would replace the first. */
+  const taken = new Set<string>();
   let bytes = 0;
   await new Promise<void>((resolve, reject) => {
     zip.on("error", reject);
@@ -106,8 +109,11 @@ async function readZip(archive: Buffer) {
       // yauzl itself refuses absolute names, "..", and backslashes.
       if (item.fileName.endsWith("/")) return zip.readEntry();
       bytes += item.uncompressedSize;
-      if (files.size >= MAX_FILES || bytes > MAX_UNPACKED_BYTES)
+      if (taken.size >= MAX_FILES || bytes > MAX_UNPACKED_BYTES)
         return reject(new Error("The package is too large"));
+      const name = item.fileName.toLowerCase();
+      if (taken.has(name)) return reject(new Error("The package has one file twice"));
+      taken.add(name);
       zip.openReadStream(item, (error, stream) => {
         if (!stream) return reject(error ?? new Error("Unreadable package"));
         NodeStreamConsumers.buffer(stream).then((content) => {
@@ -200,21 +206,40 @@ export function preparedManifest(manifest: Manifest, key: string, pageScript: st
   return { ...manifest, key, ...(prepared.length > 0 ? { content_scripts: prepared } : {}) };
 }
 
-/** A page of the extension's with the page script as its first, after a doctype it starts with. */
+const DOCTYPE = /<!doctype[^>]*>/iy;
+/**
+ * A page of the extension's with the page script as its first: after the doctype it starts with,
+ * or else at its very start, behind a byte order mark.
+ */
 function withPageScript(page: Buffer, pageScript: string): Buffer {
   // Byte for byte: a page need not be UTF-8.
   const text = page.toString("latin1");
-  const start = /^(?:\xEF\xBB\xBF)?(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i.exec(text)?.[0] ?? "";
+  const top = text.startsWith("\xEF\xBB\xBF") ? 3 : 0;
+  let at = top;
+  // Spaces and comments may come before a doctype; each is passed once.
+  for (;;) {
+    while (/\s/.test(text.charAt(at))) at++;
+    const end = text.startsWith("<!--", at) ? text.indexOf("-->", at + 4) : -1;
+    if (end < 0) break;
+    at = end + 3;
+  }
+  DOCTYPE.lastIndex = at;
+  const doctype = DOCTYPE.exec(text);
+  const start = doctype ? at + doctype[0].length : top;
   return Buffer.from(
-    `${start}<script src="/${pageScript}"></script>${text.slice(start.length)}`,
+    `${text.slice(0, start)}<script src="/${pageScript}"></script>${text.slice(start)}`,
     "latin1",
   );
 }
 
-/** Unpacks a checked store package beside any other version of it. */
+/**
+ * Unpacks a checked store package beside any other version of it. It must be the version the store
+ * named: one that says otherwise could land on a copy that is running.
+ */
 export async function installPackage(
   root: string,
   id: string,
+  offered: string,
   { key, archive }: OpenedCrx,
 ): Promise<InstalledPackage> {
   const files = await readZip(archive);
@@ -232,6 +257,8 @@ export async function installPackage(
     if (/\.html?$/i.test(file) && !sandboxed.includes(file) && !sandboxed.includes(`/${file}`))
       files.set(file, withPageScript(content, pageScript));
   const version = manifest.version as string;
+  if (compareVersions(version, offered) !== 0)
+    throw new Error("The package is not the version the store named");
   const name = packageName(original, files) || id;
 
   const folder = NodePath.join(root, id, version);

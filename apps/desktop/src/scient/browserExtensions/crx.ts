@@ -28,6 +28,7 @@ function* fields(message: Buffer): Generator<{ readonly number: number; readonly
       yield { number: Math.floor(tag / 8), bytes: message.subarray(at, end) };
       at = end;
     } else throw unreadable();
+    if (at > message.length) throw unreadable();
   }
 }
 const field = (message: Buffer, number: number) =>
@@ -74,10 +75,10 @@ export function openCrx(file: Buffer): OpenedCrx {
     const verify = NodeCrypto.createVerify("sha256");
     for (const part of [Buffer.from("CRX3 SignedData\0"), size, signedData, archive])
       verify.update(part);
-    const holds = verify.verify(
-      NodeCrypto.createPublicKey({ key: publicKey, format: "der", type: "spki" }),
-      signature,
-    );
+    const signer = NodeCrypto.createPublicKey({ key: publicKey, format: "der", type: "spki" });
+    const holds =
+      signer.asymmetricKeyType === (number === 2 ? "rsa" : "ec") &&
+      verify.verify(signer, signature);
     if (!holds) throw new Error("The package's signature does not hold");
     const hash = NodeCrypto.createHash("sha256").update(publicKey).digest();
     if (hash.subarray(0, 16).equals(named)) key = publicKey;

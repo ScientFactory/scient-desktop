@@ -2,10 +2,11 @@ import { openCrx, type OpenedCrx } from "./crx.ts";
 
 /** The Chrome Web Store's own update service, as Chrome asks it. */
 const UPDATES = "https://clients2.google.com/service/update2/crx";
-const PACKAGE_HOSTS = /^https:\/\/[a-z0-9.-]+\.(?:google|googleusercontent|gvt1)\.com\//;
+const GOOGLE_HOSTS = /^https:\/\/[a-z0-9.-]+\.(?:google|googleusercontent|gvt1)\.com\//;
 const ID = /^[a-p]{32}$/;
 /** Larger than any extension people use; a store package can be tens of megabytes. */
 const MAX_PACKAGE_BYTES = 200 * 1024 * 1024;
+const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 export const isExtensionId = (value: string) => ID.test(value);
 
@@ -14,6 +15,30 @@ export interface StoreVersion {
   readonly url: string;
 }
 export type Download = (url: string) => Promise<Response>;
+
+/**
+ * What a Google address answered, wherever it was sent on to, up to `limit` bytes. The length is
+ * counted as it arrives: a server need not say it first.
+ */
+async function fetched(url: string, download: Download, limit: number): Promise<Buffer> {
+  const response = await download(url);
+  if (!response.ok) throw new Error(`The Chrome Web Store answered ${response.status}`);
+  if (!GOOGLE_HOSTS.test(response.url || url))
+    throw new Error("The Chrome Web Store sent the request elsewhere");
+  const parts: Uint8Array[] = [];
+  const reader = response.body?.getReader();
+  for (let size = 0; reader;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("The package is too large");
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts);
+}
 
 /** `1.10` is newer than `1.9`: versions are up to four numbers. */
 export function compareVersions(left: string, right: string) {
@@ -42,9 +67,7 @@ export async function storeVersions(
     prodversion: chromeVersion,
   });
   for (const id of asked) query.append("x", `id=${id}&uc`);
-  const response = await download(`${UPDATES}?${query}`);
-  if (!response.ok) throw new Error(`The Chrome Web Store answered ${response.status}`);
-  const answer = await response.text();
+  const answer = (await fetched(`${UPDATES}?${query}`, download, MAX_ANSWER_BYTES)).toString();
   // One `<app>` per id asked; an unknown one closes itself, so each is read up to the next.
   for (const app of answer.split(/<app\b/).slice(1)) {
     const id = /^[^>]*\sappid="([a-p]{32})"/.exec(app)?.[1] ?? "";
@@ -54,7 +77,7 @@ export async function storeVersions(
         ?.replaceAll("&amp;", "&");
     const version = attribute("version");
     const url = attribute("codebase");
-    if (!asked.includes(id) || !version || !url || !PACKAGE_HOSTS.test(url)) continue;
+    if (!asked.includes(id) || !version || !url || !GOOGLE_HOSTS.test(url)) continue;
     found.set(id, { version, url });
   }
   return found;
@@ -66,11 +89,7 @@ export async function storePackage(
   { url }: StoreVersion,
   download: Download,
 ): Promise<OpenedCrx> {
-  const response = await download(url);
-  if (!response.ok) throw new Error(`The package answered ${response.status}`);
-  if (Number(response.headers.get("content-length") ?? 0) > MAX_PACKAGE_BYTES)
-    throw new Error("The package is too large");
-  const opened = openCrx(Buffer.from(await response.arrayBuffer()));
+  const opened = openCrx(await fetched(url, download, MAX_PACKAGE_BYTES));
   if (opened.id !== id) throw new Error("The package is another extension's");
   return opened;
 }
