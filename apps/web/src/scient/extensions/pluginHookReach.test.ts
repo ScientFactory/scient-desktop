@@ -103,6 +103,32 @@ describe("plugin hook reach", () => {
     ]);
   });
 
+  it("counts a plugin both agents run as lost when some of its events are", () => {
+    const lab = scientPlugin();
+    const inClaude = (hookEvents: ReadonlyArray<string>) =>
+      provider({
+        ...claude,
+        plugins: [
+          {
+            id: "claude:user:lab-tools@acme:0",
+            name: "lab-tools@acme",
+            source: "local",
+            enabled: true,
+            hookEvents,
+            agentPlugin: { ...lab.agentPlugin, hookEvents: [] },
+          },
+        ],
+      });
+    const lost = (from: ServerProvider, to: ServerProvider) =>
+      hookPluginsLostOnSwitch(from, to, [lab]).map(({ name, events }) => [name, events]);
+    expect(lost(runsHooks, inClaude(["Notification"]))).toEqual([["Lab tools", ["SessionStart"]]]);
+    expect(lost(inClaude(["Notification"]), runsHooks)).toEqual([["lab-tools", ["Notification"]]]);
+    expect(lost(inClaude(["SessionStart", "Notification"]), runsHooks)).toEqual([
+      ["lab-tools", ["Notification"]],
+    ]);
+    expect(lost(runsHooks, inClaude(["SessionStart", "Notification"]))).toEqual([]);
+  });
+
   it("names the hook plugins a switch leaves behind, and nothing when none are lost", () => {
     expect(hookPluginsFor(claude, [])).toEqual([
       { key: "formatter@acme", name: "Formatter", events: ["PostToolUse"] },
