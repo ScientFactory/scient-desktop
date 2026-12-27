@@ -17,14 +17,18 @@ const root = NodePath.resolve(import.meta.dirname, "..");
 const packages = readWorkspace();
 
 describe("test:affected planning", () => {
-  it("selects only the owning package and its workspace dependents for scoped changes", () => {
+  it("selects the owning package and its workspace and test consumers for scoped changes", () => {
     const mobilePlan = planAffectedTests({
       files: ["apps/mobile/src/App.tsx"],
       packages,
       root,
     });
     expect(mobilePlan.full).toBe(false);
-    expect(mobilePlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/mobile"]);
+    expect(mobilePlan.packages.map((pkg) => pkg.name)).toEqual([
+      "@t3tools/evals",
+      "@t3tools/mobile",
+      "@t3tools/scripts",
+    ]);
     expect(mobilePlan.nodeTests).toEqual([]);
     expect(mobilePlan.ciGates.windowsOverleaf).toBe(false);
     expect(mobilePlan.ciGates.windowsPackaging).toBe(false);
@@ -37,7 +41,10 @@ describe("test:affected planning", () => {
       root,
     });
     expect(desktopPlan.full).toBe(false);
-    expect(desktopPlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/desktop"]);
+    expect(desktopPlan.packages.map((pkg) => pkg.name)).toEqual([
+      "@t3tools/desktop",
+      "@t3tools/scripts",
+    ]);
     expect(desktopPlan.ciGates.windowsPackaging).toBe(true);
     expect(desktopPlan.ciGates.linuxPackaging).toBe(true);
     expect(desktopPlan.ciGates.remoteServerPackaging).toBe(false);
@@ -51,14 +58,22 @@ describe("test:affected planning", () => {
       root,
     });
     expect(plotlyPlan.full).toBe(false);
-    expect(plotlyPlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/web"]);
+    expect(plotlyPlan.packages.map((pkg) => pkg.name)).toEqual([
+      "@t3tools/evals",
+      "@t3tools/scripts",
+      "@t3tools/web",
+    ]);
 
     const ipcPlan = planAffectedTests({
       files: ["apps/desktop/src/ipc/DesktopIpcHandlers.ts"],
       packages,
       root,
     });
-    expect(ipcPlan.packages.map((pkg) => pkg.name)).toEqual(["@t3tools/desktop", "@t3tools/web"]);
+    expect(ipcPlan.packages.map((pkg) => pkg.name)).toEqual([
+      "@t3tools/desktop",
+      "@t3tools/scripts",
+      "@t3tools/web",
+    ]);
 
     const clientRuntimePlan = planAffectedTests({
       files: ["packages/client-runtime/src/state/threads.ts"],

@@ -397,7 +397,13 @@ import {
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
-import { makeScientTerminalQueueHold } from "../scient/orchestration/TerminalQueueHold.ts";
+import {
+  holdForStop,
+  holdsQueueForUser,
+  isUserQueueStop,
+  makeScientTerminalQueueHold,
+  releaseQueueHold,
+} from "../scient/orchestration/TerminalQueueHold.ts";
 import {
   isWorkflowMemberNode,
   isWorkflowMemberOwnedBy,
@@ -4332,12 +4338,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? "explicit-queue"
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
-        ...queuedRun,
+        ...releaseQueueHold(queuedRun),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
         activeAttemptId: attempt.id,
-        queueHeld: false,
         startedAt: null,
         completedAt: null,
         contextHandoffId: activeHandoff?.id ?? null,
@@ -4441,6 +4446,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               strategy: activeHandoff.strategy,
               summary: activeHandoff.history?.coverage ?? activeHandoff.summaryText.slice(0, 2_000),
             };
+      // SCIENT-FORK:START — Retry reuses the run ID. Retire the previous attempt's
+      // Stop together with the new start, after the user released the queue.
+      const priorStop =
+        attempt !== previousAttempt
+          ? yield* projectionStore.getTurnItem({
+              threadId,
+              ownOnly: true,
+              itemId: idAllocator.derive.runSignalTurnItem({
+                runId: queuedRun.id,
+                signal: "interrupt-request",
+              }),
+            })
+          : undefined;
+      // SCIENT-FORK:END
       const executionIdentityEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> =
         reusableCheckpointScope === undefined ||
         attempt !== previousAttempt ||
@@ -4618,6 +4637,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           })),
           ...executionIdentityEvents,
+          // SCIENT-FORK:START — a later failure cannot reuse the retired Stop.
+          ...(priorStop?.type === "run_interrupt_request" && priorStop.status === "completed"
+            ? [
+                {
+                  type: "turn-item.updated" as const,
+                  threadId,
+                  runId: queuedRun.id,
+                  nodeId: rootNodeId,
+                  providerInstanceId: queuedRun.providerInstanceId,
+                  occurredAt: now,
+                  payload: { ...priorStop, status: "cancelled" as const, updatedAt: now },
+                },
+              ]
+            : []),
+          // SCIENT-FORK:END
           {
             type: "provider-thread.updated",
             threadId,
@@ -4825,14 +4859,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageIds: held.map((run) => run.userMessageId),
         turnItemTypes: ["run_interrupt_request"],
         turnItemStatuses: ["completed"],
-        turnItemRunIds: [completedRunId],
+        // SCIENT-FORK:START — read other Stop requests by type/status only for unattended work.
+        ...(held.some((run) => run.queueStoppedByRunId !== undefined)
+          ? {}
+          : { turnItemRunIds: [completedRunId] }),
+        // SCIENT-FORK:END
       },
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
       latestExecutedRun(projection.runs)?.id !== completedRunId ||
-      projection.turnItems.length > 0 ||
+      projection.turnItems.some((item) => item.runId === completedRunId) ||
       worktreeSetupPending(projection)
     )
       return;
@@ -4844,13 +4882,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const now = yield* DateTime.now;
     // SCIENT-FORK:START — Stop means stop: what a Stop held waits for Send or Resume.
+    const userStops = new Set(
+      projection.turnItems.filter(holdsQueueForUser).map((item) => item.runId),
+    );
     const stoppedSince = (run: OrchestrationV2Run) =>
-      projection.runs.some(
-        (candidate) =>
+      projection.runs.some((candidate) => {
+        // Stop owns these rows even if a later interrupt rewrites the request or a failed start returns to the queue.
+        if (candidate.id === run.queueStoppedByRunId) return candidate.status !== "completed";
+        // Keep the original time rule for older rows and interruptions without a user Stop.
+        return (
           candidate.status === "interrupted" &&
+          (run.queueStoppedByRunId === undefined || !userStops.has(candidate.id)) &&
           candidate.completedAt !== null &&
-          DateTime.isGreaterThanOrEqualTo(candidate.completedAt, run.requestedAt),
-      );
+          DateTime.isGreaterThanOrEqualTo(candidate.completedAt, run.requestedAt)
+        );
+      });
     const released = held.filter((run) => unattended.has(run.userMessageId) && !stoppedSince(run));
     // SCIENT-FORK:END
     if (released.length === 0) return;
@@ -4861,7 +4907,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: releaseQueueHold(run),
       })),
     );
   });
@@ -10051,11 +10097,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const askingSession = askingScheduledSession(projection, askedOn);
     const askingProviderThreadId = askingSession?.id;
     const launchNotice = isLaunchCompletion(command);
-    let stoppedFollowUp = false;
+    let stoppedFollowUp: OrchestrationV2TurnItem | undefined;
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       stoppedFollowUp =
-        source !== undefined && (yield* stopReachedRun(command, command.threadId, source.id));
+        source === undefined
+          ? undefined
+          : yield* currentRunStop(command, command.threadId, source.id);
       if (
         source === undefined ||
         command.dispatchMode.type !== "queue_after_active" ||
@@ -11257,11 +11305,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "queued",
         runtimeMode: executionThread.runtimeMode,
         interactionMode: executionThread.interactionMode,
+        // SCIENT-FORK:START — a declined steer was already on the stopped turn.
+        ...(delegatedCompletion === undefined &&
+        command.notification === undefined &&
+        (command.createdBy !== "user" || command.scheduledTaskId !== undefined)
+          ? {
+              queueStoppedByRunId:
+                stoppedFollowUp !== undefined && holdsQueueForUser(stoppedFollowUp)
+                  ? stoppedFollowUp.runId
+                  : null,
+            }
+          : {}),
+        // SCIENT-FORK:END
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
-        stoppedFollowUp ||
+        stoppedFollowUp !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
         // SCIENT-FORK:START terminal-queue-hold
         // A failure holds the queue before its unread steers are requeued, so their runs start held.
@@ -17277,7 +17337,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: releaseQueueHold(run),
       });
     }
   });
@@ -17776,7 +17836,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   /** Late tool calls and restart continuations must not outlive Stop. */
-  const stopReachedRun = (
+  const currentRunStop = (
     command: OrchestrationV2ServerCommand,
     threadId: ThreadId,
     runId: RunId,
@@ -17791,12 +17851,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 turnItemTypes: ["run_interrupt_request"],
                 turnItemRunIds: [runId],
               })
-              .pipe(Effect.map((projection) => hasCurrentRunStop(projection, runId)))
-          : Effect.succeed(false),
+              .pipe(
+                Effect.map((projection) =>
+                  hasCurrentRunStop(projection, runId) ? projection.turnItems[0] : undefined,
+                ),
+              )
+          : Effect.undefined,
       ),
       // SCIENT-FORK:END
       mapDispatchError(command),
     );
+  const stopReachedRun = (
+    command: OrchestrationV2ServerCommand,
+    threadId: ThreadId,
+    runId: RunId,
+  ) =>
+    currentRunStop(command, threadId, runId).pipe(Effect.map((request) => request !== undefined));
 
   const markStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<
@@ -17814,23 +17884,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const pendingItems = (yield* Ref.get(events)).flatMap((event) =>
       event.type === "turn-item.updated" ? [event.payload] : [],
     );
-    if (
-      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request") ||
-      (yield* stopReachedRun(command, thread.id, run.id))
-    ) {
+    // SCIENT-FORK:START — an idle user Stop can follow an agent Stop after the run ends.
+    if (pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request"))
       return;
-    }
-    yield* emit(
-      events,
-      command,
-    )({
-      type: "turn-item.updated",
+    const emitEvent = emit(events, command);
+    const scope = {
+      type: "turn-item.updated" as const,
       threadId: thread.id,
       runId: run.id,
       nodeId: run.rootNodeId,
       providerInstanceId: run.providerInstanceId,
       ...(input.cleanup === undefined ? {} : { cleanup: input.cleanup }),
       occurredAt: now,
+    };
+    const prior = yield* currentRunStop(command, thread.id, run.id);
+    if (prior !== undefined) {
+      // Keep the original attribution and hold a steer that returns to the queue later.
+      if (
+        (run.status === "failed" || run.status === "interrupted") &&
+        command.type === "thread.stop" &&
+        prior.type === "run_interrupt_request" &&
+        !holdsQueueForUser(prior) &&
+        isUserQueueStop(command.stoppedBy, command.reason)
+      ) {
+        yield* emitEvent({
+          ...scope,
+          payload: { ...prior, userQueueHold: true, updatedAt: now },
+        });
+      }
+      return;
+    }
+    yield* emitEvent({
+      ...scope,
+      // SCIENT-FORK:END
       payload: {
         id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-request" }),
         threadId: thread.id,
@@ -17921,6 +18007,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // SCIENT-FORK:START — the narrow Stop projection may omit an earlier owner.
+  const readStopQueue = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    queued: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    if (queued.length === 0) return { messages: [], runs: [] };
+    return yield* projectionStore
+      .getThreadRecords(threadId, ["messages", "runs"], {
+        messageIds: queued.map((run) => run.userMessageId),
+        runIds: queued.flatMap((run) =>
+          run.queueStoppedByRunId == null ? [] : [run.queueStoppedByRunId],
+        ),
+      })
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+  });
+  // SCIENT-FORK:END
+
   const holdStoppedThread = Effect.fn("Orchestrator.holdStoppedThread")(function* (input: {
     readonly command: Extract<
       OrchestrationV2ServerCommand,
@@ -17979,18 +18082,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const queuedRuns = runs.filter((run) => run.status === "queued");
-    const queuedMessages =
-      queuedRuns.length === 0
-        ? []
-        : (yield* projectionStore
-            .getThreadRecords(thread.id, ["messages"], {
-              messageIds: queuedRuns.map((run) => run.userMessageId),
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: thread.id, cause }),
-              ),
-            )).messages;
+    const { messages: queuedMessages, runs: owners } = yield* readStopQueue(thread.id, queuedRuns);
+    const targetId = input.command.type === "run.interrupt" ? input.command.runId : latest?.id;
+    const target = runs.find((candidate) => candidate.id === targetId);
     const bufferedMessageIds = new Set(
       queuedMessages
         .filter((message) => {
@@ -18030,14 +18124,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         continue;
       }
-      if (run.queueHeld === true) continue;
+      // SCIENT-FORK:START — a user Stop also takes ownership of rows held by a failure.
+      const held = holdForStop(run, input.command, target, owners);
+      if (held === run) continue;
+      // SCIENT-FORK:END
       yield* emitEvent({
         type: "run.updated",
         threadId: thread.id,
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: input.now,
-        payload: { ...run, queueHeld: true },
+        payload: held,
       });
     }
     const pullRequests = thread.pullRequests ?? [];
@@ -18962,42 +19059,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
 
     const emitEvent = emit(events, command);
-    // SCIENT-FORK:START — the narrow Stop read has no messages; automatic completions stay
-    // queued, so read only the queued runs' own messages.
-    const unheldQueuedRuns = projection.runs.filter(
-      (candidate) => candidate.status === "queued" && !candidate.queueHeld,
-    );
-    const { messages: queuedRunMessages } =
-      command.holdQueue === false || unheldQueuedRuns.length === 0
-        ? { messages: [] }
-        : yield* loadProjectionForCommand(command, ["messages"], {
-            messageIds: unheldQueuedRuns.map((candidate) => candidate.userMessageId),
-          });
+    // SCIENT-FORK:START — a plain interrupt also claims earlier failure holds.
+    // Full thread Stop handles those rows in holdStoppedThread.
+    const queued =
+      command.holdQueue === false
+        ? []
+        : projection.runs.filter(
+            (candidate) =>
+              candidate.status === "queued" && (!candidate.queueHeld || command.holdQueue !== true),
+          );
+    const queue = yield* readStopQueue(command.threadId, queued);
     const holdQueuedRuns = Effect.forEach(
-      unheldQueuedRuns.filter(
-        (candidate) =>
-          !isAutomaticCompletionRun(
-            { runs: projection.runs, messages: queuedRunMessages },
-            candidate,
-          ),
-      ),
-      // SCIENT-FORK:END
-      (queuedRun) =>
-        emitEvent({
+      queued,
+      (queuedRun) => {
+        const held = holdForStop(queuedRun, command, run, queue.runs);
+        if (held === queuedRun || isAutomaticCompletionRun(queue, queuedRun)) return Effect.void;
+        return emitEvent({
           type: "run.updated",
           threadId: command.threadId,
           runId: queuedRun.id,
           providerInstanceId: queuedRun.providerInstanceId,
           occurredAt: now,
-          payload: { ...queuedRun, queueHeld: true },
-        }),
+          payload: held,
+        });
+      },
       { discard: true },
     );
+    // A late steer or failed start may only join the queue after this interrupt.
+    // Keep the earlier user hold without changing who issued the latest request.
+    const requestId = idAllocator.derive.runSignalTurnItem({
+      runId: run.id,
+      signal: "interrupt-request",
+    });
+    const prior = isUserQueueStop(command.stoppedBy, command.reason)
+      ? null
+      : yield* projectionStore
+          .getTurnItem({ threadId: command.threadId, itemId: requestId, ownOnly: true })
+          .pipe(mapDispatchError(command));
+    const keepUserHold =
+      prior !== null &&
+      holdsQueueForUser(prior) &&
+      hasCurrentRunStop({ ...projection, providerTurns, turnItems: [prior] }, run.id);
+    // SCIENT-FORK:END
     const interruptRequestItem: OrchestrationV2TurnItem = {
-      id: idAllocator.derive.runSignalTurnItem({
-        runId: run.id,
-        signal: "interrupt-request",
-      }),
+      id: requestId,
+      ...(keepUserHold ? { userQueueHold: true as const } : {}),
       threadId: command.threadId,
       runId: run.id,
       nodeId: rootNode.id,
@@ -20179,8 +20285,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         mapDispatchError(command),
       );
       if (heldByRequest.size === 0) return;
-      // Stop skips runs that are already held and records itself on the limited run only once,
-      // so any Stop of that run may have been meant for these: they stay paused.
+      // A Stop during the rewind leaves its messages paused, including older queue rows
+      // that have no explicit Stop owner.
       const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
         runStatuses: [],
         includeLatestExecutedRun: true,
@@ -20190,7 +20296,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       for (const run of held) {
-        if (!heldByRequest.has(run.id)) continue;
+        if (!heldByRequest.has(run.id) || run.queueStoppedByRunId != null) continue;
         yield* emit(
           events,
           command,
@@ -20200,7 +20306,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, queueHeld: false },
+          payload: releaseQueueHold(run),
         });
       }
     },
@@ -20831,6 +20937,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (item) =>
             item.runId === childRun.id &&
             item.type === "run_interrupt_request" &&
+            // SCIENT-FORK: a retry retires the previous attempt's request.
+            item.status === "completed" &&
             item.providerTurnId !== null,
         );
       if ((cancelled || stopped) && terminalStatus === "completed")
@@ -22205,7 +22313,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: run.id,
               providerInstanceId: run.providerInstanceId,
               occurredAt: now,
-              payload: { ...run, queueHeld: false },
+              payload: releaseQueueHold(run),
             });
           }
         }
@@ -22426,8 +22534,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
             payload: {
-              ...run,
-              queueHeld: false,
+              ...releaseQueueHold(run),
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
           });

@@ -467,6 +467,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         ) : (
           <>
             {" "}
+            {/* SCIENT-FORK:START — show the activity dot and sweep only the current label. */}
             <LiveActivityDot />
             <span
               ref={headerSweeps ? observeLiveActivitySweep : undefined}
