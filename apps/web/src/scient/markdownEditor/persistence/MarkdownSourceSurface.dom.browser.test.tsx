@@ -1241,6 +1241,21 @@ describe("Markdown source persistence integration", () => {
     expect(tex.draft()).toBe("A\nBXYC\r\n");
   });
 
+  // regression: a paused Source has no editor, and every later version waited for one
+  it("keeps taking the file's newer versions while Source editing is paused", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openTex(_fixture, "First line.\n");
+    await userEvent.keyboard(" X");
+    await tex.save();
+    await _fixture.root0.rerender(null);
+    await tex.outside("First line. Y\n");
+    await tex.show();
+    const paused = () => _fixture.container.querySelector('[role="alert"]')?.textContent;
+    await expect.poll(paused).toContain("Source editing is paused");
+    await tex.outside("Later line. Y\n");
+    expect(paused()).toContain("Source editing is paused");
+  });
+
   it("does not dismiss a detached source editor during a rename hold", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
