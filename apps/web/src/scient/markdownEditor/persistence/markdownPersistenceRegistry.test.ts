@@ -832,7 +832,7 @@ describe("a merge strategy per file", () => {
   );
 
   it.each(["already in the document", "still in the editor"])(
-    "saves TeX typed over an outside change and keeps the other version to offer, with the typing %s",
+    "leaves the file and asks when TeX is typed over an outside change, with the typing %s",
     async (typing) => {
       let disk = { source: "A", revision: "r1" };
       const io = transport(() => disk);
@@ -857,14 +857,15 @@ describe("a merge strategy per file", () => {
           lease.resumeExternalUpdates();
         }
         await vi.advanceTimersByTimeAsync(2000);
-        expect(io.write.mock.calls.at(-1)![0]).toMatchObject({
-          source: "mine",
-          expectedRevision: "r2",
-        });
+        await vi.advanceTimersByTimeAsync(60_000);
+        // At most the save the file's own version refused.
+        expect(io.write.mock.calls.every(([intent]) => intent.expectedRevision === "r1")).toBe(
+          true,
+        );
         expect(lease.getSnapshot()).toMatchObject({
-          pending: false,
-          conflict: null,
-          recoverySource: "theirs",
+          pending: true,
+          draftSource: "mine",
+          conflict: { externalSource: "theirs", externalRevision: "r2" },
         });
       } finally {
         release();
