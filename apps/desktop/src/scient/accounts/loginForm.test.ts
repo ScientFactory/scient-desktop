@@ -183,6 +183,7 @@ it("takes a page's own username only from one plain sign-in form, when reported 
         `<form action="/register"><input name="username" value="${ada}"><button ${other}</button><input type="password"><button>Register</button></form>`,
     ),
     `<form><input type="email" value="${ada}"><input type="password"><button name="action" value="account">Create</button></form>`,
+    `<form><input type="email" value="${ada}"><input type="password"><button name="action" value="account"><u>C</u>reate</button></form>`,
     // Any part of an address says it, not only the last.
     ...['action="/register/session"><button', '><button formaction="/register/session"'].map(
       (address) =>
