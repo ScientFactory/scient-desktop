@@ -4297,7 +4297,13 @@ function LatexRichPreviewView({
                   >
                     <span>{String(entry.number ?? "")}</span>
                     <span className="scient-latex-toc-title">
-                      <span>{String(entry.title ?? "")}</span>
+                      <span>
+                        {entry.source ? (
+                          <LatexProsePreview source={entry.source} rootSource={tablePreamble} />
+                        ) : (
+                          String(entry.title ?? "")
+                        )}
+                      </span>
                     </span>
                     <span className="scient-latex-toc-page">{entry.page ?? ""}</span>
                   </button>
@@ -14456,8 +14462,15 @@ function LatexVisualEditorReady(
                                             }
                                             type="button"
                                           >
-                                            {heading.title ||
-                                              (heading.untitled ? gt`Untitled heading` : "")}
+                                            {heading.source ? (
+                                              <LatexProsePreview
+                                                source={heading.source}
+                                                rootSource={mathSetupSource}
+                                              />
+                                            ) : (
+                                              heading.title ||
+                                              (heading.untitled ? gt`Untitled heading` : "")
+                                            )}
                                           </button>
                                         ))
                                       )}
