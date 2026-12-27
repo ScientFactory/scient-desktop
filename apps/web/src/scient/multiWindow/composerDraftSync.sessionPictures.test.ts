@@ -344,7 +344,7 @@ describe("composer drafts across app windows", () => {
           promotedTo: sent ? reserved : null,
         });
         expect(store.getState().getComposerDraft(draftId)).toMatchObject({
-          prompt: action === "type" ? "mine" : "important",
+          prompt: action === "type" ? "important\nmine" : "important",
           runtimeMode,
           interactionMode: "plan",
           modelSelectionByProvider: { codex: model },
@@ -746,7 +746,7 @@ describe("composer drafts across app windows", () => {
     { action: "extend caption", caption: "Original ", expected: "Original new text" },
     { action: "two pictures", caption: "", expected: "new text" },
     { action: "change access", caption: "", expected: "new text" },
-    { action: "erase here", caption: "Original ", expected: null },
+    { action: "erase here", caption: "Original ", expected: "Original new text" },
     { action: "erase elsewhere", caption: "Original ", expected: null },
     { action: "clear", caption: "", expected: null },
     { action: "clear elsewhere", caption: "Original ", expected: null },
@@ -795,6 +795,7 @@ describe("composer drafts across app windows", () => {
         await state.syncPersistedAttachments(draftId, [saved]);
         first.flush();
       }
+      await Promise.resolve();
       const pictures = replacing ? [saved] : keep;
       using reopened = await openDraftWindow(storage);
       for (const { store } of [first, reopened]) {

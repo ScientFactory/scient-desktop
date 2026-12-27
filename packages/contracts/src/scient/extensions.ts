@@ -556,9 +556,15 @@ export const LocalImportableServer = Schema.Struct({
 });
 export type LocalImportableServer = typeof LocalImportableServer.Type;
 
+/**
+ * A request header's name: an HTTP token (RFC 9110 §5.6.2), at most 64 characters. The server
+ * sends any of them, so forms check a name against this before anything is sent.
+ */
+export const CONNECTOR_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/;
+
 /** A request header a hosted server needs besides its sign-in or key, such as an organization. */
 export const ConnectorHeaderInput = Schema.Struct({
-  name: TrimmedNonEmptyString.check(Schema.isPattern(/^[A-Za-z0-9-]{1,64}$/)),
+  name: TrimmedNonEmptyString.check(Schema.isPattern(CONNECTOR_HEADER_NAME)),
   /** Absent when changing a connector's headers: the saved value stays. */
   value: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(65_536))),
   /** A key: hidden wherever the service repeats it. */

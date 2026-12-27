@@ -1609,6 +1609,24 @@ export const OrchestrationV2ProviderGoal = Schema.Struct({
 });
 export type OrchestrationV2ProviderGoal = typeof OrchestrationV2ProviderGoal.Type;
 
+// SCIENT-FORK:START — Scient Agent's loop mode: a prompt the agent sends itself again after each reply.
+export const OrchestrationV2ProviderLoop = Schema.Struct({
+  /** Repeats left of a counted loop. */
+  remaining: Schema.optional(NonNegativeInt),
+  /** When a timed loop sends its last repeat. */
+  endsAt: Schema.optional(IsoDateTime),
+  /** The shell command that decides before each repeat whether the loop goes on. */
+  condition: Schema.optional(
+    Schema.Struct({
+      command: Schema.String,
+      /** True for `--until` (repeat while the command fails), false for `--while`. */
+      until: Schema.Boolean,
+    }),
+  ),
+});
+export type OrchestrationV2ProviderLoop = typeof OrchestrationV2ProviderLoop.Type;
+// SCIENT-FORK:END
+
 export const OrchestrationV2ProviderThread = Schema.Struct({
   id: ProviderThreadId,
   driver: ProviderDriverKind,
@@ -1643,6 +1661,8 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   ),
   /** SCIENT-FORK: the agent is planning and changes nothing until a plan is approved. */
   planMode: Schema.optional(Schema.Boolean),
+  /** SCIENT-FORK: the loop the agent is running; absent or null when it runs none. */
+  loop: Schema.optional(Schema.NullOr(OrchestrationV2ProviderLoop)),
   // SCIENT-FORK:START — Scient Agent's warming stopped while this five-minute cache entry was warm.
   promptCacheWarmingStopped: Schema.optional(
     Schema.NullOr(Schema.Struct({ stoppedAt: Schema.String, expiresAt: Schema.String })),
