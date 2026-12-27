@@ -34,17 +34,17 @@ export class LocalLaunchError extends Schema.TaggedError<LocalLaunchError>()("Lo
 
 const SECRET_PATTERN = /\$\{secret:([^}]+)\}/g;
 
-const KNOWN_RUNTIMES: Readonly<Record<string, string>> = {
-  npx: "Needs Node.js with npx on this computer.",
-  node: "Needs Node.js on this computer.",
-  uv: "Needs uv (docs.astral.sh/uv) on this computer.",
-  uvx: "Needs uv (docs.astral.sh/uv) on this computer.",
-  python: "Needs Python on this computer.",
-  python3: "Needs Python on this computer.",
-};
+const KNOWN_RUNTIMES: ReadonlyMap<string, string> = new Map([
+  ["npx", "Needs Node.js with npx on this computer."],
+  ["node", "Needs Node.js on this computer."],
+  ["uv", "Needs uv (docs.astral.sh/uv) on this computer."],
+  ["uvx", "Needs uv (docs.astral.sh/uv) on this computer."],
+  ["python", "Needs Python on this computer."],
+  ["python3", "Needs Python on this computer."],
+]);
 
 const missingProgram = (command: string) =>
-  KNOWN_RUNTIMES[command.toLowerCase()] ??
+  KNOWN_RUNTIMES.get(command.toLowerCase()) ??
   `Scient could not find ${command} on this computer. Install it or give its full path.`;
 
 /** Why `command` cannot start here, or undefined when it can. */
