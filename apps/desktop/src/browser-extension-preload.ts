@@ -43,15 +43,13 @@ if (process.type === "service-worker" || location.href.startsWith("chrome-extens
       };
       // A call whose answer is the same on any computer gets it. Dark Reader's popup waits for
       // its font list for good otherwise: with the API there, it no longer uses its own.
-      const answers: Record<string, unknown> = {
-        "fontSettings.getFontList": [
-          "serif",
-          "sans-serif",
-          "monospace",
-          "cursive",
-          "fantasy",
-          "system-ui",
-        ].map((fontId) => ({ fontId, displayName: fontId })),
+      const answers: Record<string, () => unknown> = {
+        // A list of its own for each caller.
+        "fontSettings.getFontList": () =>
+          ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui"].map((fontId) => ({
+            fontId,
+            displayName: fontId,
+          })),
       };
       // Permissions that name no API of their own.
       const none =
@@ -63,7 +61,7 @@ if (process.type === "service-worker" || location.href.startsWith("chrome-extens
           (key: string) =>
           (...given: unknown[]) => {
             const last = given.at(-1);
-            const answer = answers[`${name}.${key}`];
+            const answer = answers[`${name}.${key}`]?.();
             if (typeof last === "function") {
               const done = last as (answer?: unknown) => void;
               return void queueMicrotask(() => (answer === undefined ? done() : done(answer)));
@@ -94,24 +92,31 @@ if (process.type === "service-worker" || location.href.startsWith("chrome-extens
           const text = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
           return `data:image/png;base64,${btoa(text)}`;
         };
+        // In the order they were asked, each as it was then: a picture takes a moment to make, and
+        // the caller may change what it gave meanwhile, or ask again for another tab.
+        let earlier: Promise<unknown> = Promise.resolve();
         action.setIcon = (icon, done) => {
-          const pixels = icon?.imageData;
-          if (!pixels) return asGiven(icon, done);
-          const sent = (async () => {
+          const given = { ...icon };
+          const pixels = given.imageData;
+          const sent = earlier.then(async () => {
+            if (!pixels) return void (await asGiven(given));
+            const each: ReadonlyArray<readonly [string, ImageData]> =
+              pixels instanceof ImageData ? [["", pixels]] : Object.entries(pixels);
+            if (!each.length || each.some(([, one]) => !(one instanceof ImageData)))
+              throw new TypeError("An icon's pixels are ImageData, one or by size");
+            const pictures = await Promise.all(
+              each.map(async ([size, one]) => [size, await picture(one)] as const),
+            );
             const imageData =
-              pixels instanceof ImageData
-                ? await picture(pixels)
-                : Object.fromEntries(
-                    await Promise.all(
-                      Object.entries(pixels).map(
-                        async ([size, each]) => [size, await picture(each)] as const,
-                      ),
-                    ),
-                  );
-            await send(id, { ...icon, imageData });
-          })();
+              pixels instanceof ImageData ? pictures[0]?.[1] : Object.fromEntries(pictures);
+            await send(id, { ...given, imageData });
+          });
+          earlier = sent.catch(() => undefined);
           if (typeof done !== "function") return sent;
-          void sent.then(done, () => done());
+          void sent.then(
+            () => done(),
+            () => done(),
+          );
         };
       }
       // Each API stays the one it is now. When another extension loads, Chromium gives every open

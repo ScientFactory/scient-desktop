@@ -639,12 +639,17 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       if (!details) return undefined;
       const { tabs: byTab, ...shared } = details;
       const { title, text, color } = { ...shared, ...(guest && byTab[guest.id]) };
-      const drawn = (tab: number | "") =>
-        api.browserAction.handleCRXRequest({ url: `crx://extension-icon/${id}/32/2?tabId=${tab}` });
-      // A tab's own icon that can't be drawn leaves the one every tab has.
-      const own = drawn(guest?.id ?? "");
-      const image = own.ok ? own : drawn("");
-      const icon = image.ok ? Buffer.from(await image.arrayBuffer()).toString("base64") : undefined;
+      const drawn = async (tab: number | "") => {
+        const image = api.browserAction.handleCRXRequest({
+          url: `crx://extension-icon/${id}/32/2?tabId=${tab}`,
+        });
+        return image.ok ? Buffer.from(await image.arrayBuffer()) : undefined;
+      };
+      // A tab's own icon that can't be drawn leaves the one every tab has. The library answers
+      // one it can't read with a picture of no bytes.
+      const own = await drawn(guest?.id ?? "");
+      const bytes = own?.length || !guest ? own : await drawn("");
+      const icon = bytes?.length ? bytes.toString("base64") : undefined;
       const badgeColor = cssColor(color);
       return {
         ...(title ? { title } : {}),
