@@ -60,6 +60,11 @@ Moving a browser tab keeps its live page, including form input and navigation
 history. The page can reflow when the new window has a different width. If a
 page is already in another window, **Show here** brings it to this one.
 
+Browser tabs stay open when Scient restarts or updates. A page loads again when
+you show its tab or an agent uses it, so text you had typed there but not sent
+is lost. Incognito tabs, empty tabs, files opened from your computer and pop-up
+windows don't come back.
+
 ## Reopen a closed tab
 
 Press **Cmd+Shift+T** on Mac or **Ctrl+Shift+T** on Windows and Linux. Repeat

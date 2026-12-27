@@ -25,6 +25,7 @@ import type {
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -57,6 +58,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
 import { scientInvocationForMcp } from "../mcp/ScientMcpInvocation.ts";
 import { AGENT_CLOSE_INPUT } from "../scient/browser/agentClose.ts";
+import * as SavedTabs from "../scient/browser/SavedTabs.ts";
 import type { BrowserActivity } from "../scient/browser/BrowserActivity.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
@@ -871,6 +873,149 @@ const pdfInput = {
   operationId: ProducingOperationId.make("print-live"),
   producerId: ArtifactProducerId.make("scient.browser-pdf"),
 };
+
+// regression: a restart for an update ended a conversation's tabs, and its agent, asked to go on,
+// was refused the one it had noted.
+it.effect("after a restart, an agent goes on in the tab it noted, and the others wait asleep", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "scient-browser-restart-" });
+    const saved = SavedTabs.layer.pipe(
+      Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+    );
+    /** Runs one server on that folder, from its start to its normal stop. */
+    const server = <A, E>(
+      run: Effect.Effect<
+        A,
+        E,
+        | Broker.PreviewAutomationBroker
+        | Manager.PreviewManager
+        | ServerBrowser.ServerBrowser
+        | Scope.Scope
+      >,
+    ) =>
+      Effect.suspend(() => {
+        contexts.length = 0;
+        managerEventsSubscribed = Promise.withResolvers<void>();
+        automationHostReady = Promise.withResolvers<void>();
+        return browserHostReady.pipe(
+          Effect.andThen(run),
+          Effect.scoped,
+          Effect.provide(Layer.fresh(layer).pipe(Layer.provide(saved))),
+        );
+      });
+    /** Follows the tabs' news from here on; waits until one of them has its page. */
+    const followLoads = Effect.gen(function* () {
+      const news = yield* (yield* Manager.PreviewManager).subscribeEvents;
+      return (tabId: string) =>
+        PubSub.take(news).pipe(
+          Effect.repeat({
+            until: (event) =>
+              event.type === "navigated" &&
+              event.tabId === tabId &&
+              event.snapshot.navStatus._tag === "Success",
+          }),
+        );
+    });
+    const ask = (operation: "status" | "snapshot", tabId?: string) =>
+      Effect.gen(function* () {
+        const broker = yield* Broker.PreviewAutomationBroker;
+        return yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation,
+          input: {},
+          ...(tabId === undefined ? {} : { tabId: PreviewTabId.make(tabId) }),
+        });
+      });
+    const url = (page: string) => `https://course.example/${page}`;
+
+    const [enrolment, player] = yield* server(
+      Effect.gen(function* () {
+        const manager = yield* Manager.PreviewManager;
+        const open = (page: string) =>
+          manager.open({
+            threadId: scope.threadId,
+            url: url(page),
+            runtime: "server",
+            profileId: "profile-work",
+          });
+        const loaded = yield* followLoads;
+        const enrolment = yield* open("enrolment");
+        yield* loaded(enrolment.tabId);
+        const player = yield* open("player");
+        yield* loaded(player.tabId);
+        return [enrolment.tabId, player.tabId] as const;
+      }),
+    );
+
+    contextRequests.length = 0;
+    yield* server(
+      Effect.gen(function* () {
+        const loaded = yield* followLoads;
+        const status = yield* ask("status", enrolment);
+        expect(status).toMatchObject({ tabId: enrolment, url: url("enrolment") });
+        expect(status.tabs).toEqual([
+          expect.objectContaining({ tabId: enrolment, url: url("enrolment") }),
+          expect.objectContaining({
+            tabId: player,
+            url: url("player"),
+            profileId: "profile-work",
+            owner: "unclaimed",
+            visible: false,
+          }),
+        ]);
+        // Only the page it asked for is open, once, in the profile it was in.
+        expect(contextRequests).toEqual([{ profileId: "profile-work", isolated: false }]);
+        expect(contexts[0]!.page.goto.mock.calls.map(([address]) => address)).toEqual([
+          url("enrolment"),
+        ]);
+        yield* loaded(enrolment);
+        const manager = yield* Manager.PreviewManager;
+        const { sessions } = yield* manager.list({ threadId: scope.threadId });
+        expect(new Map(sessions.map(({ tabId, asleep }) => [tabId, asleep ?? false]))).toEqual(
+          new Map([
+            [enrolment, false],
+            [player, true],
+          ]),
+        );
+        yield* manager.close({ threadId: scope.threadId, tabId: enrolment });
+      }),
+    );
+
+    // Named or not, the tab still open is found. The one closed since is not.
+    yield* server(
+      Effect.gen(function* () {
+        expect(yield* Effect.flip(ask("snapshot", enrolment))).toMatchObject({
+          _tag: "PreviewAutomationTabNotFoundError",
+        });
+        expect(contexts).toHaveLength(0);
+        const status = yield* ask("status");
+        expect(status).toMatchObject({ tabId: player, url: url("player") });
+        expect(status.tabs).toHaveLength(1);
+      }),
+    );
+
+    // A window that draws the tab loads its page itself, so the server doesn't load it again.
+    desktopRendersNext = true;
+    desktopPageUrl = url("player");
+    yield* server(
+      Effect.gen(function* () {
+        const loaded = yield* followLoads;
+        expect(yield* ask("status", player)).toMatchObject({ tabId: player, url: url("player") });
+        expect(desktopConnections).toHaveLength(1);
+        expect(desktopConnections[0]!.context.page.goto).not.toHaveBeenCalled();
+        yield* loaded(player);
+        // Once that window closes, the page opens on the server instead of a blank one.
+        desktopTabs.clear();
+        const released = desktopReleased.promise;
+        desktopDetaches.emit("detach", { threadId: scope.threadId, tabId: player });
+        yield* Effect.promise(() => released);
+        expect(yield* ask("status", player)).toMatchObject({ tabId: player, url: url("player") });
+        expect(contexts[0]!.page.goto).toHaveBeenCalledOnce();
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect("opens each HUJI trial in its own context even with a desktop attached", () =>
   Effect.scoped(

@@ -874,6 +874,10 @@ const make = Effect.gen(function* () {
   const popupWindows = new Set<string>();
   // SCIENT-FORK:END
   const closedSessions = new Set<string>();
+  // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+  /** Set as the server stops, which ends the pages but closes no tab. */
+  let stopping = false;
+  // SCIENT-FORK:END
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
 
@@ -1597,7 +1601,8 @@ const make = Effect.gen(function* () {
     // A window that closes leaves the session open: its next page takes the key's server store.
     if (closeSession || !(reopening || (tab.desktop && sessionOpen(tab)))) tabBindings.delete(key);
     // SCIENT-FORK:END
-    if (closeSession) {
+    // SCIENT-FORK: stopping
+    if (closeSession && !stopping) {
       runFork(manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(Effect.ignore));
     }
   };
@@ -2253,7 +2258,10 @@ const make = Effect.gen(function* () {
       (snapshot.navStatus._tag === "Loading" &&
       ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
         ? snapshot.navStatus.url
-        : undefined);
+        : // A tab with an address and no page loads it: after a restart, or once its window closed.
+          snapshot.navStatus._tag === "Success" && !adopted && !desktop
+          ? snapshot.navStatus.url
+          : undefined);
     if (firstNavigation !== undefined) {
       tab.loading = true;
       const initialUrl = URL.parse(firstNavigation);
@@ -2927,6 +2935,25 @@ const make = Effect.gen(function* () {
     );
   };
 
+  // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+  /** A thread's tabs whose pages have not loaded since a restart, the last used one last. */
+  const asleepTabs = async (threadId: string) =>
+    (await runPromise(manager.list({ threadId: ThreadId.make(threadId) }))).sessions.filter(
+      (session) =>
+        session.asleep &&
+        session.runtime === "server" &&
+        !tabs.has(tabKey(threadId, session.tabId)),
+    );
+
+  /** The tab a request that names none means. When all are asleep, the last used one wakes. */
+  const currentThreadTab = async (request: PreviewAutomationRequest) => {
+    const awake = latestThreadTab(request.threadId, request.agentSessionId);
+    if (awake || persistentKeyOf(request.input) !== undefined) return awake;
+    const last = (await asleepTabs(request.threadId)).at(-1);
+    return last && (await ensureTab(last).catch(() => undefined));
+  };
+  // SCIENT-FORK:END
+
   const tabOwner = (tab: ServerTab) =>
     // SCIENT-FORK: Native input does not claim a streamed viewer.
     tab.control.controller !== null || tab.human.paused
@@ -3202,7 +3229,8 @@ const make = Effect.gen(function* () {
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
-    const [viewport, title] = await Promise.all([
+    // SCIENT-FORK: asleep
+    const [viewport, title, asleep] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
@@ -3213,6 +3241,7 @@ const make = Effect.gen(function* () {
             tab.page.title().catch(() => ""),
             () => "",
           ).then((title) => title || null),
+      asleepTabs(tab.threadId),
     ]);
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
@@ -3257,7 +3286,19 @@ const make = Effect.gen(function* () {
           ownedByCaller: candidate.control.agentId === agentSessionId,
           visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
-        })),
+        }))
+        // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+        .concat(
+          asleep.map((session) => ({
+            tabId: session.tabId,
+            url: session.navStatus._tag === "Idle" ? null : session.navStatus.url,
+            owner: session.automationOwner === undefined ? "unclaimed" : "agent",
+            ownedByCaller: session.automationOwner === agentSessionId,
+            visible: false,
+            ...(session.profileId === undefined ? {} : { profileId: session.profileId }),
+          })),
+        ),
+      // SCIENT-FORK:END
       ...profileStatus(),
       // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, mimeType, url, completedAt }) => ({
@@ -3844,7 +3885,8 @@ const make = Effect.gen(function* () {
       });
     const tab =
       request.tabId === undefined
-        ? latestThreadTab(request.threadId, request.agentSessionId)
+        ? // SCIENT-FORK
+          await currentThreadTab(request)
         : await runPromise(
             findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(Function.constVoid)),
           );
@@ -4019,7 +4061,7 @@ const make = Effect.gen(function* () {
       case "status": {
         const current =
           request.tabId === undefined
-            ? latestThreadTab(request.threadId, request.agentSessionId)
+            ? await currentThreadTab(request)
             : ((await runPromise(
                 findTab(request.threadId, request.tabId).pipe(
                   Effect.catchTags({
@@ -5987,6 +6029,8 @@ const make = Effect.gen(function* () {
   );
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
+      // SCIENT-FORK
+      stopping = true;
       await contexts.close();
     }),
   );
