@@ -183,7 +183,7 @@ const makeConnectorRuntime = () => {
     update?: ((connectorId: ConnectorId) => boolean) | undefined;
     remove?: ((connectorId: ConnectorId) => boolean) | undefined;
     beforeAdd?: Effect.Effect<void> | undefined;
-    /** The runtime's limit on connectors; those a new one replaces do not count. */
+    /** The runtime's limit on connectors; those a new one replaces or retires do not count. */
     capacity?: number | undefined;
     /** Behave like an unreadable connector store: empty inventory plus a diagnostic. */
     unreadableStore?: boolean | undefined;
@@ -213,8 +213,10 @@ const makeConnectorRuntime = () => {
         Effect.andThen(
           Effect.suspend(() =>
             faults.capacity !== undefined &&
-            connectors.filter(({ connectorId }) => !input.replacing?.has(connectorId)).length >=
-              faults.capacity
+            connectors.filter(
+              ({ connectorId }) =>
+                !input.replacing?.has(connectorId) && !input.retiring?.has(connectorId),
+            ).length >= faults.capacity
               ? Effect.fail(new ExtensionsError({ reason: "limit-reached", message: "Full." }))
               : Effect.void,
           ),
@@ -1543,7 +1545,7 @@ describe("Scient plugin registry", () => {
         yield* registry.install({ path: second });
         expect(runtime.addedInputs().at(-1)).toMatchObject({
           url: "https://mcp.acme.example/v2/mcp",
-          replacing: new Set([old]),
+          retiring: new Set([old]),
         });
         // Another address is another connector, with a new connector's defaults.
         expect(runtime.connectors()).toMatchObject([
@@ -1593,7 +1595,7 @@ describe("Scient plugin registry", () => {
         // With room, it is added under a name of its own: each name still says which one.
         runtime.faults.capacity = undefined;
         yield* registry.install({ path: second });
-        expect(runtime.addedInputs().at(-1)?.replacing).toBeUndefined();
+        expect(runtime.addedInputs().at(-1)?.retiring).toBeUndefined();
         expect(named("acme")).toMatchObject({ summary: { connectorId: old, enabled: false } });
         expect(named("acme_2")).toMatchObject({
           summary: { url: "https://mcp.acme.example/v2/mcp", enabled: true },
@@ -2038,7 +2040,7 @@ describe("Scient plugin registry", () => {
       const replacement = yield* writeBundle(
         bundleFiles({
           version: "2.0.0",
-          connectors: [{ url: "https://next.acme.example/mcp", displayName: "Acme next" }],
+          connectors: [{ url: "https://next.acme.example/mcp", displayName: "Acme" }],
         }),
       );
       yield* Effect.gen(function* () {
@@ -2049,6 +2051,12 @@ describe("Scient plugin registry", () => {
         runtime.faults.remove = () => true;
         yield* registry.install({ path: replacement });
         expect(runtime.connectors()).toHaveLength(2);
+        // Both are still there under one label, so each server name must say which one.
+        const named = (name: string) => matchConnector(runtime.connectors(), name, undefined);
+        expect(named("acme")).toMatchObject({ summary: { connectorId: dropped!.connectorId } });
+        expect(named("acme_2")).toMatchObject({
+          summary: { url: "https://next.acme.example/mcp", enabled: true },
+        });
         expect(yield* isEligible(dropped!)).toBe(false);
         expect(bundlePlugin((yield* registry.list()).plugins)?.connectorIds).not.toContain(
           dropped!.connectorId,

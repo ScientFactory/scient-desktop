@@ -1529,10 +1529,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             .map(rememberNames);
           const retainedKeys = new Set(retained.map((entry) => retentionKey(entry.url)));
           const toAdd = wanted.filter((server) => !retainedKeys.has(server.key));
-          // What the install drops is removed once it commits. Until then it takes no place among
-          // the connectors, so the limit and its name are free for the server that follows it.
-          // An update leaves that removal to cleanup. While cleanup cannot tell whose connectors
-          // are, the dropped ones stay, turned off, and so keep their places and their names.
+          // What the install drops is removed once it commits, and until then takes no place at
+          // the limit. An update's removal is cleanup's: while cleanup cannot tell whose
+          // connectors are, the dropped ones stay, turned off, and keep their places.
           const dropped = different
             ? installed.record.connectors
             : retiresConnectorsOf(
@@ -1543,7 +1542,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                   (entry) => !retained.some((kept) => kept.connectorId === entry.connectorId),
                 )
               : [];
-          const replacing = new Set(dropped.map((entry) => entry.connectorId));
+          const leaving = new Set(dropped.map((entry) => entry.connectorId));
 
           // Size the full candidate before creating/retiring anything. Count longest-ID
           // placeholders because they are not live yet; prune only other plugins as the eventual
@@ -1589,7 +1588,13 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 pluginId,
                 displayName: server.displayName,
                 description: server.description,
-                ...(replacing.size > 0 ? { replacing } : {}),
+                // An update's keep their names till they are gone: were the removal to fail, a
+                // name would say two connectors. A replaced plugin's give theirs up.
+                ...(leaving.size === 0
+                  ? {}
+                  : different
+                    ? { replacing: leaving }
+                    : { retiring: leaving }),
               };
               const connectorId = yield* connectors
                 .addFromPlugin(

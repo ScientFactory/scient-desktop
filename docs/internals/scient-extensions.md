@@ -1594,11 +1594,15 @@ gets a new connector. Known limit: that connector has a new connector's settings
 a project's choice of account for the old address does not cover the new one.
 Carrying those over exactly needs one write in `ConnectorRuntime.addFromPlugin`
 that reads the old record, applies `choicesAfterMove` and makes the new one.
-Dropped connectors are passed as `replacing`, so they count neither against the
-connector limit nor as holders of a server name while the new ones are made. That
-holds only when they are sure to be removed: while an unreadable record pauses
-cleanup (Reconciliation), an update's dropped connectors stay, turned off, so
-nothing is passed and they keep their places and names.
+The connectors an update drops are passed as `retiring`: they do not count
+against the connector limit while the new ones are made, and keep their server
+names until they are removed, so a name never says two connectors if that removal
+fails. The new connector of a server that moved under the label `Acme` is
+therefore `acme_2`, and stays so. Only a plugin replaced by a different one
+passes its connectors as `replacing`, which frees their names as well. `retiring`
+holds only when the dropped connectors are sure to be removed: while an unreadable
+record pauses cleanup (Reconciliation) they stay, turned off, so nothing is
+passed and they keep their places too.
 
 ### Earlier `scient.plugin.json` bundles
 
