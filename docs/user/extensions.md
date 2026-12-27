@@ -379,10 +379,11 @@ the plugin, and when you remove the plugin and add it again. To get it back, use
 the same one, your connector and skill settings come back, but not the sign-ins and keys.
 
 If you add a different plugin with the same name, Scient asks whether to replace the first
-one. It also asks when it cannot tell that it is the same plugin: when the new version no
-longer names the author or repository that an earlier one named, or when neither ever
-named one and you add it from another folder. Replacing removes
-the first plugin's saved data, sign-ins, and connector and skill settings. If either plugin
+one. The same repository shows that it is the same plugin, or the same author when one of
+the two names no repository. So a new version that still names one of them can be enough.
+Scient also asks when it cannot tell: when the new version names neither the author nor the
+repository that an earlier one named, or when no version ever named one and you add it from
+another folder. Replacing removes the first plugin's saved data, sign-ins, and connector and skill settings. If either plugin
 changes while you decide, Scient stops the installation so you can review the change and try
 again.
 

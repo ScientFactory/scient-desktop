@@ -1735,8 +1735,9 @@ The registry only says which server each id is for. It commits its own record fi
   chose it still do, because the id is the same.
 - Only `forgetFromPlugin` deletes choices. It runs for a plugin that another maker's
   replaced after a confirmation, and for ids that no record names.
-- While the connector store can't be read, nothing is cleaned up. The connectors are
-  not delivered, a diagnostic says so, and the rest follows once it can be read.
+- While the connector store can't be read, no connector, choice or sign-in is cleaned
+  up. The connectors are not delivered, a diagnostic says so, and their clean-up follows
+  once it can be read. Folders that no installed plugin uses are still removed.
 
 A connector's `enabled`, `availability` and `agents` are the person's; no step of a
 plugin writes them. `suspended` is the plugin's: off, unverified, or without the server.
@@ -1757,7 +1758,8 @@ is at. A connector of that plugin that no server is known to own is `doubtful`: 
 never delivered and named in a diagnostic, until the person removes it or the plugin.
 
 `uninstalled` lists removed plugins with their maker, source and connector ids. The
-oldest entries go first when the file would pass 1 MiB, and their choices with them.
+oldest entries go first when the whole of `scient-plugins.json`, installed plugins
+included, would pass 1 MiB, and their choices with them.
 
 `PluginInstallation.sequences.test.ts` checks these rules after every step of generated
 sequences of plugin changes, settings changes and failed writes. A failure prints the
