@@ -1133,8 +1133,8 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
   prompt offers available stores; nothing is kept unless the user saves.
 - **Autofill**: the persistent desktop guest reports a visible login form after load. One watcher
   per environment (`accountAutofill.ts`, started by `accountWatchers.ts`) fills every
-  desktop tab, shown or hidden, the user's or an agent's, once per document, only when fields remain
-  empty and nobody typed. In the user's tabs agent access does not gate it
+  desktop tab, shown or hidden, the user's or an agent's, each box once, only when the login boxes
+  are empty (but for a page's own username, below) and nobody typed. In the user's tabs agent access does not gate it
   (owner, 2026-10-30); in a tab an agent controls (`automationOwner`) only sign-ins that agent may
   use fill, since its scripts can read the page. Exact-origin accounts rank before bare-domain matches, then most recently used.
   Each saved username goes only into a box it fits (`fillChoice`, `loginValueFits`): an email box,
@@ -1142,8 +1142,10 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
   ID login never fills a university's email tab. When no saved username fits the username box,
   nothing fills: a password never goes in without its own username. A username the page itself put
   beside an empty password box (`prefilledUsername`; Microsoft keeps it in a box out of sight) takes
-  only the password saved for that username, while the box still holds it, and is never submitted by
-  itself: a page confirming something else looks the same. An email box in a form that only
+  only the password saved for that username. The report and the fill both ask `prefilledSignIn`,
+  which takes one plain sign-in form: never boxes outside a form, a second identity or password box,
+  a code box, or a form that signs up or changes a password. It is never submitted by itself, since a
+  page confirming something else looks the same. An email box in a form that only
   signs up or subscribes takes no saved username (`joins` in `scientLoginFields.ts`). A connection's
   dialog tab is the person's (`agentControlsTab`), but a code there is left to its own sign-in. The address bar's key still
   offers every login, and the person's choice there goes in whole.

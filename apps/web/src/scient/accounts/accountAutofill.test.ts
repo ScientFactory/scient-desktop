@@ -73,6 +73,8 @@ vi.mock("~/state/threads", () => ({
  */
 const server = vi.hoisted(() => ({
   sent: [] as Array<[string, unknown]>,
+  /** The login's username as the server has it now. */
+  username: "ada",
   passwords: [] as string[],
   otp: undefined as string | undefined,
   fills: 0,
@@ -109,7 +111,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
       const turn = server.fills++;
       const password = server.passwords[Math.min(turn, server.passwords.length - 1)]!;
       return AsyncResult.success({
-        username: "ada",
+        username: server.username,
         password,
         attempt: `attempt-${turn + 1}`,
         ...(server.otp ? { otp: server.otp } : {}),
@@ -250,6 +252,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   server.sent = [];
+  server.username = "ada";
   server.fills = 0;
   server.failed = false;
   server.otp = undefined;
@@ -445,6 +448,7 @@ it("fills the password beside the page's own username, only for that login, for 
     ...(prefilledUsername === undefined ? {} : { prefilledUsername }),
   });
   try {
+    server.username = "ada@example.com";
     listed.accounts = [
       login("acc_shop_grace1", "grace@example.com"),
       login("acc_shop_ada001", "ada@example.com"),
@@ -468,6 +472,11 @@ it("fills the password beside the page's own username, only for that login, for 
     expect(only.fills).toHaveLength(1);
     expect(only.fills[0]).not.toHaveProperty("submit");
     expect(server.sent.at(-1)?.[1]).not.toHaveProperty("autoSubmit");
+    // The login was given another username since this app listed it: its password is that one's.
+    server.username = "bob@example.com";
+    const edited = shopTab();
+    await edited.shows(step("doc-2b", "ada@example.com"));
+    expect(edited.fills).toEqual([]);
     // Another person's username, a login with no password, one the person typed, or a page an
     // older desktop reports without its username: no value is even read.
     listed.accounts = [

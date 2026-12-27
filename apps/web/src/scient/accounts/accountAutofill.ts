@@ -507,7 +507,13 @@ export function watchAccountAutofill(
     });
     if (values._tag !== "Success" || !(await stillShows(form.tabId, form.documentId, form.url)))
       return;
-    const { attempt, password } = values.value;
+    const { attempt, password, username } = values.value;
+    // The login may have been given another username since the snapshot chose it.
+    if (
+      prefilledUsername !== undefined &&
+      (password === undefined || loginUserKey(username) !== loginUserKey(prefilledUsername.trim()))
+    )
+      return;
     const submit = mayTry && values.value.submit === true && attempt !== undefined;
     const accountId = account.accountId;
     // A submit by itself is registered before the fill: the form coming back waits for its result.
@@ -525,9 +531,9 @@ export function watchAccountAutofill(
         ...(submit ? { submit: true } : {}),
         ...(prefilledUsername !== undefined
           ? { usernameExpected: prefilledUsername }
-          : values.value.username === undefined
+          : username === undefined
             ? {}
-            : { username: values.value.username }),
+            : { username }),
         ...(otherUsername === undefined ? {} : { otherUsername }),
         ...(password === undefined ? {} : { password }),
         // A code beside the password is that sign-in's own to answer, as a code step is.
@@ -545,7 +551,7 @@ export function watchAccountAutofill(
       form,
       accountId,
       password,
-      username: values.value.username,
+      username,
       attempt,
     });
   };
