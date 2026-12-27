@@ -8,6 +8,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Base64Url from "effect/encoding/Base64Url";
 import { getMessages, msg } from "gt-react";
 
+import { acquireBrowserSurfaceActivity } from "~/browser/browserSurfaceStore";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { randomUUID } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -111,7 +112,9 @@ function exportBrowserPdf(
                     step = "renderer-unavailable";
                     throw new Error("The desktop Browser is unavailable.");
                   }
-                  const artifact = await bridge.exportPdf(target.runtimeTabId);
+                  // The renderer waits for animation frames, and a tab nobody sees draws none.
+                  const release = acquireBrowserSurfaceActivity(target.runtimeTabId);
+                  const artifact = await bridge.exportPdf(target.runtimeTabId).finally(release);
                   if (!isCurrent()) {
                     step = "source-changed";
                     throw new Error("The HTML source changed during PDF export.");

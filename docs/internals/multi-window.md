@@ -143,7 +143,9 @@ a new tab then missed the server's 10-second attach limit and opened in the
 server browser. The document therefore stays unthrottled, and the guest runs
 unthrottled until its first page is ready, or for 15 seconds
 (`nativePreview.ts`). A tab that has not been shown yet is throttled from then
-on, as a tab behind another one is.
+on, as a tab behind another one is. Work that needs frames from a tab nobody
+sees asks for them (`acquireBrowserSurfaceActivity`), as recording and the PDF
+export of an HTML document do.
 
 ## A side panel tab in its own window
 

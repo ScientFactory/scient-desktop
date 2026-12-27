@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import type { BrowserPdfExportTarget } from "./useBrowserPdfExport";
 
 const mocks = vi.hoisted(() => ({
@@ -190,8 +191,15 @@ describe("useBrowserPdfExport", () => {
 
   it("preserves the render error and records no private error text", async () => {
     const error = new Error("private render failure /private/path");
-    mocks.exportPdf.mockRejectedValue(error);
+    let drawing: number | undefined;
+    mocks.exportPdf.mockImplementation(async () => {
+      // The renderer waits for animation frames, so a tab nobody sees is asked to draw.
+      drawing = useBrowserSurfaceStore.getState().activityByTabId[target.runtimeTabId];
+      throw error;
+    });
     await expect(exportPdf?.(target)).rejects.toBe(error);
+    expect(drawing).toBe(1);
+    expect(useBrowserSurfaceStore.getState().activityByTabId).toEqual({});
     expect(mocks.finishAnalytics).toHaveBeenCalledExactlyOnceWith("failed", "render-failed");
     expect(mocks.publish).not.toHaveBeenCalled();
   });

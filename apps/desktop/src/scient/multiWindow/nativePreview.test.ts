@@ -1,7 +1,7 @@
 import * as NodeEvents from "node:events";
 import type { BrowserWindow, WebContents } from "electron";
 import { expect, it, vi } from "vite-plus/test";
-import { holdBackgroundThrottlingOff } from "../../window/backgroundThrottling.ts";
+import { holdGuestUnthrottled } from "./guestThrottling.ts";
 import { disposePreviewSurface, updatePreviewSurface } from "./nativePreview.ts";
 import { deferAgentFocusReturn, previewOwner } from "./previewHostWindows.ts";
 
@@ -296,21 +296,30 @@ it("runs a new tab's hidden host and guest as shown pages until the first page i
     expect(guest.setBackgroundThrottling.mock.calls).toEqual([[false]]);
     guest.url = "https://example.com/";
     guest.emit("dom-ready");
+    expect(guest.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
     guest.emit("dom-ready");
     vi.advanceTimersByTime(15_000);
-    expect(guest.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+    expect(guest.setBackgroundThrottling).toHaveBeenCalledTimes(2);
 
-    // A recording that started meanwhile keeps the page running, and a page that never comes
-    // gives the switch back.
+    // A recording that starts meanwhile keeps the page running when the first page's time is
+    // up, and one that stops first leaves it running until then.
     const recorded = await open("recorded", 51);
-    holdBackgroundThrottlingOff(recorded as unknown as WebContents, "frame-capture", true);
+    holdGuestUnthrottled(recorded as unknown as WebContents, "frame-capture", true);
     vi.advanceTimersByTime(15_000);
     expect(recorded.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
-    holdBackgroundThrottlingOff(recorded as unknown as WebContents, "frame-capture", false);
+    holdGuestUnthrottled(recorded as unknown as WebContents, "frame-capture", false);
     expect(recorded.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+
+    const stopped = await open("stopped", 52);
+    holdGuestUnthrottled(stopped as unknown as WebContents, "frame-capture", true);
+    holdGuestUnthrottled(stopped as unknown as WebContents, "frame-capture", false);
+    expect(stopped.setBackgroundThrottling).toHaveBeenLastCalledWith(false);
+    vi.advanceTimersByTime(15_000);
+    expect(stopped.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
   } finally {
     disposePreviewSurface("first");
     disposePreviewSurface("recorded");
+    disposePreviewSurface("stopped");
     vi.useRealTimers();
   }
 });

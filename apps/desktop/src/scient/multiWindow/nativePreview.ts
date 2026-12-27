@@ -3,7 +3,7 @@ import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 import { PREVIEW_SURFACE_CHANNEL } from "../../ipc/channels.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
-import { holdBackgroundThrottlingOff } from "../../window/backgroundThrottling.ts";
+import { holdGuestUnthrottled } from "./guestThrottling.ts";
 import {
   activePreviewWindow,
   consumeAgentFocusReturn,
@@ -108,14 +108,14 @@ function startUnthrottled(guest: Electron.WebContents) {
     clearTimeout(timer);
     if (guest.isDestroyed()) return;
     guest.off("dom-ready", ready);
-    holdBackgroundThrottlingOff(guest, "first-page", false);
+    holdGuestUnthrottled(guest, "first-page", false);
   };
   // The guest passes through about:blank, whose process is not its page's.
   const ready = () => {
     if (guest.getURL() !== "about:blank") end();
   };
   const timer = setTimeout(end, FIRST_PAGE_MS);
-  holdBackgroundThrottlingOff(guest, "first-page", true);
+  holdGuestUnthrottled(guest, "first-page", true);
   guest.on("dom-ready", ready);
   guest.once("destroyed", end);
 }
@@ -165,8 +165,9 @@ function createSurface(
   owner.once("closed", closed);
   owner.contentView.addChildView(view);
   previewOwners.set(frame, owner);
-  // The preference above does not outlast the host's first load, so the hidden host would
-  // start at idle priority too (see startUnthrottled). It is static and stays unthrottled.
+  // The preference above keeps the host unthrottled but does not wake a view that is already
+  // hidden, so its process would start at idle priority too (see startUnthrottled). Setting
+  // the switch as the load starts wakes it. The host is static and stays unthrottled.
   frame.once("did-start-navigation", () => frame.setBackgroundThrottling(false));
   frame.setWindowOpenHandler(() => ({ action: "deny" }));
   frame.on("will-navigate", (event) => event.preventDefault());
