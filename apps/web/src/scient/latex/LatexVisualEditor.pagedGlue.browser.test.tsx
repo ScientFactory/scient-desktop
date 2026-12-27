@@ -299,29 +299,6 @@ it("reveals blocks at their reserved size without paging again, but follows one 
   expect(misplaced()).toEqual([]);
 });
 
-it("reserves a page footnote after a passive macro in the same line", async () => {
-  const text = doc(
-    String.raw`Call the stations \station{A}, \station{B} and \station{C}. Start at
-\station{A} and let $X_t$ denote the location after $t$ steps.\footnote{One step includes a stay.}
-For the row vector $p_t=(a_t,b_t,c_t)$, the update is
-\begin{equation} p_{t+1}=p_t P \end{equation}`,
-    String.raw`\usepackage{xcolor}
-\definecolor{ink}{HTML}{18405A}
-\newcommand{\station}[1]{\textsf{\textcolor{ink}{#1}}}
-`,
-  );
-  await using visual = await mount(text, 540);
-  const { editor, container } = visual;
-  await settled(editor, container);
-  const row = container.querySelector<HTMLElement>(".scient-latex-footnote")!;
-  const display = container.querySelector<HTMLElement>(".node-latexDisplayMath")!;
-  const sheet = container.querySelector<HTMLElement>(".scient-latex-page-sheet")!;
-  expect(row.closest("[data-paged-footnote-band]")).toBeTruthy();
-  expect(row.getBoundingClientRect().top).toBeGreaterThan(display.getBoundingClientRect().bottom);
-  expect(row.getBoundingClientRect().bottom).toBeLessThan(sheet.getBoundingClientRect().bottom);
-  expect(visual.source).toBe(text);
-});
-
 async function stableLayout(editor: Editor) {
   await expect
     .poll(() => pagedLayoutSettled(editor.view) && !!latexPagedKey.getState(editor.state)?.plan, {

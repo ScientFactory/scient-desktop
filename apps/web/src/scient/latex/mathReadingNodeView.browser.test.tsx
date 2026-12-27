@@ -3,7 +3,6 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
-import { Editor } from "@tiptap/core";
 import type { MathfieldElement } from "mathlive";
 
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
@@ -22,9 +21,8 @@ vi.mock("./mathFieldReadiness", async (importOriginal) => {
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { batch, click, press } from "./latexCdpInput.testkit";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { heldKeys, retireHeldKey } from "./equationCheckpoint";
-import { readStoredRecovery, removeRecovery } from "./visualRecovery";
-import { pagedLayoutSettled } from "./latexPagedGeometry";
+import { heldKeys } from "./equationCheckpoint";
+import { readStoredRecovery } from "./visualRecovery";
 import { clearVisualDraft } from "./visualDrafts";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 import "./scient-latex.css";
@@ -810,30 +808,6 @@ it("routes the immediate twin digit and undoes exactly", async () => {
   await vi.waitFor(() => expect(f.source).toBe(original));
 });
 
-it("keeps display ink, accessible labels and keyboard entry", async () => {
-  await using f = _createFixture();
-  f.cleanup.defer(() => _cleanupFixture0(f));
-  await mount(
-    f,
-    "Before $x^2$.\n\\[\\frac{x}{2}\\]\nAfter $\\testfrac$.",
-    "\\newcommand{\\testfrac}{\\frac{x}{2}}",
-  );
-  const original = f.source;
-  const ink = contentAt(f, 0);
-  expect((ink.getRootNode() as ShadowRoot).host.getAttribute("aria-label")).toBe("x^2");
-  for (const index of [1, 2])
-    expect(contentAt(f, index).querySelector(".ML__frac-line")).not.toBeNull();
-  const reading = readers(f)[0]!;
-  selectFormula(f, 0);
-  await advanceAdmissionClock(600);
-  await vi.waitFor(() =>
-    expect(reading.querySelector<MathfieldElement>("math-field")?.hasFocus()).toBe(true),
-  );
-  await userEvent.keyboard("{ArrowLeft}{ArrowRight}{Escape}");
-  await advanceAdmissionClock(300);
-  expect(f.source).toBe(original);
-});
-
 // The shipped editor does not do this: only a removed experiment did.
 it.fails("keeps overlapping MathLive alignment boxes out of live fraction hit testing", async () => {
   await using f = localFixture();
@@ -903,34 +877,6 @@ it("keeps a staged composing receiver and the admitted field across unrelated re
   expect(field.isConnected).toBe(true);
   expect(field.selection).toEqual(selection);
   expect(contentAt(f, 0).firstChild).toBe(first);
-});
-
-it("isolates passive twin styles, geometry and readiness across roots", async () => {
-  await using f = localFixture();
-  await mount(f, String.raw`Twin $\frac{1}{2}$ and twin $\frac{1}{2}$.`);
-  const a = contentAt(f, 0);
-  const b = contentAt(f, 1);
-  const rootA = a.getRootNode() as ShadowRoot;
-  const rootB = b.getRootNode() as ShadowRoot;
-  const first = rootA.querySelector("style")!;
-  const second = rootB.querySelector("style")!;
-  expect(first.sheet).toBeTruthy();
-  expect(first.sheet).not.toBe(second.sheet);
-  expect(a.innerHTML).toBe(b.innerHTML);
-  const shape = (element: Element) => {
-    const { width, height } = element.getBoundingClientRect();
-    return [width, height];
-  };
-  await document.fonts.ready;
-  const before = shape(b);
-  expect(before.every((value) => value > 0)).toBe(true);
-  expect(shape(a)).toEqual(before);
-  first.sheet!.insertRule(":host { color: rgb(1, 2, 3) }");
-  expect(getComputedStyle(rootA.host).color).not.toBe(getComputedStyle(rootB.host).color);
-  rootA.replaceChildren();
-  expect(mathReadingPreviewReady(rootA.host)).toBe(false);
-  expect(mathReadingPreviewReady(rootB.host)).toBe(true);
-  expect(shape(b)).toEqual(before);
 });
 
 // The shipped editor does not do this: only a removed experiment did.

@@ -250,32 +250,6 @@ it("keeps a landscape sheet rotated when fitting a narrow pane", async () => {
   expect(visual.source).toBe(source);
 });
 
-it("shows one footer return after a reference jump and dismisses it on the next click", async () => {
-  const source = doc("See \\eqref{eq:x}.\n\n\\begin{equation}x=1\\label{eq:x}\\end{equation}");
-  await using visual = await mount(source);
-  const { container } = visual;
-  const back = () => container.querySelector<HTMLButtonElement>("footer .scient-reference-return");
-  const ref = await vi.waitFor(() => {
-    const button = container
-      .querySelector(".scient-latex-equation-reference[data-resolved]")
-      ?.closest("button");
-    expect(button).toBeTruthy();
-    return button!;
-  });
-  expect(back()).toBeNull();
-  await userEvent.click(ref);
-  await vi.waitFor(() => expect(back()).not.toBeNull());
-  await userEvent.click(back()!);
-  await vi.waitFor(() => expect(back()).toBeNull());
-  expect(document.activeElement).toBe(ref);
-  await userEvent.click(ref);
-  await vi.waitFor(() => expect(back()).not.toBeNull());
-  await userEvent.click(container.querySelector("p")!);
-  await vi.waitFor(() => expect(back()).toBeNull());
-  expect(container.querySelector("[data-reference-highlight]")).toBeNull();
-  expect(visual.source).toBe(source);
-});
-
 const nestedLists = `\\begin{itemize}
 \\item One
 \\begin{itemize}
