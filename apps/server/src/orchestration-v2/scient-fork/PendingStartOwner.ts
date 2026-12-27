@@ -1,6 +1,5 @@
 /** A start the app declined before native acceptance. Its cancellation commits only
  * while every captured owner is still current. */
-import { CommandId } from "@t3tools/contracts/baseSchemas";
 import type {
   CheckpointScopeId,
   NodeId,
@@ -19,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 import type * as EffectOutbox from "../EffectOutbox.ts";
 import type * as EventSink from "../EventSink.ts";
@@ -164,7 +164,6 @@ export function matchesPendingStartOwner(
     priorRoot.providerThreadId === owner.providerThread.id;
   return (
     current.thread.id === owner.threadId &&
-    current.thread.archivedAt === null &&
     current.thread.deletedAt === null &&
     current.thread.activeProviderThreadId === owner.providerThread.id &&
     run?.status === "running" &&
@@ -211,15 +210,15 @@ export function matchesPendingStartOwner(
 
 /** Recheck the captured owner inside the write transaction that commits the cancellation. */
 export const pendingStartOwnerIsCurrent = Effect.fn("pendingStartOwnerIsCurrent")(function* (
+  sql: SqlClient.SqlClient,
   projectionStore: ProjectionStore.ProjectionStoreV2Shape,
   input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly activeAttemptId: RunAttemptId;
+    readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   },
-  owner: PendingStartOwner & {
-    readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
-  },
+  owner: PendingStartOwner,
 ) {
   const current = yield* projectionStore.getThreadRecords(input.threadId, [
     "runs",
@@ -228,12 +227,26 @@ export const pendingStartOwnerIsCurrent = Effect.fn("pendingStartOwnerIsCurrent"
     "providerThreads",
     "providerTurns",
   ]);
+  // Archive writes its interrupt and archivedAt together. Only an outstanding
+  // Stop for this exact attempt and session can end an archived start.
+  if (current.thread.archivedAt !== null) {
+    const control = yield* sql`
+      SELECT 1 FROM orchestration_v2_effect_outbox
+      WHERE thread_id = ${input.threadId} AND effect_type = 'provider-run.interrupt'
+        AND status IN ('pending', 'running')
+        AND json_extract(payload_json, '$.runId') = ${input.runId}
+        AND json_extract(payload_json, '$.expectedAttemptId') = ${input.activeAttemptId}
+        AND json_extract(payload_json, '$.providerThreadId') = ${owner.providerThread.id}
+        AND json_extract(payload_json, '$.providerSessionId') = ${owner.providerThread.providerSessionId}
+      LIMIT 1`;
+    if (control.length === 0) return false;
+  }
   return !(
     owner.threadId !== input.threadId ||
     owner.runId !== input.runId ||
     owner.activeAttemptId !== input.activeAttemptId ||
     !matchesPendingStartOwner(current, owner) ||
-    !owner.effects.every(
+    !(input.effects ?? []).every(
       (effect) =>
         effect.threadId === owner.threadId &&
         effect.request.type === "checkpoint.capture" &&
@@ -350,31 +363,6 @@ export const pendingStartCancellation =
       if (Option.isNone(live) || live.value !== input.session) return undefined;
       return owner;
     });
-
-/** Once the start is proven declined, stop retained work through T3's durable
- * interrupt. The turn and session are rechecked in the cancellation transaction. */
-export function retainedTurnInterrupt(
-  owner: PendingStartOwner | undefined,
-): ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2> {
-  if (owner?.retainedTurn === undefined || owner.providerThread.providerSessionId === null)
-    return [];
-  const id = `effect:provider-turn.interrupt:${owner.activeAttemptId}:${owner.retainedTurn.id}`;
-  return [
-    {
-      id,
-      commandId: CommandId.make(`command:${id}`),
-      threadId: owner.threadId,
-      request: {
-        type: "provider-turn.interrupt",
-        providerSessionId: owner.providerThread.providerSessionId,
-        providerThreadId: owner.providerThread.id,
-        providerTurnId: owner.retainedTurn.id,
-        // Delegated work has its own Stop. A plain interrupt leaves it running.
-        keepDelegatedTasks: true,
-      },
-    },
-  ];
-}
 
 /** The final write that settles a declined start as interrupted, keeping its provider thread. */
 interface DeclinedStartFinalWrite {

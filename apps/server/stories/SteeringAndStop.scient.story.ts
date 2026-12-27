@@ -4,6 +4,7 @@ import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy"
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import type { BuiltProviderEvents } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
@@ -560,4 +561,142 @@ describe("Spec: Stop while a provider is still launching", () => {
       Story.runs(thread, ["completed", "interrupted"]),
     );
   });
+});
+
+describe("Spec: interruption before the first turn receipt", () => {
+  const story = Story.make({ name: "pending-start-stop" });
+  const parent = Thread.ref("pending-start-parent");
+  const child = Thread.ref("pending-start-child");
+  const start = [
+    Story.when(Thread.send(parent, "new turn")),
+    Story.call(Provider.startTurn, { threadId: parent }),
+  ];
+  const stopCall = Story.call(Provider.interruptTurn, {
+    threadId: parent,
+    requestRuntimeRestart: true,
+  });
+
+  it.effect("archive during local preparation leaves no active run after unarchive", () => {
+    let delayed = false;
+    return Story.make({
+      name: "archive-during-preparation",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        // Hold the admission check after the run is marked running, before the adapter sees it.
+        hasUnpairedRunInterruptRequest: Effect.fnUntraced(function* (...args) {
+          if (!delayed) {
+            delayed = true;
+            yield* (yield* Quiescence).waiting(Effect.sleep("1 second"));
+          }
+          return yield* store.hasUnpairedRunInterruptRequest(...args);
+        }),
+      }),
+    })(
+      Story.when(Thread.create(parent), Thread.send(parent, "before admission")),
+      Story.runs(parent, ["running"]),
+      Story.when(Thread.archive(parent)),
+      Story.advance("1 second"),
+      Story.runs(parent, ["interrupted"]),
+      Story.call(Provider.unloadThread, { threadId: parent }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.unarchive(parent)),
+      Story.shell(parent, (shell) => NodeAssert.strictEqual(shell.activeRunId, null)),
+    );
+  });
+
+  it.effect.each(["declined", "accepted"] as const)(
+    "archive leaves the thread ready after unarchive when the start is %s",
+    (state) =>
+      story(
+        Story.when(Thread.create(parent)),
+        ...start,
+        ...(state === "accepted" ? [Story.succeed(Provider.startTurn)] : []),
+        Story.when(Thread.archive(parent)),
+        ...(state === "declined"
+          ? [Story.succeed(Provider.startTurn)]
+          : [
+              Story.emit(Provider.turnRunning(parent)),
+              stopCall,
+              Story.fail(Provider.interruptTurn, Provider.interruptError("immediate Stop failed")),
+              Story.advance("1 second"),
+              stopCall,
+              Story.succeed(Provider.interruptTurn),
+              Story.emit(Provider.turnInterrupted(parent)),
+            ]),
+        Story.runs(parent, ["interrupted"]),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.when(Thread.unarchive(parent)),
+        Story.shell(parent, (shell) => NodeAssert.strictEqual(shell.activeRunId, null)),
+      ),
+  );
+
+  it.effect("archive stops the previous turn before unloading a declined follow-up", () =>
+    story(
+      Story.runningTurn(parent, "run build"),
+      Story.emit(Provider.commandItem(parent, { id: "build", command: "vp build" })),
+      Story.emit(Provider.turnCompleted(parent)),
+      ...start,
+      Story.when(Thread.archive(parent)),
+      Story.succeed(Provider.startTurn),
+      stopCall,
+      Story.succeed(Provider.interruptTurn),
+      Story.call(Provider.unloadThread, { threadId: parent }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.unarchive(parent)),
+      Story.runs(parent, ["completed", "interrupted"]),
+      Story.projection(parent, ({ turnItems }) =>
+        NodeAssert.strictEqual(
+          turnItems.find((item) => item.id === "build")?.status,
+          "interrupted",
+        ),
+      ),
+    ),
+  );
+
+  // Force stop dispatches run.interrupt with allowAlreadySettled when the turn has no receipt.
+  const interrupt = Thread.interrupt(parent);
+  if (interrupt.peerId !== undefined) throw new Error("Unexpected interrupt peer");
+  const force: CommandBuilder = {
+    ...interrupt,
+    build: (ctx, tid) =>
+      Effect.map(interrupt.build(ctx, tid), (command) => ({
+        ...command,
+        allowAlreadySettled: true,
+      })),
+  };
+  for (const state of ["accepted", "declined"] as const) {
+    it.effect.each(["plain", "hard", "force"] as const)(
+      `%s interrupt when the start is ${state} respects the earlier delegated task's scope`,
+      (scope) =>
+        story(
+          Story.runningTurn(parent, "delegate"),
+          Story.when(Thread.delegate(parent, "long job", { as: child, completionWake: "always" })),
+          Story.turnStarts(child),
+          Story.emit(Provider.turnCompleted(parent)),
+          ...start,
+          ...(state === "accepted" ? [Story.succeed(Provider.startTurn)] : []),
+          Story.when(
+            scope === "force" ? force : Thread.interrupt(parent, { holdQueue: scope === "hard" }),
+          ),
+          ...(state === "accepted"
+            ? [Story.emit(Provider.turnRunning(parent))]
+            : [Story.succeed(Provider.startTurn)]),
+          stopCall,
+          Story.succeed(Provider.interruptTurn),
+          ...(state === "accepted"
+            ? [Story.emit(Provider.turnInterrupted(parent)), Story.advance("1 second")]
+            : []),
+          Story.runs(parent, ["completed", "interrupted"]),
+          Story.projection(parent, ({ turnItems }) => {
+            NodeAssert.deepStrictEqual(
+              turnItems.flatMap((item) => (item.type === "subagent" ? [item.status] : [])),
+              [scope === "plain" ? "running" : "interrupted"],
+            );
+          }),
+          ...(scope === "plain" ? [Story.runs(child, ["running"])] : []),
+          ...(scope === "hard" ? [Story.turnInterrupts(child)] : []),
+        ),
+    );
+  }
 });

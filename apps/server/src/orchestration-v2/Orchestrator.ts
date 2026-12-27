@@ -19373,7 +19373,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Run ${command.runId} has no active attempt to interrupt.`,
         });
       }
+      const retained = yield* latestProviderTurn(providerThread.id);
       pendingInterrupt = pendingStartInterruptEffect({
+        ...interruptScope,
+        ...(retained === undefined ? {} : { retainedTurnId: retained.id }),
         commandId: command.commandId,
         threadId: command.threadId,
         runId: run.id,

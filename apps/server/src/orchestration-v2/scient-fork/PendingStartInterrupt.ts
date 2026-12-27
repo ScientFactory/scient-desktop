@@ -28,6 +28,8 @@ export const PendingStartInterruptRequest = Schema.Struct({
   expectedAttemptId: RunAttemptId,
   providerSessionId: ProviderSessionId,
   providerThreadId: ProviderThreadId,
+  retainedTurnId: Schema.optional(ProviderTurnId),
+  keepDelegatedTasks: Schema.optional(Schema.Literal(true)),
 });
 
 type PendingStartInterruptOwner = Omit<typeof PendingStartInterruptRequest.Type, "type">;
@@ -173,7 +175,8 @@ export const makeInterruptPendingStart =
         "providerThreads",
         "providerTurns",
       ]);
-      if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) return;
+      // Archive commits this Stop before detaching the same session.
+      if (projection.thread.deletedAt !== null) return;
       const run = projection.runs.find((candidate) => candidate.id === input.runId);
       if (
         run === undefined ||
@@ -219,7 +222,24 @@ export const makeInterruptPendingStart =
           candidate.providerThreadId === thread.id &&
           (attempt.providerTurnId === null || candidate.id === attempt.providerTurnId),
       );
-      // A declined start has no receipt. A settled run must match its native turn.
+      // A declined start has no native receipt. Its cancellation committed against
+      // the previous turn, and only that turn can still own work on this session.
+      if (
+        input.retainedTurnId !== undefined &&
+        run.status === "interrupted" &&
+        attempt.status === "interrupted" &&
+        attempt.providerTurnId === null &&
+        root.providerTurnId === null &&
+        turn === undefined &&
+        !projection.providerTurns.some(
+          (candidate) => candidate.runAttemptId === attempt.id || candidate.nodeId === root.id,
+        )
+      ) {
+        const retained = projection.providerTurns.findLast(
+          (candidate) => candidate.providerThreadId === thread.id,
+        );
+        return retained?.id === input.retainedTurnId ? retained : undefined;
+      }
       if (run.status !== "running") return turn?.status === attempt.status ? turn : undefined;
       if (turn === undefined)
         return yield* new ProviderRunInterruptError({

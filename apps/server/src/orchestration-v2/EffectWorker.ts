@@ -376,10 +376,7 @@ export const layerExecutor: Layer.Layer<
             return providerTurnControl
               .interruptPendingStart({
                 threadId: effect.threadId,
-                runId: request.runId,
-                expectedAttemptId: request.expectedAttemptId,
-                providerSessionId: request.providerSessionId,
-                providerThreadId: request.providerThreadId,
+                ...request,
               })
               .pipe(
                 Effect.flatMap((interrupted) =>
@@ -392,6 +389,7 @@ export const layerExecutor: Layer.Layer<
                           threadId: effect.threadId,
                           providerThreadId: request.providerThreadId,
                           providerTurnId: interrupted.value,
+                          ...(request.keepDelegatedTasks ? { keepDelegatedTasks: true } : {}),
                         })
                         .pipe(Effect.asVoid),
                 ),

@@ -256,9 +256,7 @@ export interface EventSinkV2Shape {
     },
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
-    readonly pendingStartOwner?: PendingStartOwner & {
-      readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
-    };
+    readonly pendingStartOwner?: PendingStartOwner;
     readonly nativeModelCapacityOwner?: NativeModelCapacityOwner;
     readonly guardPendingRequestCancellations?: boolean;
     // SCIENT-FORK:START — provider lifecycle ingestion keeps committed question answers.
@@ -1374,7 +1372,12 @@ const layerBase: Layer.Layer<
             // SCIENT-FORK:START — a declined start commits only while its owner is current.
             if (
               input.pendingStartOwner !== undefined &&
-              !(yield* pendingStartOwnerIsCurrent(projectionStore, input, input.pendingStartOwner))
+              !(yield* pendingStartOwnerIsCurrent(
+                sql,
+                projectionStore,
+                input,
+                input.pendingStartOwner,
+              ))
             ) {
               return {
                 committed: false as const,
@@ -1435,8 +1438,6 @@ const layerBase: Layer.Layer<
             });
             const outcomes = yield* applyStoredEvents(storedEvents);
             // SCIENT-FORK:START
-            if (input.pendingStartOwner !== undefined)
-              yield* effectOutbox.enqueue(input.pendingStartOwner.effects);
             if (capacityOwner !== undefined && capacity !== undefined)
               yield* recordNativeModelContextWindow(sql, capacityOwner, capacity);
             // SCIENT-FORK:END
@@ -1453,16 +1454,6 @@ const layerBase: Layer.Layer<
               if (result.cancelledEffectIds.length > 0) {
                 yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
               }
-              // SCIENT-FORK:START — a declined start's own effects, enqueued with its commit.
-              if (
-                input.pendingStartOwner !== undefined &&
-                input.pendingStartOwner.effects.length > 0
-              )
-                yield* effectOutbox.notifyAvailable(
-                  EffectOutbox.lanesForEffects(input.pendingStartOwner.effects),
-                  input.pendingStartOwner.effects.length,
-                );
-              // SCIENT-FORK:END
               if (input.effects !== undefined && input.effects.length > 0) {
                 yield* effectOutbox.notifyAvailable(
                   EffectOutbox.lanesForEffects(input.effects),
