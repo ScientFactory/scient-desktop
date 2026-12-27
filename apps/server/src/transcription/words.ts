@@ -1,4 +1,4 @@
-import type { TranscriptionWord } from "@t3tools/contracts";
+import type { TranscriptionWord } from "@t3tools/contracts/transcriptionWords";
 
 export const wordKey = (word: Pick<TranscriptionWord, "term" | "language">) =>
   JSON.stringify([word.language.toLowerCase(), word.term.normalize("NFC").toLowerCase()]);

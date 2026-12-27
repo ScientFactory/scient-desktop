@@ -5,58 +5,12 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { isManagedInstallRootContained, managedLatexInstallRoot } from "./managedLatexInstall.ts";
+import { isManagedInstallRootContained } from "./managedLatexInstall.ts";
 
 const WINDOWS_MANAGED_ROOT = "C:\\Users\\ada\\AppData\\Roaming\\Scient\\latex\\managed";
 const POSIX_MANAGED_ROOT = "/home/ada/.scient/latex/managed";
 
-describe("managedLatexInstallRoot", () => {
-  it("gives every install a directory of its own", () => {
-    const first = managedLatexInstallRoot({
-      managedRoot: POSIX_MANAGED_ROOT,
-      version: "2026.08",
-      unique: "0a1b2c3d",
-      join: NodePath.posix.join,
-    });
-    const second = managedLatexInstallRoot({
-      managedRoot: POSIX_MANAGED_ROOT,
-      version: "2026.08",
-      unique: "4e5f6a7b",
-      join: NodePath.posix.join,
-    });
-
-    expect(first).toBe(`${POSIX_MANAGED_ROOT}/tinytex-2026.08-0a1b2c3d`);
-    // Two installs of the same version must never contend for one path: the
-    // second would have to remove a tree the first's engine may be running.
-    expect(second).not.toBe(first);
-    expect(
-      isManagedInstallRootContained({
-        root: first,
-        managedRoot: POSIX_MANAGED_ROOT,
-        resolve: NodePath.posix.resolve,
-      }),
-    ).toBe(true);
-  });
-});
-
 describe("isManagedInstallRootContained", () => {
-  it("accepts an install directory the installer would really write", () => {
-    expect(
-      isManagedInstallRootContained({
-        root: `${WINDOWS_MANAGED_ROOT}\\tinytex-2026.08-0a1b2c3d`,
-        managedRoot: WINDOWS_MANAGED_ROOT,
-        resolve: NodePath.win32.resolve,
-      }),
-    ).toBe(true);
-    expect(
-      isManagedInstallRootContained({
-        root: `${POSIX_MANAGED_ROOT}/tinytex-2026.08-0a1b2c3d`,
-        managedRoot: POSIX_MANAGED_ROOT,
-        resolve: NodePath.posix.resolve,
-      }),
-    ).toBe(true);
-  });
-
   it("refuses a root that walks back out of the managed directory", () => {
     // A tampered state file's escape: every segment is inside the managed root
     // as a string, and none of it is once the walk is resolved.

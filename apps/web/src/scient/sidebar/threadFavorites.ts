@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ClientSettings, ScopedThreadRef } from "@t3tools/contracts";
+import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { persistClientSettingsUpdate, useClientSettings } from "~/hooks/useSettings";
 

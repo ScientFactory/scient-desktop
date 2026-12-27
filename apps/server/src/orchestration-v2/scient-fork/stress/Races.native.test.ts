@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ServerConfig } from "../../../config.ts";
 import { resolveAttachmentPath } from "../../../attachmentStore.ts";
 import { ProjectionStoreV2 } from "../../ProjectionStore.ts";

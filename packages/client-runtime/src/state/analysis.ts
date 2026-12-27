@@ -1,7 +1,10 @@
-import { WS_METHODS } from "@t3tools/contracts";
-import type { AnalysisRunSnapshot, AnalysisRunStreamEvent } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type {
+  AnalysisRunSnapshot,
+  AnalysisRunStreamEvent,
+} from "@t3tools/contracts/scientAnalysis";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {

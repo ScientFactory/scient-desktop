@@ -1,14 +1,20 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpRouter, HttpServerRequest } from "effect/http";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import {
   McpInvocationContext,
@@ -32,7 +38,6 @@ import {
   ScientMcpProtocol,
   ScientMcpProtocol2026,
   hostToolVisibility,
-  makeScientToolCopy,
   makeScientToolListLayer,
 } from "./ScientMcpProtocol.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -253,17 +258,6 @@ it.effect("greets each session with only the domains it is granted, on both prot
     Effect.scoped,
   ),
 );
-
-it("copies each listed tool once for in-thread and outside sessions alike", () => {
-  const copy = makeScientToolCopy();
-  const tool = { name: "scient_sources_list", inputSchema: { type: "object", properties: {} } };
-  const inThread = copy(tool, false);
-  const outside = copy(tool, true);
-  expect(inThread.inputSchema.properties).not.toHaveProperty("projectId");
-  expect(outside.inputSchema.properties).toHaveProperty("projectId");
-  expect(copy(tool, false)).toBe(inThread);
-  expect(copy(tool, true)).toBe(outside);
-});
 
 it.effect("isolates concurrent MCP discovery and rejects calls outside each current view", () =>
   Effect.gen(function* () {

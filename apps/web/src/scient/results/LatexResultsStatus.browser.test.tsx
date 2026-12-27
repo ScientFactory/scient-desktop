@@ -1,4 +1,5 @@
-import { EnvironmentId, type ComputeResultLastAttempt } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ComputeResultLastAttempt } from "@t3tools/contracts/scientComputeResults";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

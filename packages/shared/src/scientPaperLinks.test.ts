@@ -1,4 +1,4 @@
-import type { AccountDetails } from "@t3tools/contracts";
+import type { AccountDetails } from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   institutionLinkFromButton,

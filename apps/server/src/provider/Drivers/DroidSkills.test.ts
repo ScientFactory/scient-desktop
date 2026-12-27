@@ -161,21 +161,6 @@ it("keeps skills disabled by another Droid settings level read-only", () => {
   );
 });
 
-it("skips incomplete Droid skill rows and sorts stable ties by path", () => {
-  NodeAssert.deepEqual(
-    droidSkillsToServerProviderSkills([
-      { name: "same", location: "personal", filePath: "/z/SKILL.md" },
-      { name: "", location: "personal", filePath: "/missing-name/SKILL.md" },
-      { name: "same", location: "personal", filePath: "/a/SKILL.md" },
-      { name: "missing-path", location: "personal", filePath: "" },
-    ]).map(({ name, path }) => ({ name, path })),
-    [
-      { name: "same", path: "/a/SKILL.md" },
-      { name: "same", path: "/z/SKILL.md" },
-    ],
-  );
-});
-
 it.effect("decodes native inventory and always closes the client", () =>
   Effect.gen(function* () {
     let closed = 0;

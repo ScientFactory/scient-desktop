@@ -16,13 +16,7 @@ import {
   successfulParentWithDescendantFixture,
 } from "./LocalProcessTestSupport.ts";
 
-const Live = layer.pipe(Layer.provideMerge(NodeServices.layer));
-
 const encoder = new TextEncoder();
-
-// Windows always passes PATH and a few system variables to a child, so the tests use their own.
-const HOST_ONLY = "SCIENT_DUPLEX_TEST_HOST_ONLY";
-NodeProcess.env[HOST_ONLY] = "1";
 
 /** Answers every line on stdout, comments on it on stderr, and stays alive. */
 const echoFixture = [
@@ -41,6 +35,15 @@ const echoFixture = [
   "});",
   "setInterval(() => {}, 1000);",
 ].join("\n");
+
+const readLines = <E>(stream: Stream.Stream<Uint8Array, E>, count: number) =>
+  stream.pipe(Stream.decodeText(), Stream.splitLines, Stream.take(count), Stream.runCollect);
+
+const Live = layer.pipe(Layer.provideMerge(NodeServices.layer));
+
+// Windows always passes PATH and a few system variables to a child, so the tests use their own.
+const HOST_ONLY = "SCIENT_DUPLEX_TEST_HOST_ONLY";
+NodeProcess.env[HOST_ONLY] = "1";
 
 /**
  * Writes a bounded burst of lines ending in a marker, then exits at once.
@@ -79,9 +82,6 @@ const startFixture = (processId: string, source: string) =>
       environment: {},
     }),
   );
-
-const readLines = <E>(stream: Stream.Stream<Uint8Array, E>, count: number) =>
-  stream.pipe(Stream.decodeText(), Stream.splitLines, Stream.take(count), Stream.runCollect);
 
 describe("LocalDuplexProcess", () => {
   it.effect("delivers written input and keeps the two output streams apart", () =>

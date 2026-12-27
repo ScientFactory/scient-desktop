@@ -11,12 +11,9 @@ import {
 } from "@scientfactory/document-artifacts";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
-import {
-  EnvironmentFilePath,
-  EnvironmentId,
-  ThreadId,
-  type AssetResource,
-} from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import { isWorkspacePdfPreviewPath } from "@t3tools/shared/filePreview";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 

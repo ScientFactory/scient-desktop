@@ -8,14 +8,24 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+vi.mock("./editorBackgroundTask", async (importOriginal) => {
+  const { pausableTasks } = await import("./latexTypingPause.testkit");
+  return pausableTasks(await importOriginal<typeof import("./editorBackgroundTask")>());
+});
 
 import "~/index.css";
 import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
+import { typingPaused } from "./latexTypingPause.testkit";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
-import { mountVisual, position, key, type MountedVisual } from "./latexVisualBrowser.testkit";
+import { mountVisual, position, key, SOON, type MountedVisual } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 
 const mount = (source: string) => mountVisual("browser-exam-keys", source);
+/** Waits for what typing so far leads to: no key comes meanwhile. */
+const waitFor = <T,>(check: () => T | Promise<T>) => {
+  typingPaused();
+  return vi.waitFor(check, SOON);
+};
 
 const conditionalExam = (key: string, branch = "\\printanswers") =>
   `\\documentclass{exam}
@@ -58,20 +68,20 @@ it.each(["true", "false"])(
     const edit = dom.querySelector<HTMLButtonElement>("[data-latex-answer-setting] button")!;
     expect(edit).not.toBeNull();
     edit.click();
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(dom.querySelector("textarea")?.value).toBe("\\unless\\ifkey\n\\printanswers\n\\fi"),
     );
     await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(dom.querySelector(".scient-latex-visual-raw")).toBeNull());
+    await waitFor(() => expect(dom.querySelector(".scient-latex-visual-raw")).toBeNull());
     expect(visual.source).toBe(original);
     const pos = position(editor, "even?");
     editor.commands.insertContentAt(pos, " More.");
-    await vi.waitFor(() => expect(visual.source).toBe(original.replace("even?", "even? More.")));
+    await waitFor(() => expect(visual.source).toBe(original.replace("even?", "even? More.")));
   },
 );
 
 const settle = (editor: Editor) =>
-  expect.poll(() => pagedLayoutSettled(editor.view), { timeout: 15000 }).toBe(true);
+  expect.poll(() => pagedLayoutSettled(editor.view), { ...SOON, timeout: 15000 }).toBe(true);
 const openSetting = () => page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
 
 it.each([1200, 360])("makes room for the open answer setting at %i px", async (width) => {
@@ -131,7 +141,7 @@ it.each([1200, 360])("makes room for the open answer setting at %i px", async (w
   await openSetting();
   await field.fill("\\unless\\ifkey\n\\noprintanswers\n\\fi");
   await page.getByRole("button", { name: "Apply LaTeX" }).click();
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(original.replace("\\printanswers", "\\noprintanswers")),
   );
   await expect.element(field).not.toBeInTheDocument();
@@ -218,9 +228,9 @@ it.each([
   // From the start of Beta to the start of Gamma: the whole item.
   select(editor, position(editor, "Beta", true), position(editor, "Gamma", true));
   await userEvent.keyboard("{Delete}");
-  await vi.waitFor(() => expect(visual.source).toBe(exam(`${command}\n\\question Gamma`)));
+  await waitFor(() => expect(visual.source).toBe(exam(`${command}\n\\question Gamma`)));
   // The counter now numbers Gamma, as a fresh reading of the saved source does.
-  await vi.waitFor(() => expect(stepOf(editor, "Gamma")).toMatch(step));
+  await waitFor(() => expect(stepOf(editor, "Gamma")).toMatch(step));
 });
 
 it("makes a new item on Enter after a counter command in the item before", async () => {
@@ -229,13 +239,13 @@ it("makes a new item on Enter after a counter command in the item before", async
   const { editor } = visual;
   select(editor, position(editor, "Beta"));
   await userEvent.keyboard("{Enter}Z");
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(
       exam("\\question Alpha\\stepcounter{question}Beta\n\\question Z\n\\question Gamma"),
     ),
   );
   // The step after Beta now numbers the new item; Gamma follows it by one.
-  await vi.waitFor(() => expect(stepOf(editor, "Z")).toMatch(/counter-increment: \S+ 2/u));
+  await waitFor(() => expect(stepOf(editor, "Z")).toMatch(/counter-increment: \S+ 2/u));
   expect(stepOf(editor, "Gamma")).toBeNull();
 });
 
@@ -245,9 +255,7 @@ it("deletes a selected counter piece inside a question as it does outside a list
   const { editor } = visual;
   selectNode(editor, "latexInlineCommand");
   await userEvent.keyboard("{Delete}");
-  await vi.waitFor(() =>
-    expect(visual.source).toBe(exam("\\question AlphaBeta\n\\question Gamma")),
-  );
+  await waitFor(() => expect(visual.source).toBe(exam("\\question AlphaBeta\n\\question Gamma")));
 });
 
 it.each([
@@ -260,11 +268,11 @@ it.each([
   select(editor, position(editor, "Alpha"));
   await userEvent.keyboard("{Enter}");
   // The new item is saved before the next key; keys in the same frame are tested below.
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(exam(`${first}\\question \\par\n\\question Beta`)),
   );
   await userEvent.keyboard("Z");
-  await vi.waitFor(() => expect(visual.source).toBe(exam(`${first}${added}\\question Beta`)));
+  await waitFor(() => expect(visual.source).toBe(exam(`${first}${added}\\question Beta`)));
 });
 
 it.each([
@@ -277,12 +285,12 @@ it.each([
     await using visual = await mount(exam(`${first}\\question Gamma`));
     const { editor } = visual;
     select(editor, position(editor, "Alpha"));
-    await expect.poll(() => editor.view.hasFocus()).toBe(true);
+    await expect.poll(() => editor.view.hasFocus(), SOON).toBe(true);
     // Every event is sent at once, so no frame passes between Enter and the letters.
     const events = [...key("Enter", "Enter", 13, "\r"), ...key("z", "KeyZ", 90, "z")];
     events.push(...key("y", "KeyY", 89, "y"));
     await Promise.all(events.map((event) => cdp().send("Input.dispatchKeyEvent", event)));
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(visual.source).toBe(exam(`${first}\\question zy\n\\question Gamma`)),
     );
   },
@@ -306,12 +314,12 @@ it.each([
   const word = body.includes("Two") ? "Two" : "Beta";
   select(editor, position(editor, word));
   await userEvent.keyboard("{Tab}");
-  await vi.waitFor(() => expect(visual.source).toBe(exam(tabbed)));
+  await waitFor(() => expect(visual.source).toBe(exam(tabbed)));
   // The new level is a list Visual can save typing into, key by key.
   await userEvent.keyboard("Z");
-  await vi.waitFor(() => expect(visual.source).toBe(exam(tabbed.replace(word, `${word}Z`))));
+  await waitFor(() => expect(visual.source).toBe(exam(tabbed.replace(word, `${word}Z`))));
   await userEvent.keyboard("Y");
-  await vi.waitFor(() => expect(visual.source).toBe(exam(tabbed.replace(word, `${word}ZY`))));
+  await waitFor(() => expect(visual.source).toBe(exam(tabbed.replace(word, `${word}ZY`))));
 });
 
 it("deletes a selected counter piece outside a list", async () => {
@@ -321,9 +329,7 @@ it("deletes a selected counter piece outside a list", async () => {
   const { editor } = visual;
   selectNode(editor, "latexInlineCommand");
   await userEvent.keyboard("{Delete}");
-  await vi.waitFor(() =>
-    expect(visual.source).toBe(original.replace("\\stepcounter{question}", "")),
-  );
+  await waitFor(() => expect(visual.source).toBe(original.replace("\\stepcounter{question}", "")));
 });
 
 it("types into its own paragraph when another paragraph of the item gets the same text", async () => {
@@ -332,7 +338,7 @@ it("types into its own paragraph when another paragraph of the item gets the sam
   const { editor } = visual;
   select(editor, position(editor, "Beta"));
   await userEvent.keyboard("Z");
-  await vi.waitFor(() => expect(visual.source).toBe(exam(body.replace("Beta\n", "BetaZ\n"))));
+  await waitFor(() => expect(visual.source).toBe(exam(body.replace("Beta\n", "BetaZ\n"))));
 });
 
 it.each([
@@ -358,7 +364,7 @@ it.each([
     const { editor } = visual;
     select(editor, position(editor, "Beta", true));
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(visual.source).toBe(exam(split)));
+    await waitFor(() => expect(visual.source).toBe(exam(split)));
   },
 );
 
@@ -373,7 +379,7 @@ async function expectRefused(visual: MountedVisual, source: string, word: string
   const { editor } = visual;
   select(editor, position(editor, word));
   await userEvent.keyboard("!");
-  await vi.waitFor(() => expect(visual.source).toBe(source.replace(word, `${word}!`)));
+  await waitFor(() => expect(visual.source).toBe(source.replace(word, `${word}!`)));
 }
 
 it.each([
@@ -441,7 +447,7 @@ it.each([
         select(editor, from, editor.view.posAtDOM(next.querySelector("p")!, 0));
       }
       await userEvent.keyboard("{Delete}");
-      await vi.waitFor(() => expect(visual.source, `${how} ${n}`).toBe(deleted));
+      await waitFor(() => expect(visual.source, `${how} ${n}`).toBe(deleted));
     }
 });
 
@@ -450,7 +456,7 @@ it("joins identical plain questions", async () => {
   const { editor } = visual;
   select(editor, position(editor, "Alpha"));
   await userEvent.keyboard("{Delete}");
-  await vi.waitFor(() => expect(visual.source).toBe(exam("\\question AlphaBeta\n\\question Beta")));
+  await waitFor(() => expect(visual.source).toBe(exam("\\question AlphaBeta\n\\question Beta")));
 });
 
 it.each([
@@ -472,7 +478,7 @@ it("lifts a plain last question out of its list on Backspace", async () => {
   const { editor } = visual;
   select(editor, position(editor, "Beta", true));
   await userEvent.keyboard("{Backspace}");
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toMatch(/\\end\{questions\}\s+Beta\n\\end\{document\}/u),
   );
 });
@@ -491,13 +497,13 @@ it.each([
   const { editor } = visual;
   select(editor, position(editor, "Alpha", true));
   await userEvent.keyboard("{Backspace}");
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(document(`Alpha\n\n${list(`${opener} Beta\n${opener} Gamma\n`)}`)),
   );
   // Deleting the whole first item leaves them on the list too.
   select(editor, position(editor, "Beta", true), position(editor, "Gamma", true));
   await userEvent.keyboard("{Backspace}");
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(document(`Alpha\n\n${list(`${opener} Gamma\n`)}`)),
   );
 });
@@ -527,10 +533,10 @@ it.each(
   select(editor, position(editor, "Alpha"));
   await userEvent.keyboard("{Enter}");
   const split = exam(`\\question[4] Alpha\n\\question Beta${comment}\n\\question Gamma`);
-  await vi.waitFor(() => expect(visual.source).toBe(split));
+  await waitFor(() => expect(visual.source).toBe(split));
   expect(itemTexts(editor.getJSON())).toEqual(itemTexts(projectLatexVisualDocument(split).content));
   await userEvent.keyboard("z");
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(
       exam(`\\question[4] Alpha\n\\question zBeta${comment}\n\\question Gamma`),
     ),
@@ -544,7 +550,7 @@ it("Enter before a space splits a paragraph as a fresh open reads it", async () 
   const { editor } = visual;
   select(editor, position(editor, "Alpha"));
   await userEvent.keyboard("{Enter}z");
-  await vi.waitFor(() => expect(visual.source).toBe(document("Alpha\n\nzBeta")));
+  await waitFor(() => expect(visual.source).toBe(document("Alpha\n\nzBeta")));
   const texts = (doc: JSONContent) =>
     (doc.content ?? []).map((node) => itemTexts({ type: "listItem", content: [node] })[0]);
   expect(texts(editor.getJSON())).toEqual(texts(projectLatexVisualDocument(visual.source).content));
@@ -557,7 +563,7 @@ it("lifts a plain first question and keeps the later numbers", async () => {
   await userEvent.keyboard("{Backspace}");
   const document = (body: string) =>
     `\\documentclass{exam}\n\\begin{document}\n${body}\n\\end{document}\n`;
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(
       document(
         "Alpha\n\n\\begin{questions}\n\\setcounter{question}{1}\n\\question Beta\n\\end{questions}",
@@ -573,7 +579,7 @@ it("lifts a plain middle question and keeps the later numbers", async () => {
   const { editor } = visual;
   select(editor, position(editor, "Gamma", true));
   await userEvent.keyboard("{Backspace}");
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(
       exam(
         "\\question Alpha\n\\question Beta\n\\end{questions}\n\nGamma\n\n\\begin{questions}\n\\setcounter{question}{3}\n\\question Delta",
@@ -581,7 +587,7 @@ it("lifts a plain middle question and keeps the later numbers", async () => {
     ),
   );
   // Delta keeps its number, as a fresh open of the saved source draws it.
-  await vi.waitFor(() => expect(stepOf(editor, "Delta")).toMatch(/counter-set: \S+ 4/u));
+  await waitFor(() => expect(stepOf(editor, "Delta")).toMatch(/counter-set: \S+ 4/u));
   expect((await drawn(editor, "Delta")).marker).toBe(DECIMAL);
 });
 
@@ -597,7 +603,7 @@ it("keeps a list's counter commands with the first list when Backspace lifts a m
   select(editor, position(editor, "Beta", true));
   await userEvent.keyboard("{Backspace}");
   // No guessed start: the counter, not the list, numbers the items after it.
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(
       document(
         "\\begin{enumerate}\n\\setcounter{enumi}{25}\n\\item Alpha\n\\end{enumerate}\n\nBeta\n\n\\begin{enumerate}\n\\item Gamma\n\\end{enumerate}",
@@ -622,7 +628,7 @@ it.each([
   const { editor } = visual;
   select(editor, position(editor, "Beta", true));
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(visual.source).toBe(entered));
+  await waitFor(() => expect(visual.source).toBe(entered));
 });
 
 /** Cuts the current selection as the browser does. */
@@ -644,12 +650,12 @@ it("cuts a whole correct choice with its mark, and a paste puts it back", async 
   editor.view.dom.dispatchEvent(
     new ClipboardEvent("cut", { clipboardData: data, bubbles: true, cancelable: true }),
   );
-  await vi.waitFor(() => expect(visual.source).toBe(choices("\\choice One\n\\choice Gamma")));
+  await waitFor(() => expect(visual.source).toBe(choices("\\choice One\n\\choice Gamma")));
   select(editor, position(editor, "Gamma", true));
   editor.view.dom.dispatchEvent(
     new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
   );
-  await vi.waitFor(() => expect(visual.source).toBe(source));
+  await waitFor(() => expect(visual.source).toBe(source));
 });
 
 it("cuts a whole plain choice", async () => {
@@ -657,7 +663,7 @@ it("cuts a whole plain choice", async () => {
   const { editor } = visual;
   select(editor, position(editor, "Beta", true), position(editor, "Gamma", true));
   cut(editor);
-  await vi.waitFor(() => expect(visual.source).toBe(choices("\\choice One\n\\choice Gamma")));
+  await waitFor(() => expect(visual.source).toBe(choices("\\choice One\n\\choice Gamma")));
 });
 
 const examWith = (preamble: string, body: string) =>
@@ -665,7 +671,7 @@ const examWith = (preamble: string, body: string) =>
 
 /** What Chromium draws for the item whose own first line starts with `text`. */
 async function drawn(editor: Editor, text: string) {
-  const item = await vi.waitFor(() => {
+  const item = await waitFor(() => {
     const found = [...editor.view.dom.querySelectorAll("li")].find((li) =>
       li.querySelector(":scope > p")?.textContent?.startsWith(text),
     );
@@ -701,7 +707,7 @@ it("locks only a conditional before the first question; the questions edit", asy
   expect((await drawn(editor, "Beta")).marker).toBe('""');
   select(editor, position(editor, "Beta"));
   await userEvent.keyboard("!");
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(exam(`${conditional}\n\\question Alpha\n\\question Beta!`)),
   );
 });
@@ -715,7 +721,7 @@ it("locks only a conditional inside a question; its text edits", async () => {
   expect((await drawn(editor, "Gamma")).marker).toBe(DECIMAL);
   select(editor, position(editor, "Alpha"));
   await userEvent.keyboard("!");
-  await vi.waitFor(() =>
+  await waitFor(() =>
     expect(visual.source).toBe(
       exam("\\question Alpha!\n\\ifprintanswers Yes.\\fi\n\\question Gamma"),
     ),
@@ -798,7 +804,7 @@ it.each([1, 2, 3, 4])(
       `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`,
     );
     const { editor } = visual;
-    const item = await vi.waitFor(() => {
+    const item = await waitFor(() => {
       const found = [...editor.view.dom.querySelectorAll("li")].find(
         (li) => li.querySelector(":scope > p")?.textContent === "B",
       );
@@ -833,7 +839,7 @@ it.each(
     select(editor, position(editor, word, true));
     await userEvent.keyboard("{Backspace}");
     // The word is its own paragraph now, and the lead stands once, on the first list.
-    await vi.waitFor(() => expect(visual.source).not.toContain(`${opener} ${word}`));
+    await waitFor(() => expect(visual.source).not.toContain(`${opener} ${word}`));
     expect(visual.source).toMatch(new RegExp(`\\n${word}\\n`, "u"));
     expect(visual.source.split(lead)).toHaveLength(2);
     expect(visual.source).toContain(`\\begin{${kind}}\n${lead}\n`);
@@ -861,7 +867,7 @@ it.each(
   const { editor } = visual;
   select(editor, position(editor, "B", true));
   await userEvent.keyboard(key);
-  await vi.waitFor(() => expect(visual.source).toContain("\\question B"));
+  await waitFor(() => expect(visual.source).toContain("\\question B"));
   const expected = (a: string, c: string) =>
     exam(
       `\\question Q\n${list(`${lead}\n${opener} ${a}`)}\n\\question B\n\n${list(`${opener} ${c}`)}`,
@@ -870,7 +876,7 @@ it.each(
   for (const word of ["C", "A"]) {
     select(editor, position(editor, word));
     await userEvent.keyboard("x");
-    await vi.waitFor(() => expect(visual.source).toBe(expected(word === "A" ? "Ax" : "A", "Cx")));
+    await waitFor(() => expect(visual.source).toBe(expected(word === "A" ? "Ax" : "A", "Cx")));
   }
 });
 
@@ -881,7 +887,7 @@ it.each(["A", "C"])("keeps the sole nested lead when lifting %s leaves one list"
   const { editor } = visual;
   select(editor, position(editor, word, true));
   await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-  await vi.waitFor(() => expect(visual.source).toContain(`\\question ${word}`));
+  await waitFor(() => expect(visual.source).toContain(`\\question ${word}`));
   expect(visual.source.split(lead)).toHaveLength(2);
   expect(visual.source).toContain(list(word === "A" ? "\\part B\n\\part C" : "\\part A\n\\part B"));
 });
@@ -914,7 +920,7 @@ it.each([
 ])("reads an answer switch in a list's lead %s", async (_case, preamble, body, weight) => {
   await using visual = await mount(examWith(preamble, body));
   const { editor } = visual;
-  await vi.waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
+  await waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
   const correct = editor.view.dom.querySelector("[data-latex-exam-correct]")!;
   const other = correct.nextElementSibling!;
   expect(
@@ -960,7 +966,7 @@ it.each([
     `\\documentclass{exam}\n${preamble}\\begin{document}\n${before}\n\n\\begin{questions}\n\\question Q\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}\n\\end{questions}\n\\end{document}\n`,
   );
   const { editor } = visual;
-  await vi.waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
+  await waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
 });
 
 it("numbers again from a readable \\setcounter after a conditional lead", async () => {
@@ -971,6 +977,6 @@ it("numbers again from a readable \\setcounter after a conditional lead", async 
   );
   const { editor } = visual;
   expect((await drawn(editor, "Alpha")).marker).toBe('""');
-  await vi.waitFor(() => expect(stepOf(editor, "Beta")).toMatch(/counter-set: \S+ 10/u));
+  await waitFor(() => expect(stepOf(editor, "Beta")).toMatch(/counter-set: \S+ 10/u));
   expect((await drawn(editor, "Beta")).marker).toBe(DECIMAL);
 });

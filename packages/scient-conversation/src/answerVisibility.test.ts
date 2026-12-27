@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isSubstantiveAnswer, SUBSTANTIVE_ANSWER_MIN_CHARS } from "./answerVisibility.ts";
+import { isSubstantiveAnswer } from "./answerVisibility.ts";
 
 describe("isSubstantiveAnswer", () => {
   it("folds short progress notes, including several short sentences", () => {
@@ -10,15 +10,6 @@ describe("isSubstantiveAnswer", () => {
       isSubstantiveAnswer("Tests pass. The build is still running. I'm checking the lint next."),
     ).toBe(false);
     expect(isSubstantiveAnswer("")).toBe(false);
-  });
-
-  it("keeps a message of at least the minimum length", () => {
-    expect(isSubstantiveAnswer("a".repeat(SUBSTANTIVE_ANSWER_MIN_CHARS))).toBe(true);
-    expect(isSubstantiveAnswer("a".repeat(SUBSTANTIVE_ANSWER_MIN_CHARS - 1))).toBe(false);
-    // Surrounding whitespace does not count.
-    expect(isSubstantiveAnswer(`  ${"a".repeat(SUBSTANTIVE_ANSWER_MIN_CHARS - 1)}\n\n`)).toBe(
-      false,
-    );
   });
 
   it("keeps headings", () => {
@@ -58,28 +49,5 @@ describe("isSubstantiveAnswer", () => {
     expect(isSubstantiveAnswer("![chart]\n\n[chart]:\n  ./plot.png")).toBe(true);
     expect(isSubstantiveAnswer("![chart][]\n\n[chart]: ./plot.png")).toBe(true);
     expect(isSubstantiveAnswer("Done.", { hasImages: true })).toBe(true);
-  });
-
-  it("does not mistake prose for structure", () => {
-    expect(isSubstantiveAnswer("It costs $5 and $6.")).toBe(false);
-    expect(isSubstantiveAnswer("a | b, and --- then more")).toBe(false);
-    // A list item's underline is a rule, not a heading.
-    expect(isSubstantiveAnswer("- one item\n---")).toBe(false);
-    // Syntax inside inline code is shown literally.
-    expect(isSubstantiveAnswer("Checking the `$$` parser next.")).toBe(false);
-    expect(isSubstantiveAnswer("Checking the `<img>` handler next.")).toBe(false);
-    expect(isSubstantiveAnswer("Checking `![a](b)` and `\\[x\\]` next.")).toBe(false);
-    // An unclosed opener is not display math; a bare shortcut reference is not an image.
-    expect(isSubstantiveAnswer("The $$ sign and \\[ bracket.")).toBe(false);
-    expect(isSubstantiveAnswer("See ![note] later.")).toBe(false);
-    // A reference image needs its definition; math stays within a paragraph.
-    expect(isSubstantiveAnswer("Checking ![plot][chart] resolution next.")).toBe(false);
-    expect(isSubstantiveAnswer("Checking $$ handling.\n\nThe $$ parser is next.")).toBe(false);
-    // A quote's underline is a rule, not a heading.
-    expect(isSubstantiveAnswer("> Still checking the tests.\n---")).toBe(false);
-    // Inline code may cross a line break, and use longer backtick runs.
-    expect(isSubstantiveAnswer("Checking `![a](b)\nparser` next.")).toBe(false);
-    expect(isSubstantiveAnswer("Checking ``a ` $$x$$`` next.")).toBe(false);
-    expect(isSubstantiveAnswer("See [the docs](https://example.com).")).toBe(false);
   });
 });

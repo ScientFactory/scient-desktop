@@ -1,5 +1,5 @@
 import { readDictationWords } from "../transcription/readDictationWords";
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useVoiceLanguageLabels } from "./useVoiceLanguageLabels";
 // Thin composer presentation for Scient-owned local voice dictation.
 import { T, useGT, Var } from "gt-react";
@@ -18,11 +18,9 @@ import {
   XIcon,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
-import type {
-  EnvironmentId,
-  ProviderInstanceId,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 
 import { ComposerControl, ComposerControlIcon } from "../../components/chat/ComposerControl.tsx";
 import { Badge } from "../../components/ui/badge.tsx";

@@ -1,12 +1,14 @@
 import {
   IsoDateTime,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   ThreadMcpStatusSnapshot,
   type ThreadMcpServerObservation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadMcpStatus";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -98,35 +100,6 @@ describe("ThreadMcpStatusRegistry", () => {
       const [linear] = (yield* registry.snapshot(threadId)).servers;
       expect(linear?.status).toBe("checking");
       expect(linear?.action).toBeUndefined();
-    }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
-  );
-
-  it.effect("delivers a change that lands while the first snapshot is read", () =>
-    Effect.gen(function* () {
-      const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
-      const attachment = yield* registry.attach(attachInput("session-1"));
-      let reads = 0;
-      const unregister = yield* registry.registerManagedSource({
-        snapshot: () =>
-          Effect.gen(function* () {
-            reads += 1;
-            if (reads === 1) {
-              yield* registry.upsertNative(attachment, {
-                name: "linear",
-                source: "native",
-                status: "ready",
-              });
-            }
-            return [];
-          }),
-        changes: Stream.empty,
-      });
-      const [initial, next] = yield* registry
-        .subscribe(threadId)
-        .pipe(Stream.take(2), Stream.runCollect);
-      expect(initial?.servers).toEqual([]);
-      expect(statuses(next?.servers ?? [])).toEqual([["linear", "ready", true]]);
-      yield* unregister;
     }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
   );
 

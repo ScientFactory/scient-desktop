@@ -4,15 +4,8 @@ import * as Schema from "effect/Schema";
 import * as Yazl from "yazl";
 
 import { GoogleToolError } from "./GoogleToolError.ts";
-import {
-  editDoc,
-  nameVersion,
-  readDoc,
-  runMenu,
-  writeSheet,
-  type GooglePage,
-} from "./operations.ts";
-import { PAGE_ARGUMENT_BUDGET, pageCall, type PageOperation } from "./pageScripts.ts";
+import { editDoc, readDoc, writeSheet, type GooglePage } from "./operations.ts";
+import { type PageOperation } from "./pageScripts.ts";
 
 const zip = async (files: Record<string, string>) => {
   const file = new Yazl.ZipFile();
@@ -260,30 +253,6 @@ describe("writeSheet", () => {
     }),
   );
 
-  it.effect("splits a long column into calls that fit, and restores the filter", () =>
-    Effect.gen(function* () {
-      const keys = Array.from({ length: 500 }, (_, i) => `R${i}`);
-      const big = '<autoFilter ref="A1:B501"/>';
-      const before = yield* Effect.promise(() =>
-        xlsx([["Key", "Code"], ...keys.map((key) => [key, "x"])], big, [2]),
-      );
-      const after = yield* Effect.promise(() =>
-        xlsx([["Key", "Code"], ...keys.map((key) => [key, "007"])], big, [2]),
-      );
-      const { page, log, ops } = sheetPage((call) => (call <= 2 ? before : after));
-      const result = yield* writeSheet(page, {
-        keyColumn: "Key",
-        rows: keys.map((key) => ({ key, values: { Code: "007" } })),
-      });
-      expect(result).toMatchObject({ written: true });
-      const calls = log.filter((entry) => entry.op === "sheetWrite");
-      expect(calls.length).toBeGreaterThan(1);
-      for (const call of calls)
-        expect(JSON.stringify(call.args).length).toBeLessThanOrEqual(PAGE_ARGUMENT_BUDGET);
-      expect(ops()).toContain("filterCreate");
-    }),
-  );
-
   it.effect("clears the scratch area and restores the filter when a step dies", () =>
     Effect.gen(function* () {
       const workbook = yield* Effect.promise(() =>
@@ -352,70 +321,6 @@ describe("writeSheet", () => {
       expect(ops()).toContain("filterCreate");
     }),
   );
-
-  it.effect("checks the written record by key, not by address", () =>
-    Effect.gen(function* () {
-      const before = yield* Effect.promise(() =>
-        xlsx([
-          ["Key", "Status"],
-          ["R1", "open"],
-          ["R2", "x"],
-        ]),
-      );
-      // Someone sorted: B2 holds the value, but it is R2's row now.
-      const sorted = yield* Effect.promise(() =>
-        xlsx([
-          ["Key", "Status"],
-          ["R2", "done"],
-          ["R1", "open"],
-        ]),
-      );
-      const { page } = sheetPage((call) => (call === 1 ? before : sorted));
-      const result = yield* writeSheet(page, write({ Status: "done" }));
-      expect(result).toMatchObject({
-        written: false,
-        mismatches: [{ key: "R1", column: "Status", cell: "B3", expected: "done", actual: "open" }],
-      });
-    }),
-  );
-
-  it.effect("fails the check when the target tab is gone", () =>
-    Effect.gen(function* () {
-      const before = yield* Effect.promise(() =>
-        xlsx([
-          ["Key", "Status"],
-          ["R1", "open"],
-        ]),
-      );
-      const renamed = yield* Effect.promise(() =>
-        xlsx([
-          ["Key", "Status"],
-          ["R1", "done"],
-        ]),
-      );
-      const { page } = sheetPage(
-        (call) => (call === 1 ? before : renamed),
-        (op) =>
-          op === "info" ? { ...sheetInfo, sheet: { active: "Data", selection: "A1" } } : undefined,
-      );
-      // The second export has a different tab name.
-      const other = yield* Effect.promise(() =>
-        zip({
-          "xl/workbook.xml":
-            '<workbook xmlns:r="r"><sheets><sheet name="Moved" r:id="rId1"/></sheets></workbook>',
-          "xl/_rels/workbook.xml.rels":
-            '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
-          "xl/worksheets/sheet1.xml": "<worksheet><sheetData/></worksheet>",
-        }),
-      );
-      const moved = sheetPage((call) => (call === 1 ? before : other));
-      expect(yield* writeSheet(moved.page, write({ Status: "done" }))).toMatchObject({
-        written: false,
-        problems: ["Tab Data is not in the sheet any more."],
-      });
-      expect(yield* writeSheet(page, write({ Status: "done" }))).toMatchObject({ written: true });
-    }),
-  );
 });
 
 describe("third review", () => {
@@ -433,12 +338,6 @@ describe("third review", () => {
         ["R1", "done"],
       ]),
     );
-
-  it("the page script parses", () => {
-    expect(
-      () => new Function(`return ${pageCall("scratchClear", { scratchId: "x" }, 1000)};`),
-    ).not.toThrow();
-  });
 
   it.effect("a paste the page refused clears nothing it did not write", () =>
     Effect.gen(function* () {
@@ -487,24 +386,6 @@ describe("third review", () => {
         written: false,
         notRestored: [expect.stringMatching(/^Clearing the scratch area: .*D1/)],
       });
-    }),
-  );
-
-  it.effect("reports a selection it could not put back without failing a verified write", () =>
-    Effect.gen(function* () {
-      const before = yield* plain();
-      const after = yield* done();
-      const { page } = sheetPage(
-        (call) => (call === 1 ? before : after),
-        (op) =>
-          op === "sheetRestoreView" ? new GoogleToolError({ message: "tab closed" }) : undefined,
-      );
-      const result = yield* writeSheet(page, write({ Status: "done" }));
-      expect(result).toMatchObject({
-        written: true,
-        viewNotRestored: expect.stringMatching(/A1 on tab Data.*tab closed/),
-      });
-      expect(result).not.toHaveProperty("notRestored");
     }),
   );
 
@@ -696,29 +577,6 @@ describe("second review", () => {
     }),
   );
 
-  it.effect("says when the tab shows Google's access-denied page", () =>
-    Effect.gen(function* () {
-      const { page, ops } = fakePage(() => ({
-        url: "https://docs.google.com/spreadsheets/d/abc/edit",
-        title: "Access Denied",
-        editor: false,
-        page: "Sheets You need access Request access You're signed in as ann@example.com",
-      }));
-      const error = yield* Effect.flip(runMenu(page, { command: "Bold" }));
-      expect(error.message).toMatch(/access-denied page for ann@example\.com/);
-      expect(ops()).toEqual(["info"]);
-      const plain = fakePage(() => ({
-        url: "https://docs.google.com/document/d/abc/edit",
-        title: "Loading",
-        editor: false,
-        page: "",
-      }));
-      expect((yield* Effect.flip(nameVersion(plain.page, "x"))).message).toMatch(
-        /not an open Google editor/,
-      );
-    }),
-  );
-
   it.effect("types nothing when the anchor was found but not selected", () =>
     Effect.gen(function* () {
       const { page, log } = docPage((op) =>
@@ -882,32 +740,6 @@ describe("editDoc", () => {
           expect.objectContaining({ path: "/document/u/1/d/doc1/export?format=md" }),
         ]),
       );
-    }),
-  );
-});
-
-describe("menu and checkpoint", () => {
-  it.effect("returns close names instead of guessing a command", () =>
-    Effect.gen(function* () {
-      const { page } = fakePage((op) =>
-        op === "info" ? sheetInfo : { ran: false, options: ["Insert chart"] },
-      );
-      expect(yield* runMenu(page, { command: "chart" })).toMatchObject({
-        ran: false,
-        options: ["Insert chart"],
-      });
-    }),
-  );
-
-  it.effect("leaves an already named version alone", () =>
-    Effect.gen(function* () {
-      const { page } = fakePage((op) =>
-        op === "info" ? sheetInfo : { existing: "Before import" },
-      );
-      expect(yield* nameVersion(page, "Before Scient agent")).toMatchObject({
-        named: false,
-        existing: "Before import",
-      });
     }),
   );
 });

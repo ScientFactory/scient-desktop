@@ -4,15 +4,15 @@
  * payload objects are read field by field and never copied, and nothing
  * executable (approval requests, unanswered questions) is produced.
  */
-import {
-  isToolLifecycleItemType,
-  type ConversationAttachment,
-  type ConversationBoundedText,
-  type ConversationQuestionAnswer,
-  type ConversationWorkLogEntry,
-  type ConversationWorkLogStatus,
-  type OrchestrationThreadActivity,
-} from "@t3tools/contracts";
+import { isToolLifecycleItemType } from "@t3tools/contracts/providerRuntime";
+import type {
+  ConversationAttachment,
+  ConversationBoundedText,
+  ConversationQuestionAnswer,
+  ConversationWorkLogEntry,
+  ConversationWorkLogStatus,
+} from "@t3tools/contracts/scientConversationExport";
+import type { OrchestrationThreadActivity } from "@t3tools/contracts/scientConversationView";
 import * as Predicate from "effect/Predicate";
 
 import { boundItems, boundText, type TextBounds } from "./boundedText.ts";

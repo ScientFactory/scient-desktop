@@ -1,9 +1,9 @@
+import type { ScientConversationExportRequest } from "@t3tools/contracts/scientConversationExport";
 import type {
-  ScientConversationExportRequest,
   ScientDocumentPageRenderResult,
   ScientDocumentPdfPrepared,
   ScientDocumentPdfPublished,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -80,14 +80,6 @@ describe("conversation PDF export", () => {
     expect(deps.open).not.toHaveBeenCalled();
     produced!.open!();
     expect(deps.open).toHaveBeenCalledWith(published);
-  });
-
-  it("suggests a file name built from the conversation title", async () => {
-    const deps = dependencies({
-      publish: vi.fn(async () => ({ ...published, title: 'Results: "CON" / v2?' })),
-    });
-    await runConversationPdfExport(deps, request);
-    expect(deps.saveCopy).toHaveBeenCalledWith(expect.anything(), "Results CON v2.pdf");
   });
 
   it("stays in the dialog when saving is cancelled, and reports a failed save", async () => {

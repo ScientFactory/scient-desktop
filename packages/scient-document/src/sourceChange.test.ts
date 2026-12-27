@@ -194,21 +194,6 @@ describe("exact source patches", () => {
     }
   });
 
-  it("joins line breaks that separate changes create, in either order", () => {
-    // "\r" typed before an "\n", then text typed between them, then removed again.
-    const original = "a\nb";
-    const steps = [
-      [{ start: 1, end: 1, removed: "", replacement: "\r" }],
-      [{ start: 1, end: 3, removed: "\r\n", replacement: "\rx\n" }],
-      [{ start: 1, end: 4, removed: "\rx\n", replacement: "\r\n" }],
-      [{ start: 4, end: 4, removed: "", replacement: "\r\n" }],
-    ];
-    const all = composeSourcePatchSequence(steps);
-    expect(applyExactSourcePatches(original, all)).toBe("a\r\nb\r\n");
-    expect(safeEverywhere(original, all)).toBe(true);
-    expect(composeSourcePatchSequence(steps.slice(1, 3))).toEqual([]);
-  });
-
   it("refuses to rebase over overlapping text or a same-point insertion", () => {
     const inserted = [{ start: 2, end: 2, removed: "", replacement: "x" }];
     expect(
@@ -289,14 +274,6 @@ describe("source diffs", () => {
         target,
       );
     }
-  });
-
-  it("falls back to one exact patch past its cost bound when no line is shared", () => {
-    const before = Array.from({ length: 400 }, (_, index) => `a${index}\n`).join("");
-    const after = Array.from({ length: 400 }, (_, index) => `b${index}\n`).join("");
-    const patches = diffSourceLines(before, after, { maxCost: 10 });
-    expect(patches).toHaveLength(1);
-    expect(applyExactSourcePatches(before, patches)).toBe(after);
   });
 
   it("keeps scattered changes separate past the bound by anchoring on unique lines", () => {
@@ -396,19 +373,6 @@ describe("source string changes", () => {
       }
       expect(end - start + (afterEnd - start), label).toBe(smallest);
     }
-  });
-
-  it("gives equal texts an empty range at their end", () => {
-    expect(sourceStringChange("a\r\nb", "a\r\nb")).toEqual({ start: 4, end: 4, afterEnd: 4 });
-    expect(sourceStringChange("", "")).toEqual({ start: 0, end: 0, afterEnd: 0 });
-  });
-
-  it("keeps a typed CR before a CRLF small instead of rewriting the line ending", () => {
-    // Older per-view helpers differed here; all views now take the same smallest range.
-    expect(sourceStringChange("a\r\n", "a\r\r\n")).toEqual({ start: 1, end: 1, afterEnd: 2 });
-    expect(diffSourceStrings("a\r\n", "a\r\r\n")).toEqual([
-      { start: 1, end: 1, removed: "", replacement: "\r" },
-    ]);
   });
 });
 

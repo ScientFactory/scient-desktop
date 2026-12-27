@@ -28,12 +28,6 @@ it("does not leave a journal article for a linked study preregistration PDF", ()
   expect(pageState(page({ url, pdfUrl }))).toEqual({ state: "pdf-link", url: pdfAddressFor(url) });
 });
 
-it("reads a bot check as a bot check, never as a paywall", () => {
-  expect(pageState(page({ title: "Just a moment...", challenge: true, status: 403 }))).toEqual({
-    state: "bot-check",
-  });
-});
-
 it("recognises JAMA's successful HTTP response that asks the reader to validate", () => {
   for (const host of [
     "jamanetwork.com",

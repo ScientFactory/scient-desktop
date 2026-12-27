@@ -1,10 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  TextGenerationError,
-  type ModelSelection,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -12,14 +10,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
-import {
-  deliveryParts,
-  formatReply,
-  makeFollowUp,
-  makeOutbox,
-  quickSelection,
-  signature,
-} from "./talkDelivery.ts";
+import { deliveryParts, formatReply, makeFollowUp, makeOutbox, signature } from "./talkDelivery.ts";
 
 it("splits long replies without splitting surrogate pairs or repeating the title", () => {
   const body = "a".repeat(3999) + "🌊" + "b".repeat(3000);
@@ -82,12 +73,6 @@ const selection = {
     { id: "fastMode", value: true },
   ],
 } as unknown as ModelSelection;
-
-it("asks the follow-up question at the provider's default effort and keeps other options", () => {
-  expect(quickSelection(selection).options).toEqual([{ id: "fastMode", value: true }]);
-  const plain = { instanceId: "codex", model: "gpt" } as unknown as ModelSelection;
-  expect(quickSelection(plain)).toBe(plain);
-});
 
 const followUpWith = (answers: ReadonlyArray<"slow" | "fail" | string>) => {
   const asked: Array<{

@@ -5,14 +5,13 @@
 import {
   ExtensionsError,
   type ConnectorAgents,
-  type ProviderInstanceId,
   type ExtensionsChangedEvent,
   type PluginKeyTarget,
   type ExtensionsInventory,
-  type ServerProviders,
-  WS_METHODS,
-  WsExtensionsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviders } from "@t3tools/contracts/server";
+import { WS_METHODS, WsExtensionsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -21,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import {
@@ -47,6 +47,8 @@ import {
   ScientPluginRegistry,
   type ScientPluginRegistryShape,
 } from "./ExtensionsServices.ts";
+import type { ServerSettingsService } from "../../serverSettings.ts";
+import { moveSettingsServer } from "./SettingsServerMove.ts";
 
 /**
  * Use one revision across extension owners and compatibility-changing provider updates.
@@ -246,7 +248,7 @@ export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProvide
   },
 );
 
-export const providerStoreEntryError = (cause: { readonly message: string }) =>
+const providerStoreEntryError = (cause: { readonly message: string }) =>
   new ExtensionsError({
     // Provider stores currently identify a missing entry only by these messages.
     reason:
@@ -269,6 +271,8 @@ export const makeExtensionsRpcHandlers = ({
   providerInstances,
   changeFeed,
   pluginKeys,
+  sql,
+  settings,
 }: Pick<ScientRpcObservers, "observeRpcEffect" | "observeRpcStream"> & {
   readonly connectorRuntime: ConnectorRuntimeShape;
   readonly pluginRegistry: ScientPluginRegistryShape;
@@ -279,6 +283,11 @@ export const makeExtensionsRpcHandlers = ({
   readonly providerInstances: Pick<ProviderInstanceRegistryShape, "subscribeChanges">;
   readonly changeFeed: ExtensionsChangeFeedShape;
   readonly pluginKeys?: PluginKeyBindings["Service"] | undefined;
+  readonly sql: SqlClient.SqlClient;
+  readonly settings: Pick<
+    ServerSettingsService["Service"],
+    "getSettings" | "updateSettings" | "managedPolicy"
+  >;
 }) => {
   const traceAttributes = { "rpc.aggregate": "extensions" } as const;
   const observe = <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>
@@ -304,6 +313,7 @@ export const makeExtensionsRpcHandlers = ({
       providerSupport: connectorProviderSupport(providers),
       plugins: plugins.plugins,
       diagnostics: [...connectors.diagnostics, ...plugins.diagnostics],
+      movesSettingsServers: true,
     } satisfies ExtensionsInventory;
   });
 
@@ -336,7 +346,7 @@ export const makeExtensionsRpcHandlers = ({
   const keyMutation = Effect.fn("ExtensionsRpc.keyMutation")(function* (
     input: PluginKeyTarget & {
       readonly envName: string;
-      readonly accountRef?: import("@t3tools/contracts").VaultSecretRef;
+      readonly accountRef?: import("@t3tools/contracts/scient/secrets").VaultSecretRef;
     },
   ) {
     if (!pluginKeys)
@@ -421,12 +431,38 @@ export const makeExtensionsRpcHandlers = ({
     [WS_METHODS.extensionsConnectorUndo]: (input) =>
       observe(
         WS_METHODS.extensionsConnectorUndo,
-        connectorRuntime.undo(input).pipe(Effect.andThen(inventory())),
+        settings.getSettings.pipe(
+          Effect.map(
+            ({ mcpServers }) =>
+              new Set(Object.keys(mcpServers).filter((name) => mcpServers[name]?.enabled)),
+          ),
+          Effect.orElseSucceed(() => undefined),
+          Effect.flatMap((servers) => connectorRuntime.undo(input, servers)),
+          Effect.andThen(inventory()),
+        ),
       ),
     [WS_METHODS.extensionsConnectorExport]: (input) =>
       observe(WS_METHODS.extensionsConnectorExport, connectorRuntime.exportLocal(input)),
+    [WS_METHODS.extensionsSettingsServerMove]: (input) =>
+      observe(
+        WS_METHODS.extensionsSettingsServerMove,
+        moveSettingsServer(input, {
+          settings,
+          connectors: connectorRuntime,
+          sql,
+          providers: providerRegistry.getProviders,
+        }),
+      ),
     [WS_METHODS.extensionsConnectorTest]: (input) =>
-      observe(WS_METHODS.extensionsConnectorTest, connectorRuntime.test(input)),
+      observe(
+        WS_METHODS.extensionsConnectorTest,
+        connectorRuntime.test({
+          connectorId: input.connectorId,
+          ...(input.projectId === undefined
+            ? {}
+            : { location: { projectId: input.projectId, worktreePath: null } }),
+        }),
+      ),
     [WS_METHODS.extensionsConnectorInspectLocal]: (input) =>
       observe(WS_METHODS.extensionsConnectorInspectLocal, connectorRuntime.inspectLocal(input)),
     [WS_METHODS.extensionsConnectorImportable]: () =>
@@ -503,7 +539,14 @@ export const makeExtensionsRpcHandlers = ({
     [WS_METHODS.extensionsPluginInstall]: (input) =>
       observe(
         WS_METHODS.extensionsPluginInstall,
-        pluginRegistry.install(input).pipe(Effect.andThen(inventory())),
+        ("path" in input
+          ? pluginRegistry.install(input)
+          : contents
+              .agentPluginRoot(input)
+              .pipe(
+                Effect.flatMap((path) => pluginRegistry.install({ path, replace: input.replace })),
+              )
+        ).pipe(Effect.andThen(inventory())),
       ),
     [WS_METHODS.extensionsPluginRemove]: (input) =>
       observe(

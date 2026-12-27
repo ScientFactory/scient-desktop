@@ -10,7 +10,7 @@ import type {
   ProfileReceived,
   ProfileSendLog,
   SessionReceiveOutcome,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

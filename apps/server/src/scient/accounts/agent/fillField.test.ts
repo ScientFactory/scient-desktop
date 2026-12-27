@@ -1,14 +1,13 @@
 import {
   AccountId,
-  BrowserProfileId,
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSummary,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";

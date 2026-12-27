@@ -1,14 +1,14 @@
 import {
   ACCOUNTS_PROTOCOL_2,
-  BrowserProfileId,
-  isBuiltInBrowserProfileId,
   type AccountsSnapshot,
   type BrowserSourceProfile,
-  type EnvironmentId,
   type ReportingComputer,
   linksBrowserProfile,
-} from "@t3tools/contracts";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId, isBuiltInBrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getClientSettings, subscribeClientSettings } from "~/hooks/useSettings";
 import { accountsState } from "./accountsState";
 import { runQuietly } from "./quietCommands";

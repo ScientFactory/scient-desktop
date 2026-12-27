@@ -1,3 +1,5 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ServerConfig from "../../config.ts";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
@@ -5,16 +7,17 @@ import {
   MessageId,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ContextHandoff,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -35,7 +38,6 @@ import { selectContextHistory } from "./ContextHistorySource.ts";
 import {
   convertForkHandoffHistory,
   handoffHistoryRowsSql,
-  splitHandoffHistory,
   type HandoffHistoryRow,
 } from "./ForkHandoffRanges.ts";
 import { forkHistoryEntry, frozenHistoryFields, writeForkHistory } from "./ForkHistory.ts";
@@ -48,6 +50,8 @@ const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
 const TestLayer = Layer.mergeAll(
   ProjectionReplay.layer.pipe(Layer.provideMerge(StoreLayer)),
   ContextHandoffService.layer.pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+    Layer.provide(NodeServices.layer),
     Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
   ),
 );
@@ -455,54 +459,6 @@ it.effect("freezes a fork and a handoff captured after preparing a progress upda
       ["replacement"],
     );
   }).pipe(Effect.provide(TestLayer)),
-);
-
-it.effect("splits only inherited, unfrozen, consecutive fork positions into ranges", () =>
-  Effect.sync(() => {
-    const row = (
-      position: number,
-      fork: number | null,
-      overrides: Partial<HandoffHistoryRow> = {},
-    ): HandoffHistoryRow => ({
-      source_id: "s",
-      position,
-      view_thread_id: "fork",
-      source_thread_id: "source",
-      source_item_id: `item:${position}`,
-      fork_position: fork,
-      run_status: null,
-      body_id: null,
-      ...overrides,
-    });
-    const { items, ranges } = splitHandoffHistory([
-      row(0, 0),
-      row(1, 1),
-      row(2, 3),
-      row(3, 4, { source_thread_id: "fork" }),
-      row(4, 5, { body_id: "before:edit" }),
-      row(5, 6),
-      row(6, 7, { run_status: "completed" }),
-      row(7, 8),
-      row(8, 9, { view_thread_id: "other" }),
-      row(9, null),
-      row(10, 10, { source_id: "t" }),
-    ]);
-    assert.deepStrictEqual(
-      ranges.map(({ rows: _rows, ...range }) => range),
-      [
-        { source_id: "s", position: 0, item_count: 2, view_thread_id: "fork", fork_position: 0 },
-        { source_id: "s", position: 2, item_count: 1, view_thread_id: "fork", fork_position: 3 },
-        { source_id: "s", position: 5, item_count: 1, view_thread_id: "fork", fork_position: 6 },
-        { source_id: "s", position: 7, item_count: 1, view_thread_id: "fork", fork_position: 8 },
-        { source_id: "s", position: 8, item_count: 1, view_thread_id: "other", fork_position: 9 },
-        { source_id: "t", position: 10, item_count: 1, view_thread_id: "fork", fork_position: 10 },
-      ],
-    );
-    assert.deepStrictEqual(
-      items.map((item) => item.position),
-      [3, 4, 6, 9],
-    );
-  }),
 );
 
 it.effect(

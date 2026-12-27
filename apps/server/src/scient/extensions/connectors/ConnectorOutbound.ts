@@ -205,7 +205,7 @@ const classifyIpv4 = (address: string): ConnectorAddressKind => {
   return isPublicIpv4(address) ? "public" : "special";
 };
 
-export const classifyAddress = (address: string): ConnectorAddressKind => {
+const classifyAddress = (address: string): ConnectorAddressKind => {
   const family = NodeNet.isIP(address);
   if (family === 4) return classifyIpv4(address);
   if (family !== 6) return "special";
@@ -234,13 +234,15 @@ const isLoopbackSyntax = (host: string): boolean =>
  * The policy for a connector address. Only a URL typed by the user or an agent (`url` source)
  * earns an exception, for that exact origin and the class pinned when it was added. A record
  * from before classes were stored keeps the old exact-origin exception for loopback syntax only.
+ * An address an installed plugin's package names counts as typed: installing it is as deliberate.
  */
 export const egressPolicyFor = (
   url: string,
   source: { readonly type: string },
   addressClass?: ConnectorAddressClass,
 ): ConnectorEgressPolicy => {
-  if (source.type !== "url" || !URL.canParse(url)) return STRICT_EGRESS_POLICY;
+  const typed = source.type === "url" || (source.type === "plugin" && addressClass !== undefined);
+  if (!typed || !URL.canParse(url)) return STRICT_EGRESS_POLICY;
   const parsed = new URL(url);
   const host = bareHostname(parsed.hostname);
   const typedClass =
@@ -481,6 +483,8 @@ export interface ConnectorFetchOptions {
    * `error`, an unfollowed same-origin 307/308 throws `ConnectorMoved`; the rest are refused.
    */
   readonly redirect: "unauthenticated-get" | "same-origin-get" | "error";
+  /** Headers the person chose are sent, which no redirect may carry, whatever their names. */
+  readonly ownHeaders?: boolean;
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
   /** Tests only: synthetic DNS answers. */
@@ -492,6 +496,10 @@ export const REDIRECT_REFUSED_MESSAGE =
 
 const redirectRefused = () =>
   new ConnectorEgressRejected({ reason: "redirect", message: REDIRECT_REFUSED_MESSAGE });
+
+const afterRedirect = new WeakSet<Response>();
+/** Whether a followed redirect brought this answer, so that another address than the one asked gave it. */
+export const cameAfterRedirect = (response: Response) => afterRedirect.has(response);
 
 /** A WHATWG fetch bound to the connector egress policy. */
 export const makeConnectorFetch =
@@ -511,6 +519,7 @@ export const makeConnectorFetch =
     const headers = new Headers(init?.headers);
     const body = init?.body;
     let redirectable =
+      options.ownHeaders !== true &&
       (options.redirect === "unauthenticated-get" || options.redirect === "same-origin-get") &&
       (method === "GET" || method === "HEAD") &&
       (body === undefined || body === null);
@@ -560,18 +569,20 @@ export const makeConnectorFetch =
       const responseHeaders = new Headers();
       response.headers.forEach((value, name) => responseHeaders.append(name, value));
       const status = response.status < 200 ? 502 : response.status;
-      if (NULL_BODY_STATUSES[status] === true || response.body === null) {
-        await response.body?.cancel().catch(() => undefined);
-        return new Response(null, {
-          status,
-          statusText: response.statusText,
-          headers: responseHeaders,
-        });
-      }
-      return new Response(
-        limitBody(response.body as unknown as ReadableStream<Uint8Array>, options.maxResponseBytes),
-        { status, statusText: response.statusText, headers: responseHeaders },
-      );
+      const init = { status, statusText: response.statusText, headers: responseHeaders };
+      const answer =
+        NULL_BODY_STATUSES[status] === true || response.body === null
+          ? new Response(null, init)
+          : new Response(
+              limitBody(
+                response.body as unknown as ReadableStream<Uint8Array>,
+                options.maxResponseBytes,
+              ),
+              init,
+            );
+      if (answer.body === null) await response.body?.cancel().catch(() => undefined);
+      if (hop > 0) afterRedirect.add(answer);
+      return answer;
     }
   };
 
@@ -589,10 +600,11 @@ export const controlFetch = (
   return signal === undefined ? fetch : withSignal(fetch, signal);
 };
 
-export const proxyFetch = (policy: ConnectorEgressPolicy): ConnectorFetch =>
+export const proxyFetch = (policy: ConnectorEgressPolicy, ownHeaders = false): ConnectorFetch =>
   makeConnectorFetch({
     policy,
     redirect: "same-origin-get",
+    ownHeaders,
     timeoutMs: CONNECTOR_PROXY_BACKSTOP_MS,
     maxResponseBytes: CONNECTOR_MAX_RESPONSE_BYTES,
   });

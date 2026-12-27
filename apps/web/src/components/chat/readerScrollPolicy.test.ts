@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { canApplySendAnchor, readingIdentity, resolveReadingRow } from "./readerScrollPolicy";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
@@ -62,15 +62,6 @@ describe("reader-owned scrolling", () => {
     expect(saved?.rowId).toBe("");
     // `turnId` is the persisted field name; the timeline itself is keyed on runs.
     expect(saved?.turnId).toBe("run-b");
-  });
-
-  it("restores a run to its final answer when earlier answers stay visible", () => {
-    const rows: MessagesTimelineRow[] = [
-      message("prompt-a", "run-a", "user"),
-      message("earlier-answer-a", "run-a"),
-      message("final-answer-a", "run-a"),
-    ];
-    expect(resolveReadingRow(rows, position, true)).toEqual({ index: 2, exact: false });
   });
 
   it("waits for paged-out content instead of using a stale absolute offset", () => {

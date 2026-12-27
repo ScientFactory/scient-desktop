@@ -81,7 +81,7 @@ const decodeHostProbe = Schema.decodeUnknownSync(HostProbeResult);
 const runtimeError = (message: string, cause?: unknown) =>
   computeRuntimeError("discover", message, cause);
 
-export function pathIsInside(directory: string, candidate: string): boolean {
+function pathIsInside(directory: string, candidate: string): boolean {
   const relative = NodePath.relative(NodePath.resolve(directory), NodePath.resolve(candidate));
   return (
     relative !== "" &&

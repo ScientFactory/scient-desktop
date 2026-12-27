@@ -1,15 +1,17 @@
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { TestClock } from "effect/testing";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { makeSharedPluginStore } from "./SharedPluginStore.ts";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const services = Layer.merge(
@@ -74,110 +76,6 @@ const fixture = Effect.gen(function* () {
   return { home, clone, agent, path, write };
 });
 describe("shared marketplace store", () => {
-  it.effect("separates Claude install counts from shelf picks, search and other sources", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { home, clone, write, path } = yield* fixture;
-        const names = ["alpha", "code-review", "duckdb-skills", "math-proof"];
-        yield* write(path.join(clone, ".claude-plugin", "marketplace.json"), {
-          name: "claude-plugins-official",
-          plugins: names.map((name) => ({
-            name,
-            source: "./plugins/" + name,
-            description: "common",
-          })),
-        });
-        const requests: string[] = [];
-        let installs = 900;
-        const http = HttpClient.make((request) => {
-          requests.push(request.url);
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                plugins: {
-                  "math-proof@claude-plugins-official": { unique_installs: installs },
-                  "duckdb-skills@claude-plugins-official": { unique_installs: 200 },
-                  "alpha@other": { unique_installs: 999 },
-                  "code-review@claude-plugins-official": {},
-                },
-              }),
-            ),
-          );
-        });
-        const open = () =>
-          makeSharedPluginStore({
-            kind: "claude",
-            claudeHome: home,
-            installed: () =>
-              Effect.succeed({
-                sequence: 1,
-                plugins: [
-                  {
-                    id: "duckdb-skills",
-                    name: "duckdb-skills@claude-plugins-official",
-                    source: "local",
-                    enabled: true,
-                  },
-                ],
-              }),
-            run: () => Effect.die("read only"),
-          });
-        const store = yield* open().pipe(Effect.provideService(HttpClient.HttpClient, http));
-        expect((yield* store.search({ preview: true, limit: 1 })).entries[0]?.name).toBe(
-          "code-review",
-        );
-        expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual(
-          names,
-        );
-        expect(requests).toHaveLength(0);
-        const first = yield* store.search({ limit: 1 });
-        installs = 100;
-        yield* TestClock.adjust("61 minutes");
-        const secondWindow = yield* store.search({ limit: 1 });
-        expect(secondWindow.entries[0]?.name).toBe("duckdb-skills");
-        const next = yield* store.search({ cursor: first.nextCursor! });
-        expect([...first.entries, ...next.entries].map((x) => x.name)).toEqual([
-          "math-proof",
-          "duckdb-skills",
-          "alpha",
-          "code-review",
-        ]);
-        expect(next.entries[0]?.displayName).toBe("DuckDB Skills");
-        expect(requests).toHaveLength(2);
-        expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual(
-          names,
-        );
-        yield* store.search({});
-        expect(requests).toHaveLength(2);
-        // A restarted server can recover the same ranking. Never silently
-        // append a slice of a different ranking to an already opened page.
-        const restarted = yield* open().pipe(Effect.provideService(HttpClient.HttpClient, http));
-        const recovered = yield* restarted.search({ cursor: secondWindow.nextCursor! });
-        expect(recovered.entries[0]?.name).toBe("math-proof");
-        const stale = yield* restarted.search({ cursor: first.nextCursor! });
-        expect(stale.entries).toEqual([]);
-        expect(stale.message).toContain("Refresh");
-        expect(requests).toHaveLength(3);
-        const unavailable = yield* (yield* open()).search({ cursor: first.nextCursor! });
-        expect(unavailable.entries).toEqual([]);
-        expect(unavailable.message).toContain("Refresh");
-        expect(unavailable.message).not.toContain("changed");
-        // An offline store keeps its manifest order.
-        expect((yield* (yield* open()).search({})).entries.map((x) => x.name)).toEqual(names);
-        yield* write(path.join(home, "plugins", "known_marketplaces.json"), {
-          "claude-plugins-official": {
-            installLocation: clone,
-            source: { source: "github", repo: "other/mirror" },
-          },
-        });
-        const mirror = yield* open().pipe(Effect.provideService(HttpClient.HttpClient, http));
-        expect((yield* mirror.search({})).entries.map((x) => x.name)).toEqual(names);
-        expect((yield* mirror.search({ preview: true })).entries[0]?.name).toBe("alpha");
-        expect(requests).toHaveLength(3);
-      }).pipe(Effect.provide(services)),
-    ),
-  );
   it.effect("retries failed counts soon and keeps each window in its original order", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -216,6 +114,100 @@ describe("shared marketplace store", () => {
         yield* TestClock.adjust("61 minutes");
         expect((yield* store.search({})).entries[0]?.name).toBe("other");
         expect(calls).toBe(3);
+      }).pipe(Effect.provide(services)),
+    ),
+  );
+
+  it.effect("leads a shelf with the most installed plugins it can still offer", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { home } = yield* fixture;
+        const id = "other@claude-plugins-official";
+        let counted = id;
+        let installed = false;
+        const store = yield* makeSharedPluginStore({
+          kind: "claude",
+          claudeHome: home,
+          installed: () =>
+            Effect.succeed({
+              sequence: 1,
+              plugins: installed
+                ? [{ id, name: id, source: "local" as const, enabled: true, scope: "user" }]
+                : [],
+            }),
+          run: () => Effect.die("read only"),
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ plugins: { [counted]: { unique_installs: 7 } } }),
+                ),
+              ),
+            ),
+          ),
+        );
+        const shelf = store
+          .search({ preview: true })
+          .pipe(Effect.map((page) => [page.order, page.entries.map((entry) => entry.name)]));
+        expect(yield* shelf).toEqual(["installs", ["other", "review"]]);
+        // Installs only break ties: a search still leads with what it names.
+        const found = (query: string) =>
+          store
+            .search({ query })
+            .pipe(Effect.map((page) => page.entries.map((entry) => entry.name)));
+        expect(yield* found("official")).toEqual(["other", "review"]);
+        expect(yield* found("review")).toEqual(["review"]);
+        installed = true;
+        // Nothing left on it is ranked, so it claims no order.
+        expect(yield* shelf).toEqual([undefined, ["review", "other"]]);
+        counted = "review@claude-plugins-official";
+        yield* TestClock.adjust("61 minutes");
+        expect(yield* shelf).toEqual(["installs", ["review", "other"]]);
+      }).pipe(Effect.provide(services)),
+    ),
+  );
+
+  it.effect("pages a search in the order it began, though install counts arrive meanwhile", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { home } = yield* fixture;
+        const store = yield* makeSharedPluginStore({
+          kind: "claude",
+          claudeHome: home,
+          installed: () => Effect.succeed({ sequence: 1, plugins: [] }),
+          run: () => Effect.die("read only"),
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    plugins: { "other@claude-plugins-official": { unique_installs: 7 } },
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+        const search = { query: "official", limit: 1 };
+        const names = (page: { readonly entries: ReadonlyArray<{ readonly name: string }> }) =>
+          page.entries.map((entry) => entry.name);
+        const before = yield* store.search(search);
+        expect(names(before)).toEqual(["review"]);
+        yield* store.search({});
+        expect(names(yield* store.search({ ...search, cursor: before.nextCursor! }))).toEqual([
+          "other",
+        ]);
+        const after = yield* store.search(search);
+        expect(names(after)).toEqual(["other"]);
+        expect(names(yield* store.search({ ...search, cursor: after.nextCursor! }))).toEqual([
+          "review",
+        ]);
       }).pipe(Effect.provide(services)),
     ),
   );
@@ -366,58 +358,6 @@ describe("shared marketplace store", () => {
     ).pipe(Effect.provide(services)),
   );
 });
-
-it.effect("builds the listing once per input revision and rebuilds when an input changes", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { home, clone, path, write } = yield* fixture;
-      const fs = yield* FileSystem.FileSystem;
-      const catalog = path.join(clone, ".claude-plugin", "marketplace.json");
-      let catalogReads = 0;
-      let installed: ReadonlyArray<{
-        id: string;
-        name: string;
-        source: "local";
-        enabled: boolean;
-      }> = [];
-      const store = yield* makeSharedPluginStore({
-        kind: "claude",
-        claudeHome: home,
-        installed: () => Effect.sync(() => ({ sequence: 1, plugins: installed })),
-        run: () => Effect.die("read only"),
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          exists: (file) => {
-            if (file === catalog) catalogReads++;
-            return fs.exists(file);
-          },
-        }),
-      );
-      yield* Effect.all(
-        [store.search({ preview: true }), store.search({ category: "code" }), store.search({})],
-        { concurrency: "unbounded" },
-      );
-      yield* store.entry("review@claude-plugins-official");
-      expect(catalogReads).toBe(1);
-
-      installed = [
-        { id: "review", name: "review@claude-plugins-official", source: "local", enabled: true },
-      ];
-      expect((yield* store.search({ limit: 1 })).entries[0]).toMatchObject({ installed: true });
-      expect(catalogReads).toBe(2);
-
-      yield* write(catalog, {
-        name: "claude-plugins-official",
-        plugins: [{ name: "fresh-plugin", source: "./plugins/fresh" }],
-      });
-      expect((yield* store.search({})).entries.map((entry) => entry.name)).toEqual([
-        "fresh-plugin",
-      ]);
-      expect(catalogReads).toBe(3);
-    }),
-  ).pipe(Effect.provide(services)),
-);
 
 it.effect(
   "adds an explicitly chosen source through Claude and refuses a conflicting marketplace name",

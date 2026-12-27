@@ -22,13 +22,13 @@ import { T, useGT, useMessages } from "gt-react";
 import { Mic2Icon } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthSettingsWriteScope,
   voiceLanguageRequestFields,
-  type EnvironmentId,
   VOICE_TRANSCRIPTION_LANGUAGE_CODES,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voice";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { useChatGptDictation } from "./chatGptDictation";
 import { describeVoiceError } from "./voiceErrorPresentation";

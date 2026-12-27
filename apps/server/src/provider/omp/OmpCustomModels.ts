@@ -4,10 +4,10 @@ import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import {
   customModelImageInput,
-  type ProviderInstanceId,
   type CustomModel,
   type CustomModelProtocol,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -20,7 +20,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { OmpRpcProtocolError, type OmpRpcError } from "effect-omp-rpc/errors";
 
 import { customModelProviderId, type ResolvedModelConnection } from "../../customModels.ts";
@@ -29,7 +29,7 @@ import {
   customModelRuntimeChange,
   effectiveCustomModelReasoning,
 } from "../../customModelCapabilities.ts";
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type {
   CustomModelSettingsMethods,
   CustomModelSettingsSource,

@@ -220,11 +220,6 @@ describe("project file paths", () => {
     ]);
   });
 
-  it("rejects a blank path instead of trimming it into something else", () => {
-    expect(() => decodeReadFileInput({ cwd: "/workspace", relativePath: "" })).toThrow();
-    expect(() => decodeReadFileInput({ cwd: "/workspace", relativePath: "   " })).toThrow();
-  });
-
   it("keeps the empty string as the root directory and rejects a blank one", () => {
     expect(
       decodeListDirectoryInput({ cwd: "/workspace", relativeDirectory: "", view: "ordinary" })

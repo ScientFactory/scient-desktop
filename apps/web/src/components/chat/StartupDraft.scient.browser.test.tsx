@@ -1,12 +1,12 @@
 import "@fontsource-variable/inter";
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  ProjectId,
-  WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellStreamItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

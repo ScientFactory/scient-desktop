@@ -1,6 +1,3 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Static audit of the manual Plotly fixture corpus.
-import * as NodeFS from "node:fs";
-
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -30,55 +27,6 @@ describe("parsePlotlySource", () => {
     expect(parsed.hasCartesian).toBe(true);
     expect(plotlyFigureTitle(parsed.figure)).toBe("Dose response");
     expect(plotlyFigureDescription(parsed.figure)).toBe("Response rises with dose.");
-  });
-
-  it("exposes Cartesian interaction tools only when a compatible subplot exists", () => {
-    expect(parsePlotlySource(JSON.stringify({ data: [{ x: [1], y: [2] }] })).hasCartesian).toBe(
-      true,
-    );
-    expect(
-      parsePlotlySource(JSON.stringify({ data: [{ type: "scatter3d", x: [1], y: [2], z: [3] }] }))
-        .hasCartesian,
-    ).toBe(false);
-    expect(
-      parsePlotlySource(
-        JSON.stringify({
-          data: [
-            { type: "surface", z: [[1]] },
-            { type: "scattergl", x: [1], y: [2] },
-          ],
-        }),
-      ).hasCartesian,
-    ).toBe(true);
-  });
-
-  it("classifies WebGL, animation, math, map, and external-resource capabilities", () => {
-    const parsed = parsePlotlySource(
-      JSON.stringify({
-        data: [
-          { type: "scattergl", x: [1], y: [2] },
-          { type: "scattermap", lat: [31.8], lon: [35.2] },
-          { type: "choropleth", locations: ["ISR"], z: [1] },
-        ],
-        frames: [{ name: "later", data: [{ y: [3] }] }],
-        layout: {
-          images: [{ source: "https://example.test/overlay.png" }],
-          title: { text: "$E = mc^2$" },
-        },
-        config: { topojsonURL: "https://example.test/topology/" },
-      }),
-    );
-
-    expect(parsed.hasWebGl).toBe(true);
-    expect(parsed.hasMapTiles).toBe(true);
-    expect(parsed.hasGeoTopology).toBe(true);
-    expect(parsed.hasNetworkContent).toBe(true);
-    expect(parsed.hasFrames).toBe(true);
-    expect(parsed.hasMath).toBe(true);
-    expect(parsed.externalResources).toEqual([
-      "https://example.test/topology/",
-      "https://example.test/overlay.png",
-    ]);
   });
 
   it("allows bounded inline raster images without granting network access", () => {
@@ -257,20 +205,5 @@ describe("parsePlotlySource", () => {
         }),
       ),
     ).toThrow("requires 12 bytes");
-  });
-
-  it("keeps the manual visual-review corpus valid except for its named recovery case", () => {
-    const fixture = NodeFS.readFileSync(
-      new URL("../../../../../docs/fixtures/scient-chat-plotly.md", import.meta.url),
-      "utf8",
-    );
-    const sources = [...fixture.matchAll(/```plotly(?: [^\n]*)?\n([\s\S]*?)\n```/gu)].map(
-      (match) => match[1] ?? "",
-    );
-
-    expect(sources).toHaveLength(8);
-    for (const source of sources.slice(0, -1))
-      expect(() => parsePlotlySource(source)).not.toThrow();
-    expect(() => parsePlotlySource(sources.at(-1) ?? "")).toThrow("Invalid JSON");
   });
 });

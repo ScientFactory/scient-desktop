@@ -1,9 +1,12 @@
 // SCIENT-FORK:START — Scient Accounts: discover supported Accounts environments.
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { AccountsIcon } from "~/scient/accounts/AccountsIcon";
 import { accountsAvailability, accountsNeedYou } from "~/scient/accounts/accountsState";
 import { defaultAccountsEnvironmentIdAtom } from "~/scient/accounts/defaultAccountsEnvironment";
+// SCIENT-FORK:END
+// SCIENT-FORK:START — the MCP notice counts servers, not the projects that reported them.
+import { mcpFailureServerCount } from "~/scient/settings/mcpFailureServerCount";
 // SCIENT-FORK:END
 import {
   lazy,
@@ -174,7 +177,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
 // SCIENT-FORK:START — Voice settings need the desktop app.
 const settingsNavGroupsWithoutVoice = (hasSecretProvidersEnvironment: boolean) =>
   // SCIENT-FORK: the MCP gateway stays off, so T3's Tools page never joins the sidebar.
-  settingsNavGroups(hasSecretProvidersEnvironment, false).map((group) => ({
+  settingsNavGroups(hasSecretProvidersEnvironment).map((group) => ({
     ...group,
     paths: group.paths.filter((to) => isElectron || to !== "/settings/transcription"),
   }));
@@ -185,9 +188,7 @@ const settingsNavGroupsForPlatform = (hasSecretProvidersEnvironment: boolean) =>
     ? SETTINGS_NAV_GROUPS_WITH_SECRETS
     : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
 // Every page, so a page section list follows whichever page is open.
-const SETTINGS_NAV_ITEMS = SETTINGS_NAV_GROUPS_WITH_SECRETS.flatMap((group) =>
-  group.paths.map((to) => ({ to, label: SETTINGS_SECTION_LABELS[to] })),
-);
+const SETTINGS_NAV_PATHS = SETTINGS_NAV_GROUPS_WITH_SECRETS.flatMap((group) => group.paths);
 // SCIENT-FORK:END
 
 // Detail pages without a nav entry highlight the page that links to them.
@@ -234,7 +235,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const searchableItems = useAvailableSettingsSearchItems();
   const navGroups = settingsNavGroupsForPlatform(useHasSecretProvidersEnvironment());
-  const renderPageSections = useScientSettingsNavigation(pathname, SETTINGS_NAV_ITEMS);
+  const renderPageSections = useScientSettingsNavigation(pathname, SETTINGS_NAV_PATHS);
   // SCIENT-FORK:START — Scient Accounts: search follows server availability.
   const results = searchSettings(query, searchableItems, m).filter(
     (item) => item.to !== "/settings/accounts" || accountsAvailable,
@@ -535,11 +536,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
                   {mcpIssues.map(({ environmentId, label, failures }) => {
-                    const count = new Set(
-                      failures.map(({ definedBy, projectId, name }) =>
-                        JSON.stringify([definedBy, projectId, name]),
-                      ),
-                    ).size;
+                    // SCIENT-FORK:START — T3 counted an agent's own server once per project.
+                    const count = mcpFailureServerCount(failures);
+                    // SCIENT-FORK:END
                     const message = gt`${plural(
                       { count },
                       {

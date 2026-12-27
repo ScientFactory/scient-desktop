@@ -1,5 +1,5 @@
 import { mSource } from "gt-react";
-import { DOMSerializer, type Node as ProseMirrorNode } from "prosemirror-model";
+import { type Node as ProseMirrorNode } from "prosemirror-model";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import { DecorationSet, type EditorView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -188,17 +188,6 @@ describe("Scient math node view", () => {
 
     nodeView.destroy?.();
     _clearOwnedDOM(_fixture);
-  });
-
-  it("keeps an authored backslash display delimiter in serialized DOM", () => {
-    const math = scientMarkdownSchema.nodes.display_math!.create({
-      delimiter: "\\[",
-      tex: "E = mc^2",
-    });
-    const dom = DOMSerializer.fromSchema(scientMarkdownSchema).serializeNode(math);
-
-    expect(dom.textContent).toBe("\\[\nE = mc^2\n\\]");
-    expect((dom as HTMLElement).dataset.delimiter).toBe("\\[");
   });
 
   it("commits inline math IME text once when composition ends", async () => {

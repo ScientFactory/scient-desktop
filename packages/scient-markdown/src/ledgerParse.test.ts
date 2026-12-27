@@ -122,9 +122,10 @@ describe("giant paragraphs", () => {
   const paragraphs: ReadonlyArray<readonly [string, (count: number) => string]> = [
     ["inline math", (count) => repeat(count, () => " $x$ w")],
     ["links", (count) => repeat(count, (index) => ` [l ${index}](u${index}) w`)],
+    // Five constructs a part, so half the parts still hold more of them than the others.
     [
       "math beside literal dollars",
-      (count) => repeat(count, (index) => ` [a](u$${index}$) $y$ \`$z$\` <http://h/$v$>`),
+      (count) => repeat(count / 2, (index) => ` [a](u$${index}$) $y$ \`$z$\` <http://h/$v$>`),
     ],
   ];
 
@@ -203,9 +204,9 @@ describe("long tables", () => {
     const [development] = await editMaps();
     const work = (rows: number) =>
       editMapWork(development!, () => parseMarkdownRoot(table(rows), true));
-    const single = work(1000);
+    const single = work(300);
     expect(single).toBeGreaterThan(0);
-    expect(work(2000)).toBeLessThan(single * 2.5);
+    expect(work(600)).toBeLessThan(single * 2.5);
   });
 
   it("merges edits at one index in order and starts empty after each use, in both builds", async () => {

@@ -3,9 +3,9 @@ import {
   type AccountId,
   type AccountSummary,
   type AccountsSnapshot,
-  type BrowserProfileId,
   type BrowserProfileRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import * as Schema from "effect/Schema";
 
 /** What lost or changed its agent access; `all` once the global switch turns it off. */

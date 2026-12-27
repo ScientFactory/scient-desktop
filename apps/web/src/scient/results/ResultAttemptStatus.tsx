@@ -1,8 +1,8 @@
 import type {
   ComputeResultsAttemptOutputResult,
   ComputeResultLastAttempt,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizeTerminalOutput } from "@t3tools/shared/terminalOutput";
 import { T, useGT } from "gt-react";
 import { lazy, Suspense, useState } from "react";

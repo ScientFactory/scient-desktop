@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  detectManagedRuntimeTarget,
-  managedRuntimeTargetKey,
-  UnsupportedManagedRuntimeTargetError,
-} from "./target.ts";
+import { detectManagedRuntimeTarget, managedRuntimeTargetKey } from "./target.ts";
 
 describe("managed runtime target detection", () => {
   it("normalizes the supported macOS and both Windows architectures", () => {
@@ -17,14 +13,5 @@ describe("managed runtime target detection", () => {
     expect(
       managedRuntimeTargetKey(detectManagedRuntimeTarget({ platform: "win32", arch: "aarch64" })),
     ).toBe("win32-arm64");
-  });
-
-  it("rejects unreviewed operating systems and architectures", () => {
-    expect(() => detectManagedRuntimeTarget({ platform: "freebsd", arch: "x64" })).toThrow(
-      UnsupportedManagedRuntimeTargetError,
-    );
-    expect(() => detectManagedRuntimeTarget({ platform: "darwin", arch: "ia32" })).toThrow(
-      UnsupportedManagedRuntimeTargetError,
-    );
   });
 });

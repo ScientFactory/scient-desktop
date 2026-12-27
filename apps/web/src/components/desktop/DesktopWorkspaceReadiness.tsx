@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";

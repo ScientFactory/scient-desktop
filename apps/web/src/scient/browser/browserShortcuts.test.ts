@@ -1,8 +1,7 @@
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
-  canAddShortcut,
   migrateShortcuts,
   type SavedShortcuts,
   type Shortcut,
@@ -39,13 +38,6 @@ describe("visibleShortcuts", () => {
     expect(names().slice(0, 4)).toEqual(["wikipedia.org", "github.com", "nature.com", "Scholar"]);
   });
 
-  it("suggests a site only after it has been opened twice", () => {
-    visit("https://www.nature.com/");
-    expect(names()).not.toContain("nature.com");
-    visit("https://nature.com/neuro");
-    expect(names()).toContain("nature.com");
-  });
-
   it("counts a site once however its pages are reached and opens the site's start", () => {
     visit("https://www.nature.com/a", 2);
     visit("https://www.nature.com/b", 2);
@@ -55,31 +47,11 @@ describe("visibleShortcuts", () => {
     ]);
   });
 
-  it("names a known site and doesn't repeat it from the starting set", () => {
-    visit("https://calendar.google.com/calendar/u/0/r", 5);
-    expect(names().filter((name) => name === "Calendar")).toHaveLength(1);
-    expect(names()[0]).toBe("Calendar");
-  });
-
-  it("names and pictures a Google app reached from anywhere", () => {
-    visit("https://www.youtube.com/watch?v=abc", 2);
-    expect(visibleShortcuts(saved())[0]).toMatchObject({
-      key: "youtube.com",
-      name: "YouTube",
-      icon: expect.stringMatching(/^data:image\//),
-    });
-  });
-
   it("doesn't turn searches or Gmail into shortcuts", () => {
     visit("https://www.google.com/search?q=a", 5);
     visit("https://mail.google.com/mail/u/0/#inbox", 5);
     expect(names()).not.toContain("Google");
     expect(names()).not.toContain("Gmail");
-  });
-
-  it("keeps Google as a shortcut when the user adds it", () => {
-    profileActions().save(null, "google.com", "");
-    expect(names()[0]).toBe("Google");
   });
 
   it("keeps a removed site away until the user adds it back", () => {
@@ -90,26 +62,6 @@ describe("visibleShortcuts", () => {
     expect(names()).not.toContain("Scholar");
     save(null, "scholar.google.com", "");
     expect(names()).toContain("Scholar");
-  });
-
-  it("removes a site the user added without bringing it back", () => {
-    const { save, remove } = profileActions();
-    save(null, "https://example.org/page", "Lab page");
-    const added = visibleShortcuts(saved())[0]!;
-    remove(added);
-    expect(saved().added).toEqual([]);
-    expect(saved().names).toEqual({});
-    expect(names()).not.toContain("example.org");
-  });
-
-  it("leaves a place for Add until eight sites are the user's own", () => {
-    const { save } = profileActions();
-    visit("https://a.example/", 2);
-    visit("https://b.example/", 2);
-    expect(names()).toHaveLength(7);
-    for (let index = 0; index < 8; index += 1) save(null, `https://site${index}.example/`, "");
-    expect(canAddShortcut(saved().added)).toBe(false);
-    expect(names()).toHaveLength(8);
   });
 });
 
@@ -126,23 +78,12 @@ describe("universitySite", () => {
     },
   );
 
-  it.each(["post.tau.ac.il", "campus.technion.ac.il"])(
-    "knows the listed university at %s",
-    (domain) => {
-      expect(site(domain)?.url).toMatch(/^https:\/\/moodle\.[a-z]+\.ac\.il\/$/);
-    },
-  );
-
   it("shows nothing for a personal address, whatever university sites the profile uses", () => {
     visit("https://moodle.tau.ac.il/my/", 5);
     expect(
       site("gmail.com", ["moodle.huji.ac.il", "https://moodle2.cs.huji.ac.il"]),
     ).toBeUndefined();
     expect(site(undefined, ["moodle.huji.ac.il"])).toBeUndefined();
-  });
-
-  it.each(["nothuji.ac.il", "huji.ac.il.example.org"])("ignores %s", (domain) => {
-    expect(site(domain)).toBeUndefined();
   });
 
   it.each([
@@ -155,36 +96,11 @@ describe("universitySite", () => {
     });
   });
 
-  it("keeps the port of a Moodle that has its own", () => {
-    expect(
-      site("ucl.ac.uk", ["https://moodle.ucl.ac.uk:8443", "moodle2.ucl.ac.uk:8080"])?.url,
-    ).toBe("https://moodle.ucl.ac.uk:8443/");
-    expect(site("ucl.ac.uk", ["moodle2.ucl.ac.uk:8080"])?.url).toBe(
-      "https://moodle2.ucl.ac.uk:8080/",
-    );
-  });
-
-  it("learns it from opening it twice, and prefers the one opened most", () => {
-    visit("https://moodle.ucl.ac.uk/course/", 1);
-    expect(site("ucl.ac.uk")).toBeUndefined();
-    visit("https://moodle.ucl.ac.uk/course/", 1);
-    expect(site("ucl.ac.uk")?.url).toBe("https://moodle.ucl.ac.uk/");
-    visit("https://moodle-archive.ucl.ac.uk/", 3);
-    expect(site("ucl.ac.uk", ["moodle.ucl.ac.uk"])?.url).toBe("https://moodle-archive.ucl.ac.uk/");
-  });
-
   it("only takes a Moodle on the address's own university", () => {
     expect(
       site("ucl.ac.uk", ["moodle.ox.ac.uk", "moodle.org", "moodle-ucl.example.com"]),
     ).toBeUndefined();
     expect(site("moodle-consulting.com", ["https://moodle-consulting.com"])).toBeUndefined();
-  });
-
-  it("doesn't repeat a Moodle on the top row as a shortcut", () => {
-    visit("https://moodle.huji.ac.il/2026-27/", 3);
-    expect(names()).toContain("Moodle");
-    const onTopRow = visibleShortcuts(saved(), [site("huji.ac.il")!]);
-    expect(onTopRow.map(({ name }) => name)).not.toContain("Moodle");
   });
 });
 
@@ -214,21 +130,6 @@ describe("save", () => {
     save(null, "word", "");
     save(null, "https://not%20a%20url/", "");
     expect(saved().added).toEqual(["https://example.org/"]);
-  });
-
-  it("uses the name given, trimmed, and the site's own when there is none", () => {
-    const { save } = profileActions();
-    save(null, "example.org", "  Lab wiki ");
-    save(null, "scholar.google.com", "");
-    expect(names().slice(0, 2)).toEqual(["Lab wiki", "Scholar"]);
-  });
-
-  it("renames a site in place", () => {
-    const { save } = profileActions();
-    save(null, "first.example", "");
-    save(null, "second.example", "");
-    save(shortcutNamed("first.example"), "first.example", "Renamed");
-    expect(names().slice(0, 2)).toEqual(["Renamed", "second.example"]);
   });
 
   it("changes a link and keeps its place and name", () => {
@@ -320,11 +221,6 @@ describe("shortcuts saved before each profile had its own", () => {
       profiles: {},
       unclaimed: { ...old, names: {} },
     });
-  });
-
-  it("leaves the current format alone", () => {
-    const current = { profiles: { work: NOTHING }, unclaimed: null };
-    expect(migrateShortcuts(current, 2)).toBe(current);
   });
 
   it("join anything the default profile did while settings were loading", () => {

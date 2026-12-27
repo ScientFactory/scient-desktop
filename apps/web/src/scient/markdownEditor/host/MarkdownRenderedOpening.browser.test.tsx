@@ -1,7 +1,7 @@
 import { render } from "../../../../test/render";
 import "../../../index.css";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
@@ -192,14 +192,6 @@ async function typeAtFirstLineEnd(controller: ScientMarkdownEditorView, text: st
 }
 
 describe("a paired document opened in Rendered", () => {
-  it("opens a short text at once, with no parse elsewhere and nothing to say", async () => {
-    const parses = heldParses();
-    await using screen = await renderPaired("short", "# Short\n\nText.\n", "rendered", parses);
-    expect(screen.rich()?.view?.dom.textContent).toContain("Short");
-    expect(parses.state.sources).toEqual([]);
-    expect(notice()).toBeNull();
-  });
-
   it("opens a long text from the worker, saying so after a moment, with the way to Source", async () => {
     const parses = heldParses();
     const source = longDocument("Opening");

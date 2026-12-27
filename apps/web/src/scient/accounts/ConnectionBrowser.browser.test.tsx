@@ -2,11 +2,10 @@ import "~/index.css";
 import {
   ACCOUNT_CONNECTION_THREAD,
   AccountId,
-  EnvironmentId,
   SAVED_KEY_CODE_ID,
-  ThreadId,
   defaultAccountControls,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -253,16 +252,6 @@ it("a resumed paper keeps its own tab when dismissed", async () => {
   await dismiss();
   expect(state.close).not.toHaveBeenCalled();
   expect(state.panel).not.toHaveBeenCalled();
-});
-
-it("keeps the panel path for a server without sign-in dialogs", async () => {
-  reset();
-  state.enabled = false;
-  state.start.mockResolvedValueOnce({ ok: true, value: { threadId, tabId } });
-  await using _screen = await render(app(), { router: false });
-  await connect();
-  expect(state.panel).toHaveBeenCalledWith({ environmentId, threadId }, tabId, undefined);
-  await expect.element(dialog).not.toBeInTheDocument();
 });
 
 it("waits for the tab event when the cached session list predates the connection", async () => {

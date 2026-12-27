@@ -1,6 +1,6 @@
 "use client";
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 

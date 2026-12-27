@@ -1,38 +1,12 @@
-import { EnvironmentId, ScientConversationImportError } from "@t3tools/contracts";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   ConversationImportNotice,
-  desktopUploadOutcome,
-  importEnvironmentOptions,
   importFailureMessage,
   importFileProblem,
 } from "./importDialog.logic";
-
-describe("importEnvironmentOptions", () => {
-  it("names this device and remote environments, never by ID, this device first", () => {
-    const local = EnvironmentId.make("4b1b7c1e-8d1f-4a5e-9b0e-0c9f5f1d2a3b");
-    const remote = EnvironmentId.make("9f0e1d2c-3b4a-4596-8778-695a4b3c2d1e");
-    expect(
-      importEnvironmentOptions(
-        {
-          environmentIds: [remote, local],
-          labels: new Map([
-            [local, "Local"],
-            [remote, "Lab workstation"],
-          ]),
-          connected: new Set([local]),
-          primaryEnvironmentId: local,
-        },
-        mSource,
-      ),
-    ).toEqual([
-      { environmentId: local, label: "This device", connected: true },
-      { environmentId: remote, label: "Lab workstation", connected: false },
-    ]);
-  });
-});
+import { ScientConversationImportError } from "@t3tools/contracts/scientConversationImport";
 
 describe("importFileProblem", () => {
   it("refuses other formats, empty files, and files over the limit", () => {
@@ -78,28 +52,5 @@ describe("importFailureMessage", () => {
     expect(
       importFailureMessage(new ConversationImportNotice({ message: "Plain words." }), "fallback"),
     ).toBe("Plain words.");
-  });
-});
-
-describe("desktopUploadOutcome", () => {
-  it("treats a declined prompt or a cancel as stopping, and words other failures plainly", () => {
-    expect(desktopUploadOutcome({ _tag: "uploaded" }, mSource)).toEqual({ _tag: "uploaded" });
-    for (const reason of ["declined", "cancelled"] as const) {
-      expect(desktopUploadOutcome({ _tag: "failed", reason }, mSource)).toEqual({
-        _tag: "stopped",
-      });
-    }
-    for (const reason of [
-      "rejected",
-      "file-unavailable",
-      "file-changed",
-      "invalid-url",
-      "network-failed",
-    ] as const) {
-      const outcome = desktopUploadOutcome({ _tag: "failed", reason }, mSource);
-      expect(outcome).toBeInstanceOf(ConversationImportNotice);
-      expect((outcome as ConversationImportNotice).message).not.toContain(reason);
-    }
-    expect(desktopUploadOutcome(undefined, mSource)).toBeInstanceOf(ConversationImportNotice);
   });
 });

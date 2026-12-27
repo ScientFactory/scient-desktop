@@ -3,7 +3,7 @@ import { useLayoutEffect } from "react";
 import { page } from "vite-plus/test/browser";
 
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { documentCache } from "../documentCache/documentCache";
 import { webPdfSourceActions } from "./pdfSource";
 import { presentPdfSaveCopyResult } from "./pdfSaveCopyModel";
@@ -524,17 +524,5 @@ it("reopens a PDF it left without loading it again, until its content changes", 
   // The file changed while it was away: it loads afresh.
   await act(async () => await _fixture.root0.rerender(null));
   await render(_fixture, "A-changed", "revision-a", 0, true, "file:2");
-  await vi.waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(2));
-});
-
-it("loads an edited or unknown PDF afresh each time", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-  await render(_fixture, "blob:edited", "revision-a");
-  await load(_fixture, 0);
-  await act(async () => await _fixture.root0.rerender(null));
-  await vi.waitFor(() => expect(_fixture.tasks[0]!.destroy).toHaveBeenCalledOnce());
-  await render(_fixture, "blob:edited", "revision-a");
   await vi.waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(2));
 });

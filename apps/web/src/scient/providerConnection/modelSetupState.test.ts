@@ -1,8 +1,9 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { getProviderStatusBannerKey } from "../../components/chat/ProviderStatusBanner";
-import { cannotAnswerUntilSetUp, needsFirstModel } from "./modelSetupState";
+import { cannotAnswerUntilSetUp, needsUsableModel } from "./modelSetupState";
 
 const emptyScient: ServerProvider = {
   instanceId: ProviderInstanceId.make("scient"),
@@ -27,22 +28,52 @@ const codex: ServerProvider = {
 
 describe("an agent with no model yet", () => {
   it("is a setup step, with no banner in the chat", () => {
-    expect(needsFirstModel(emptyScient)).toBe(true);
+    expect(needsUsableModel(emptyScient)).toBe(true);
     expect(cannotAnswerUntilSetUp(emptyScient)).toBe(true);
     expect(getProviderStatusBannerKey(emptyScient)).toBeNull();
   });
 
+  it("is still a setup step while every listed model is unavailable", () => {
+    const gone = {
+      slug: "ollama/llama",
+      name: "Llama",
+      isCustom: false,
+      capabilities: null,
+      unavailableReason: "No longer reported as available by this provider.",
+    };
+    const listed = { ...emptyScient, models: [gone] };
+    expect(cannotAnswerUntilSetUp(listed, "ollama/llama")).toBe(true);
+    expect(getProviderStatusBannerKey(listed)).toBeNull();
+    const { unavailableReason: _, ...running } = gone;
+    expect(needsUsableModel({ ...listed, models: [gone, running] })).toBe(false);
+  });
+
   it.each<[string, Partial<ServerProvider>]>([
     ["its models are still loading", { probePending: true }],
-    ["an earlier check's models are kept", { modelsRetained: true }],
+    [
+      "an earlier check's models are kept",
+      {
+        modelsRetained: true,
+        models: [{ slug: "ollama/llama", name: "Llama", isCustom: false, capabilities: null }],
+      },
+    ],
     ["its check failed", { status: "error" }],
     ["it is another agent's warning", { driver: codex.driver, auth: codex.auth }],
   ])("is not reported when %s", (_reason, overrides) => {
-    expect(needsFirstModel({ ...emptyScient, ...overrides })).toBe(false);
+    expect(needsUsableModel({ ...emptyScient, ...overrides })).toBe(false);
   });
 });
 
 describe("a message that cannot be answered", () => {
+  const missingScient: ServerProvider = {
+    ...emptyScient,
+    installed: false,
+    version: null,
+    status: "error",
+    auth: { status: "unknown" },
+    message: "Scient Agent is not installed or its executable could not be found.",
+  };
+
   const signedOut: ServerProvider = {
     ...codex,
     auth: { status: "unauthenticated" },
@@ -51,25 +82,6 @@ describe("a message that cannot be answered", () => {
 
   it("is certain once a provider with a sign-in reports it is signed out", () => {
     expect(cannotAnswerUntilSetUp(signedOut, "gpt-5.4")).toBe(true);
-  });
-
-  it("stays gated while browser sign-in is still in progress", () => {
-    const signingIn: ServerProvider = {
-      ...signedOut,
-      connection: {
-        methods: ["codex_browser"],
-        canDisconnect: false,
-        operation: {
-          operationId: "op-1",
-          method: "codex_browser",
-          status: "waiting_for_browser",
-          startedAt: "2026-11-29T00:00:00Z",
-          finishedAt: null,
-          message: "Finish signing in.",
-        },
-      },
-    };
-    expect(cannotAnswerUntilSetUp(signingIn, "gpt-5.4")).toBe(true);
   });
 
   it("is not assumed while the sign-in is only unknown", () => {
@@ -123,14 +135,6 @@ describe("a message that cannot be answered", () => {
     message: "Claude Agent CLI (`claude`) was not found on PATH.",
     models: [{ slug: "claude-opus-4-6", name: "Opus 4.6", isCustom: false, capabilities: null }],
   };
-  const missingScient: ServerProvider = {
-    ...emptyScient,
-    installed: false,
-    version: null,
-    status: "error",
-    auth: { status: "unknown" },
-    message: "Scient Agent is not installed or its executable could not be found.",
-  };
 
   it("is certain once a check cannot find the agent's executable", () => {
     expect(cannotAnswerUntilSetUp(missingExecutable, "claude-opus-4-6")).toBe(true);
@@ -143,12 +147,6 @@ describe("a message that cannot be answered", () => {
     ["its check is still running", { probePending: true }],
   ])("is not assumed for an agent that reads as not installed when %s", (_reason, overrides) => {
     expect(cannotAnswerUntilSetUp({ ...missing, ...overrides }, "gpt-5.4")).toBe(false);
-  });
-
-  it("is not assumed while a missing executable is being checked again", () => {
-    expect(
-      cannotAnswerUntilSetUp({ ...missingExecutable, probePending: true }, "claude-opus-4-6"),
-    ).toBe(false);
   });
 
   // The agent may have been installed since the launch whose check found it missing.

@@ -41,7 +41,8 @@ export async function waitForLatexVisualTestReadiness(
           return false;
         return current;
       },
-      { timeout: context.task.timeout },
+      // Opening takes a few frames; the default 50 ms between checks was most of a mount.
+      { timeout: context.task.timeout, interval: 5 },
     );
     signal.throwIfAborted();
     // Only the abort sentinel is boolean, and throwIfAborted above prevents it escaping.

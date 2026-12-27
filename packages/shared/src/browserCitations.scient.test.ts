@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type BrowserCitation } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserCitation } from "@t3tools/contracts/fileCitations";
 import { describe, expect, it } from "vite-plus/test";
 import {
   collectComposerCitations,

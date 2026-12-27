@@ -1,6 +1,7 @@
 import { msg, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
-import type { AccountSummary, EnvironmentId } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { signInReturn, universitiesOf } from "@t3tools/shared/scientPaperLinks";
 import { useClientSettings } from "~/hooks/useSettings";
 import { toastManager } from "~/components/ui/toast";

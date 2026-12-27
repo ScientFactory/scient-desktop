@@ -1,6 +1,7 @@
 import { msg, useMessages } from "gt-react";
 import type { PdfSourceDescriptor, PdfTarget } from "@scientfactory/document-artifacts";
-import type { PdfCitation, ScopedThreadRef } from "@t3tools/contracts";
+import type { PdfCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { pdfCitationFits } from "@t3tools/shared/pdfCitations";
 import {
   use,

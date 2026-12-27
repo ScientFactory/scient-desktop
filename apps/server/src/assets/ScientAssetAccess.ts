@@ -12,7 +12,7 @@ import {
   AssetGeneratedDocumentAuthorityMismatchError,
   AssetGeneratedDocumentNotFoundError,
   type AssetResource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

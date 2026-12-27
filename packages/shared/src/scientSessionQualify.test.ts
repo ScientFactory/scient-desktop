@@ -1,4 +1,4 @@
-import type { SessionCookie } from "@t3tools/contracts";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { COPY_CASES, domainCookie, type QualifyJar } from "./scientSessionQualify.ts";

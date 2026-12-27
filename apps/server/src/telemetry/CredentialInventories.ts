@@ -5,7 +5,8 @@
  *
  * @module CredentialInventories
  */
-import type { AccountKeyRefusal, AccountSummary, CustomModelConnection } from "@t3tools/contracts";
+import type { AccountKeyRefusal, AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { CustomModelConnection } from "@t3tools/contracts/customModels";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

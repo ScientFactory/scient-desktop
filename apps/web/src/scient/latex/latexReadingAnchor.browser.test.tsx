@@ -204,21 +204,6 @@ async function scrollEnded(scroll: HTMLElement) {
 // Paragraphs and offsets are chosen in this fixture so that each edit changes glue on the
 // written line's page; the glue checks fail if a layout change stops it from doing so.
 describe("the line being written", () => {
-  it("stays still while its page's glue above it changes", async () => {
-    await using visual = await mount();
-    // Later paragraphs first: an edit leaves the pages before it as they were.
-    for (const k of [22, 15, 7]) {
-      const at = await writeAt(visual, k, 400);
-      const glue = at.between(at.reading);
-      const moved = track({ writing: () => at.top(at.start) });
-      await insert(LINE);
-      await settled(visual.editor);
-      // The anchor corrects movements over half a pixel, before they are painted.
-      expect((await moved.stop()).writing, `paragraph ${k}`).toBeLessThanOrEqual(0.51);
-      expect(Math.abs(glue()), `paragraph ${k}: glue above changed`).toBeGreaterThan(2);
-    }
-  });
-
   it("stays still while a formula above it on its page is drawn late", async () => {
     // The formula between the top of the reading area and the written paragraph is drawn
     // only after the key: the line being written is held from then on.

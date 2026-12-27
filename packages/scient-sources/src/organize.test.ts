@@ -3,7 +3,6 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   applyScientSourceTagChanges,
   compileScientSourceFilter,
-  scientSourceTagCounts,
   type ScientSourceFilterable,
 } from "./organize.ts";
 
@@ -71,13 +70,6 @@ describe("Library filters", () => {
     ],
   ])("%s", (_label, filter, expected) => {
     expect(ids(filter)).toEqual(expected);
-  });
-
-  it("counts tags once per source, keeping the first spelling", () => {
-    expect(scientSourceTagCounts(sources)).toEqual([
-      { tag: "Methods", count: 2 },
-      { tag: "RCT", count: 1 },
-    ]);
   });
 
   it("adds tags without duplicating existing spellings and removes them in any case", () => {

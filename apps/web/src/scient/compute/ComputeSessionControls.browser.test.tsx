@@ -2,9 +2,9 @@ import { render } from "../../../test/render";
 import {
   ComputeSessionGeneration,
   ComputeSessionId,
-  EnvironmentId,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

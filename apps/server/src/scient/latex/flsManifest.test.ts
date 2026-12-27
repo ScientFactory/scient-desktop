@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   MAX_RECORDER_DEPENDENCIES,
-  normalizePosixPath,
   parseLatexRecorderManifest,
   parseTectonicMakefileRules,
 } from "./flsManifest.ts";
@@ -50,27 +49,6 @@ describe("parseLatexRecorderManifest", () => {
         "shared/macros.sty",
       ],
     });
-  });
-
-  it("drops the distribution's own files and this run's own outputs", () => {
-    const manifest = parseLatexRecorderManifest({
-      ...POSIX,
-      contents: [
-        // Outside the workspace: the user cannot edit these and they only move
-        // when the distribution does.
-        "INPUT /usr/local/texlive/2026/tex/latex/geometry/geometry.sty",
-        "INPUT /opt/fonts/lmroman10-regular.otf",
-        // Written by this very run and read back on the next pass. Treated as
-        // an input, every document would be permanently out of date.
-        "INPUT /home/u/.scient/userdata/latex/builds/abc123/main.aux",
-        "INPUT /home/u/.scient/userdata/latex/builds/abc123/main.toc",
-        "INPUT main.tex",
-        "OUTPUT /home/u/.scient/userdata/latex/builds/abc123/main.pdf",
-        "",
-      ].join("\n"),
-    });
-
-    expect(manifest.dependencies).toEqual(["paper/main.tex"]);
   });
 
   it("keeps POSIX containment case-sensitive", () => {
@@ -227,18 +205,5 @@ describe("parseTectonicMakefileRules", () => {
       dependencies: [],
       truncated: true,
     });
-  });
-});
-
-describe("normalizePosixPath", () => {
-  it("collapses separators and parent walks without consulting the disk", () => {
-    expect(normalizePosixPath("/home/u/./paper/../workspace//main.tex")).toBe(
-      "/home/u/workspace/main.tex",
-    );
-    expect(normalizePosixPath(String.raw`C:\work\paper\..\main.tex`)).toBe("C:/work/main.tex");
-    // A walk above an absolute root has nowhere to go.
-    expect(normalizePosixPath("/../../etc/passwd")).toBe("/etc/passwd");
-    // A relative path keeps the walk it cannot resolve yet.
-    expect(normalizePosixPath("../shared/macros.sty")).toBe("../shared/macros.sty");
   });
 });

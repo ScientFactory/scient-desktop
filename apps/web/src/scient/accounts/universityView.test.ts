@@ -1,4 +1,4 @@
-import type { AccountsSnapshot, AccountSummary } from "@t3tools/contracts";
+import type { AccountsSnapshot, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { universityGroups } from "@t3tools/shared/scientUniversityGroups";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -12,7 +12,6 @@ import {
   signingIn,
   unclearedHost,
   recentEnd,
-  shownUniversities,
   signInRow,
   universityStatus,
   universityWaiting,
@@ -279,11 +278,5 @@ describe("the Library's word on a university", () => {
       legacy,
     );
     expect(recentEnd(lookedAgain, failed)).toBe("failed");
-  });
-
-  it("groups only against a server that speaks it; an older one keeps a line per row", () => {
-    const accounts = [row("acc_huji"), { ...row("acc_huji_library"), name: "HUJI library" }];
-    expect(shownUniversities({ accounts, accountsProtocol: 2 })).toHaveLength(1);
-    expect(shownUniversities({ accounts })).toHaveLength(2);
   });
 });

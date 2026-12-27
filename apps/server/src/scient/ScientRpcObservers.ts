@@ -2,10 +2,10 @@
  * Keep every Scient RPC behind shared scope checks and instrumentation. Group subsets must still
  * satisfy the shared payload/result contract.
  */
-import type { EnvironmentAuthorizationError } from "@t3tools/contracts";
+import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
-import type { RpcGroup } from "effect/rpc";
+import type * as RpcGroup from "effect/rpc/RpcGroup";
 
 export interface ScientRpcObservers {
   readonly observeRpcEffect: <A, E, R>(

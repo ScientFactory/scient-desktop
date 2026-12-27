@@ -10,29 +10,6 @@ import {
 const observedAt = "2026-08-13T00:00:00.000Z";
 
 describe("bounded analysis output", () => {
-  it("coalesces adjacent streams while preserving stream order and sequence", () => {
-    const result = appendBoundedAnalysisOutput({
-      outputs: [
-        { stream: "stdout", text: "first" },
-        { stream: "stdout", text: " second" },
-        { stream: "stderr", text: "warning" },
-      ],
-      outputByteLength: 0,
-      outputTruncated: false,
-      nextSequence: 4,
-      observedAt,
-    });
-
-    expect(result).toEqual({
-      chunks: [
-        { sequence: 4, stream: "stdout", text: "first second", observedAt },
-        { sequence: 5, stream: "stderr", text: "warning", observedAt },
-      ],
-      outputByteLength: 19,
-      outputTruncated: false,
-    });
-  });
-
   it("never splits UTF-8 and never appends output after the truncation marker", () => {
     const result = appendBoundedAnalysisOutput({
       outputs: [

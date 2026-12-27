@@ -2,7 +2,7 @@ import type {
   ScientSourcesJoinDifferenceRow,
   ScientSourcesJoinDifferences,
   ScientSourcesOrganizeResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { msg, select, part, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

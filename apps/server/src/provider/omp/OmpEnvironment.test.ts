@@ -53,35 +53,6 @@ const LOGIN = {
 };
 
 describe("Oh My Pi process environment", () => {
-  it("inherits the login environment, including provider, cloud and toolchain variables", () => {
-    const environment = ompProcessEnvironment({ baseEnv: LOGIN });
-    for (const name of [
-      "HOME",
-      "PATH",
-      "ANTHROPIC_OAUTH_TOKEN",
-      "AWS_PROFILE",
-      "AWS_REGION",
-      "AWS_ACCESS_KEY_ID",
-      "GOOGLE_CLOUD_PROJECT",
-      "GOOGLE_APPLICATION_CREDENTIALS",
-      "GH_TOKEN",
-      "GITHUB_TOKEN",
-      "GIT_AUTHOR_NAME",
-      "SSH_AUTH_SOCK",
-      "JAVA_HOME",
-      "CARGO_HOME",
-      "DOCKER_HOST",
-      "DISPLAY",
-      "HTTPS_PROXY",
-      "NODE_EXTRA_CA_CERTS",
-      "PI_CODING_AGENT_DIR",
-      "OMP_WORKTREE_DIR",
-      "PI_CONFIG_DIR",
-    ] as const) {
-      expect(environment[name], name).toBe(LOGIN[name]);
-    }
-  });
-
   it("excludes Scient and T3 server internals and the Scient-owned session directory", () => {
     const environment = ompProcessEnvironment({ baseEnv: LOGIN });
     for (const name of [

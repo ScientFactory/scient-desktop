@@ -33,12 +33,22 @@ const MAX_TEXT_BYTES = 64 * 1024;
 const MAX_DIRECTORY_ENTRIES = 64;
 const MAX_DISCOVERED_RUNTIMES = 48;
 
-function nodeKind(path: string): "file" | "directory" | null {
+/** An app execution alias, as the Microsoft Store installs `python.exe`, in a WindowsApps folder. */
+const WINDOWS_APP_ALIAS = /\\Microsoft\\WindowsApps\\(?:[^\\]+\\)?[^\\]+\.exe$/iu;
+
+function nodeKind(path: string, platform: NodeJS.Platform): "file" | "directory" | null {
   try {
     const stat = NodeFS.statSync(path);
     return stat.isFile() ? "file" : stat.isDirectory() ? "directory" : null;
   } catch {
-    return null;
+    // Windows cannot open an app execution alias as a file, so following it fails with EACCES,
+    // yet starting it runs the app. Without this the Store's `python` on PATH was never found.
+    if (platform !== "win32" || !WINDOWS_APP_ALIAS.test(path)) return null;
+    try {
+      return NodeFS.lstatSync(path).isSymbolicLink() ? "file" : null;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -143,17 +153,17 @@ export const makeNodeRuntimeDiscoveryHost = (
   platform: NodeJS.Platform,
   environment: Readonly<Record<string, string | undefined>>,
 ): RuntimeDiscoveryHost => ({
-  kind: (path) => (isQuarantined(path) ? null : nodeKind(path)),
+  kind: (path) => (isQuarantined(path) ? null : nodeKind(path, platform)),
   isDanglingLink: (path) => {
     if (isQuarantined(path)) return false;
     try {
-      return NodeFS.lstatSync(path).isSymbolicLink() && nodeKind(path) === null;
+      return NodeFS.lstatSync(path).isSymbolicLink() && nodeKind(path, platform) === null;
     } catch {
       return false;
     }
   },
   isExecutable: (path) => {
-    if (isQuarantined(path) || nodeKind(path) !== "file") return false;
+    if (isQuarantined(path) || nodeKind(path, platform) !== "file") return false;
     if (platform === "win32") return true;
     try {
       NodeFS.accessSync(path, NodeFS.constants.X_OK);
@@ -258,6 +268,7 @@ const ORIGINS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\/Cellar\/|\/Caskroom\/|\/opt\/homebrew\/|\/linuxbrew\//u, "Homebrew"],
   [/\/Library\/Frameworks\/Python\.framework\//u, "python.org"],
   [/\/AppData\/Local\/Programs\/Python\//iu, "python.org"],
+  [/\/WindowsApps\//iu, "Microsoft Store"],
   [/\/Library\/Frameworks\/R\.framework\//u, "CRAN"],
   [/\/\.pyenv\//u, "pyenv"],
   [/\/\.asdf\//u, "asdf"],
@@ -306,7 +317,45 @@ export function versionedEntries(
     .map((entry) => pathModule(context.platform).join(directory, entry));
 }
 
+const STORE_PYTHON_PACKAGE = /^PythonSoftwareFoundation\.Python\./iu;
+/** Python's own install manager puts the same `python.exe` alias in WindowsApps. */
+const PYTHON_MANAGER_PACKAGE = /^PythonSoftwareFoundation\.PythonManager_/iu;
+
+/**
+ * The Store Python package an executable belongs to, by package name and publisher. Its aliases
+ * cannot be resolved, and the registry names the package's own folder, so without this one Store
+ * Python is listed once per path. `python.exe` on PATH is that package's when nothing else could
+ * own it; otherwise it keeps its path, since listing a Python twice beats hiding one.
+ */
+function storePythonPackage(context: DiscoveryContext, executable: string): string | null {
+  const parts = executable.split("\\");
+  const apps = parts.findLastIndex((part) => part.toLowerCase() === "windowsapps");
+  if (apps === -1) return null;
+  const folder = parts.length - apps === 3 ? parts[apps + 1]! : null;
+  if (folder === null) {
+    const local = context.environment.LOCALAPPDATA;
+    const packages =
+      local === undefined ? [] : context.host.readDirectory(NodePath.win32.join(local, "Packages"));
+    const installed = packages.filter((entry) => STORE_PYTHON_PACKAGE.test(entry));
+    return installed.length === 1 && !packages.some((entry) => PYTHON_MANAGER_PACKAGE.test(entry))
+      ? storePythonPackageKey(installed[0]!)
+      : null;
+  }
+  return STORE_PYTHON_PACKAGE.test(folder) ? storePythonPackageKey(folder) : null;
+}
+
+/** A package's full name is `Name_Version_Architecture_Resource_Publisher`, its family `Name_Publisher`. */
+function storePythonPackageKey(folder: string): string {
+  const fields = folder.split("_");
+  return `store:${fields[0]}_${fields.at(-1)}`.toLowerCase();
+}
+
 function identity(context: DiscoveryContext, executable: string, keepPath: boolean): string {
+  // An entry with a problem keeps its path, so it never stands in for a Python that works.
+  if (context.platform === "win32" && !keepPath) {
+    const store = storePythonPackage(context, executable);
+    if (store !== null) return store;
+  }
   const resolved = keepPath ? executable : (context.host.realPath(executable) ?? executable);
   return context.platform === "win32" ? resolved.toLowerCase() : resolved;
 }

@@ -1,9 +1,6 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  type ComputeCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ComputeCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { mSource } from "gt-react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";

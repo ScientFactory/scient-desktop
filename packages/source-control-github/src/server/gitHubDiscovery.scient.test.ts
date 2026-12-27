@@ -1,4 +1,5 @@
-import { ServerSettings, VcsProcessTimeoutError } from "@t3tools/contracts";
+import { ServerSettings } from "@t3tools/contracts/settings";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";

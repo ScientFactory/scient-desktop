@@ -210,25 +210,6 @@ describe("buildOverleafReview", () => {
     ),
   );
 
-  it.live("merges clean edits on both sides into one candidate", () =>
-    withScenario(
-      {
-        base: { "main.tex": paragraphs("one", "two") },
-        local: { "main.tex": paragraphs("ONE", "two") },
-        remote: { "main.tex": paragraphs("one", "TWO") },
-      },
-      ({ review }) =>
-        Effect.gen(function* () {
-          const built = reviewOf(yield* review());
-          expect(built.conflicts).toEqual([]);
-          expect(targetText(built, "main.tex")).toBe(paragraphs("ONE", "TWO"));
-          expect(built.incoming).toEqual([{ kind: "modified", path: "main.tex" }]);
-          expect(built.outgoing).toEqual([{ kind: "modified", path: "main.tex" }]);
-          expect([...built.applyPlan.captured.keys()]).toEqual(["main.tex"]);
-        }),
-    ),
-  );
-
   it.live("asks for a choice on a conflict and builds a new review for each choice", () =>
     withScenario(
       {

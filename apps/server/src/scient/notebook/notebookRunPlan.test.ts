@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import type { NotebookCellView } from "@t3tools/contracts";
+import type { NotebookCellView } from "@t3tools/contracts/scientNotebook";
 
 import { planNotebookRun } from "./notebookRunPlan.ts";
 

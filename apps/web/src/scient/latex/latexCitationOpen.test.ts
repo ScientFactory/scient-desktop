@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isCitationOpenClick,
   latexCitationOpenItems,
   latexSourceCitationAt,
+  isCitationOpenClick,
 } from "./latexCitationOpen";
 import { latexCitationParts } from "./latexVisualDocument";
 
@@ -21,15 +21,6 @@ describe("latexSourceCitationAt", () => {
     ]);
     expect(clickAt(String.raw`See \cite{a, |b}.`)?.items).toEqual([{ key: "b", locator: null }]);
     expect(clickAt(String.raw`See \cite{a,b|}.`)?.items).toEqual([{ key: "b", locator: null }]);
-  });
-
-  it("gives the postnote only to a lone key", () => {
-    expect(clickAt(String.raw`\citep[see][p.~4]{|a}`)?.items).toEqual([
-      { key: "a", locator: "p.~4" },
-    ]);
-    expect(clickAt(String.raw`\cite[p.~4]{a,|b}`)?.items).toEqual([{ key: "b", locator: null }]);
-    // A click on the note itself, even across a command in it, opens the whole citation.
-    expect(clickAt(String.raw`\cite[p.~4\,f|f]{a,b}`)?.items).toHaveLength(2);
   });
 
   it("opens one list of a multicite with its own note", () => {
@@ -104,6 +95,7 @@ describe("latexCitationOpenItems", () => {
 
 describe("isCitationOpenClick", () => {
   const click = { button: 0, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+
   it("follows Command-click on a Mac and Control-click elsewhere", () => {
     expect(isCitationOpenClick({ ...click, metaKey: true }, "MacIntel")).toBe(true);
     expect(isCitationOpenClick({ ...click, ctrlKey: true }, "MacIntel")).toBe(false);

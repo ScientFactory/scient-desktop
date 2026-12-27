@@ -11,21 +11,21 @@ import {
   AccountSite,
   AccountSummary,
   AccountsError,
-  BrowserProfileId,
   EnvironmentVariableName,
   PaperAsked,
   PaperItem,
   PaperItemState,
   PaperVersion,
-  PreviewTabId,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { WorkspaceBindingResolver } from "../../projectScope/WorkspaceBindingResolver.ts";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import { ScientOperation, type OperationDefinition } from "../../../mcp/ScientOperationTool.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 
@@ -485,15 +485,20 @@ const connectorAdd = metadata(
     failure: AccountsError,
     dependencies: [...connectorDependencies, OrchestratorMcpService, SecretRequests],
     description:
-      "Add by catalog name, MCP URL or .mcpb/.zip path. This tool requests keys and sign-in app details privately. Never ask in chat. Use scient_connector_setup for missing settings and scient_connector_control for sign-in.",
+      "Add by catalog name, MCP URL, .mcpb/.zip path or command. Asks for keys and sign-in app details privately. Never ask in chat. Then scient_connector_setup for missing settings, scient_connector_control for sign-in.",
     parameters: Schema.Struct({
       from: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+      args: Schema.optional(Schema.Array(Schema.String)).annotate({
+        description: "Runs `from` as a program.",
+      }),
+      values: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String))).annotate({
+        description: "Program variables or URL headers. null asks for a key.",
+      }),
       scope: Schema.optional(Schema.Literals(["project", "all"])).annotate({
         description: "This project or all (default).",
       }),
       accountLabel: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
-        description:
-          "Give a second hosted connection a distinct label. With project scope this project switches to it. With all, both accounts may be available together.",
+        description: "Names a second hosted account. Project scope switches this project to it.",
       }),
     }),
     success: Schema.Struct({

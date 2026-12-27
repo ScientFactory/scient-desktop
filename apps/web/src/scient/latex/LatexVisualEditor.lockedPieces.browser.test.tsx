@@ -14,13 +14,16 @@ import "./scient-latex.css";
 
 const mount = (source: string) => mountVisual("browser-locked-pieces", source);
 
+// Every kind of piece, all removed by one rule: the two keys take turns. After \twocolumn the
+// next paragraph is inside the column layout, so that piece is reached from the one before it.
 const pieces = [
-  ["\\nocite{*}", "switch"],
-  ["\\vspace{1em}", "spacing"],
-  ["\\clearpage", "pagebreak"],
-  ["\\bibliographystyle{plain}", "documentCommand"],
-  ["\\twocolumn", "columnMode"],
+  ["\\nocite{*}", "switch", "Backspace"],
+  ["\\vspace{1em}", "spacing", "Delete"],
+  ["\\clearpage", "pagebreak", "Backspace"],
+  ["\\bibliographystyle{plain}", "documentCommand", "Delete"],
+  ["\\twocolumn", "columnMode", "Backspace"],
 ] as const;
+const around = (piece: string) => doc(`Before the piece.\n\n${piece} % kept\n\nAfter the piece.`);
 
 /** The caret on the paragraph before or after the piece, then the arrow that selects it. */
 async function selectPiece(editor: Editor, key: "Backspace" | "Delete") {
@@ -38,14 +41,11 @@ async function selectPiece(editor: Editor, key: "Backspace" | "Delete") {
   await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
 }
 
-describe.each(pieces)("the small locked piece %s (%s)", (piece, kind) => {
-  const original = doc(`Before the piece.\n\n${piece} % kept\n\nAfter the piece.`);
-
-  // After \twocolumn the next paragraph is inside the column layout, so the piece is
-  // reached from the paragraph before it.
-  it.each(kind === "columnMode" ? (["Backspace"] as const) : (["Backspace", "Delete"] as const))(
-    "%s removes exactly its bytes in one Undo step, and a held key never does",
-    async (key) => {
+describe("a small locked piece", () => {
+  it.each(pieces)(
+    "%s (%s): %s removes exactly its bytes in one Undo step, and a held key never does",
+    async (piece, kind, key) => {
+      const original = around(piece);
       await using visual = await mount(original);
       const { editor } = visual;
       await selectPiece(editor, key);
@@ -67,7 +67,8 @@ describe.each(pieces)("the small locked piece %s (%s)", (piece, kind) => {
   );
 
   it("copies its source as text and as the HTML part's text", async () => {
-    await using visual = await mount(original);
+    const piece = "\\nocite{*}";
+    await using visual = await mount(around(piece));
     const { editor } = visual;
     await selectPiece(editor, "Backspace");
     expect(editor.state.selection).toBeInstanceOf(NodeSelection);

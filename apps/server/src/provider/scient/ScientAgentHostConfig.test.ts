@@ -9,26 +9,6 @@ import {
   writeScientAgentHostConfig,
 } from "./ScientAgentHostConfig.ts";
 
-it("turns computer control on with the full-access answer to foreground control, and lets goals continue", () => {
-  assert.strictEqual(
-    scientAgentHostConfigText({ computerControl: true, imageGeneration: true }),
-    [
-      "# Scient writes this file for the agent it runs and replaces it when settings change.",
-      "computer:",
-      "  enabled: true",
-      "tools:",
-      "  commandNotices: false",
-      "  approval:",
-      "    computer.control: allow",
-      "generate_image:",
-      "  enabled: true",
-      "goal:",
-      "  continuationModes: [interactive, rpc]",
-      "",
-    ].join("\n"),
-  );
-});
-
 it("turns computer control off without granting anything", () => {
   const text = scientAgentHostConfigText({ computerControl: false, imageGeneration: false });
   assert.notInclude(text, "enabled: true");

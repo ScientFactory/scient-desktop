@@ -1,6 +1,6 @@
 import "../../index.css";
 
-import { MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts";
+import { MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts/project";
 import { PODCAST_MP3_KBPS } from "@t3tools/shared/podcastDocument";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

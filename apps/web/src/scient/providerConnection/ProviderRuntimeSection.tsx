@@ -1,13 +1,13 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  type EnvironmentId,
-  type ProviderManagedRuntimeAction,
-  type ProviderRuntimeOperation,
-  type ProviderRuntimePlan,
-  type ProviderRuntimeSummary,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderManagedRuntimeAction,
+  ProviderRuntimeOperation,
+  ProviderRuntimePlan,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -23,7 +23,7 @@ import {
   XIcon,
 } from "lucide-react";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useContext, useEffect, useRef, useState } from "react";
 import { ManagedInstallContext } from "./onboardingSignIn";
 

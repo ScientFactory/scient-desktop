@@ -2,12 +2,13 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const DRAFT = "Fix login";
@@ -50,7 +51,7 @@ test(
   async ({ t3, app, screen }) => {
     const project = await t3.project("demo", { "title-agent.mjs": ACP });
     const instanceId = ProviderInstanceId.make("scenario-title-agent");
-    const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
+    const settingsPath = NodePath.join(T3_HOME, SCENARIO_STATE_DIR, "settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     try {
       await runPromise(

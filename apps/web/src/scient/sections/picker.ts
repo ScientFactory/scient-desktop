@@ -1,4 +1,4 @@
-import type { ThreadSection } from "@t3tools/contracts";
+import type { ThreadSection } from "@t3tools/contracts/settings";
 
 import {
   GENERAL_SECTION_GROUP_ID,

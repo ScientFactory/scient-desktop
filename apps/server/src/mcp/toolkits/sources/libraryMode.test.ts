@@ -20,13 +20,13 @@ import {
 import { readScientSourcesOrganization } from "@scientfactory/scient-sources/collections";
 import {
   attachScientSourcePdf,
-  createSourceImportOperation,
   importScientSource,
   listScientSourceRecords,
   readScientSourceRecord,
 } from "@scientfactory/scient-sources/store";
 import { writeScientSourceFullText } from "@scientfactory/scient-sources/full-text-store";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -69,13 +69,11 @@ import {
   syncScientBibliographyForInvocation,
 } from "./handlers.ts";
 import { ScientSourcesProjectRegistry } from "./outside.ts";
-import { importZoteroForInvocation } from "./zoteroHandlers.ts";
 import { textPdf } from "../../../scient/annotations/annotationTestUtils.ts";
 import {
   extractSourcePdfFullText,
   indexSourceFullText,
 } from "../../../scient/sources/SourceFullText.ts";
-import { libraryImportPinInstance } from "../../../scient/sources/LibraryImportPins.ts";
 
 // Public abstract services answer as for an unknown DOI (HTTP 404); any other request is an escape.
 const metadataRequests = vi.hoisted(() => ({ abstracts: [] as string[], escaped: [] as string[] }));
@@ -810,87 +808,6 @@ describe("Sources tools on the library backend", () => {
             fixture,
           ),
         ).toMatchObject({ results: [{ outcome: "exact", sourceId }] });
-    }),
-  );
-
-  it.effect("an attachment only My Library has says why it cannot be read", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      const { sourceId } = yield* Effect.promise(async () => {
-        const imported = await importScientSource({
-          root: fixture.root,
-          operationId: NodeCrypto.randomUUID(),
-          candidate: candidate("scan"),
-        });
-        return imported.record!;
-      });
-      for (const change of [{ action: "pin", sourceId }, { action: "move-back" }] as const)
-        yield* run(organizeLibrarySourcesForInvocation({ change }), fixture);
-      const attachmentId = yield* Effect.promise(async () => {
-        const pdfPath = NodePath.join(fixture.base, "scan.pdf");
-        await NodeFSP.writeFile(pdfPath, textPdf([[""]]));
-        const attached = await attachScientSourcePdf({
-          root: fixture.library,
-          sourceId,
-          expectedRevision: (await readScientSourceRecord(fixture.library, sourceId))!.revision,
-          pdfPath,
-          fileName: "scan.pdf",
-        });
-        return attached.record.attachments[0]!.attachmentId;
-      });
-      expect(
-        yield* run(readScientSourceTextForInvocation({ sourceId, attachmentId }), fixture),
-      ).toEqual({ outcome: "no-text", attachmentId });
-    }),
-  );
-
-  it.effect("a Zotero import goes on only for the project it began in", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      const other = NodePath.join(fixture.base, "zotero-other");
-      const runId = "agent_zotero_large";
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(other);
-        await initializeScientProject({ root: other });
-        await ensureScientLibrary(fixture.libraryRoot);
-        await createSourceImportOperation({
-          root: fixture.library,
-          operationId: runId,
-          adapter: "zotero",
-          itemKeys: ["ABCD2345"],
-          pinInstanceId: await libraryImportPinInstance(fixture.library, fixture.root),
-          run: { runId, part: 1, remaining: 1, scope: { kind: "library" } },
-        });
-      });
-      const options = { others: { other: { title: "Other", root: other } } };
-      const goOn = (projectId: string) =>
-        run(importZoteroForInvocation({ runId, projectId }), fixture, options).pipe(
-          Effect.match({ onFailure: ({ message }) => message, onSuccess: () => "went on" }),
-        );
-      expect(yield* goOn("other")).toContain("adds to another project");
-      expect(yield* goOn("project-sources-library")).not.toContain("adds to another project");
-      expect(yield* Effect.promise(() => readScientProjectPins(other))).toEqual([]);
-    }),
-  );
-
-  it.effect("an empty project's list says how much of the whole Library the request matches", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      yield* Effect.promise(async () => {
-        await libraryRecord(fixture, "sepsis", { title: "Sepsis outcomes" });
-        await libraryRecord(fixture, "stroke", { title: "Stroke prevention" });
-      });
-      expect(yield* run(listScientSourcesForInvocation({}), fixture)).toMatchObject({
-        records: [],
-        total: 0,
-        libraryTotal: 2,
-      });
-      expect(
-        yield* run(listScientSourcesForInvocation({ query: "sepsis" }), fixture),
-      ).toMatchObject({ records: [], total: 0, libraryTotal: 1 });
-      const everything = yield* run(listScientSourcesForInvocation({ scope: "library" }), fixture);
-      expect(everything.total).toBe(2);
-      expect(everything).not.toHaveProperty("libraryTotal");
     }),
   );
 

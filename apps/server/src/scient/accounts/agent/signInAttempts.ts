@@ -5,7 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import * as Semaphore from "effect/Semaphore";
-import type { AccountId, PreviewTabId } from "@t3tools/contracts";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 
 import type { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import type { SignInSubmission } from "../signIn/decision.ts";

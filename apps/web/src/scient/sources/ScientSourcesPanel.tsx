@@ -15,13 +15,12 @@ import {
   scientSourcesMayBeVersions,
   type ScientSourceIdentifierAddItem,
 } from "@scientfactory/scient-sources";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourceDetailResult,
   ScientSourcesFileImportResult,
   ScientSourcesOverviewResult,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import {
   AlertCircle,
   ArrowDownUp,

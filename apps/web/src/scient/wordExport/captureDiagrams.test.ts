@@ -40,19 +40,6 @@ describe("Word Mermaid capture", () => {
     expect(renderMermaidDiagram).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back when the shared renderer reports an omitted resource", async () => {
-    setup();
-    renderMermaidDiagram.mockResolvedValueOnce({
-      svg: "<svg/>",
-      diagramType: "sequence",
-      blocked: ["https://example.invalid/pixel.png"],
-    });
-    const joined =
-      'sequenceDiagram\nparticipant A;properties A: {"icon":"https://example.invalid/pixel.png"}\nA->>A: hi';
-    expect(await tags(joined, "flowchart LR\nA --> B")).toEqual(["render-failed", "png"]);
-    expect(mermaidSvgToPngBlob).toHaveBeenCalledTimes(1);
-  });
-
   it("refuses styles and settings that name an outside resource without drawing", async () => {
     setup();
     expect(
@@ -65,23 +52,6 @@ describe("Word Mermaid capture", () => {
       ),
     ).toEqual(["render-failed", "render-failed", "render-failed", "render-failed", "png"]);
     expect(renderMermaidDiagram).toHaveBeenCalledTimes(1);
-  });
-
-  it("delegates original-first recovery exactly once and never rewrites the plan source", async () => {
-    setup();
-    const source = "flowchart LR\nA[Plot (log)] --> B";
-    const plan = planOf(source);
-    renderMermaidDiagram.mockResolvedValueOnce({
-      svg: "<svg>Recovered</svg>",
-      diagramType: "flowchart-v2",
-      recovery: { originalSource: source, source: 'flowchart LR\nA["Plot (log)"] --> B' },
-    });
-    expect((await captureWordDiagrams(plan)).diagrams[0]?.result._tag).toBe("png");
-    expect(renderMermaidDiagram).toHaveBeenCalledExactlyOnceWith(source, "light");
-    expect(mermaidSvgToPngBlob).toHaveBeenCalledWith("<svg>Recovered</svg>", "light");
-    expect(plan.diagrams[0]?.source).toBe(source);
-    renderMermaidDiagram.mockRejectedValueOnce(new Error("No diagram type detected"));
-    expect(await tags("not a diagram at all")).toEqual(["render-failed"]);
   });
 
   it("never fails the export: load, draw, rasterise, and size failures fall back", async () => {

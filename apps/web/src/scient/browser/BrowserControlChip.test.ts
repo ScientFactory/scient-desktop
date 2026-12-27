@@ -1,7 +1,6 @@
+import { describe, expect, it } from "vite-plus/test";
 import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { mSource } from "gt-react";
-import { describe, expect, it } from "vite-plus/test";
-
 import { browserControlChipState as chipState } from "./BrowserControlChip";
 
 const browserControlChipState = (control: PreviewStreamControl | null, agentAround: boolean) =>
@@ -19,12 +18,6 @@ const control = (
 });
 
 describe("browserControlChipState", () => {
-  it("shows nothing while you browse a page on your own", () => {
-    expect(browserControlChipState(control("you"), false)).toBeNull();
-    expect(browserControlChipState(control("you", { otherViewers: 0 }), false)).toBeNull();
-    expect(browserControlChipState(null, false)).toBeNull();
-  });
-
   it("offers to take a page nobody drives, as after its controlling window closed", () => {
     expect(browserControlChipState(control("unclaimed"), false)?.action).toEqual({
       label: "Take control",

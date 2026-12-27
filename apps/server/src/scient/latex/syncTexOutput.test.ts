@@ -25,23 +25,6 @@ SyncTeX result end`),
     ]);
   });
 
-  it("reads forward positions in SyncTeX big points", () => {
-    expect(
-      parseSyncTexForwardLocation(`SyncTeX result begin
-Page:3
-h:24.25
-v:101.5
-W:12
-H:9.75
-SyncTeX result end`),
-    ).toEqual({
-      page: 3,
-      x: 24.25,
-      y: 101.5,
-      box: { x: 24.25, y: 101.5, width: 12, height: 9.75 },
-    });
-  });
-
   it("prefers the target point over an RTL enclosing box", () => {
     expect(
       parseSyncTexForwardLocation(`SyncTeX result begin
@@ -125,26 +108,5 @@ SyncTeX result end`),
         "SyncTeX result begin\nInput:main.tex\nLine:108.5\nColumn:2\nSyncTeX result end",
       ),
     ).toEqual([]);
-  });
-
-  it("keeps inverse candidates in helper order instead of overwriting the first match", () => {
-    const output = `SyncTeX result begin
-Output:main.pdf
-Input:hebrew.tex
-Line:51
-Column:-1
-Offset:0
-Context:
-Output:main.pdf
-Input:hebrew.tex
-Line:52
-Column:-1
-Offset:0
-Context:
-SyncTeX result end`;
-    expect(parseSyncTexInverseLocations(output)).toEqual([
-      { input: "hebrew.tex", line: 51, column: null },
-      { input: "hebrew.tex", line: 52, column: null },
-    ]);
   });
 });

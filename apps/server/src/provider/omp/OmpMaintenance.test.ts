@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import type { ProviderMaintenanceResolutionContext } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -99,20 +101,6 @@ describe("Oh My Pi latest release lookup", () => {
     expect(parseOmpFormulaVersion('class Omp < Formula\n  version "18.4.0-rc.1"\n')).toBeNull();
     expect(parseOmpFormulaVersion("not ruby")).toBeNull();
   });
-
-  it.effect("reads npm latest for package-manager and standalone installs", () =>
-    Effect.gen(function* () {
-      const requests: string[] = [];
-      const version = yield* lookup(
-        installation("/usr/local/bin/omp"),
-        { [OMP_NPM_LATEST_URL]: () => Response.json({ version: "18.3.2" }) },
-        requests,
-        yield* ProviderLatestVersions.make(),
-      );
-      expect(version).toBe("18.3.2");
-      expect(requests).toEqual([OMP_NPM_LATEST_URL]);
-    }),
-  );
 
   it.effect("reads the can1357/tap formula for Homebrew installs", () =>
     Effect.gen(function* () {

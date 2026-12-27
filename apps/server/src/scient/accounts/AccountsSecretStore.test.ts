@@ -1,12 +1,14 @@
 import { expect, it } from "@effect/vitest";
 import {
   CustomModelError,
-  DEFAULT_SERVER_SETTINGS,
-  ProviderInstanceId,
   type CustomModelConnection,
   type CustomModelsSettings,
-} from "@t3tools/contracts";
-import { Effect, Option, Redacted } from "effect";
+} from "@t3tools/contracts/customModels";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import {
   customModelSecretName,
   prepareCustomModelSave,

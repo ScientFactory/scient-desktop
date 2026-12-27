@@ -9,13 +9,7 @@ export {
 } from "./sourceLedger.ts";
 export {
   applyUserMarkdownSource,
-  beginMarkdownSave,
-  confirmMarkdownSave,
   createMarkdownDocumentSession,
-  receiveExternalMarkdownSource,
-  rebaseLocalMarkdownDraft,
-  resolveMarkdownConflictWithDisk,
-  resolveMarkdownConflictWithLocal,
   setMarkdownDocumentMode,
   type MarkdownDocumentMode,
   type MarkdownDocumentSession,
@@ -23,9 +17,7 @@ export {
   type MarkdownSaveIntent,
 } from "./session.ts";
 export type {
-  MarkdownAuthorizedCurrentReview,
   MarkdownPersistenceFailureKind,
-  MarkdownPersistenceOptions,
   MarkdownPersistenceReadResult,
   MarkdownPersistenceSnapshot,
   MarkdownExternalUpdate,

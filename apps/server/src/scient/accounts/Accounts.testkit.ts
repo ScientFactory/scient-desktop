@@ -3,17 +3,11 @@ import { makeCliPasswordStores } from "./CliPasswordStores.ts";
 import * as NodeCrypto from "node:crypto";
 import {
   AccountId,
-  AuthSessionId,
-  RpcClientId,
-  type ClientActivityLease,
-  type HostPowerSnapshot,
   AccountsError,
-  BUILT_IN_BROWSER_PROFILES,
   defaultAccountControls,
   type AccountActivityEntry,
   type AccountHandoff,
   type AccountNeedsYou,
-  type BrowserProfileId,
   type AccountSignInAttempt,
   type AccountSignInEnd,
   type AccountSaveInput,
@@ -21,9 +15,23 @@ import {
   type AccountSummary,
   type BrowserProfileChoices,
   type BrowserProfileRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
+import type { ClientActivityLease, HostPowerSnapshot } from "@t3tools/contracts/background";
+import {
+  BUILT_IN_BROWSER_PROFILES,
+  type BrowserProfileId,
+} from "@t3tools/contracts/browserProfile";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { Context, DateTime, Deferred, Effect, Layer, Option, Redacted, Ref, Stream } from "effect";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import { ServerSecretStore, SecretStorePersistError } from "../../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { ClientActivityLeases } from "./clientLeases.ts";

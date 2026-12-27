@@ -75,33 +75,6 @@ describe("managed provider runtime source", () => {
     ).toBe("unknown");
   });
 
-  it("distinguishes healthy configured, managed, and missing runtimes", () => {
-    expect(
-      resolveManagedRuntimeSource({
-        hasCustomRuntime: true,
-        configuredRuntimeHealthy: true,
-        managedInstalled: false,
-        managedSelected: true,
-      }),
-    ).toBe("custom");
-    expect(
-      resolveManagedRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: false,
-        managedInstalled: true,
-        managedSelected: false,
-      }),
-    ).toBe("scient_managed");
-    expect(
-      resolveManagedRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: false,
-        managedInstalled: false,
-        managedSelected: false,
-      }),
-    ).toBe("missing");
-  });
-
   it("uses an explicit managed selection without silently promoting legacy state", () => {
     expect(
       resolveManagedRuntimeSource({

@@ -4,10 +4,8 @@ import type {
   OrchestrationV2PlanArtifact,
   OrchestrationV2Run,
   OrchestrationV2ThreadShell,
-  PlanId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { PlanId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 /** Status and consumption change at acceptance; the selected plan content does not. */
 export const sourcePlanFingerprint = (

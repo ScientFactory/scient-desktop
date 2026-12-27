@@ -5,13 +5,15 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
   AccountId,
-  CloudEngineBindingFields,
-  ProjectId,
   isSpeechAccountOrigin,
   acceptsSpeechKey,
+} from "@t3tools/contracts/scient/accounts";
+import {
+  CloudEngineBindingFields,
   type CloudDictationChoice,
   type SpeechKeyCandidate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -161,7 +163,7 @@ export class CloudEngines extends Context.Service<
         provider: "openai" | "xai" | "openrouter";
         text: string;
         speaker: "first" | "second";
-        language?: import("@t3tools/contracts").PodcastLanguage;
+        language?: import("@t3tools/contracts/scient/chatGptDictation").PodcastLanguage;
       },
       agent?: AccountSessionScope,
       /** One narration's passages share this, so each account's use is logged once per job. */

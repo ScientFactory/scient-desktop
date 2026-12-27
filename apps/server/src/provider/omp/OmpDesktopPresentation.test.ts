@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ompMessageUsage, ompStatsUsage, ompTodoSteps } from "./OmpDesktopPresentation.ts";
+import { ompMessageUsage, ompStatsUsage } from "./OmpDesktopPresentation.ts";
 
 describe("OMP desktop observations", () => {
   it("keeps cache tokens in context occupancy and rejects invalid counters", () => {
@@ -29,26 +29,5 @@ describe("OMP desktop observations", () => {
         { usedTokens: 60, maxTokens: 200, cost: { amount: 1, currency: "USD" } },
       ),
     ).toMatchObject({ usedTokens: 60, maxTokens: 200, cost: { amount: 1.5, currency: "USD" } });
-  });
-
-  it("preserves phase and blocked/abandoned meaning in the shared todo statuses", () => {
-    expect(
-      ompTodoSteps([
-        {
-          name: "Phase",
-          tasks: [
-            { content: "Await review", status: "blocked", blocker: "Owner input" },
-            { content: "Discarded", status: "abandoned" },
-          ],
-        },
-      ]),
-    ).toMatchObject([
-      { text: "Phase: Await review (blocked: Owner input)", status: "pending" },
-      { text: "Phase: Discarded (abandoned)", status: "completed" },
-    ]);
-    expect(
-      ompTodoSteps([{ name: "Phase", tasks: [{ content: "Unknown", status: "new_state" }] }]),
-    ).toBeUndefined();
-    expect(ompTodoSteps([])).toEqual([]);
   });
 });

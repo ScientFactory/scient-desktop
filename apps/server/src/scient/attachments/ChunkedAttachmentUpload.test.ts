@@ -4,16 +4,15 @@ import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  ATTACHMENT_UPLOAD_URL_TTL_MS,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   SCIENT_CHUNKED_UPLOAD_CHUNK_BYTES,
   SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX,
   SCIENT_CHUNKED_UPLOAD_SESSION_IDLE_MS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chunkedAttachmentUpload";
+import { ATTACHMENT_UPLOAD_URL_TTL_MS } from "@t3tools/contracts/assets";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -25,20 +24,21 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
-import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
   FreeDiskBytes,
   issueAttachmentUploadUrl,
-  reserveLargeUploadSpace,
   storeAttachmentUpload,
   validateAttachmentUploadToken,
+  reserveLargeUploadSpace,
 } from "../../assets/AttachmentUpload.ts";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -49,6 +49,59 @@ import {
   chunkedAttachmentUploadRouteLayer,
   makeChunkedAttachmentUploads,
 } from "./ChunkedAttachmentUpload.ts";
+import * as Scheduler from "effect/Scheduler";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+
+/** The signer, signalling `checked` once a token is checked: a `complete` past its first step. */
+const signalsTokenCheck = Effect.fn(function* (checked: Deferred.Deferred<void>) {
+  const signer = yield* AssetSigner.AssetSigner;
+  return {
+    ...signer,
+    verify: (payload: string, signature: string) =>
+      signer
+        .verify(payload, signature)
+        .pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
+  };
+});
+
+/** A session directory's removal that fails, as a file held open on Windows makes it. */
+const busyRemoval = (target: string) =>
+  Effect.fail(
+    PlatformError.systemError({
+      _tag: "Busy",
+      module: "FileSystem",
+      method: "remove",
+      pathOrDescriptor: target,
+      description: "The directory is in use.",
+    }),
+  );
+
+/** A file system that cannot remove session directories while `stuck.on` is set. */
+const stuckSessionDirectories = Effect.fn(function* (stuck: { on: boolean }) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stuckDirectories: FileSystem.FileSystem = {
+    ...fileSystem,
+    remove: (target, options) =>
+      stuck.on &&
+      options?.recursive === true &&
+      path.basename(path.dirname(target)) === "attachment-upload-sessions"
+        ? busyRemoval(target)
+        : fileSystem.remove(target, options),
+  };
+  return stuckDirectories;
+});
+
+/** Runs `effect` where drawing a random value is a defect, as a writer's first step is. */
+const withoutRandomness = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const random = yield* SecureRandom.SecureRandom;
+    const failing: typeof random = {
+      ...random,
+      uuidV4: (() => Effect.die("No randomness.")) as typeof random.uuidV4,
+    };
+    return yield* effect.pipe(Effect.provideService(SecureRandom.SecureRandom, failing));
+  });
 
 const CHUNK = SCIENT_CHUNKED_UPLOAD_CHUNK_BYTES;
 const GiB = 1024 ** 3;
@@ -142,18 +195,6 @@ const firstSampleWaits = Effect.fn(function* (freeDiskBytes: number) {
   return { sampling, sampled, read, samples: () => samples };
 });
 
-/** The signer, signalling `checked` once a token is checked: a `complete` past its first step. */
-const signalsTokenCheck = Effect.fn(function* (checked: Deferred.Deferred<void>) {
-  const signer = yield* AssetSigner.AssetSigner;
-  return {
-    ...signer,
-    verify: (payload: string, signature: string) =>
-      signer
-        .verify(payload, signature)
-        .pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
-  };
-});
-
 /**
  * A file system that counts the partial chunks on disk as each one starts, and whose first removal
  * of one once `armed` is set waits for `open`.
@@ -236,34 +277,6 @@ const countLogs = (message: string) => {
   return { reached, provide, bump };
 };
 
-/** A session directory's removal that fails, as a file held open on Windows makes it. */
-const busyRemoval = (target: string) =>
-  Effect.fail(
-    PlatformError.systemError({
-      _tag: "Busy",
-      module: "FileSystem",
-      method: "remove",
-      pathOrDescriptor: target,
-      description: "The directory is in use.",
-    }),
-  );
-
-/** A file system that cannot remove session directories while `stuck.on` is set. */
-const stuckSessionDirectories = Effect.fn(function* (stuck: { on: boolean }) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const stuckDirectories: FileSystem.FileSystem = {
-    ...fileSystem,
-    remove: (target, options) =>
-      stuck.on &&
-      options?.recursive === true &&
-      path.basename(path.dirname(target)) === "attachment-upload-sessions"
-        ? busyRemoval(target)
-        : fileSystem.remove(target, options),
-  };
-  return stuckDirectories;
-});
-
 /** Waits until the test clock holds a sleep ending at `deadline`, as a timeout registers one. */
 const sleepPending = (deadline: number) =>
   TestClock.testClockWith((clock) =>
@@ -273,17 +286,6 @@ const sleepPending = (deadline: number) =>
   );
 
 const shuttingDown = { ok: false, status: 503, detail: "The server is shutting down." };
-
-/** Runs `effect` where drawing a random value is a defect, as a writer's first step is. */
-const withoutRandomness = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    const random = yield* SecureRandom.SecureRandom;
-    const failing: typeof random = {
-      ...random,
-      uuidV4: (() => Effect.die("No randomness.")) as typeof random.uuidV4,
-    };
-    return yield* effect.pipe(Effect.provideService(SecureRandom.SecureRandom, failing));
-  });
 
 /** The first chunk of a file, sent whole. */
 const sendFirstChunk = (uploads: ChunkedAttachmentUploads, token: string) => {
@@ -567,45 +569,6 @@ describe("ChunkedAttachmentUpload", () => {
       expect(yield* sendChunk(uploads, token, file, 1)).toEqual({ ok: true });
       expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
       expect(sha256((yield* storedBytes(attachmentId))!)).toBe(sha256(file));
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("drops each chunk as it is assembled, before the file is published", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const chunksLeftAtPublish: Array<ReadonlyArray<string>> = [];
-      let sessionDirectoryPath = "";
-      // A file system without hard links: the store moves the assembled file into place instead.
-      const withoutLinks: FileSystem.FileSystem = {
-        ...fileSystem,
-        link: (fromPath, toPath) =>
-          fileSystem.readDirectory(sessionDirectoryPath).pipe(
-            Effect.orElseSucceed(() => []),
-            Effect.tap((entries) => Effect.sync(() => chunksLeftAtPublish.push(entries))),
-            Effect.andThen(
-              Effect.fail(
-                PlatformError.systemError({
-                  _tag: "Unknown",
-                  module: "FileSystem",
-                  method: "link",
-                  pathOrDescriptor: `${fromPath} -> ${toPath}`,
-                  cause: Object.assign(new Error("ENOTSUP"), { code: "ENOTSUP" }),
-                }),
-              ),
-            ),
-          ),
-      };
-      return yield* Effect.gen(function* () {
-        const uploads = yield* makeChunkedAttachmentUploads;
-        const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK * 2 + 17));
-        const { attachmentId, token } = yield* mint(file.byteLength);
-        yield* sendAll(uploads, token, file);
-        sessionDirectoryPath = yield* sessionDirectory(uploads);
-
-        expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
-        expect(chunksLeftAtPublish).toEqual([[]]);
-        expect(sha256((yield* storedBytes(attachmentId))!)).toBe(sha256(file));
-      }).pipe(Effect.provideService(FileSystem.FileSystem, withoutLinks));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

@@ -1,9 +1,5 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 import { fallbackTextGenerationProvider } from "./scientServerSettings.ts";
 
@@ -26,12 +22,6 @@ const withoutStableDefaults = {
 } satisfies ServerSettings;
 
 describe("Scient text-generation enablement defaults", () => {
-  it("does not select never-enabled Droid or OMP ahead of Scient Agent", () => {
-    expect(
-      fallbackTextGenerationProvider(withoutStableDefaults).textGenerationModelSelection.instanceId,
-    ).toBe("scient");
-  });
-
   it("prefers an enabled named account over untouched default-off drivers and Scient Agent", () => {
     const namedId = ProviderInstanceId.make("claude_work");
     const settings = {

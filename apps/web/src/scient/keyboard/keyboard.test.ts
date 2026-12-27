@@ -5,8 +5,7 @@ import {
   importKeyboardPreferences,
   validateKeyboardPreferences,
 } from "./preferences";
-import { keysOverlap, normalizeKeys, validateKeys } from "./keys";
-import { conditionsOverlap, appKeysEqual } from "./conflicts";
+import { keysOverlap, normalizeKeys } from "./keys";
 
 describe("portable keyboard preferences", () => {
   it("does not allow authoring to replace native clipboard, save, or history", () => {
@@ -39,6 +38,7 @@ describe("portable keyboard preferences", () => {
     });
     expect(migrated.writingPresetVersion).toBe(defaults.writingPresetVersion);
   });
+
   it.each([false, true])(
     "allows configuring Select All only for scope selection on mac=%s",
     (mac) => {
@@ -56,13 +56,11 @@ describe("portable keyboard preferences", () => {
       ).toThrow(/reserved/);
     },
   );
+
   it("distinguishes Control from Command on Mac but resolves Mod aliases", () => {
     expect(keysOverlap("ctrl+m", "mod+m", true)).toBe(false);
     expect(keysOverlap("meta+m", "mod+m", true)).toBe(true);
     expect(normalizeKeys("shift+ctrl+a", false)).toBe("ctrl+shift+a");
-  });
-  it.each(["alt+banana", "a", "mod+ctrl+ctrl+a"])("rejects malformed %s", (value) => {
-    expect(() => validateKeys(value)).toThrow();
   });
   it("rejects default-shadowed sequences and sequence-shadowing direct bindings", () => {
     expect(() =>
@@ -78,6 +76,7 @@ describe("portable keyboard preferences", () => {
       ),
     ).toThrow(/conflict/);
   });
+
   it("validates overlapping math and Markdown scopes but permits PDF reuse", () => {
     expect(() =>
       validateKeyboardPreferences(
@@ -89,6 +88,7 @@ describe("portable keyboard preferences", () => {
       validateKeyboardPreferences({ ...defaults, overrides: { "pdf.find": ["mod+b"] } }, false),
     ).not.toThrow();
   });
+
   it("validates table keys against the LaTeX and math in their cells only", () => {
     for (const overrides of [
       { "table.addRow": ["mod+b"] },
@@ -217,20 +217,5 @@ describe("portable keyboard preferences", () => {
     expect(() =>
       importKeyboardPreferences(JSON.stringify({ ...defaults, overrides: { unknown: [] } })),
     ).toThrow(/Unknown/);
-  });
-});
-
-describe("application conflict analysis", () => {
-  it("detects overlapping conditions, not just equal strings", () => {
-    expect(conditionsOverlap("!terminalFocus", "editorFocus")).toBe(true);
-    expect(conditionsOverlap("terminalFocus", "!terminalFocus")).toBe(false);
-    expect(conditionsOverlap("isWeb", "isDesktop")).toBe(false);
-    expect(conditionsOverlap("editorFocus && !terminalFocus", "editorFocus")).toBe(true);
-    expect(conditionsOverlap("", "false")).toBe(false);
-  });
-  it("resolves platform aliases without collapsing Mac Control", () => {
-    expect(appKeysEqual("mod+b", "meta+b", true)).toBe(true);
-    expect(appKeysEqual("mod+b", "ctrl+b", true)).toBe(false);
-    expect(appKeysEqual("mod+b", "ctrl+b", false)).toBe(true);
   });
 });

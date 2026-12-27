@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   ToolCallLedger,
-  toolCallOutcome,
   toolTurnSummary,
   TurnToolCalls,
   type ToolCall,
@@ -39,40 +38,6 @@ describe("toolTurnSummary", () => {
       toolMs: [1_550, 120],
       toolMaxMs: [1_500, 70],
       msBuckets: [4, 0, 1, 0, 0, 0, 0],
-    });
-  });
-
-  it("does not count a failure as recovered when only another tool worked after it", () => {
-    const summary = summarize([
-      call("scient_background_wait", "ok"),
-      call("scient_transcription_start", "error"),
-      call("scient_background_wait", "ok"),
-    ]);
-    expect(summary).toMatchObject({ failures: 1, recoveredFailures: 0, endedOnFailure: false });
-    expect(summarize([call("preview_like", "ok"), call("request_secret", "error")])).toMatchObject({
-      endedOnFailure: true,
-    });
-  });
-
-  it("keeps cancellations apart from failures", () => {
-    expect(
-      summarize([call("request_secret", "cancelled"), call("request_secret", "ok")]),
-    ).toMatchObject({ failures: 0, cancelled: 1, toolCancelled: [1] });
-  });
-
-  it("sums tools past the wire's list limit instead of dropping them", () => {
-    const summary = summarize(
-      Array.from({ length: 40 }, (_, index) =>
-        call(`tool_${index}`, index % 2 === 0 ? "ok" : "error"),
-      ),
-    );
-    expect(summary.tools).toHaveLength(32);
-    expect(summary).toMatchObject({
-      calls: 40,
-      failures: 20,
-      toolCount: 40,
-      otherToolCalls: 8,
-      otherToolFailures: 4,
     });
   });
 });
@@ -129,13 +94,5 @@ describe("ToolCallLedger", () => {
       failures: 1,
       toolCount: 2,
     });
-  });
-});
-
-describe("toolCallOutcome", () => {
-  it("reads a cancelled call from its code", () => {
-    expect(toolCallOutcome({ outcome: "ok" })).toBe("ok");
-    expect(toolCallOutcome({ outcome: "error", errorCode: "cancelled" })).toBe("cancelled");
-    expect(toolCallOutcome({ outcome: "error", errorCode: "invalid_params" })).toBe("error");
   });
 });

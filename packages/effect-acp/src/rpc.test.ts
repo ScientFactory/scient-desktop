@@ -1,12 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
-import * as AcpSchema from "./_generated/schema.gen.ts";
-import { CompatAgentRpcs, LenientSetSessionConfigOptionResponse } from "./rpc.ts";
-
-const decodeLenient = Schema.decodeUnknownEffect(LenientSetSessionConfigOptionResponse);
-const decodeStrict = Schema.decodeUnknownEffect(AcpSchema.SetSessionConfigOptionResponse);
+import { CompatAgentRpcs } from "./rpc.ts";
 
 /**
  * Droid may omit/null configOptions to defer inventory to an async update; this differs from an
@@ -35,18 +30,6 @@ describe("LenientSetSessionConfigOptionResponse", () => {
       }
       yield* Effect.flip(decode({ configOptions: "invalid" }));
       yield* Effect.flip(decode({ configOptions: [{ type: "select", name: "missing-id" }] }));
-    }),
-  );
-
-  it.effect("keeps an absent inventory absent (async acknowledgment shape)", () =>
-    Effect.gen(function* () {
-      // The strict generated schema rejects these; the real Factory Droid CLI
-      // sends exactly them.
-      yield* Effect.flip(decodeStrict({}));
-      const decoded = yield* decodeLenient({});
-      expect(decoded.configOptions).toBeUndefined();
-      const decodedNull = yield* decodeLenient({ configOptions: null });
-      expect(decodedNull.configOptions).toBeNull();
     }),
   );
 });

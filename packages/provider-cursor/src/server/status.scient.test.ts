@@ -1,4 +1,4 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";

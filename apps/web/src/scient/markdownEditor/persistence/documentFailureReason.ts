@@ -8,7 +8,7 @@ import {
   ProjectRenameFileError,
   ProjectWriteFileError,
   type ProjectFilePublicationOutcome,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 

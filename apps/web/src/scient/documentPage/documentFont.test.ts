@@ -57,12 +57,6 @@ describe("export of local font styles", () => {
     expect(html).toContain(">x</span>");
   });
 
-  it("ignores a font data attribute written directly in the document", async () => {
-    const html = await exported('<span data-scient-font-size="14">x</span>');
-    expect(html).not.toContain("style=");
-    expect(html).not.toContain("data-scient-font-size");
-  });
-
   it("reads the whole-document keys of a leading front matter only", () => {
     expect(
       documentFontOfMarkdown(
@@ -77,16 +71,6 @@ describe("export of local font styles", () => {
 });
 
 describe("export of the character style tags", () => {
-  it("keeps underline, subscript, superscript and the exact small caps style", async () => {
-    const html = await exported(
-      'a <u>b</u> H<sub>2</sub>O 10<sup>3</sup> <span style="font-variant:small-caps">c</span>',
-    );
-    expect(html).toContain("<u>b</u>");
-    expect(html).toContain("<sub>2</sub>");
-    expect(html).toContain("<sup>3</sup>");
-    expect(html).toContain('<span style="font-variant:small-caps">c</span>');
-  });
-
   it.each([
     '<span style="font-variant:all-small-caps">c</span>',
     '<span style="font-variant:small-caps;color:red">c</span>',

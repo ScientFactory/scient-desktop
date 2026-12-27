@@ -1,4 +1,4 @@
-import { PdfCitation } from "@t3tools/contracts";
+import { PdfCitation } from "@t3tools/contracts/fileCitations";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

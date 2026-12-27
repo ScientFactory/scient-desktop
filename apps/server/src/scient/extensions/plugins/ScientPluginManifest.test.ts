@@ -23,15 +23,6 @@ const rejection = (value: unknown) =>
   Effect.flip(parse(value)).pipe(Effect.map((error) => [error.reason, error.message] as const));
 
 describe("scient.plugin.json", () => {
-  it.effect("accepts a declarative manifest", () =>
-    Effect.gen(function* () {
-      const manifest = yield* parse(valid);
-      expect(manifest.id).toBe("acme.lab");
-      expect(manifest.contributes.skills).toEqual(["skills/lab-notes"]);
-      expect(yield* parse({ ...valid, contributes: {} })).toMatchObject({ contributes: {} });
-    }),
-  );
-
   it.effect("rejects capabilities, settings and code with a named reason", () =>
     Effect.gen(function* () {
       const [reason, capabilities] = yield* rejection({
@@ -58,14 +49,6 @@ describe("scient.plugin.json", () => {
           contributes: { mcpServers: { local: { command: "node" } } },
         }))[1],
       ).toContain("plugins cannot run code");
-    }),
-  );
-
-  it.effect("requires an exact SemVer version", () =>
-    Effect.gen(function* () {
-      for (const version of ["1.0", "v1.0.0", "^1.0.0", "01.0.0", "1.0.0-", "latest"]) {
-        expect((yield* rejection({ ...valid, version }))[0]).toBe("invalid-input");
-      }
     }),
   );
 

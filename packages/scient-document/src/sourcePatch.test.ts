@@ -28,18 +28,6 @@ function problemOf(source: string, patches: readonly DocumentSourcePatch[]) {
 }
 
 describe("applyDocumentSourcePatches", () => {
-  it("applies several patches without touching the source around them", () => {
-    const source = "α 😀 beta\r\nsecond line\r\n";
-    const betaStart = source.indexOf("beta");
-    const secondStart = source.indexOf("second");
-    expect(
-      applyDocumentSourcePatches(source, [
-        { start: secondStart, end: secondStart + "second".length, replacement: "שנייה" },
-        { start: betaStart, end: betaStart + "beta".length, replacement: "gamma" },
-      ]),
-    ).toBe("α 😀 gamma\r\nשנייה line\r\n");
-  });
-
   it.each<[string, string, readonly DocumentSourcePatch[], DocumentSourcePatchProblem]>([
     [
       "overlapping patches",

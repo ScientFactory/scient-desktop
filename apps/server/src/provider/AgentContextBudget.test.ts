@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -10,7 +10,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HandoffImport } from "../peer/handoff/HandoffImport.ts";
 import { ThreadHandoff } from "../peer/handoff/ThreadHandoff.ts";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
@@ -65,17 +66,14 @@ import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { HomeWidgetService } from "../homeWidgets.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
-// SCIENT-FORK:START Scient's budget file holds these measurements beside its own.
-import scientBudget from "./agentContextBudget.scient.json" with { type: "json" };
-const { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes } = scientBudget;
-const budget = { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes };
-// SCIENT-FORK:END
+// SCIENT-FORK: Measure Scient's context against its own budget.
+import budget from "./agentContextBudget.scient.json" with { type: "json" };
 // SCIENT-FORK:START Scient tool handler services
 import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
 import { WorkspacePreviewRevisions } from "../assets/WorkspacePreviewRevisions.ts";
 import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
-import { hostToolVisibility } from "../mcp/ScientMcpProtocol.ts";
+import { hostToolVisibility, isUnlistedScientTool } from "../mcp/ScientMcpProtocol.ts";
 import { scientOperationCatalog } from "../mcp/ScientOperationCatalog.ts";
 import { ComputeMcpGateway } from "../mcp/toolkits/compute/ComputeMcpGateway.ts";
 import { LegacyV1ThreadImporter } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -236,11 +234,13 @@ it.effect("agent context matches the committed budget", () =>
         JSON.stringify(
           mcp.tools
             // No agent in a thread is offered these, so they cost no agent any context.
-            .filter(({ annotations }) => {
+            .filter(({ annotations, tool }) => {
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
+                enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+                // SCIENT-FORK: callable for agents holding an earlier list, but no longer listed.
+                !isUnlistedScientTool(tool.name)
               );
             })
             .map(({ tool }) => ({

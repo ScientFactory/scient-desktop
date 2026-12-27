@@ -3,8 +3,8 @@ import {
   SCIENT_THREAD_QUEUE_MAX_BYTES_PER_THREAD,
   SCIENT_THREAD_QUEUE_MAX_ITEMS_PER_THREAD,
   ScientThreadQueueItem,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientThreadQueue";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";

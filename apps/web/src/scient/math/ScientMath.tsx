@@ -63,6 +63,7 @@ interface ScientMathProps {
   isStreaming: boolean;
   focusable: boolean;
   readAloudRange?: ScientMathReadAloudRange | undefined;
+  find?: { readonly source: string; readonly text: string } | undefined;
 }
 
 // SCIENT-FORK:START — shared clipboard metadata and keyboard access stay on the Scient surface.
@@ -164,12 +165,15 @@ function mathSurfaceProps(
   scrollable: boolean,
   resolve: MessageResolver,
   readAloudRange: ScientMathReadAloudRange | undefined,
+  find: ScientMathProps["find"],
 ) {
   return {
     className: displayMode ? "scient-math-display" : "scient-math-inline",
     dir: "ltr" as const,
     "data-markdown-math": displayMode ? "display" : "inline",
     "data-markdown-copy": mathMarkdownCopySource(tex, displayMode),
+    "data-thread-find-math": find?.text,
+    "data-scient-math-source": find?.source,
     "data-math-start": readAloudRange?.start,
     "data-math-end": readAloudRange?.end,
     role: scrollable ? "group" : undefined,
@@ -188,10 +192,14 @@ function ScientMathLiteral({
   displayMode,
   focusable,
   readAloudRange,
+  find,
 }: Omit<ScientMathProps, "isStreaming">) {
   const { ref, scrollable, resolve } = useMathOverflow<HTMLElement>(focusable, tex);
   return (
-    <code ref={ref} {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange)}>
+    <code
+      ref={ref}
+      {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange, find)}
+    >
       {`$$${tex}$$`}
     </code>
   );
@@ -203,13 +211,14 @@ function ScientMathHtml({
   displayMode,
   focusable,
   readAloudRange,
+  find,
 }: Omit<ScientMathProps, "isStreaming"> & { html: string }) {
   const { ref, scrollable, resolve } = useMathOverflow<HTMLSpanElement>(focusable, html);
   // KaTeX's escaped, untrusted-command-disabled output is the only injected markup.
   return (
     <span
       ref={ref}
-      {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange)}
+      {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange, find)}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -259,6 +268,7 @@ interface ScientMathElementProps {
   isStreaming?: boolean;
   focusable?: boolean;
   readAloudRange?: ScientMathReadAloudRange | undefined;
+  find?: { readonly source: string; readonly text: string } | undefined;
 }
 
 export function ScientInlineMath({

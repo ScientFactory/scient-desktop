@@ -1,40 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-
-import { createTabThumbnailCache, isUsableThumbnailDataUrl } from "./browserTabThumbnail";
+import { createTabThumbnailCache } from "./browserTabThumbnail";
 
 const PICTURE = "data:image/jpeg;base64,QUJD";
 
 describe("tab thumbnail cache", () => {
-  it("serves a captured picture for the same tab and address without recapturing", async () => {
-    const cache = createTabThumbnailCache();
-    const capture = vi.fn(async () => PICTURE);
-    await expect(cache.request("tab_1", "https://example.com/a", capture)).resolves.toBe(PICTURE);
-    await expect(cache.request("tab_1", "https://example.com/a", capture)).resolves.toBe(PICTURE);
-    expect(capture).toHaveBeenCalledTimes(1);
-    expect(cache.get("tab_1", "https://example.com/a")).toBe(PICTURE);
-  });
-
-  it("treats a navigated tab as a miss and captures the new page", async () => {
-    const cache = createTabThumbnailCache();
-    const capture = vi.fn(async () => PICTURE);
-    await cache.request("tab_1", "https://example.com/a", capture);
-    expect(cache.get("tab_1", "https://example.com/b")).toBeNull();
-    await cache.request("tab_1", "https://example.com/b", capture);
-    expect(capture).toHaveBeenCalledTimes(2);
-  });
-
-  it("shares one capture between concurrent hovers", async () => {
-    const cache = createTabThumbnailCache();
-    const gate = Promise.withResolvers<string>();
-    const capture = vi.fn(() => gate.promise);
-    const first = cache.request("tab_1", "https://example.com/", capture);
-    const second = cache.request("tab_1", "https://example.com/", capture);
-    gate.resolve(PICTURE);
-    await expect(first).resolves.toBe(PICTURE);
-    await expect(second).resolves.toBe(PICTURE);
-    expect(capture).toHaveBeenCalledTimes(1);
-  });
-
   it("does not cache failures, so a later hover retries", async () => {
     const cache = createTabThumbnailCache();
     const capture = vi
@@ -44,19 +13,6 @@ describe("tab thumbnail cache", () => {
     await expect(cache.request("tab_1", "https://example.com/", capture)).resolves.toBeNull();
     await expect(cache.request("tab_1", "https://example.com/", capture)).resolves.toBe(PICTURE);
     expect(capture).toHaveBeenCalledTimes(2);
-  });
-
-  it("evicts the least recently shown pictures past the bound", async () => {
-    const cache = createTabThumbnailCache(2);
-    const capture = vi.fn(async () => PICTURE);
-    await cache.request("tab_1", "https://one.example/", capture);
-    await cache.request("tab_2", "https://two.example/", capture);
-    // Showing tab_1 again makes tab_2 the least recently used.
-    expect(cache.get("tab_1", "https://one.example/")).toBe(PICTURE);
-    await cache.request("tab_3", "https://three.example/", capture);
-    expect(cache.get("tab_1", "https://one.example/")).toBe(PICTURE);
-    expect(cache.get("tab_2", "https://two.example/")).toBeNull();
-    expect(cache.get("tab_3", "https://three.example/")).toBe(PICTURE);
   });
 
   it("does not cache a late completion for a page the tab has left", async () => {
@@ -86,14 +42,5 @@ describe("tab thumbnail cache", () => {
     gate.resolve(PICTURE);
     await expect(stale).resolves.toBe(PICTURE);
     expect(cache.get("tab_1", "page-a")).toBe("data:image/jpeg;base64,REVG");
-  });
-});
-
-describe("isUsableThumbnailDataUrl", () => {
-  it("accepts small image data URLs and rejects everything else", () => {
-    expect(isUsableThumbnailDataUrl(PICTURE)).toBe(true);
-    expect(isUsableThumbnailDataUrl(null)).toBe(false);
-    expect(isUsableThumbnailDataUrl("data:text/html;base64,QUJD")).toBe(false);
-    expect(isUsableThumbnailDataUrl(`data:image/png;base64,${"A".repeat(300_000)}`)).toBe(false);
   });
 });

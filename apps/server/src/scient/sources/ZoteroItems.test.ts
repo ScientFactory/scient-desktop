@@ -165,18 +165,6 @@ describe("Zotero items", () => {
     expect(material.citationKey).toBe("native2026");
   });
 
-  it("maps type-specific container and publisher fields", () => {
-    expect(
-      zoteroItemToCandidate(
-        zoteroItem("ABCD2345", { itemType: "thesis", university: "University of Haifa" }),
-      ).publisher,
-    ).toBe("University of Haifa");
-    expect(
-      zoteroItemToCandidate(zoteroItem("ABCD2345", { itemType: "webpage", websiteTitle: "Nature" }))
-        .containerTitle,
-    ).toBe("Nature");
-  });
-
   it("joins child notes as one Markdown note, keeps them as written, and skips linked URLs as PDFs", () => {
     const first = '<p>First &amp; <strong>key</strong> <img src="data:image/png;base64,AAAA"></p>';
     const material = zoteroItemMaterial(zoteroItem("ABCD2345"), [

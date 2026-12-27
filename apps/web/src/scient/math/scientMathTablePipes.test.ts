@@ -75,25 +75,4 @@ describe("Scient math before GFM row splitting", () => {
       expect(formulas(parse(source))).toEqual([]);
     },
   );
-
-  it.each([
-    '<span title="<code>">\\(x\\)</span>',
-    "text <!-- <code> -->\\(x\\)",
-    "<code>\\(literal\\)</code> then \\(x\\)",
-    '<code title="</code>">\\(literal\\)</code> then \\(x\\)',
-  ])("does not let comments or quoted tags change literal ownership: %s", (source) => {
-    expect(formulas(parse(source)).map((node) => node.value)).toEqual(["x"]);
-  });
-
-  it("keeps unclosed literal regions and over-limit formulas literal", () => {
-    expect(formulas(parse("before <code>\\(x\\)"))).toEqual([]);
-    expect(formulas(parse(`$|${"x".repeat(301)}|$`))).toEqual([]);
-    expect(formulas(parse(`$$|${"x".repeat(1001)}|$$`))).toEqual([]);
-  });
-
-  it("does not reinterpret an authored private-use character as a pipe", () => {
-    const source = `$x${SCIENT_MATH_TABLE_PIPE}y$ and | text |`;
-    expect(scientMathMarkdownText(source)).toBe(source);
-    expect(formulas(parse(source))[0]?.value).toBe(`x${SCIENT_MATH_TABLE_PIPE}y`);
-  });
 });

@@ -1,13 +1,11 @@
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ProviderSession,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerSettings,
-  ThreadId,
-  ThreadToolOverrides,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { enabledNativeSkillNamesForCwd } from "@t3tools/shared/scientNativeSkills";
 import * as Effect from "effect/Effect";

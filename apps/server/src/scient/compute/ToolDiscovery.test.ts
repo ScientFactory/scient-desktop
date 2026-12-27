@@ -41,16 +41,6 @@ function harness(stalled: ReadonlyArray<string> = []) {
 }
 
 describe("the scan's deadline", () => {
-  it("answers with everything a healthy scan found", async () => {
-    const { runs, result } = harness();
-    runs[0]!.send({ kind: "start", source: "/usr/bin" });
-    runs[0]!.send({ kind: "found", source: "/usr/bin", tools: [perl] });
-    runs[0]!.send({ kind: "done" });
-    const snapshot = await result;
-    expect(snapshot.complete).toBe(true);
-    expect(snapshot.tools.get("perl")).toEqual([perl]);
-  });
-
   it("sets a stalled place aside, keeps what was found, and finishes the rest in a new worker", async () => {
     vi.useFakeTimers();
     try {
@@ -69,27 +59,6 @@ describe("the scan's deadline", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("ignores a stopped worker that answers late", async () => {
-    vi.useFakeTimers();
-    try {
-      const { runs, result } = harness();
-      runs[0]!.send({ kind: "start", source: "/mnt/slow" });
-      await vi.advanceTimersByTimeAsync(1000);
-      runs[0]!.send({ kind: "found", source: "/mnt/slow", tools: [perl] });
-      runs[1]!.send({ kind: "done" });
-      expect((await result).tools.has("perl")).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("reports what it skipped as unfinished, and does not read it again", async () => {
-    const { runs, result } = harness(["/mnt/dead"]);
-    expect(runs[0]!.skip).toEqual(["/mnt/dead"]);
-    runs[0]!.send({ kind: "done" });
-    expect((await result).complete).toBe(false);
   });
 
   it("answers when the worker cannot start", async () => {

@@ -5,7 +5,10 @@
  * reasoning, imported or inherited tool activity, and native question answers.
  * Their text is inert history; items that still hold execution authority stay out.
  */
-import type { OrchestrationV2ThreadProjection, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 
 const isImportedActivity = Schema.is(

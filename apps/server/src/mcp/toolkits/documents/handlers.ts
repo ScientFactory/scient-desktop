@@ -5,13 +5,13 @@ import {
   LogicalDocumentKey,
   ProducingOperationId,
 } from "@scientfactory/document-artifacts";
+import { BROWSER_PDF_EXPORT_MAX_BYTES } from "@t3tools/contracts/browserPdfExport";
 import {
-  BROWSER_PDF_EXPORT_MAX_BYTES,
   ControlledHtmlPdfRenderResult,
-  EnvironmentFilePath,
   type ScientPdfBuildInput,
   type ScientPdfBuildResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/htmlPdfBuild";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

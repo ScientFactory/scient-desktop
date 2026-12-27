@@ -201,16 +201,15 @@ export class LazyViewport {
     this.marginPx = Math.round(height * MATERIALIZE_SCREENS);
     this.near = new IntersectionObserver(
       (records) => {
-        // Every report is kept, but a dormant editor acts on none: one hidden by `display: none`
-        // reports everything as out of view, which is not a scroll. `setActive(true)` catches up.
+        // A dormant editor builds nothing, but an element that leaves gives up its place in the
+        // queue: no later report would. `setActive(true)` queues what is near by then.
         for (const record of records) {
           const entry = this.entries.get(record.target);
           if (!entry) continue;
           entry.near = record.isIntersecting;
           entry.distance = this.distanceOf(record);
-          if (!this.active) continue;
-          if (record.isIntersecting) this.enqueue(entry);
-          else entry.queued = false;
+          if (!record.isIntersecting) entry.queued = false;
+          else if (this.active) this.enqueue(entry);
         }
         if (!this.active) return;
         this.sortQueue();
@@ -229,7 +228,7 @@ export class LazyViewport {
             entry.releasing = false;
             continue;
           }
-          entry.queued = false;
+          // The build queue is `near`'s alone: this report can be older than its latest one.
           if (entry.materialized && !entry.releasing) {
             entry.releasing = true;
             this.releases.push(entry);

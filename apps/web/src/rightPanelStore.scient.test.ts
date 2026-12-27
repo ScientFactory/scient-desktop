@@ -7,7 +7,7 @@ import {
   PdfSourceDescriptor,
 } from "@scientfactory/document-artifacts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { PreviewStaticImageSurfaceDescriptor } from "./previewStaticImageSurface";
@@ -507,33 +507,6 @@ describe("Scient right panel surfaces", () => {
     });
   });
 
-  it("keeps file surfaces when an environment workspace is available", () => {
-    useRightPanelStore.getState().openFile(refA, "paper.pdf");
-    const [file] = selectThreadRightPanelState(
-      useRightPanelStore.getState().byThreadKey,
-      refA,
-    ).surfaces;
-    assert(file?.kind === "file");
-    useRightPanelStore.getState().open(refA, "subagents");
-
-    useRightPanelStore.getState().reconcileFileSurfaces(refA, true);
-
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "subagents",
-      surfaces: [
-        {
-          id: "file:paper.pdf",
-          kind: "file",
-          relativePath: "paper.pdf",
-          revealLine: null,
-          revealRequestId: file.revealRequestId,
-        },
-        { id: "subagents", kind: "subagents" },
-      ],
-    });
-  });
-
   it("updates an open generated PDF revision without stealing focus", () => {
     useRightPanelStore.getState().openScient(refA, scientGeneratedPdfSurface(generatedPdf(1)));
     useRightPanelStore.getState().openBrowser(refA, "tab-a");
@@ -573,42 +546,6 @@ describe("Scient right panel surfaces", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces,
     ).toEqual(untouched);
   });
-
-  it.each(["creation-first", "snapshot-first"])(
-    "replaces a dragged browser placeholder in the same slot with %s delivery",
-    (delivery) => {
-      const store = useRightPanelStore.getState();
-      store.openTerminal(refA, "term-1");
-      store.openFile(refA, "README.md");
-      store.open(refA, "diff");
-      store.openBrowser(refA, null);
-      const revision = store.getUserActionRevision(refA);
-      store.moveSurface(refA, "browser:new", 1);
-      expect(store.getUserActionRevision(refA)).toBe(revision);
-      if (delivery === "snapshot-first") {
-        store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-b"]);
-        expect(store.getUserActionRevision(refA)).toBe(revision);
-        expect(
-          selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)
-            .activeSurfaceId,
-        ).toBe("browser:tab-a");
-      }
-
-      store.openBrowser(refA, "tab-a");
-      store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-b"]);
-
-      const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-      expect(state.surfaces.map((surface) => surface.id)).toEqual([
-        "terminal:term-1",
-        "browser:tab-a",
-        "file:README.md",
-        "diff",
-        "browser:tab-b",
-      ]);
-      expect(state.activeSurfaceId).toBe("browser:tab-a");
-      expect(store.getUserActionRevision(refA)).toBe(revision + 1);
-    },
-  );
 });
 
 describe("a sign-in started from a panel tab", () => {

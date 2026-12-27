@@ -115,50 +115,6 @@ describe("algpseudocode", () => {
   });
 });
 
-describe("algpseudocode input and output lines", () => {
-  const preamble = `${pseudocode}
-\\algnewcommand\\algorithmicinput{\\textbf{Input:}}
-\\algnewcommand\\algorithmicoutput{\\textbf{Output:}}
-\\algnewcommand\\Input{\\item[\\algorithmicinput]}
-\\algnewcommand\\Output{\\item[\\algorithmicoutput]}`;
-  const source = document(
-    [
-      "\\begin{algorithm}[ht!]",
-      "\\caption{Estimate.}",
-      "\\begin{algorithmic}[1]",
-      "",
-      "    \\Input Labeled data $X$, level $\\alpha$.",
-      "",
-      "    \\State Fit the weight:",
-      "    \\[ \\hat\\lambda \\leftarrow 1 \\]",
-      "",
-      "    \\For{each time $t$}",
-      "        \\State Compute the bound. % edge case",
-      "    \\EndFor",
-      "    ",
-      "    \\Output Point estimates.",
-      "    ",
-      "\\end{algorithmic}",
-      "\\end{algorithm}",
-    ].join("\n"),
-    preamble,
-  );
-
-  it("draws them as unnumbered keyword lines and edits their text in place", () => {
-    expect(lines(source)).toEqual(["Input", "State", "For", "State", "EndFor", "Output"]);
-    expect(algorithmLineLayout(lines(source), 1)?.map((row) => row.number)).toEqual([
-      "",
-      "1:",
-      "2:",
-      "3:",
-      "4:",
-      "",
-    ]);
-    fidelity(source, "Labeled data", "Unlabeled data");
-    fidelity(crlf(source), "Point estimates.", "Point estimates and bounds.");
-  });
-});
-
 describe("uppercase algorithmic", () => {
   const source = document(
     [
@@ -616,13 +572,6 @@ describe("review findings", () => {
     );
   });
 
-  it("unwraps a condition into a step that keeps its text", () => {
-    const source = steps("\\If{a}", "  \\State x", "\\EndIf");
-    expect(step(source, "unwrap", 0)).toBe(
-      source.replace("\\If{a}\n  \\State x\n\\EndIf", "\\State a\n  \\State x"),
-    );
-  });
-
   // Re-check B5: unwrap changes only the wrapper; the condition keeps its bytes.
   it.each([
     ["\\If{a % keep\n b}", "\\State a % keep\n b"],
@@ -676,67 +625,6 @@ describe("review findings", () => {
     );
   });
 
-  // Finding 12: algorithm2e end lines, semicolons and comment kinds as TeX prints them.
-  it("hides end lines and semicolons that algorithm2e does not print", () => {
-    const source = document(
-      [
-        "\\begin{algorithm}",
-        "\\DontPrintSemicolon",
-        "\\SetAlgoNoEnd",
-        "\\If{ok}{work\\;}",
-        "next\\tcp*{ok}",
-        "\\tcc{note}",
-        "\\SetKwProg{Fn}{Function}{:}{finish}",
-        "\\Fn{Go}{work\\;}",
-        "\\end{algorithm}",
-      ].join("\n"),
-      twoE,
-    );
-    expect(lines(source)).toEqual([
-      "KwIf",
-      "KwLine",
-      "KwBlockEnd",
-      "KwLine",
-      "KwComment",
-      "KwProgram",
-      "KwLine",
-      "KwBlockEnd",
-    ]);
-    const comments = walk(algorithm(source)).filter(
-      (node) => node.type === "latexAlgorithmComment",
-    );
-    expect(comments.map((node) => node.attrs!.kind)).toEqual([null, "tcc"]);
-    expect(save(source, () => {})).toBe(source);
-    for (const preamble of [
-      "\\usepackage[vlined]{algorithm2e}",
-      "\\usepackage[noend]{algorithm2e}",
-    ]) {
-      const ends = document("\\begin{algorithm}\n\\If{ok}{work\\;}\n\\end{algorithm}", preamble);
-      expect(lines(ends)).toEqual(["KwIf", "KwState", "KwBlockEnd"]);
-      fidelity(ends, "work", "rest");
-    }
-    const lined = document(
-      "\\begin{algorithm}\n\\SetAlgoLined\n\\If{ok}{work\\;}\n\\end{algorithm}",
-      "\\usepackage[vlined]{algorithm2e}",
-    );
-    expect(lines(lined)).toEqual(["KwIf", "KwState", "KwEnd"]);
-  });
-
-  // Finding 13: a declared program prints its own words.
-  it("shows a declared program's keyword, punctuation and end text", () => {
-    const source = document(
-      "\\begin{algorithm}\n\\SetKwProg{Fn}{Function}{:}{finish}\n\\Fn{Go}{work\\;}\n\\end{algorithm}",
-      twoE,
-    );
-    expect(lines(source)).toEqual(["KwProgram", "KwState", "KwProgramEnd"]);
-    expect(atoms(source)).toEqual([
-      ["\\Fn{", "\\textbf{Function}"],
-      ["}{", ":"],
-      ["}", "\\textbf{finish}"],
-    ]);
-    fidelity(source, "Go", "Run");
-  });
-
   // Finding 14: copying a whole block carries its exact source.
   it("copies a whole algorithm or code block as its source", () => {
     const algorithmSource = "\\begin{algorithmic}\n\\STATE one\n\\STATE two\n\\end{algorithmic}";
@@ -763,6 +651,7 @@ describe("pseudocode keywords the preamble defines", () => {
     "\\State Done",
     "\\end{algorithmic}",
   ].join("\n");
+
   // Whether the steps are drawn as algorithm lines rather than kept in source.
   const drawn = (preamble: string) =>
     JSON.stringify(

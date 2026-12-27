@@ -10,7 +10,7 @@ import {
   type ResultHandoffVerification,
   type ResultHandoffVerifyInput,
   type ResultHandoffVerifyResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientResultHandoff";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

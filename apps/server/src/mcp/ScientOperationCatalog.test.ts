@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { hasOperationCapabilities, makeOperationRegistry } from "@scientfactory/operations";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import { makeScientOperationCatalog, scientOperationCatalog } from "./ScientOperationCatalog.ts";
 import { ScientOperation } from "./ScientOperationTool.ts";

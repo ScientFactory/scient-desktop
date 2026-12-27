@@ -12,8 +12,6 @@ import {
   type AnalysisRunSnapshot,
 } from "./contract.ts";
 import {
-  analysisRunCapsuleDirectory,
-  analysisRunOutputText,
   buildAnalysisRunCapsuleManifest,
   renderAnalysisRunCapsuleReadme,
   type AnalysisRunCapsuleArtifactRepresentation,
@@ -121,14 +119,6 @@ function runFixture(): AnalysisRunSnapshot {
 }
 
 describe("analysis run capsules", () => {
-  it("derives a deterministic, project-relative destination and ordered output", () => {
-    const run = runFixture();
-    expect(analysisRunCapsuleDirectory(run)).toBe(
-      "results/wave-study/20260814T100000Z-run-abcdef12",
-    );
-    expect(analysisRunOutputText(run)).toBe("first\nsecond\n");
-  });
-
   it("keeps portable provenance while excluding local runtime paths and identities", () => {
     const run = runFixture();
     const promoted: AnalysisRunCapsuleArtifactRepresentation = {

@@ -1,10 +1,10 @@
 import { T, useGT, Var } from "gt-react";
 import type { ScientReviewStage, ScientSourcesOrganization } from "@scientfactory/scient-sources";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourceDetailResult,
   ScientSourcesOverviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { ChevronLeft, Copy, MoreHorizontal, Plus } from "lucide-react";
 import { useState } from "react";
 

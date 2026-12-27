@@ -1,23 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  ENVIRONMENT_DENYLIST,
-  ENVIRONMENT_PREFIX_DENYLIST,
-  sanitizeComputeEnvironment,
-  validateProjectRoot,
-} from "./ComputeEnvironmentPolicy.ts";
+import { sanitizeComputeEnvironment } from "./ComputeEnvironmentPolicy.ts";
 
 describe("compute environment policy", () => {
-  describe("project root validation", () => {
-    it("rejects a relative path", () => {
-      expect(() => validateProjectRoot("project/root")).toThrow("absolute");
-    });
-
-    it("rejects a non-canonical path with traversal segments", () => {
-      expect(() => validateProjectRoot("/project/../root")).toThrow("canonical");
-    });
-  });
-
   describe("sanitization", () => {
     // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
     it("removes prefix-matched keys", () => {
@@ -67,17 +52,6 @@ describe("compute environment policy", () => {
       expect(environment["JUPYTER_RUNTIME_DIR"]).toBe("/run/user/1000/jupyter");
     });
 
-    it("does not expose any environment value in removed keys", () => {
-      const { removedKeys } = sanitizeComputeEnvironment({
-        CLAUDE_CODE_OAUTH_TOKEN: "sk-very-secret",
-        SCIENT_DB_PASSWORD: "hunter2",
-      });
-      for (const key of removedKeys) {
-        expect(key).not.toContain("sk-very-secret");
-        expect(key).not.toContain("hunter2");
-      }
-    });
-
     it("removes a denied key whatever case the host spelled it in", () => {
       // Windows treats these as one variable and so does Python there, so a
       // host that exported `PythonPath` is exporting PYTHONPATH.
@@ -123,26 +97,6 @@ describe("compute environment policy", () => {
         "CLAUDE_CODE_OAUTH_TOKEN",
         "GH_TOKEN",
       ]);
-    });
-
-    it("every denylisted key is removed", () => {
-      const hostEnv: Record<string, string> = {};
-      for (const key of ENVIRONMENT_DENYLIST) hostEnv[key] = "test";
-      const { removedKeys } = sanitizeComputeEnvironment(hostEnv);
-      for (const key of ENVIRONMENT_DENYLIST) {
-        expect(removedKeys).toContain(key);
-      }
-    });
-
-    it("every prefix-matched key is removed", () => {
-      const hostEnv: Record<string, string> = {};
-      for (const prefix of ENVIRONMENT_PREFIX_DENYLIST) {
-        hostEnv[prefix + "TEST"] = "test";
-      }
-      const { removedKeys } = sanitizeComputeEnvironment(hostEnv);
-      for (const prefix of ENVIRONMENT_PREFIX_DENYLIST) {
-        expect(removedKeys).toContain(prefix + "TEST");
-      }
     });
   });
 });

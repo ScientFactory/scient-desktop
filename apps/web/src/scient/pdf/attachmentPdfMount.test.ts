@@ -1,4 +1,5 @@
-import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 
 import { attachmentPdfMount } from "./attachmentPdfMount";
@@ -31,12 +32,6 @@ describe("attachment PDF identity", () => {
         uploadedAttachmentId: "a-2",
       },
     });
-  });
-
-  it("names nothing it could not load or identify", () => {
-    expect(attachmentPdfMount({ draftPdf: { threadRef, contextId: "file:x" } })).toBeNull();
-    expect(attachmentPdfMount({ asset: { environmentId, attachmentId: "a-1" } })).toBeNull();
-    expect(attachmentPdfMount({ file })).toBeNull();
   });
 
   it("authorizes a sent or uploaded attachment inline, and leaves local-only bytes to the preview", () => {

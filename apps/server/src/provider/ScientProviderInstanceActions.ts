@@ -2,7 +2,7 @@
  * Scient's per-instance action lookups: connection, managed-runtime, skill and
  * plugin actions and voice transcript correction.
  */
-import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 

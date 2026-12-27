@@ -1,3 +1,4 @@
+import type * as SqlError from "effect/sql/SqlError";
 /**
  * Keep Scient's ledger separate from upstream. Reconcile legacy timestamps without losing IDs or
  * receipts, and remap import-17 only for its exact known prefix. Reject gaps, renamed entries, and
@@ -8,7 +9,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
 
 import Migration001 from "./migrations/001_DurableThreadForks.ts";
 import Migration002 from "./migrations/002_DurableProviderBootstrap.ts";
@@ -65,7 +65,7 @@ export interface ScientMigration {
   readonly name: string;
   // Migration effects use SqlClient and fail with SqlError. The runner wraps
   // all failures into ScientMigrationError.
-  readonly effect: Effect.Effect<void, SqlError | Error, SqlClient.SqlClient>;
+  readonly effect: Effect.Effect<void, SqlError.SqlError | Error, SqlClient.SqlClient>;
 }
 
 /**

@@ -1,11 +1,9 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import {
-  ProviderSetupError,
-  type AntigravityAuthMethod,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
@@ -106,10 +104,10 @@ const credentialConfigurationMessages: Record<
   string
 > = {
   "oauth-business":
-    "Gemini Enterprise needs a GCP project and location in the Antigravity provider settings.",
+    "Gemini Enterprise needs a Google Cloud project and region in the Antigravity provider settings.",
   "gemini-api-key": "Enter a Gemini API key in the Antigravity provider settings.",
   "agent-platform":
-    "Agent Platform needs an API key, or a GCP project and location, in the Antigravity provider settings.",
+    "Agent Platform needs an API key, or a Google Cloud project and region, in the Antigravity provider settings.",
 };
 const credentialConfigurationGuidance = Object.values(credentialConfigurationMessages);
 // SCIENT-FORK:START — fixed helper preparation guidance.

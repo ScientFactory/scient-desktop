@@ -1,5 +1,6 @@
 import { T, useMessages } from "gt-react";
-import type { AccountId, EnvironmentId } from "@t3tools/contracts";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";

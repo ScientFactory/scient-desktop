@@ -1,7 +1,7 @@
 import { render as _fixtureRender, type Screen } from "../../../test/render";
 import "../../index.css";
 
-import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 

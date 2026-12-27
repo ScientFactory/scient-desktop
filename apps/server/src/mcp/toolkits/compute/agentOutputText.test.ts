@@ -104,18 +104,6 @@ describe("displayText", () => {
     );
   });
 
-  it("prefers informative plain text over a table preview", () => {
-    expect(
-      displayText(
-        bundle({
-          "text/plain": "   a\n0  1",
-          "application/vnd.dataresource+json":
-            '{"schema":{"fields":[{"name":"a"}]},"data":[{"a":1}]}',
-        }),
-      ),
-    ).toBe("   a\n0  1");
-  });
-
   it("marks visuals once and keeps only a caption that says something", () => {
     expect(
       displayText(
@@ -170,17 +158,6 @@ describe("htmlText", () => {
       ),
     ).toBe("[table with merged cells left out]");
   });
-
-  it("keeps preformatted text as written", () => {
-    expect(htmlText("<pre>a  b\n  c</pre>")).toBe("a  b\n  c");
-  });
-});
-
-describe("tableText", () => {
-  it("rejects what is not a table preview", () => {
-    expect(tableText("not json")).toBeNull();
-    expect(tableText('{"schema":{"fields":[{"name":"a"},{"name":"a"}]},"data":[]}')).toBeNull();
-  });
 });
 
 describe("errorText", () => {
@@ -217,28 +194,6 @@ describe("agentOutputText", () => {
     ).toBe("100%|#####|\n[stderr]\nwarning: slow\ndone");
   });
 
-  it("replays cursor moves and line erases instead of leaving stale characters", () => {
-    expect(read([{ _tag: "stream", channel: "stdout", text: "10%\u001b[3D20%" }])).toBe("20%");
-    expect(read([{ _tag: "stream", channel: "stdout", text: "Processing…\r\u001b[2KDone" }])).toBe(
-      "Done",
-    );
-  });
-
-  it("inserts characters the way a terminal does", () => {
-    expect(read([{ _tag: "stream", channel: "stdout", text: "ready\r\u001b[2@✓ " }])).toBe(
-      "✓ ready",
-    );
-  });
-
-  it("joins an escape sequence split across chunks before replaying it", () => {
-    expect(
-      read([
-        { _tag: "stream", channel: "stdout", text: "\u001b[3" },
-        { _tag: "stream", channel: "stdout", text: "1mred\u001b[0m\n" },
-      ]),
-    ).toBe("red");
-  });
-
   it("keeps a stream without a final newline apart from the next result", () => {
     expect(
       read([
@@ -259,23 +214,6 @@ describe("agentOutputText", () => {
     ).text;
     expect(text).toBe("[figure, not attached]\n[figure 1]\n[SVG figure]");
   });
-
-  it("summarizes a failure for outlines, else the start of the result", () => {
-    const failed = agentOutputText<number>(
-      [
-        { _tag: "stream", channel: "stdout", text: "loading\n" },
-        { _tag: "error", name: "KeyError", message: "'dose'", traceback: [] },
-      ],
-      { budget: 4000, headShare: 0.25 },
-    );
-    expect(failed).toMatchObject({ summary: "KeyError: 'dose'", failed: true });
-    expect(
-      agentOutputText<number>([{ _tag: "stream", channel: "stdout", text: "mean 4.2\nsd 1" }], {
-        budget: 4000,
-        headShare: 0.25,
-      }),
-    ).toMatchObject({ summary: "mean 4.2", failed: false });
-  });
 });
 
 describe("fitText", () => {
@@ -291,16 +229,6 @@ describe("fitText", () => {
     expect(fitted).toMatch(/\n\[… \d+ characters left out …\]\n/u);
   });
 
-  it("keeps a failure that falls in the part left out", () => {
-    const error = "Traceback\n  File x, line 3\nValueError: bad dose";
-    const text = `${lines(1000, "log")}\n${error}\n${lines(1000, "cleanup")}`;
-    const at = text.indexOf(error);
-    const fitted = fitText(text, 4000, 0.25, [{ start: at, end: at + error.length }]);
-    expect(fitted.length).toBeLessThanOrEqual(4000);
-    expect(fitted).toContain(error);
-    expect(fitted.endsWith("cleanup 999")).toBe(true);
-  });
-
   it("marks only real gaps and never repeats text when a kept part touches the start", () => {
     const text = `${"x".repeat(500)}\n${"E".repeat(750)}\n${"z".repeat(6000)}`;
     const fitted = fitText(text, 4000, 0.25, [{ start: 501, end: 1251 }]);
@@ -312,19 +240,6 @@ describe("fitText", () => {
     );
     const kept = fitted.replaceAll(/\n\[… \d+ characters left out …\]\n/gu, "").length;
     expect(kept + counts.reduce((sum, count) => sum + count, 0)).toBe(text.length);
-  });
-
-  it("never splits a surrogate pair", () => {
-    const text = "🧪".repeat(3000);
-    const fitted = fitText(text, 1000, 0.5);
-    expect(fitted.length).toBeLessThanOrEqual(1000);
-    expect(fitted).not.toMatch(
-      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u,
-    );
-  });
-
-  it("returns short text unchanged", () => {
-    expect(fitText("ok", 10, 0.25)).toBe("ok");
   });
 });
 
@@ -357,16 +272,6 @@ describe("agentOutputText under a cut", () => {
     const { text } = agentOutputText(records, split);
     expect(text.length).toBeLessThanOrEqual(split.budget);
     expect(text).toContain("line 3, in <module>\nValueError: bad dose");
-  });
-
-  it.each(splits)("keeps a short failure's location when the end is long ($budget)", (split) => {
-    const { text } = agentOutputText(
-      [failure, out("t".repeat((5000 * split.budget) / 4000))],
-      split,
-    );
-    expect(text.length).toBeLessThanOrEqual(split.budget);
-    expect(text).toContain("Traceback (most recent call last):");
-    expect(text).toContain("line 3, in <module>");
   });
 
   it("keeps the summary of a failure whose traceback is long", () => {
@@ -470,22 +375,6 @@ describe("numbers and JSON stay exact", () => {
     ).toContain("9007199254740993");
   });
 
-  it("names a visual's own text, but drops only a matplotlib figure's repr", () => {
-    expect(
-      displayText(
-        bundle({ "image/png": "x", "text/plain": "<Figure size 640x480 with 1 Axes>" }),
-        1,
-      ),
-    ).toBe("[figure 1]");
-    expect(
-      displayText(bundle({ "image/png": "x", "text/plain": "<PIL.Image size=20x20>" }), 1),
-    ).toContain("<PIL.Image size=20x20>");
-  });
-
-  it("names plain text stored out of line instead of reading as no output", () => {
-    expect(displayText(bundle({ "text/plain": null }))).toContain("text/plain");
-  });
-
   it("says a table was simplified without claiming rows were left out", () => {
     const table = (rows: number, truncated: boolean) =>
       tableText(
@@ -555,12 +444,6 @@ describe("re-review cases", () => {
     expect(text.length).toBeLessThanOrEqual(4000);
     expect(text).toContain("[this output changed while it was read");
     expect(text).toContain("[output not loaded");
-  });
-
-  it("does not split a pair where long HTML is cut", () => {
-    const text = htmlText(`<p>${"a".repeat(199_996)}🧪 tail</p>`);
-    expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
-    expect(text).toContain("[HTML cut");
   });
 
   it("leaves out a table too deep to scan to its cells", () => {

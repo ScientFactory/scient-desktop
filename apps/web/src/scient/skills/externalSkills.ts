@@ -10,7 +10,7 @@ import {
   isProviderAvailable,
   type ServerProvider,
   type ServerProviderSkill,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 
 import type { MessageResolver } from "~/i18n/messages";
 

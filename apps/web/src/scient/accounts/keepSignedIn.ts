@@ -1,4 +1,5 @@
-import { GOOGLE_SITE, type AccountSummary, type EnvironmentId } from "@t3tools/contracts";
+import { GOOGLE_SITE, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { profileSignIns } from "@t3tools/shared/scientBrowserProfileChoice";
 import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
 import {
@@ -8,7 +9,7 @@ import {
   universitySignInLink,
 } from "@t3tools/shared/scientPaperLinks";
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { accountsState } from "./accountsState";
 import { readSnapshotQuietly, runQuietly } from "./quietCommands";
 import { parseUrl } from "@t3tools/shared/url";

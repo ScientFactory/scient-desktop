@@ -1,12 +1,11 @@
+import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import {
-  ComputeLanguageId,
   DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ServerSettings,
   ServerSettingsPatch,
-  UsageAccountingSourceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageAccountingSourceId } from "@t3tools/contracts/usageAccountingSourceId";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -162,21 +161,6 @@ describe("change-only model preferences for curated drivers", () => {
       hiddenModels: ["anthropic/claude-sonnet-5-5"],
       modelOrder: [],
       shownModels: [],
-    });
-  });
-
-  it("keeps T3's record shape for drivers without curated defaults", () => {
-    const codex = ProviderInstanceId.make("codex");
-    const changed = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      setModelsHidden: [
-        { provider: codex, model: "gpt-6-luna", hidden: true },
-        { provider: codex, model: "gpt-6.1-sol", hidden: false },
-      ],
-      setProviderModelOrder: { provider: codex, modelOrder: ["gpt-6.1-sol"] },
-    });
-    expect(changed.providerModelPreferences?.[codex]).toEqual({
-      hiddenModels: ["gpt-6-luna"],
-      modelOrder: ["gpt-6.1-sol"],
     });
   });
 

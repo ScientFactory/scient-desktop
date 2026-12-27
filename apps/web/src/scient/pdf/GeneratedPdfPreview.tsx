@@ -1,7 +1,7 @@
 "use client";
 
 import type { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, useMessages } from "gt-react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 

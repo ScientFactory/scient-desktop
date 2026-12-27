@@ -6,16 +6,14 @@ import * as NodeEvents from "node:events";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { chromeRegistries, connectChrome, type ChromeProfile } from "./ChromeRelay.ts";
 import { expect, it } from "@effect/vitest";
-import { Effect, Fiber } from "effect";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { makeHarness } from "../accounts/Accounts.testkit.ts";
 import { vi } from "vite-plus/test";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  ThreadId,
-  ProviderInstanceId,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import { chromium, type Page, type CDPSession } from "playwright-core";
 import type { PreviewAutomationInvokeInput } from "../../mcp/PreviewAutomationBroker.ts";
 import { SessionControl } from "../../preview/SessionControl.ts";
@@ -620,6 +618,44 @@ it("waits outside Chrome's queue and returns a fresh snapshot with the person's 
   expect((await invoke("status")).control?.owner).toBe("agent");
   await invoke("close");
   expect(released).toEqual([false]);
+});
+
+it("a Chrome click stays on the item it chose, and its reply says when that changed", async () => {
+  await using loan = await localChromeLoan();
+  const { page, invoke } = loan;
+  const show = () =>
+    page.evaluate(`{
+      globalThis.sent = [];
+      document.body.innerHTML = '<button id="mark" data-item="A">Save item A</button>';
+      globalThis.draw = (item, label) => {
+        const next = document.getElementById("mark").cloneNode(true);
+        next.dataset.item = item;
+        next.textContent = label;
+        document.getElementById("mark").replaceWith(next);
+      };
+      document.onclick = (event) => sent.push(event.target.dataset.item);
+    }`);
+  const changing = (change: string) =>
+    page.evaluate(`document.getElementById("mark").addEventListener("mousemove", () => ${change})`);
+
+  await show();
+  await changing(`draw("B", "Save item A")`);
+  await expect(invoke("click", { selector: "#mark" })).rejects.toThrow(/was (?:not sent|stopped)/);
+  await page.mouse.move(700, 500);
+
+  await show();
+  const { accessibilityTree } = (await invoke("snapshot", {
+    pixelsRequired: false,
+  })) as unknown as { accessibilityTree: string };
+  await changing(`{ event.target.textContent = "Save item B"; event.target.dataset.item = "B"; }`);
+  const ref = /\[ref=(\S+?)\]/.exec(accessibilityTree)![1]!;
+  await expect(invoke("click", { locator: `aria-ref=${ref}` })).rejects.toMatchObject({
+    detail: { targetChanged: true },
+  });
+  expect(await page.evaluate("sent")).toEqual([]);
+
+  await invoke("click", { selector: "#mark" });
+  expect(await page.evaluate("sent")).toEqual(["B"]);
 });
 
 it("Stop ends a running loan without pressing a key or closing its page", async () => {

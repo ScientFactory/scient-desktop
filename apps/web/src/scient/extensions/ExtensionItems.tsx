@@ -6,16 +6,18 @@ import type {
   ConnectorTestResult,
   DiscoverEntry,
   ScientPluginSummary,
+  ProviderStoreApp,
+} from "@t3tools/contracts/scient/extensions";
+import type {
   ServerProvider,
   ServerProviderMcpServer,
   ServerProviderPlugin,
-  ProviderStoreApp,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { EllipsisIcon, PlusIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { EllipsisIcon } from "lucide-react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -224,6 +226,11 @@ function ConnectorMenuItems({
           {connector.status === "connected" ? gt`Sign in again` : gt`Sign in`}
         </MenuItem>
       ) : null}
+      {allowed.tryWithoutSignIn ? (
+        <MenuItem disabled={actions.locked} onClick={() => void actions.tryWithoutSignIn()}>
+          <T>Try without sign-in</T>
+        </MenuItem>
+      ) : null}
       <MenuItem
         disabled={actions.locked}
         onClick={() => void actions.setEnabled(!connector.enabled)}
@@ -250,9 +257,9 @@ function ConnectorMenuItems({
   );
 }
 
-/** Problem text an agent fixing the connector starts from: its folder problem, then its error. */
+/** Problem text an agent fixing the connector starts from: what stops it starting, then its error. */
 export function connectorProblem(connector: ConnectorSummary): string | undefined {
-  return connector.local?.problem ?? connector.lastError;
+  return connector.local?.problem ?? connector.local?.missingProgram ?? connector.lastError;
 }
 
 /** A local connector's agent chats, Undo and Export; shared by its row and its page. */
@@ -354,9 +361,53 @@ export function ConnectorItem({
   );
 }
 
+/** Opens the add form for an entry and the agents chosen for it; undefined is every agent. */
+type OpenEntrySetup = (
+  entry: DiscoverEntry,
+  agents: ReadonlyArray<ProviderInstanceId> | undefined,
+) => void;
+
+const EntrySetupContext = createContext<OpenEntrySetup | null>(null);
+
+function useEntrySetup(): OpenEntrySetup {
+  const open = useContext(EntrySetupContext);
+  if (open === null) throw new Error("Render entries inside EntrySetupHost.");
+  return open;
+}
+
+/**
+ * Holds the add form of a list's entries above the list. Adding an entry turns its row into its
+ * connector's row, and a search then drops the entry for that connector's own row. The form
+ * outlives both, for its check or sign-in step.
+ */
+export function EntrySetupHost({ children }: { readonly children: ReactNode }) {
+  const { environmentId, callbackOrigin } = useExtensionsEnvironment();
+  const [setup, setSetup] = useState<{
+    readonly entry: DiscoverEntry;
+    readonly agents: ReadonlyArray<ProviderInstanceId> | undefined;
+  } | null>(null);
+  return (
+    <EntrySetupContext value={(entry, agents) => setSetup({ entry, agents })}>
+      {children}
+      {setup ? (
+        <AddConnectorDialog
+          open
+          onOpenChange={(next) => {
+            if (!next) setSetup(null);
+          }}
+          environmentId={environmentId}
+          callbackOrigin={callbackOrigin}
+          entry={setup.entry}
+          agents={setup.agents}
+        />
+      ) : null}
+    </EntrySetupContext>
+  );
+}
+
 /**
  * A registry or curated server. Once added it is its connector; until then
- * "+" adds it in one step, or opens its page when it cannot be added here.
+ * Connect adds it, or opens its page when it cannot be added here.
  */
 export function EntryItem({ entry }: { readonly entry: DiscoverEntry }) {
   const { inventory } = useExtensionsEnvironment();
@@ -370,71 +421,50 @@ export function EntryItem({ entry }: { readonly entry: DiscoverEntry }) {
 
 function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
   const gt = useGT();
-  const { environmentId, callbackOrigin } = useExtensionsEnvironment();
-  // The add form, with the agents chosen for it (none chosen: every agent).
-  const [setup, setSetup] = useState<{
-    readonly agents?: ReadonlyArray<ProviderInstanceId>;
-  } | null>(null);
+  const openSetup = useEntrySetup();
   const actions = useAddEntry(entry);
   const open = useOpenExtension();
   const target: ExtensionTarget = { kind: "server", name: entry.name };
   const name = entryName(entry);
   return (
-    <>
-      <ExtensionRow
-        target={target}
-        name={name}
-        iconUrl={entry.iconUrl}
-        tagline={entryTagline(entry)}
-        status={actions.busy === "add" ? gt`Adding…` : null}
-        trailing={
-          entry.installedConnectorId === undefined ? (
-            actions.canAdd || entryNeedsSetup(entry) ? (
-              <AddForAgents
-                name={name}
-                disabled={actions.locked}
-                onAdd={(agents) =>
-                  entryNeedsSetup(entry)
-                    ? setSetup(agents === undefined ? {} : { agents })
-                    : void actions.add(agents)
-                }
-                trigger={
-                  <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Add ${{ name }}`}>
-                    <PlusIcon aria-hidden />
-                  </Button>
-                }
-              />
-            ) : (
-              <Button
-                size="icon-sm"
-                variant="ghost-muted"
-                aria-label={gt`Why ${{ name }} can't be added`}
-                onClick={() => open(target)}
-              >
-                <PlusIcon aria-hidden />
-              </Button>
-            )
-          ) : null
-        }
-        feedback={
-          hasFeedback(actions.feedback, false) ? (
-            <ActionFeedback feedback={actions.feedback} />
-          ) : null
-        }
-      />
-      {setup ? (
-        <AddConnectorDialog
-          open
-          onOpenChange={(next) => {
-            if (!next) setSetup(null);
-          }}
-          environmentId={environmentId}
-          callbackOrigin={callbackOrigin}
-          entry={entry}
-          agents={setup.agents}
-        />
-      ) : null}
-    </>
+    <ExtensionRow
+      target={target}
+      name={name}
+      iconUrl={entry.iconUrl}
+      tagline={entryTagline(entry)}
+      status={actions.busy === "add" ? gt`Connecting…` : null}
+      trailing={
+        entry.installedConnectorId === undefined ? (
+          actions.canAdd || entryNeedsSetup(entry) ? (
+            <AddForAgents
+              name={name}
+              disabled={actions.locked}
+              onAdd={(agents) =>
+                entryNeedsSetup(entry) ? openSetup(entry, agents) : void actions.add(agents)
+              }
+              trigger={
+                <Button size="sm" variant="outline" aria-label={gt`Connect ${{ name }}`}>
+                  {gt({ context: "verb, connects a service" })`Connect`}
+                </Button>
+              }
+            />
+          ) : (
+            // Its page says why Scient can't connect it.
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              aria-label={gt`Details for ${{ name }}`}
+              onClick={() => open(target)}
+            >
+              {gt`Details`}
+            </Button>
+          )
+        ) : null
+      }
+      feedback={
+        hasFeedback(actions.feedback, false) ? <ActionFeedback feedback={actions.feedback} /> : null
+      }
+    />
   );
 }
 

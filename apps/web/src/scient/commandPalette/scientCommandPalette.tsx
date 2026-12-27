@@ -2,7 +2,8 @@ import {
   canonicalizeUneditedBrowseQuery,
   getFilesystemBrowsePath,
 } from "@t3tools/client-runtime/state/filesystem";
-import type { EnvironmentId, FilesystemBrowseResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
 import { getMessages, msg, useGT } from "gt-react";
 import { FolderPlusIcon } from "lucide-react";
 import {
@@ -19,7 +20,6 @@ import {
 import {
   type BrowseHighlightReason,
   ITEM_ICON_CLASS,
-  isKeyboardBrowseHighlight,
   resolveBrowseEnterAction,
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
@@ -309,8 +309,8 @@ export function useScientAddProjectBrowseScope() {
  * leaves Enter submitting the typed path.
  */
 export function useScientBrowseHighlight(
-  highlightedItemValue: string | null,
-  setHighlightedItemValue: Dispatch<SetStateAction<string | null>>,
+  hasHighlightedBrowseItem: boolean,
+  setHighlightedItemValue: (value: string | null) => void,
 ) {
   const highlightedItemValueRef = useRef<string | null>(null);
   const [highlightedItemReason, setHighlightedItemReason] = useState<BrowseHighlightReason | null>(
@@ -343,11 +343,7 @@ export function useScientBrowseHighlight(
   };
 
   const hasKeyboardBrowseHighlight =
-    !isNewProjectFolderDraft &&
-    isKeyboardBrowseHighlight({
-      highlightedItemValue,
-      highlightReason: highlightedItemReason,
-    });
+    !isNewProjectFolderDraft && hasHighlightedBrowseItem && highlightedItemReason === "keyboard";
 
   return {
     highlightedItemValueRef,

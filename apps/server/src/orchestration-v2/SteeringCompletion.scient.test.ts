@@ -1,18 +1,19 @@
 import { assert, it } from "@effect/vitest";
 import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
-  CommandId,
   ComposerContextId,
+} from "@t3tools/contracts/composerContext";
+import {
+  CommandId,
   MessageId,
   NodeId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";

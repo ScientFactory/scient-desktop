@@ -5,15 +5,14 @@ import { columnIndex, columnName, numberRuns, parseRange, shiftFormula, toR1C1 }
 import {
   appendedRows,
   compareReads,
-  groupBlocks,
   pageWrites,
-  planAddresses,
   planWrite,
   splitBlock,
   verifyByKey,
   scratchAreas,
   sheetClipboard,
   SheetPlanError,
+  planAddresses,
 } from "./sheetPlan.ts";
 import { readXlsx, serialToIso, type Cell, type Worksheet } from "./xlsx.ts";
 
@@ -121,39 +120,9 @@ describe("planWrite", () => {
     ]);
     expect(plan.templateRow).toBe(4);
   });
-
-  it("compares formulas ignoring case and spacing", () => {
-    const withFormula = sheet([
-      ["Key", "Len"],
-      ["R1", { value: 2, formula: "=LEN(A2)" }],
-    ]);
-    const plan = planWrite(withFormula, {
-      keyColumn: "Key",
-      rows: [{ key: "R1", values: { Len: { formula: "=len( A2 )" } } }],
-    });
-    expect(plan.changes).toEqual([]);
-  });
 });
 
 describe("blocks, clipboard and scratch", () => {
-  it("groups adjacent cells into rectangles", () => {
-    const blocks = groupBlocks([
-      { row: 3, col: 1, value: "a" },
-      { row: 3, col: 2, value: "b" },
-      { row: 4, col: 1, value: "c" },
-      { row: 4, col: 2, value: "d" },
-      { row: 9, col: 1, value: "e" },
-    ]);
-    expect(blocks.map(({ top, left, bottom, right }) => [top, left, bottom, right])).toEqual([
-      [3, 1, 4, 2],
-      [9, 1, 9, 1],
-    ]);
-    expect(blocks[0]!.values).toEqual([
-      ["a", "b"],
-      ["c", "d"],
-    ]);
-  });
-
   it("carries exact types in Sheets' clipboard HTML", () => {
     const { html, text } = sheetClipboard({
       top: 2,

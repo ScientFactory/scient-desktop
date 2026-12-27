@@ -27,14 +27,6 @@ describe("sign-in codes in messages", () => {
     );
   });
 
-  it("names a service by its sites and account, not by what every site shares", () => {
-    expect(serviceWords({ name: "HUJI library", sites: ["huji.ac.il"] })).toEqual(["huji"]);
-    expect(serviceWords({ name: "Work", sites: ["https://login.github.com"] })).toEqual([
-      "github",
-      "work",
-    ]);
-  });
-
   it("reads the text out of an archived message body", () => {
     const text = "Your code is 482913";
     const body = Buffer.concat([

@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import lectureVideoUrl from "../../../test/fixtures/recording-lecture.mp4?url";
 import "../../index.css";
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { TranscribeDialog } from "./TranscribeDialog";
 
 const fixtures = vi.hoisted(() => {

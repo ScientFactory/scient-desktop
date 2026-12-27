@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { chromium, type BrowserContext, type BrowserType } from "playwright-core";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -19,6 +19,7 @@ const makeContext = () => {
   let closed = false;
   return {
     on: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
+    addInitScript: vi.fn(async () => {}),
     pages: vi.fn(() => []),
     close: vi.fn(async () => {
       if (!closed) {

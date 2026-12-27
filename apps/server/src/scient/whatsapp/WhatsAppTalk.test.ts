@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { PreviewTabId, RunId, ThreadId } from "@t3tools/contracts";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { PrivateSignIns } from "../accounts/agent/PrivateSignIns.ts";

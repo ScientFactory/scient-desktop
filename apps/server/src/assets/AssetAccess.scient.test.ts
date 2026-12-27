@@ -11,7 +11,9 @@ import {
   ProducingOperationId,
 } from "@scientfactory/document-artifacts";
 import { ComputeProjectId, ComputeSessionId } from "@scientfactory/compute";
-import { AssetPreviewTypeValidationError, EnvironmentFilePath, ThreadId } from "@t3tools/contracts";
+import { AssetPreviewTypeValidationError } from "@t3tools/contracts/assets";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -20,7 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";

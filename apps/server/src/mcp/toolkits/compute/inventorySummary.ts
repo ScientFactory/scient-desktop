@@ -1,11 +1,13 @@
+import { COMPUTE_RUN_TABLE } from "@t3tools/contracts/scient/computeRunTable";
 import {
-  COMPUTE_RUN_TABLE,
   computeLanguageStatus,
   defaultComputeInstallation,
-  type ComputeLanguageRuntimeInventory,
-  type ComputeRuntimeInspection,
-  type ComputeRuntimeInventory,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/computeLanguageStatus";
+import type {
+  ComputeLanguageRuntimeInventory,
+  ComputeRuntimeInspection,
+  ComputeRuntimeInventory,
+} from "@t3tools/contracts/scient-compute";
 
 import type { ComputeToolInventory, ComputeToolLanguage, ComputeToolRuntime } from "./tools.ts";
 

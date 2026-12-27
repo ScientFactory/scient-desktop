@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, type BrowserImportResult, type BrowserProfile } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserImportResult } from "@t3tools/contracts/browserImport";
+import type { BrowserProfile } from "@t3tools/contracts/browserProfile";
 import { importBrowserCookiesIntoTarget } from "~/components/settings/IntegrationsSettings";
 
 const state = vi.hoisted(() => ({

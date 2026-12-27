@@ -1,4 +1,5 @@
-import type { OrchestrationDispatchCommandError, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { ConversationForkService } from "./ConversationForkService.ts";

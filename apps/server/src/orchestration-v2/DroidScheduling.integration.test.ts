@@ -1,6 +1,7 @@
 /** Actual Droid ACP writes through V2 command, restart and queue ownership. */
 import { assert, it } from "@effect/vitest";
-import { CommandId, MessageId, ProviderDriverKind } from "@t3tools/contracts";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as DateTime from "effect/DateTime";
@@ -124,7 +125,7 @@ it.live(
   () =>
     withDroid(
       `${waiting}
-const original = onPrompt; onPrompt = message => { original(message); if ((message.params.prompt[0].text === "first" || message.params.prompt[0].text.endsWith("\\nfirst\\n</user_request>"))) update({ sessionUpdate: "tool_call", toolCallId: "running-tool", title: "Run tests", kind: "execute", status: "pending" }); };`,
+const original = onPrompt; onPrompt = message => { original(message); if ((message.params.prompt[0].text === "first" || message.params.prompt[0].text.startsWith("<user_request>\\nfirst\\n</user_request>"))) update({ sessionUpdate: "tool_call", toolCallId: "running-tool", title: "Run tests", kind: "execute", status: "pending" }); };`,
       (h) =>
         Effect.gen(function* () {
           yield* h.send("first");

@@ -6,16 +6,19 @@ import { AgentInvocationContext } from "../../operations/AgentInvocationContext.
 import { accountSessionScope } from "./scope.ts";
 import {
   AccountsError,
-  type BrowserProfileId,
-  PreviewAutomationOperation,
-  DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
   verificationCheckboxEnabled,
-  type PreviewTabId,
+} from "@t3tools/contracts/scient/accounts";
+import {
+  type BrowserProfileId,
+  DEFAULT_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import {
+  PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationStatus,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { pickBrowserProfile, profileRows } from "@t3tools/shared/scientBrowserProfileChoice";
@@ -340,7 +343,7 @@ export const withPreviewAccounts = Effect.fn("AccountsAgent.withPreviewAccounts"
 
 export const recordProfileUse = Effect.fn("AccountsAgent.recordProfileUse")(function* <A, E, R>(
   scope: AccountSessionScope,
-  profileId: import("@t3tools/contracts").BrowserProfileId,
+  profileId: import("@t3tools/contracts/browserProfile").BrowserProfileId,
   operation: Effect.Effect<A, E, R>,
 ) {
   const accounts = yield* AccountsService;

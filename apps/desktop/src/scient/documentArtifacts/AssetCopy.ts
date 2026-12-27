@@ -3,7 +3,7 @@ import type {
   DesktopAssetCopyRequest,
   DesktopAssetCopyResult,
   DesktopPdfBytesCopyRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

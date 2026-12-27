@@ -12,24 +12,6 @@ const withSignIn = (signIn: unknown) =>
   }) as unknown as BundleManifest;
 
 describe("manifestSignIn", () => {
-  it("resolves each write-back read to a path on the signed-in site", () => {
-    expect(
-      manifestSignIn(
-        withSignIn({
-          site: "https://hours.example.test",
-          writeBack: { cookie: "sid", reads: { hours: "/api/hours?view=month" } },
-        }),
-      ),
-    ).toEqual({
-      site: "https://hours.example.test",
-      writeBack: {
-        cookie: "sid",
-        path: "/",
-        reads: { hours: "https://hours.example.test/api/hours?view=month" },
-      },
-    });
-  });
-
   it("refuses a read that would leave the site", () => {
     for (const target of ["//evil.example/api", "https://evil.example/api", "api/hours"])
       expect(

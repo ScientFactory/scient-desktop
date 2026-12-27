@@ -1,15 +1,15 @@
 import { RegistryContext } from "@effect/atom-react";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import {
-  AuthStandardClientScopes,
   EnvironmentFilePath,
-  EnvironmentId,
-  ThreadId,
   type EnvironmentFilePrepareResult,
   type EnvironmentFileChangeEvent,
-  type AssetCreateUrlResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileOpening";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AssetCreateUrlResult } from "@t3tools/contracts/assets";
 import * as Effect from "effect/Effect";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";

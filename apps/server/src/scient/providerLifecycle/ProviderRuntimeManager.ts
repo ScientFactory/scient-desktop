@@ -1,8 +1,6 @@
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
-  PROVIDER_DISPLAY_NAMES,
   ProviderConnectionError,
-  ProviderDriverKind,
-  type ProviderInstanceId,
   type ProviderManagedRuntimeAction,
   type ProviderRuntimeCancelInput,
   type ProviderRuntimeOperation,
@@ -10,8 +8,9 @@ import {
   type ProviderRuntimePlanInput,
   type ProviderRuntimeStartInput,
   type ProviderRuntimeSummary,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   managedRuntimeFailedCheck,
   managedRuntimeFailureClass,

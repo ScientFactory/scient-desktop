@@ -11,7 +11,6 @@ import { matchesScientMarkdownShortcut } from "../shortcuts";
 
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import { markdownViewIsActive, type MarkdownViewBinding } from "./MarkdownPairedViews";
-import { leaseSharesHistory } from "./sharedHistoryLease";
 import type {
   MarkdownViewAnchor,
   MarkdownViewParticipant,
@@ -34,9 +33,7 @@ export function useShownSourceText(
     if (cached !== null && cached.source === source) return cached.text;
     // The document keeps an index of its current draft, updated patch by patch.
     const text =
-      persistence !== undefined &&
-      leaseSharesHistory(persistence) &&
-      persistence.getSnapshot().draftSource === source
+      persistence !== undefined && persistence.getSnapshot().draftSource === source
         ? persistence.getDraftText()
         : SourceText.from(source);
     cache.current = { source, text };
@@ -446,9 +443,7 @@ export function useMarkdownSourceView<Annotation>(bindings: SourceViewBindings<A
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes the source editor's undo inputs to the document history until unmount
   useEffect(() => {
     const surface = bindings.surfaceRef.current;
-    // A lease without the document's history leaves undo to the editor.
-    if (!viewBinding || !persistence || !leaseSharesHistory(persistence) || surface === null)
-      return;
+    if (!viewBinding || !persistence || surface === null) return;
     const read = () => latest.current;
     const perform = (command: "undo" | "redo") =>
       takeHistoryStep(read(), viewBinding, persistence, command);

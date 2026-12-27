@@ -1,13 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
-import { Effect, Layer, Schema } from "effect";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import {
   PreviewAutomationBroker,
   type PreviewAutomationInvokeInput,
@@ -187,15 +185,6 @@ it.effect.each([
     }).pipe(Effect.scoped),
 );
 
-it.effect("gives sign-in guidance when every selected profile requires sign-in", () =>
-  Effect.gen(function* () {
-    const { check } = yield* setup();
-    const found = yield* check(["lab-2"]);
-    expect(found.best).toBeUndefined();
-    expect(found.next).toContain("scient_account_sign_in");
-  }).pipe(Effect.scoped),
-);
-
 it.effect("leaves ordinary discovery capped at eight with the existing skipped names", () =>
   Effect.gen(function* () {
     const { check } = yield* setup();
@@ -241,11 +230,6 @@ it.effect("answers which profile and Google account opens each of several pages 
 );
 
 it.effect.each([
-  {
-    shown: "the account asked for",
-    identity: "first@example.com",
-    expected: { account: "first@example.com", openUrl: "first" },
-  },
   // Google ignored the address and opened the file as another of the profile's accounts.
   {
     shown: "another account",

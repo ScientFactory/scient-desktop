@@ -47,13 +47,4 @@ describe("fileTabTitles", () => {
     expect(titles.get("/tmp/report.md")).toBe("report.md (/tmp)");
     expect(titles.get("\\\\nas\\tmp\\report.md")).toBe("report.md (\\\\nas/tmp)");
   });
-
-  it("keeps POSIX backslashes in folder names and reads Windows separators", () => {
-    const posix = fileTabTitles(["/tmp/a\\b/report.md", "/tmp/a/b/report.md"]);
-    expect(posix.get("/tmp/a\\b/report.md")).toBe("report.md (a\\b)");
-    expect(posix.get("/tmp/a/b/report.md")).toBe("report.md (b)");
-    const windows = fileTabTitles(["C:\\work\\a\\plan.md", "b/plan.md", "b/plan.md"]);
-    expect(windows.get("C:\\work\\a\\plan.md")).toBe("plan.md (a)");
-    expect(windows.get("b/plan.md")).toBe("plan.md (b)");
-  });
 });

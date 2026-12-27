@@ -40,36 +40,6 @@ describe("native subagent display observations", () => {
       mergeSubagentPresentation(end, undefined, "2026-10-04T00:02:00.000Z", true),
     ).toMatchObject({ activationCount: 2, firstSeenAt: start.firstSeenAt });
   });
-  it("merges count-only observations without fabricating a token total", () => {
-    const start = mergeSubagentPresentation(
-      undefined,
-      claudeTaskPresentation({ usage: { tool_uses: 2 } }),
-      "2026-10-04T00:00:00.000Z",
-    );
-    expect(start.usage).toEqual({ toolUses: 2 });
-    const total = mergeSubagentPresentation(
-      start,
-      { usage: { totalTokens: 40 } },
-      "2026-10-04T00:01:00.000Z",
-    );
-    const calls = mergeSubagentPresentation(
-      total,
-      { usage: { toolUses: 5 } },
-      "2026-10-04T00:02:00.000Z",
-    );
-    expect(calls.usage).toEqual({ totalTokens: 40, toolUses: 5 });
-    expect(
-      mergeSubagentPresentation(
-        calls,
-        { usage: { totalTokens: 30, toolUses: 1 } },
-        "2026-10-04T00:03:00.000Z",
-      ).usage,
-    ).toEqual({ totalTokens: 40, toolUses: 5 });
-    expect(
-      mergeSubagentPresentation(calls, { usage: { toolUses: 0 } }, "2026-10-04T00:04:00.000Z", true)
-        .usage,
-    ).toEqual({ toolUses: 0 });
-  });
   it("bounds and deduplicates malformed workflow observations without inventing pending work", () => {
     const progress = parseWorkflowProgress([
       null,

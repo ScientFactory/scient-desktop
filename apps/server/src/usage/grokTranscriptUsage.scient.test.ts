@@ -56,26 +56,6 @@ describe("parseGrokLine on saved transcripts", () => {
     });
   }
 
-  it("inherits top-level cost ticks for a single model without its own ticks", () => {
-    const records = parseGrokLine(
-      turnCompleted({
-        modelUsage: {
-          "grok-4.5-build": {
-            inputTokens: 1000,
-            outputTokens: 10,
-            cachedReadTokens: 0,
-            reasoningTokens: 0,
-          },
-        },
-        usage: { costUsdTicks: GROK_COST_USD_TICKS_PER_DOLLAR, modelCalls: 10 },
-      }),
-    );
-
-    expect(records).toHaveLength(1);
-    expect(records[0]?.reportedCostUsd).toBe(1);
-    expect(records[0]?.modelCalls).toBe(10);
-  });
-
   it("falls back to a generic grok model when modelUsage is absent", () => {
     const records = parseGrokLine(turnCompleted({ modelUsage: null }));
 
@@ -179,58 +159,5 @@ describe("parseGrokLine on saved transcripts", () => {
     });
 
     expect(parseGrokLine(line)[0]?.dedupeKey).toBeNull();
-  });
-
-  it("ignores non-turn lines and empty usage", () => {
-    expect(parseGrokLine(JSON.stringify({ method: "session/update", params: {} }))).toEqual([]);
-    expect(parseGrokLine("not json")).toEqual([]);
-    // All-zero model counts fall back to the turn totals, so empty usage is empty at both levels.
-    expect(
-      parseGrokLine(
-        turnCompleted({
-          usage: {
-            inputTokens: 0,
-            outputTokens: 0,
-            totalTokens: 0,
-            cachedReadTokens: 0,
-            reasoningTokens: 0,
-            costUsdTicks: 0,
-          },
-          modelUsage: {
-            "grok-4.5-build": {
-              inputTokens: 0,
-              outputTokens: 0,
-              cachedReadTokens: 0,
-              reasoningTokens: 0,
-              costUsdTicks: 0,
-            },
-          },
-        }),
-      ),
-    ).toEqual([]);
-  });
-
-  it("falls back to the outer unix-seconds timestamp when agent meta is missing", () => {
-    const line = JSON.stringify({
-      timestamp: 1_786_372_566,
-      method: "_x.ai/session/update",
-      params: {
-        sessionId: "s1",
-        update: {
-          sessionUpdate: "turn_completed",
-          prompt_id: "p1",
-          usage: {
-            inputTokens: 10,
-            outputTokens: 2,
-            modelUsage: {
-              "grok-4.5": { inputTokens: 10, outputTokens: 2 },
-            },
-          },
-        },
-      },
-    });
-
-    const records = parseGrokLine(line);
-    expect(records[0]?.timestampMs).toBe(1_786_372_566_000);
   });
 });

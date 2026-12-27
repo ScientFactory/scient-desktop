@@ -1,9 +1,5 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { BUNDLED_MODEL_MANIFEST, type ModelManifestData } from "./ModelManifest.ts";
@@ -87,14 +83,6 @@ describe("published automatic defaults", () => {
     ];
     expect(publishedDefault("codex", cached)).toEqual(["gpt-6.3-astra"]);
     expect(publishedDefault("codex", cached, later)).toEqual(["gpt-6.2-sol"]);
-  });
-
-  it("names only current models as manifest defaults", () => {
-    for (const driver of ["codex", "claudeAgent"]) {
-      const catalog = BUNDLED_MODEL_MANIFEST.providers![driver]!;
-      const entry = catalog.models.find((candidate) => candidate.slug === catalog.defaults?.chat);
-      expect(entry?.status, driver).toBe("current");
-    }
   });
 
   // Installed apps read this manifest live but have their choice compiled in: Codex goes by

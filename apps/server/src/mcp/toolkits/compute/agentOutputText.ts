@@ -1,6 +1,6 @@
 import * as NodeUtil from "node:util";
 
-import { notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 
 /**
@@ -505,7 +505,7 @@ function blocksOf<Figure>(
   const flush = () => {
     if (stream === null) return;
     // Join first: a redraw, escape sequence or CRLF can be split across chunks.
-    const text = notebookStreamText(stream.raw).replace(/\n+$/u, "");
+    const text = terminalOutputPlainText(stream.raw).replace(/\n+$/u, "");
     if (text.trim() !== "")
       blocks.push({ text: stream.channel === "stderr" ? `[stderr]\n${text}` : text });
     stream = null;

@@ -6,6 +6,8 @@ import "vite-plus/test/config";
 import { ReactCompilerFirstSequencer } from "./src/reactCompilerFirstSequencer";
 // SCIENT-FORK:END
 
+import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.ts";
+
 const reactTests = [
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/settings/ReadAloudSection.test.tsx",
@@ -103,6 +105,7 @@ export default defineConfig({
     alias: [{ find: /^gt-react-native$/, replacement: "gt-react-native/testing" }],
   },
   test: {
+    ...testWorkerLimit(),
     hookTimeout: 60_000,
     testTimeout: 60_000,
     // SCIENT-FORK:START — the React Compiler sweep starts first in its CI shard.

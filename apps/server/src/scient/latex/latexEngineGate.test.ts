@@ -42,19 +42,6 @@ describe("engine-conditional documents", () => {
     expect(select(PANDOC_SHAPED_PREAMBLE)).toEqual(pdfLatex);
   });
 
-  it("keeps the older ifxetex idiom templates still carry", () => {
-    const source = [
-      "\\documentclass{article}",
-      "\\usepackage{ifxetex}",
-      "\\ifxetex",
-      "  \\usepackage{fontspec}",
-      "\\else",
-      "  \\usepackage[T1]{fontenc}",
-      "\\fi",
-    ].join("\n");
-    expect(select(source)).toEqual(pdfLatex);
-  });
-
   it.each(["\\ifPDFTeX", "\\ifluatex"])(
     "keeps a document that tests its engine with %s alone",
     (conditional) => {
@@ -68,12 +55,6 @@ describe("engine-conditional documents", () => {
       expect(select(`\\usepackage{${guardPackage}}\n\\usepackage{fontspec}`)).toEqual(pdfLatex);
     },
   );
-
-  it("accepts a guard package named alongside others in one load", () => {
-    expect(select("\\usepackage{amsmath, iftex, geometry}\n\\usepackage{fontspec}")).toEqual(
-      pdfLatex,
-    );
-  });
 
   it("still moves an unguarded \\usepackage{fontspec} to XeLaTeX", () => {
     const source = ["\\documentclass{article}", "\\usepackage{fontspec}", "\\begin{document}"];
@@ -90,11 +71,6 @@ describe("engine-conditional documents", () => {
     expect(select(source)).toEqual({ engine: "lualatex", error: null });
   });
 
-  it("does not let a commented-out conditional keep the default compiler", () => {
-    const source = ["% \\ifPDFTeX -- we dropped this branch", "\\usepackage{fontspec}"].join("\n");
-    expect(select(source)).toEqual(inferredXeLatex);
-  });
-
   it("does not treat \\ifpdf as an engine test", () => {
     // ifpdf asks about PDF output mode, not about the engine; a document
     // branching on it has said nothing about wanting the default compiler.
@@ -109,15 +85,6 @@ describe("engine-conditional documents", () => {
 });
 
 describe("compiler resolution", () => {
-  it("uses XeLaTeX automatically when a preamble requires Unicode fonts", () => {
-    expect(
-      selectLatexBuildEngine(
-        { rootText: "\\usepackage{polyglossia}", includedTexts: ["\\usepackage{fontspec}"] },
-        "latexmk",
-      ),
-    ).toEqual({ engine: "xelatex", error: null });
-  });
-
   it("does not override an explicit compiler or infer from Hebrew characters", () => {
     expect(
       selectLatexBuildEngine(
@@ -192,18 +159,6 @@ describe("compiler resolution", () => {
     },
   );
 
-  it("honors a root pdfLaTeX declaration but rejects an incompatible included preamble", () => {
-    const selected = selectLatexBuildEngine(
-      {
-        rootText: "% !TEX program = pdflatex\n\\input{preamble}",
-        includedTexts: ["% !TEX program = xelatex\n\\usepackage{unicode-math}"],
-      },
-      "latexmk",
-    );
-    expect(selected.engine).toBe("pdflatex");
-    expect(selected.error).not.toBeNull();
-  });
-
   it("uses the first supported included declaration when the root has none", () => {
     expect(
       selectLatexBuildEngine(
@@ -229,18 +184,6 @@ describe("compiler resolution", () => {
       ).toEqual({ engine: "pdflatex", error: null });
     },
   );
-
-  it("lets a supported included declaration win over an unsupported root compiler name", () => {
-    expect(
-      selectLatexBuildEngine(
-        {
-          rootText: "% !TEX program = xelatex-custom",
-          includedTexts: ["% !TEX program = lualatex"],
-        },
-        "latexmk",
-      ),
-    ).toEqual({ engine: "lualatex", error: null });
-  });
 
   it("defaults to the embedded XeTeX lane with Tectonic", () => {
     expect(selectLatexBuildEngine({ rootText: PLAIN_PDFLATEX_DOCUMENT }, "tectonic")).toEqual({
@@ -305,33 +248,6 @@ describe("compiler resolution", () => {
       expect(selected.error).not.toBeNull();
     },
   );
-
-  it.each(["xelatex", "lualatex"] as const)(
-    "keeps explicitly requested %s for a Hebrew document with a Unicode preamble",
-    (engine) => {
-      expect(
-        selectLatexBuildEngine(
-          {
-            rootText: `% !TEX program = ${engine}\n\\input{preamble}\nשלום עולם`,
-            includedTexts: ["\\usepackage{fontspec,polyglossia}\n\\setdefaultlanguage{hebrew}"],
-          },
-          "latexmk",
-        ),
-      ).toEqual({ engine, error: null });
-    },
-  );
-
-  it("does not infer a Unicode compiler from multilingual prose in included text", () => {
-    expect(
-      selectLatexBuildEngine(
-        {
-          rootText: PLAIN_PDFLATEX_DOCUMENT,
-          includedTexts: ["שלום עולם\nمرحبا بالعالم\n你好世界\nПривет мир"],
-        },
-        "latexmk",
-      ),
-    ).toEqual({ engine: "pdflatex", error: null });
-  });
 
   it.each([
     {

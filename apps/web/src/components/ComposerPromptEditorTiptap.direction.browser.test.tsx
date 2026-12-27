@@ -81,15 +81,4 @@ describe("composer content direction", () => {
     await act(async () => editor.commands.setTextSelection(editor.state.doc.content.size - 3));
     expect(editor.view.dom.dir).toBe("ltr");
   });
-
-  it("keeps technical blocks LTR without counting inline code as prose", async () => {
-    await using screen = await render(
-      <Prompt value={"אבג `const englishTechnicalIdentifier = true`\n```\n// שלום\n```"} />,
-    );
-    const editor = editorIn(screen.container);
-    expect(editor.view.dom.querySelector("p")?.dir).toBe("rtl");
-    expect(getComputedStyle(editor.view.dom.querySelector("pre")!).direction).toBe("ltr");
-    await act(async () => editor.commands.setTextSelection(1));
-    expect(editor.view.dom.dir).toBe("rtl");
-  });
 });

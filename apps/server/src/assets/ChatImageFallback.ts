@@ -1,10 +1,6 @@
-import type {
-  AssetCreateUrlResult,
-  AssetResource,
-  OrchestrationV2AppThread,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { AssetCreateUrlResult, AssetResource } from "@t3tools/contracts/assets";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

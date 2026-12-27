@@ -1,7 +1,19 @@
+import {
+  makeModelRefreshRequests,
+  makeInstanceModelRefreshReservations,
+} from "./provider/ModelRefreshRequests.ts";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
 import * as NodeHttp from "node:http";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FIFOs and a client outside this process's libuv pool.
+import * as NodeChildProcess from "node:child_process";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Parks libuv workers in open().
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Builds FIFO paths outside Effect services.
+import * as NodePath from "node:path";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   defaultProviderContinuationIdentity,
@@ -10,48 +22,43 @@ import {
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  type AuthAccessStreamEvent,
+} from "@t3tools/contracts/auth";
+import {
   AuthSessionId,
-  CALM_HOST_PRESSURE,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
   NodeId,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ThreadFamily,
   EnvironmentId,
   EventId,
-  GitManagerError,
   MessageId,
   ProjectId,
   ThreadId,
   TurnItemId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RunId,
-  WS_METHODS,
-  WsRpcGroup,
-  WsServerRefreshProvidersRpc,
-  WsSubscribeServerConfigRpc,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+} from "@t3tools/contracts/environment";
+import { GitManagerError } from "@t3tools/contracts/git";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ThreadFamily,
   isListedThreadLineage,
   OrchestrationV2ThreadStreamItem,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  ServerConfigStreamEvent,
-  ServerSettingsUpdateResult,
-  applyServerProviderDeltas,
-  applyServerSettingsWirePatch,
-  expandCompactServerConfig,
-  expandProviderModelCapabilities,
-  serverConfigSnapshotDigest,
-  type AuthAccessStreamEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
@@ -61,12 +68,30 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  type OrchestrationProjectShell,
-  type ProviderOptionDescriptor,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
+import {
+  WS_METHODS,
+  WsRpcGroup,
+  WsServerRefreshProvidersRpc,
+  WsSubscribeServerConfigRpc,
+} from "@t3tools/contracts/rpc";
+import {
+  ServerConfigStreamEvent,
+  applyServerProviderDeltas,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
+  serverConfigSnapshotDigest,
   type ServerProvider,
-  UsageLimitSourceId,
-  type UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import {
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  ServerSettingsUpdateResult,
+  applyServerSettingsWirePatch,
+} from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   KEYBINDINGS_DEFAULTS_DIGEST,
@@ -84,13 +109,21 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { Headers, HttpRouter, HttpServer } from "effect/http";
+import * as Headers from "effect/http/Headers";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
-import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import type * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcMessage from "effect/rpc/RpcMessage";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as RpcServer from "effect/rpc/RpcServer";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import {
   applyShellStreamEvents,
   mergeShellSnapshotProjects,
@@ -113,6 +146,7 @@ import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
+import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -412,6 +446,7 @@ const makeLayerConfigSources = () => {
   );
   const platform = Layer.mergeAll(
     FeatureFlags.layer,
+    ServerSelfUpdate.layerRefusedUpdates,
     McpProviderSessions.layer,
     EventLoopMonitor.layer,
     Keybindings.layer,
@@ -500,7 +535,7 @@ const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics(
           label: id,
           platform: { os: "linux", arch: "x64" },
           serverVersion: "1.0.0",
-          capabilities: { repositoryIdentity: false },
+          capabilities: { repositoryIdentity: false, serverUpdateStaging: true },
         }),
       }),
     ),
@@ -1540,6 +1575,31 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+it.effect("a thread subscription that reads a corrupt database reports the recovery advice", () =>
+  Effect.gen(function* () {
+    const cause = Object.assign(new Error("database disk image is malformed"), {
+      code: "ERR_SQLITE_ERROR",
+      errcode: 11,
+    });
+    const error = yield* subscribeOrchestrationV2Thread({
+      threadId: ThreadId.make("thread-corrupt"),
+    }).pipe(
+      provideServiceOverride(ThreadManagement.ThreadManagementService, {
+        ensureLegacyTranscript: () => Effect.void,
+        getThreadSnapshot: (threadId) =>
+          Effect.fail(
+            new Orchestrator.OrchestratorProjectionError({
+              threadId,
+              cause: new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause) }),
+            }),
+          ),
+      }),
+      Effect.flip,
+    );
+    assert.include(error.message, "SQLITE_CORRUPT");
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
 it.effect("shell enrichment loads only projects at refreshed workspace roots", () =>
   Effect.gen(function* () {
     const projects = yield* ProjectStore.make;
@@ -1622,10 +1682,7 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.live.each([
-  { subject: "desktop-bootstrap", extensions: "" },
-  { subject: "one-time-token", extensions: "permessage-deflate" },
-])("negotiates compression for $subject sessions", ({ subject, extensions }) =>
+const serveWebSocketRoute = (subject: string) =>
   Effect.gen(function* () {
     const services = Layer.mergeAll(
       overrideService(EnvironmentAuth.EnvironmentAuth, {
@@ -1659,17 +1716,17 @@ it.live.each([
     );
     const server = Context.get(context, HttpServer.HttpServer);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+    return `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
+  });
+
+it.live.each([
+  { subject: "desktop-bootstrap", extensions: "" },
+  { subject: "one-time-token", extensions: "permessage-deflate" },
+])("negotiates compression for $subject sessions", ({ subject, extensions }) =>
+  Effect.gen(function* () {
+    const url = yield* serveWebSocketRoute(subject);
     const socket = yield* Effect.acquireRelease(
-      Effect.sync(
-        () =>
-          new WebSocket(
-            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
-            {
-              // SCIENT-FORK: the Scient desktop renderer's origin.
-              origin: "scient://app",
-            },
-          ),
-      ),
+      Effect.sync(() => new WebSocket(url, { origin: "scient://app" })),
       (socket) => Effect.sync(() => socket.terminate()),
     );
     yield* Effect.promise(
@@ -1681,6 +1738,70 @@ it.live.each([
     );
     assert.equal(socket.extensions, extensions);
   }).pipe(Effect.scoped),
+);
+
+// Pings over one plain and one compressed socket each time it reads a line.
+const PING_CLIENT = `
+import { WebSocket } from "@effect/platform-node/NodeWS";
+const open = (perMessageDeflate) => new Promise((resolve, reject) => {
+  const socket = new WebSocket(process.argv[1], { perMessageDeflate });
+  socket.once("open", () => resolve(socket));
+  socket.once("error", reject);
+});
+Promise.all([open(false), open(true)]).then((sockets) => {
+  const ping = () => sockets.forEach((socket) => {
+    socket.once("message", () => console.log(socket.extensions || "plain"));
+    socket.send('{"_tag":"Ping"}');
+  });
+  process.stdin.on("data", ping);
+  ping();
+});
+`;
+
+it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "answers pings on compressed sockets while file reads block every libuv worker",
+  () =>
+    Effect.gen(function* () {
+      const url = yield* serveWebSocketRoute("one-time-token");
+      const client = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          NodeChildProcess.spawn(
+            process.execPath,
+            ["--input-type=module", "-e", PING_CLIENT, url],
+            {
+              cwd: import.meta.dirname,
+              stdio: ["pipe", "pipe", "inherit"],
+            },
+          ),
+        ),
+        (child) => Effect.sync(() => child.kill()),
+      );
+      const pongs = yield* Queue.unbounded<string>();
+      client.stdout.on("data", (chunk) =>
+        Queue.offerAllUnsafe(pongs, String(chunk).trim().split("\n")),
+      );
+      const takePongs = Queue.takeN(pongs, 2).pipe(Effect.map((names) => names.toSorted()));
+      assert.deepEqual(yield* takePongs, ["permessage-deflate", "plain"]);
+
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ws-wedge-"));
+          const fifos = Array.from({ length: 4 }, (_, index) => NodePath.join(dir, `${index}`));
+          NodeChildProcess.execFileSync("mkfifo", fifos);
+          for (const fifo of fifos) NodeFS.open(fifo, "r", () => {});
+          return { dir, fifos };
+        }),
+        ({ dir, fifos }) =>
+          Effect.sync(() => {
+            // Opening read-write never blocks on Linux and releases the parked reader.
+            for (const fifo of fifos) NodeFS.closeSync(NodeFS.openSync(fifo, "r+"));
+            NodeFS.rmSync(dir, { recursive: true, force: true });
+          }),
+      );
+      client.stdin.write("\n");
+      const blocked = yield* takePongs.pipe(Effect.timeoutOption("2 seconds"));
+      assert.deepEqual(Option.getOrUndefined(blocked), ["permessage-deflate", "plain"]);
+    }).pipe(Effect.scoped),
 );
 
 it.effect.each([
@@ -2093,6 +2214,15 @@ it.effect(
       assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
       assert.deepEqual(recovered.config.observability.telemetry, off);
       assert.isFalse(recovered.config.observability.relayTracingAllowed);
+      yield* acknowledge;
+
+      const refusedUpdates = [{ targetVersion: "1.1.0", reason: "old launcher" }];
+      yield* SubscriptionRef.set(yield* ServerSelfUpdate.RefusedUpdates, refusedUpdates);
+      assert.deepEqual(yield* Queue.take(responses), {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { refusedUpdates },
+      });
       yield* acknowledge;
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
@@ -4957,3 +5087,216 @@ it.effect(
       }
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
+// SCIENT-FORK:START — actual RPC path uses the registry's cross-client refresh owner.
+it.effect.each(["matching", "workspace", "instance-success", "instance-failure"] as const)(
+  "coalesces model refresh RPCs (%s) and publishes failures",
+  (mode) =>
+    Effect.gen(function* () {
+      const banner = mode !== "matching";
+      const instanceId = ProviderInstanceId.make("scient");
+      const otherId = ProviderInstanceId.make("other");
+      let first = makeTestServerProvider({
+        instanceId,
+        driver: ProviderDriverKind.make("scient"),
+        models: [{ slug: "native/saved", name: "Saved", isCustom: false, capabilities: null }],
+      });
+      const other = makeTestServerProvider({
+        instanceId: otherId,
+        driver: ProviderDriverKind.make("scient"),
+      });
+      const runModelRefreshRequest = yield* makeModelRefreshRequests();
+      const reserveInstanceModelRefresh = yield* makeInstanceModelRefreshReservations();
+      const forced = yield* Deferred.make<void>();
+      const bannerStarted = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let probes = 0;
+      let forces = 0;
+      let fail = mode === "instance-failure";
+      let blockOther = false;
+      const otherStarted = yield* Deferred.make<void>();
+      const releaseOther = yield* Deferred.make<void>();
+      let otherRefreshes = 0;
+      const synchronized: string[] = [];
+      const instances = [
+        makeTestProviderInstance({
+          instanceId,
+          driverKind: first.driver,
+          refreshModels: () =>
+            Effect.suspend(() => {
+              forces++;
+              first = {
+                ...first,
+                modelFreshness: {
+                  lastSuccessAt: fail ? null : "2026-12-22T12:00:00.000Z",
+                  pending: false,
+                  error: fail ? "Could not refresh models." : null,
+                },
+              };
+              return Deferred.succeed(forced, undefined).pipe(
+                Effect.andThen(
+                  fail
+                    ? Effect.fail(
+                        new ProviderDriverError({
+                          driver: first.driver,
+                          instanceId,
+                          detail: "Could not refresh models.",
+                        }),
+                      )
+                    : Effect.void,
+                ),
+              );
+            }),
+        }),
+        makeTestProviderInstance({
+          instanceId: otherId,
+          driverKind: other.driver,
+          refreshModels: () =>
+            Effect.sync(() => {
+              otherRefreshes++;
+            }).pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  blockOther
+                    ? Deferred.succeed(otherStarted, undefined).pipe(
+                        Effect.andThen(Deferred.await(releaseOther)),
+                      )
+                    : Effect.void,
+                ),
+              ),
+            ),
+        }),
+      ];
+      const exits = yield* Queue.unbounded<unknown>();
+      const services = Layer.mergeAll(
+        layerServerConfigRpcServices("model-refresh-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          runModelRefreshRequest,
+          reserveInstanceModelRefresh,
+          refreshInstance: () =>
+            Effect.gen(function* () {
+              const owned = yield* ProviderRegistry.NativeModelRefreshOwnsProbe;
+              probes++;
+              yield* Deferred.succeed(bannerStarted, undefined);
+              yield* Deferred.await(forced);
+              // An ordinary delayed native probe would replace the forced outcome.
+              if (!owned)
+                first = {
+                  ...first,
+                  modelFreshness: {
+                    lastSuccessAt: null,
+                    pending: false,
+                    error: fail ? null : "Stale probe failure",
+                  },
+                };
+              return [first, other];
+            }),
+          refreshWorkspaceSnapshot: () =>
+            Effect.sync(() => {
+              probes++;
+            }).pipe(
+              Effect.andThen(Deferred.succeed(bannerStarted, undefined)),
+              Effect.andThen(Deferred.await(forced)),
+              Effect.as([first, other]),
+            ),
+          getProviders: Effect.succeed([first, other]),
+          invalidateModelCaches: () => Effect.void,
+          refresh: () =>
+            Effect.sync(() => {
+              probes++;
+            }).pipe(
+              Effect.andThen(Deferred.succeed(started, undefined)),
+              Effect.andThen(Deferred.await(release)),
+              // A first boot has published no native row yet; discovery must still run.
+              Effect.as([]),
+            ),
+          synchronizeInstanceSnapshot: (instance) =>
+            Effect.sync(() => {
+              synchronized.push(instance.instanceId);
+              return [first, other];
+            }),
+        }),
+        overrideService(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+          listInstances: Effect.succeed(instances),
+        }),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed([]),
+            streamChanges: Stream.empty,
+            refresh: Effect.void,
+            consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" }),
+            resetActivity: Stream.empty,
+            publishResetActivity: () => Effect.void,
+            refreshHub: () => Effect.void,
+          }),
+        ),
+      );
+      const servers = yield* Effect.forEach(
+        ["refresh-client-a", "refresh-client-b"],
+        (clientName) =>
+          RpcServer.makeNoSerialization(RpcGroup.make(WsServerRefreshProvidersRpc), {
+            ...WS_RPC_SERVER_OPTIONS,
+            onFromServer: (response) =>
+              response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
+          }).pipe(
+            Effect.provide(
+              makeServerConfigRpcLayer(clientName, [
+                AuthOrchestrationReadScope,
+                AuthProvidersManageScope,
+              ]).pipe(Layer.provide(services)),
+            ),
+          ),
+      );
+      const request = (client: number, id: string, retry = false) =>
+        servers[client]!.write(0, {
+          _tag: "Request",
+          id: RpcMessage.RequestId(id),
+          tag: WS_METHODS.serverRefreshProviders,
+          payload: {
+            refreshModels: true,
+            ...(retry || (banner && client === 1)
+              ? {
+                  instanceId,
+                  ...(mode === "workspace" && !retry ? { cwd: "/tmp/model-refresh-banner" } : {}),
+                }
+              : {}),
+          },
+          headers: Headers.empty,
+        });
+      yield* request(0, "one");
+      yield* Deferred.await(started);
+      yield* request(1, "two");
+      if (banner) yield* Deferred.await(bannerStarted);
+      else yield* Effect.yieldNow;
+      assert.equal(probes, banner ? 2 : 1);
+      yield* Deferred.succeed(release, undefined);
+      const firstExit = yield* Queue.take(exits);
+      const secondExit = yield* Queue.take(exits);
+      assert.propertyVal(firstExit, "_tag", fail ? "Failure" : "Success");
+      assert.propertyVal(secondExit, "_tag", fail ? "Failure" : "Success");
+      assert.equal(first.modelFreshness?.error, fail ? "Could not refresh models." : null);
+      assert.equal(forces, 1);
+      assert.equal(otherRefreshes, 1);
+      assert.equal(synchronized.filter((id) => id === instanceId).length, banner ? 2 : 1);
+      assert.equal(synchronized.filter((id) => id === otherId).length, 1);
+      fail = true;
+      first = { ...first, models: [] };
+      blockOther = true;
+      synchronized.length = 0;
+      yield* request(0, "three");
+      yield* Deferred.await(otherStarted);
+      yield* request(1, "independent-retry", true);
+      const failed = yield* Queue.take(exits);
+      assert.equal(forces, 3);
+      yield* Deferred.succeed(releaseOther, undefined);
+      yield* Queue.take(exits);
+      assert.propertyVal(failed, "_tag", "Failure");
+      assert.notInclude(JSON.stringify(failed), "saved list");
+      assert.include(JSON.stringify(failed), "Could not refresh models.");
+      assert.equal(otherRefreshes, 2);
+      assert.equal(synchronized.filter((id) => id === instanceId).length, 2);
+      assert.equal(synchronized.filter((id) => id === otherId).length, 1);
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+// SCIENT-FORK:END

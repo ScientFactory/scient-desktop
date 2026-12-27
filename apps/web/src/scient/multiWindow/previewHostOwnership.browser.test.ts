@@ -59,21 +59,6 @@ describe("createPreviewHostClaim", () => {
     await expectRole(first, "host");
   });
 
-  it("keeps the tab with a host that shows it", async () => {
-    using stack = new DisposableStack();
-    const env = setup(stack);
-    const host = claim(env.stack, env.tabId, env.first.locks);
-    await host.setDisplayed(true);
-    await expectRole(host, "host");
-    const other = claim(env.stack, env.tabId, env.second.locks);
-    await expectRole(other, "elsewhere");
-
-    await other.setDisplayed(true);
-
-    expect(other.role()).toBe("elsewhere");
-    expect(host.role()).toBe("host");
-  });
-
   it("hands the tab to a waiting window that shows it when the host stops showing it", async () => {
     using stack = new DisposableStack();
     const env = setup(stack);

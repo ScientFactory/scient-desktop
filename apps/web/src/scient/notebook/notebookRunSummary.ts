@@ -3,8 +3,8 @@ import {
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   type ComputeExecutionRecord,
   type ComputeSessionRecord,
-  type NotebookCellView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { NotebookCellView } from "@t3tools/contracts/scientNotebook";
 import { definedNames, usedNames } from "@t3tools/shared/notebookStaleness";
 
 export interface NotebookBatchFailureSummary {

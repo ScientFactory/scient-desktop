@@ -5,7 +5,10 @@ import {
   canonicalSnapshotContent,
   type ConversationSnapshotContent,
 } from "@scientfactory/conversation";
-import type { ConversationAttachment, ConversationSnapshotV1 } from "@t3tools/contracts";
+import type {
+  ConversationAttachment,
+  ConversationSnapshotV1,
+} from "@t3tools/contracts/scientConversationExport";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";

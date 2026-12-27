@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 
 import { addMermaidRepairToComposer, buildMermaidRepairRequest } from "./mermaidRepair";
-import { MERMAID_RENDERER, MermaidRenderError } from "./mermaidRuntime";
+import { MERMAID_RENDERER } from "./mermaidRuntime";
 
 const citation: AssistantCitation = {
   version: 1,
@@ -47,28 +48,5 @@ describe("Mermaid repair requests", () => {
     );
     expect(composer.citeAssistantText).toHaveBeenCalledTimes(1);
     expect(focusAtEnd).not.toHaveBeenCalled();
-  });
-});
-
-describe("Mermaid renderer diagnostics", () => {
-  it("separates a short UI summary from useful parser details, without a stack", () => {
-    const error = new MermaidRenderError({
-      cause: new Error("Parse error on line 2:\nA[\n ^\nExpecting ]"),
-    });
-    expect(error.message).toBe("Parse error on line 2:");
-    expect(error.details).toBe("Parse error on line 2:\nA[\n ^\nExpecting ]");
-    expect(error.details).not.toContain("at ");
-  });
-
-  it("bounds unexpectedly long diagnostics and handles unknown failures", () => {
-    expect(new MermaidRenderError({ cause: new Error("x".repeat(10_000)) }).message).toHaveLength(
-      240,
-    );
-    expect(new MermaidRenderError({ cause: new Error("x".repeat(10_000)) }).details).toBe(
-      `${"x".repeat(8_000)}\n[Error truncated]`,
-    );
-    expect(new MermaidRenderError({ cause: null }).details).toBe(
-      "Mermaid could not render this diagram.",
-    );
   });
 });

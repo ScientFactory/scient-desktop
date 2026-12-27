@@ -1,12 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ConnectorId,
-  ProjectId,
-  ThreadId,
-  VaultSecretRef,
-  defaultAccountControls,
-} from "@t3tools/contracts";
-import { Effect, Stream } from "effect";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import { defaultAccountControls } from "@t3tools/contracts/scient/accounts";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { accountTokenRef } from "./AccountBoundRef.ts";
 import { makeHarness, secretEquals, syntheticValue, website } from "./Accounts.testkit.ts";
 

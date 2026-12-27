@@ -3,7 +3,7 @@
  * the tail, cut the middle, and say how much was cut. Used by the conversation
  * export projection; nothing here knows about providers or activity kinds.
  */
-import type { ConversationBoundedText } from "@t3tools/contracts";
+import type { ConversationBoundedText } from "@t3tools/contracts/scientConversationExport";
 
 export interface TextBounds {
   /** Lines kept from the start and from the end when a text has too many lines. */

@@ -1,12 +1,11 @@
+import { CommandId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   ProjectFolderCopyError,
   type ProjectFolderCopyRead,
   type ProjectFolderCopyReadResult,
   type ProjectFolderCopyWrite,
   type ProjectFolderCopyWriteResult,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/projectFolderCopy";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isWslSharePath } from "@t3tools/shared/path";

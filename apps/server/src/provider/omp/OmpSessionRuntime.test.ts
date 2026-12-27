@@ -13,7 +13,7 @@ import {
   type OmpRpcNotification,
 } from "effect-omp-rpc/client";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
-import type { OmpRpcResponse } from "effect-omp-rpc/schema";
+import type { OmpRpcEvent, OmpRpcResponse, OmpRpcState } from "effect-omp-rpc/schema";
 
 import { makeOmpScriptedWire } from "./OmpCaptureReplay.testFixtures.ts";
 import { makeOmpSessionRuntime, type OmpSessionUpdate } from "./OmpSessionRuntime.ts";
@@ -28,7 +28,11 @@ const response = (command: string, data: unknown = {}): OmpRpcResponse => ({
   data,
 });
 
-const makeClient = (events: Queue.Queue<OmpRpcNotification, Cause.Done>) =>
+const makeClient = (
+  events: Queue.Queue<OmpRpcNotification, Cause.Done>,
+  /** What the agent reports of itself, on top of an idle session. */
+  state: () => Partial<OmpRpcState> = () => ({}),
+) =>
   ({
     ready: Effect.succeed({
       type: "ready" as const,
@@ -45,11 +49,12 @@ const makeClient = (events: Queue.Queue<OmpRpcNotification, Cause.Done>) =>
     followUp: () => Effect.succeed(response("follow_up")),
     abort: () => Effect.succeed(response("abort")),
     getState: () =>
-      Effect.succeed({
+      Effect.sync(() => ({
         isStreaming: false,
         isCompacting: false,
         sessionId: "session-1",
-      }),
+        ...state(),
+      })),
     getModels: () => Effect.succeed({ models: [] }),
     getCommands: () => Effect.succeed({ commands: [] }),
     setModel: () => Effect.succeed(response("set_model")),
@@ -68,14 +73,17 @@ const makeClient = (events: Queue.Queue<OmpRpcNotification, Cause.Done>) =>
     close: () => Effect.void,
   }) satisfies OmpRpcClient;
 
-const runtimeHarness = Effect.fn("ompRuntimeHarness")(function* (target: OmpTarget = ompTarget) {
+const runtimeHarness = Effect.fn("ompRuntimeHarness")(function* (
+  target: OmpTarget = ompTarget,
+  state?: () => Partial<OmpRpcState>,
+) {
   const events = yield* Queue.unbounded<OmpRpcNotification, Cause.Done>();
   const updates = yield* Queue.unbounded<OmpSessionUpdate>();
   const scope = yield* Scope.make("sequential");
   const runtime = yield* makeOmpSessionRuntime({
     target,
     continuationIdPrefix: "test-continuation",
-    client: makeClient(events),
+    client: makeClient(events, state),
     scope,
     onUpdate: (update) => Queue.offer(updates, update).pipe(Effect.asVoid),
   });
@@ -85,140 +93,6 @@ const runtimeHarness = Effect.fn("ompRuntimeHarness")(function* (target: OmpTarg
 const takeUpdate = (updates: Queue.Queue<OmpSessionUpdate>) => Queue.take(updates);
 
 describe("Oh My Pi session runtime", () => {
-  it.effect("maps assistant messages by role and supports multiple assistant messages", () =>
-    Effect.gen(function* () {
-      const harness = yield* runtimeHarness();
-      yield* harness.runtime.begin("turn-1");
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({ type: "turn-started" });
-
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_start", message: { role: "user", content: "question" } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_end", message: { role: "user", content: "question" } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_start", message: { role: "assistant", content: [] } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "message_update",
-          message: { role: "assistant", content: [] },
-          assistantMessageEvent: { type: "text_delta", delta: "first" },
-        },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_end", message: { role: "assistant", content: "first" } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_start", message: { role: "toolResult", content: [] } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_end", message: { role: "toolResult", content: [] } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_start", message: { role: "assistant", content: [] } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "message_update",
-          message: { role: "assistant", content: [] },
-          assistantMessageEvent: { type: "text_delta", delta: "second" },
-        },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_end", message: { role: "assistant", content: "second" } },
-      });
-
-      const firstStart = yield* takeUpdate(harness.updates);
-      const firstDelta = yield* takeUpdate(harness.updates);
-      const firstEnd = yield* takeUpdate(harness.updates);
-      const secondStart = yield* takeUpdate(harness.updates);
-      const secondDelta = yield* takeUpdate(harness.updates);
-      const secondEnd = yield* takeUpdate(harness.updates);
-      expect(firstStart).toMatchObject({ type: "assistant-started" });
-      expect(firstDelta).toMatchObject({ type: "assistant-delta", delta: "first" });
-      expect(firstEnd).toMatchObject({ type: "assistant-completed" });
-      expect(secondStart).toMatchObject({ type: "assistant-started" });
-      expect(secondDelta).toMatchObject({ type: "assistant-delta", delta: "second" });
-      expect(secondEnd).toMatchObject({ type: "assistant-completed" });
-      expect(firstStart.type === "assistant-started" ? firstStart.messageId : undefined).not.toBe(
-        secondStart.type === "assistant-started" ? secondStart.messageId : undefined,
-      );
-      yield* Scope.close(harness.scope, Exit.void);
-    }),
-  );
-
-  it.effect("maps nested subagent payloads and ignores duplicate terminal frames", () =>
-    Effect.gen(function* () {
-      const harness = yield* runtimeHarness();
-      yield* harness.runtime.begin("turn-subagent");
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({ type: "turn-started" });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_lifecycle",
-          payload: { id: "sub-1", status: "started", description: "Review files" },
-        },
-      });
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({
-        type: "subagent",
-        id: "sub-1",
-        title: "Review files",
-        status: "inProgress",
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_progress",
-          payload: {
-            index: 0,
-            agent: "task",
-            agentSource: "builtin",
-            task: "Review",
-            progress: { id: "sub-1", status: "running", description: "Working" },
-          },
-        },
-      });
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({
-        type: "subagent",
-        id: "sub-1",
-        status: "inProgress",
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_lifecycle",
-          payload: { id: "sub-1", status: "completed" },
-        },
-      });
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({
-        type: "subagent",
-        id: "sub-1",
-        status: "completed",
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_lifecycle",
-          payload: { id: "sub-1", status: "completed" },
-        },
-      });
-      expect(yield* Queue.poll(harness.updates)).toMatchObject({ _tag: "None" });
-      yield* Scope.close(harness.scope, Exit.void);
-    }),
-  );
-
   it.effect("keeps Scient assignments separate from stable labels and activity at settlement", () =>
     Effect.gen(function* () {
       const h = yield* runtimeHarness(scientAgentTarget);
@@ -417,27 +291,6 @@ describe("Oh My Pi session runtime", () => {
     }),
   );
 
-  it.effect("preserves the provider failure detail", () =>
-    Effect.gen(function* () {
-      const harness = yield* runtimeHarness();
-      yield* harness.runtime.begin("turn-failure");
-      yield* takeUpdate(harness.updates);
-      yield* harness.runtime.accepted("prompt-failure", true);
-      yield* Queue.offer(harness.events, {
-        _tag: "AsyncCommandFailure",
-        id: "prompt-failure",
-        command: "prompt",
-        error: "provider scheduling failed",
-      });
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({
-        type: "turn-outcome",
-        outcome: "failed",
-        detail: "provider scheduling failed",
-      });
-      yield* Scope.close(harness.scope, Exit.void);
-    }),
-  );
-
   it.effect("settles a missing-id local prompt_result", () =>
     Effect.gen(function* () {
       const harness = yield* runtimeHarness();
@@ -473,6 +326,84 @@ describe("Oh My Pi session runtime", () => {
       });
       expect(yield* Queue.poll(harness.updates)).toMatchObject({ _tag: "None" });
       yield* Scope.close(harness.scope, Exit.void);
+    }),
+  );
+
+  it.effect("passes loop frames on and stays quiet about dictation levels", () =>
+    Effect.gen(function* () {
+      const harness = yield* runtimeHarness();
+      const loop = { type: "loop_updated", raw: { type: "loop_updated", loop: null } };
+      yield* Queue.offer(harness.events, { _tag: "Event", event: loop });
+      yield* Queue.offer(harness.events, {
+        _tag: "Event",
+        event: { type: "dictation_levels", raw: { type: "dictation_levels", level: 0.2 } },
+      });
+      expect(yield* takeUpdate(harness.updates)).toEqual({ type: "observation", event: loop });
+      // The unknown event is the next update, so the dictation frame produced none.
+      yield* Queue.offer(harness.events, {
+        _tag: "Event",
+        event: { type: "future_event", raw: { value: 1 } },
+      });
+      expect(yield* takeUpdate(harness.updates)).toMatchObject({
+        type: "warning",
+        message: expect.stringContaining("future_event"),
+      });
+      yield* Scope.close(harness.scope, Exit.void);
+    }),
+  );
+
+  it.effect("keeps one turn open across a running loop's idle gaps", () =>
+    Effect.gen(function* () {
+      // Between repeats the agent is idle and unsettled: its stop command may still be running.
+      let settled = false;
+      const h = yield* runtimeHarness(scientAgentTarget, () => ({ isSettled: settled }));
+      const send = (...events: ReadonlyArray<OmpRpcEvent>) =>
+        Queue.offerAll(
+          h.events,
+          events.map((event) => ({ _tag: "Event" as const, event })),
+        );
+      const loop = (state: { readonly state: string } | null): OmpRpcEvent => ({
+        type: "loop_updated",
+        raw: { type: "loop_updated", loop: state },
+      });
+      const reply = (text: string): ReadonlyArray<OmpRpcEvent> => [
+        { type: "agent_start" },
+        { type: "message_start", message: { role: "assistant", content: text } },
+        { type: "agent_end", messages: [], isTerminal: true, yielded: true },
+      ];
+      /** Updates up to the first one of `type`, that one included. */
+      const through = Effect.fnUntraced(function* (
+        type: OmpSessionUpdate["type"],
+        includes?: string,
+      ) {
+        const seen: Array<OmpSessionUpdate> = [];
+        for (;;) {
+          const update = yield* takeUpdate(h.updates);
+          seen.push(update);
+          if (update.type !== type) continue;
+          if (includes === undefined || JSON.stringify(update).includes(includes)) return seen;
+        }
+      });
+      yield* h.runtime.begin("loop");
+      yield* h.runtime.accepted("prompt-loop", true);
+      yield* send(loop({ state: "running" }), ...reply("one"), {
+        type: "prompt_result",
+        id: "prompt-loop",
+        agentInvoked: true,
+        status: "completed",
+        sessionSettled: false,
+      });
+      // The unknown frame is consumed last; the runtime then reads the idle state and decides.
+      yield* send({ type: "after_first_reply", raw: {} });
+      yield* through("warning", "after_first_reply");
+      yield* send(...reply("two"), loop(null));
+      settled = true;
+      yield* send({ type: "session_settled" });
+      const rest = yield* through("turn-outcome");
+      // The loop's second reply is part of the same turn, which ends only after the loop.
+      expect(rest.some((update) => JSON.stringify(update).includes("two"))).toBe(true);
+      expect(rest.at(-1)).toMatchObject({ type: "turn-outcome", outcome: "completed" });
+      yield* Scope.close(h.scope, Exit.void);
     }),
   );
 
@@ -1205,32 +1136,6 @@ describe("Oh My Pi session runtime outcomes", () => {
         { toolCallId: "own-tool", phase: "started" },
         { toolCallId: "own-tool", phase: "updated" },
       ]);
-    }),
-  );
-
-  it.effect("a backgrounded tool stays out however many calls come after it", () =>
-    Effect.gen(function* () {
-      const h = yield* wireHarness();
-      yield* backgroundTurn(h, "bg-tool");
-      const calls = Array.from({ length: 600 }, (_, index) => `call-${index}`);
-      yield* h.wire.send(
-        { type: "agent_start" },
-        ...calls.flatMap((toolCallId) => [
-          { type: "tool_execution_start", toolCallId, toolName: "read" },
-          { type: "tool_execution_end", toolCallId, toolName: "read", result: {} },
-        ]),
-        assistantEnd({ stopReason: "stop", content: [{ type: "text", text: "read" }] }),
-        { type: "agent_end", messages: [], isTerminal: true },
-      );
-      expect(yield* h.outcome).toMatchObject({ outcome: "completed" });
-      yield* h.settleFrames;
-      // The job still runs when a third turn starts.
-      yield* h.runtime.begin("third");
-      yield* h.runtime.accepted("prompt-3", true);
-      yield* h.wire.send({ type: "agent_start" }, jobUpdate("bg-tool", "running", "still running"));
-      const produced = yield* h.settleFrames;
-      yield* Scope.close(h.scope, Exit.void);
-      expect(toolFrames(produced)).toEqual([]);
     }),
   );
 

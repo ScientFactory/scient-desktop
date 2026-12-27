@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectDirectoryView } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectDirectoryView } from "@t3tools/contracts/project";
 import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,

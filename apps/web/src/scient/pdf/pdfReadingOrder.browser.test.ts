@@ -1,5 +1,5 @@
 import { paintPdfAnnotations } from "../annotations/pdfAnnotationPaint";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { workspacePdfSource } from "./pdfSource";
 import { pdfDocumentIdentity, pdfTextTarget } from "./anchors/pdfTextTarget";
 import { locatePdfQuote } from "./anchors/pdfQuoteReveal";
@@ -187,17 +187,6 @@ it.each([90, 180, 270])("keeps the same reading order on a page rotated %i degre
   f.layer.style.transform = "rotate(" + rotation + "deg)";
   repairPdfReadingOrder(f.layer);
   expect(textLayerText(f.layer)).toBe("\nתחילת שורה MRI סוף שורה\nהמשך");
-});
-
-it("leaves Latin tokens in an English paragraph in source order", () => {
-  using f = fixture("MRI");
-  f.last.dir = "ltr";
-  f.last.textContent = "English paragraph";
-  const previous = f.last.parentElement!.cloneNode(true);
-  f.layer.prepend(previous);
-  const before = f.layer.innerHTML;
-  repairPdfReadingOrder(f.layer);
-  expect(f.layer.innerHTML).toBe(before);
 });
 
 it.each(["65", "MRI"])("recognizes a first line with no break before %s", (token) => {

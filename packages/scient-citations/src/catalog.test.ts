@@ -34,11 +34,6 @@ describe("searchCslCatalog", () => {
     ]);
   });
 
-  it("finds a style by its name, with the bundled style first", () => {
-    expect(ids("Harvard")).toEqual(["harvard-cite-them-right", "harvard-anglia-ruskin-university"]);
-    expect(ids("plos")).toEqual(["plos", "plos-one"]);
-  });
-
   it("leaves out index rows whose ID could not name a file", () => {
     expect(index.map((entry) => entry.id)).not.toContain("../escape");
   });

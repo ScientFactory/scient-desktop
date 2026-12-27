@@ -5,7 +5,7 @@
  */
 import { T, useGT, useMessages } from "gt-react";
 import { useAuth } from "@clerk/react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 

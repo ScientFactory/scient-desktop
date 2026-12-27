@@ -1,7 +1,11 @@
-import { AccountId, AccountsError, WS_METHODS } from "@t3tools/contracts";
+import { AccountId, AccountsError } from "@t3tools/contracts/scient/accounts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect, it } from "@effect/vitest";
-import { Effect, Redacted, Ref, Stream } from "effect";
-import { TestClock } from "effect/testing";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type { AccountKeychain } from "./AccountVault.ts";
 import { makeAccountsRpcHandlers } from "./AccountsRpcHandlers.ts";
 import { ACCOUNTS_AWAIT_PERSON } from "./awaitPerson.ts";

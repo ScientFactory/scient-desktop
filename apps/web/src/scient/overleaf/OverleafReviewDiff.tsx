@@ -1,5 +1,8 @@
 import { parseDiffFromFile } from "@pierre/diffs";
-import type { ScientOverleafDiffFile, ScientOverleafDiffResult } from "@t3tools/contracts";
+import type {
+  ScientOverleafDiffFile,
+  ScientOverleafDiffResult,
+} from "@t3tools/contracts/scientOverleaf";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";

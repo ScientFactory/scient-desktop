@@ -2,20 +2,19 @@ import { summaryChunkSql, verifyHistoryBody } from "./SummaryFrames.ts";
 /** SCIENT-OWNED. Immutable handoff membership uses the existing history owners.
  * Bodies are kept only before their owner rewrites them. Legacy payloads remain
  * lossless; routine reads return a reference before SQLite creates JS strings. */
+import { ContextHandoffId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ContextHandoffId,
   IDLE_COMPACTION_TEXT,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ContextHandoffJson,
-  ThreadId,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 import {
   createHistorySelection,
   historyCost,
@@ -23,7 +22,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import { quoteSlashCommands } from "../ContextHandoffDelivery.ts";
-import { withContextSources } from "../ContextHandoffService.ts";
+import { attachedContext, withContextSources } from "../ContextHandoffService.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "../deferredCommandMessage.ts";
 import { forkContextFilter, readForkContext } from "./ForkContextBoundary.ts";
 import { presentInheritedItem } from "./ForkHistory.ts";
@@ -409,7 +408,7 @@ export class ContextHistoryReadError extends Schema.TaggedError<ContextHistoryRe
 
 /** Body materialization has a separate limit from the receiving context. SQL
  * discards fields the historical formatter never uses before measuring that limit;
- * a user message keeps only its Reply records, which name where the cited answer is read. */
+ * a user message keeps reply and thread pointers. Read captures separately after admission. */
 const contextItemSql = (
   sql: SqlClient.SqlClient,
   payload: import("effect/sql/Statement").Fragment,
@@ -421,11 +420,11 @@ const contextItemSql = (
     WHEN 'user_message' THEN CASE
       WHEN EXISTS (
         SELECT 1 FROM json_each(${payload}, '$.context.records')
-        WHERE json_extract(value, '$.kind') = 'response'
+        WHERE json_extract(value, '$.kind') IN ('response', 'thread')
       )
       THEN json_set(${payload}, '$.context.records', json((
         SELECT json_group_array(json(value)) FROM json_each(${payload}, '$.context.records')
-        WHERE json_extract(value, '$.kind') = 'response'
+        WHERE json_extract(value, '$.kind') IN ('response', 'thread')
       )))
       ELSE json_remove(${payload}, '$.context') END
     WHEN 'assistant_message' THEN json_remove(${payload}, '$.context')
@@ -593,6 +592,9 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
           AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
           AND json_extract(run.payload_json, '$.userMessageId') = json_extract(${payload}, '$.messageId'))
         THEN 1 ELSE 0 END AS usage_limit_resume,
+      CASE WHEN json_extract(${payload}, '$.type') = 'user_message'
+        AND json_array_length(${payload}, '$.context.records') > 0
+        THEN 1 ELSE 0 END AS has_context,
       -- Mirrors historicalMessage: a /compact sent with files is an ordinary prompt.
       CASE WHEN json_extract(${payload}, '$.type') = 'user_message'
         AND ${isCompactionTextSql(sql, sql`json_extract(${payload}, '$.text')`)}
@@ -662,6 +664,7 @@ interface CapturedItem {
   readonly run_status: string | null;
   readonly usage_limit_resume: number;
   readonly compaction_command: number;
+  readonly has_context: number;
   readonly bytes: number | null;
 }
 
@@ -673,8 +676,9 @@ const PAGE_BYTES = 512 * 1024;
 const readCapturedPage = (
   sql: SqlClient.SqlClient,
   page: ReadonlyArray<{ readonly row: CapturedItem }>,
+  includeContext = false,
 ) => sql<{ readonly payload_json: string }>`
-  SELECT ${contextItemSql(sql, sql`payload`, sql`view_thread_id`)} AS payload_json
+  SELECT ${includeContext ? sql`payload` : contextItemSql(sql, sql`payload`, sql`view_thread_id`)} AS payload_json
   FROM (
     SELECT requested.key AS position, COALESCE(frozen.item_json, body.item_json, item.payload_json) AS payload,
       json_extract(requested.value, '$.view_thread_id') AS view_thread_id
@@ -695,13 +699,14 @@ const readCapturedPage = (
 const capturedMessage = Effect.fn("ContextHistorySource.read")(function* (
   row: CapturedItem,
   payload: string,
+  attachmentsDir: string | undefined,
 ) {
   const original = yield* decodeTurnItemRow(payload);
   const item =
     row.fork_position === null || original.threadId === row.view_thread_id
       ? original
       : presentInheritedItem(original, row.fork_position, ThreadId.make(row.view_thread_id));
-  const message = historicalMessage(limitCommandOutput(withContextSources(item)));
+  const message = historicalMessage(limitCommandOutput(withContextSources(item, attachmentsDir)));
   return message === null
     ? null
     : {
@@ -720,7 +725,7 @@ const readContextSummaryPage = Effect.fn("ContextHistory.readSummaryPage")(funct
 ) {
   const shared = yield* readSharedSource(sql, sourceId);
   if (shared !== undefined)
-    return yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
+    return yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError.SqlError>({
       field: SHARED_SUMMARY_FIELD,
       alignedFrames: true,
       offset,
@@ -738,7 +743,7 @@ const readContextSummaryPage = Effect.fn("ContextHistory.readSummaryPage")(funct
         return rows[0].chunk;
       }),
     });
-  return yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
+  return yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError.SqlError>({
     field: "summaryText",
     offset,
     maxChars,
@@ -769,6 +774,7 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     readonly coverage: string;
     readonly budget: number;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
+    readonly attachmentsDir?: string;
   },
 ) {
   let coverage = input.coverage;
@@ -820,43 +826,89 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
   const page: Array<{ index: number; row: CapturedItem }> = [];
   let bytes = 0;
   const readLimit = Math.max(128_000, input.budget * 2);
-  const admit = (index: number, message: OrchestrationV2HistoricalMessage | null) =>
-    message !== null &&
-    selection.tryAdd(index, { ...message, text: quoteSlashCommands(message.text) });
+  const commented: Array<number> = [];
+  const admit = (index: number, message: OrchestrationV2HistoricalMessage | null) => {
+    if (message === null) return false;
+    const { attachedComments, attachedExcerpts, ...body } = message;
+    if (!selection.tryAdd(index, { ...body, text: quoteSlashCommands(body.text) })) return false;
+    if (
+      attachedComments !== undefined ||
+      attachedExcerpts !== undefined ||
+      (body.kind === "user_message" && body.text.includes("](t3-context:"))
+    )
+      commented.push(index);
+    return true;
+  };
+  // Comments take precedence over every excerpt in their batch. Keep only addresses between
+  // passes: the captures for a single selected message can be larger than the whole budget.
+  const readAttached = Effect.fn("ContextHistory.readAttached")(function* (index: number) {
+    const candidate = candidates[index]!;
+    if (!("row" in candidate)) return (yield* candidate.read()) ?? undefined;
+    const rows = yield* readCapturedPage(sql, [candidate], true);
+    const item = yield* decodeTurnItemRow(rows[0]!.payload_json);
+    return attachedContext(item, Math.floor(input.budget / 8));
+  });
   const flush = Effect.gen(function* () {
     if (page.length === 0) return;
     const bodies = yield* readCapturedPage(sql, page);
     for (const [offset, { index, row }] of page.entries()) {
       if (!selection.canRead(candidates[index]!)) continue;
-      const message = yield* capturedMessage(row, bodies[offset]!.payload_json);
+      const message = yield* capturedMessage(
+        row,
+        bodies[offset]!.payload_json,
+        input.attachmentsDir,
+      );
       admit(index, message);
     }
     page.length = 0;
     bytes = 0;
     yield* Effect.yieldNow;
   });
-  for (const index of selection.order) {
-    const candidate = candidates[index]!;
-    if (!selection.canRead()) break;
-    if ("row" in candidate) {
-      const size = candidate.row.bytes!;
-      if (size > readLimit || !selection.canRead(candidate)) continue;
-      // Larger eligible items retain the existing single-item limit.
-      if (bytes + size > PAGE_BYTES && page.length > 0) {
+  // Keep a single read page across priority groups when there are no captures to price.
+  const batches = candidates.some((candidate) =>
+    "row" in candidate ? candidate.row.has_context === 1 : true,
+  )
+    ? selection.batches
+    : [selection.batches.flat()];
+  for (const batch of batches) {
+    for (const index of batch) {
+      const candidate = candidates[index]!;
+      if (!selection.canRead()) break;
+      if ("row" in candidate) {
+        const size = candidate.row.bytes!;
+        if (size > readLimit || !selection.canRead(candidate)) continue;
+        // Larger eligible items retain the existing single-item limit.
+        if (bytes + size > PAGE_BYTES && page.length > 0) {
+          yield* flush;
+          if (!selection.canRead(candidate)) continue;
+        }
+        page.push({ index, row: candidate.row });
+        bytes += size;
+        if (page.length === PAGE_ITEMS || bytes >= PAGE_BYTES) yield* flush;
+      } else {
+        // Inline and legacy messages participate in the same selection order.
         yield* flush;
-        if (!selection.canRead(candidate)) continue;
+        if (selection.canRead(candidate) && admit(index, yield* candidate.read()))
+          yield* Effect.yieldNow;
       }
-      page.push({ index, row: candidate.row });
-      bytes += size;
-      if (page.length === PAGE_ITEMS || bytes >= PAGE_BYTES) yield* flush;
-    } else {
-      // Inline and legacy messages participate in the same selection order.
-      yield* flush;
-      if (selection.canRead(candidate) && admit(index, yield* candidate.read()))
-        yield* Effect.yieldNow;
+    }
+    yield* flush;
+    const excerpts: Array<number> = [];
+    for (const index of commented.splice(0)) {
+      const context = yield* readAttached(index);
+      if (context?.attachedComments !== undefined) {
+        const attachedComments = quoteSlashCommands(context.attachedComments);
+        if (!selection.expand(index, { attachedComments }, attachedComments)) continue;
+      }
+      if (context?.attachedExcerpts !== undefined) excerpts.push(index);
+    }
+    for (const index of excerpts) {
+      const context = yield* readAttached(index);
+      if (context?.attachedExcerpts === undefined) continue;
+      const attachedExcerpts = quoteSlashCommands(context.attachedExcerpts);
+      selection.expand(index, { attachedExcerpts }, attachedExcerpts);
     }
   }
-  yield* flush;
   return { ...selection.finish(), itemIdsByHandoff };
 });
 
@@ -979,7 +1031,7 @@ AND json_extract(COALESCE(frozen.item_json, item.payload_json), '$.contextHandof
         return {
           handoff,
           textBytes: saved.bytes,
-          ...(yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
+          ...(yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError.SqlError>({
             field: SHARED_SUMMARY_FIELD,
             alignedFrames: true,
             offset,
@@ -1003,7 +1055,7 @@ AND json_extract(COALESCE(frozen.item_json, item.payload_json), '$.contextHandof
       return {
         handoff,
         textBytes: saved.bytes,
-        ...(yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
+        ...(yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError.SqlError>({
           field: "summary",
           offset,
           maxChars,

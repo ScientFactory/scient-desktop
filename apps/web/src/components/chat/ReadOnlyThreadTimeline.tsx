@@ -5,11 +5,11 @@ import {
   deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { createQuestionHistoryProjector } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { T } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
@@ -99,7 +99,9 @@ export function ReadOnlyThreadTimeline(props: {
     activeThreadKey: threadKey,
     // Not a server thread: new turns follow the end instead of anchoring near the top.
     isServerThread: false,
-    serverProjection: null,
+    detailLoaded: false,
+    conversationRows: [],
+    workRows: [],
     threadStatus: "live",
     activeActivityRun: activityRun,
     activeRunningTurnId: runningRunId,
@@ -168,7 +170,7 @@ export function ReadOnlyThreadTimeline(props: {
         </SideThreadsOpenContext>
         {/* SCIENT-FORK:START — Scient's reading end replaces the shared Scroll to end button. */}
         {follow.showScrollToBottom ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center">
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex select-none justify-center">
             <Button
               onPointerDown={(event) => event.preventDefault()}
               onClick={scrollToEnd}

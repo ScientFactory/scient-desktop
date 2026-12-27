@@ -8,7 +8,7 @@ export interface ManagedRuntimeTarget {
 }
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- @scientfactory/provider-runtime has no Effect runtime; callers catch it as a native error.
-export class UnsupportedManagedRuntimeTargetError extends Error {
+class UnsupportedManagedRuntimeTargetError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "UnsupportedManagedRuntimeTargetError";

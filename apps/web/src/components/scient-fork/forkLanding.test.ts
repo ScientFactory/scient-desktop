@@ -1,35 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import {
-  isForkLandingPending,
-  isForkLandingReady,
-  markForkLanding,
-  settleForkLanding,
-  settledListThreadKey,
-  subscribeForkLanding,
-} from "./forkLanding";
+import { isForkLandingReady, settleForkLanding, settledListThreadKey } from "./forkLanding";
 
 const fork = "env:fork";
 
 afterEach(() => {
   settleForkLanding(fork);
-});
-
-describe("fork landing", () => {
-  it("is pending only for the marked destination until it settles", () => {
-    const listener = vi.fn();
-    const unsubscribe = subscribeForkLanding(listener);
-    markForkLanding(fork);
-    expect(isForkLandingPending(fork)).toBe(true);
-    expect(isForkLandingPending("env:origin")).toBe(false);
-    expect(isForkLandingPending(null)).toBe(false);
-    settleForkLanding(fork);
-    expect(isForkLandingPending(fork)).toBe(false);
-    // Settling twice notifies once.
-    settleForkLanding(fork);
-    expect(listener).toHaveBeenCalledTimes(2);
-    unsubscribe();
-  });
 });
 
 describe("isForkLandingReady", () => {

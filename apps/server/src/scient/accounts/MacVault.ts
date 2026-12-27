@@ -2,9 +2,11 @@
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
-import { AccountsError } from "@t3tools/contracts";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { Effect, Redacted, Schema } from "effect";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 
 export const keychainFailures = {
   missing: new AccountsError({ reason: "unavailable", message: "The Keychain item is missing." }),

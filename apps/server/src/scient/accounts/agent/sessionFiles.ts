@@ -3,7 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
-import { AccountsError, type AccountSummary, type AccountsSnapshot } from "@t3tools/contracts";
+import {
+  AccountsError,
+  type AccountSummary,
+  type AccountsSnapshot,
+} from "@t3tools/contracts/scient/accounts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

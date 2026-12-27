@@ -1,11 +1,8 @@
 import { assert, it } from "@effect/vitest";
-import {
-  ConnectorId,
-  ContextHandoffId,
-  McpServerName,
-  ProviderDriverKind,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { ContextHandoffId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -37,7 +34,7 @@ import {
   runBrowserAccessScenario,
 } from "../../testkit/ProviderSessionManagerTestHarness.ts";
 import * as Queue from "effect/Queue";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { reserveSessionForStartup } from "./scient-provider/StartupSessionHold.ts";
@@ -52,7 +49,7 @@ import { CodexCapabilities } from "../../testkit/ProviderSessionManagerTestHarne
 // Scient's ProviderSessionManagerV2 cases: workspace and credential authority, Extensions
 // connectors and Scient MCP scope. Upstream's own cases live in ProviderSessionManager.test.ts.
 import { skillReleaseKey } from "@scientfactory/scient-skills";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scientInvocationForMcp } from "../mcp/ScientMcpInvocation.ts";
 import { ComputeMcpGateway } from "../mcp/toolkits/compute/ComputeMcpGateway.ts";
 import { WorkspaceBindingResolutionError } from "../scient/projectScope/WorkspaceBinding.ts";
@@ -243,6 +240,7 @@ it.effect.each(
                 codexThreadRuntimeParams({
                   backgroundCompaction: false,
                   lateBackgroundCompaction: false,
+                  mcpToolRefresh: false,
                   threadId: null,
                   mcpSession:
                     opening.configureMcp === false
@@ -1217,6 +1215,64 @@ it.effect.each(
       ),
     );
   }),
+);
+
+it.effect(
+  "refreshes changed plugin hooks on reuse only after servers and background work finish",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const listening = yield* Ref.make(true);
+      const backgroundWork = yield* Ref.make(false);
+      const hooksChanged = yield* Ref.make(false);
+      const replacementRequested = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-changed-hooks");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* sink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const runtime = yield* open;
+        yield* Ref.set(hooksChanged, true);
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* open, runtime);
+        yield* Ref.set(listening, false);
+        yield* Ref.set(backgroundWork, true);
+        assert.strictEqual(yield* open, runtime);
+        yield* Ref.set(backgroundWork, false);
+        const refreshed = yield* open;
+        assert.notStrictEqual(refreshed, runtime);
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+
+        // Replaced keys still take priority over a listening server.
+        yield* Ref.set(listening, true);
+        yield* reserveSessionForStartup(manager, providerSessionId);
+        yield* Deferred.succeed(replacementRequested, undefined);
+        assert.notStrictEqual(yield* open, refreshed);
+      }).pipe(
+        Effect.provide(
+          makeTestLayer({
+            state,
+            idleTimeoutMs: 60_000,
+            replacementRequested,
+            pluginHooksChanged: Ref.get(hooksChanged),
+            hasPendingBackgroundWork: Ref.get(backgroundWork),
+            portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
+              trackAgent: () => () => undefined,
+              hasAgentServerForThreads: () => Ref.get(listening),
+            }),
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect("keeps silent background work alive past the idle pin cap beside a dev server", () =>

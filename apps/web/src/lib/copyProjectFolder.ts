@@ -6,13 +6,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  PROJECT_FOLDER_COPY_CHUNK_BYTES,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedProjectRef,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { PROJECT_FOLDER_COPY_CHUNK_BYTES } from "@t3tools/contracts/projectFolderCopy";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "../connection/runtime";

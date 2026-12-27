@@ -4,7 +4,6 @@ import * as Effect from "effect/Effect";
 
 import {
   scientAcpApplicationBridge,
-  scientAcpAwarenessBridge,
   scientAcpProviderBridge,
 } from "./ScientAcpApplicationBridge.ts";
 
@@ -61,14 +60,6 @@ describe("Scient ACP application bridge", () => {
       }),
       "Again.",
     );
-  });
-
-  it("builds awareness only from capabilities granted to this session", () => {
-    const preview = scientAcpAwarenessBridge.scientAwareness?.(new Set(["preview"]));
-    const coreOnly = scientAcpApplicationBridge.scientAwareness?.(new Set());
-
-    assert.include(preview, "## Scient browser");
-    assert.notInclude(coreOnly, "## Scient browser");
   });
 
   it.effect("classifies native acceptance and pre-acceptance rejection consistently", () =>

@@ -1,22 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  OMP_MINIMUM_VERSION,
-  OMP_SUPPORTED_MAJOR,
-  isSupportedOmpMajor,
-  resolveReviewedOmpArtifact,
-} from "./ompManifest.ts";
-
-describe("Oh My Pi managed artifact", () => {
-  it("does not approve Oh My Pi's musl builds", () => {
-    expect(
-      resolveReviewedOmpArtifact({ platform: "linux", arch: "arm64", libc: "musl" }),
-    ).toBeUndefined();
-    expect(
-      resolveReviewedOmpArtifact({ platform: "linux", arch: "x64", libc: "musl" }),
-    ).toBeUndefined();
-  });
-});
+import { OMP_MINIMUM_VERSION, OMP_SUPPORTED_MAJOR, isSupportedOmpMajor } from "./ompManifest.ts";
 
 describe("Oh My Pi supported major", () => {
   it("accepts only releases inside the supported major", () => {

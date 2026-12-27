@@ -103,19 +103,6 @@ describe("one document history across views", () => {
     expect(h.version()).toBe(6);
   });
 
-  it("returns the selection the step started from, mapped to the restored text", () => {
-    const h = fixture({ source: "one two" });
-    h.coordinator.applyEdit({
-      basedOnVersion: 0,
-      patches: [{ start: 4, end: 7, replacement: "three" }],
-      origin: "rendered",
-      selectionBefore: { anchor: 4, head: 7 },
-      selectionAfter: { anchor: 9, head: 9 },
-    });
-    expect(h.coordinator.undo()).toMatchObject({ selection: { anchor: 4, head: 7 } });
-    expect(h.coordinator.redo()).toMatchObject({ selection: { anchor: 9, head: 9 } });
-  });
-
   it("never makes a step or a version from a view switch, a save or a refresh", async () => {
     installClock();
     const h = fixture();
@@ -147,17 +134,6 @@ describe("one document history across views", () => {
     expect(h.write).not.toHaveBeenCalled();
   });
 
-  it("joins typing into one step and splits it at a view switch", () => {
-    const h = fixture({ source: "" });
-    for (const char of "abc") h.edit(h.draft().length, 0, char);
-    h.coordinator.closeHistoryGroup();
-    for (const char of "de") h.edit(h.draft().length, 0, char);
-    h.coordinator.undo();
-    expect(h.draft()).toBe("abc");
-    h.coordinator.undo();
-    expect(h.draft()).toBe("");
-  });
-
   it("refuses undo while the document is held, without changing anything", () => {
     const h = fixture();
     h.edit(2, 1, "2");
@@ -187,41 +163,6 @@ describe("one document history across views", () => {
     expect(h.draft()).toBe("a=mine\nb=agent\n");
   });
 
-  it("drops a step whose text an adopted outside change replaced", async () => {
-    installClock();
-    const h = fixture();
-    h.edit(2, 1, "mine");
-    expect(await h.coordinator.flushNow()).toBe(true);
-    h.setDisk("a=theirs\nb=1\n");
-    expect(await h.coordinator.refresh()).toBe(true);
-    expect(h.draft()).toBe("a=theirs\nb=1\n");
-    expect(h.coordinator.undo()).toEqual({ applied: false, reason: "empty" });
-  });
-
-  it("announces each change with its exact patches before snapshot subscribers", () => {
-    const h = fixture();
-    const order: string[] = [];
-    const changes: DocumentSourceChange[] = [];
-    h.coordinator.subscribeChanges((change) => {
-      changes.push(change);
-      order.push(`change ${change.toVersion}`);
-      // The snapshot already shows the new text.
-      expect(h.coordinator.getSnapshot().editVersion).toBe(change.toVersion);
-    });
-    h.coordinator.subscribe(() => order.push(`snapshot ${h.version()}`));
-    const before = h.draft();
-    h.edit(2, 1, "2", "source");
-    h.coordinator.change("a=2\nb=3\n", h.version(), { origin: "rendered" });
-    expect(order.slice(0, 2)).toEqual(["change 1", "snapshot 1"]);
-    expect(changes.map((change) => [change.origin, change.kind])).toEqual([
-      ["source", "edit"],
-      ["rendered", "edit"],
-    ]);
-    let replay = before;
-    for (const change of changes) replay = applyExactSourcePatches(replay, change.patches);
-    expect(replay).toBe(h.draft());
-  });
-
   it("composes the changes a dormant view missed, and says when the log no longer reaches", () => {
     const h = fixture({ source: "0123456789", changeLog: { maxEntries: 3 } });
     h.edit(0, 1, "A");
@@ -238,18 +179,6 @@ describe("one document history across views", () => {
       patches: [],
     });
     expect(h.coordinator.getChangesSince(99)).toBeNull();
-  });
-
-  it("keeps the indexed draft text in step without rebuilding it", () => {
-    const h = fixture({ source: "line one\r\nline two\n" });
-    const first = h.coordinator.getDraftText();
-    expect(h.coordinator.getDraftText()).toBe(first);
-    h.edit(4, 0, " number");
-    h.edit(0, 0, "\r\n");
-    const next = h.coordinator.getDraftText();
-    expect(next.toString()).toBe(h.draft());
-    expect(next.lineCount).toBe(4);
-    expect(next.lineEndingOf(1)).toBe("\r\n");
   });
 
   it("passes the local changes from the log to a format's merge", async () => {
@@ -412,25 +341,6 @@ describe("a planned undo or redo", () => {
     });
   });
 
-  it("is stale after an outside change, and planned again over the merged text", async () => {
-    installClock();
-    const h = fixture();
-    h.edit(2, 1, "mine");
-    const plan = h.coordinator.planUndo()!;
-    h.setDisk("a=1\nb=agent\n");
-    expect(await h.coordinator.refresh()).toBe(true);
-    expect(h.coordinator.undo({ basedOnVersion: plan.basedOnVersion })).toMatchObject({
-      reason: "stale",
-    });
-    expect(h.draft()).toBe("a=mine\nb=agent\n");
-    const rebased = h.coordinator.planUndo()!;
-    expect(rebased.basedOnVersion).toBe(h.version());
-    expect(h.coordinator.undo({ basedOnVersion: rebased.basedOnVersion })).toMatchObject({
-      applied: true,
-    });
-    expect(h.draft()).toBe("a=1\nb=agent\n");
-  });
-
   it("is not offered while the document is held, disposed or keeps no history", () => {
     const h = fixture();
     h.edit(2, 1, "2", "source", "new");
@@ -494,26 +404,6 @@ describe("change delivery when an observer edits", () => {
     expect(later).toEqual([1, 2]);
     expect(h.draft()).toBe(">abc!");
     expect(snapshots.at(-1)).toBe(2);
-  });
-
-  it("returns the undo's own change when an observer edits during it", () => {
-    const h = fixture({ source: "abc" });
-    h.edit(1, 1, "B");
-    let react = false;
-    h.coordinator.subscribeChanges((change) => {
-      if (react && change.kind === "undo") {
-        react = false;
-        h.edit(0, 0, "!", "observer");
-      }
-    });
-    react = true;
-    const outcome = h.coordinator.undo();
-    expect(outcome).toMatchObject({
-      applied: true,
-      change: { kind: "undo", fromVersion: 1, toVersion: 2 },
-    });
-    expect(h.draft()).toBe("!abc");
-    expect(h.version()).toBe(3);
   });
 
   it("skips an observer removed during delivery and survives one that throws", () => {

@@ -1,4 +1,5 @@
-import type { PreviewAutomationError, PreviewTabId } from "@t3tools/contracts";
+import type { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
 import type {
   PreviewAutomationBroker,

@@ -7,12 +7,16 @@ import { Button } from "~/components/ui/button";
 import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dialog";
 // SCIENT-FORK: a sheet opened from an English surface keeps its language and direction.
 import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
+import { PopupActionsProvider, renderWithCloseOnBack, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
 function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
   return (
     <ControlledOpenContext value={props.open}>
-      <SheetPrimitive.Root {...props} />
+      <PopupActionsProvider value={actionsRef}>
+        <SheetPrimitive.Root {...props} actionsRef={actionsRef} />
+      </PopupActionsProvider>
     </ControlledOpenContext>
   );
 }
@@ -123,7 +127,7 @@ function SheetPopup({
             className,
           )}
           data-slot="sheet-popup"
-          render={keepMounted ? undefined : renderRetainedPopup}
+          render={keepMounted ? renderWithCloseOnBack : renderRetainedPopup}
           style={{ ...transitionStyle, ...style }}
           {...props}
         >

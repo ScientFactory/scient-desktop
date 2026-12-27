@@ -1,4 +1,6 @@
-import type { MessageId, ScopedThreadRef, WhatsAppTalkStatus } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { WhatsAppTalkStatus } from "@t3tools/contracts/scient/whatsapp";
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon, HouseIcon, MessageCircleIcon, SendIcon, UsersIcon } from "lucide-react";
 import { useState } from "react";

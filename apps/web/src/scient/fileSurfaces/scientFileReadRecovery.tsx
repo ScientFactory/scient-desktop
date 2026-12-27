@@ -1,4 +1,5 @@
-import type { ChatFileAttachment, EnvironmentId } from "@t3tools/contracts";
+import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useMessages } from "gt-react";
 import { useRef } from "react";
 

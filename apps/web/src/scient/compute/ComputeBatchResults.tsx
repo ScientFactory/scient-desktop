@@ -4,7 +4,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AnalysisRunId, AnalysisSourceRevision, ThreadId } from "@t3tools/contracts";
+import {
+  AnalysisRunId,
+  AnalysisSourceRevision,
+  analysisRunAgentThread,
+} from "@t3tools/contracts/scientAnalysis";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { formatTimestamp } from "~/timestampFormat";
@@ -17,9 +22,9 @@ import type {
   AnalysisDiagnostic,
   AnalysisRuntimeKind,
   AnalysisRuntimeProfile,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ChevronDown,
   CircleAlert,
@@ -31,7 +36,7 @@ import {
   Square,
 } from "lucide-react";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -1108,6 +1113,7 @@ export function ComputeBatchResults({
   const finished =
     selectedRun?.localStorage.status === "retained" &&
     isTerminalAnalysisRunStatus(selectedRun.receipt.status);
+  const selectedAgentThread = selectedRun ? analysisRunAgentThread(selectedRun) : undefined;
   const showHistory = resultPicker === undefined && (runs.length > 1 || historyPage?.hasMore);
   return (
     <section
@@ -1117,13 +1123,13 @@ export function ComputeBatchResults({
     >
       <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1">
         {resultPicker}
-        {selectedRun?.agentThreadId ? (
+        {selectedAgentThread ? (
           <Link
             className="text-xs text-muted-foreground hover:underline"
             to="/$environmentId/$threadId"
             params={{
               environmentId: props.environmentId,
-              threadId: ThreadId.make(selectedRun.agentThreadId),
+              threadId: ThreadId.make(selectedAgentThread),
             }}
           >
             <T>Agent</T>

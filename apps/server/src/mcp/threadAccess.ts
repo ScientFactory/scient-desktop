@@ -2,20 +2,21 @@ import type {
   ProjectionRecordField,
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
+import { CommandId, EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  EnvironmentId,
   isProviderNativeSubagentThread,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   isRuntimeModeAbove,
-  OrchestratorMcpFailure,
-  orchestratorMcpReadOnlySubagentSend,
-  type ProjectId,
-  type ProviderInstanceId,
   type ProviderInteractionMode,
   type RuntimeMode,
-  ThreadId,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+import {
+  OrchestratorMcpFailure,
+  orchestratorMcpReadOnlySubagentSend,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   hasThreadLinks,
   parseThreadLinkHref,
@@ -340,33 +341,32 @@ export const assertBroadestAccess = (context: Caller, what: string) => {
       );
 };
 
+/** A linked caller may be an agent in a thread of its own, which cannot supply a target here. */
+export const targetRequired = (
+  scope: McpInvocationContext.McpInvocationScope,
+  target: "projectId" | "threadId",
+) =>
+  new OrchestratorMcpFailure({
+    code: "target_required",
+    message:
+      scope.client?.linked === true
+        ? `Pass ${target} explicitly for calls to a linked environment.`
+        : `Pass ${target}: this MCP client is not running inside a Scient thread.`,
+  });
+
 export const resolveProjectId = (context: Caller, projectId: ProjectId | undefined) =>
   projectId !== undefined
     ? Effect.succeed(projectId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.projectId)
-      : Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "target_required",
-            // SCIENT-FORK:START — Scient-facing copy.
-            message: "Pass projectId: this MCP client is not running inside a Scient thread.",
-            // SCIENT-FORK:END
-          }),
-        );
+      : Effect.fail(targetRequired(context.scope, "projectId"));
 
 const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
   threadId !== undefined
     ? Effect.succeed(threadId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.id)
-      : Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "target_required",
-            // SCIENT-FORK:START — Scient-facing copy.
-            message: "Pass threadId: this MCP client is not running inside a Scient thread.",
-            // SCIENT-FORK:END
-          }),
-        );
+      : Effect.fail(targetRequired(context.scope, "threadId"));
 
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,
@@ -400,7 +400,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
   return { ...context, projection };
 });
 
-// Return recoverable handles before common MCP client timeouts and T3 Connect's ~100 s idle drop.
+// Return recoverable handles before common MCP client timeouts and Scient Connect's ~100 s idle drop.
 export const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 export const MAX_WAIT_TIMEOUT_MS = 45_000;
 

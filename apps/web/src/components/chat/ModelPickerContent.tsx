@@ -1,13 +1,10 @@
 import { getDroidModelSection } from "@t3tools/client-runtime/droid-model-presentation";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  type ProviderInstanceId,
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -94,7 +91,7 @@ import {
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
-import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
+import { providerModelKey, sortProviderModelItems } from "@t3tools/client-runtime/model-ordering";
 import { isActiveProviderConnectionOperation } from "~/scient/providerConnection/providerConnectionPresentation";
 import { hasRuntimeModelCatalog } from "../../providerModels";
 // SCIENT-FORK:START — Only the provider on this desktop can offer its app update.
@@ -121,6 +118,7 @@ export type ModelPickerItem = {
   isLegacy?: boolean | undefined;
   /** Provider-reported compact cost label (e.g. `"0.5×"`); absent when unknown. */
   providerCostLabel?: string | undefined;
+  notice?: string;
   isUnavailable?: boolean | undefined;
 };
 
@@ -605,6 +603,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           ...(model.badge ? { badge: model.badge } : {}),
           ...(model.isLegacy ? { isLegacy: true } : {}),
           ...(model.providerCostLabel ? { providerCostLabel: model.providerCostLabel } : {}),
+          ...(model.notice ? { notice: model.notice } : {}),
           ...(model.isUnavailable ? { isUnavailable: true } : {}),
           instanceId,
           driverKind: entry.driverKind,
@@ -1159,6 +1158,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           inline
           items={isShowingSetup ? [] : allItemKeys}
           filteredItems={isShowingSetup ? [] : filteredItemKeys}
+          inputValue={searchQuery}
           filter={null}
           autoHighlight
           open
@@ -1458,6 +1458,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         providerBadgeText={badgeTextByInstanceId.get(model.instanceId)}
                         showNewBadge={model.badge === "new"}
                         unavailable={model.isUnavailable === true}
+                        notice={model.notice}
                         jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                         disabledReason={disabledReason}
                         onToggleFavorite={toggleFavorite}

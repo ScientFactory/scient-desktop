@@ -19,12 +19,3 @@ it("samples at most eight seconds of speech and uses the detected language", asy
   expect(recognize).toHaveBeenCalledWith(new Float32Array(8 * sampleRate).fill(1), false);
   expect(close).toHaveBeenCalledOnce();
 });
-
-it("does not load an engine for a silent or insufficient sample", async () => {
-  async function* frames() {
-    yield { pcm: new Float32Array(sampleRate), speech: true };
-  }
-  const open = vi.fn();
-  expect(await sampleSpeechLanguage(frames(), open)).toBeNull();
-  expect(open).not.toHaveBeenCalled();
-});

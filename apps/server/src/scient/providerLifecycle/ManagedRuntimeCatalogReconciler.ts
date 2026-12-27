@@ -3,7 +3,7 @@ import {
   type ManagedRuntimeProvider,
   type ManagedRuntimeCatalogProvider,
 } from "@scientfactory/provider-runtime";
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

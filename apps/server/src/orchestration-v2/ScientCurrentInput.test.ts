@@ -3,7 +3,7 @@ import {
   ChatFileAttachment,
   ChatImageAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Result from "effect/Result";
@@ -107,43 +107,6 @@ describe("provider attachment prompts", () => {
       assert.include(text, "Element bounds are pixels in the attached image");
       assert.notInclude(text, "Save the window");
       assert.notInclude(text, '"role":"separator"');
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("refuses oversized captured-window context instead of dropping mandatory data", () =>
-    Effect.gen(function* () {
-      const attachments = Array.from({ length: 8 }, (_, index) =>
-        ChatImageAttachment.make({
-          ...image,
-          id: ChatAttachmentId.make(`window-${index}`),
-          name: `window-${index}.png`,
-          source: {
-            kind: "snap-shot",
-            capturedAt: "2026-08-24T11:00:00.000Z",
-            appName: "Editor",
-            windowTitle: `main-${index}.ts`,
-            accessibleText: "Z".repeat(29_500),
-          },
-        }),
-      );
-      const text = yield* providerMessageTextWithAttachmentPaths({
-        text: "Fix this.",
-        attachments,
-        attachmentsDir: "/attachments",
-      });
-
-      assert.isAbove(text.length, PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
-      assert.equal((text.match(/Z/g) ?? []).length, 8 * 29_500);
-      const validation = yield* validateProviderCurrentInput({
-        text: "Fix this.",
-        attachments,
-        attachmentsDir: "/attachments",
-      }).pipe(Effect.result);
-      assert.isTrue(Result.isFailure(validation));
-      if (Result.isFailure(validation)) assert.equal(validation.failure.inputChars, text.length);
-      for (let index = 0; index < attachments.length; index += 1) {
-        assert.include(text, `/attachments/window-${index}.png`);
-      }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

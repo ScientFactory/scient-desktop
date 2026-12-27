@@ -4,7 +4,7 @@ import {
   type RememberedTimelinePosition,
   type TimelineListMeasurementState,
 } from "./timelineScrollAnchoring";
-import type { RunId } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 
 /** Exclude reserved anchor padding when deciding whether real content is below the reader. */
 function withRealTimelineEnd<T extends TimelineListMeasurementState>(
@@ -181,7 +181,7 @@ export function restingEndGrowth(
  * Only the reading end decides whether the reader is at bottom; trailing tools, changed files,
  * timestamps, and busy indicators must not. Use the last non-padding row until measurements exist.
  */
-export function withReadingEnd<
+function withReadingEnd<
   T extends TimelineListMeasurementState & {
     readonly elementAtIndex?: (index: number) => Element | null | undefined;
   },

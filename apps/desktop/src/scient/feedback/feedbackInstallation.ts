@@ -1,8 +1,8 @@
 import {
   DESKTOP_UPDATE_FACTS_HTTP_PATH,
   DesktopUpdateFactsHttpResponse,
-  FeedbackInstallationId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import { FeedbackInstallationId } from "@t3tools/contracts/scient/feedback";
 import { feedbackInstallationId } from "@t3tools/shared/scientFeedbackInstallation";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -34,15 +34,16 @@ export const makeFeedbackInstallationReader = Effect.fn("DesktopFeedback.install
       if (Option.isNone(config)) return undefined;
       if (config.value.bootstrap.desktopTelemetryControlFd !== undefined) return yield* local;
       if (!(yield* primary.snapshot).ready) return undefined;
+      const token = yield* auth.getBearerToken;
       const response = yield* http.execute(
         HttpClientRequest.post(
           new URL(DESKTOP_UPDATE_FACTS_HTTP_PATH, config.value.httpBaseUrl),
         ).pipe(
-          HttpClientRequest.bearerToken(yield* auth.getBearerToken),
+          HttpClientRequest.bearerToken(token),
           HttpClientRequest.bodyJsonUnsafe({ facts: [], includeInstallationId: true }),
         ),
       );
-      if (response.status === 401) yield* auth.forgetBearerToken;
+      if (response.status === 401) yield* auth.forgetBearerToken(token);
       if (response.status !== 200) return undefined;
       const { installationId } = yield* HttpClientResponse.schemaBodyJson(
         DesktopUpdateFactsHttpResponse,

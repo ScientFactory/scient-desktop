@@ -7,7 +7,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
-import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
@@ -201,7 +201,9 @@ export function connectorChangeEvents(
       event("added", record);
       continue;
     }
-    if (old.status !== record.status || old.authRevision !== record.authRevision) {
+    // A local connector has no credential: its revision counts changes to its tools.
+    const replaced = record.local === undefined && old.authRevision !== record.authRevision;
+    if (old.status !== record.status || replaced) {
       const change =
         record.status === "connected"
           ? old.status === "connected"

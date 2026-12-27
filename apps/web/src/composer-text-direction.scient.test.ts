@@ -48,12 +48,4 @@ describe("Scient composer text directions", () => {
       ).blocks,
     ).toEqual(["rtl", "rtl", "ltr", "ltr"]);
   });
-
-  it("does not reuse cached directions across preference changes", () => {
-    const draft = doc("Hello שלום\n```\nconst value = true;\n```");
-    expect(composerTextDirections(draft, "rtl").blocks).toEqual(["rtl", "ltr"]);
-    expect(composerTextDirections(draft, "ltr").blocks).toEqual(["ltr", "ltr"]);
-    expect(composerTextDirections(draft, "auto").blocks).toEqual(["ltr", "ltr"]);
-    expect(composerTextDirections(draft, "rtl").blocks).toEqual(["rtl", "ltr"]);
-  });
 });

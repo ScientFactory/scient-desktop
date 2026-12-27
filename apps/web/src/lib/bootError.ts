@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { installBootErrorUpdateSaveHandling } from "./desktopUpdateSaveBridge";
 
 // SCIENT-FORK:START — recovery stays dependency-free and uses Scient's installed distribution.

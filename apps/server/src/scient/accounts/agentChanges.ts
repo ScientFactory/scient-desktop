@@ -3,7 +3,7 @@ import type {
   AccountDetails,
   AccountSetControlsInput,
   BrowserProfileRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 
 /** What an agent may change on an account (AMENDMENTS 56): typed fields that widen nothing. */
 export interface AccountEdit {

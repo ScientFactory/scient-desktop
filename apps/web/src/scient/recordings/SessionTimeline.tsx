@@ -1,4 +1,4 @@
-import type { RecordingSessionPart } from "@t3tools/contracts";
+import type { RecordingSessionPart } from "@t3tools/contracts/recordingSession";
 import { useGT } from "gt-react";
 import { useRef, useState } from "react";
 import { RecordingPlayer } from "./RecordingPlayer";

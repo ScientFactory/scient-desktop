@@ -1,4 +1,7 @@
-import type { ComputeResultResolution, ComputeResultRevisionId } from "@t3tools/contracts";
+import type {
+  ComputeResultResolution,
+  ComputeResultRevisionId,
+} from "@t3tools/contracts/scientComputeResults";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

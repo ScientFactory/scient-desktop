@@ -2,12 +2,9 @@
  * Host runtime resolution must not move host lifecycle policy into the generic Cursor SDK driver.
  * @module provider/Drivers/CursorDriver
  */
-import {
-  ProviderDriverKind,
-  ProviderSetupError,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
@@ -17,7 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -303,9 +300,6 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
       const orchestrationAdapter = yield* makeLazyProviderAdapter({
         instanceId: input.instanceId,
         driver: DRIVER_KIND,
-        // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-        mcpSessionInjection: true,
-        // SCIENT-FORK:END
         getCapabilities: () => Effect.succeed(CursorProviderCapabilities),
         planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
         loadModule: () => import("./adapter.ts"),

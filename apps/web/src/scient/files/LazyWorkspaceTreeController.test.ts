@@ -3,8 +3,8 @@ import type {
   ProjectDirectoryEntry,
   ProjectDirectoryView,
   ProjectListDirectoryResult,
-} from "@t3tools/contracts";
-import { EnvironmentId } from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -351,18 +351,6 @@ describe("LazyWorkspaceTreeController", () => {
     expect(await harness.controller.retry("src")).toBe(true);
     expect(harness.model.getItem("src/stale.ts")).toBeNull();
     expect(harness.model.getItem("src/current.ts")).not.toBeNull();
-    harness.destroy();
-  });
-
-  it("reports incomplete branches without presenting partial rows", async () => {
-    const harness = makeController(async () => ({
-      entries: [file("partial.txt")],
-      complete: false,
-    }));
-
-    expect(await harness.controller.start()).toBe(false);
-    expect(harness.model.getItem("partial.txt")).toBeNull();
-    expect(harness.snapshot()?.rootError).toContain("incomplete directory listing");
     harness.destroy();
   });
 

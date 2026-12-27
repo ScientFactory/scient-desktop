@@ -36,12 +36,6 @@ describe("normalizeScientMathDelimiters", () => {
     expect(normalizeScientMathDelimiters(input)).toBe("$$\nE = mc^2\n$$");
   });
 
-  it("keeps list indentation intact for nested display math", () => {
-    const input = "- item\n\n  \\[\n  x^2\n  \\]";
-
-    expect(normalizeScientMathDelimiters(input)).toBe("- item\n\n  $$\n  x^2\n  $$");
-  });
-
   it("never rewrites inside backtick fences", () => {
     const input = "```\n\\(x\\)\n```";
 

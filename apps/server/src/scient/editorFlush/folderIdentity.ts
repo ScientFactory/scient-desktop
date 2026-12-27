@@ -7,7 +7,7 @@ import { platformFileIdentity } from "../workspace/PlatformFileIdentity.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { EditorFlushFileLocation } from "@t3tools/contracts";
+import type { EditorFlushFileLocation } from "@t3tools/contracts/scient/editorFlush";
 
 export interface FolderIdentity {
   /** `dev:ino` of the folder. */

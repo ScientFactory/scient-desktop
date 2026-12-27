@@ -608,6 +608,14 @@ const NO_FIELD = new Set([
   ].map((name) => "Insert › Theorems & proofs › " + name),
 ]);
 
+// One menu entry maps each of these to the same command as Theorem, with its environment's name.
+// Proof draws its title in another place, so it keeps its own case.
+const LIKE_THEOREM = new Set(
+  ["Claim", "Corollary", "Definition", "Example", "Lemma", "Proposition", "Remark"].map(
+    (name) => "Insert › Theorems & proofs › " + name,
+  ),
+);
+
 describe("writing menu commands", async () => {
   const seen = new Set<string>();
   for (const [source, menus] of [
@@ -624,6 +632,7 @@ describe("writing menu commands", async () => {
         const name = command.path.join(" › ");
         if (seen.has(name)) continue;
         seen.add(name);
+        if (LIKE_THEOREM.has(name)) continue;
         check(
           { source, prepare: atCaret, reach: (found) => reachMenuItem(found.path) },
           command,
@@ -840,6 +849,10 @@ describe("moving between fields", async () => {
         expect(FIELD_KEYS[name], name).toBeDefined();
         const command = { path: [object, field.getAttribute("aria-label") ?? String(index), name] };
         const path = command.path.join(" › ");
+        // One branch of an inline field moves for Enter as for Tab, which runs in every field;
+        // Enter's own run is where FIELD_INPUTS pins it. An arrow that is not handled moves as
+        // the browser does, which differs by place, so arrows run in every field too.
+        if (bindings === "inline" && name === "Enter" && !FIELD_INPUTS.has(path)) continue;
         seen.add(path);
         check(
           { source, prepare: (editor) => caretAtEnd(editor, index, name === "ArrowLeft") },

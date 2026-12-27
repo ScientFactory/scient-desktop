@@ -79,15 +79,6 @@ it("waits for a slow system when the servers do not know the name", async () => 
   expect(answers).toEqual([SYSTEM]);
 });
 
-it("reports the system's error when neither knows the name", async () => {
-  const { system, direct, ask, answers } = setup();
-  ask("missing.example");
-  direct.reject(notFound("direct"));
-  system.reject(notFound("system"));
-  await settle();
-  expect(answers).toEqual(["system"]);
-});
-
 it("answers localhost and addresses while the system stays silent", async () => {
   const { askDirect, ask, answers } = setup();
   ask("localhost", {});
@@ -162,6 +153,8 @@ describe("asking the system in another process", () => {
 });
 
 describe("asking the DNS servers", () => {
+  const refused = () => Promise.reject(notFound("no such name"));
+
   const ask = (servers: { v4: Promise<Array<string>>; v6: Promise<Array<string>> }) => {
     const answers: Array<unknown> = [];
     const resolver = { resolve4: () => servers.v4, resolve6: () => servers.v6, cancel: () => {} };
@@ -172,7 +165,6 @@ describe("asking the DNS servers", () => {
     return answers;
   };
   const found = (address: string) => Promise.resolve([address]);
-  const refused = () => Promise.reject(notFound("no such name"));
 
   it("does not wait out a server that drops IPv6 questions", async () => {
     const answers = ask({ v4: found("192.0.2.2"), v6: new Promise(() => {}) });

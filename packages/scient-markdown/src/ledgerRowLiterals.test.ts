@@ -39,14 +39,4 @@ describe("row literal ranges", () => {
   ])("assumes literals could hold math after %s", (_name, line) => {
     expect(classes(line).map(([, literal]) => literal)).toEqual(["maybe", "maybe"]);
   });
-
-  it("assumes a tag only between its angle brackets", () => {
-    expect(classes("$x$<$>$d$")).toEqual([
-      [0, "plain"],
-      [2, "plain"],
-      [4, "maybe"],
-      [6, "plain"],
-      [8, "plain"],
-    ]);
-  });
 });

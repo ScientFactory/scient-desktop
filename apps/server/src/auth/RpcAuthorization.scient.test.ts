@@ -6,16 +6,13 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
-  CommandId,
-  EnvironmentFilePath,
-  ProjectId,
-  ProjectMutationError,
-  ProjectWriteFileError,
-  ProviderInstanceId,
-  WS_METHODS,
-  WsRpcGroup,
   type AuthEnvironmentScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import { ProjectMutationError, ProjectWriteFileError } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

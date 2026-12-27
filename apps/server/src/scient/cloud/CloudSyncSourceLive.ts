@@ -1,10 +1,9 @@
 import {
   type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ThreadId,
   isListedThreadLineage,
-  repositoryGroupingKeyOf,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

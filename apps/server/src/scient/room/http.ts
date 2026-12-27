@@ -1,8 +1,10 @@
+import { isProviderSendTurnSupportedImageMimeType } from "@t3tools/contracts/chatAttachment";
 import {
-  isProviderSendTurnSupportedImageMimeType,
   OrchestrationV2CommandOutputFrame,
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   ROOM_MESSAGE_MAX_ATTACHMENT_BYTES,
   ROOM_MESSAGE_MAX_ATTACHMENTS,
   ROOM_PARTICIPANT_PARAM,
@@ -10,9 +12,9 @@ import {
   RoomItemRequest,
   RoomJoinRequest,
   RoomPostRequest,
-  RoomStreamEvent,
   roomSessionCookieName,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import { RoomStreamEvent } from "@t3tools/contracts/scient/threadRoomStream";
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import * as ByteSize from "effect/ByteSize";
 import * as Duration from "effect/Duration";
@@ -20,7 +22,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerRequest, HttpServerResponse, Multipart } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Multipart from "effect/http/Multipart";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { assetFileResponse, downloadContentDisposition } from "../../http.ts";

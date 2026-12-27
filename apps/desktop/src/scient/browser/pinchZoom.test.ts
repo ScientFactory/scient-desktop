@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  PINCH_ZOOM_CHANNEL,
-  pinchZoomFactor,
-  reportPinchWheel,
-  watchPinchZoom,
-} from "./pinchZoom.ts";
+import { PINCH_ZOOM_CHANNEL, watchPinchZoom, pinchZoomFactor } from "./pinchZoom.ts";
 
 const makeGuest = () => {
   const listeners = new Map<string, (...args: unknown[]) => void>();
@@ -82,56 +77,5 @@ describe("pinchZoomFactor", () => {
     expect(pinchZoomFactor(1.4991, -0.05, levels)).toBe(1.5);
     expect(pinchZoomFactor(1.5, -100, levels)).toBe(2);
     expect(pinchZoomFactor(1, 100, levels)).toBe(0.5);
-  });
-});
-
-describe("reportPinchWheel", () => {
-  const makeWindow = () => {
-    let wheel: ((event: WheelEvent) => void) | undefined;
-    const tasks: Array<() => void> = [];
-    const frames: Array<() => void> = [];
-    const target = {
-      addEventListener: (type: string, listener: (event: WheelEvent) => void) => {
-        if (type === "wheel") wheel = listener;
-      },
-      setTimeout: (task: () => void) => tasks.push(task),
-      requestAnimationFrame: (frame: () => void) => frames.push(frame),
-    } as unknown as Window;
-    const dispatch = (init: Partial<WheelEvent>, cancelledByPage = false) => {
-      const event = {
-        isTrusted: true,
-        ctrlKey: true,
-        deltaMode: 0,
-        deltaY: 0,
-        defaultPrevented: false,
-        ...init,
-      };
-      wheel?.(event as WheelEvent);
-      if (cancelledByPage) event.defaultPrevented = true;
-    };
-    const runTasks = () => tasks.splice(0).forEach((task) => task());
-    const runFrame = () => frames.splice(0).forEach((frame) => frame());
-    return { target, dispatch, runTasks, runFrame, frames };
-  };
-
-  it("reports one frame's uncancelled pinch deltas together", () => {
-    const { target, dispatch, runTasks, runFrame, frames } = makeWindow();
-    const send = vi.fn<(deltaY: number) => void>();
-    reportPinchWheel(target, send);
-
-    dispatch({ deltaY: -3 });
-    dispatch({ deltaY: -2 });
-    // A page that handles the pinch itself, such as a map, cancels its wheel events.
-    dispatch({ deltaY: -40 }, true);
-    dispatch({ deltaY: -40, isTrusted: false });
-    dispatch({ deltaY: -40, ctrlKey: false });
-    runTasks();
-    expect(frames).toHaveLength(1);
-    runFrame();
-    dispatch({ deltaY: 4 });
-    runTasks();
-    runFrame();
-
-    expect(send.mock.calls).toEqual([[-5], [4]]);
   });
 });

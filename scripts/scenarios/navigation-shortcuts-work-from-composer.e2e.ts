@@ -5,6 +5,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
+import { SCENARIO_STATE_DIR } from "./start-app.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
@@ -39,7 +40,11 @@ test(
     const restore = await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const keybindingsPath = (yield* Path.Path).join(T3_HOME, "userdata/keybindings.json");
+        const keybindingsPath = (yield* Path.Path).join(
+          T3_HOME,
+          SCENARIO_STATE_DIR,
+          "keybindings.json",
+        );
         const original = (yield* fs.exists(keybindingsPath))
           ? yield* fs.readFileString(keybindingsPath)
           : null;

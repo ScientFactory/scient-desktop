@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { CloudConversation, type SnapshotSidecar } from "@scientfactory/scient-cloud/api";
-import { type ConversationSnapshotV1, MessageId, ThreadId } from "@t3tools/contracts";
+import type { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

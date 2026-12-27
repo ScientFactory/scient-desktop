@@ -4,7 +4,7 @@ import {
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2RunJson,
   OrchestrationV2TurnItemJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 
 export const decodeTurnItemRow = Schema.decodeUnknownEffect(

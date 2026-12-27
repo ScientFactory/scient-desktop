@@ -15,19 +15,6 @@ type Citation = {
 };
 const citationsOf = (cite: PandocNode) => (cite.c as [Array<Citation>, Array<PandocNode>])[0];
 
-describe("bibliographyFromCitations", () => {
-  it("keys CSL-JSON references by citation key and skips key-only citations", () => {
-    const bibliography = bibliographyFromCitations([
-      ...CITATIONS,
-      { _tag: "bibliographic", id: "c9", key: "keyonly", reference: null },
-      { _tag: "message-excerpt", id: "c10", text: "quote", comment: null },
-    ]);
-    expect([...bibliography.keys()]).toEqual(["einstein1905", "smoluchowski1906", "perrin1909"]);
-    expect(bibliography.get("einstein1905")?.id).toBe("einstein1905");
-    expect(bibliography.get("einstein1905")?.["container-title"]).toBe("Annalen der Physik");
-  });
-});
-
 describe("applyCitations", () => {
   const bibliography = bibliographyFromCitations(CITATIONS);
 

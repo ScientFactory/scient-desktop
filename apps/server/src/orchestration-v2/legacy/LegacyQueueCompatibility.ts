@@ -1,11 +1,10 @@
-import {
-  CommandId,
-  ScientThreadQueueOperationError,
-  type ScientThreadQueueListRequest,
-  type ScientThreadQueueControlRequest,
-  type ScientThreadQueueSnapshot,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScientThreadQueueOperationError } from "@t3tools/contracts/environmentHttp";
+import type {
+  ScientThreadQueueListRequest,
+  ScientThreadQueueControlRequest,
+  ScientThreadQueueSnapshot,
+} from "@t3tools/contracts/scientThreadQueue";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as SqlClient from "effect/sql/SqlClient";

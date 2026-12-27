@@ -1,10 +1,17 @@
-import { render as _fixtureRender, type Screen } from "../../../test/render";
+import type { CSSProperties } from "react";
+import { render as _fixtureRender, stubGlobal, type Screen } from "../../../test/render";
 import "../../index.css";
 
-import type { DesktopUpdateActionResult, DesktopUpdateState } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopUpdateActionResult, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import type { UpdateEverythingRun } from "../../components/sidebar/updateEverything.logic";
 
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { Sidebar, SidebarProvider } from "../../components/ui/sidebar";
+import { ScientReleaseNotesProvider } from "../releaseNotes/ScientReleaseNotes";
+import { SidebarChromeFooter } from "../../components/sidebar/SidebarChrome";
 
 const updateStore = vi.hoisted(() => {
   let state: DesktopUpdateState | null = null;
@@ -18,6 +25,31 @@ const updateStore = vi.hoisted(() => {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+  };
+});
+
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  usePullRequestsSupported: () => true,
+  useIssuesSupported: () => true,
+}));
+const other = vi.hoisted(() => ({ circle: null as "idle" | "failed" | null }));
+function otherCircle(circle: typeof other.circle) {
+  other.circle = circle;
+  return {
+    [Symbol.dispose]: () => {
+      other.circle = null;
+    },
+  };
+}
+vi.mock(import("./useOtherUpdates"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useOtherUpdates: (...args) => {
+      const result = actual.useOtherUpdates(...args);
+      return other.circle ? { ...result, circle: other.circle } : result;
     },
   };
 });
@@ -54,6 +86,7 @@ vi.mock("../../components/sidebar/updateEverythingRun", async (importOriginal) =
   clearSavedUpdateEverythingResult: vi.fn(),
 }));
 
+import { SidebarOtherUpdates } from "./SidebarOtherUpdates";
 import { SidebarUpdatePill } from "../../components/sidebar/SidebarUpdatePill";
 import { AnchoredToastProvider, ToastProvider } from "../../components/ui/toast";
 
@@ -173,6 +206,78 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   vi.restoreAllMocks();
 }
 
+describe("SidebarChromeFooter at the narrowest sidebar", () => {
+  it.each(["up-to-date", "manual"] as const)(
+    "keeps the other updates circle and utility buttons inside for status %s",
+    async (status) => {
+      await page.viewport(1280, 800);
+      using _bridge = stubGlobal("desktopBridge", bridge);
+      using _other = otherCircle("idle");
+      updateStore.set(updateState({ enabled: status !== "manual", status }));
+      await using screen = await _fixtureRender(
+        <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
+          <Sidebar>
+            <ScientReleaseNotesProvider>
+              <SidebarChromeFooter isElectron />
+            </ScientReleaseNotesProvider>
+          </Sidebar>
+        </SidebarProvider>,
+      );
+      const last = screen.getByRole("button", { name: "Other updates available" });
+      await expect.element(last).toBeVisible();
+      const footer = last.element().closest('[data-sidebar="footer"]')!;
+      if (status === "manual") {
+        await expect
+          .element(screen.getByRole("button", { name: "Manual update required" }))
+          .toBeVisible();
+      }
+      const bounds = footer.getBoundingClientRect();
+      for (const button of footer.querySelectorAll("button")) {
+        const rect = button.getBoundingClientRect();
+        if (rect.width === 0) continue;
+        expect(rect.left).toBeGreaterThanOrEqual(bounds.left);
+        expect(rect.right).toBeLessThanOrEqual(bounds.right);
+      }
+    },
+  );
+});
+
+it.each([
+  { circle: null, label: "Server update skipped" },
+  { circle: "failed", label: "Other update failed" },
+] as const)(
+  "labels the circle '$label' when a server refuses a release",
+  async ({ circle, label }) => {
+    using _other = otherCircle(circle);
+    await using screen = await _fixtureRender(
+      <SidebarOtherUpdates
+        servers={[]}
+        current={[]}
+        report={{
+          hasRefusedServer: true,
+          rows: [
+            {
+              environmentId: EnvironmentId.make("lab"),
+              label: "Lab",
+              app: null,
+              skipped: "Old launcher",
+              providers: [],
+            },
+          ],
+          uncheckedProvidersNote: "Could not check Desktop",
+        }}
+        updateAll={vi.fn()}
+      />,
+    );
+    await screen.getByRole("button", { name: label }).click();
+    await expect.element(page.getByText("Old launcher", { exact: false })).toBeVisible();
+    await expect.element(page.getByText("Could not check Desktop")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: /^(Update all|Retry)$/ }))
+      .not.toBeInTheDocument();
+  },
+);
+
 describe("update restart flow", () => {
   it.each(["footer", "header"] as const)(
     "shows and dismisses a manual update in the %s",
@@ -212,6 +317,36 @@ describe("update restart flow", () => {
       await vi.waitFor(() => expect(notice()).not.toBeNull());
     },
   );
+
+  it("moves the notes into the restart card when a screen reader presses Update", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    const item = "Faster sidebar scrolling.";
+    updateStore.set({
+      ...downloaded(),
+      channel: "nightly",
+      releaseNotes: [{ version: "0.6.19", items: [item], totalItems: 1 }],
+    });
+    await mount(fixture);
+    await userEvent.tab();
+    await vi.waitFor(() => expect(document.body.textContent).toContain(item));
+
+    // A screen reader sends the whole pointer press before the focus timer fires.
+    const button = footerButton(fixture);
+    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1 }));
+    button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }));
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    await vi.waitFor(() => {
+      expect(
+        anchoredNotice()?.querySelector('[aria-label="Update release notes"]')?.textContent,
+      ).toContain(item);
+      expect(document.body.textContent?.split(item)).toHaveLength(2);
+    });
+    expect(restartNow(anchoredNotice()!)).toBeDefined();
+    expect(bridge.installUpdate).not.toHaveBeenCalled();
+  });
 
   it("a failed install releases the footer so Update can be tried again", async () => {
     await using _fixture = _createFixture();

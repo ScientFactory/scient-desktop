@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourcesImportNotBrought,
   ScientSourcesRecentChange,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 

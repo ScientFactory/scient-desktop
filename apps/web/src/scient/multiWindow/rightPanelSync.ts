@@ -1,28 +1,16 @@
 import type { StoreApi } from "zustand";
 
 import { layoutStorage } from "./windowPreferences";
-import type { StateStorage } from "../../lib/storage";
-import type { ThreadPanelVisibility, ThreadRightPanelState } from "../../rightPanelStore";
-import {
-  createCrossWindowStateSync,
-  createMergingStorage,
-  mergeWindowEntries,
-  onStorageKey,
-  readStoredState,
-  stableJson,
-} from "./crossWindowMerge";
+import { createJSONStorage } from "zustand/middleware";
+import { createTabMergedStorage } from "../../lib/storage";
+import type { ThreadRightPanelState } from "../../rightPanelStore";
+import { onStorageKey, readStoredState, stableJson } from "./crossWindowMerge";
 
 type Entries<V> = Readonly<Record<string, V>>;
 type ThreadPanel = ThreadRightPanelState;
 
-interface PersistedRightPanelState {
-  readonly byThreadKey: Entries<ThreadRightPanelState>;
-  readonly threadPanelVisibilityByThreadKey: Entries<ThreadPanelVisibility>;
-}
-
 interface RightPanelMemory {
-  readonly byThreadKey: Record<string, ThreadRightPanelState>;
-  readonly threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
+  readonly byThreadKey: Record<string, ThreadPanel>;
 }
 
 type PersistedStore<S> = StoreApi<S> & {
@@ -70,63 +58,23 @@ function withOwnView(
   };
 }
 
-function resolveThreadPanel(
-  own: ThreadPanel | undefined,
-  base: ThreadPanel | undefined,
-  theirs: ThreadPanel | undefined,
-  adopting: boolean,
-): ThreadPanel | undefined {
-  if (!adopting && entryKey(own) === entryKey(base)) return theirs;
-  if (tabsKey(own) !== tabsKey(base)) return own;
-  return withOwnView(own, theirs);
-}
-
 function mergeThreadPanels(
   local: Entries<ThreadPanel>,
   synced: Entries<ThreadPanel>,
   stored: Entries<ThreadPanel>,
-  adopting: boolean,
 ): Entries<ThreadPanel> {
   let next: Record<string, ThreadPanel> | null = null;
   for (const key of new Set([...Object.keys(local), ...Object.keys(stored)])) {
     const own = Object.hasOwn(local, key) ? local[key] : undefined;
-    const value = resolveThreadPanel(
-      own,
-      Object.hasOwn(synced, key) ? synced[key] : undefined,
-      Object.hasOwn(stored, key) ? stored[key] : undefined,
-      adopting,
-    );
+    const base = Object.hasOwn(synced, key) ? synced[key] : undefined;
+    if (tabsKey(own) !== tabsKey(base)) continue;
+    const value = withOwnView(own, Object.hasOwn(stored, key) ? stored[key] : undefined);
     if (entryKey(value) === entryKey(own)) continue;
     next ??= { ...local };
     if (value === undefined) delete next[key];
     else next[key] = value;
   }
   return next ?? local;
-}
-
-function mergeRightPanelState(
-  local: PersistedRightPanelState,
-  synced: PersistedRightPanelState,
-  stored: PersistedRightPanelState,
-  adopting: boolean,
-): PersistedRightPanelState {
-  const byThreadKey = mergeThreadPanels(
-    local.byThreadKey,
-    synced.byThreadKey,
-    stored.byThreadKey,
-    adopting,
-  );
-  const threadPanelVisibilityByThreadKey = adopting
-    ? local.threadPanelVisibilityByThreadKey
-    : mergeWindowEntries(
-        local.threadPanelVisibilityByThreadKey,
-        synced.threadPanelVisibilityByThreadKey,
-        stored.threadPanelVisibilityByThreadKey,
-      );
-  return byThreadKey === local.byThreadKey &&
-    threadPanelVisibilityByThreadKey === local.threadPanelVisibilityByThreadKey
-    ? local
-    : { byThreadKey, threadPanelVisibilityByThreadKey };
 }
 
 /** Applies the persisted entries that `merged` changed to the in-memory record. */
@@ -154,51 +102,45 @@ function patchEntries<V>(
 export function createRightPanelWindowSync(options: {
   readonly key: string;
   readonly version: number;
-  readonly storage: StateStorage;
 }) {
-  // Desktop windows have independent strips. Web clients keep their existing cross-tab merge.
+  // Desktop windows have independent strips. Web clients share the tabs, keeping their own view.
   if (typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined) {
-    return { storage: layoutStorage(), attach: () => {} };
+    return {
+      storage: createJSONStorage<Record<string, Record<string, unknown>>>(layoutStorage),
+      attach: () => {},
+      forget: () => {},
+    };
   }
-  const read = (): PersistedRightPanelState | null => {
-    const state: Partial<PersistedRightPanelState> | null = readStoredState(
-      options.storage,
-      options.key,
-      options.version,
-    );
-    return state === null
-      ? null
-      : {
-          byThreadKey: state.byThreadKey ?? {},
-          threadPanelVisibilityByThreadKey: state.threadPanelVisibilityByThreadKey ?? {},
-        };
-  };
-  const sync = createCrossWindowStateSync<PersistedRightPanelState>({
-    read,
-    merge: (local, synced, stored) => mergeRightPanelState(local, synced, stored, false),
-    adopt: (local, synced, stored) => mergeRightPanelState(local, synced, stored, true),
+  const storage = createTabMergedStorage((field, value, previous, stored) => {
+    if (field !== "byThreadKey") return value;
+    const own = value as ThreadPanel;
+    if (tabsKey(own) !== tabsKey(previous as ThreadPanel)) return own;
+    return withOwnView(own, stored as ThreadPanel | undefined);
   });
 
   return {
-    storage: createMergingStorage(options.storage, options.key, sync),
+    forget: storage.forget,
+    storage,
     attach: <S extends RightPanelMemory>(store: PersistedStore<S>): void => {
-      const toPersisted = (state: S) => {
-        const partialize = store.persist.getOptions().partialize;
-        return (partialize ? partialize(state) : state) as PersistedRightPanelState;
-      };
-      sync.setBaseline(read() ?? toPersisted(store.getState()));
       onStorageKey(options.key, () => {
+        const stored = readStoredState(
+          window.localStorage,
+          options.key,
+          options.version,
+        ) as RightPanelMemory | null;
+        if (!stored) return;
         const state = store.getState();
-        const local = toPersisted(state);
-        const merged = sync.adoptStored(local);
-        if (merged === local) return;
+        const partialize = store.persist.getOptions().partialize;
+        const local = (partialize ? partialize(state) : state) as RightPanelMemory;
+        const baseline = storage.baseline()?.byThreadKey as Entries<ThreadPanel> | undefined;
+        const merged = mergeThreadPanels(
+          local.byThreadKey,
+          baseline ?? {},
+          stored.byThreadKey ?? {},
+        );
+        if (merged === local.byThreadKey) return;
         store.setState({
-          byThreadKey: patchEntries(state.byThreadKey, local.byThreadKey, merged.byThreadKey),
-          threadPanelVisibilityByThreadKey: patchEntries(
-            state.threadPanelVisibilityByThreadKey,
-            local.threadPanelVisibilityByThreadKey,
-            merged.threadPanelVisibilityByThreadKey,
-          ),
+          byThreadKey: patchEntries(state.byThreadKey, local.byThreadKey, merged),
         } as Partial<S>);
       });
     },

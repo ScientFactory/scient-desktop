@@ -1,4 +1,5 @@
-import type { ComputeExecutionRecord, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { ComputeExecutionRecord } from "@t3tools/contracts/scient-compute";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { resolveT3McpToolName } from "@t3tools/shared/t3McpToolPresentation";
 
 const COMPUTE_RUN_TOOLS = new Set([

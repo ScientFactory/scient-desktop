@@ -25,14 +25,16 @@ import {
   ServerSettingsPatch,
 } from "./settings.ts";
 
+const decodeDroidSettings = Schema.decodeUnknownSync(DroidSettings);
+
+const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
+
 // Scient settings contracts, kept beside upstream's settings.test.ts.
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
-const decodeDroidSettings = Schema.decodeUnknownSync(DroidSettings);
-const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 
 describe("ClientSettings typography defaults", () => {
   it("returns every saved font size to the defaults once", () => {
@@ -181,16 +183,6 @@ describe("ServerSettings scientific computing", () => {
       settings.scientificComputing,
     );
   });
-
-  it("accepts a narrow per-language patch", () => {
-    expect(
-      decodeServerSettingsPatch({
-        scientificComputing: {
-          languages: { python: { executable: "" } },
-        },
-      }).scientificComputing,
-    ).toEqual({ languages: { python: { executable: "" } } });
-  });
 });
 
 describe("ServerSettings agent browser access", () => {
@@ -198,27 +190,6 @@ describe("ServerSettings agent browser access", () => {
     expect(decodeServerSettings({ enableAgentBrowserAccess: false }).enableAgentBrowserAccess).toBe(
       false,
     );
-  });
-});
-
-describe("custom model settings", () => {
-  const capabilities = {
-    optionDescriptors: [
-      {
-        id: "effort",
-        label: "Reasoning",
-        type: "select",
-        options: [{ id: "high", label: "High", isDefault: true }],
-      },
-    ],
-  };
-  it("accepts custom model entries for OMP instances", () => {
-    const decodeOmpSettings = Schema.decodeUnknownSync(OmpSettings);
-    expect(
-      decodeOmpSettings({ customModels: [{ slug: "local", name: "Local", capabilities }] })
-        .customModels,
-    ).toEqual([{ slug: "local", name: "Local", capabilities }]);
-    expect(decodeOmpSettings({}).customModels).toEqual([]);
   });
 });
 

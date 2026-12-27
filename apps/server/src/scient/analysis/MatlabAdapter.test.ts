@@ -18,10 +18,10 @@ import {
   collectMatlabArtifacts,
   collectMatlabDiagnostics,
   inspectMatlabRuntime,
-  matlabReleaseFromExecutablePath,
   matlabRuntimeAdapter,
   prepareMatlabCommand,
   prepareMatlabRun,
+  matlabReleaseFromExecutablePath,
 } from "./MatlabAdapter.ts";
 
 const tempDirectories: string[] = [];

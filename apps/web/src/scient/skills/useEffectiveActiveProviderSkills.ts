@@ -1,12 +1,8 @@
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import { enabledNativeSkillNamesForCwd } from "@t3tools/shared/scientNativeSkills";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { useEnvironmentQuery } from "~/state/query";
 

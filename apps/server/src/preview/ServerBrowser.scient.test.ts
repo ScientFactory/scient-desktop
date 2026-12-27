@@ -12,19 +12,16 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import {
-  AccountId,
-  EnvironmentId,
-  PreviewTabId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type PreviewAutomationLoadError,
-  type PreviewAutomationOperation,
-  type PreviewAutomationSnapshot,
-  type PreviewAutomationStatus,
-  type PreviewEvent,
-} from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId, type PreviewEvent } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  PreviewAutomationLoadError,
+  PreviewAutomationOperation,
+  PreviewAutomationSnapshot,
+  PreviewAutomationStatus,
+} from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -34,7 +31,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
@@ -1341,6 +1338,112 @@ it.live(
         // A person who takes the tab and leaves without a long use asks no look of the agent.
         yield* viewer.setPaused(true);
         yield* write;
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([false, true])(
+  "an implicit stop follows its own reopening tab with another recording and a visible idle tab: %s",
+  (showIdle) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const other = { ...scope, providerSessionId: "agent-b" };
+        const open = (caller: typeof scope) =>
+          broker
+            .invoke<PreviewAutomationStatus>({
+              scope: caller,
+              operation: "open",
+              input: { reuseExistingTab: false, show: false },
+            })
+            .pipe(Effect.map((opened) => PreviewTabId.make(opened.tabId!)));
+        // Closing the current tab clears the broker's assignment without closing our first tab.
+        yield* broker.invoke({ scope, tabId: yield* open(scope), operation: "close", input: {} });
+        const theirs = { scope: other, tabId: yield* open(other), input: {} };
+        yield* broker.invoke({ ...theirs, operation: "recordingStart" });
+        if (showIdle) yield* browser.attachViewer(viewerInput(yield* open(other), false));
+
+        contextGate = Promise.withResolvers<void>();
+        contextEntered = Promise.withResolvers<void>();
+        contexts[0]!.page.emit("crash");
+        yield* Effect.promise(() => contextEntered!.promise);
+        const start = yield* broker
+          .invoke({ scope, tabId, operation: "recordingStart", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const stop = yield* broker
+          .invoke({ scope, operation: "recordingStop", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        // The observer answers after both requests arrive, without waiting for our tab.
+        yield* broker.invoke({
+          scope: { ...scope, providerSessionId: "observer" },
+          operation: "status",
+          input: {},
+        });
+        contextGate.resolve();
+        yield* Fiber.join(start);
+        yield* Fiber.join(stop);
+        expect(
+          yield* refusalOf(broker.invoke({ scope, tabId, operation: "recordingStop", input: {} })),
+        ).toContain("No recording is active");
+        yield* broker.invoke({ ...theirs, operation: "recordingStop" });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live.each([false, true])(
+  "stopping the current recording skips a start waiting for a person (same browser owner: %s)",
+  (sharedOwner) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+        const other = {
+          ...scope,
+          providerSessionId: sharedOwner ? personRunSession(scope.threadId) : "agent-b",
+        };
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: other,
+          operation: "open",
+          // Leave the other session unassigned so its implicit start resolves in the browser.
+          updateCurrentTab: false,
+          input: { reuseExistingTab: false, show: false },
+        });
+        const target = { scope: other, tabId: PreviewTabId.make(opened.tabId!), input: {} };
+        const viewer = yield* browser.attachViewer(viewerInput(target.tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "composition", active: true });
+        // MCP calls from different providers share one browser owner. A start on a
+        // person's tab does not replace the current tab until that start returns.
+        const start = sharedOwner
+          ? {
+              scope: {
+                ...scope,
+                providerSessionId: "agent-b",
+                browserOwner: scope.providerSessionId,
+              },
+              tabId: target.tabId,
+            }
+          : { scope: other };
+        const pending = yield* broker
+          .invoke({ ...start, operation: "recordingStart", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        // Status answers outside the queue once the earlier request has arrived.
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          ...target,
+          operation: "status",
+        });
+        expect(status.control?.intervention).toBe("waiting");
+        yield* broker.invoke({ scope, operation: "recordingStop", input: {} });
+        expect(pending.pollUnsafe()).toBeUndefined();
+
+        // A stop that names the second tab must still wait for its start.
+        const stop = yield* broker
+          .invoke({ scope, tabId: target.tabId, operation: "recordingStop", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* broker.invoke({ ...target, operation: "status" });
+        yield* viewer.input({ type: "releaseControl" });
+        yield* Fiber.join(pending);
+        yield* Fiber.join(stop);
       }),
     ).pipe(Effect.provide(layer)),
 );
@@ -3419,6 +3522,63 @@ it.effect("a click whose navigation becomes a download waits for the file and re
         sizeBytes: 4,
         mimeType: "application/pdf",
       });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a click on a download link waits for its file, which no navigation announces", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      Object.assign(page, {
+        locator: () => ({
+          waitFor: async () => {},
+          evaluate: async (inspect: (node: unknown, arg: unknown) => unknown, arg: unknown) => {
+            const link = { closest: (css: string) => (css.includes("a[download]") ? {} : null) };
+            return inspect({ ...link, isConnected: false }, arg);
+          },
+          scrollIntoViewIfNeeded: async () => {},
+          boundingBox: async () => null,
+          elementHandle: async () => ({
+            click: async () => {
+              setImmediate(() =>
+                page.emit("download", fakeDownload("https://example.test/b.csv", "b.csv", "a,b\n")),
+              );
+            },
+            waitForElementState: async () => {},
+            dispose: async () => {},
+          }),
+        }),
+      });
+      const clicked = yield* broker.invoke<{ download?: unknown }>({
+        scope,
+        tabId,
+        operation: "click",
+        input: { selector: "a" },
+      });
+      expect(clicked?.download).toMatchObject({ state: "saved", fileName: "b.csv", sizeBytes: 4 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a click that opens a dialog returns it, so nothing reads the blocked page", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const dialog = {
+        type: () => "confirm",
+        message: () => "Delete it?",
+        defaultValue: () => "",
+        accept: async () => {},
+        dismiss: async () => {},
+      };
+      const click = async () => void page.emit("dialog", dialog);
+      Object.assign(page, { mouse: { move: async () => {}, click } });
+      expect(
+        yield* broker.invoke({ scope, tabId, operation: "click", input: { x: 5, y: 5 } }),
+      ).toEqual({ dialog: { type: "confirm", message: "Delete it?", defaultValue: "" } });
     }),
   ).pipe(Effect.provide(layer)),
 );

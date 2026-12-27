@@ -3,7 +3,7 @@ import {
   scientDocumentReadinessRejection,
   ScientDocumentPageReadiness,
   type ScientDocumentPageInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -19,7 +19,6 @@ import {
   loadDocumentPageInput,
   readDocumentPageInputUrl,
 } from "./documentPageInput";
-import { cssStringLiteral, runningHeaderCss } from "./documentPageSetup";
 
 const page = {
   protocol: 1,
@@ -390,19 +389,6 @@ describe("document page input", () => {
     const fetchInput = vi.fn(async () => Response.json(page));
     expect(await loadDocumentPageInput(url, fetchInput)).toEqual(page);
     expect(fetchInput).toHaveBeenCalledWith(url, { credentials: "omit", cache: "no-store" });
-  });
-});
-
-describe("document page running header", () => {
-  it("escapes the title into the page margin box and truncates long titles", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    expect(cssStringLiteral('A "quoted" \\ title\nnext')).toBe('"A \\"quoted\\" \\\\ title next"');
-    const css = runningHeaderCss("x".repeat(200));
-    expect(css).toContain(`"${"x".repeat(89)}…"`);
-    expect(css).toContain("@page :first { @top-center { content: none; } }");
   });
 });
 

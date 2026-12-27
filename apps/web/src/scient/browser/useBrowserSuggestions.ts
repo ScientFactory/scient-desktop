@@ -1,4 +1,5 @@
-import type { BrowserHistoryPage, EnvironmentId } from "@t3tools/contracts";
+import type { BrowserHistoryPage } from "@t3tools/contracts/scient/browserHistoryRpcs";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useDebouncedValue } from "@tanstack/react-pacer";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 

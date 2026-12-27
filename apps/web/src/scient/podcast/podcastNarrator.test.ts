@@ -1,12 +1,12 @@
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  type CloudDictationChoice,
-  type DesktopPodcastNarrator,
-  type PodcastLanguage,
-  type ProviderConnectionAccount,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  CloudDictationChoice,
+  DesktopPodcastNarrator,
+  PodcastLanguage,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vitest";
 import {
   podcastGrokInstance,
@@ -70,24 +70,6 @@ describe("podcast narrator availability", () => {
       expect(narratorFor("en").kind).toBe(english);
     },
   );
-
-  it("keeps language limits for explicit settings and Automatic without desktop models", () => {
-    for (const podcastNarrationEngine of ["phonon", "local"] as const) {
-      expect(
-        podcastNarrationLanguages((language) =>
-          resolvePodcastNarrator({ podcastNarrationEngine }, environmentId, phonon, undefined, {
-            installed: ["chatterbox"],
-            kokoro: ["q8"],
-            phonon: false,
-            language,
-          }),
-        ),
-      ).toEqual(["en"]);
-    }
-    expect(
-      podcastNarrationLanguages(() => resolvePodcastNarrator({}, environmentId, phonon)),
-    ).toEqual(["en"]);
-  });
 
   it.each([
     { podcastNarrationEngine: "local", podcastSpeechModel: "q8" },

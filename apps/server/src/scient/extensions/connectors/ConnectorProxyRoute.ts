@@ -3,18 +3,23 @@
  * session, delivery to that credential, and a still-live connected/enabled/project grant before
  * forwarding.
  */
-import { ConnectorId } from "@t3tools/contracts";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as McpSessionRegistry from "../../../mcp/McpSessionRegistry.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import { CONNECTOR_FORWARDED_REQUEST_HEADERS, ConnectorRuntime } from "../ExtensionsServices.ts";
+import {
+  CONNECTOR_FORWARDED_REQUEST_HEADERS,
+  ConnectorRuntime,
+  MCP_PARAM_HEADER,
+} from "../ExtensionsServices.ts";
 import { CONNECTOR_MAX_REQUEST_BYTES } from "./ConnectorOutbound.ts";
-import { connectorUnavailableResponse } from "./ConnectorRuntime.ts";
 import { deriveAccountSessionScope } from "../../accounts/agent/scope.ts";
 import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
 
@@ -125,8 +130,8 @@ const handler = Effect.gen(function* () {
   if (!granted || thread === null) {
     // Same shape as a lost upstream grant: a JSON-RPC error for POST, never 401.
     return toServerResponse(
-      connectorUnavailableResponse(
-        { method, body },
+      yield* runtime.unavailable(
+        { connectorId, method, body },
         "This connected service is no longer available to this project. Ask the user to enable it in Scient Settings → Extensions, then retry.",
       ),
     );
@@ -136,6 +141,8 @@ const handler = Effect.gen(function* () {
     const value = request.headers[name];
     if (value !== undefined) headers[name] = value;
   }
+  for (const [name, value] of Object.entries(request.headers))
+    if (name.startsWith(MCP_PARAM_HEADER) && value !== undefined) headers[name] = value;
   // A run of a pinned scheduled task: its connector uses only the pinned sign-in. A run whose
   // records can't be read may be one, so it uses none (`UNKNOWN_RUN`).
   const records = yield* threads

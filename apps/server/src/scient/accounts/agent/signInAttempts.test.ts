@@ -1,4 +1,5 @@
-import { AccountId, PreviewTabId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

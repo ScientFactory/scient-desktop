@@ -42,33 +42,6 @@ const withTab = (contents: Electron.WebContents) =>
   );
 
 describe("reading a browser tab for the Library", () => {
-  it.effect("uses the tab's own address with the page's title, selection and tags", () =>
-    Effect.gen(function* () {
-      const page = yield* readLibraryPage("tab-1").pipe(
-        withTab(
-          tab({
-            url: "https://journal.example/articles/42",
-            report: {
-              title: "Article",
-              selection: "Mortality fell.",
-              meta: [{ name: "citation_doi", content: "10.1000/x" }],
-              contentType: "text/html",
-            },
-          }),
-        ),
-      );
-      expect(page).toEqual({
-        _tag: "page",
-        page: {
-          url: "https://journal.example/articles/42",
-          title: "Article",
-          selection: "Mortality fell.",
-          meta: [{ name: "citation_doi", content: "10.1000/x" }],
-        },
-      });
-    }),
-  );
-
   it.effect("fetches a PDF tab through its session and refuses what is not a PDF", () =>
     Effect.gen(function* () {
       const report = { title: null, selection: null, meta: [], contentType: "application/pdf" };

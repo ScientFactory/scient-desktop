@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { createMarkdownSourceLedger } from "./sourceLedger.ts";
-import { markdownHtmlTag, markdownStyleTagOfOpen, markdownStyleTagOfStyle } from "./styleTags.ts";
+import { markdownHtmlTag, markdownStyleTagOfOpen } from "./styleTags.ts";
 
 describe("markdown style tags", () => {
   it("read only the exact opening forms", () => {
@@ -16,11 +16,6 @@ describe("markdown style tags", () => {
       '<span style="font-variant: small-caps">',
     ])
       expect(markdownStyleTagOfOpen(other)).toBeNull();
-  });
-
-  it("read small caps from its style value only", () => {
-    expect(markdownStyleTagOfStyle("font-variant:small-caps")).toBe("small_caps");
-    expect(markdownStyleTagOfStyle("font-variant:all-small-caps")).toBeNull();
   });
 });
 

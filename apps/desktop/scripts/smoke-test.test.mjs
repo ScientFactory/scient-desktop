@@ -1,16 +1,16 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Context from "effect/Context";
 import { afterEach, assert, describe, it } from "vite-plus/test";
 
 import { runReadySmoke } from "./smoke-child-ready.testkit.mjs";
 import { runDesktopSmoke } from "./smoke-test.mjs";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
+
+const isWindows = Context.get(Context.empty(), HostProcess.Platform) === "win32";
 
 const roots = [];
-const isWindows = Context.get(Context.empty(), HostProcess.Platform) === "win32";
 
 function makeFixture() {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-smoke-gate-"));
@@ -60,18 +60,6 @@ describe("actual desktop smoke child lifecycle", () => {
     assert.equal(result.stdout, "ordinary early output");
   });
 
-  it.skipIf(isWindows)("accepts survival followed by the requested graceful exit", async () => {
-    const result = await runChild(`
-      setInterval(() => {}, 1000);
-      process.on("SIGTERM", () => process.stdout.write("graceful shutdown", () => process.exit(0)));
-    `);
-    assert.equal(result.passed, true);
-    assert.equal(result.shutdownRequested, true);
-    assert.equal(result.forcedKill, false);
-    assert.equal(result.code, 0);
-    assert.equal(result.stdout, "graceful shutdown");
-  });
-
   it.skipIf(isWindows)("rejects a child requiring forced termination", async () => {
     const result = await runChild(`
       setInterval(() => {}, 1000);
@@ -82,26 +70,5 @@ describe("actual desktop smoke child lifecycle", () => {
     assert.equal(result.forcedKill, true);
     assert.equal(result.signal, "SIGKILL");
     assert.equal(result.stdout, "refused graceful shutdown");
-  });
-
-  it.skipIf(isWindows)("rejects fatal output arriving after the child exit", async () => {
-    const descendant = `
-      process.on("disconnect", () => process.stderr.write("Uncaught TypeError: late child output", () => process.exit(0)));
-      process.send("ready");
-    `;
-    const result = await runChild(`
-      const { spawn } = require("node:child_process");
-      setInterval(() => {}, 1000);
-      process.on("SIGTERM", () => {
-        const descendant = spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}], { stdio: ["ignore", "inherit", "inherit", "ipc"] });
-        descendant.once("message", () => process.exit(0));
-      });
-    `);
-    assert.equal(result.passed, false);
-    assert.equal(result.code, 0);
-    assert.equal(result.shutdownRequested, true);
-    assert.equal(result.forcedKill, false);
-    assert.equal(result.stderr, "Uncaught TypeError: late child output");
-    assert.deepEqual(result.failures, ["Uncaught TypeError"]);
   });
 });

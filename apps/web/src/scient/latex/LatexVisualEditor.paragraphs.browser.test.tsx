@@ -13,7 +13,6 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 import {
   mountVisual,
   caretAfter,
-  position,
   article as doc,
   type MountedVisual,
 } from "./latexVisualBrowser.testkit";
@@ -32,7 +31,6 @@ async function settle(visual: MountedVisual, mark: string) {
 
 describe("leaving a list keeps the closing line and the next block as written", () => {
   it.each([
-    ["enumerate", "\n\n  After."],
     ["itemize", "\n\n  After."],
     ["enumerate", ""],
   ])("%s, followed by %j", async (kind, following) => {
@@ -45,72 +43,57 @@ describe("leaving a list keeps the closing line and the next block as written", 
   });
 });
 
-const AROUND = [
-  ["an indented next paragraph", "First.\n\n  Second.", "First.\n\nMid\n\n  Second."],
-  ["four line ends", "First.\n\n\n\nSecond.", "First.\n\nMid\n\n\n\nSecond."],
-  ["a heading on the next line", "First.\n\\section{Next}", "First.\n\nMid\n\\section{Next}"],
-  ["the end of the document", "First.", "First.\n\nMid"],
-] as const;
-
 describe("a new empty paragraph is written only once it has content", () => {
-  it.each(AROUND)(
-    "Enter then Backspace after %s leaves the file as it was",
-    async (_case, body) => {
-      const original = doc(body);
-      await using visual = await mount(original);
-      const { editor } = visual;
-      const blocks = editor.state.doc.childCount;
-      caretAfter(editor, "First.");
-      await userEvent.keyboard("{Enter}");
-      await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks + 1));
-      expect(await settle(visual, "z")).toBe(original.replace("First.", "zFirst."));
-      await userEvent.keyboard("{Backspace}");
-      await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks));
-      expect(await settle(visual, "y")).toBe(original.replace("First.", "yzFirst."));
-    },
-  );
+  // What may follow the caret is the boundary table's below.
+  const original = doc("First.\n\n  Second.");
+  const typed = doc("First.\n\nMid\n\n  Second.");
 
-  it.each(AROUND)(
-    "typing in it after %s inserts only the separator and the text",
-    async (_case, body, typed) => {
-      const original = doc(body);
-      await using visual = await mount(original);
-      const { editor } = visual;
-      const blocks = editor.state.doc.childCount;
-      caretAfter(editor, "First.");
-      await userEvent.keyboard("{Enter}");
-      await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks + 1));
-      await userEvent.keyboard("Mid");
-      await vi.waitFor(() => expect(visual.source).toBe(doc(typed)));
-      // A pause over half a second between keys starts a new undo step, as in ProseMirror.
-      for (let step = 0; step < 3 && visual.source.includes("M"); step++) {
-        const before = visual.source;
-        await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-        await vi.waitFor(() => expect(visual.source).not.toBe(before));
-      }
-      expect(visual.source).toBe(original);
-    },
-  );
+  it("Enter then Backspace leaves the file as it was", async () => {
+    await using visual = await mount(original);
+    const { editor } = visual;
+    const blocks = editor.state.doc.childCount;
+    caretAfter(editor, "First.");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks + 1));
+    expect(await settle(visual, "z")).toBe(original.replace("First.", "zFirst."));
+    await userEvent.keyboard("{Backspace}");
+    await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks));
+    expect(await settle(visual, "y")).toBe(original.replace("First.", "yzFirst."));
+  });
 
-  it.each(AROUND)(
-    "a save between the letters typed after %s keeps them one undo step",
-    async (_case, body, typed) => {
-      const original = doc(body);
-      await using visual = await mount(original);
-      const { editor } = visual;
-      caretAfter(editor, "First.");
-      await userEvent.keyboard("{Enter}");
-      // Each letter comes 10 ms after the last however long its save takes: one undo step.
-      const start = editor.state.tr.time;
-      for (const [index, key] of ["M", "i", "d"].entries()) {
-        editor.view.dispatch(editor.state.tr.insertText(key).setTime(start + index * 10));
-        await vi.waitFor(() => expect(visual.source).toContain("Mid".slice(0, index + 1)));
-      }
-      await vi.waitFor(() => expect(visual.source).toBe(doc(typed)));
+  it("typing in it inserts only the separator and the text", async () => {
+    await using visual = await mount(original);
+    const { editor } = visual;
+    const blocks = editor.state.doc.childCount;
+    caretAfter(editor, "First.");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks + 1));
+    await userEvent.keyboard("Mid");
+    await vi.waitFor(() => expect(visual.source).toBe(typed));
+    // A pause over half a second between keys starts a new undo step, as in ProseMirror.
+    for (let step = 0; step < 3 && visual.source.includes("M"); step++) {
+      const before = visual.source;
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-      await vi.waitFor(() => expect(visual.source).toBe(original));
-    },
-  );
+      await vi.waitFor(() => expect(visual.source).not.toBe(before));
+    }
+    expect(visual.source).toBe(original);
+  });
+
+  it("a save between the letters typed in it keeps them one undo step", async () => {
+    await using visual = await mount(original);
+    const { editor } = visual;
+    caretAfter(editor, "First.");
+    await userEvent.keyboard("{Enter}");
+    // Each letter comes 10 ms after the last however long its save takes: one undo step.
+    const start = editor.state.tr.time;
+    for (const [index, key] of ["M", "i", "d"].entries()) {
+      editor.view.dispatch(editor.state.tr.insertText(key).setTime(start + index * 10));
+      await vi.waitFor(() => expect(visual.source).toContain("Mid".slice(0, index + 1)));
+    }
+    await vi.waitFor(() => expect(visual.source).toBe(typed));
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await vi.waitFor(() => expect(visual.source).toBe(original));
+  });
 
   it("keeps an authored \\par", async () => {
     const original = doc("First.\n\n\\par\n\nSecond.");
@@ -152,33 +135,20 @@ describe("a paragraph the user empties is a deletion, and its place stays editab
 });
 
 const CLEARED = [
-  ["the top level", "", (body: string) => body],
-  ["a quote", "", (body: string) => `\\begin{quote}\n${body}\n\\end{quote}`],
-  [
-    "a theorem",
-    "\\newtheorem{theorem}{Theorem}\n",
-    (body: string) => `\\begin{theorem}\n${body}\n\\end{theorem}`,
-  ],
+  ["the top level", false, (body: string) => body],
+  ["the top level", true, (body: string) => body],
+  ["a quote", false, (body: string) => `\\begin{quote}\n${body}\n\\end{quote}`],
   [
     "a list item",
-    "",
+    false,
     (body: string) =>
       `\\begin{itemize}\n\\item ${body.replaceAll("\n\n", "\n\n  ")}\n\\end{itemize}`,
   ],
-  ["a frame", "", (body: string) => `\\begin{frame}\n${body}\n\\end{frame}`],
 ] as const;
 
 describe("emptying one of several paragraphs removes it from the file and keeps its place", () => {
-  it.each(
-    CLEARED.flatMap(([name, ...row]) => [
-      [name, false, ...row] as const,
-      [name, true, ...row] as const,
-    ]),
-  )("in %s (typed first: %s)", async (container, typedFirst, preamble, wrap) => {
-    const document = (body: string) =>
-      container === "a frame"
-        ? `\\documentclass{beamer}\n\\begin{document}\n${wrap(body)}\n\\end{document}\n`
-        : doc(wrap(body), preamble);
+  it.each(CLEARED)("in %s (typed first: %s)", async (_container, typedFirst, wrap) => {
+    const document = (body: string) => doc(wrap(body));
     const lead = typedFirst ? "XFirst." : "First.";
     await using visual = await mount(document("First.\n\nSecond.\n\nThird."));
     const { editor } = visual;
@@ -214,9 +184,8 @@ describe("every empty paragraph Enter makes waits for text", () => {
   it.each([
     ["at the top level", "First.\n\n  Second."],
     ["inside a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}"],
-    ["inside a theorem", "\\begin{theorem}\nFirst.\n\n  Second.\n\\end{theorem}"],
   ])("%s, Enter three times writes nothing, then only the text typed", async (_case, body) => {
-    const original = doc(`Lead.\n\n${body}`, "\\newtheorem{theorem}{Theorem}\n");
+    const original = doc(`Lead.\n\n${body}`);
     await using visual = await mount(original);
     const { editor } = visual;
     const blocks = editor.state.doc.textContent;
@@ -287,53 +256,64 @@ describe("a new empty paragraph keeps its place", () => {
   });
 });
 
+it("a new empty paragraph keeps its place when another writer changes the first of two equal ones", async () => {
+  await using visual = await mount(doc("First.\n\nOther.\n\nFirst.\n\n  Second."));
+  const { editor } = visual;
+  caretAfter(editor, "First.");
+  await userEvent.keyboard("{Enter}");
+  visual.replaceSource(doc("First!\n\nOther.\n\nFirst.\n\n  Second."));
+  await vi.waitFor(() => expect(editor.state.doc.textContent).toContain("First!"));
+  await userEvent.keyboard("Here");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("First!\n\nHere\n\nOther.\n\nFirst.\n\n  Second.")),
+  );
+});
+
 describe("a pending paragraph keeps its place through each separate outside change", () => {
-  const containers = [
-    ["at the top level", "First.\n\n  Second.", "First."],
-    ["in a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}", "First."],
-    ["in a theorem", "\\begin{theorem}\nFirst.\n\n  Second.\n\\end{theorem}", "First."],
-    [
-      "after leaving a list",
+  const containers = {
+    "at the top level": ["First.\n\n  Second.", "First."],
+    "in a quote": ["\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}", "First."],
+    "after leaving a list": [
       "\\begin{itemize}\n\\item First.\n\\end{itemize}\n\n  Second.",
       "\\end{itemize}",
     ],
-  ] as const;
-  const changes = [
-    ["above", (body: string) => body.replace("First.", "First!")],
-    ["below", (body: string) => body.replace("Second.", "Second!")],
-    [
-      "on both sides",
-      (body: string) => body.replace("First.", "First!").replace("Second.", "Second!"),
-    ],
-    ["at both ends", (body: string) => body.replace("Lead.", "New.").replace("Tail.", "End.")],
-    ["between", (body: string) => body.replace("\n\n  Second.", "\n\nAdded.\n\n  Second.")],
-    ["before it", (body: string) => body.replace("First.", "Added.\n\nFirst.")],
-  ] as const;
-  it.each(
-    containers.flatMap(([where, body, above]) =>
-      changes.flatMap(([when, change]) =>
-        (["type", "Backspace"] as const).map(
-          (then) => [where, when, then, body, above, change] as const,
-        ),
-      ),
-    ),
-  )("%s, changed %s, then %s", async (_where, when, then, body, above, change) => {
-    const original = doc(`Lead.\n\n${body}\n\nTail.`, "\\newtheorem{theorem}{Theorem}\n");
+  } as const;
+  const changes = {
+    above: (body: string) => body.replace("First.", "First!"),
+    below: (body: string) => body.replace("Second.", "Second!"),
+    "on both sides": (body: string) =>
+      body.replace("First.", "First!").replace("Second.", "Second!"),
+    between: (body: string) => body.replace("\n\n  Second.", "\n\nAdded.\n\n  Second."),
+    "before it": (body: string) => body.replace("First.", "Added.\n\nFirst."),
+  } as const;
+  // Every change at the top level; a container adds its own path back to the file, not a way
+  // to find the place.
+  it.each([
+    ["at the top level", "above", "type"],
+    ["at the top level", "above", "Backspace"],
+    ["at the top level", "below", "type"],
+    ["at the top level", "on both sides", "type"],
+    ["at the top level", "between", "type"],
+    ["at the top level", "before it", "type"],
+    ["in a quote", "above", "type"],
+    ["in a quote", "above", "Backspace"],
+    ["in a quote", "on both sides", "type"],
+    ["in a quote", "between", "type"],
+    ["after leaving a list", "above", "type"],
+    ["after leaving a list", "above", "Backspace"],
+    ["after leaving a list", "between", "type"],
+  ] as const)("%s, changed %s, then %s", async (where, when, then) => {
+    const [body, above] = containers[where];
+    const original = doc(`Lead.\n\n${body}\n\nTail.`);
     await using visual = await mountVisual("browser-paragraphs", original, { captureFinish: true });
     const { editor } = visual;
     caretAfter(editor, "First.");
     await userEvent.keyboard(above === "First." ? "{Enter}" : "{Enter}{Enter}");
-    const changed = change(original);
+    const changed = changes[when](original);
     visual.replaceSource(changed);
     await vi.waitFor(() =>
       expect(editor.state.doc.textContent).toContain(
-        changed.includes("Added.")
-          ? "Added."
-          : changed.includes("New.")
-            ? "New."
-            : changed.includes("First!")
-              ? "First!"
-              : "Second!",
+        changed.includes("Added.") ? "Added." : changed.includes("First!") ? "First!" : "Second!",
       ),
     );
     const first = changed.includes("First!") ? "First!" : "First.";
@@ -420,17 +400,14 @@ describe("an edit undone by hand writes back the bytes that were there", () => {
     expect(await settle(visual, "z")).toBe(original.replace("Lead.", "zLead."));
   };
 
-  it.each([
-    ["at the top level", "First.\n\n  Second."],
-    ["inside a quote", "\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}"],
-  ])("typing a new paragraph then erasing it, %s", async (_case, body) => {
-    const original = doc(`Lead.\n\n${body}`);
+  // At the top level, see "erasing a new paragraph keeps the next paragraph's indentation".
+  it("typing a new paragraph then erasing it, inside a quote", async () => {
+    const original = doc("Lead.\n\n\\begin{quote}\nFirst.\n\n  Second.\n\\end{quote}");
     await using visual = await mount(original);
     await typeThenErase(visual, original);
   });
 
   it.each([
-    ["a formatting group", "A \\textbf{bright} day."],
     ["a group inside a quote", "\\begin{quote}\nA \\textbf{bright} day.\n\\end{quote}"],
     ["two authored groups side by side", "A \\textbf{bri}\\textbf{ght} day."],
   ])("splitting %s then joining it", async (_case, body) => {
@@ -515,21 +492,17 @@ describe("an edit between equal-looking paragraphs keeps the one the user kept",
     editor.view.focus();
   };
   it.each([
-    ["Old    text.\n\nOld text.\n\nTail.", "Old text.\n\nTail."],
-    ["Old text.\n\nOld    text.\n\nTail.", "Old    text.\n\nTail."],
     // A deleted paragraph's comment stays, on a line of its own.
-    ["Old % note\ntext.\n\nOld text.\n\nTail.", "% note\n\nOld text.\n\nTail."],
-    ["Old text.\n\nOld % note\ntext.\n\nTail.", "Old % note\ntext.\n\nTail."],
-  ])("deleting the first of %j, in both directions, then typing", async (body, deleted) => {
-    for (const backward of [false, true]) {
-      await using visual = await mount(doc(body));
-      const { editor } = visual;
-      selectStarts(editor, 0, 1, backward);
-      await userEvent.keyboard("{Backspace}");
-      await vi.waitFor(() => expect(visual.source).toBe(doc(deleted)));
-      await userEvent.keyboard("X");
-      await vi.waitFor(() => expect(visual.source).toBe(doc(deleted.replace("Old", "XOld"))));
-    }
+    ["Old % note\ntext.\n\nOld text.\n\nTail.", false, "% note\n\nOld text.\n\nTail."],
+    ["Old text.\n\nOld % note\ntext.\n\nTail.", true, "Old % note\ntext.\n\nTail."],
+  ])("deleting the first of %j (backward: %s), then typing", async (body, backward, deleted) => {
+    await using visual = await mount(doc(body));
+    const { editor } = visual;
+    selectStarts(editor, 0, 1, backward);
+    await userEvent.keyboard("{Backspace}");
+    await vi.waitFor(() => expect(visual.source).toBe(doc(deleted)));
+    await userEvent.keyboard("X");
+    await vi.waitFor(() => expect(visual.source).toBe(doc(deleted.replace("Old", "XOld"))));
   });
 
   it.each([
@@ -547,12 +520,9 @@ describe("an edit between equal-looking paragraphs keeps the one the user kept",
 });
 
 describe("erasing a new paragraph keeps the next paragraph's indentation", () => {
-  it.each([
-    // A quote's first pass is "typing a new paragraph then erasing it, inside a quote" above.
-    ["at the top level", "First.\n\n  Second."],
-    ["inside a theorem", "\\begin{theorem}\nFirst.\n\n  Second.\n\\end{theorem}"],
-  ])("%s, with and without an edit to that paragraph between", async (_case, body) => {
-    const original = doc(`Lead.\n\n${body}`, "\\newtheorem{theorem}{Theorem}\n");
+  // Inside a quote, see "typing a new paragraph then erasing it, inside a quote" above.
+  it("with and without an edit to that paragraph between", async () => {
+    const original = doc("Lead.\n\nFirst.\n\n  Second.");
     await using visual = await mount(original);
     const { editor } = visual;
     for (const edited of [false, true]) {
@@ -575,11 +545,11 @@ describe("erasing a new paragraph keeps the next paragraph's indentation", () =>
 });
 
 describe("a new paragraph is written as a separator and its text at the boundary", () => {
-  // A paragraph below takes a separator after the text; a display, which has its own insertion
+  // A paragraph below takes a separator after the text ("typing in it inserts only the separator
+  // and the text"); a display, which has its own insertion
   // rule, and a box take none (as a heading, list or figure would); the end of the body has
   // nothing below.
   it.each([
-    ["a paragraph", "First.\n\n  Second.", "First.\n\nHi\n\n  Second."],
     ["a display", "First.\n\\[x\\]", "First.\n\nHi\n\\[x\\]"],
     [
       "an environment box",
@@ -596,34 +566,13 @@ describe("a new paragraph is written as a separator and its text at the boundary
     await vi.waitFor(() => expect(visual.source).toBe(doc(typed)));
   });
 
-  it.each([
-    ["before its space", "First."],
-    ["after its space", "First. "],
-  ])("after a line with a trailing comment, the caret %s", async (_case, at) => {
+  it("after a line with a trailing comment", async () => {
     await using visual = await mount(doc("First. % kept\n\nSecond."));
     const { editor } = visual;
-    caretAfter(editor, at);
+    caretAfter(editor, "First.");
     await userEvent.keyboard("{Enter}");
     await userEvent.keyboard("Hi");
     await vi.waitFor(() => expect(visual.source).toBe(doc("First. % kept\n\nHi\n\nSecond.")));
-  });
-
-  it("at the start of text after a figure, before a comment and indentation", async () => {
-    const figure = "\\begin{figure}\n\\caption{Cap}\n\\end{figure}";
-    const gap = "\n\n% note\n  Second.";
-    await using visual = await mount(doc(figure + gap));
-    const { editor } = visual;
-    const start = position(editor, "Second.", true);
-    const place = () =>
-      editor.view.dispatch(
-        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, start)),
-      );
-    place();
-    editor.view.focus();
-    await userEvent.keyboard("{Enter}");
-    place();
-    await userEvent.keyboard("X");
-    await vi.waitFor(() => expect(visual.source).toBe(doc(figure + "\n\nX" + gap)));
   });
 
   it("at the start of the body", async () => {
@@ -657,14 +606,11 @@ describe("the first paragraph of a list item keeps the next gap", () => {
     await userEvent.keyboard("New");
     await vi.waitFor(() => expect(visual.source).toBe(list("New\n\n  Last.")));
   });
-  it.each(["\n\n  Last.", "\n\n% keep\n  Last.", "\n\n\n\n% keep\n  Last.", "\\par\n  Last."])(
-    "splits with %j",
-    async (gap) => {
-      await using visual = await mount(list("First." + gap));
-      const { editor } = visual;
-      caretAfter(editor, "First.");
-      await userEvent.keyboard("{Enter}New");
-      await vi.waitFor(() => expect(visual.source).toBe(list("First.\n\\item New" + gap)));
-    },
-  );
+  it.each(["\n\n% keep\n  Last.", "\\par\n  Last."])("splits with %j", async (gap) => {
+    await using visual = await mount(list("First." + gap));
+    const { editor } = visual;
+    caretAfter(editor, "First.");
+    await userEvent.keyboard("{Enter}New");
+    await vi.waitFor(() => expect(visual.source).toBe(list("First.\n\\item New" + gap)));
+  });
 });

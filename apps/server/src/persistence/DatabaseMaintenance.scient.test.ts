@@ -23,7 +23,7 @@ const requestRepair = (request: {
   Effect.gen(function* () {
     const pending = yield* DatabaseMaintenance.ReclaimOnExit;
     if (!pending) return yield* Effect.die("Missing restart handler");
-    yield* Deferred.succeed(pending, request);
+    yield* Deferred.succeed(pending, { ...request, autoVacuum: 0 });
     return yield* Effect.never;
   });
 

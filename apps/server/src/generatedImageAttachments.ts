@@ -12,9 +12,9 @@ import * as NodePath from "node:path";
 
 import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  ThreadId,
   type ChatImageAttachment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import {
   resolveAttachmentPath,

@@ -1,4 +1,4 @@
-import type { ScientSourceMetadataUpdateRequest } from "@t3tools/contracts";
+import type { ScientSourceMetadataUpdateRequest } from "@t3tools/contracts/scientSources";
 
 type Metadata = ScientSourceMetadataUpdateRequest["metadata"];
 

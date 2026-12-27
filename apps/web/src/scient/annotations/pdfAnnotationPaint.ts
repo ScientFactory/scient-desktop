@@ -2,7 +2,7 @@ import {
   isScientRegionAnchor,
   type ScientPdfAnnotation,
   type ScientPdfRegionAnchor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
 
 import {
   pdfPageView,

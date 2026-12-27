@@ -255,7 +255,7 @@ export const rebuildWhenIdle = Effect.fn("NameLookupFallback.rebuildWhenIdle")(f
  * Keeps names answered for as long as the server runs, and reports each time the system's lookup
  * gets stuck and works again.
  */
-export const keepAnswering = Effect.fn("NameLookupFallback.keepAnswering")(function* <E, R>(
+const keepAnswering = Effect.fn("NameLookupFallback.keepAnswering")(function* <E, R>(
   system: SystemLookup,
   openProxy: Effect.Effect<{ readonly origin: string }, E, R>,
 ) {

@@ -1,15 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { Tool } from "effect/ai";
-
-import {
-  ScientDocumentRuntimeToolkit,
-  ScientDocumentsToolkit,
-} from "./toolkits/documents/tools.ts";
-import { ScientComputeToolkit } from "./toolkits/compute/tools.ts";
-import { PreviewToolkit } from "./toolkits/preview/tools.ts";
-import { ScientSkillsToolkit } from "./toolkits/skills/tools.ts";
-import { ScientSourcesToolkit } from "./toolkits/sources/tools.ts";
-import { ScientThreadsToolkit } from "./toolkits/threads/tools.ts";
+import * as Tool from "effect/ai/Tool";
 
 import * as attachmentTools from "./toolkits/attachment/tools.ts";
 import * as computeTools from "./toolkits/compute/tools.ts";
@@ -27,26 +17,6 @@ import * as sourcesTools from "./toolkits/sources/tools.ts";
 import * as threadTools from "./toolkits/thread/tools.ts";
 import * as threadsTools from "./toolkits/threads/tools.ts";
 import * as worktreeTools from "./toolkits/worktree/tools.ts";
-
-const tools: ReadonlyArray<Tool.Any> = [
-  ...Object.values(PreviewToolkit.tools),
-  ...Object.values(ScientSourcesToolkit.tools),
-  ...Object.values(ScientSkillsToolkit.tools),
-  ...Object.values(ScientDocumentsToolkit.tools),
-  ...Object.values(ScientDocumentRuntimeToolkit.tools),
-  ...Object.values(ScientComputeToolkit.tools),
-  ...Object.values(ScientThreadsToolkit.tools),
-];
-
-it("publishes a provider-compatible MCP tool catalog", () => {
-  const names = tools.map((tool) => tool.name);
-  expect(new Set(names).size).toBe(names.length);
-
-  for (const tool of tools) {
-    const inputSchema = Tool.getJsonSchema(tool) as { readonly type?: unknown };
-    expect(inputSchema.type, `${tool.name} must accept a JSON object`).toBe("object");
-  }
-});
 
 // Strict validators (Meta's API among them) reject octal escapes such as `\0`,
 // lookarounds and backreferences in JSON Schema patterns. `\x00` is portable.

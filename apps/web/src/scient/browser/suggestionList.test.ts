@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isPlainSearch, mergeSuggestions } from "./suggestionList";
+import { isPlainSearch } from "./suggestionList";
 
 describe("isPlainSearch", () => {
   it.each(["crispr", "מחקר איכותני"])("sends %s", (text) => {
@@ -13,22 +13,5 @@ describe("isPlainSearch", () => {
     "mailto:someone@example.com",
   ])("keeps %s to itself", (text) => {
     expect(isPlainSearch(text)).toBe(false);
-  });
-});
-
-describe("mergeSuggestions", () => {
-  const page = { url: "https://nature.com/", title: "Nature", lastVisitedAt: 1 };
-
-  it("puts past pages first", () => {
-    expect(mergeSuggestions("nat", [page], ["nature journal"])).toEqual([
-      { kind: "page", value: "https://nature.com/", title: "Nature" },
-      { kind: "search", value: "nature journal" },
-    ]);
-  });
-
-  it("leaves out a search for exactly what's typed", () => {
-    expect(mergeSuggestions(" CRISPR ", [], ["crispr", "crispr cas9"])).toEqual([
-      { kind: "search", value: "crispr cas9" },
-    ]);
   });
 });

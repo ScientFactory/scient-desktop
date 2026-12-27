@@ -2,7 +2,7 @@ import {
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2SubagentJson,
   OrchestrationV2TurnItemJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

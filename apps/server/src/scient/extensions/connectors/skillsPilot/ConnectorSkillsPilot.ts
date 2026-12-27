@@ -11,8 +11,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { McpClient, McpClientError, McpProtocol, type McpSchema } from "effect/ai";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as McpClient from "effect/ai/McpClient";
+import * as McpClientError from "effect/ai/McpClientError";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import type * as McpSchema from "effect/ai/McpSchema";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 
 import { type ConnectorFetch, describeEgressFailure } from "../ConnectorOutbound.ts";
 

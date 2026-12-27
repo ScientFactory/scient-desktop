@@ -1,4 +1,4 @@
-import type { NotebookCellType, NotebookCellView } from "@t3tools/contracts";
+import type { NotebookCellType, NotebookCellView } from "@t3tools/contracts/scientNotebook";
 import type { NotebookStaleness } from "@t3tools/shared/notebookStaleness";
 import {
   ArrowDown,

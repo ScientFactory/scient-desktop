@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { MarkdownSourceSurface, useFileLineReveal } from "~/components/files/FilePreviewPanel";
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 import { toastManager } from "~/components/ui/toast";

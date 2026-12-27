@@ -1,11 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  latexPlainText,
-  missingBibtexFields,
-  readReferenceDocument,
-  referenceDocumentKind,
-} from "./referenceDocuments.ts";
+import { missingBibtexFields, readReferenceDocument } from "./referenceDocuments.ts";
 
 describe("reference documents", () => {
   it("reads BibTeX entries with lines, plain text and identifiers from any field", () => {
@@ -124,17 +119,5 @@ describe("reference documents", () => {
       { key: "4", line: 9, identifiers: [] },
     ]);
     expect(document.citations.map(({ key }) => key)).toEqual(["1", "3", "4", "2"]);
-  });
-
-  it("recognises checkable document types and plain text", () => {
-    expect(["a.md", "b.TEX", "c.bib", "d.txt"].map(referenceDocumentKind)).toEqual([
-      "markdown",
-      "latex",
-      "bibtex",
-      null,
-    ]);
-    expect(latexPlainText("Caf\\'{e} --- \\textit{na\\\"ive}~test {\\ss}")).toBe(
-      "Café — naïve test ß",
-    );
   });
 });

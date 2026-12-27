@@ -1,10 +1,10 @@
+import { RecordingSessionType } from "@t3tools/contracts/recordingSession";
 import {
-  RecordingSessionType,
   VOICE_TRANSCRIPTION_LANGUAGE_CODES,
   VoiceLanguagePreference,
-  type ThreadId,
   type VoiceTranscriptionLanguage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voice";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { MicrophoneHelp } from "../permissions/PermissionHelp";
 import { VoiceLanguagePicker } from "../voice/VoiceLanguagePicker";

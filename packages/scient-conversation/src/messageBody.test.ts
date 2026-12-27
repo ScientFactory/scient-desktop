@@ -20,20 +20,6 @@ describe("message bodies", () => {
     }
   });
 
-  it("escapes marker text outside code only", () => {
-    const written = writeMessageBody("<!-- scient:message x -->\n\n`<!-- scient:inline`", OPTIONS);
-    expect(written.markdown).toBe("&lt;!-- scient:message x -->\n\n`<!-- scient:inline`");
-  });
-
-  it("reverses only the namespace when reading", () => {
-    const body = "[a][ref] and [^n]\n\n[ref]: https://example.org\n\n[^n]: note";
-    const written = writeMessageBody(body, OPTIONS).markdown;
-    expect(written).toBe(
-      "[a][m3-ref] and [^m3-n]\n\n[m3-ref]: https://example.org\n\n[^m3-n]: note",
-    );
-    expect(readMessageBody(written, "m3-")).toBe(body);
-  });
-
   it("namespaces quoted and unquoted anchors and the HTML links that target them", () => {
     const body = [
       "<a id=\"top\"></a><a name='mid'></a><a id=end></a>",

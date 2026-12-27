@@ -1,10 +1,8 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  GOOGLE_SITE,
-  type DesktopChromeSignInResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { GOOGLE_SITE } from "@t3tools/contracts/scient/accounts";
+import type { DesktopChromeSignInResult } from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { accountSite } from "@t3tools/shared/scientBrowserSite";
 import { useEffect, useRef, useState } from "react";
 

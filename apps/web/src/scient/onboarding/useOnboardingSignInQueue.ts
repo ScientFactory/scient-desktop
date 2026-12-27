@@ -1,10 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ProviderConnectionMethod,
   ProviderConnectionOperation,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { createContext, useRef, useState } from "react";
 import {
   isActiveProviderConnectionOperation,
@@ -12,6 +12,7 @@ import {
 } from "../providerConnection/providerConnectionPresentation";
 import { isProviderSignInStartingHere } from "../providerConnection/providerSignInStarting";
 import { useProviderSignInChanges } from "../providerConnection/providerSignInRequests";
+import { needsUsableModel } from "../providerConnection/modelSetupState";
 import { oneClickSignInMethod } from "../providerConnection/oneClickSignIn";
 import type { GettingStartedProviderChoice } from "./ScientGettingStartedView";
 
@@ -72,7 +73,8 @@ export function useOnboardingSignInQueue(
     )
       return false;
     if (job.method === null) {
-      // Scient Agent can still need a first model even when its runtime requires no login.
+      // A connected account does not prove a model: the agent may still have none that can run.
+      if (needsUsableModel(provider)) return true;
       if (provider.auth.required !== false && provider.auth.status === "authenticated")
         return false;
       return !provider.connection?.accounts?.some((a) => a.connected);

@@ -18,7 +18,7 @@ import {
   type FeedbackScreenshot,
   type FeedbackSubmitRequest,
   type FeedbackSubmitResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/feedback";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

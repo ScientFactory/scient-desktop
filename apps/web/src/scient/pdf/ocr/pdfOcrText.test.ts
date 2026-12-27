@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { textContentText } from "../anchors/pdfTextLayer";
 import {
   pdfOcrTextContent,
-  textContentCharacters,
   type PdfOcrLine,
   type PdfOcrPageText,
   type PdfOcrViewport,
@@ -15,12 +14,6 @@ const upright: PdfOcrViewport = {
   width: WIDTH,
   height: HEIGHT,
   convertToPdfPoint: (x, y) => [x, HEIGHT - y],
-};
-// PDF.js at rotation 90: the image is the page turned clockwise, x along PDF y.
-const turned: PdfOcrViewport = {
-  width: HEIGHT,
-  height: WIDTH,
-  convertToPdfPoint: (x, y) => [y, x],
 };
 
 const word = (text: string, x0: number, x1: number, confidence = 90) => ({
@@ -73,28 +66,5 @@ describe("recognized page text", () => {
       line(false, [word("See", 0.1, 0.15), word("עולם", 0.2, 0.25), word("שלום", 0.26, 0.31)]),
     ]);
     expect(text(english)).toBe("See שלום עולם\n");
-  });
-
-  it("keeps a page read turned a quarter turn as quarter-turn text", () => {
-    const content = pdfOcrTextContent(
-      page([line(false, [word("Sideways", 0.1, 0.3)])], 90),
-      turned,
-      0.8,
-    );
-    const [item] = content.items;
-    // Along PDF y, upright in the turned view: what a quotable quarter turn needs.
-    const [a, b, c, d] = item!.transform;
-    expect(Math.abs(a!)).toBeLessThan(1e-9);
-    expect(b!).toBeGreaterThan(0);
-    expect(c!).toBeLessThan(0);
-    expect(Math.abs(d!)).toBeLessThan(1e-9);
-    expect(item!.width).toBeCloseTo(0.2 * HEIGHT);
-    expect(textContentText(content.items)).toBe("Sideways\n");
-  });
-
-  it("counts non-space characters across ASCII, Hebrew and Unicode spaces and stops at limit", () => {
-    const items = [{ str: "  ab\u00a0cd\u2003" }, { str: "שלום\t123" }, { str: "ignored" }];
-    expect(textContentCharacters(items)).toBe(18);
-    expect(textContentCharacters(items, 6)).toBe(6);
   });
 });

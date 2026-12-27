@@ -1,4 +1,4 @@
-import type { KeybindingShortcut } from "@t3tools/contracts";
+import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 
 import { formatShortcutLabel } from "~/keybindings";
 import { isMacPlatform } from "~/lib/utils";
@@ -13,10 +13,7 @@ import {
   runtimePlatform,
 } from "../keyboard/presentation";
 
-export {
-  SCIENT_MARKDOWN_FOCUS_SHORTCUT_IDS,
-  SCIENT_MARKDOWN_COMMAND_SHORTCUTS,
-} from "./shortcutDefinitions";
+export { SCIENT_MARKDOWN_COMMAND_SHORTCUTS } from "./shortcutDefinitions";
 export type {
   ScientMarkdownShortcutId,
   ScientMarkdownShortcutPresentation,

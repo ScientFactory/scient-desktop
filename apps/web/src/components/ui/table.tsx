@@ -6,8 +6,13 @@ import { cn } from "~/lib/utils";
 function Table({
   className,
   containerProps,
+  layout = "auto",
   ...props
-}: React.ComponentProps<"table"> & { containerProps?: React.ComponentProps<"div"> }) {
+}: React.ComponentProps<"table"> & {
+  /** "fixed" sizes columns by `colgroup`, and scrolls below the parent's `--table-min-width`. */
+  containerProps?: React.ComponentProps<"div">;
+  layout?: "auto" | "fixed";
+}) {
   return (
     <div
       {...containerProps}
@@ -17,7 +22,11 @@ function Table({
       {/* SCIENT-FORK:END */}
       <table
         data-slot="table"
-        className={cn("w-full caption-bottom text-xs", className)}
+        className={cn(
+          "w-full caption-bottom text-xs",
+          layout === "fixed" && "min-w-(--table-min-width) table-fixed",
+          className,
+        )}
         {...props}
       />
     </div>

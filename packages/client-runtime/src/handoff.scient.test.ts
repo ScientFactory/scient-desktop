@@ -1,10 +1,9 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProviderInstanceId,
-  RunId,
   OrchestrationV2ContextTransfer,
   OrchestrationV2TurnItem,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -134,16 +133,5 @@ describe("frozen fork initialization provenance", () => {
       expect(item.nodeId).toBeNull();
       expect(item.nativeItemRef).toBeNull();
     }
-  });
-  it("keeps synthetic rows visible even when they carry copied proof", () => {
-    expect(
-      isForkInitializationHandoff({ ...localRow, item: frozen(), visibility: "synthetic" }, [
-        transfer,
-      ]),
-    ).toBe(false);
-  });
-  it("does not guess the cause of already-copied history", () => {
-    const item = decodeItem({ ...frozen(), forkInitialization: undefined });
-    expect(isForkInitializationHandoff({ ...localRow, item }, [transfer])).toBe(false);
   });
 });

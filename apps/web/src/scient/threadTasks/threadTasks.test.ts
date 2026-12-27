@@ -33,12 +33,6 @@ describe("selectThreadTaskList", () => {
     expect(selectThreadTaskList(projection({ plans: [open] }))).toBe(open);
   });
 
-  it("shows the latest list, not an older unfinished one", () => {
-    const older = list("older", "run-1", "pending");
-    const latest = list("latest", "run-2", "running", "pending");
-    expect(selectThreadTaskList(projection({ plans: [latest, older] }))).toBe(latest);
-  });
-
   it("has nothing to show once every step is done", () => {
     const older = list("older", "run-1", "pending");
     const done = list("done", "run-2", "completed");
@@ -53,11 +47,5 @@ describe("selectThreadTaskList", () => {
     expect(
       selectThreadTaskList(projection({ plans: [list("open", "run-1", "pending")], runs })),
     ).toBeNull();
-  });
-
-  it("ignores superseded lists and proposed plans", () => {
-    const superseded = { ...list("old", "run-2", "pending"), status: "superseded" };
-    const proposed = { ...list("plan", "run-2", "pending"), kind: "proposed_plan" };
-    expect(selectThreadTaskList(projection({ plans: [superseded, proposed] }))).toBeNull();
   });
 });

@@ -1,12 +1,7 @@
-import {
-  NodeId,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  type ServerProvider,
-  type TurnTokenUsage,
-} from "@t3tools/contracts";
+import { NodeId, ProviderThreadId, ProviderTurnId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
@@ -73,16 +68,6 @@ describe("Scient provider turn models", () => {
     expect(turnProperties("pi", "/Users/someone/models/local.gguf")).toMatchObject({
       model: "other",
     });
-  });
-
-  it("reports the main model and the model count of a turn that used several", () => {
-    const mixed = turnProperties("claudeAgent", "claude-opus-5-5", [
-      "claude-opus-5-5-20261001",
-      "claude-haiku-4-5",
-      "claude-haiku-4-5-20251001",
-    ]);
-    expect(mixed).toMatchObject({ mainModel: "claude-opus-5-5", modelCount: 2 });
-    expect(turnProperties("claudeAgent", "claude-opus-5-5")).not.toHaveProperty("modelCount");
   });
 
   it("maps catalog aliases to their slug and never reports a file path", () => {

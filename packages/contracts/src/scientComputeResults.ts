@@ -321,6 +321,8 @@ export const ComputeResultsPublicationResult = Schema.Union([
   Schema.TaggedStruct("published", {
     count: Schema.Int,
     counts: Schema.optional(ComputeResultCounts),
+    /** The revision this run made. Servers before it answered with the counts alone. */
+    revision: Schema.optional(ComputeResultRevisionId),
   }),
   Schema.TaggedStruct("failed", { message: Text }),
   Schema.TaggedStruct("unavailable", {}),

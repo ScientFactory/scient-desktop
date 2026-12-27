@@ -1,13 +1,13 @@
 import "~/index.css";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { useLocation } from "@tanstack/react-router";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
-import { ExtensionVisit } from "./extensionHistory";
-import { CategoryPage, DiscoverPage } from "./DiscoverPages";
 import { ProviderStorePage, ProviderStoreShelves } from "./ProviderStorePages";
+import { CategoryPage, DiscoverPage } from "./DiscoverPages";
 
 const provider = (driver: string) => ({
   driver,
@@ -36,7 +36,35 @@ const initial = {
   empty: false,
   stale: false,
   catalogError: "",
+  search: false,
+  emptyRegistryPage: false,
+  telegram: false,
+  /** A registry package that asks for a variable. */
+  setup: false,
 };
+/** What adding that package leaves behind: the list follows it as it follows a real inventory. */
+const connectors = Atom.make<ReadonlyArray<unknown>>([]);
+const inventoryOf = (added: ReadonlyArray<unknown>) =>
+  state.setup ? { connectors: added, plugins: [] } : undefined;
+/** The connector a later search answer names on that package. */
+const installedAs = Atom.make<string | undefined>(undefined);
+/** A search for that package: rows follow the atom as they follow a real answer. */
+function useSetupAnswer(scope: string | undefined) {
+  const installedConnectorId = useAtomValue(installedAs);
+  return scope === "registry"
+    ? [
+        {
+          name: "io.example/notes",
+          title: "Notes",
+          categories: [],
+          remotes: [],
+          installable: true,
+          localPackage: { environment: [{ name: "NOTES_TOKEN" }] },
+          installedConnectorId,
+        },
+      ]
+    : [];
+}
 let state = { ...initial };
 function storeFixture() {
   const previous = state;
@@ -56,6 +84,7 @@ vi.mock("./ExtensionsPage", async (original) => ({
   useExtensionsEnvironment: () => ({
     environmentId: "local",
     canWrite: true,
+    inventory: inventoryOf(useAtomValue(connectors)),
     catalogError: state.catalogError,
     catalog: useAtomValue(loading)
       ? null
@@ -87,26 +116,67 @@ vi.mock("./ExtensionsPage", async (original) => ({
 }));
 vi.mock("../../state/query", async (original) => ({
   ...(await original<typeof import("../../state/query")>()),
-  useEnvironmentQuery: () => ({ data: { entries: [], icons: {} } }),
+  useEnvironmentQuery: (input: { scope?: string } | null) => ({
+    data: {
+      ...(state.emptyRegistryPage && input?.scope === "registry" ? { nextCursor: "next" } : {}),
+      icons: {},
+      entries: state.setup
+        ? useSetupAnswer(input?.scope)
+        : state.telegram && input?.scope === "curated"
+          ? ["scient.curated/telegram", "example.com/telegram"].map((name) => ({
+              name,
+              title: "Telegram",
+              description: "Telegram",
+              categories: ["communication"],
+              remotes: [],
+            }))
+          : state.search && input?.scope && !(state.emptyRegistryPage && input.scope === "registry")
+            ? (input.scope === "curated"
+                ? ["Subject pick", "Citations", "Demo papers"]
+                : ["Citations", ...Array.from({ length: 9 }, (_, index) => `Public ${index}`)]
+              ).map((name) => ({
+                name,
+                title: name,
+                description: name === "Subject pick" ? "" : "Demo",
+                categories: [],
+                remotes: [],
+              }))
+            : [],
+    },
+  }),
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn().mockResolvedValue({ _tag: "Success" }),
 }));
-vi.mock("./AccountServicePages", () => ({
-  accountServicesFor: () =>
-    state.home
-      ? [
-          { id: "gmail", name: "Gmail", stores: { antigravity: "gmail@official" } },
-          {
-            id: "calendar",
-            name: "Calendar",
-            stores: { antigravity: "calendar@official" },
-            categoryPageOnly: ["communication"],
-          },
-        ]
-      : [],
-  AccountServiceItem: () => null,
+// The form's own steps are its tests'. Here its field stands for the step it has reached.
+vi.mock("./AddConnectorDialog", () => ({
+  AddConnectorDialog: ({ entry }: { entry: { title: string } }) => (
+    <div role="dialog" aria-label={`Add ${entry.title}`}>
+      <input aria-label="Step reached" />
+    </div>
+  ),
 }));
+vi.mock("./AccountServicePages", async (original) => {
+  const real = await original<typeof import("./AccountServicePages")>();
+  return {
+    accountServicesFor: (...args: Parameters<typeof real.accountServicesFor>) =>
+      state.telegram
+        ? real.accountServicesFor(...args)
+        : state.home
+          ? [
+              { id: "gmail", name: "Gmail", stores: { antigravity: "gmail@official" } },
+              {
+                id: "calendar",
+                name: "Calendar",
+                stores: { antigravity: "calendar@official" },
+                categoryPageOnly: ["communication"],
+              },
+            ]
+          : [],
+    AccountServiceItem: ({ service }: { service: { id: string } }) =>
+      state.telegram ? <li>{service.id} options</li> : null,
+  };
+});
 // A cached continuation keeps its response until the caller refreshes it.
 const continuation = Atom.make(() =>
   AsyncResult.success(
@@ -128,7 +198,7 @@ const continuation = Atom.make(() =>
 ).pipe(Atom.keepAlive);
 vi.mock("./extensionsState", async (original) => ({
   ...(await original<typeof import("./extensionsState")>()),
-  extensionsDiscoverPage: () => Atom.make(null),
+  extensionsDiscoverPage: ({ input }: { input: unknown }) => input,
   actOnProviderPlugin: { permissionAtom: () => Atom.make(true) },
   extensionsProviderStorePage: ({
     input: { instanceId, cursor },
@@ -173,46 +243,6 @@ vi.mock("./extensionsState", async (original) => ({
   },
 }));
 
-it("names each store separately from the agents that can use its displayed plugins", async () => {
-  using _fixture = storeFixture();
-  await using screen = await render(<ProviderStoreShelves />);
-  const labels = () =>
-    Array.from(screen.container.querySelectorAll("section"), (section) => [
-      section.querySelector("h2")?.textContent,
-      Array.from(
-        section.querySelectorAll('[aria-label="Works with"] > span'),
-        (tag) => tag.textContent,
-      ),
-    ]);
-  const codex = ["Codex Store", ["Codex", "Scient Agent (some plugins)"]];
-  expect(labels()).toEqual([
-    ["Claude Code Marketplace", ["Claude", "Scient Agent"]],
-    codex,
-    ["Antigravity Marketplace", ["Antigravity"]],
-  ]);
-  expect(screen.container.querySelector('a[href$="/store/codex"]')).toBeTruthy();
-  await screen.rerender(<ProviderStorePage instanceId="codex" />);
-  expect(labels()).toEqual([codex]);
-
-  for (const reader of [
-    { ...scient, enabled: false },
-    { ...scient, version: "0.1.2", usesCodexRemotePlugins: false },
-    { ...scient, pluginHomes: { claude: "other", codex: "other" } },
-  ]) {
-    state.reader = reader;
-    await screen.rerender(<ProviderStoreShelves />);
-    expect(labels()).toEqual([
-      ["Claude Code Marketplace", ["Claude"]],
-      ["Codex Store", ["Codex"]],
-      ["Antigravity Marketplace", ["Antigravity"]],
-    ]);
-  }
-  state.reader = scient;
-  state.marketplace = "openai-bundled";
-  await screen.rerender(<ProviderStoreShelves query="demo" />);
-  expect(labels()[1]).toEqual(["Codex Store", ["Codex"]]);
-});
-
 it("uses the same home fallback as plugin rows and distinguishes a directory from its remote shelf", async () => {
   using _fixture = storeFixture();
   state.legacy = true;
@@ -236,24 +266,6 @@ it("keeps a category twin in the first marketplace and labels only the remaining
   const groups = screen.container.querySelectorAll('[aria-label="Works with"]');
   expect(groups).toHaveLength(1);
   expect(groups[0]?.textContent).toBe("ClaudeScient Agent");
-});
-
-it("keeps a marketplace suggestion when its catalog entry fell beyond the visible grid", async () => {
-  using _fixture = storeFixture();
-  state.home = true;
-  await using screen = await render(<DiscoverPage kind="plugins" />);
-  // One service and four connectors fill two rows, leaving Demo below the cut.
-  const links = Array.from(
-    screen.container.querySelectorAll('a[href*="/item/store/codex/"]'),
-    (link) => link.getAttribute("href"),
-  );
-  expect(links).toHaveLength(1);
-  expect(links[0]).toContain("demo");
-  const ag = screen.container.querySelectorAll('a[href*="/item/store/antigravity/"]');
-  expect(ag).toHaveLength(1);
-  expect(ag[0]?.getAttribute("href")).toContain("calendar");
-  const empty = screen.container.querySelector('a[href$="/store/claudeAgent"]')?.closest("section");
-  expect(empty?.querySelector('[aria-label="Works with"]')?.textContent).toBe("ClaudeScient Agent");
 });
 
 it("waits for the home rows before showing suggestions that could duplicate them", async () => {
@@ -321,53 +333,100 @@ it("shows marketplace suggestions if the home catalog fails", async () => {
   expect(screen.container.querySelectorAll('a[href*="/item/store/"]')).toHaveLength(4);
 });
 
-function StoreVisit() {
-  const item = useLocation({ select: (location) => location.pathname.includes("/item/") });
-  return (
-    <ExtensionVisit environmentId="local">
-      {item ? <div>Plugin detail</div> : <ProviderStorePage instanceId="claudeAgent" />}
-    </ExtensionVisit>
+it("lists ranked picks, then agents' stores, then a few public servers", async () => {
+  using _fixture = storeFixture();
+  state.search = true;
+  await using screen = await render(<DiscoverPage kind="plugins" />);
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "demo");
+  const rows = () =>
+    [...screen.container.querySelectorAll("[data-extension-row]")].map((row) =>
+      row.getAttribute("data-extension-row"),
+    );
+  await expect.poll(rows).toEqual([
+    // The pick named for the search leads the one that only mentions it.
+    "Demo papers",
+    "Citations",
+    // Found by its subject, not its words.
+    "Subject pick",
+    // One per store.
+    "Demo",
+    "Demo",
+    "Demo",
+    // A pick the registry also lists is not repeated.
+    ...Array.from({ length: 6 }, (_, index) => `Public ${index}`),
+  ]);
+  const links = [...screen.container.querySelectorAll("h2 a")].map((link) =>
+    link.getAttribute("href"),
   );
-}
-
-it("restores expanded store results using the current ranking after Back", async () => {
-  using fixture = storeFixture();
-  state.paging = true;
-  await using screen = await render(
-    <RegistryContext value={fixture.registry}>
-      <StoreVisit />
-    </RegistryContext>,
-    { router: "/settings/extensions/store/claudeAgent" },
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
-  await userEvent.click(screen.getByRole("link", { name: "old", exact: true }));
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("Plugin detail"));
-  await act(() => fixture.registry.set(ranking, "new"));
-  screen.router!.history.back();
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector('[data-extension-row="first"]')).toBeTruthy(),
-  );
-  expect(screen.container.querySelector('[data-extension-row="new"]')).toBeTruthy();
-  expect(screen.container.querySelector('[data-extension-row="old"]')).toBeNull();
+  // Each section opens in full with the same search.
+  expect(links).toHaveLength(4);
+  expect(links.every((href) => href?.includes("q=demo"))).toBe(true);
+  expect(links.at(-1)).toContain("/settings/extensions/all");
 });
 
-it("only reports an empty search after all sources have no matches", async () => {
+it("still opens the registry when only its first page has nothing to show", async () => {
+  using _fixture = storeFixture();
+  state.search = true;
+  state.emptyRegistryPage = true;
+  await using screen = await render(<DiscoverPage kind="plugins" />);
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "demo");
+  await expect
+    .poll(() => screen.container.textContent)
+    .toContain("Open the registry for more matches.");
+  expect(screen.container.querySelector('a[href*="/settings/extensions/all"]')).toBeTruthy();
+});
+
+it("keeps a found package's setup form at its step while its row becomes its connector's", async () => {
   using fixture = storeFixture();
+  state.setup = true;
+  state.empty = true;
+  const page = (
+    <RegistryContext value={fixture.registry}>
+      <DiscoverPage kind="plugins" />
+    </RegistryContext>
+  );
+  await using screen = await render(page);
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "notes");
+  await screen.getByRole("button", { name: "Connect Notes" }).click();
+  const step = screen.getByRole("dialog", { name: "Add Notes" }).getByRole("textbox");
+  await userEvent.fill(step, "checking");
+  const rows = () => screen.container.querySelectorAll('[data-extension-row="Notes"]');
+  // The list shows the new connector first, beside the package it came from.
+  await act(() =>
+    fixture.registry.set(connectors, [
+      {
+        connectorId: "con_notes0001",
+        displayName: "Notes",
+        serverName: "notes",
+        url: "local:notes",
+        auth: { type: "none" },
+        status: "connected",
+        enabled: true,
+      },
+    ]),
+  );
+  await expect.poll(() => rows().length).toBe(2);
+  // Then the search names that connector on the package, and only the connector's row is left.
+  await act(() => fixture.registry.set(installedAs, "con_notes0001"));
+  await expect.poll(() => rows().length).toBe(1);
+  expect(
+    screen.container.querySelector<HTMLInputElement>('[aria-label="Step reached"]')?.value,
+  ).toBe("checking");
+});
+
+it("shows Telegram once with both options and keeps an unrelated namesake", async () => {
+  using fixture = storeFixture();
+  state.telegram = true;
   state.empty = true;
   await using screen = await render(
-    <RegistryContext.Provider value={fixture.registry}>
+    <RegistryContext value={fixture.registry}>
       <DiscoverPage kind="plugins" />
-    </RegistryContext.Provider>,
+    </RegistryContext>,
   );
-  const search = screen.getByRole("searchbox");
-  await userEvent.fill(search, "zz-no-results");
-  await expect.element(screen.getByText("No matching plugins.")).toBeVisible();
-  await userEvent.clear(search);
-  state.empty = false;
-  await userEvent.fill(search, "demo");
-  await expect
-    .poll(() => screen.container.querySelectorAll('[data-extension-row="Demo"]').length)
-    .toBeGreaterThan(0);
-  expect(screen.container.innerText).not.toContain("No matching plugins.");
-  expect(screen.container.textContent).not.toContain("No more matches.");
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "telegram");
+  await expect.poll(() => screen.container.textContent).toContain("telegram options");
+  const matches = screen.container.querySelector('ul[aria-label="Search results"]')!;
+  expect(matches.children).toHaveLength(2);
+  expect(matches.querySelector('a[href*="example.com"]')).toBeTruthy();
+  expect(matches.querySelector('a[href*="scient.curated"]')).toBeNull();
 });

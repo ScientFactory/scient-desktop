@@ -6,7 +6,7 @@ import {
   SITE_LIMITED_TEXT,
 } from "@t3tools/shared/scientSignInPage";
 import { loginFieldsKitSource } from "@t3tools/shared/scientLoginFields";
-import { AccountHandoff } from "@t3tools/contracts";
+import { AccountHandoff } from "@t3tools/contracts/scient/accounts";
 import * as Schema from "effect/Schema";
 
 export const SignInDetection = Schema.Struct({

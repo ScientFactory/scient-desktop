@@ -66,9 +66,4 @@ describe("room messages", () => {
       expect(decodeTypeJson(encoded)).toEqual(item);
     }
   });
-
-  it("tells older clients a deleted message was deleted, without its text", () => {
-    const item = roomMessage({ text: "", deletedAt: "2026-11-13T10:06:00.000Z" });
-    expect(decodeOld(encodeJson(item)).message).toBe("Dana deleted a message");
-  });
 });

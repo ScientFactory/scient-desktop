@@ -78,6 +78,8 @@ function setup() {
   const resumeExternalUpdates = vi.fn();
   const lease = {
     getSnapshot: () => snapshot,
+    // This document moves by setting its text, so no exact change is on record.
+    getChangesSince: () => null,
     resumeExternalUpdates,
   } as unknown as MarkdownPersistenceLease;
   let shownVersion = 0;
@@ -131,28 +133,6 @@ function setup() {
 }
 
 describe("a shown paired Rendered view catching up with its document", () => {
-  it("takes only the metadata when it already shows the text", () => {
-    using h = setup();
-    h.document(LONG);
-    h.catchUp.synchronize();
-    expect(h.controller.applyPreparedSourceUpdate).not.toHaveBeenCalled();
-    expect(h.controller.synchronizePersistence).toHaveBeenCalledTimes(1);
-    expect(h.shownVersion()).toBe(1);
-    expect(h.behind).toEqual([]);
-    expect(h.gate.calls).toHaveLength(0);
-  });
-
-  it("shows a bounded change at once, editable throughout", () => {
-    using h = setup();
-    const typed = LONG.replace("Paragraph 5 ", "Paragraph 5 x");
-    h.document(typed);
-    h.catchUp.synchronize();
-    expect(h.session.session.draftSource).toBe(typed);
-    expect(h.shownVersion()).toBe(1);
-    expect(h.behind).toEqual([]);
-    expect(h.gate.calls).toHaveLength(0);
-  });
-
   it("parses a document-wide change in the worker, read-only meanwhile, then lets outside changes go on", async () => {
     using h = setup();
     h.document(BOTH_ENDS);

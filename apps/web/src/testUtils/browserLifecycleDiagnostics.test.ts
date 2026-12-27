@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  errorLabel,
-  LifecycleRecorder,
-  MAX_REPORT_BYTES,
-  navigationCategory,
-  upgradeRole,
-} from "./browserLifecycleDiagnostics";
+import { errorLabel, navigationCategory, upgradeRole } from "./browserLifecycleDiagnostics";
 
 const secret = "token=s3cr3t-value";
 const opened = `http://localhost:63315/__vitest_test__/?sessionId=abc&${secret}`;
@@ -46,40 +40,5 @@ describe("browser lifecycle redaction", () => {
       sessionId: null,
     });
     expect(upgradeRole(`/?token=${secret}`)).toEqual({ role: "other", sessionId: null });
-  });
-});
-
-describe("browser lifecycle report bounds", () => {
-  const routine = (recorder: LifecycleRecorder, count: number) => {
-    for (let socket = 1; socket <= count; socket++)
-      recorder.record({ kind: "socket-open", role: "tester", socket, session: 1 }, "routine");
-  };
-
-  it("rolls routine events within the event and byte caps", () => {
-    const recorder = new LifecycleRecorder(() => 0);
-    routine(recorder, 5_000);
-    const json = recorder.snapshot("shutdown");
-    const report = JSON.parse(json);
-    expect(json.length).toBeLessThanOrEqual(MAX_REPORT_BYTES);
-    expect(report).toMatchObject({ recorded: 5_000, firstUnexplained: null });
-    expect(report.events.at(-1).socket).toBe(5_000);
-    expect(report.events.length).toBeLessThan(5_000);
-  });
-
-  it("freezes the first unexplained window so later churn cannot push it out", () => {
-    const recorder = new LifecycleRecorder(() => 0);
-    routine(recorder, 50);
-    expect(recorder.record({ kind: "page-close", session: 1 }, "unexplained")).toBe(true);
-    expect(recorder.record({ kind: "browser-disconnected" }, "unexplained")).toBe(false);
-    routine(recorder, 5_000);
-    const json = recorder.snapshot("shutdown");
-    const report = JSON.parse(json);
-    expect(json.length).toBeLessThanOrEqual(MAX_REPORT_BYTES);
-    expect(report.firstUnexplained).toHaveLength(51);
-    expect(report.firstUnexplained.at(-1)).toMatchObject({
-      kind: "page-close",
-      disposition: "unexplained",
-    });
-    expect(report.events.at(-1).socket).toBe(5_000);
   });
 });

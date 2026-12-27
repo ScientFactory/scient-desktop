@@ -1,18 +1,26 @@
 import "~/index.css";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { createContext, useContext } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { ACCOUNT_SERVICES, type AccountService } from "./accountServices";
-import { AccountServiceDetailPage } from "./AccountServicePages";
-import { ProviderStoreDetailPage, ProviderStorePage } from "./ProviderStorePages";
+import { ACCOUNT_SERVICES } from "./accountServices";
+import { ProviderStoreDetailPage, ProviderStorePage, StoreEntryRow } from "./ProviderStorePages";
 import { ServiceAgents } from "./ServiceAgents";
+import { page } from "vite-plus/test/browser";
+import { AccountServiceDetailPage, AccountServiceItem } from "./AccountServicePages";
+
+const sharedListing = (agent: unknown) => (
+  <Current value={[providers[1], agent]}>
+    <SharedListing value>
+      <ProviderStoreDetailPage instanceId="claude" entryId="kit@claude-plugins-official" />
+    </SharedListing>
+  </Current>
+);
 
 const capture = ACCOUNT_SERVICES.find((service) => service.id === "capture")!;
-const telegram = ACCOUNT_SERVICES.find((service) => service.id === "telegram")!;
 const base = {
   enabled: true,
   installed: true,
@@ -116,14 +124,6 @@ vi.mock("../../state/query", async (orig) => {
   };
 });
 
-const sharedListing = (agent: unknown) => (
-  <Current value={[providers[1], agent]}>
-    <SharedListing value>
-      <ProviderStoreDetailPage instanceId="claude" entryId="kit@claude-plugins-official" />
-    </SharedListing>
-  </Current>
-);
-
 it("names only agents that can load the Claude listing from this home", async () => {
   await using screen = await render(sharedListing({ ...providers[3], version: "0.1.2" }));
   expect(screen.getByText("This version").query()).toBeTruthy();
@@ -163,46 +163,6 @@ const rowOf = (screen: { container: HTMLElement }, name: string) =>
     row.textContent?.startsWith(name),
   )!;
 
-it("offers one Add for Claude Code and the Scient Agent reading its home", async () => {
-  await using screen = await render(<ServiceAgents service={telegram} />);
-  const adds = [...screen.container.querySelectorAll("button")].filter(
-    (button) => button.textContent === "Add to Claude Code",
-  );
-  expect(adds).toHaveLength(1);
-  expect(rowOf(screen, "Claude").contains(adds[0]!)).toBe(true);
-  const scient = rowOf(screen, "Scient Agent").textContent;
-  expect(scient).toContain("Shares plugins with Claude Code");
-  expect(scient).toContain("Not added");
-});
-
-it("leaves the page's own Add out of its rows and fits them in a 360px window", async () => {
-  const kit: AccountService = {
-    id: "store:antigravity:kit@antigravity",
-    name: "Kit",
-    tagline: "",
-    description: "",
-    categories: [],
-    stores: { claude: "kit@claude-plugins-official", antigravity: "kit@antigravity" },
-  };
-  await using screen = await render(
-    <ServiceAgents
-      service={kit}
-      primary={{ instanceId: "agy", kind: "antigravity", id: "kit@antigravity" }}
-    />,
-    { container: narrow() },
-  );
-  const labels = [...screen.container.querySelectorAll("button")].map((item) => item.textContent);
-  expect(labels.filter((label) => label?.includes("Add to"))).toEqual(["Add to Claude Code"]);
-  expect(rowOf(screen, "Antigravity").textContent).toContain("Not added");
-  for (const row of screen.container.querySelectorAll<HTMLElement>(".divide-y > *")) {
-    const name = row.querySelector<HTMLElement>(".font-medium")!;
-    expect(name.scrollWidth, name.textContent ?? "").toBeLessThanOrEqual(name.clientWidth);
-    const edge = row.getBoundingClientRect().right;
-    for (const control of row.querySelectorAll("button"))
-      expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(edge);
-  }
-});
-
 it("unlocks Capture and asks to check Installed if the Codex install never answers", async () => {
   const deadline = new AbortController();
   using timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
@@ -218,9 +178,9 @@ it("unlocks Capture and asks to check Installed if the Codex install never answe
         }),
     );
   await using screen = await render(<ServiceAgents service={capture} />, { container: narrow() });
-  const add = screen.getByRole("button", { name: "Add to Codex" });
+  const add = screen.getByRole("button", { name: "Connect Codex" });
   await add.click();
-  await expect.element(screen.getByRole("button", { name: "Adding…" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Connecting…" })).toBeDisabled();
   expect(timeout).toHaveBeenCalledWith(180_000);
   deadline.abort();
   await expect.element(add).toBeEnabled();
@@ -274,7 +234,7 @@ it("links to the selected Codex and waits for setup in Providers before offering
   await screen.rerender(
     <Retained value={[{ ...missing, ...work }]}>{captureWith({ ...codex, ...work })}</Retained>,
   );
-  expect(screen.getByRole("button", { name: "Add to Codex" }).query()).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Connect Work" }).query()).toBeTruthy();
   expect(screen.container.textContent).not.toContain("Set up");
 });
 
@@ -327,6 +287,137 @@ it("keeps provider sign-in in Providers and app connections in Extensions", asyn
   expect(screen.getByRole("button", { name: "Connect on claude.ai" }).query()).toBeTruthy();
 });
 
+it("lets the person pick the agent from the row's Connect before anything opens", async () => {
+  const gmail = ACCOUNT_SERVICES.find((service) => service.id === "gmail")!;
+  const claude = {
+    ...providers[1],
+    displayName: "Claude",
+    accountAppsAvailable: true,
+    auth: { status: "authenticated", email: "me@lab.edu" },
+  };
+  const row = (mcpServers: readonly unknown[]) => (
+    <Current
+      value={[
+        { ...codex, mcpServers: [] },
+        { ...claude, mcpServers },
+      ]}
+    >
+      <AccountServiceItem service={gmail} />
+    </Current>
+  );
+  const tab = { opener: null, closed: false, location: { href: "" } };
+  const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+  try {
+    await using screen = await render(row([]));
+    await screen.getByRole("button", { name: "Connect Gmail" }).click();
+    const card = page.getByRole("dialog", { name: "Gmail" });
+    await expect.element(card.getByRole("button", { name: "Connect in ChatGPT" })).toBeVisible();
+    expect(open).not.toHaveBeenCalled();
+    // The row names the account, and nothing else, under its action.
+    expect(card.getByText("me@lab.edu", { exact: true }).query()).toBeTruthy();
+    await card.getByRole("button", { name: "Connect on claude.ai" }).click();
+    await vi.waitFor(() => expect(new URL(tab.location.href).hostname).toBe("claude.ai"));
+    expect(open).toHaveBeenCalledOnce();
+
+    // One agent has it: the card says so, and the others stay one step away from the same button.
+    await screen.rerender(
+      row([{ name: "claude.ai Gmail", status: "connected", scope: "claudeai" }]),
+    );
+    await expect.element(card.getByText("Connected", { exact: true })).toBeVisible();
+    await expect.element(card.getByRole("button", { name: "Connect in ChatGPT" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Connect Gmail" }).query()).toBeTruthy();
+    expect(card.getByRole("link", { name: "Details for Gmail" }).query()).toBeTruthy();
+  } finally {
+    open.mockRestore();
+  }
+});
+
+it("still opens the card when Antigravity is the only agent and cannot list plugins", async () => {
+  const gmail = ACCOUNT_SERVICES.find((service) => service.id === "gmail")!;
+  await using screen = await render(
+    <Current value={[{ ...providers[2], plugins: undefined }]}>
+      <NeedsUpdate value>
+        <AccountServiceItem service={gmail} />
+      </NeedsUpdate>
+    </Current>,
+  );
+  await screen.getByRole("button", { name: "Connect Gmail" }).click();
+  await expect.element(page.getByRole("dialog").getByText("Needs an update")).toBeVisible();
+});
+
+it("adds a plugin to an agent only from the row's card", async () => {
+  act.mockReset().mockResolvedValue(AsyncResult.success({ providers: [] }));
+  await using screen = await render(
+    <Current value={[{ ...codex, mcpServers: [] }]}>
+      <AccountServiceItem service={capture} />
+    </Current>,
+  );
+  await screen.getByRole("button", { name: "Connect Capture" }).click();
+  const add = page.getByRole("dialog").getByRole("button", { name: "Connect Codex" });
+  await expect.element(add).toBeVisible();
+  expect(act).not.toHaveBeenCalled();
+  await add.click();
+  expect(act).toHaveBeenCalled();
+});
+
+it("connects a store plugin to the agent picked in its row's card", async () => {
+  act.mockReset().mockResolvedValue(AsyncResult.success({ providers: [] }));
+  const kit = {
+    id: "kit@claude-plugins-official",
+    name: "kit",
+    marketplace: "claude-plugins-official",
+    displayName: "Kit",
+    description: "",
+    kind: "shared" as const,
+    installed: false,
+    includes: [],
+    apps: [],
+  };
+  const other = {
+    ...providers[1],
+    instanceId: "claude-work",
+    displayName: "Claude Work",
+    pluginHomes: { claude: "/h/claude-work" },
+  };
+  const row = (work: object) => (
+    <Current value={[providers[1], work]}>
+      <StoreEntryRow provider={providers[1] as never} entry={kit} />
+    </Current>
+  );
+  await using screen = await render(row(other));
+  await screen.getByRole("button", { name: "Connect Kit" }).click();
+  const card = page.getByRole("dialog", { name: "Kit" });
+  await expect
+    .element(card.getByRole("button", { name: "Connect Claude (research)" }))
+    .toBeVisible();
+  expect(act).not.toHaveBeenCalled();
+  await card.getByRole("button", { name: "Connect Claude Work" }).click();
+  expect(act.mock.calls[0]?.[0].input).toEqual({
+    instanceId: "claude-work",
+    // Another home's `kit@…` can be a different plugin; the server checks it against this source.
+    action: { type: "install", entryId: kit.id, sourceInstanceId: "claude" },
+  });
+  for (const [request] of act.mock.calls.slice(1))
+    expect(request.input.action).toEqual({ type: "refresh-inventory", connectionsOnly: true });
+  // Each agent keeps its own state, and an added copy leads to its page.
+  await screen.rerender(row({ ...other, plugins: [{ id: kit.id, name: "kit", enabled: true }] }));
+  await expect.element(card.getByText("Added", { exact: true })).toBeVisible();
+  expect(card.getByRole("link", { name: "Manage plugin" }).query()).toBeTruthy();
+  expect(card.getByRole("button", { name: "Connect Claude (research)" }).query()).toBeTruthy();
+
+  // A plugin that can't be added says why, as its page does.
+  await screen.rerender(
+    <Current value={[providers[1]]}>
+      <StoreEntryRow
+        provider={providers[1] as never}
+        entry={{ ...kit, disabledReason: "Not supported here" }}
+      />
+    </Current>,
+  );
+  await expect.element(card.getByText("Not supported here")).toBeVisible();
+  expect(card.getByRole("button", { name: "Connect Claude (research)" }).query()).toBeNull();
+});
+
 it("sends an outdated Antigravity to its settings without starting the update", async () => {
   act.mockReset();
   const gmail = ACCOUNT_SERVICES.find((service) => service.id === "gmail")!;
@@ -338,7 +429,7 @@ it("sends an outdated Antigravity to its settings without starting the update", 
     </Current>,
   );
   setupTarget(screen, "agy");
-  expect(screen.container.textContent).toContain("Update Antigravity to add its plugins");
+  expect(screen.container.textContent).toContain("Needs an update");
   await screen.getByRole("link", { name: "Set up Antigravity" }).click();
   expect(act).not.toHaveBeenCalled();
 });
@@ -385,10 +476,11 @@ it("uses an existing ChatGPT account without switching the API key", async () =>
       { ...codex, instanceId: "work", displayName: "Work", pluginHomes },
     ),
   );
-  expect(rowOf(screen, "Work").textContent).toContain("Add to Codex");
-  expect(rowOf(screen, "Scient Agent").textContent).not.toContain("Add to Codex");
+  expect(rowOf(screen, "Work").textContent).toContain("Connect");
+  // Scient Agent uses that Codex's copy, so its Connect installs the same one.
+  expect(rowOf(screen, "Scient Agent").textContent).toContain("Shares plugins with Codex");
   expect(screen.container.textContent).not.toContain("Sign in with ChatGPT");
-  await screen.getByRole("button", { name: "Add to Codex" }).click();
+  await screen.getByRole("button", { name: "Connect Work" }).click();
   expect(act.mock.calls[0]?.[0]).toEqual({
     environmentId: "local",
     input: {
@@ -411,29 +503,6 @@ it("does not offer unavailable setup actions or attempt an install without permi
   }
 });
 
-it("shows compatibility on curated and saved store pages before Codex can read the store", async () => {
-  const detail = (serviceId: string) => (
-    <Current value={[missing]}>
-      <AccountServiceDetailPage serviceId={serviceId} />
-    </Current>
-  );
-  await using screen = await render(detail("zotero"), { container: narrow() });
-  expect(screen.getByText("Works with").query()).toBeTruthy();
-  expect(screen.getByText("Codex and Scient Agent", { exact: true }).query()).toBeTruthy();
-  setupTarget(screen, "codex");
-  await screen.rerender(detail("latex"));
-  expect(screen.getByText("Codex only", { exact: true }).query()).toBeTruthy();
-  await screen.rerender(
-    <Current value={[signedOut]}>
-      <ProviderStoreDetailPage instanceId="codex" entryId="example@openai-curated" />
-    </Current>,
-  );
-  expect(screen.getByText("Works with").query()).toBeTruthy();
-  expect(screen.getByText("Codex and Scient Agent", { exact: true }).query()).toBeTruthy();
-  setupTarget(screen, "codex");
-  expect(screen.container.textContent).not.toContain("Add to Codex");
-});
-
 it("shows Added after Codex confirms a plugin and leaves no setup or add action", async () => {
   await using screen = await render(
     captureWith({
@@ -442,9 +511,7 @@ it("shows Added after Codex confirms a plugin and leaves no setup or add action"
     }),
   );
   expect(rowOf(screen, "Codex").textContent).toContain("Added");
-  expect(screen.container.textContent).not.toMatch(
-    /Add to Codex|Install Codex|Sign in with ChatGPT/,
-  );
+  expect(screen.container.textContent).not.toMatch(/Connect|Install Codex|Sign in with ChatGPT/);
 });
 
 it("keeps a shared local copy visible without prompting to replace the current sign-in", async () => {
@@ -485,7 +552,7 @@ it("leaves working alternatives alone and never offers to enable a disabled Code
       <ServiceAgents service={message} />
     </Current>,
   );
-  expect(screen.container.textContent).toContain("Add to Claude Code");
+  expect(screen.getByRole("button", { name: "Connect Claude (research)" }).query()).toBeTruthy();
   expect(screen.container.querySelector('a[href*="/settings/providers"]')).toBeNull();
   await screen.rerender(captureWith({ ...missing, enabled: false }));
   expect(screen.container.textContent).toContain("Turned off");

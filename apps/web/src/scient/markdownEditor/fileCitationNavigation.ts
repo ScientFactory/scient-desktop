@@ -5,8 +5,8 @@ import {
   isOfficeCitation,
   isPdfCitation,
   type FileCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { openBrowserQuote } from "~/scient/chat/browserQuote";
 import {
   formatFileCitationHref,
@@ -48,10 +48,6 @@ export function fileCitationHash(citation: FileCitation | BrowserCitation): stri
   if (isBrowserCitation(citation))
     return PREFIX + Base64Url.encode(formatBrowserCitationHref(citation));
   return PREFIX + Base64Url.encode(formatFileCitationHref(citation));
-}
-
-export function fileCitationFromLocation(href: string): FileCitation | null {
-  return readDocumentLink(href, parseFileCitationHref);
 }
 
 function readDocumentLink<T>(href: string, parse: (link: string) => T | null): T | null {

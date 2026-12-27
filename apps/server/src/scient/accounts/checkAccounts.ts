@@ -1,18 +1,19 @@
 import { pinBinds, profileOf, UNKNOWN_RUN } from "./taskPinRules.ts";
 import {
   AccountsError,
-  DEFAULT_BROWSER_PROFILE_ID,
   type AccountId,
-  ProviderInstanceId,
-  ThreadId,
   type AccountSignInState,
   type AccountSummary,
   type AccountsCheckInput,
-  type EnvironmentId,
-  type PreviewAutomationError,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PreviewAutomationError,
+  PreviewAutomationStatus,
+} from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

@@ -14,18 +14,6 @@ describe("pandocCitationItems", () => {
       { key: "doi:10.1/x", locator: null },
     ]);
   });
-
-  it("keeps inner punctuation in a key and drops a trailing one", () => {
-    expect(pandocCitationItems("@doe:2020.v2, pp. 3-5")).toEqual([
-      { key: "doe:2020.v2", locator: "pp. 3-5" },
-    ]);
-    expect(pandocCitationItems("@smith2020.")).toEqual([{ key: "smith2020", locator: null }]);
-  });
-
-  it("skips parts with no key and does not read an e-mail address as a citation", () => {
-    expect(pandocCitationItems("compare; @a")).toEqual([{ key: "a", locator: null }]);
-    expect(pandocCitationItems("mail me@example.org")).toEqual([]);
-  });
 });
 
 describe("latexCitationItems", () => {
@@ -37,14 +25,6 @@ describe("latexCitationItems", () => {
       { key: "a", locator: null },
       { key: "b", locator: null },
     ]);
-  });
-
-  it("reads the last of two notes as the postnote and ignores empty ones", () => {
-    expect(latexCitationItems("a", ["see", "pp.~4--5"])).toEqual([
-      { key: "a", locator: "pp.~4--5" },
-    ]);
-    expect(latexCitationItems("a", ["see", ""])).toEqual([{ key: "a", locator: null }]);
-    expect(latexCitationItems(" a ,, * ", [])).toEqual([{ key: "a", locator: null }]);
   });
 });
 

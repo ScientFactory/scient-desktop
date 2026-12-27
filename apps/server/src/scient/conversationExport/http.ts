@@ -1,9 +1,7 @@
-import {
-  AuthOrchestrationReadScope,
-  EnvironmentFilePath,
-  EnvironmentHttpApi,
-  type ScientConversationExportResult,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { ScientConversationExportResult } from "@t3tools/contracts/scientConversationExport";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";

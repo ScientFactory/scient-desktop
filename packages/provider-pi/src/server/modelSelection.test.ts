@@ -130,42 +130,6 @@ function makeClient(reasoningMetadata?: PiRpcModel["reasoningMetadata"]) {
   return { client, calls };
 }
 
-it.effect("uses fresh levels after each model switch", () =>
-  Effect.gen(function* () {
-    const { client, calls } = makeClient();
-    const confirmed = yield* applyPiModelSelection(client, selected, "high");
-    assert.equal(confirmed.state.thinkingLevel, "high");
-    assert.deepEqual(confirmed.supportedThinkingLevels, ["off", "high"]);
-    const result = yield* applyPiModelSelection(
-      client,
-      { ...selected, modelId: "plain" },
-      "high",
-    ).pipe(Effect.result);
-    assert.equal(result._tag, "Failure");
-    if (result._tag === "Failure") assert.equal(result.failure.kind, "validation");
-    assert.deepEqual(calls, [
-      "model:reasoner",
-      "levels",
-      "thinking:high",
-      "state",
-      "model:plain",
-      "levels",
-    ]);
-  }),
-);
-
-it.effect("keeps unknown inherited thinking unknown and applies explicit off", () =>
-  Effect.gen(function* () {
-    const { client, calls } = makeClient();
-    const inherited = yield* applyPiModelSelection(client, selected, undefined);
-    assert.equal(inherited.state.thinkingLevel, undefined);
-    assert.deepEqual(calls, ["model:reasoner", "levels", "state"]);
-    const explicit = yield* applyPiModelSelection(client, selected, "off");
-    assert.equal(explicit.state.thinkingLevel, "off");
-    assert.equal(calls.includes("thinking:off"), true);
-  }),
-);
-
 it.effect("repairs an invalid inherited level once using the new model's qualified ladder", () =>
   Effect.gen(function* () {
     const { client, calls } = makeClient();

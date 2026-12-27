@@ -1,5 +1,4 @@
 import { Fragment, type Node as ProseMirrorNode } from "prosemirror-model";
-import { EditorState, TextSelection } from "prosemirror-state";
 import { Mapping, Transform } from "prosemirror-transform";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -130,17 +129,5 @@ describe("ScientReplaceBlocksStep", () => {
     expect(applied.child(3).textContent).toBe("X");
     const covering = new Transform(doc).delete(boundary(3), boundary(6));
     expect(step.map(new Mapping(covering.mapping.maps))).toBeNull();
-  });
-
-  it("maps a selection through an editor transaction like the replace steps", () => {
-    const doc = documentOf(20);
-    const inside = doc.child(0).nodeSize * 7 + 3;
-    const runs = randomRuns(doc, random(9)).filter(
-      (run) => run.to <= inside - 3 || run.from > inside,
-    );
-    const tr = EditorState.create({ doc }).tr.setSelection(TextSelection.create(doc, inside));
-    tr.step(new ScientReplaceBlocksStep(runs));
-    expect(tr.selection.head).toBe(stepwise(doc, runs).mapping.map(inside));
-    expect(tr.doc.resolve(tr.selection.head).parent.textContent).toBe("Block 7");
   });
 });

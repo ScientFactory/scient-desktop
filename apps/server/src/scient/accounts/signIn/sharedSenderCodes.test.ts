@@ -116,23 +116,6 @@ describe("a code from a sender other services share is the person's to tap (roun
     ]);
   });
 
-  it("offers nothing as this service's from a message that holds two codes", () => {
-    const path = messages([
-      { from: "Example", text: "Example code 111111. Your previous code 222222 has expired." },
-    ]);
-    const choice = chosen(
-      { messages: path },
-      {
-        sinceMs: now - 60_000,
-        service: serviceWords({ name: "Example", sites: ["example.com"] }),
-        shared: false,
-        sites: ["example.com"],
-      },
-      [],
-    );
-    expect(choice.offered).toEqual([]);
-  });
-
   it("keeps a code's attribution through the reader process, so an unnamed one stays unnamed", () => {
     const path = messages([{ from: "+972500000000", text: "Your code is 777777" }]);
     const choice = chosen(

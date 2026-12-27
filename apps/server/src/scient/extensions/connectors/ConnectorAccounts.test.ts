@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import { ConnectorId, ProjectId } from "@t3tools/contracts";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { choicesAfterMove, isWithheldIn, withProjectChoice } from "./ConnectorAccounts.ts";
 
 it("keeps both addresses covered when an account moves and the removed copy expires", () => {

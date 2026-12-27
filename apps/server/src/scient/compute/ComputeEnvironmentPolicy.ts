@@ -11,7 +11,7 @@ import {
  * are not the user's. The user's own credentials (cloud, API keys) stay available to their code, as in
  * their terminal. This is hygiene, not sandboxing.
  */
-export const ENVIRONMENT_DENYLIST: ReadonlyArray<string> = [
+const ENVIRONMENT_DENYLIST: ReadonlyArray<string> = [
   // Python overrides that could change bridge code resolution.
   "PYTHONPATH",
   "PYTHONHOME",
@@ -32,7 +32,7 @@ export const ENVIRONMENT_DENYLIST: ReadonlyArray<string> = [
 ] as const;
 
 /** Scient/T3-owned configuration namespaces that user code should not inherit. */
-export const ENVIRONMENT_PREFIX_DENYLIST: ReadonlyArray<string> = [
+const ENVIRONMENT_PREFIX_DENYLIST: ReadonlyArray<string> = [
   "SCIENT_",
   "T3_",
   "T3CODE_",

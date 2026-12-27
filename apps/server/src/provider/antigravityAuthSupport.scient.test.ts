@@ -173,26 +173,6 @@ describe("Antigravity stderr compatibility (Scient)", () => {
       }
     }),
   );
-
-  it.effect(
-    "discards oversized unrelated lines through their newline, then captures the next link",
-    () =>
-      Effect.gen(function* () {
-        const urls: string[] = [];
-        const handleStderr = makeAntigravityStderrHandler({
-          onAuthorizationUrl: (url) => Effect.sync(() => void urls.push(url)),
-        });
-        yield* handleStderr("native-log".repeat(2_000));
-        yield* handleStderr(
-          `${ANTIGRAVITY_AUTH_BROWSER_MARKER}${encodeUnknownJson(authorizationUrl)}\n`,
-        );
-        expect(urls).toEqual([]);
-        yield* handleStderr(
-          `${ANTIGRAVITY_AUTH_BROWSER_MARKER}${encodeUnknownJson(authorizationUrl)}\n`,
-        );
-        expect(urls).toEqual([authorizationUrl]);
-      }),
-  );
 });
 
 it.layer(NodeServices.layer)("Antigravity profile plugin projection", (it) => {
