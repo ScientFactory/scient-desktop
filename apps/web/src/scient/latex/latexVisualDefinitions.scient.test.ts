@@ -111,6 +111,13 @@ it("respects exact local shadowing and exit, refusing unbounded effects", () => 
     meaning(parse(document("\\ifx\\a\\b\\def\\animal{ambiguous}\\fi After.")), "After"),
   ).toEqual({ kind: "unknown" });
   expect(lookup(doc, -1, "animal")).toBeNull();
+  // The same spelling after a definition in the body is not the formula the preamble defines.
+  const body = "Before $\\animal$.\n\n\\renewcommand{\\animal}{b}\n\nAfter $\\animal$.";
+  const shown = parse(document(body)).content.content!.map((block) =>
+    block.content?.flatMap(({ type, attrs }) => (attrs ? [[type, attrs.tex ?? attrs.raw]] : [])),
+  );
+  expect(shown.at(0)).toEqual([["latexInlineMath", "\\animal"]]);
+  expect(shown.at(-1)).toEqual([["latexInlineCommand", "$\\animal$"]]);
 });
 
 it("widens when a binding enters or leaves a group and restores the original bytes", () => {

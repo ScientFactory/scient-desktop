@@ -14,6 +14,8 @@ it.each([
   ["\\eval[2]{x}", "x", "\\eval[2]{x7}"],
   ["\\outer{n}{x}", "x", "\\outer{n}{x7}"],
   ["\\ratio{\\eval{x}}", "x", "\\ratio{\\eval{x7}}"],
+  ["\\normalized[3]{x}", "x", "\\normalized[3]{x7}"],
+  ["\\ratio{x}\\agt y", "x", "\\ratio{x7}\\agt y"],
   ["\\roots{x}{y}", "y", "\\roots{x}{y7}"],
   ["\\atpoint[2]{x}", "x", "\\atpoint[2]{x7}"],
   ["\\SI{1.38e-23}{\\joule\\per\\kelvin}", "8", "\\SI{1.387e-23}{\\joule\\per\\kelvin}"],
@@ -23,6 +25,8 @@ it.each([
   const { macros } = latexDocumentMathSetup(String.raw`\newcommand{\ratio}[2][1]{\frac{#1}{#2}}
 \newcommand{\eval}[2][\right]{\relax \ifx#1\right\relax \left.\fi#2#1\rvert}
 \newcommand{\outer}[2]{\sqrt{\frac{#1}{#2}}}
+\newcommand{\normalized}[2][1]{\frac{#1}{\sqrt{#2}}}
+\usepackage{revsymb}
 \newcommand{\roots}[2]{\frac{\sqrt{#1}}{\sqrt{#2}}}
 \usepackage{siunitx}
 \newcommand{\atpoint}[2][\right]{\ifx#1\right\left.#2\right\rvert\else#2#1\rvert\fi}
