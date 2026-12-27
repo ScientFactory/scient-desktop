@@ -823,7 +823,7 @@ it.fails("keeps overlapping MathLive alignment boxes out of live fraction hit te
 });
 
 // The shipped editor does not do this: only a removed experiment did.
-it.fails("carries the clicked denominator through translation during admission", async () => {
+it("carries the clicked denominator through translation during admission", async () => {
   await using f = localFixture();
   await mount(f, "A.\n\nB.\n\nC.\n\nD.\n\\[T=\\frac{1}{2}.\\]\nAfter.");
   const digit = [...contentAt(f, 0).querySelectorAll("span")].find(
