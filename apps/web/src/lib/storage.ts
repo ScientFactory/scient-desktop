@@ -84,6 +84,8 @@ export function createDeferredStorage<TValue>(
   baseStorage: Partial<StateStorage> | null | undefined,
   serialize: (value: TValue) => string | null,
   debounceMs: number = 300,
+  // SCIENT-FORK: serialize scheduled composer saves across windows.
+  lockName?: string,
 ): DeferredStorage<TValue> {
   const resolvedStorage = resolveStorage(baseStorage);
   let pending: { name: string; value: TValue } | undefined;
@@ -95,7 +97,16 @@ export function createDeferredStorage<TValue>(
     pending = undefined;
     return true;
   };
-  const debouncedSetItem = new Debouncer(writePending, { wait: debounceMs });
+  // SCIENT-FORK:START
+  const save = () => {
+    if (!lockName || typeof navigator === "undefined" || !navigator.locks) return writePending();
+    const scheduled = pending;
+    // A synchronous flush or a new edit may supersede this timer while it queues.
+    const commit = () => scheduled === pending && writePending();
+    void navigator.locks.request(lockName, commit).catch(commit);
+  };
+  const debouncedSetItem = new Debouncer(save, { wait: debounceMs });
+  // SCIENT-FORK:END
 
   return {
     getItem: (name) => resolvedStorage.getItem(name),

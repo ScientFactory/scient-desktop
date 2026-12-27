@@ -281,6 +281,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
   },
   serializeComposerDraftState,
   COMPOSER_PERSIST_DEBOUNCE_MS,
+  "scient:composer-draft-flush",
 );
 // SCIENT-FORK:END
 
@@ -5009,7 +5010,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (!current) {
             return;
           }
-          composerCrossWindowSync.markCleared(threadKey);
+          composerCrossWindowSync.markCleared(threadKey, options?.sent);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
             ...composerDraftContent(createEmptyThreadDraft()),

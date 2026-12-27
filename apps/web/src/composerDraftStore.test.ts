@@ -745,7 +745,12 @@ describe("composerDraftStore context persistence", () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "edited draft", attachments: [image] });
+      // SCIENT-FORK:START — both tabs inserted different text at the same position.
+      expect(savedDraft()).toMatchObject({
+        prompt: "uploader draft\nedited draft",
+        attachments: [image],
+      });
+      // SCIENT-FORK:END
     });
 
     it.each([
