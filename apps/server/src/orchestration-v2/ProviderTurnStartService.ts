@@ -4174,15 +4174,22 @@ export const layer: Layer.Layer<
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
-          // SCIENT-FORK:START — Without pending context, the adapter reads command arguments
-          // from the prompt. Omit only the automatic catalog for a known grouped command.
+          // SCIENT-FORK:START — Recovered files need a prompt but add no text before the
+          // command. Keep selected skills, joined steers and the user's own files with it.
           const commandText = usesRuntimeInstruction
             ? preparedUserText
             : (preparedSkills.textWithoutCatalogMarker ?? preparedUserText);
-          if (!prompted && !turnInput.resume && !compact && commandText !== preparedUserText) {
-            const name = groupedCommandName(commandText);
-            if (name !== undefined && (yield* isCachedCommand(name))) dropCatalog(commandText);
-          }
+          const canRunBare =
+            prompted &&
+            turnInput.message.attachments.length === 0 &&
+            commandText === providerMessage.text;
+          const catalogInArguments = context === "" && commandText !== preparedUserText;
+          const commandName =
+            !turnInput.resume && !compact && (canRunBare || catalogInArguments)
+              ? groupedCommandName(commandText)
+              : undefined;
+          const cachedCommand = commandName !== undefined && (yield* isCachedCommand(commandName));
+          if (cachedCommand && !canRunBare) dropCatalog(commandText);
           // SCIENT-FORK:END
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
@@ -4191,19 +4198,9 @@ export const layer: Layer.Layer<
               : preparedUserText;
           const text = slashCommand ? preparedUserText : withInlineContext(context, requestText);
           let ranBareCommand = false;
-          // A command may ignore its arguments, so anything added to the user's words (a file, a
-          // joined steer, context) needs the full prompt.
-          const commandName =
-            prompted &&
-            !turnInput.resume &&
-            !compact &&
-            turnInput.message.attachments.length === 0 &&
-            commandText === providerMessage.text
-              ? groupedCommandName(commandText)
-              : undefined;
           // The cached list only spares a path the adapter's live lookup, which has the final say.
           const bareCommand =
-            commandName !== undefined && (yield* isCachedCommand(commandName))
+            canRunBare && cachedCommand
               ? {
                   text: commandText,
                   onSend: Effect.sync(() => {

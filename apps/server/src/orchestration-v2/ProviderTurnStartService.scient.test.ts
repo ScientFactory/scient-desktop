@@ -15,6 +15,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -55,6 +56,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
+import { makeRun, makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -97,7 +99,13 @@ type PreparationChange = "stop-requested" | "run-interrupted" | "attempt-superse
  */
 const makeStartFixture = Effect.fnUntraced(function* (
   steer?: "unchanged" | "edit" | "cancel",
-  command?: { text: string; context: boolean; live: boolean; selected?: boolean; image?: boolean },
+  command?: {
+    text: string;
+    context: boolean | "image";
+    live: boolean;
+    selected?: boolean;
+    image?: boolean;
+  },
 ) {
   const now = DateTime.makeUnsafe("2026-11-18T12:00:00Z");
   const threadId = ThreadId.make("thread:skill-start");
@@ -110,6 +118,14 @@ const makeStartFixture = Effect.fnUntraced(function* (
   const instanceId = ProviderInstanceId.make(driver);
   const checkpointScopeId = CheckpointScopeId.make("scope:skill-start");
   const messageId = MessageId.make("message:skill-start");
+  const missed = command?.context === "image";
+  const priorThread = ProviderThreadId.make("previous");
+  const prior = makeRun(threadId, RunId.make("previous"), now, {
+    providerThreadId: priorThread,
+    status: "failed",
+    ordinal: 1,
+    completedAt: now,
+  });
   const providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] = {
     id: providerThreadId,
     driver,
@@ -130,7 +146,7 @@ const makeStartFixture = Effect.fnUntraced(function* (
   const run: OrchestrationV2ThreadProjection["runs"][number] = {
     id: runId,
     threadId,
-    ordinal: 1,
+    ordinal: missed ? 2 : 1,
     providerInstanceId: instanceId,
     modelSelection: { instanceId, model: "gpt-5.4" },
     providerThreadId,
@@ -173,7 +189,7 @@ const makeStartFixture = Effect.fnUntraced(function* (
       lastVisitedAt: null,
       deletedAt: null,
     },
-    runs: [run],
+    runs: missed ? [prior, run] : [run],
     attempts: [
       {
         id: attemptId,
@@ -260,7 +276,10 @@ const makeStartFixture = Effect.fnUntraced(function* (
             transferId: ContextTransferId.make("side-chat-fork"),
             threadId,
             targetRunId: runId,
-            fromProviderThreadIds: [],
+            fromProviderThreadIds: missed ? [priorThread] : [],
+            ...(missed
+              ? { delivery: { status: "injected" as const, nativeThreadId: "native", itemIds: [] } }
+              : {}),
             toProviderThreadId: providerThreadId,
             coveredRunOrdinals: { from: 1, to: 1 },
             strategy: "manual_context",
@@ -365,7 +384,15 @@ const makeStartFixture = Effect.fnUntraced(function* (
       lastError: null,
     },
     events: Stream.never,
-    ensureThread: () => Effect.succeed(providerThread),
+    ensureThread: () =>
+      Effect.succeed(
+        missed
+          ? {
+              ...providerThread,
+              nativeThreadRef: { driver, nativeId: "native", strength: "strong" as const },
+            }
+          : providerThread,
+      ),
     resumeThread: () => Effect.die("unused resumeThread"),
     startTurn: ({ message, bareCommand }) =>
       publishedScope.pipe(
@@ -459,6 +486,28 @@ const makeStartFixture = Effect.fnUntraced(function* (
                 ({ messages }) => new Map(messages.map((message) => [message.id, message])),
               ),
             ),
+          getTurnStartHistory: () =>
+            Effect.succeed([
+              makeTurnItem(threadId, TurnItemId.make("previous"), now, {
+                type: "user_message",
+                runId: prior.id,
+                providerThreadId: priorThread,
+                messageId: prior.userMessageId,
+                inputIntent: "turn_start",
+                text: "Inspect this",
+                createdBy: "user",
+                creationSource: "web",
+                attachments: [
+                  ChatImageAttachment.make({
+                    id: ChatAttachmentId.make("missed"),
+                    type: "image",
+                    name: "missed.png",
+                    mimeType: "image/png",
+                    sizeBytes: 456,
+                  }),
+                ],
+              }),
+            ]),
           getTurnStartContext: () => readContext,
           getRuntimeRecoveryProjection: () => readContext,
           getInheritedBackgroundTurnItems: () => Effect.succeed([]),
@@ -696,5 +745,29 @@ it.effect.each([
       assert.include(offered, "[Scient skills for this turn");
       if (selected) assert.include(offered, "selected by the user");
       assert.deepEqual(fixture.catalogDelivery, ["delivered"]);
+    }).pipe(provideFixture),
+);
+
+it.effect.each([false, true])(
+  "a recovered image without inline history preserves grouped command delivery, selection: %s",
+  (selected) =>
+    Effect.gen(function* () {
+      const text = "/git/hello WORLD";
+      const fixture = yield* makeStartFixture(undefined, {
+        text,
+        context: "image",
+        live: true,
+        selected,
+      });
+      yield* fixture.start;
+      assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
+      assert.deepEqual(fixture.files, ["missed.png"]);
+      assert.deepEqual(fixture.commands, selected ? [] : [text]);
+      if (selected) {
+        const offered = (yield* fixture.offeredText)!;
+        assert.include(offered, "selected by the user");
+        assert.notInclude(offered, "[Scient skills for this turn");
+        assert.deepEqual(fixture.catalogDelivery, ["dropped"]);
+      }
     }).pipe(provideFixture),
 );
