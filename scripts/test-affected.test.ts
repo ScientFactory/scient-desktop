@@ -182,6 +182,11 @@ function cliFixture(realCache = false) {
         );
         write(`${dir}/only.test.ts`, 'import {test} from "vite-plus/test"; test("passes",()=>{});');
       }
+      // Marketing's test task lives in its Vite config, outside the manifest.
+      NodeFS.copyFileSync(
+        NodePath.join(root, "apps/marketing/vite.config.ts"),
+        NodePath.join(temp.path, "apps/marketing/vite.config.ts"),
+      );
     }
     git("init", "--quiet");
     git("config", "user.name", "Test");
@@ -252,8 +257,10 @@ describe("test:affected CLI", () => {
   it("executes failing package tests hidden by Git's local exclude file", () => {
     using repo = cliFixture(true);
     repo.write("apps/marketing/change.ts", "");
+    // Also cover Vite tasks in packages with no scripts block, like Bitbucket Data Center.
+    repo.write("apps/marketing/package.json", '{"name":"@t3tools/marketing","type":"module"}');
     repo.write(
-      "apps/marketing/vite.config.ts",
+      "apps/marketing/vitest.config.ts",
       'export default {test:{exclude:["masked.test.ts"]}};',
     );
     repo.write("apps/marketing/masked.test.ts", 'throw new Error("excluded by Vitest")');

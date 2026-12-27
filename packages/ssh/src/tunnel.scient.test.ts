@@ -133,7 +133,7 @@ server.listen(Number(flag("--port")), "127.0.0.1", () => {
       startedAt: new Date().toISOString(),
     }),
   );
-  console.log(port);
+  console.log(String(port));
 });
 `;
 
