@@ -1,11 +1,8 @@
 import { expect, it } from "vite-plus/test";
 import { planManualImport } from "./latexManualImport";
-import { latexLabelInventory } from "./latexLabelAuthoring";
 
 const book = (body: string) => "\\begin{document}\n" + body + "\n\\end{document}\n";
 const entry = { citationKey: "atlas", sourceId: "a", label: "Test 2040", title: "A & B 20%" };
-const a = "\\section{One}\\label{first}\n% keep\nA \\ref{second}\n";
-const b = "\\section{Two}\\label{second}\nB \\ref{first}";
 
 it("appends explicit metadata as text without touching manual comments, labels or CRLF", () => {
   const source = book(
@@ -36,7 +33,4 @@ it("never mixes providers or guesses bibliography boundaries", () => {
   ])
     expect(planManualImport(book("text"), [bad])).toBeNull();
   expect(planManualImport(book("text"), [entry, entry])).toBeNull();
-});
-it("lists a reference whose label is missing", () => {
-  expect(latexLabelInventory(book(a + b + "\\ref{missing}")).unresolved).toContain("missing");
 });

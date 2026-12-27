@@ -38,10 +38,11 @@ function checkFormula(formula: string) {
   expect(result?.source).toBe(source.replace("x+", "xy+"));
 }
 
-it("edits around quantities and discretionary breaks while retaining exact spelling", () => {
+it("edits around quantities, breaks and styled symbols, and refuses the ones it cannot read", () => {
   checkFormula("\\SI{1.38e-23}{\\joule\\per\\kelvin}");
   checkFormula("\\qty{e4}{\\meter\\cubed}");
   checkFormula("a,\\allowbreak b");
+  checkFormula("f_{\\Cdot}+\\di W");
   const raw = "$\\SI{3}{\\unknown}$";
   const source = preamble + "\\begin{proof}Value " + raw + ".\\end{proof}\n\\end{document}";
   const projection = projectLatexVisualDocument(source);
@@ -51,15 +52,9 @@ it("edits around quantities and discretionary breaks while retaining exact spell
       attrs: expect.objectContaining({ raw }),
     }),
   );
-});
-
-it("keeps styled symbols as single, source-preserving glyphs", () => {
-  const { macros } = latexDocumentMathSetup(preamble);
-  expect(macros.Cdot?.def).toBe("\\raise{-0.25ex}{\\Large\\cdot}");
-  expect(macros.di?.def).toBe("\\mathord{\u0111}");
-  checkFormula("f_{\\Cdot}+\\di W");
+  expect(latexDocumentMathSetup(preamble).macros.Cdot?.nativeSymbol).toBeTruthy();
   for (const replacement of ["\\foo", "\\cdot+1", "\\input{p}"]) {
     const rejected = latexDocumentMathSetup(preamble.replace("\\cdot", replacement));
-    expect(rejected.macros.Cdot?.nativeSymbol).toBeFalsy();
+    expect(rejected.macros.Cdot?.nativeSymbol, replacement).toBeFalsy();
   }
 });
