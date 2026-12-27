@@ -1,3 +1,4 @@
+import { shortcutLetter } from "../keyboard/keys";
 import { LATEX_DRAG_DISTANCE } from "./latexObjectSelection";
 import { focusAdmittedMathField } from "./mathFieldAdmissionFocus";
 import { attachShortcutHost } from "../keyboard/host";
@@ -1036,7 +1037,7 @@ export const LatexMathField = forwardRef<
         if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || modifier || event.altKey)
           verticalIntent = null;
         if (modifier && !event.altKey) {
-          const key = event.key.toLowerCase();
+          const key = shortcutLetter(event);
           const redo = key === "y" || (key === "z" && event.shiftKey);
           if ((key === "z" || key === "y") && undo.current(redo)) {
             rectangle = null;

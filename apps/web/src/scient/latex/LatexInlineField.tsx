@@ -1,3 +1,4 @@
+import { shortcutLetter } from "../keyboard/keys";
 import { fieldNavigation } from "./latexFieldNavigation";
 import { createPortal } from "react-dom";
 import {
@@ -271,10 +272,11 @@ export function LatexInlineField(props: {
       view.dispatch(view.state.tr.setSelection(next).scrollIntoView());
       return true;
     }
-    if (command && (key === "z" || key === "y")) {
+    const letter = shortcutLetter(event);
+    if (command && (letter === "z" || letter === "y")) {
       event.preventDefault();
       if (!flushCell.current()) return true;
-      return key === "y" || event.shiftKey
+      return letter === "y" || event.shiftKey
         ? current.current.owner.commands.redo()
         : current.current.owner.commands.undo();
     }
