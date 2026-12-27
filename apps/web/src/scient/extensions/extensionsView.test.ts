@@ -192,15 +192,25 @@ it("offers sign-in only when the grant is needed and keeps account connector ide
   const connector = { status: "connected", auth: { type: "oauth" } } as Parameters<
     typeof connectorActions
   >[0];
-  expect(connectorActions(connector)).toEqual({ signIn: null, canTest: true });
+  const tryWithoutSignIn = false;
+  expect(connectorActions(connector)).toEqual({ signIn: null, canTest: true, tryWithoutSignIn });
   expect(connectorActions({ ...connector, status: "needs-auth" })).toEqual({
     signIn: "sign-in",
     canTest: false,
+    tryWithoutSignIn,
   });
+  // A call was refused though the handshake asks for no sign-in: it can be tried without one.
+  expect(
+    connectorActions({
+      status: "needs-auth",
+      auth: { type: "oauth", usesOwnClient: false, refusedCall: true },
+    }),
+  ).toEqual({ signIn: "sign-in", canTest: false, tryWithoutSignIn: true });
   // A refused key is sent once more by Test, which reconnects it when the service answers.
   expect(connectorActions({ ...connector, status: "needs-credential" })).toEqual({
     signIn: null,
     canTest: true,
+    tryWithoutSignIn,
   });
   const server = { name: "claude.ai Gmail", scope: "claudeai" };
   expect(providerServerDisplayName(server)).toBe("Gmail");

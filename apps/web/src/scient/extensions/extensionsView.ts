@@ -100,19 +100,29 @@ export interface ConnectorActions {
   /** The primary action appears only when a grant is needed. */
   readonly signIn: "sign-in" | null;
   readonly canTest: boolean;
+  /**
+   * A call was refused though the handshake asks for no sign-in, and it has none: the person may
+   * have it checked once and used without one again (after new headers, or once it has opened).
+   */
+  readonly tryWithoutSignIn: boolean;
 }
 
 /**
  * A refused or missing key cannot be repaired by sign-in. Test sends the key once more, so it
  * reconnects a connector whose key works again, for example after its headers were corrected.
  */
-export function connectorActions(connector: Pick<ConnectorSummary, "status">) {
-  const actions: Readonly<Record<ConnectorStatus, ConnectorActions>> = {
+export function connectorActions(
+  connector: Pick<ConnectorSummary, "status" | "auth">,
+): ConnectorActions {
+  const actions: Readonly<Record<ConnectorStatus, Omit<ConnectorActions, "tryWithoutSignIn">>> = {
     connected: { signIn: null, canTest: true },
     "needs-auth": { signIn: "sign-in", canTest: false },
     "needs-credential": { signIn: null, canTest: true },
   };
-  return actions[connector.status];
+  return {
+    ...actions[connector.status],
+    tryWithoutSignIn: connector.auth.type === "oauth" && connector.auth.refusedCall === true,
+  };
 }
 
 export function connectorAuthLabel(
