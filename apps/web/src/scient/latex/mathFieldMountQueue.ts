@@ -37,7 +37,7 @@ let adjacentInputAt = -Infinity;
 
 // isInputPending() stops reporting a keystroke as soon as it is dispatched.
 // The composer still needs its paint, even if a worker just produced previews.
-export function noteAdjacentInput() {
+function noteAdjacentInput() {
   adjacentInputAt = performance.now();
 }
 
