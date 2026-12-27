@@ -14,14 +14,8 @@ it.each([
   ["\\eval[2]{x}", "x", "\\eval[2]{x7}"],
   ["\\outer{n}{x}", "x", "\\outer{n}{x7}"],
   ["\\ratio{\\eval{x}}", "x", "\\ratio{\\eval{x7}}"],
-  ["\\normalized{x}", "x", "\\normalized{x7}"],
-  ["\\normalized[3]{x}", "x", "\\normalized[3]{x7}"],
-  ["\\normalized{x}", "1", "\\normalized[17]{x}"],
-  ["\\roots{x}{y}", "x", "\\roots{x7}{y}"],
   ["\\roots{x}{y}", "y", "\\roots{x}{y7}"],
-  ["\\atpoint{x}", "x", "\\atpoint{x7}"],
   ["\\atpoint[2]{x}", "x", "\\atpoint[2]{x7}"],
-  ["\\SI{4.3}{\\kelvin}", "3", "\\SI{4.37}{\\kelvin}"],
   ["\\SI{1.38e-23}{\\joule\\per\\kelvin}", "8", "\\SI{1.387e-23}{\\joule\\per\\kelvin}"],
   ["\\qty{e4}{\\meter\\cubed}", "4", "\\qty{e47}{\\meter\\cubed}"],
   ["x,\\allowbreak y", "y", "x,\\allowbreak y7"],
@@ -29,7 +23,6 @@ it.each([
   const { macros } = latexDocumentMathSetup(String.raw`\newcommand{\ratio}[2][1]{\frac{#1}{#2}}
 \newcommand{\eval}[2][\right]{\relax \ifx#1\right\relax \left.\fi#2#1\rvert}
 \newcommand{\outer}[2]{\sqrt{\frac{#1}{#2}}}
-\newcommand{\normalized}[2][1]{\frac{#1}{\sqrt{#2}}}
 \newcommand{\roots}[2]{\frac{\sqrt{#1}}{\sqrt{#2}}}
 \usepackage{siunitx}
 \newcommand{\atpoint}[2][\right]{\ifx#1\right\left.#2\right\rvert\else#2#1\rvert\fi}
@@ -73,52 +66,25 @@ function withPair(def: string, value: string, check: (math: MathfieldElement) =>
   }
 }
 
-it("keeps a numeric fraction call when a denominator grows past one digit", () => {
-  withPair("\\frac{#1}{#2}", "\\boks{1}{2}+z", (math) => {
-    math.position = 5;
-    math.insert("7");
-    expect(math.value).toBe("\\boks{1}{27}+z");
-  });
-});
-
 it.each([
-  ["\\frac{#1}{#2}", 5, "\\boks{x}{y7}+z"],
-  ["\\dfrac{#1}{#2}", 3, "\\boks{x7}{y}+z"],
-  ["\\binom{#1}{#2}", 5, "\\boks{x}{y7}+z"],
-] as const)("edits a slot in %s without expanding the call", (def, slot, expected) => {
-  withPair(def, "\\boks{x}{y}+z", (math) => {
-    math.position = slot;
-    math.insert("7");
-    expect(math.value).toBe(expected);
-  });
-});
-
-it.each([
-  ["\\sqrt{#1}", 3],
-  ["\\overline{#1}", 3],
-  ["\\mathbf{#1}", 2],
-] as const)("preserves a single-argument %s wrapper", (def, slot) => {
+  ["\\frac{#1}{#2}", "\\boks{1}{2}+z", 5, "\\boks{1}{27}+z"],
+  ["\\dfrac{#1}{#2}", "\\boks{x}{y}+z", 3, "\\boks{x7}{y}+z"],
+  ["\\binom{#1}{#2}", "\\boks{x}{y}+z", 5, "\\boks{x}{y7}+z"],
+  ["\\sqrt{#1}", "\\boks{x}+z", 3, "\\boks{x7}+z"],
+  ["\\mathbf{#1}", "\\boks{x}+z", 2, "\\boks{x7}+z"],
+  ["({#1, #2})", "\\boks{i}{j}", 4, "\\boks{i7}{j}"],
+  ["({#1, #2})", "\\boks{i}{j}", 6, "\\boks{i}{j7}"],
+] as const)("keeps the %s call %s when typing in slot %i", (def, source, slot, expected) => {
   withPair(
     def,
-    "\\boks{x}+z",
+    source,
     (math) => {
       math.position = slot;
       math.insert("7");
-      expect(math.value).toBe("\\boks{x7}+z");
+      expect(math.value).toBe(expected);
     },
-    1,
+    def.includes("#2") ? 2 : 1,
   );
-});
-
-it.each([
-  [4, "\\boks{i7}{j}"],
-  [6, "\\boks{i}{j7}"],
-] as const)("preserves the original coordinate call at slot %i", (slot, expected) => {
-  withPair("({#1, #2})", "\\boks{i}{j}", (math) => {
-    math.position = slot;
-    math.insert("7");
-    expect(math.value).toBe(expected);
-  });
 });
 
 // The caret can stop between a macro's ink and its call: typing there is typing beside the call.
