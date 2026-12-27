@@ -48,5 +48,5 @@ it.each([0, 1])("maps and edits only banner argument %i when both spellings matc
     field.content!.push({ type: "paragraph", content: [{ type: "text", text: "More" }] });
   });
   if (index === 0) expect(split).toBeNull();
-  else expect(split).toMatch(/\{Echo\s+More\}/u);
+  else expect(split).toBe(source.slice(0, to) + "\r\n\r\nMore" + source.slice(to));
 });
