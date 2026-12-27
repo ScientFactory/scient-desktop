@@ -3,12 +3,12 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
   MessageId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useImperativeHandle, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -100,6 +100,7 @@ function Harness(props: {
     currentRouteThreadKeyRef: { current: scopedThreadKey(THREAD) },
     threadDraftTarget: THREAD,
     activeThreadId: THREAD.threadId,
+    openQuestionCount: 0,
     serverProjection: {
       runs: [{ id: RUN, status: "queued", modelSelection }],
       messages: props.messages,

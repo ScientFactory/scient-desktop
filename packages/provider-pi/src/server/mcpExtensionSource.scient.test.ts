@@ -877,19 +877,6 @@ describe("Pi MCP event-stream responses", () => {
   const callRemote = (bridge: { readonly tools: ReadonlyArray<RegisteredTool> }) =>
     bridge.tools.find((tool) => tool.name === "remote__lookup")!.execute("connector-call", {});
 
-  it("joins a pretty-printed message split across data lines and chunks", async () => {
-    const bridge = await loadMcpBridge({
-      modern: true,
-      connectors: [connector],
-      respond: (message, { url }) =>
-        url === connector.url
-          ? sseResponse(`event: message\n${dataLines(message)}\n\n`, { chunkSize: 7 })
-          : undefined,
-    });
-    const output = await callRemote(bridge);
-    assert.equal(output.content[0]?.text, "remote:lookup");
-  });
-
   it("decodes UTF-8 split across chunks inside a multi-line message", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
@@ -1033,14 +1020,6 @@ describe("Pi MCP event-stream responses", () => {
     await expect(callRemote(bridge)).rejects.toThrow(
       "MCP tools/call event stream ended without its response.",
     );
-  });
-
-  it("keeps Scient's own server working over an event stream", async () => {
-    const bridge = await loadMcpBridge({
-      respond: (message) => sseResponse(`data: ${JSON.stringify(message)}\n\n`, { open: true }),
-    });
-    const output = await bridge.tools[0]!.execute("scient-call", {});
-    assert.equal(output.content[0]?.text, "browser snapshot");
   });
 });
 

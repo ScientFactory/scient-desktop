@@ -1,13 +1,11 @@
 // SCIENT-OWNED: Scient's provider drivers composed onto upstream's shared client registry.
+import { compareProviderDriverKinds } from "@t3tools/contracts/model";
 import {
-  compareProviderDriverKinds,
   defaultInstanceIdForDriver,
-  DroidSettings,
   isProviderDriverKind,
-  OmpSettings,
   ProviderDriverKind,
-  ScientAgentSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { DroidSettings, OmpSettings, ScientAgentSettings } from "@t3tools/contracts/settings";
 import {
   makeProviderClientRegistry,
   type ProviderClientDefinition,
@@ -37,10 +35,11 @@ const scientProviderClientDefinitions: ReadonlyArray<ProviderClientDefinition> =
 ];
 
 /** Upstream's shared registry plus the drivers Scient adds. */
-export const providerClients = makeProviderClientRegistry([
-  ...upstreamProviderClients.definitions,
-  ...scientProviderClientDefinitions,
-]);
+export const providerClients = makeProviderClientRegistry(
+  [...upstreamProviderClients.definitions, ...scientProviderClientDefinitions].sort((a, b) =>
+    compareProviderDriverKinds(a.driverKind, b.driverKind),
+  ),
+);
 
 function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;

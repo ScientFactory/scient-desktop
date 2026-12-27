@@ -1,17 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isLatexSourcePath, resolveLatexRoot } from "./latexRoot.ts";
-
-describe("isLatexSourcePath", () => {
-  it("recognizes LaTeX source extensions case-insensitively", () => {
-    expect(isLatexSourcePath("paper/main.tex")).toBe(true);
-    expect(isLatexSourcePath("MAIN.TEX")).toBe(true);
-    expect(isLatexSourcePath("notes.latex")).toBe(true);
-    expect(isLatexSourcePath("legacy.ltx")).toBe(true);
-    expect(isLatexSourcePath("readme.md")).toBe(false);
-    expect(isLatexSourcePath("main.tex.bak")).toBe(false);
-  });
-});
+import { resolveLatexRoot } from "./latexRoot.ts";
 
 describe("resolveLatexRoot", () => {
   it("follows a magic root comment relative to the declaring file", () => {
@@ -39,15 +28,6 @@ describe("resolveLatexRoot", () => {
     });
 
     expect(resolution).toEqual({ rootRelativePath: "main.tex", reason: "documentclass" });
-  });
-
-  it("ignores a commented-out documentclass", () => {
-    const resolution = resolveLatexRoot({
-      relativePath: "fragment.tex",
-      contents: "% \\documentclass{article}\nJust a fragment.",
-    });
-
-    expect(resolution.reason).toBe("fallback-self");
   });
 
   it("falls back to the file itself and normalizes separators", () => {

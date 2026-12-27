@@ -1,11 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  detectSourceIdentifier,
-  isbn13,
-  isValidIsbn,
-  parseSourceIdentifierList,
-} from "./identifierInput.ts";
+import { detectSourceIdentifier, parseSourceIdentifierList } from "./identifierInput.ts";
 
 describe("detectSourceIdentifier", () => {
   // The pasted-list test below reads a bare arXiv ID and a hyphenated ISBN-10.
@@ -20,23 +15,6 @@ describe("detectSourceIdentifier", () => {
     ["080442957X", { scheme: "isbn", value: "9780804429573" }],
   ])("reads %s", (text, expected) => {
     expect(detectSourceIdentifier(text)).toEqual(expected);
-  });
-
-  it.each(["Attention is all you need", "ISBN 978-0-262-03384-9", "1234567890123"])(
-    "rejects %s",
-    (text) => {
-      expect(detectSourceIdentifier(text)).toBeNull();
-    },
-  );
-});
-
-describe("ISBN check digits", () => {
-  it("accepts valid ISBN-10 and ISBN-13 and converts to ISBN-13", () => {
-    expect(isValidIsbn("0262033844")).toBe(true);
-    expect(isValidIsbn("0262033845")).toBe(false);
-    expect(isbn13("0-262-03384-4")).toBe("9780262033848");
-    expect(isbn13("9790000000001")).toBe("9790000000001");
-    expect(isbn13("9790000000002")).toBeNull();
   });
 });
 

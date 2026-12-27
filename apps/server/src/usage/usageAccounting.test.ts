@@ -1,10 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { UsageAccountingSourceId, UsageDay, type UsageSummaryInput } from "@t3tools/contracts";
+import { UsageAccountingSourceId } from "@t3tools/contracts/usageAccountingSourceId";
+import { UsageDay, type UsageSummaryInput } from "@t3tools/contracts/usage";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { makeUsageAccounting } from "./usageAccounting.ts";
 

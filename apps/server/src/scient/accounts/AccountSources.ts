@@ -4,17 +4,26 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import {
   AccountsError,
-  BUILT_IN_BROWSER_PROFILES,
-  type BrowserProfileId,
   type AccountCustomModelKey,
   type AccountId,
   type AccountKeyConsumer,
   type AccountDetails,
-  type CustomModelConnection,
   type AccountValueSource,
   type OnePasswordConnectInput,
-} from "@t3tools/contracts";
-import { Clock, Context, Duration, Effect, Layer, Option, Redacted, Semaphore } from "effect";
+} from "@t3tools/contracts/scient/accounts";
+import {
+  BUILT_IN_BROWSER_PROFILES,
+  type BrowserProfileId,
+} from "@t3tools/contracts/browserProfile";
+import type { CustomModelConnection } from "@t3tools/contracts/customModels";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ServerConfig } from "../../config.ts";
 import { readCloudEngineConfigs } from "../../transcription/CloudEngines.ts";
@@ -136,7 +145,7 @@ export class AccountSources extends Context.Service<
     readonly candidates: (query: string | undefined) => Effect.Effect<
       {
         listed: boolean;
-        candidates: ReadonlyArray<import("@t3tools/contracts").KeychainCandidate>;
+        candidates: ReadonlyArray<import("@t3tools/contracts/scient/accounts").KeychainCandidate>;
       },
       AccountsError
     >;

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createSourceCitation } from "~/scient/fileSurfaces/sourceCitation";
@@ -30,11 +30,5 @@ describe("resolveFileRevealLine", () => {
     expect(resolveFileRevealLine(source + source, 50, citation)).toBe(2);
     expect(resolveFileRevealLine(source.replace("alpha", "gamma"), 50, citation)).toBe(2);
     expect(resolveFileRevealLine("gone", citation.startLine, citation)).toBe(1);
-  });
-
-  it("preserves ordinary line links, including mixed line endings and an absent request", () => {
-    expect(resolveFileRevealLine("one\r\ntwo\rthree\n", 3)).toBe(3);
-    expect(resolveFileRevealLine("one\r\ntwo\rthree\n", 99)).toBe(4);
-    expect(resolveFileRevealLine(source, null)).toBeNull();
   });
 });

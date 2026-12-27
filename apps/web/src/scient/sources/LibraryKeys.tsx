@@ -1,4 +1,6 @@
-import { AccountId, type EnvironmentId, type LibraryKeyUse } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { LibraryKeyUse } from "@t3tools/contracts/scient/sourcesSettings";
 import { LIBRARY_KEY_URLS, libraryKeyFits } from "@t3tools/shared/scientLibraryKeys";
 import { msg, useGT, useMessages } from "gt-react";
 

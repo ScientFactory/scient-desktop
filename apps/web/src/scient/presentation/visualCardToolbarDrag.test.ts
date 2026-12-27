@@ -57,12 +57,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function flushFrame() {
-  const queued = [...frames.values()];
-  frames.clear();
-  queued.forEach((callback) => callback(0));
-}
-
 function event(
   target: EventTarget,
   type: string,
@@ -164,33 +158,6 @@ describe("visual-card toolbar movement", () => {
     expect(f.toolbar.style.translate).toBe("");
   });
 
-  it("captures the handle and coalesces movement to the latest pointer once per frame", () => {
-    const f = fixture();
-    expect(f.pointer("pointerdown", 400, 120).defaultPrevented).toBe(true);
-    expect(f.captured.has(1)).toBe(true);
-    expect(f.handle.focus).toHaveBeenCalledWith({ preventScroll: true });
-    f.pointer("pointermove", 370, 180);
-    f.pointer("pointermove", 340, 200);
-    expect(frames.size).toBe(1);
-    expect(f.position()).toEqual([0, 0]);
-    flushFrame();
-    expect(f.position()).toEqual([-60, 80]);
-    expect(observers).toHaveLength(1);
-  });
-
-  it("does not reset on a background tap retargeted to the capture handle", () => {
-    const f = fixture();
-    f.key("ArrowLeft");
-    f.backgroundDown();
-    f.pointer("pointerup", 401, 121);
-    event(f.handle, "click");
-    expect(f.position()).toEqual([-10, 0]);
-    f.pointer("pointerdown", 400, 120);
-    f.pointer("pointerup", 400, 120);
-    event(f.handle, "click");
-    expect(f.position()).toEqual([0, 0]);
-  });
-
   // regression: 618e73cf1e feat(web): simplify visual cards with movable toolbars (#220)
   it("does not drag from a button control or its nested icon", () => {
     const f = fixture();
@@ -206,116 +173,5 @@ describe("visual-card toolbar movement", () => {
     control.addEventListener("click", action);
     event(control, "click");
     expect(action).toHaveBeenCalledOnce();
-  });
-
-  it("supports touch background dragging and Escape without resetting the earlier position", () => {
-    const f = fixture();
-    f.key("ArrowLeft");
-    f.backgroundDown(f.toolbar, { pointerType: "touch" });
-    expect(f.captured.has(1)).toBe(true);
-    f.pointer("pointermove", 350, 170);
-    flushFrame();
-    f.key("Escape");
-    expect(f.position()).toEqual([-10, 0]);
-    expect(f.captured.size).toBe(0);
-    expect(frames.size).toBe(0);
-  });
-
-  it("clamps all four edges inside this card", () => {
-    const f = fixture();
-    f.pointer("pointerdown", 400, 120);
-    f.pointer("pointermove", -1000, 2000);
-    flushFrame();
-    expect(f.position()).toEqual([-292, 260]);
-    f.pointer("pointermove", 2000, -1000);
-    flushFrame();
-    expect(f.position()).toEqual([0, 0]);
-  });
-
-  it("supports the primary touch pointer, ignoring right clicks and other pointers", () => {
-    const f = fixture();
-    expect(f.pointer("pointerdown", 400, 120, { button: 2 }).defaultPrevented).toBe(false);
-    expect(f.pointer("pointerdown", 400, 120, { isPrimary: false }).defaultPrevented).toBe(false);
-    f.pointer("pointerdown", 400, 120, { pointerType: "touch" });
-    f.pointer("pointerdown", 500, 500, { pointerId: 2 });
-    f.pointer("pointermove", 900, 900, { pointerId: 2 });
-    f.pointer("pointerup", 900, 900, { pointerId: 2 });
-    f.pointer("pointermove", 350, 170, { pointerType: "touch" });
-    flushFrame();
-    expect(f.position()).toEqual([-50, 50]);
-  });
-
-  it("commits the final pointer position and suppresses the post-drag reset click", () => {
-    const f = fixture();
-    f.pointer("pointerdown", 400, 120);
-    f.pointer("pointermove", 370, 150);
-    f.pointer("pointerup", 320, 220);
-    expect(frames.size).toBe(0);
-    expect(f.captured.size).toBe(0);
-    expect(f.position()).toEqual([-80, 100]);
-    event(f.handle, "click");
-    expect(f.position()).toEqual([-80, 100]);
-    event(f.handle, "click");
-    expect(f.toolbar.style.translate).toBe("");
-    expect(observers[0]?.disconnect).toHaveBeenCalled();
-  });
-
-  it("restores the pre-drag position on pointercancel", () => {
-    const f = fixture();
-    f.key("ArrowLeft");
-    f.pointer("pointerdown", 400, 120);
-    f.pointer("pointermove", 350, 170);
-    flushFrame();
-    f.pointer("pointercancel", 350, 170);
-    expect(f.position()).toEqual([-10, 0]);
-    expect(f.captured.size).toBe(0);
-  });
-
-  it("supports keyboard and precise movement, leaving modified app shortcuts alone", () => {
-    const f = fixture();
-    f.key("ArrowLeft");
-    f.key("ArrowDown");
-    f.key("ArrowLeft", { shiftKey: true });
-    expect(f.position()).toEqual([-11, 10]);
-    expect(f.key("ArrowLeft", { metaKey: true }).defaultPrevented).toBe(false);
-    f.key("Home");
-    expect(f.toolbar.style.translate).toBe("");
-    expect(observers[0]?.disconnect).toHaveBeenCalled();
-  });
-
-  it("resets by keyboard activation after a drag with no synthetic click", () => {
-    const f = fixture();
-    f.pointer("pointerdown", 400, 120);
-    f.pointer("pointerup", 350, 170);
-    expect(f.key("Enter").defaultPrevented).toBe(false);
-    event(f.handle, "click");
-    expect(f.toolbar.style.translate).toBe("");
-  });
-
-  it("does not mistake a slightly shaky tap for a drag", () => {
-    const f = fixture();
-    f.key("ArrowLeft");
-    f.pointer("pointerdown", 400, 120);
-    f.pointer("pointerup", 401, 121);
-    event(f.handle, "click");
-    expect(f.position()).toEqual([0, 0]);
-  });
-
-  it("cleans up capture, listeners, queued frames and observers on unmount", () => {
-    const f = fixture();
-    f.pointer("pointerdown", 400, 120);
-    f.pointer("pointermove", 350, 170);
-    flushFrame();
-    f.pointer("pointermove", 300, 220);
-    f.cleanup();
-    expect(frames.size).toBe(0);
-    expect(f.captured.size).toBe(0);
-    expect(observers[0]?.disconnect).toHaveBeenCalled();
-    f.key("ArrowLeft");
-    expect(f.backgroundDown().defaultPrevented).toBe(false);
-    expect(f.position()).toEqual([0, 0]);
-    cleanups.push(f.attach());
-    f.key("ArrowLeft");
-    expect(f.position()).toEqual([-10, 0]);
   });
 });

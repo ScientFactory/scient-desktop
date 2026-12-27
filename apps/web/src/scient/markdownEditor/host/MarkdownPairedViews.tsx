@@ -13,7 +13,6 @@ import {
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import { useFinalUnmount } from "../useFinalUnmount";
 import { MarkdownHiddenUploads, MarkdownViewSwitchNotice } from "./MarkdownViewSwitchNotice";
-import { leaseSharesHistory } from "./sharedHistoryLease";
 import {
   createMarkdownViewSwitch,
   type MarkdownViewKind,
@@ -152,9 +151,7 @@ export function MarkdownPairedViews(props: MarkdownPairedViewsProps) {
     return { source: snapshot.draftSource, editVersion: snapshot.editVersion };
   });
   // A switch ends the current typing group; it never adds an undo step of its own.
-  const closeHistoryGroup = useStableCallback(() => {
-    if (leaseSharesHistory(props.persistence)) props.persistence.closeHistoryGroup();
-  });
+  const closeHistoryGroup = useStableCallback(() => props.persistence.closeHistoryGroup());
   const [viewSwitch] = useState(() =>
     createMarkdownViewSwitch({
       initial: props.requested,

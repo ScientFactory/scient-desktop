@@ -1,4 +1,4 @@
-import type { AccountHandoffAccessInput } from "@t3tools/contracts";
+import type { AccountHandoffAccessInput } from "@t3tools/contracts/scient/accounts";
 
 export type SignInRequest = (
   action: AccountHandoffAccessInput["action"],

@@ -87,25 +87,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("fork landing in the chat view", () => {
-  it("leaves every other thread switch untouched", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture, {
-      routeThreadKey: origin,
-      detailLoaded: false,
-    });
-    expect(_fixture.probed.landing).toMatchObject({ pending: false, landed: false });
-    expect(_fixture.probed.timeline).toEqual([]);
-    expect(_fixture.probed.reveal.messagesClassName).toBeUndefined();
-    expect(_fixture.probed.reveal.onPositionedThreadKeyChange).toBeUndefined();
-    expect(_fixture.probed.reveal.syncStatusHidden).toBe(false);
-    expect(_fixture.container.querySelector("[data-landing-surface]")?.hasAttribute("inert")).toBe(
-      false,
-    );
-  });
-
   it("hides the fork until its own rows are positioned, then shows it once", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

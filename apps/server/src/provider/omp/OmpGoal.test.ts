@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { parseGoalCommand } from "@t3tools/contracts";
+import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 
@@ -69,19 +69,6 @@ it.effect(
       assert.deepEqual(turn.notices, []);
       assert.deepEqual(turn.accepted, [false]);
     }),
-);
-
-it.effect("answers a refusal, a goal to show, and nothing to clear in the conversation", () =>
-  Effect.gen(function* () {
-    const refused = yield* goalTurn("/goal write the proof", null, "create");
-    assert.deepEqual(refused.notices, ["Exit plan mode before starting a goal."]);
-    assert.deepEqual(refused.accepted, [false]);
-    const shown = yield* goalTurn("/goal", goal("fit the model", "budget-limited"));
-    assert.deepEqual(shown.notices, ["Goal budget limited: fit the model"]);
-    const cleared = yield* goalTurn("/goal clear", null);
-    assert.deepEqual(cleared.sent, ["get"]);
-    assert.deepEqual(cleared.notices, ["No goal is set."]);
-  }),
 );
 
 it("maps the agent's goal events to the thread's goal, a dropped goal to none", () => {

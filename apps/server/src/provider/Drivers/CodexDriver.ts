@@ -1,5 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { CodexSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { CodexSettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -7,9 +9,9 @@ import type * as Signature from "effect/crypto/Signature";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
@@ -17,8 +19,9 @@ import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
@@ -79,6 +82,7 @@ import type { ScientProviderDriver, ScientProviderInstance } from "../ScientProv
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeManualOnlyProviderMaintenanceCapabilities,
+  lookUpLatestVersion,
   makeCachedProviderMaintenanceResolution,
   makePackageManagedProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -105,6 +109,7 @@ import * as CodexInstallation from "../CodexInstallation.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { enabledSkillNames } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -176,9 +181,7 @@ function withCodexNativeLatestVersion(
       Effect.flatMap((response) => response.json),
       Effect.flatMap(Schema.decodeUnknownEffect(CodexNativeRelease)),
       Effect.map((release) => /^rust-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1] ?? null),
-      Effect.timeoutOption("4 seconds"),
-      Effect.map(Option.getOrNull),
-      Effect.orElseSucceed(() => null),
+      lookUpLatestVersion,
     ),
   };
 }
@@ -430,10 +433,8 @@ export const CodexDriver: ScientProviderDriver<
     );
     // SCIENT-FORK:END
 
+    const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
-      // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-      mcpSessionInjection: true,
-      // SCIENT-FORK:END
       instanceId,
       driver: DRIVER_KIND,
       checksVersionAtHandshake: true,
@@ -441,6 +442,7 @@ export const CodexDriver: ScientProviderDriver<
       viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(login.changed)),
       getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      hasNeedsOwnTurn: true,
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
       create: ({ createCodexAdapter }) =>
         createCodexAdapter(
@@ -460,6 +462,7 @@ export const CodexDriver: ScientProviderDriver<
               Effect.map((value) => value.models),
             ),
             compatibility: installation.compatibility,
+            skillNamesByCwd,
           },
         ),
     });
@@ -584,7 +587,12 @@ export const CodexDriver: ScientProviderDriver<
               launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
               cwd,
               environment: processEnv,
-            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
+            }).pipe(
+              Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
+              Effect.tap((skills) =>
+                Effect.sync(() => skillNamesByCwd.set(cwd, enabledSkillNames(skills))),
+              ),
+            ),
           ]).pipe(
             Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
             Effect.mapError(

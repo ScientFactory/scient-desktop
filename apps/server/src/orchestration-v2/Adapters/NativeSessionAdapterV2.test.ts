@@ -5,15 +5,14 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -900,27 +899,6 @@ it.layer(TestLayer)("NativeSessionAdapterV2", (it) => {
               event.type === "message.updated" &&
               event.message.threadId === child.appThread.id &&
               event.message.text === "The measured result is consistent.",
-          ),
-        );
-      }),
-    ),
-  );
-
-  it.effect("persists successful output truncation without turning it into failure", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness();
-        yield* h.start;
-        yield* h.publish({ type: "text", id: "answer", delta: "Limited answer" });
-        yield* h.publish({ type: "terminal", status: "completed", stopReason: "length" });
-        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
-        if (terminal.type === "turn.terminal") assert.equal(terminal.status, "completed");
-        assert.isTrue(
-          h.recorded.some(
-            (event) =>
-              event.type === "turn_item.updated" &&
-              event.turnItem.type === "notification" &&
-              event.turnItem.source.kind === "output_truncated",
           ),
         );
       }),

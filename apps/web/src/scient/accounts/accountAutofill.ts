@@ -1,21 +1,23 @@
 import {
   ACCOUNTS_PROTOCOL_12,
   ACCOUNTS_PROTOCOL_13,
-  DEFAULT_BROWSER_PROFILE_ID,
   ACCOUNTS_PROTOCOL_4,
   ACCOUNTS_PROTOCOL_6,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  ThreadId,
   type AccountId,
-  type DesktopLoginForm,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopLoginForm } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { automaticSignInOnHold, hujiTabLogin } from "@t3tools/shared/scientAccountSignIn";
 import { hujiEmail, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { readThreadPreviewState, whenPreviewTabClosed } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";

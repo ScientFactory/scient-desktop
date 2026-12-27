@@ -7,7 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { onTestFinished } from "vite-plus/test";
-import type { DesktopUpdateFact } from "@t3tools/contracts";
+import type { DesktopUpdateFact } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

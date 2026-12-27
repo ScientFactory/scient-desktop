@@ -3,7 +3,8 @@
  * and only Codex can read the account's list, so Scient asks the Codex instance on the agent's
  * Codex home and hands the agent the installed, turned-on ones unpacked in Codex's cache.
  */
-import { isCodexRemoteCatalogPlugin, type ProviderInstanceId } from "@t3tools/contracts";
+import { isCodexRemoteCatalogPlugin } from "@t3tools/contracts/scient/extensions";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";

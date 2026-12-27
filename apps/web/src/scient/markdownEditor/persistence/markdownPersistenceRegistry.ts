@@ -6,7 +6,6 @@ import {
   type DocumentHistoryPlan,
   type DocumentHistoryStepOptions,
   type DocumentPatchReconciliation,
-  type DocumentPersistenceCurrentReview,
   type DocumentPersistenceOptions,
   type DocumentReconciliation,
   type DocumentSourceChange,
@@ -23,7 +22,7 @@ import {
   type PrepareMarkdownExternalUpdate,
 } from "@scientfactory/scient-markdown";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentId, ProjectReadFileResult } from "@t3tools/contracts";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 
 import { randomUUID } from "~/lib/utils";
@@ -171,17 +170,11 @@ export interface MarkdownPersistenceLease {
     recoveryId: string,
     currentRevision: string | null,
   ) => Promise<boolean>;
-  readonly reviewRetainedCurrent: (
-    recoveryId: string,
-  ) => Promise<DocumentPersistenceCurrentReview | null>;
-  readonly reviewUnchangedRefusal: (currentRevision: string | null) => Promise<boolean>;
   readonly resolveWithLocal: (revision: string) => Promise<boolean>;
   readonly resolveWithDisk: () => Promise<boolean>;
   readonly resolveRestoredDraft: (choice: "keep" | "file") => Promise<boolean>;
   readonly restoreRecovery: () => boolean;
   readonly holdForRename: () => (() => void) | null;
-  /** Removes only a clean ordinary recovery copy; never a pending namespace intent. */
-  readonly settleRecoveryCopy?: () => Promise<boolean>;
   /**
    * Why this file's recovery copies are not being kept, or null while they
    * are. Changes once per episode and notifies `subscribe` listeners.
@@ -460,7 +453,6 @@ export class MarkdownPersistenceRegistry {
     | "read"
     | "readForReview"
     | "classifyFailure"
-    | "describeAttention"
     | "describeOutcome"
     | "resolve"
     | "persistAuthorizedCurrentReview"
@@ -516,7 +508,6 @@ export class MarkdownPersistenceRegistry {
       read: transport.read,
       ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
       ...(transport.resolve ? { resolve: transport.resolve } : {}),
-      ...(transport.describeAttention ? { describeAttention: transport.describeAttention } : {}),
       ...(transport.describeOutcome ? { describeOutcome: transport.describeOutcome } : {}),
     };
   }
@@ -1012,18 +1003,6 @@ export class MarkdownPersistenceRegistry {
       },
       recreateMissingCurrent: () =>
         whenNoInput(() => ownedEntry.coordinator.recreateMissingCurrent()),
-      reviewUnchangedRefusal: (currentRevision) =>
-        guarded(async () =>
-          this.finishRenameReview(
-            ownedEntry,
-            ownedEntry.pendingInput === null &&
-              (await ownedEntry.coordinator.reviewUnchangedRefusal(currentRevision)),
-          ),
-        ),
-      reviewRetainedCurrent: (recoveryId) =>
-        isActive() && ownedEntry.pendingInput === null
-          ? ownedEntry.coordinator.reviewRetainedCurrent(recoveryId)
-          : Promise.resolve(null),
       resolveRetainedAttention: (recoveryId, currentRevision) =>
         guarded(async () =>
           this.finishRenameReview(
@@ -1043,8 +1022,6 @@ export class MarkdownPersistenceRegistry {
         isActive() && ownedEntry.pendingInput === null
           ? ownedEntry.coordinator.holdForRename()
           : null,
-      settleRecoveryCopy: () =>
-        guarded(() => ownedEntry.checkpoint?.settle() ?? Promise.resolve(true)),
       beginMove: (destination) =>
         isActive() ? this.beginMove(ownedEntry, owner, destination, isActive) : null,
       registerExternalProjection: (prepare) => {
@@ -1063,18 +1040,6 @@ export class MarkdownPersistenceRegistry {
         if (isActive()) ownedEntry.coordinator.resumeExternalUpdates();
       },
     };
-  }
-
-  async flushWorkspace(environmentId: EnvironmentId, cwd: string): Promise<boolean> {
-    const entries = [...this.entries.values()].filter(
-      (entry) => entry.target.environmentId === environmentId && entry.target.cwd === cwd,
-    );
-    const outcomes = await Promise.all(
-      entries.map((entry) =>
-        entry.pendingInput === null ? entry.coordinator.flushNow() : Promise.resolve(false),
-      ),
-    );
-    return outcomes.every(Boolean);
   }
 
   flushTarget(target: MarkdownPersistenceTarget): Promise<boolean> {
@@ -1541,7 +1506,8 @@ if (!adopted.current)
 /** HMR and view remounts keep the same owner and the same scheduled transport lane. */
 export const markdownPersistenceRegistry = adopted.registry;
 /**
- * False only after a hot reload that left an older registry in charge. Formats
- * that registry would merge as Markdown stay read-only until the window reloads.
+ * False only after a hot reload that left an older registry in charge. Until the
+ * window reloads, formats that registry would merge as Markdown stay read-only
+ * and Markdown shows its source.
  */
 export const documentSessionIsCurrent = adopted.current;

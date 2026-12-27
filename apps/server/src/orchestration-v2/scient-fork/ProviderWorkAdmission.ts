@@ -1,12 +1,11 @@
 /** Provider-initiated work: a native generation the provider started on its own becomes a
  * run only while it still owns the thread's idle native thread, under the thread lock. */
-import {
-  CommandId,
-  ThreadId,
-  type OrchestrationV2Command,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ServerCommand,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";

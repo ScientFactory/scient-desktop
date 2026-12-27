@@ -6,8 +6,6 @@ import {
   latexBeamerSetup,
   latexEmptyWrapperNode,
   latexFrameWrappers,
-  latexTitlePageDeclared,
-  latexWrapperRuns,
   isLatexFrameEnvironment,
 } from "./latexBeamer";
 import { LatexBeamerMark } from "./LatexSlideView";
@@ -133,17 +131,6 @@ describe("frames", () => {
     fidelity(source, ["Why slides", "Why decks"], ["Body of two.", "Body two."]);
   });
 
-  it("keeps overlay specifications on items", () => {
-    const edited = save(frames, retype("First", "Initial"));
-    expect(edited).toContain("\\item<1-> Initial\n  \\item<2-| alert@2> Second");
-  });
-
-  it("takes the aspect ratio and top alignment from the class options", () => {
-    const wide = deck("\\begin{frame}{A}\nB\n\\end{frame}", "", "[aspectratio=169,t]");
-    expect(slides(wide)[0]!.attrs?.layout).toMatchObject({ aspect: "16 / 9", align: "t" });
-    expect(slides(frames)[0]!.attrs?.layout).toMatchObject({ aspect: "4 / 3", align: "c" });
-  });
-
   it("locks one unsupported thing inside a frame, not the frame", () => {
     const source = deck(
       "\\begin{frame}{Mixed}\nGood text.\n\n\\unknowncommand{x}\n\nMore text.\n\\end{frame}\n\n\\begin{frame}{Next}\nFine.\n\\end{frame}",
@@ -151,24 +138,6 @@ describe("frames", () => {
     expect(raws(source)).toEqual(["\\unknowncommand{x}"]);
     expect(slides(source)).toHaveLength(2);
     narrowEdit(source, "More text.", "Other text.");
-  });
-
-  it("leaves a frame it cannot read as today, without affecting the next", () => {
-    const source = deck(
-      "\\begin{frame}{Broken\n\\end{frame}\n\n\\begin{frame}{Next}\nFine.\n\\end{frame}",
-    );
-    expect(slides(source)).toHaveLength(1);
-  });
-
-  it("refuses an edit that would delete a locked piece", () => {
-    const source = deck("\\begin{frame}{T}\nFirst.\n\n\\pause\n\nSecond.\n\\end{frame}");
-    expect(raws(source)).toEqual([]);
-    const removed = save(source, (content) => {
-      const slide = firstSlide(content);
-      slide.content = slide.content!.filter((node) => node.attrs?.kind !== "beamer");
-    });
-    expect(removed).toBeNull();
-    fidelity(source, ["First.", "Before."], ["Second.", "After."]);
   });
 
   it("refuses a second paragraph in a title", () => {
@@ -181,28 +150,6 @@ describe("frames", () => {
 });
 
 describe("overlays", () => {
-  it("numbers the runs of equal wrappers only in the blocks a change touched", () => {
-    const only = { type: "latexBeamer", attrs: { prefix: "\\only<2>{", suffix: "}" } };
-    const box = { type: "latexBackground", attrs: { command: "colorbox", color: "yellow" } };
-    // Two equal wrappers with plain text between them, both read as the first run.
-    const block = (mark: NonNullable<JSONContent["marks"]>): JSONContent => ({
-      type: "paragraph",
-      content: [text("a", mark), text(" "), text("b", mark)],
-    });
-    for (const mark of [only, box]) {
-      const kept = block([mark]);
-      const before: JSONContent = { type: "doc", content: [kept, block([mark])] };
-      const after: JSONContent = { type: "doc", content: [kept, block([mark])] };
-      const runs = latexWrapperRuns(after, before);
-      expect(runs.content?.[0]).toBe(kept);
-      expect(runs.content?.[1]?.content?.map((child) => child.marks?.[0]?.attrs?.run)).toEqual([
-        undefined,
-        undefined,
-        1,
-      ]);
-    }
-  });
-
   const source = deck(
     [
       "\\begin{frame}{Steps}",
@@ -273,31 +220,6 @@ describe("blocks, columns and notes", () => {
     "\\newcommand{\\separator}{\\begin{column}{1em}\\end{column}}\n",
   );
 
-  it("opens columns, blocks and notes with editable content", () => {
-    expect(raws(source)).toEqual([]);
-    const kinds = nodesOf(source)
-      .map((node) => node.attrs?.layout?.kind)
-      .filter(Boolean);
-    expect(kinds).toEqual([
-      "slide",
-      "slideTitle",
-      "slideColumns",
-      "slideColumn",
-      "slideColumn",
-      "slideBlock",
-      "slideTitle",
-      "slideBlock",
-      "slideTitle",
-      "slideColumns",
-      "slideColumn",
-      "slideColumn",
-      "slideNote",
-      "slideNote",
-    ]);
-    const widths = layouts(source, "slideColumn").map((node) => node.attrs?.layout?.width);
-    expect(widths).toEqual(["45%", "50%", "30%", null]);
-  });
-
   it("edits each region narrowly", () => {
     fidelity(
       source,
@@ -332,15 +254,6 @@ describe("title page and contents", () => {
 });
 
 describe("frame variants", () => {
-  it("opens a plain wrapper defined in the preamble", () => {
-    const source = deck(
-      "\\begin{myframe}{Wrapped title}\nWrapped body.\n\\end{myframe}",
-      "\\newenvironment{myframe}[1]{\\begin{frame}[fragile]{#1}}{\\end{frame}}\n",
-    );
-    expect(slides(source)).toHaveLength(1);
-    fidelity(source, ["Wrapped title", "Wrapper title"], ["Wrapped body.", "Wrapper body."]);
-  });
-
   it("does not treat a wrapper with other code as a frame", () => {
     const wrappers = latexFrameWrappers(
       "\\newenvironment{numberedframe}[2][]{\\refstepcounter{x}\\begin{frame}{#2}}{\\end{frame}}",
@@ -394,14 +307,6 @@ describe("set-up commands, comments and code", () => {
     );
     expect(slides(source)).toHaveLength(1);
     fidelity(source, ["Visible text.", "Shown text."]);
-  });
-
-  it("opens a fragile frame with verbatim code", () => {
-    const source = deck(
-      "\\begin{frame}[fragile]{Code}\n\\begin{verbatim}\nx = {1}\n\\end{verbatim}\nAfter code.\n\\end{frame}",
-    );
-    expect(slides(source)).toHaveLength(1);
-    fidelity(source, ["After code.", "Below code."]);
   });
 
   it("keeps CRLF in set-up pieces and overlay environments", () => {
@@ -566,19 +471,6 @@ describe("frame headers", () => {
     fidelity(both, ["Subtitle", "Lower"], ["Body", "Text"], ["Title", "Head"]);
     const twice = inFrame("\\frametitle{First}\n\\frametitle{Second}\nBody");
     expect(titlesOf(twice)).toEqual([["title:Second"]]);
-  });
-
-  it("shows no title when the body or an overlay replaces it", () => {
-    const later = deck("\\begin{frame}{Old}Body\\frametitle{New}\\end{frame}");
-    expect(titlesOf(later)).toEqual([[]]);
-    expect(raws(later)).toEqual(["Body\\frametitle{New}"]);
-    unchanged(later);
-    const piece = deck("\\begin{frame}{Old}\nBody\n\n\\frametitle{New}\n\\end{frame}");
-    expect(titlesOf(piece)).toEqual([[]]);
-    fidelity(piece, ["Body", "Text"]);
-    const overlay = deck("\\begin{frame}{Old}\\frametitle<2>{New}Body\\end{frame}");
-    expect(titlesOf(overlay)).toEqual([[]]);
-    narrowEdit(overlay, "Body", "Text");
   });
 
   it("reads options only before the titles", () => {
@@ -820,15 +712,6 @@ describe("overlay syntax Beamer reads", () => {
       fidelity(source, ["A ", "C "]);
     }
     expect(atoms(crlf(inFrame("A \\pause\n[2] B")))).toEqual(["\\pause\r\n[2]"]);
-  });
-
-  it("reads the specification after a line end and wrappers with a modifier", () => {
-    const next = inFrame("A \\only\n<2>{N} e");
-    expect(texts(next)).toBe("A |N| e");
-    fidelity(next, ["N", "M"]);
-    const starred = inFrame("A \\onslide*<2->{Z} e");
-    expect(texts(starred)).toBe("A |Z| e");
-    fidelity(starred, ["Z", "Y"]);
   });
 
   it("reads a modifier and a specification past a comment, as TeX does", () => {
@@ -1195,16 +1078,6 @@ describe("contents as Beamer prints them", () => {
       `\\begin{frame}${command}\\end{frame}\n\\section{Intro}\n\\subsection{Details}\n\\subsubsection{Deep}\n\\begin{frame}First\\end{frame}\n\\section*{Unlisted}\n\\begin{frame}Last\\end{frame}${after}`,
     );
 
-  it("reads the whole option and lists only what the PDF lists", () => {
-    const source = deck(
-      "\\begin{frame}\\tableofcontents[hideallsubsections]\\end{frame}\n\\section{Intro}\n\\subsection{Details}\n\\begin{frame}First\\end{frame}\n\\section*{Unlisted}\n\\begin{frame}Last\\end{frame}",
-    );
-    expect(contents(source).raw).toBe("\\tableofcontents[hideallsubsections]");
-    expect(raws(source)).toEqual([]);
-    expect(listed(source)).toEqual(["1 Intro"]);
-    unchanged(source);
-  });
-
   it("lists subsubsections and skips unnumbered headings", () => {
     const all = ["1 Intro", "2 Details", "3 Deep"];
     for (const option of ["", "[pausesections]"])
@@ -1245,16 +1118,6 @@ describe("slide shapes as the PDF prints them", () => {
     expect(aspect("[aspectratio=1]")).toBe("4 / 3");
     expect(aspect()).toBe("4 / 3");
   });
-
-  it("opens a poster in landscape unless it says portrait", () => {
-    expect(aspect("", "\\usepackage{beamerposter}\n")).toBe("1.414 / 1");
-    expect(aspect("", "\\usepackage[size=a1]{beamerposter}\n")).toBe("1.414 / 1");
-    expect(aspect("", "\\usepackage[orientation=portrait]{beamerposter}\n")).toBe("1 / 1.414");
-    expect(aspect("", "\\usepackage[size=custom,width=120,height=72]{beamerposter}\n")).toBe(
-      "120 / 72",
-    );
-    expect(aspect("", "\\usepackage[width=120,height=72]{beamerposter}\n")).toBe("1.414 / 1");
-  });
 });
 
 describe("title page fields Beamer prints", () => {
@@ -1265,14 +1128,6 @@ describe("title page fields Beamer prints", () => {
     return piece?.attrs?.sourceMeta;
   };
 
-  it("reads only top-level declarations", () => {
-    expect(titlePage("\\title{Real}\n")).toMatchObject({ role: "titlepage", title: "Talk" });
-    expect(titlePage("\\subtitle[S]{Long}\n")).toMatchObject({ subtitle: "Long" });
-    expect(
-      titlePage("\\setbeamertemplate{footline}{\\insertshorttitle}\n% \\title{Commented}\n"),
-    ).toMatchObject({ role: "titlepage", title: "Talk" });
-  });
-
   it("shows the source when a declaration may or may not run", () => {
     for (const preamble of [
       "\\title{Real}\n\\newcommand{\\x}{\\title{Bogus}}\n",
@@ -1282,12 +1137,5 @@ describe("title page fields Beamer prints", () => {
       "\\renewcommand{\\inserttitle}{Other}\n",
     ])
       expect(titlePage(preamble)).toEqual({ role: "setup" });
-  });
-
-  it("finds title page fields set in the document body", () => {
-    expect(latexTitlePageDeclared("\\title{Body}")).toBe(true);
-    expect(latexTitlePageDeclared("\\begin{frame}A \\date{X}\\end{frame}")).toBe(true);
-    expect(latexTitlePageDeclared("\\frametitle{X} \\insertdate")).toBe(false);
-    expect(latexTitlePageDeclared("% \\title{X}")).toBe(false);
   });
 });

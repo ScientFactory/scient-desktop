@@ -90,7 +90,7 @@ function executableNames(platform: NodeJS.Platform) {
 }
 
 /** FFprobe beside a configured absolute FFmpeg, as transcription already looks for it. */
-export function configuredTools(value: string | undefined): MediaToolPaths | null {
+function configuredTools(value: string | undefined): MediaToolPaths | null {
   const ffmpeg = value?.trim();
   if (!ffmpeg) return null;
   const sibling = ffmpeg.replace(/ffmpeg(\.exe)?$/iu, "ffprobe$1");
@@ -103,7 +103,7 @@ export function configuredTools(value: string | undefined): MediaToolPaths | nul
 }
 
 /** `ffmpeg -version` starts with the program's name and the pinned release. */
-export function reportsRelease(stdout: string, program: string, release: string): boolean {
+function reportsRelease(stdout: string, program: string, release: string): boolean {
   return stdout.startsWith(`${program} version ${release} `);
 }
 

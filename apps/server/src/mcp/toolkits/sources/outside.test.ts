@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { initializeScientProject } from "@scientfactory/project-init";
@@ -23,18 +23,17 @@ import {
   importScientSource,
   readSourceImportParts,
 } from "@scientfactory/scient-sources/store";
-import {
-  EnvironmentId,
-  ProjectId,
-  type AuthMcpClientAccess,
-  type Project,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { Project } from "@t3tools/contracts/project";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";

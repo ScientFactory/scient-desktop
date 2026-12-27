@@ -3,7 +3,7 @@ import {
   type FeedbackPreparation,
   type FeedbackScreen,
   type FeedbackSubmitResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/feedback";
 import { useLocation } from "@tanstack/react-router";
 import {
   CameraIcon,

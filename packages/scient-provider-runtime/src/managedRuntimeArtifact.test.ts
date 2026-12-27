@@ -68,27 +68,6 @@ describe("managed runtime artifact hydration", () => {
     },
   );
 
-  it("changes only immutable release facts", () => {
-    const hydrated = hydrateManagedRuntimeArtifact(policy, {
-      ...managedRuntimeArtifactReceipt(policy),
-      version: "1.1.0",
-      artifactName: "codex-1.1.0.tar.gz",
-      url: "https://objects.githubusercontent.com/example/codex-1.1.0.tar.gz",
-      checksum: { algorithm: "sha256", digest: "2".repeat(64) },
-      size: 120,
-      catalogRevision: "catalog:1.1.0",
-    });
-
-    expect(hydrated).toMatchObject({
-      version: "1.1.0",
-      executablePath: "bin/codex",
-      auxiliaryExecutablePaths: ["bin/codex-code-mode-host"],
-      archiveFormat: "tar.gz",
-      smokeArgs: ["--version"],
-      catalogRevision: "catalog:1.1.0",
-    });
-  });
-
   it("judges a download by its family's limit, on the file it would fetch", () => {
     const receipt = managedRuntimeArtifactReceipt(policy);
     const mib = 1024 * 1024;

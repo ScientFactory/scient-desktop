@@ -1,12 +1,12 @@
 import { msg } from "gt-i18n"; // SCIENT-FORK
 import {
-  AuthSessionState, // SCIENT-FORK: also a schema, to recognize an unauthenticated answer.
-  clientRpcRequiredScopes,
+  AuthSessionState,
   type EnvironmentAuthorizationError,
-  type EnvironmentId,
-  type ServerConfig,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, SupervisorConnectionState } from "../connection/model.ts";

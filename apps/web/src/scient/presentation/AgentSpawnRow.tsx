@@ -1,6 +1,7 @@
 import { T, useGT, useMessages } from "gt-react";
 import { memo, type ComponentType, type ReactElement, type ReactNode } from "react";
-import type { OrchestrationV2TurnItem, RunId } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isActiveSubagentStatus,
   projectedSubagentsToRuntime,

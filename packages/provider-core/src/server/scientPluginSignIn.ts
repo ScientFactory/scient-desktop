@@ -2,10 +2,10 @@
 // session's notice offered. Re-exported from ProviderAdapter.ts; only Antigravity implements it.
 import type {
   OrchestrationV2PluginSignIn,
-  OrchestrationV2ProviderThread,
   PluginSignInError,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/pluginSignIn";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as Effect from "effect/Effect";
 
 export interface ScientPluginSignInRuntime {

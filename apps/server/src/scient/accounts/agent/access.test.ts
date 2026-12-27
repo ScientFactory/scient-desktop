@@ -1,14 +1,12 @@
 import {
   AccountId,
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  ProjectId,
-  ThreadId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSummary,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";

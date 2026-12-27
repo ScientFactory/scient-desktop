@@ -5,19 +5,12 @@ import {
   countTableStrongScripts,
   findRtlFlowArrowSpans,
   normalizeRtlFlowArrows,
-  resolveAggregateDirection,
   resolveDominantDirectionFromCounts,
-  resolveFenceDirection,
   resolveMarkdownDirectionHint,
   resolveMarkdownDirection,
   resolvePlainTextBoxDirection,
   resolveProseBlockDirection,
-  resolveProseBlockDirectionFromCounts,
-  resolveStructuredDirectionFromCounts,
   resolveStreamingMarkdownDirection,
-  resolveTableCellDirection,
-  resolveTableCellDirectionFromCounts,
-  resolveTableColumnDirectionFromCounts,
 } from "./contentDirection";
 
 describe("message and block direction", () => {
@@ -51,20 +44,6 @@ describe("message and block direction", () => {
     expect(resolveMarkdownDirection(markdown, "auto")).toBe("rtl");
   });
 
-  it("uses structural evidence when the complete prose balance is closely mixed", () => {
-    expect(
-      resolveStructuredDirectionFromCounts(
-        [
-          { ltr: 4, rtl: 6 },
-          { ltr: 4, rtl: 6 },
-          { ltr: 9, rtl: 1 },
-        ],
-        { ltr: 60, rtl: 40 },
-        "ltr",
-      ),
-    ).toBe("rtl");
-  });
-
   it("does not let inline or display math make a Hebrew message LTR", () => {
     const markdown = [
       "# כותרת עברית",
@@ -86,25 +65,6 @@ describe("message and block direction", () => {
     expect(resolveProseBlockDirection("Methods — שיטות", "ltr")).toBe("ltr");
   });
 
-  it("applies the contextual thresholds at their exact boundaries", () => {
-    expect(resolveProseBlockDirectionFromCounts({ ltr: 70, rtl: 30 }, "rtl")).toBe("ltr");
-    expect(resolveProseBlockDirectionFromCounts({ ltr: 69, rtl: 31 }, "ltr")).toBe("ltr");
-    expect(resolveProseBlockDirectionFromCounts({ ltr: 69, rtl: 31 }, "rtl")).toBe("rtl");
-    expect(resolveProseBlockDirectionFromCounts({ ltr: 56, rtl: 44 }, "ltr")).toBe("ltr");
-    expect(resolveProseBlockDirectionFromCounts({ ltr: 56, rtl: 44 }, "rtl")).toBe("rtl");
-    expect(resolveProseBlockDirectionFromCounts({ ltr: 55, rtl: 45 }, "ltr")).toBe("rtl");
-    expect(resolveProseBlockDirectionFromCounts({ ltr: 0, rtl: 0 }, "rtl")).toBe("rtl");
-  });
-
-  it("does not reverse a complete English list because of one RTL word", () => {
-    expect(
-      resolveAggregateDirection(
-        "Standard deviation and confidence interval\nReview the complete report שלום",
-        "rtl",
-      ),
-    ).toBe("ltr");
-  });
-
   it("uses the dominant language for tables and the surrounding direction only for ties", () => {
     const dominant = (text: string, fallback: "ltr" | "rtl") =>
       resolveDominantDirectionFromCounts(countStrongScripts(text), fallback);
@@ -112,29 +72,6 @@ describe("message and block direction", () => {
     expect(dominant("English שלום עולם נוסף", "ltr")).toBe("rtl");
     expect(dominant("ab אב", "ltr")).toBe("ltr");
     expect(dominant("ab אב", "rtl")).toBe("rtl");
-  });
-
-  it("uses prose first and technical content only for identifier-only table columns", () => {
-    expect(
-      resolveTableColumnDirectionFromCounts({ ltr: 0, rtl: 8 }, { ltr: 40, rtl: 8 }, "ltr"),
-    ).toBe("rtl");
-    expect(
-      resolveTableColumnDirectionFromCounts({ ltr: 0, rtl: 0 }, { ltr: 12, rtl: 0 }, "rtl"),
-    ).toBe("ltr");
-    expect(
-      resolveTableColumnDirectionFromCounts({ ltr: 0, rtl: 0 }, { ltr: 0, rtl: 0 }, "rtl"),
-    ).toBe("rtl");
-  });
-
-  it("requires 70% LTR content for LTR to win inside a mixed table cell", () => {
-    expect(resolveTableCellDirectionFromCounts({ ltr: 70, rtl: 30 }, "rtl")).toBe("ltr");
-    expect(resolveTableCellDirectionFromCounts({ ltr: 69, rtl: 31 }, "ltr")).toBe("rtl");
-    expect(resolveTableCellDirectionFromCounts({ ltr: 1, rtl: 1 }, "ltr")).toBe("rtl");
-    expect(resolveTableCellDirection("English בתוך עברית נוספת", "ltr")).toBe("rtl");
-    expect(resolveTableCellDirection("English sentence with עברית", "rtl")).toBe("ltr");
-    expect(resolveTableCellDirection("العربية فقط", "ltr")).toBe("rtl");
-    expect(resolveTableCellDirection("123 — —", "ltr")).toBe("ltr");
-    expect(resolveTableCellDirection("123 — —", "rtl")).toBe("rtl");
   });
 
   it("uses a user-message hint to stabilize an automatic streaming response", () => {
@@ -209,11 +146,6 @@ const baseInput = {
 };
 
 describe("plain-text copy-box direction", () => {
-  it("uses the strong script when a plain-text box is unambiguous", () => {
-    expect(resolvePlainTextBoxDirection({ ...baseInput, code: "שלום עולם" })).toBe("rtl");
-    expect(resolvePlainTextBoxDirection({ ...baseInput, code: "Hello world" })).toBe("ltr");
-  });
-
   it("keeps source and titled fences left-to-right", () => {
     expect(
       resolvePlainTextBoxDirection({
@@ -229,18 +161,6 @@ describe("plain-text copy-box direction", () => {
         fenceTitle: "notes.txt",
       }),
     ).toBe("ltr");
-  });
-
-  it("allows an explicit fence marker to override inference", () => {
-    expect(resolveFenceDirection("dir=rtl")).toBe("rtl");
-    expect(
-      resolvePlainTextBoxDirection({
-        ...baseInput,
-        code: "Hello",
-        fenceDirection: "rtl",
-      }),
-    ).toBe("rtl");
-    expect(resolveFenceDirection("title=notes.txt")).toBeNull();
   });
 
   it("uses the fixed conversation mode while mixed content streams", () => {

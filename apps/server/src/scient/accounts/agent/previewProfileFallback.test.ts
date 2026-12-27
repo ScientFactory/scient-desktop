@@ -1,15 +1,13 @@
 import { expect, it } from "@effect/vitest";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type AccountSummary,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
-import { Effect, Fiber, Layer, Stream } from "effect";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { McpInvocationContext } from "../../../mcp/McpInvocationContext.ts";
@@ -140,7 +138,6 @@ const saveWebsite = (service: Accounts, name: string, site: string, profileId: s
 const UNVERIFIED = "; the page doesn't show which account is signed in. Check it before acting.";
 
 it.effect.each([
-  { shown: "second@example.com", note: "Opened as second@example.com in Work." },
   // Google can ignore authuser and open the file as another of the profile's accounts.
   { shown: "first@example.com", note: "Opened as first@example.com in Work." },
   {

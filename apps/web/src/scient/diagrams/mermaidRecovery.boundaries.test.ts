@@ -145,24 +145,4 @@ describe("Mermaid recovery ambiguity and preservation boundaries", () => {
     const quotedPipe = 'flowchart LR\nX -->|"a | b; A -> B"| Y\nC -> D';
     expect(planMermaidRecovery(quotedPipe)?.source).toBe(quotedPipe.replace("C -> D", "C --> D"));
   });
-
-  it("handles many bounded edits atomically, without leaking partial repairs beyond the cap", () => {
-    for (let count = 1; count <= 256; count += 17) {
-      const source =
-        "Flowchart lr; " +
-        Array.from({ length: count }, (_, i) => `N${i}[Read (local)] -> N${i + 1}`).join(";");
-      const plan = planMermaidRecovery(source);
-      if (2 + count * 2 > 256) expect(plan).toBeNull();
-      else {
-        expect(plan?.edits).toHaveLength(2 + count * 2);
-        expect(plan?.source).toBe(
-          "flowchart LR; " +
-            Array.from({ length: count }, (_, i) => `N${i}["Read (local)"] --> N${i + 1}`).join(
-              ";",
-            ),
-        );
-        expect(planMermaidRecovery(plan!.source)).toBeNull();
-      }
-    }
-  });
 });

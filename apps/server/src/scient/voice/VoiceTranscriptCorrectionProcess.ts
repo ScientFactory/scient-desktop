@@ -1,8 +1,8 @@
-import { VoiceTranscriptCorrectionError } from "@t3tools/contracts";
+import { VoiceTranscriptCorrectionError } from "@t3tools/contracts/voice";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { ChildProcess } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const MAX_PROVIDER_STDOUT_CHARS = 64 * 1024;

@@ -6,7 +6,7 @@ import type {
   WhatsAppSendResult,
   WhatsAppStatus,
   WhatsAppToolError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/whatsapp";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";

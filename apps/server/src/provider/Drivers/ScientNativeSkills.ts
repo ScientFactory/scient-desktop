@@ -2,11 +2,8 @@
  * Edit only the provider-owned skill setting, preserving unrelated bytes and replacing atomically
  * through a sibling temporary file.
  */
-import type {
-  ClaudeSettings,
-  ServerProviderSkill,
-  ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
+import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

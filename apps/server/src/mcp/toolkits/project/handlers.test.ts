@@ -4,19 +4,12 @@ import * as DateTime from "effect/DateTime";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  EventId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type ModelSelection,
-  type OrchestrationV2ThreadShell,
-  type RuntimeMode,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -52,6 +45,8 @@ const clientLaunchHarness = (input: {
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
+  /** The environment's default model, for a project without its own, turned off in the model list. */
+  readonly hiddenEnvironmentModel?: ModelSelection;
   readonly defaultAutoPull?: boolean;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
@@ -70,7 +65,10 @@ const clientLaunchHarness = (input: {
     instanceId: ProviderInstanceId.make("claudeAgent"),
     model: "claude-opus",
   };
-  const projectDefaultModel = input.overrideModel === undefined ? modelSelection : null;
+  const projectDefaultModel =
+    input.overrideModel === undefined && input.hiddenEnvironmentModel === undefined
+      ? modelSelection
+      : null;
   const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
 
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -85,6 +83,17 @@ const clientLaunchHarness = (input: {
     },
     settings: {
       fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.hiddenEnvironmentModel === undefined
+        ? {}
+        : {
+            defaultModelSelection: input.hiddenEnvironmentModel,
+            providerModelPreferences: {
+              [input.hiddenEnvironmentModel.instanceId]: {
+                hiddenModels: [input.hiddenEnvironmentModel.model],
+                modelOrder: [],
+              },
+            },
+          }),
       ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
@@ -1130,6 +1139,42 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
   ),
 );
 
+it.effect("a client's launch passes over a hidden environment default", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        hiddenEnvironmentModel: { instanceId, model: "claude-opus" },
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: ["claude-opus", "claude-sonnet"].map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              capabilities: null,
+            })),
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      yield* call("scient_thread_launch", { projectId, title: "Hidden default" });
+      expect(launched[0]?.modelSelection).toEqual({ instanceId, model: "claude-sonnet" });
+    }),
+  ),
+);
+
 it.effect("an agent cannot delete the built-in scratch project, even with force", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1169,3 +1214,60 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
     }),
   ),
 );
+
+// SCIENT-FORK:START — a listed model can be known not to run.
+it.effect("a client's launch skips a default known not to run, and refuses to be given one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("scient");
+      const gone = { instanceId, model: "ollama/llama" };
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        overrideModel: gone,
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("scient"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "unknown", required: false },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: [
+              {
+                slug: "ollama/llama",
+                name: "Llama",
+                isCustom: false,
+                capabilities: null,
+                unavailableReason: "Signed out.",
+              },
+              { slug: "ollama/qwen", name: "Qwen", isCustom: false, capabilities: null },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+
+      yield* call("scient_thread_launch", { projectId, title: "Fix" });
+      expect(launched.map((launch) => launch.modelSelection)).toEqual([
+        { instanceId, model: "ollama/qwen" },
+      ]);
+
+      const refused = yield* call("scient_thread_launch", {
+        projectId,
+        title: "Fix",
+        modelSelection: gone,
+      });
+      expect(refused.at(-1)?.result).toMatchObject({
+        code: "model_unavailable",
+        message: expect.stringContaining("Signed out."),
+      });
+      expect(launched).toHaveLength(1);
+    }),
+  ),
+);
+// SCIENT-FORK:END

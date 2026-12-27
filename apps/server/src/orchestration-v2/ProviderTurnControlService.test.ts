@@ -1,23 +1,24 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
 import { assert, it } from "@effect/vitest";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ModelSelection,
   MessageId,
   NodeId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -137,13 +138,17 @@ function layerProjectionStore(
     ProjectionStore.ProjectionStoreV2.of({
       apply: () => Effect.void,
       applyStoredEvents: () => Effect.void,
+      endDeletedThreadProviderWork: Effect.die("unused endDeletedThreadProviderWork"),
       getPendingHandoffSnapshot: () => Effect.die("unexpected handoff"),
       getNodeErrorItems: () => Effect.succeed([]),
+      listIdleAppOwnedChildThreadIds: () => Effect.die("unused listIdleAppOwnedChildThreadIds"),
+      hasRunForDelegatedTask: () => Effect.die("unused hasRunForDelegatedTask"),
       findWelcomeThreadId: () => Effect.die("unexpected bootstrap"),
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),
       getOpenRemoteDelegatedTasks: Effect.die("unused getOpenRemoteDelegatedTasks"),
       getAgentAwarenessSnapshot: () => Effect.die("unused awareness snapshot"),
+      listGuestShares: () => Effect.die("unused listGuestShares"),
       getShellSnapshot: () => Effect.die("unused getShellSnapshot"),
       getRestoreIsolationThreads: () => Effect.die("unused getRestoreIsolationThreads"),
       listActiveSubagentThreadIds: () => Effect.die("unused listActiveSubagentThreadIds"),
@@ -180,7 +185,7 @@ function layerProjectionStore(
       getBoundedHandoffItems: () => Effect.die("unused"),
       sumTurnStartHistory: () => Effect.die("unused"),
       getTurnStartHistory: () => Effect.die("unused"),
-      getNativeHistoryEstimates: () => Effect.die("unused native estimate"),
+      sumNativeHistoryEstimates: () => Effect.die("unused native estimate"),
       getProviderSwitchHistory: () => Effect.die("unused"),
       getInheritedBackgroundTurnItems: () => Effect.die("unused"),
       getRuntimeRecoveryProjection: () => Effect.die("unused getRuntimeRecoveryProjection"),

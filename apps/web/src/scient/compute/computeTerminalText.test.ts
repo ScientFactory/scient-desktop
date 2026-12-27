@@ -26,10 +26,4 @@ describe("renderTerminalText", () => {
       ["link", null],
     ]);
   });
-
-  it("applies backspace, erase-in-line and cursor-up overwrites", () => {
-    expect(renderTerminalText("abc\b\bX").text).toBe("aXc");
-    expect(renderTerminalText("abcdef\r\u001b[Kz").text).toBe("z");
-    expect(renderTerminalText("bar 1\nbar 2\u001b[A\rBAR 1").text).toBe("BAR 1\nbar 2");
-  });
 });

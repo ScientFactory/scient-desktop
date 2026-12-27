@@ -1,11 +1,8 @@
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  AuthPreviewOperateScope,
-  type DesktopPreviewBridge,
-  type DesktopPreviewOpenLinkEvent,
-  type EnvironmentId,
-  FILL_PREVIEW_VIEWPORT,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopPreviewBridge, DesktopPreviewOpenLinkEvent } from "@t3tools/contracts/ipc";
+import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts/preview";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { type ComponentProps, useState } from "react";
@@ -37,7 +34,7 @@ import { previewRuntimeTabId } from "./previewRuntimeTabId";
 import { hostsPreviewTab, PreviewWindowHost } from "../scient/multiWindow/PreviewWindowHost";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained.
-import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts";
+import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts/ipc";
 import { noteGoogleSignInBlocked, noteTabState } from "../scient/accounts/googleSignInBlocked";
 // SCIENT-FORK:END
 

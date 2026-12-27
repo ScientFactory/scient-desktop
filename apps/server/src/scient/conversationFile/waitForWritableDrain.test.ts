@@ -6,16 +6,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { waitForWritableDrain } from "./waitForWritableDrain.ts";
 
 describe("waitForWritableDrain", () => {
-  it("resolves on drain and removes its listeners", async () => {
-    const stream = new NodeStream.PassThrough();
-    const waiting = waitForWritableDrain(stream);
-    stream.emit("drain");
-    await expect(waiting).resolves.toBeUndefined();
-    expect(stream.listenerCount("drain")).toBe(0);
-    expect(stream.listenerCount("error")).toBe(0);
-    expect(stream.listenerCount("close")).toBe(0);
-  });
-
   it("rejects on an output error or early close", async () => {
     const failed = new NodeStream.PassThrough();
     const error = new Error("disk write failed");

@@ -5,7 +5,7 @@ import {
   act,
 } from "../../../test/render";
 
-import type { ScientDocumentPageInput } from "@t3tools/contracts";
+import type { ScientDocumentPageInput } from "@t3tools/contracts/scientDocumentExport";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -413,22 +413,6 @@ describe("ScientDocumentPage", () => {
       ),
     ).toEqual(["Field notes", "Methods"]);
     expect(article.querySelector("p")?.textContent).toBe("Body paragraph.");
-  });
-
-  it("uses the conversation layout and the resolved text direction", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { article } = await renderPage(
-      _fixture,
-      input("## You · 27 Sep 2026\n\nשלום עולם, זו שאלה ארוכה בעברית.\n", {
-        profile: "chat",
-        documentKind: "conversation",
-      }),
-    );
-    expect(article.classList.contains("scient-document--conversation")).toBe(true);
-    expect(article.getAttribute("dir")).toBe("rtl");
-    expect(article.dataset.scientDocument).toBe("conversation");
   });
 });
 

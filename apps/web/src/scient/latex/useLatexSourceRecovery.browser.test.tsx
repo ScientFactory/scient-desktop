@@ -7,7 +7,7 @@ import {
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   MarkdownPersistenceRegistry,
   keepBothVersions,

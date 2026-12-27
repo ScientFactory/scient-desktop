@@ -12,7 +12,8 @@ import {
   type RefObject,
   type ComponentProps,
 } from "react";
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
   collectAssistantCitations,
   expandAssistantCitationsForProvider,

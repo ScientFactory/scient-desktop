@@ -1,4 +1,4 @@
-import { PHONON_VOICE_CATALOGUE_URL } from "@t3tools/contracts";
+import { PHONON_VOICE_CATALOGUE_URL } from "@t3tools/contracts/scient/phononVoiceCatalogue";
 
 export const PHONON_CHECKPOINT_REVISION = "92741c5b07d085ff840e26fea8ce43110b87852f";
 const checkpoint =

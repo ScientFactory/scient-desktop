@@ -114,6 +114,7 @@ describe("resolveSourceIdentifier", () => {
       expect(request).toHaveBeenCalledTimes(1);
     }
   });
+
   it("keeps a titled DOI response at the deadline while the optional lookup is pending", async () => {
     const result = await resolveSourceIdentifier(doi, {
       deadlineMs: 50,
@@ -337,12 +338,6 @@ describe("resolveSourceIdentifier", () => {
     expect([candidate.type, candidate.customType]).toEqual(["other", "standard"]);
   });
 
-  it("prefers the DOI when a source also has a PMID", async () => {
-    const request = vi.fn<MetadataRequest>(respond(404, ""));
-    await resolveSourceIdentifier([...pmid, ...doi], { request });
-    expect(request.mock.calls[0]?.[0].host).toBe("doi.org");
-  });
-
   it("maps a PubMed summary into source metadata", async () => {
     const request = vi.fn<MetadataRequest>(
       respond(200, {
@@ -426,6 +421,10 @@ describe("titlesAgree", () => {
       agree: false,
     },
     { claimed: "On the", resolved: "Measured outcomes", agree: false },
+    { claimed: "CO2 transport", resolved: "CO<sub>2</sub> transport.", agree: true },
+    { claimed: "CO 2 transport", resolved: "CO<sub>2</sub> transport.", agree: true },
+    { claimed: "CO2 transport", resolved: "H<sub>2</sub> transport.", agree: false },
+    { claimed: "Dose: 1.0 mg", resolved: "Dose: 10 mg", agree: false },
   ])("$claimed vs $resolved -> $agree", ({ claimed, resolved, agree }) => {
     expect(titlesAgree(claimed, resolved)).toBe(agree);
   });

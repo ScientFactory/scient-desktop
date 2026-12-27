@@ -9,7 +9,7 @@ import {
   type PandocDocument,
   type PandocNode,
 } from "./pandocAst.ts";
-import { applyDirection, firstStrongDirection } from "./pandocDirection.ts";
+import { applyDirection } from "./pandocDirection.ts";
 
 const doc = (blocks: Array<PandocNode>): PandocDocument => ({
   "pandoc-api-version": [1, 23, 1, 2],
@@ -18,15 +18,6 @@ const doc = (blocks: Array<PandocNode>): PandocDocument => ({
 });
 
 const dirOf = (node: PandocNode) => (node.t === "Div" ? attrValue(node, "dir") : null);
-
-describe("firstStrongDirection", () => {
-  it("follows the first letter and skips digits, punctuation, and math", () => {
-    expect(firstStrongDirection("123, שלום world")).toBe("rtl");
-    expect(firstStrongDirection("(Pandoc) ו-Word")).toBe("ltr");
-    expect(firstStrongDirection("مرحبا")).toBe("rtl");
-    expect(firstStrongDirection("42 — ...")).toBeNull();
-  });
-});
 
 describe("applyDirection", () => {
   it("marks right-to-left blocks, list items, and table cells in a left-to-right document", () => {

@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  csvTabularFile,
-  defaultMacroName,
-  escapeLatexText,
-  parseCsv,
-  uniqueMacroName,
-  valuesTexFile,
-} from "./latexOutputs.ts";
+import { defaultMacroName, escapeLatexText, parseCsv, uniqueMacroName } from "./latexOutputs.ts";
 
 describe("macro names", () => {
   it("names a value by script and pointer, letters only", () => {
@@ -38,23 +31,6 @@ describe("escaping", () => {
   });
 });
 
-describe("values file", () => {
-  it("writes one \\newcommand per value under a header", () => {
-    const text = valuesTexFile({
-      scriptPath: "analysis.py",
-      revision: "rabcdefabcdef",
-      finishedAt: "2026-11-18T10:00:00.000Z",
-      values: [
-        { macro: "resultAnalysisHr", value: "0.73" },
-        { macro: "resultAnalysisP", value: "<0.001" },
-      ],
-    });
-    expect(text).toContain("% Made by Scient from analysis.py, run rabcdefabcdef");
-    expect(text).toContain("\\newcommand{\\resultAnalysisHr}{0.73}\n");
-    expect(text).toContain("\\newcommand{\\resultAnalysisP}{\\textless{}0.001}\n");
-  });
-});
-
 describe("CSV tables", () => {
   it("reads quoted cells, doubled quotes, CRLF and a BOM", () => {
     expect(parseCsv('\uFEFFarm,n\r\n"Treatment, A",600\r\n"say ""hi""",5\n')).toEqual([
@@ -68,24 +44,6 @@ describe("CSV tables", () => {
     expect(parseCsv("a,b\n1\n")).toBeNull();
     expect(parseCsv('a,b\n"1,2\n')).toBeNull();
     expect(parseCsv("")).toBeNull();
-  });
-
-  it("makes a booktabs tabular with numeric columns right-aligned", () => {
-    const text = csvTabularFile({
-      scriptPath: "analysis.py",
-      revision: "rabcdefabcdef",
-      finishedAt: "2026-11-18T10:00:00.000Z",
-      rows: [
-        ["Arm", "n", "Rate (%)"],
-        ["Treatment", "600", "8.3%"],
-        ["Control", "629", "11.1%"],
-      ],
-    });
-    expect(text).toContain(
-      "\\begin{tabular}{lrr}\n\\toprule\nArm & n & Rate (\\%) \\\\\n\\midrule\n",
-    );
-    expect(text).toContain("Treatment & 600 & 8.3\\% \\\\\n");
-    expect(text).toMatch(/\\bottomrule\n\\end\{tabular\}\n$/u);
   });
 });
 

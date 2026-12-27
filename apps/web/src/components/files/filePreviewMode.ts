@@ -1,4 +1,6 @@
-import type { AssetResource, ProjectReadFileError, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { ProjectReadFileError } from "@t3tools/contracts/project";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 // SCIENT-FORK:START — compute source keeps its scientific surface.
 import { computeSourceLanguageForPath } from "~/scient/compute/computeSourceLanguage";
 // SCIENT-FORK:END

@@ -3,7 +3,8 @@
  * project chose. A project's choice withholds every other connection to that address from it, and
  * it stays while the chosen one is off, signed out or removed, so nothing falls back to another.
  */
-import type { ConnectorSummary, ProjectId } from "@t3tools/contracts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import type {
   ConnectorProjectChoice,

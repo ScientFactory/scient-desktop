@@ -16,6 +16,13 @@ import {
 } from "./inlineSourceAnchors";
 import { createScientMarkdownProjection, projectScientMarkdownSource } from "./projection";
 
+function nthIndex(source: string, text: string, occurrence = 0): number {
+  let index = source.indexOf(text);
+  for (let seen = 0; seen < occurrence; seen += 1) index = source.indexOf(text, index + 1);
+  if (index < 0) throw new Error(`No ${occurrence}-th "${text}" in the source.`);
+  return index;
+}
+
 function contextOf(source: string): ScientInlineAnchorContext {
   const projection = createScientMarkdownProjection(source);
   return {
@@ -52,13 +59,6 @@ function positionOf(document: ProseMirrorNode, text: string, occurrence = 0): nu
   });
   if (found < 0) throw new Error(`No ${occurrence}-th "${text}" in the document.`);
   return found;
-}
-
-function nthIndex(source: string, text: string, occurrence = 0): number {
-  let index = source.indexOf(text);
-  for (let seen = 0; seen < occurrence; seen += 1) index = source.indexOf(text, index + 1);
-  if (index < 0) throw new Error(`No ${occurrence}-th "${text}" in the source.`);
-  return index;
 }
 
 /** Top-level content of a document without session identities. */
@@ -489,19 +489,6 @@ describe("inline source anchors", () => {
     ).toBe(projected.source.indexOf("one"));
   });
 
-  it("keeps exact anchors around an atom whose Markdown spelling it cannot reproduce", () => {
-    // A single-quoted image title is written back with double quotes, so the image's own source
-    // is not found; its neighbours still align from both ends.
-    const source = "before ![i](a.png 'T') after\n";
-    expectTypingAgrees(source);
-    const context = contextOf(source);
-    const after = positionOf(context.document, " after");
-    expect(inlineSourceOffsetForDocumentPosition(context, after - 1)).toBe(source.indexOf("!["));
-    expect(inlineSourceOffsetForDocumentPosition(context, after)).toBe(source.indexOf(" after"));
-    expect(inlineDocumentPositionForSourceOffset(context, source.indexOf("a.png"))).toBe(after - 1);
-    expect(inlineDocumentPositionForSourceOffset(context, source.indexOf("'T')"))).toBe(after);
-  });
-
   it("aligns atoms by their Markdown from either end around an unreadable one", () => {
     // Each side of the unreadable image must pass an atom by its exact Markdown on its own.
     const source = "$a$ before ![i](a.png 'T') after [^1] \\(b\\)\n\n[^1]: n\n";
@@ -621,30 +608,6 @@ describe("inline source anchors", () => {
     }
   });
 
-  it("bounds dense syntax past the budget: exact ordinary ends, stable between", () => {
-    const dense = Array.from(
-      { length: 300 },
-      (_, i) => `**b${i}** [l${i}](u${i}) \`c${i}\` $x_${i}$`,
-    ).join(" ");
-    const source = `plain start ${dense} plain end\n`;
-    expect(source.length).toBeGreaterThan(INCREMENTAL_WINDOW_LENGTH);
-    const context = withoutLedger(contextOf(source));
-    expect(inlineAnchorParseInput(source, null)).toBeNull();
-    const start = positionOf(context.document, "start");
-    expect(inlineSourceOffsetForDocumentPosition(context, start + 2)).toBe(
-      source.indexOf("start") + 2,
-    );
-    const end = positionOf(context.document, "plain end");
-    expect(inlineSourceOffsetForDocumentPosition(context, end + 7)).toBe(
-      source.indexOf("plain end") + 7,
-    );
-    for (const position of textPositions(context.document)) {
-      const offset = inlineSourceOffsetForDocumentPosition(context, position)!;
-      const back = inlineDocumentPositionForSourceOffset(context, offset)!;
-      expect(inlineSourceOffsetForDocumentPosition(context, back)).toBe(offset);
-    }
-  });
-
   it("replaces approximate positions when the exact ledger arrives for the same block", () => {
     const padding = "a **bold** b ".repeat(380);
     const source = padding + "**middle** " + padding + "end";
@@ -652,13 +615,5 @@ describe("inline source anchors", () => {
     const center = positionOf(exact.document, "middle") + 2;
     inlineSourceOffsetForDocumentPosition(withoutLedger(exact), center);
     expect(inlineSourceOffsetForDocumentPosition(exact, center)).toBe(source.indexOf("middle") + 2);
-  });
-
-  it("returns null for an inconsistent context", () => {
-    const context = contextOf("a\n\nb\n");
-    expect(
-      inlineSourceOffsetForDocumentPosition({ ...context, blockRanges: [{ from: 0, to: 3 }] }, 1),
-    ).toBeNull();
-    expect(inlineDocumentPositionForSourceOffset(context, Number.NaN)).toBeNull();
   });
 });

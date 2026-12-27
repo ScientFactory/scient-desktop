@@ -1,8 +1,8 @@
 import type {
   ExtensionPluginContentsInput,
   ExtensionPluginSkill,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 
 export function nativePluginSkill(

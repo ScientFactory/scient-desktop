@@ -1,11 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
 import {
-  AntigravitySettings,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfigMap,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   defaultProviderContinuationIdentity,
   type AnyProviderDriver,

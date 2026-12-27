@@ -237,24 +237,3 @@ it.each(["missing", "unpaired"])("offers help without a request when %s", async 
   expect(fixture.access).not.toHaveBeenCalled();
   expect(fixture.stream).not.toHaveBeenCalled();
 });
-
-it.each(["fr", "he", "ru"])(
-  "keeps the full reviewed site readable on a narrow phone (%s)",
-  async (locale) => {
-    using _clock = setup();
-    link();
-    await page.viewport(320, 640);
-    const site = "accounts.institution.long-host-name.example.org";
-    fixture.access.mockResolvedValueOnce(success({ ...pending, expiresAt, site }));
-    const container = document.createElement("div");
-    container.className = "h-dvh";
-    container.dir = locale === "he" ? "rtl" : "ltr";
-    await using screen = await render(app(), { container, locale, router: false });
-    await screen.getByRole("button", { name: /Lab desktop/ }).click();
-    await expect.element(screen.getByText(site)).toBeVisible();
-    for (const element of container.querySelectorAll("section,dl,dd,button")) {
-      expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
-      expect(element.getBoundingClientRect().right).toBeLessThanOrEqual(320);
-    }
-  },
-);

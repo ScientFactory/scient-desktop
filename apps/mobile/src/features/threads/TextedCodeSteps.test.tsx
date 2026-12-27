@@ -3,8 +3,8 @@ import {
   ACCOUNTS_PROTOCOL_5,
   type AccountHandoffInsertCodeInput,
   type AccountsSnapshot,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Alert } from "react-native";

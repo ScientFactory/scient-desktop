@@ -1,12 +1,9 @@
 import { msg, useMessages } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  ACCOUNTS_PROTOCOL_2,
-  AccountId,
-  PreviewTabId,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { ACCOUNTS_PROTOCOL_2, AccountId } from "@t3tools/contracts/scient/accounts";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useState } from "react";
 import { InputGroupAddon } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";

@@ -6,6 +6,7 @@ import { messageCopyHtml } from "~/scient/clipboard/messageCopyHtml";
 import { ScientForkMessageButton } from "./scient-fork/ScientForkMessageButton";
 import { WhatsAppSendButton } from "~/scient/extensions/WhatsAppSendButton";
 import { ScientChatImageGallery } from "~/scient/images/ScientChatImageGallery";
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -14,9 +15,11 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type ScopedThreadRef, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   agentDelegateWorktrees,
+  agentGitDirectories,
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT } from "gt-react";
@@ -53,22 +56,25 @@ function createAgentDirectoriesReader(
   cwd: string | undefined,
 ) {
   return () => {
-    if (!threadRef || !projectedItem || !cwd) return [];
+    if (!threadRef || !projectedItem || !cwd) return { worked: [] };
     const items = readThreadTurnItems(threadRef);
     const visited = agentWorkingDirectories(items, projectedItem, cwd);
-    return [
-      () => visited,
-      async () =>
-        agentDelegateWorktrees(
-          items,
-          projectedItem,
-          [cwd, ...visited],
-          await readEnvironmentThreadsWithFamily(
-            threadRef.environmentId,
-            projectedItem.sourceThreadId,
+    return {
+      git: () => agentGitDirectories(items, projectedItem, cwd, [cwd, ...visited]),
+      worked: [
+        () => visited,
+        async () =>
+          agentDelegateWorktrees(
+            items,
+            projectedItem,
+            [cwd, ...visited],
+            await readEnvironmentThreadsWithFamily(
+              threadRef.environmentId,
+              projectedItem.sourceThreadId,
+            ),
           ),
-        ),
-    ];
+      ],
+    };
   };
 }
 
@@ -326,7 +332,7 @@ function AssistantMessageMeta({
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
         alwaysVisible
           ? "opacity-100"
-          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
+          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100",
         className,
       )}
     >
@@ -530,22 +536,38 @@ export function HtmlRenderTimelineRow({
   const active = use(ThreadFindTimelineContext)?.activeFindMatch?.entryId === row.id;
   const { onAppFullscreenChange } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
+  const { threadRef } = ctx;
+  const selectionAction = (action: typeof ctx.onCiteAssistantText) =>
+    threadRef && action
+      ? (text: string) => action(htmlRenderCitation(threadRef, row.id, text))
+      : undefined;
 
   if (ctx.renderHtmlRender) {
     return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
   }
   return (
     <div className="html-preview-lane relative min-w-0 px-1">
-      <HtmlRenderFrame
-        key={row.htmlRender.attachmentId}
-        environmentId={ctx.activeThreadEnvironmentId}
-        htmlRender={row.htmlRender}
-        threadRef={ctx.threadRef ?? undefined}
-        onFullscreenChange={onFullscreenChange}
-        // SCIENT-FORK:START — Open in panel (source, Save) beside upstream's full screen.
-        onOpen={ctx.onFileOpen}
-        // SCIENT-FORK:END
-      />
+      <AssistantCitationSource
+        messageId={MessageId.make(row.id)}
+        itemKey={row.id}
+        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+        request={ctx.citationRequest}
+        listRef={ctx.listRef}
+        textInFrame
+      >
+        <HtmlRenderFrame
+          onCite={selectionAction(ctx.onCiteAssistantText)}
+          onAskInSideChat={selectionAction(ctx.onAskAssistantTextInSideChat)}
+          key={row.htmlRender.attachmentId}
+          environmentId={ctx.activeThreadEnvironmentId}
+          htmlRender={row.htmlRender}
+          threadRef={ctx.threadRef ?? undefined}
+          onFullscreenChange={onFullscreenChange}
+          // SCIENT-FORK:START — Open in panel (source, Save) beside upstream's full screen.
+          onOpen={ctx.onFileOpen}
+          // SCIENT-FORK:END
+        />
+      </AssistantCitationSource>
       {/* The highlight observer needs a data-thread-find-text node to notice this row mounting. */}
       <span
         aria-hidden

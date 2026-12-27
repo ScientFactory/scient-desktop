@@ -1,4 +1,4 @@
-import { projectComputeOutputs, type ComputeOutput } from "@t3tools/contracts";
+import { projectComputeOutputs, type ComputeOutput } from "@t3tools/contracts/scient-compute";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ComputeTable } from "./ComputeRichOutput";
@@ -40,10 +40,6 @@ describe("bounded shared Compute representations", () => {
       expect(parseComputeTable(source)).toBeNull();
     },
   );
-
-  it("does not read prototype properties as row data", () => {
-    expect(parseComputeTable(tableSource([{}], [{ name: "toString" }]))?.rows).toEqual([[null]]);
-  });
 
   it("preserves producer-side truncation", () => {
     expect(

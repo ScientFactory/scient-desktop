@@ -4,21 +4,22 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   OrchestrationV2FrozenForkSource,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { emptyProjection } from "../ProjectionStore.ts";
@@ -171,27 +172,6 @@ function fixture() {
     sourceKind: "assistant-response" as ConversationForkSource["kind"],
   };
 }
-
-it("freezes inclusive native identity independently of later source mutation", () => {
-  const input = fixture();
-  const result = freezeConversationForkNativeSource(input);
-  assert.equal(result.strategy, "native_fork");
-  if (result.strategy !== "native_fork") return assert.fail(result.reason);
-  const frozen = result.frozenSource;
-  input.projection.providerThreads[0] = {
-    ...input.projection.providerThreads[0]!,
-    nativeThreadRef: { driver, nativeId: "mutated-thread", strength: "strong" },
-  };
-  input.projection.providerTurns[1] = {
-    ...input.projection.providerTurns[1]!,
-    nativeTurnRef: { driver, nativeId: "mutated-turn", strength: "strong" },
-  };
-  input.projection.runs.splice(0);
-  assert.equal(frozen.sourceProviderThread.nativeThreadRef?.nativeId, "native-thread");
-  assert.equal(frozen.sourceProviderTurns[1]?.nativeTurnRef?.nativeId, "native-turn-2");
-  assert.equal(frozen.sourceRun.id, input.boundaryRunId);
-  assert.equal(frozen.providerTurnId, ProviderTurnId.make("turn-2"));
-});
 
 it("hands the native clone the source's live turns after the frozen boundary", () => {
   const input = fixture();

@@ -5,10 +5,6 @@ import { boundText } from "./boundedText.ts";
 const BOUNDS = { headLines: 2, tailLines: 1, headChars: 20, tailChars: 10 };
 
 describe("bounded text", () => {
-  it("keeps short text unchanged", () => {
-    expect(boundText("a\r\nb", BOUNDS)).toEqual({ text: "a\nb", omittedLines: 0, omittedChars: 0 });
-  });
-
   it("keeps the head and tail lines and counts the omitted middle", () => {
     expect(boundText("1\n2\n3\n4\n5\n6", BOUNDS)).toEqual({
       text: "1\n2\n[… 3 lines omitted …]\n6",

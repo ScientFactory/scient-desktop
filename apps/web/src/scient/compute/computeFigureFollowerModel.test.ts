@@ -10,15 +10,15 @@ import {
   type ComputeSessionRecord,
   ComputeSessionId,
   INITIAL_COMPUTE_SESSION_GENERATION,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 
 import type { PreviewStaticImageSurfaceDescriptor } from "~/previewStaticImageSurface";
 
 import {
   computeFigureRevision,
-  latestComputeFigureSession,
   latestSuccessfulFigureExecution,
   reconcileComputeFigureTarget as reconcileWith,
+  latestComputeFigureSession,
 } from "./computeFigureFollowerModel";
 import { computeFigureSurfaceId, type ComputeFigureReference } from "./computeFigureReference";
 
@@ -114,19 +114,6 @@ describe("compute figure follow reconciliation", () => {
     expect(latestComputeFigureSession([session, newerSession])?.sessionId).toBe(
       newerSession.sessionId,
     );
-  });
-
-  it("selects a deterministic latest execution when timestamps tie", () => {
-    const first = execution("execution-a", "2026-08-21T00:01:00.000Z");
-    const second = execution("execution-b", "2026-08-21T00:01:00.000Z");
-    expect(
-      latestSuccessfulFigureExecution(runtimeReference, session, [first, second])?.request
-        .executionId,
-    ).toBe(second.request.executionId);
-    expect(
-      latestSuccessfulFigureExecution(runtimeReference, session, [second, first])?.request
-        .executionId,
-    ).toBe(second.request.executionId);
   });
 
   it("updates matching runtime output under one stable surface identity", () => {

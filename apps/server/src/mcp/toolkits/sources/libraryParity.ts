@@ -1,8 +1,6 @@
-import type {
-  EnvironmentHttpApi,
-  ScientSourcesHttpCommandTag,
-  ScientSourcesLibraryOrganizeAction,
-} from "@t3tools/contracts";
+import type { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { ScientSourcesHttpCommandTag } from "@t3tools/contracts/clientRpcPermissions";
+import type { ScientSourcesLibraryOrganizeAction } from "@t3tools/contracts/scientSources";
 import type * as HttpApi from "effect/http-api/HttpApi";
 import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import type * as HttpApiGroup from "effect/http-api/HttpApiGroup";
@@ -53,6 +51,7 @@ const tool = (name: LibraryToolName, input?: string): LibraryParityEntry => ({
 
 /** Every Library change command and the agent tool with the same power. */
 export const LIBRARY_COMMAND_PARITY: Record<ScientSourcesHttpCommandTag, LibraryParityEntry> = {
+  // The tool's `link` saves from an address alone, as a link's card does.
   "scientSources.savePage": tool("scient_sources_save_page"),
   "scientSources.updateMetadata": tool("scient_sources_update"),
   "scientSources.updateNote": tool("scient_sources_note_update"),
@@ -191,6 +190,11 @@ export const LIBRARY_READ_PARITY: Record<LibraryReadEndpointTag, LibraryParityEn
       "Serves a PDF's bytes to the viewer; agents read its text with scient_sources_read_text.",
   },
   "scientSources.fullTextSearch": tool("scient_sources_search"),
+  "scientSources.linkSource": {
+    kind: "display",
+    reason: "Matches the preview to a Library source.",
+  },
+  "scientSources.linkPreview": { kind: "display", reason: "Displays a public link card." },
   "scientSources.journalIcon": { kind: "display", reason: "Serves a journal's icon for display." },
   // The Library's list tool takes `recentChanges`, as it takes `duplicates`.
   "scientSources.recentChanges": tool("scient_sources_list"),

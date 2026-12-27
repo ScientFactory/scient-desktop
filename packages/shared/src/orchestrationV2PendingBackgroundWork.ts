@@ -1,13 +1,15 @@
 import type {
+  GithubRunWatch,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
-  ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -27,12 +29,13 @@ const EXECUTION_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "compaction",
 ]);
 
-// waiting is completed work awaiting checkpoints; exclude rolled_back entirely because provider threads are not run-tied.
+// waiting is completed work awaiting checkpoints. rolled_back passes rollbackEndedBackgroundWork first.
 const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
   "cancelled",
   "completed",
   "failed",
   "interrupted",
+  "rolled_back",
   "waiting",
 ]);
 
@@ -148,7 +151,7 @@ type PendingBackgroundWorkPullRequest = Pick<
 
 type PendingBackgroundWorkProviderThread = Pick<
   OrchestrationV2ProviderThread,
-  "id" | "pendingBackgroundTasks"
+  "id" | "pendingBackgroundTasks" | "rollbackKeptBackgroundWork"
 > & { readonly providerInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"] };
 
 type PendingBackgroundWorkTurnItem = {
@@ -268,6 +271,19 @@ export function pendingBackgroundTurnItems<Item extends PendingBackgroundWorkTur
   );
 }
 
+/** Rosters are not run-tied, so after a rollback only the provider can say its work still runs. */
+function rollbackEndedBackgroundWork(input: {
+  readonly latestRun?: PendingBackgroundWorkRun | null | undefined;
+  readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
+  readonly activeProviderThreadId?: string | null;
+}): boolean {
+  return (
+    input.latestRun?.status === "rolled_back" &&
+    input.providerThreads.find((thread) => thread.id === input.activeProviderThreadId)
+      ?.rollbackKeptBackgroundWork !== true
+  );
+}
+
 export function derivePendingBackgroundWork(input: {
   readonly latestRun: PendingBackgroundWorkRun | null | undefined;
   readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
@@ -276,6 +292,7 @@ export function derivePendingBackgroundWork(input: {
   readonly hasActiveRun?: boolean;
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
+  readonly githubRuns?: ReadonlyArray<GithubRunWatch> | undefined; // SCIENT-FORK
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
@@ -287,9 +304,23 @@ export function derivePendingBackgroundWork(input: {
   if (hasActiveRun) {
     return [];
   }
+  // SCIENT-FORK:START — GitHub runs own no PR and use the regular monitor row.
+  const watches = pullRequestWatchTasks(input.pullRequests);
+  for (const run of input.githubRuns ?? []) {
+    watches.push({
+      taskId: `github-run:${run.url}`,
+      kind: "monitor",
+      awaited: true,
+      ...(run.watch.waiting === undefined
+        ? {}
+        : { needsUserAction: true as const, needsUserActionAt: run.watch.waiting.since }),
+      description: `Actions #${run.url.split("/").at(-1)}`,
+    });
+  }
+  // SCIENT-FORK:END
   // A rewind leaves the thread's pull request watches in place.
-  if (input.latestRun == null || input.latestRun.status === "rolled_back") {
-    return pullRequestWatchTasks(input.pullRequests);
+  if (input.latestRun == null || rollbackEndedBackgroundWork(input)) {
+    return watches;
   }
   if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {
     return [];
@@ -361,7 +392,7 @@ export function derivePendingBackgroundWork(input: {
     }
   }
 
-  for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
+  for (const task of watches) byTaskId.set(task.taskId, task);
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
   const childKeys = new Set<string>();
@@ -384,7 +415,7 @@ export function deriveRunningSubagentCount(input: {
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
 }): number {
-  if (input.latestRun?.status === "rolled_back") {
+  if (rollbackEndedBackgroundWork(input)) {
     return 0;
   }
 

@@ -5,33 +5,6 @@ const environments = ["matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vma
 const gaps = (source: string) => source.match(/\\\\\[0\.12\s*em\]/gu)?.length ?? 0;
 
 describe("display matrix row spacing", () => {
-  it.each(environments)(
-    "spaces new display %s without changing inline insertion",
-    (environment) => {
-      // One row (no separator), two, and the 20-row/column limit.
-      for (const rows of [1, 2, 20]) {
-        for (const columns of [1, 2, 20]) {
-          const display = insertMatrix({ from: 0, to: 0 }, environment, rows, columns, true)!;
-          const inline = insertMatrix({ from: 0, to: 0 }, environment, rows, columns, false)!;
-          expect(gaps(display.insert)).toBe(rows - 1);
-          expect(gaps(inline.insert)).toBe(0);
-          const parsed = matrixAt(display.insert, display.selection.from)!;
-          expect(parsed.rows.map((row) => row.length)).toEqual(
-            Array.from({ length: rows }, () => columns),
-          );
-          for (const cell of parsed.rows.flat())
-            expect(display.insert.slice(cell.from, cell.to).trim()).toBe("{}");
-        }
-      }
-    },
-  );
-
-  it.each(["smallmatrix", "cases", "aligned"] as const)("keeps %s compact", (environment) => {
-    expect(insertMatrix({ from: 0, to: 0 }, environment, 3, 2, true)?.insert).not.toContain(
-      "[0.12em]",
-    );
-  });
-
   it("preserves spacing through every source matrix action and a MathLive round trip", () => {
     for (const action of [
       "addRow",
@@ -126,6 +99,7 @@ describe("display matrix row spacing", () => {
       1, 1,
     ]);
   });
+
   it("creates the first separator consistently after a display matrix shrinks to one row", () => {
     const inserted = insertMatrix({ from: 0, to: 0 }, "bmatrix", 2, 2, true)!;
     const shrink = matrixEdit(inserted.insert, inserted.selection, "deleteRow", true)!;

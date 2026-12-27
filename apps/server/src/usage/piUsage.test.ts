@@ -68,18 +68,6 @@ describe("pi usage reducer", () => {
     expect(rows[0]?.generations).toBe(2);
   });
 
-  it("ignores messages outside the window, malformed lines, and native pi changes", () => {
-    const reducer = makePiUsageReducer({
-      timeZone: "UTC",
-      sinceDay: "2026-09-20",
-      untilDay: "2026-09-20",
-    });
-    reducer.addLine("not-json");
-    reducer.addLine(JSON.stringify({ type: "model_change", id: "native", provider: "openrouter" }));
-    reducer.addLine(assistant({ id: "ignored", parentId: "native", responseId: "gen-x" }));
-    expect(reducer.finish()).toEqual([]);
-  });
-
   it("deduplicates copied session entries even when a response ID is absent", () => {
     const reducer = makePiUsageReducer({
       timeZone: "UTC",

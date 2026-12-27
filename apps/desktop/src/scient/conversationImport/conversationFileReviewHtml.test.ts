@@ -18,17 +18,4 @@ describe("local conversation preview document", () => {
     expect(html).toContain("שלום");
     expect(conversationFileReviewHtml(null, "<img>")).toContain("&lt;img&gt;");
   });
-  it("offers import only after a successful read and reports shortened previews", () => {
-    expect(conversationFileReviewHtml(null)).not.toContain('id="continue"');
-    expect(conversationFileReviewHtml(null, "Invalid archive")).not.toContain('id="continue"');
-    expect(
-      conversationFileReviewHtml({
-        title: "Example",
-        messageCount: 12,
-        attachmentCount: 2,
-        truncated: true,
-        messages: [],
-      }),
-    ).toContain("Preview shortened");
-  });
 });

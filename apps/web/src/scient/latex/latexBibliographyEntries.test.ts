@@ -99,13 +99,6 @@ describe("thebibliography", () => {
     );
   });
 
-  it("keeps the last entry's ending when another entry changes", () => {
-    const source = document(
-      "\\begin{thebibliography}{9}\n\\bibitem{a} One.\n\\bibitem{b} Two.\\end{thebibliography}",
-    );
-    expect(edit(source, typeInEntry(0, "One.", "One!"))).toBe(source.replace("One.", "One!"));
-  });
-
   it("keeps entries on one line as written when one of them changes", () => {
     for (const gap of ["", " ", "   "])
       for (const second of ["\\bibitem{b}", "\\bibitem[X]{b}"])

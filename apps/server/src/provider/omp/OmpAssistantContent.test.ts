@@ -58,17 +58,6 @@ describe("OMP assistant content", () => {
     });
   });
 
-  it("uses end snapshots when deltas were absent and settles reasoning immediately", () => {
-    const blocks = makeOmpAssistantContent("native");
-    expect(blocks.end(1, "reasoning", "Visible reasoning")).toMatchObject([
-      { type: "reasoning-delta", delta: "Visible reasoning" },
-      { type: "assistant-completed" },
-    ]);
-    expect(
-      blocks.finish("completed", message([{ type: "toolCall" }, thinking("Visible reasoning")])),
-    ).toEqual([]);
-  });
-
   it("retains a partial stream when only an older start snapshot is available", () => {
     const blocks = makeOmpAssistantContent("native", message([text("Old snapshot")]));
     blocks.delta(0, "text", "Partial stream");

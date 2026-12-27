@@ -1,5 +1,6 @@
-import { EnvironmentId, type AccountsQualifyCase } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AccountsQualifyCase } from "@t3tools/contracts/scient/accounts";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { accountsState } from "./accountsState";
 import { runQuietly } from "./quietCommands";

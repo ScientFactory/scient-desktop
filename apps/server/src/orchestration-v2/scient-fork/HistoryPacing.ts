@@ -1,4 +1,4 @@
-import type { BackgroundPolicySnapshot } from "@t3tools/contracts";
+import type { BackgroundPolicySnapshot } from "@t3tools/contracts/background";
 
 export type HistorySpeed = "background" | "idle" | "boost";
 export type HistoryPhase =

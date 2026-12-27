@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DesktopSnapShotId } from "@t3tools/contracts";
+import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -39,6 +39,12 @@ vi.mock("electron", async (importOriginal) => ({
   },
 }));
 
+const trayHost = vi.hoisted(() => ({ available: true }));
+vi.mock("./LinuxTrayHost.ts", async () => {
+  const { sync } = await import("effect/Effect");
+  return { linuxTrayHostAvailable: sync(() => trayHost.available) };
+});
+
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -71,7 +77,10 @@ import { DesktopTelemetryPublisher } from "../telemetry/DesktopTelemetryPublishe
 // SCIENT-FORK:END scient-window
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 // SCIENT-FORK:START — background-running analytics.
+import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
+import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.ts";
+import * as DesktopTray from "./DesktopTray.ts";
 // SCIENT-FORK:END
 
 const environmentInput = {
@@ -123,6 +132,7 @@ function makeFakeBrowserWindow() {
       webContentsListeners.set(eventName, listener);
     }),
     once: vi.fn<(eventName: string, listener: (...args: readonly unknown[]) => void) => void>(),
+    mainFrame: { isDestroyed: () => false, visibilityState: "visible" },
     openDevTools: vi.fn(),
     reload: vi.fn(),
     reloadIgnoringCache: vi.fn(),
@@ -142,6 +152,7 @@ function makeFakeBrowserWindow() {
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1280, height: 840 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1280, height: 840 })),
     // SCIENT-FORK:END scient-window
+    hide: vi.fn(),
     isDestroyed: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
@@ -177,6 +188,8 @@ function makeFakeBrowserWindow() {
     window: window as unknown as Electron.BrowserWindow,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
+    close: window.close,
+    hide: window.hide,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
     isMaximized: window.isMaximized,
@@ -266,6 +279,7 @@ function layerTest(input: {
   readonly window: Electron.BrowserWindow;
   readonly createCount: Ref.Ref<number>;
   readonly mainWindow: Ref.Ref<Option.Option<Electron.BrowserWindow>>;
+  readonly additionalWindow?: Electron.BrowserWindow;
   readonly createdWindowOptions?: Electron.BrowserWindowConstructorOptions[];
   readonly desktopSettings?: DesktopAppSettings.DesktopSettings;
   readonly mainWindowBoundsUpdates?: DesktopAppSettings.DesktopWindowBounds[];
@@ -300,6 +314,7 @@ function layerTest(input: {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
+    getPreferences: Effect.sync(() => desktopSettings),
     load: Effect.sync(() => desktopSettings),
     setMainWindowBounds: (bounds, isMaximized) =>
       Effect.gen(function* () {
@@ -363,6 +378,7 @@ function layerTest(input: {
     setKeepRunningInBackground: () => Effect.die("unexpected background running toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
     applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
+    useWindowsForLaunch: Effect.die("unexpected WSL Windows fallback"),
   } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
 
   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
@@ -376,7 +392,12 @@ function layerTest(input: {
       ),
     main: Ref.get(input.mainWindow),
     // SCIENT-FORK:START — several app windows share one desktop process.
-    appWindows: Ref.get(input.mainWindow).pipe(Effect.map(Option.toArray)),
+    appWindows: Ref.get(input.mainWindow).pipe(
+      Effect.map((main) => [
+        ...Option.toArray(main),
+        ...(input.additionalWindow ? [input.additionalWindow] : []),
+      ]),
+    ),
     // SCIENT-FORK:END
     currentMainOrFirst: Ref.get(input.mainWindow).pipe(
       Effect.map(Option.orElse(() => Option.fromNullishOr(input.fallbackWindow ?? null))),
@@ -431,7 +452,6 @@ function layerTest(input: {
         Layer.succeed(ElectronMenu.ElectronMenu, {
           pasteAndMatchStyle: Effect.void,
           setApplicationMenu: () => Effect.void,
-          showContextMenu: () => Effect.succeedNone,
           popupTemplate: input.onPopupTemplate ?? (() => Effect.void),
           // SCIENT-FORK:START — the Dock menu opens another app window.
           setDockMenu: () => Effect.void,
@@ -724,6 +744,196 @@ describe("DesktopWindow", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["loaded", "recovered"] as const)(
+    "Clerk can show a %s foreground window hidden without ready-to-show",
+    (status) =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        yield* Effect.gen(function* () {
+          const windows = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* Ref.set(state.closeToTray, true);
+          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          // Clerk may show the loading window early. Electron need not emit ready-to-show.
+          fake.windowListeners.get("show")!();
+          if (status === "loaded") fake.webContentsListeners.get("did-finish-load")!();
+          fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+          assert.isTrue(yield* Ref.get(state.background));
+          if (status === "recovered") {
+            fake.webContentsListeners.get("did-fail-load")!(
+              {},
+              -105,
+              "NAME_NOT_RESOLVED",
+              "",
+              true,
+            );
+            fake.webContentsListeners.get("did-finish-load")!();
+            assert.isTrue(isAwaitingFirstReveal(fake.window));
+            fake.webContentsListeners.get("did-navigate")!();
+            fake.webContentsListeners.get("did-finish-load")!();
+          }
+          assert.isFalse(isAwaitingFirstReveal(fake.window));
+        }).pipe(
+          Effect.provide(
+            layerTest({ window: fake.window, platform: "win32", createCount, mainWindow }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { start: "background", platform: "win32" },
+    { start: "foreground", platform: "win32" },
+    { start: "background", platform: "linux" },
+  ] as const)(
+    "a second launch retries a failed $start first load on $platform but leaves a hidden loaded window to Clerk",
+    ({ start, platform }) =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const revealed = Promise.withResolvers<void>();
+        const reveal = vi.fn(() => revealed.resolve());
+        const { facts, recorded } = yield* backgroundFacts;
+        const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+        yield* Effect.gen(function* () {
+          const tray = yield* DesktopTray.make;
+          yield* tray.initialize;
+          const windows = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          const background = start === "background";
+          yield* Ref.set(state.closeToTray, true);
+          if (background) {
+            yield* Ref.set(state.background, true);
+            yield* facts.windowlessStarted;
+          }
+          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          if (background) yield* windows.activate;
+          fake.webContentsListeners.get("did-fail-load")!({}, -105, "NAME_NOT_RESOLVED", "", true);
+          if (background) {
+            assert.deepInclude(recorded.at(-1), { kind: "window-not-shown" });
+          } else {
+            // A failed foreground window can be closed to the tray.
+            fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+            assert.equal(fake.hide.mock.calls.length, 1);
+            assert.isTrue(yield* Ref.get(state.background));
+          }
+          // Electron finishes and paints the error page without committing a navigation.
+          const finish = () => {
+            fake.webContentsListeners.get("did-finish-load")!();
+            if (platform === "linux") {
+              fake.webContentsOnce.mock.calls.findLast(
+                ([name]) => name === "did-finish-load",
+              )![1]();
+            }
+          };
+          finish();
+          fake.windowListeners.get("ready-to-show")!();
+          yield* Effect.yieldNow;
+          assert.equal(reveal.mock.calls.length, 0);
+          assert.isTrue(isAwaitingFirstReveal(fake.window));
+          const loads = fake.loadURL.mock.calls.length;
+          const launch = listeners.get("second-instance")!;
+          launch({}, ["Scient"]);
+          yield* Effect.yieldNow;
+          assert.equal(fake.loadURL.mock.calls.length, loads + 1);
+          assert.equal(yield* Ref.get(createCount), 1);
+          assert.equal(reveal.mock.calls.length, 0);
+          fake.webContentsListeners.get("did-navigate")!();
+          finish();
+          if (platform === "linux") yield* Effect.promise(() => revealed.promise);
+          else yield* paint(fake, revealed);
+          assert.isFalse(yield* Ref.get(state.background));
+          assert.deepInclude(recorded.at(-1), { kind: "window-returned", via: "second-launch" });
+          // Now the same window is hidden, but already loaded. Clerk owns this reveal.
+          fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+          assert.equal(fake.hide.mock.calls.length, background ? 1 : 2);
+          assert.isTrue(yield* Ref.get(state.background));
+          launch({}, ["Scient"]);
+          yield* Effect.yieldNow;
+          assert.equal(reveal.mock.calls.length, 1);
+          assert.equal(fake.loadURL.mock.calls.length, loads + 1);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerTest({
+                window: fake.window,
+                platform,
+                createCount,
+                mainWindow,
+                onReveal: reveal,
+              }),
+              layerDesktopEnvironmentFor(platform),
+              layerDesktopAssets,
+              DesktopBackgroundDefault.layerTest(true),
+              DesktopAppSettings.layerTest(),
+              Layer.mock(ElectronWindow.ElectronWindow)({
+                currentMainOrFirst: Ref.get(mainWindow),
+              }),
+              Layer.mock(ElectronApp.ElectronApp)({
+                on: (event, listener) =>
+                  Effect.sync(() => {
+                    listeners.set(event, listener as (...args: readonly unknown[]) => void);
+                  }),
+              }),
+            ),
+          ),
+          Effect.provideService(DesktopBackgroundFacts.DesktopBackgroundFacts, facts),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("tray Open retries even if the foreground window already showed the error page", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const revealed = Promise.withResolvers<void>();
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* Ref.set(state.closeToTray, true);
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        fake.webContentsListeners.get("did-fail-load")!({}, -2, "ERR_FAILED", "", true);
+        fake.webContentsListeners.get("did-finish-load")!();
+        yield* paint(fake, revealed);
+        fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+        assert.isTrue(isAwaitingFirstReveal(fake.window));
+        yield* windows.activate;
+        assert.equal(fake.loadURL.mock.calls.length, 2);
+        // This window already had its first reveal. Open shows it during the retry.
+        fake.windowListeners.get("show")!();
+        assert.isFalse(yield* Ref.get(state.background));
+        assert.isFalse(isAwaitingFirstReveal(fake.window));
+        fake.webContentsListeners.get("did-fail-load")!({}, -2, "ERR_FAILED", "", true);
+        fake.webContentsListeners.get("did-finish-load")!();
+        assert.isFalse(isAwaitingFirstReveal(fake.window));
+        fake.windowListeners.get("close")!({ preventDefault: vi.fn() });
+        assert.isTrue(isAwaitingFirstReveal(fake.window));
+        yield* windows.activate;
+        assert.equal(fake.loadURL.mock.calls.length, 3);
+        fake.windowListeners.get("show")!();
+        fake.webContentsListeners.get("did-navigate")!();
+        fake.webContentsListeners.get("did-finish-load")!();
+        assert.isFalse(isAwaitingFirstReveal(fake.window));
+        yield* windows.activate;
+        assert.equal(fake.loadURL.mock.calls.length, 3);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            platform: "win32",
+            createCount,
+            mainWindow,
+            onReveal: () => revealed.resolve(),
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("a window that recovered from a failed load is never reloaded by activation", () =>
     Effect.gen(function* () {
       const fake = makeFakeBrowserWindow();
@@ -735,6 +945,7 @@ describe("DesktopWindow", () => {
         yield* windows.activate;
         fake.webContentsListeners.get("did-fail-load")?.({}, -105, "NAME_NOT_RESOLVED", "", true);
         // Crash recovery or a later load finished the page before anyone asked again.
+        fake.webContentsListeners.get("did-navigate")!();
         fake.webContentsListeners.get("did-finish-load")?.();
         const loads = fake.loadURL.mock.calls.length;
         yield* windows.activate;
@@ -927,6 +1138,23 @@ describe("DesktopWindow", () => {
         assert.equal(popup.reload.mock.calls.length, 0);
         assert.equal(popup.reloadIgnoringCache.mock.calls.length, 0);
         assert.equal(popup.toggleDevTools.mock.calls.length, 0);
+
+        const openSettingsWhileLoading = Effect.gen(function* () {
+          fakeWindow.window.webContents.isLoadingMainFrame = () => true;
+          yield* desktopWindow.dispatchMenuAction("open-settings");
+          fakeWindow.webContentsOnce.mock.calls.findLast(
+            ([name]) => name === "did-finish-load",
+          )?.[1]();
+        });
+        // A reload keeps its page and gets the message; a new window opens at Settings.
+        yield* openSettingsWhileLoading;
+        assert.equal(fakeWindow.send.mock.calls.length, 4);
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "scient-next-dev://app/");
+        assert.deepEqual(fakeWindow.send.mock.lastCall, [MENU_ACTION_CHANNEL, "open-settings"]);
+        yield* Ref.set(mainWindow, Option.none());
+        yield* openSettingsWhileLoading;
+        assert.equal(fakeWindow.send.mock.calls.length, 4);
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "scient-next-dev://app/#/settings");
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1091,6 +1319,167 @@ describe("DesktopWindow", () => {
           Effect.provide(layer),
           Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
         );
+      }),
+  );
+
+  it.effect(
+    "keeps a window unmaximized after its display was removed inside the remaining one",
+    () =>
+      Effect.gen(function* () {
+        const workArea = { x: 0, y: 33, width: 1512, height: 949 };
+        const display = { id: 1, bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea };
+        const removedBounds = { x: 0, y: -1080, width: 1920, height: 1080 };
+        const removedDisplay = { id: 2, bounds: removedBounds, workArea: removedBounds };
+        const getAllDisplays = vi.mocked(Electron.screen.getAllDisplays);
+        const getDisplayMatching = vi.mocked(Electron.screen.getDisplayMatching);
+        const initialDisplayMatching = getDisplayMatching.getMockImplementation()!;
+        getAllDisplays.mockReturnValue([display, removedDisplay] as unknown as Electron.Display[]);
+        getDisplayMatching.mockReturnValue(display as unknown as Electron.Display);
+        const fakeWindow = makeFakeBrowserWindow();
+        let bounds: Electron.Rectangle = removedBounds;
+        fakeWindow.getBounds.mockImplementation(() => bounds);
+        fakeWindow.setBounds.mockImplementation((next: Partial<Electron.Rectangle>) => {
+          bounds = { ...bounds, ...next };
+        });
+        fakeWindow.isMaximized.mockReturnValue(true);
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const mainWindowBoundsUpdates: DesktopAppSettings.DesktopWindowBounds[] = [];
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          mainWindowBoundsUpdates,
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          fakeWindow.windowListeners.get("maximize")?.();
+          getAllDisplays.mockReturnValue([display] as unknown as Electron.Display[]);
+          bounds = workArea;
+          fakeWindow.windowListeners.get("maximize")?.();
+
+          // macOS restores the removed display's frame, limiting its height but not its width.
+          fakeWindow.isMaximized.mockReturnValue(false);
+          bounds = { x: 0, y: 33, width: 1920, height: 949 };
+          fakeWindow.windowListeners.get("resize")?.();
+          fakeWindow.windowListeners.get("unmaximize")?.();
+          yield* TestClock.adjust(500);
+          yield* Effect.promise(() => Promise.resolve());
+
+          const persisted = mainWindowBoundsUpdates.at(-1);
+          assert.isDefined(persisted);
+          for (const actual of [bounds, persisted]) {
+            assert.isAtLeast(actual.x, workArea.x);
+            assert.isAtMost(actual.x + actual.width, workArea.x + workArea.width);
+          }
+        }).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              getAllDisplays.mockReset();
+              getDisplayMatching.mockImplementation(initialDisplayMatching);
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect.each([
+    { closeToTray: true, quitting: false, sessionEnding: false, expectHidden: true },
+    {
+      closeToTray: true,
+      quitting: false,
+      sessionEnding: false,
+      expectHidden: false,
+      anotherWindow: true,
+    },
+    { closeToTray: false, quitting: false, sessionEnding: false, expectHidden: false },
+    { closeToTray: true, quitting: true, sessionEnding: false, expectHidden: false },
+    { closeToTray: true, quitting: false, sessionEnding: true, expectHidden: false },
+  ] as const)(
+    "hides instead of closing only while the tray owns the app (closeToTray=$closeToTray quitting=$quitting sessionEnding=$sessionEnding)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const { closeToTray, quitting, sessionEnding, expectHidden } = scenario;
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "win32",
+          ...("anotherWindow" in scenario
+            ? { additionalWindow: makeFakeBrowserWindow().window }
+            : {}),
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          // Quitting before creation blocks the window; flip the refs after it exists.
+          yield* Ref.set(state.closeToTray, closeToTray);
+          yield* Ref.set(state.quitting, quitting);
+
+          const close = fakeWindow.windowListeners.get("close");
+          const sessionEnd = fakeWindow.windowListeners.get("session-end");
+          if (!close) {
+            return yield* Effect.die("window lifecycle listeners were not registered");
+          }
+          fakeWindow.windowListeners.get("query-session-end")?.();
+          if (sessionEnding) sessionEnd?.();
+          const preventDefault = vi.fn();
+          close({ preventDefault });
+          yield* Effect.promise(() => Promise.resolve());
+
+          assert.equal(preventDefault.mock.calls.length, expectHidden ? 1 : 0);
+          assert.equal(fakeWindow.hide.mock.calls.length, expectHidden ? 1 : 0);
+          assert.equal(yield* Ref.get(state.background), expectHidden);
+          if (expectHidden) {
+            fakeWindow.windowListeners.get("show")?.();
+            assert.isFalse(yield* Ref.get(state.background));
+          }
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each([{ available: true }, { available: false }] as const)(
+    "on Linux, closing to the tray never hides the window without a tray host (available=$available)",
+    ({ available }) =>
+      Effect.gen(function* () {
+        trayHost.available = available;
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "linux",
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          yield* Ref.set(state.closeToTray, true);
+
+          const close = fakeWindow.windowListeners.get("close");
+          if (!close) return yield* Effect.die("the close listener was not registered");
+          close({ preventDefault: vi.fn() });
+          assert.equal(fakeWindow.hide.mock.calls.length, available ? 1 : 0);
+          assert.equal(fakeWindow.close.mock.calls.length, available ? 0 : 1);
+          assert.equal(yield* Ref.get(state.closeToTray), available);
+
+          // Electron emits close again for the window.close() above; that one must go through.
+          const preventDefault = vi.fn();
+          close({ preventDefault });
+          assert.equal(preventDefault.mock.calls.length, available ? 1 : 0);
+        }).pipe(Effect.provide(layer));
       }),
   );
 

@@ -1,15 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  CommandId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type RoomStreamEvent,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RoomStreamEvent } from "@t3tools/contracts/scient/threadRoomStream";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -86,6 +80,7 @@ const layerConnect = Layer.mock(CloudManagedEndpointRuntime)({
   inspectConnector: Effect.map(Ref.get(hostname), (value) => ({
     pid: 1,
     readyConnections: 1,
+    connectedOrConfiguredAt: Effect.succeed(0),
     hostname: value,
     origin: null,
     protocol: "http2",

@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream";
 
 import type { OmpRpcClient, OmpRpcNotification } from "effect-omp-rpc/client";
 import { isOmpLiveFrame, type OmpLiveVoice } from "./OmpLiveVoice.ts";
+import { ompLoopRuns } from "./OmpLoop.ts";
 import type { OmpAwaitedJob, OmpRpcEvent, OmpRpcState } from "effect-omp-rpc/schema";
 import { isRecord } from "effect-omp-rpc/schema";
 import { encodeOmpModelSlug } from "./OmpModel.ts";
@@ -170,10 +171,20 @@ export type OmpSessionUpdate =
   | { readonly type: "session-info"; readonly sessionFile?: string; readonly sessionId?: string };
 
 interface InboxItem {
-  readonly type: "begin" | "accepted" | "command-failed" | "retry-drain" | "process-exit" | "event";
+  readonly type:
+    | "begin"
+    | "accepted"
+    | "withdraw"
+    | "command-failed"
+    | "retry-drain"
+    | "process-exit"
+    | "event";
   readonly turnId?: string;
   readonly done?: Deferred.Deferred<void>;
   readonly admission?: Deferred.Deferred<{ readonly turnId: string; readonly steering: boolean }>;
+  // SCIENT-FORK: a begin that waits, opened its turn, or was cancelled before it could.
+  progress?: "waiting" | "opened" | "cancelled";
+  readonly withdrawn?: Deferred.Deferred<boolean>;
   readonly requestId?: string;
   readonly agentInvoked?: boolean;
   readonly mode?: "prompt" | "steer";
@@ -185,7 +196,10 @@ export interface OmpSessionRuntime {
   readonly replaceCatalog: (commands: ReadonlyArray<OmpCatalogCommand>) => void;
   readonly lookupQuestion: (id: string) => OmpPendingQuestion | undefined;
   readonly removeQuestion: (id: string) => void;
-  /** Atomically joins a live continuation or starts a new user turn. */
+  /**
+   * Atomically joins a live continuation or starts a new user turn. Interrupting it leaves no
+   * turn open.
+   */
   readonly begin: (
     turnId: string,
   ) => Effect.Effect<{ readonly turnId: string; readonly steering: boolean }>;
@@ -195,6 +209,11 @@ export interface OmpSessionRuntime {
     mode?: "prompt" | "steer",
     turnId?: string,
   ) => Effect.Effect<void>;
+  /**
+   * SCIENT-FORK: closes a turn whose prompt is never sent, without an outcome. False when
+   * background work joined it: the turn then ends with that work.
+   */
+  readonly withdraw: (turnId: string) => Effect.Effect<boolean>;
   /** The open turn's prompt command was rejected before OMP accepted it. */
   readonly commandFailed: (turnId?: string) => Effect.Effect<void>;
   readonly requestProcessExit: () => Effect.Effect<void>;
@@ -396,6 +415,9 @@ const ignoredLifecycleEvents = new Set([
   "todo_auto_clear",
   "notice",
   "goal_updated",
+  // Sent outside the event filter since Oh My Pi 19.8.14: a dictation capture's levels. Scient
+  // starts none.
+  "dictation_levels",
 ]);
 
 interface TurnEvidence {
@@ -525,6 +547,8 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
   let drainRetries = 0;
   let drainRetryPending = false;
   let pendingDrainState: OmpRpcState | undefined;
+  // SCIENT-FORK: the agent's loop is running, so an idle moment is the gap before its next repeat.
+  let loopRunning = false;
   /**
    * OMP 18.3.1+ closes every accepted prompt with its own prompt_result, and
    * marks yields and settlement. Learned from the first such frame.
@@ -804,6 +828,13 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       }
       return;
     }
+    // SCIENT-FORK:START - a running loop sends its prompt again after this idle moment, once its stop
+    // command has run. The turn stays open: that turn, or the loop's end, arrives as an event.
+    if (loopRunning && state.isSettled === false) {
+      drainRetries = 0;
+      return;
+    }
+    // SCIENT-FORK:END
     const decision = ompDrainRetry(
       drainRetries,
       state.isStreaming === true || state.isCompacting === true,
@@ -1579,12 +1610,15 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       yield* publish({ type: "session-settled" });
       return;
     }
-    // SCIENT-FORK: the goal row and plan card follow the agent's goal and proposed plan.
+    // SCIENT-FORK: the goal row, plan card and loop chip follow the agent's goal, proposed plan
+    // and loop.
     if (
       event.type === "goal_updated" ||
       event.type === "plan_proposed" ||
-      event.type === "plan_updated"
+      event.type === "plan_updated" ||
+      event.type === "loop_updated"
     ) {
+      if (event.type === "loop_updated") loopRunning = ompLoopRuns(event);
       yield* publish({ type: "observation", event });
       return;
     }
@@ -1668,9 +1702,30 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
     yield* confirmIdle;
   });
 
+  // SCIENT-FORK:START — a Stop keeps the prompt of an open turn unsent.
+  const applyWithdrawal = Effect.fn("OmpSessionRuntime.applyWithdrawal")(function* (
+    item: InboxItem,
+  ) {
+    const joined = turnIsOpen(turn) && item.turnId === activeTurnId && turn.sawAgent;
+    if (item.withdrawn) yield* Deferred.succeed(item.withdrawn, !joined);
+    if (joined) {
+      yield* applyAcceptance({
+        type: "accepted",
+        requestId: activeTurnId!,
+        agentInvoked: false,
+      });
+    } else if (turnIsOpen(turn) && item.turnId === activeTurnId) {
+      commandRejected = true;
+      yield* applySignal({ type: "command-failed" });
+    }
+  });
+  // SCIENT-FORK:END
+
   // These run once per OMP frame; the turn-level steps above carry the spans.
   const consume = Effect.fnUntraced(function* (item: InboxItem) {
     if (item.type === "begin" && item.turnId && item.admission) {
+      if (item.progress === "cancelled") return;
+      item.progress = "opened";
       paused = false;
       pauseSettled = undefined;
       if (turnIsOpen(turn) && activeTurnId) {
@@ -1681,10 +1736,11 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       }
       return;
     }
-    if (item.type === "accepted" && item.requestId) {
+    if ((item.type === "accepted" && item.requestId) || item.type === "withdraw") {
       // A local command's output precedes this reply on the wire, but runs through
       // the event queue. Settling first would drop it, so settle after that queue.
-      if (item.agentInvoked === false) {
+      // SCIENT-FORK: likewise the start of background work that joined a withdrawn turn.
+      if (item.agentInvoked === false || item.type === "withdraw") {
         drainsRequested += 1;
         localAcceptances.push({ item, drain: drainsRequested });
         // Forked: this fiber drains the queues, so it must not wait on their space.
@@ -1718,7 +1774,8 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       if (item.notification._tag === "Drain") {
         drainsSeen += 1;
         while (localAcceptances[0] !== undefined && localAcceptances[0].drain <= drainsSeen) {
-          yield* applyAcceptance(localAcceptances.shift()!.item);
+          const { item: settled } = localAcceptances.shift()!;
+          yield* settled.type === "withdraw" ? applyWithdrawal(settled) : applyAcceptance(settled);
         }
         yield* confirmIdle;
         return;
@@ -1761,8 +1818,22 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
         readonly turnId: string;
         readonly steering: boolean;
       }>();
-      yield* offer({ type: "begin", turnId, admission });
-      return yield* Deferred.await(admission);
+      const item: InboxItem = { type: "begin", turnId, admission, progress: "waiting" };
+      yield* offer(item);
+      return yield* Deferred.await(admission).pipe(
+        Effect.onInterrupt(() =>
+          Effect.suspend(() => {
+            if (item.progress === "opened") return offer({ type: "withdraw", turnId });
+            item.progress = "cancelled";
+            return Effect.void;
+          }),
+        ),
+      );
+    }),
+    withdraw: Effect.fn("OmpSessionRuntime.withdraw")(function* (turnId) {
+      const withdrawn = yield* Deferred.make<boolean>();
+      yield* offer({ type: "withdraw", turnId, withdrawn });
+      return yield* Deferred.await(withdrawn);
     }),
     accepted: (requestId, agentInvoked, mode = "prompt", turnId) =>
       offer({

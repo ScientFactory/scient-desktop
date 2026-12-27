@@ -498,7 +498,7 @@ export function useLatexTableSelection(props: {
  * a column scrolled out of the table's box. Bring it into the box sideways only. A cell wider
  * than the box shows its start, the right edge in a right-to-left table.
  */
-export function revealTableCell(target: Element) {
+function revealTableCell(target: Element) {
   const cell = target.closest("td,th");
   const box = cell?.closest(".scient-latex-rich-table-scroll");
   if (!(box instanceof HTMLElement) || !cell || box.scrollWidth <= box.clientWidth) return;

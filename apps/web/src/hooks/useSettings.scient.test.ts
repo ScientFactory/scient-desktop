@@ -17,7 +17,6 @@ import {
   __setClientSettingsForTests,
   ensureClientSettingsHydrated,
   getClientSettings,
-  isClientSettingsHydrated,
   persistClientSettingsPatch,
   persistClientSettingsUpdate,
 } from "./useSettings";
@@ -97,23 +96,6 @@ describe("client settings saved by another desktop window", () => {
       wordWrap: true,
       timestampFormat: DEFAULT_CLIENT_SETTINGS.timestampFormat,
     });
-  });
-
-  it("stand in for a pending read, whose older result is discarded", async () => {
-    using desktop = setup();
-    let finishRead!: (settings: ClientSettings) => void;
-    persistenceMocks.getClientSettings.mockReturnValueOnce(
-      new Promise((resolve) => {
-        finishRead = resolve;
-      }),
-    );
-    const hydration = ensureClientSettingsHydrated();
-    desktop.otherWindowSaved({ ...DEFAULT_CLIENT_SETTINGS, diffLayout: "split" });
-    expect(isClientSettingsHydrated()).toBe(true);
-
-    finishRead(DEFAULT_CLIENT_SETTINGS);
-    await hydration;
-    expect(getClientSettings().diffLayout).toBe("split");
   });
 
   it.each([

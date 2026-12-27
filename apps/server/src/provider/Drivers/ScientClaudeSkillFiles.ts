@@ -24,12 +24,13 @@ export const readClaudeSkillText = Effect.fn("readClaudeSkillText")(function* (
 
 /**
  * Skill folders under `root`, nested like Claude's own loader, as paths relative to `root`.
- * Symlinks are followed only while they stay inside `root`.
+ * Recursive discovery stays inside `root`. Direct entries follow T3’s skill lookup.
  */
 export const claudeSkillEntries = Effect.fn("claudeSkillEntries")(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   root: string,
+  personal: boolean,
 ) {
   // The root is listed first, exactly as Claude's loader does; a missing root lists nothing.
   let realRoot: string | undefined;
@@ -52,9 +53,15 @@ export const claudeSkillEntries = Effect.fn("claudeSkillEntries")(function* (
         const resolved = yield* fileSystem.realPath(root).pipe(Effect.option);
         if (Option.isNone(resolved)) return result;
         realRoot = resolved.value;
+        visited.add(realRoot);
       }
       const real = yield* fileSystem.realPath(current.directory).pipe(Effect.option);
-      if (Option.isNone(real) || visited.has(real.value) || !inside(real.value)) continue;
+      if (Option.isNone(real) || visited.has(real.value)) continue;
+      if (!inside(real.value)) {
+        // T3 checks SKILL.md on direct links. Never recurse outside the root.
+        if (current.depth === 1) result.push(current.relative);
+        continue;
+      }
       visited.add(real.value);
       if (
         (yield* readClaudeSkillText(fileSystem, path.join(current.directory, "SKILL.md"))) !==
@@ -64,12 +71,22 @@ export const claudeSkillEntries = Effect.fn("claudeSkillEntries")(function* (
         continue;
       }
     }
+    // Claude decides which plugins to load. Never expose their children a second time as
+    // personal skills, even when the plugin is disabled or its manifest is invalid.
+    if (
+      personal &&
+      current.depth === 1 &&
+      (yield* fileSystem
+        .exists(path.join(current.directory, ".claude-plugin", "plugin.json"))
+        .pipe(Effect.orElseSucceed(() => false)))
+    )
+      continue;
     if (current.depth >= MAX_DEPTH) continue;
     const names = yield* fileSystem
       .readDirectory(current.directory)
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     for (const name of [...names].sort()) {
-      if (name.startsWith(".")) continue;
+      if (name.startsWith(".") || (personal && current.depth === 0 && name === "synced")) continue;
       const child = path.join(current.directory, name);
       const info = yield* fileSystem.stat(child).pipe(Effect.option);
       if (Option.isNone(info) || info.value.type !== "Directory") continue;

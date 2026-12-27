@@ -2,7 +2,11 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { ExtensionsError, PluginKeyBinding, type PluginKeyIdentity } from "@t3tools/contracts";
+import {
+  ExtensionsError,
+  PluginKeyBinding,
+  type PluginKeyIdentity,
+} from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";

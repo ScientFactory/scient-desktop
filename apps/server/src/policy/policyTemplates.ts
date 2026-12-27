@@ -1,4 +1,4 @@
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import {
   MACOS_MANAGED_PREFERENCES_PATH,
   WINDOWS_POLICY_KEY,
@@ -139,6 +139,12 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "LinkedEnvironments",
   },
   {
+    id: "McpGateway",
+    title: "Allow the MCP gateway",
+    help: "Disabled stops Scient from signing in to MCP servers and from starting its command servers on demand in Claude sessions. Agents sign in and start servers themselves.",
+    toggle: "McpGateway",
+  },
+  {
     id: "Telemetry",
     title: "Allow usage data",
     help: "Disabled stops Scient from sending product usage data and relay connection traces. Enabled cannot turn them on for a user who turned them off.",
@@ -208,7 +214,7 @@ const escapeXml = (text: string) =>
 // ADMX keys are relative to the hive the policy class picks.
 const ADMX_KEY = WINDOWS_POLICY_KEY.replace(/^HKLM\\/, "");
 /** The preference domain whose managed preferences the server reads on macOS. */
-export const MACOS_POLICY_DOMAIN = MACOS_MANAGED_PREFERENCES_PATH.replace(/^.*\//, "").replace(
+const MACOS_POLICY_DOMAIN = MACOS_MANAGED_PREFERENCES_PATH.replace(/^.*\//, "").replace(
   /\.plist$/,
   "",
 );

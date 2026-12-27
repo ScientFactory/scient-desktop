@@ -2,21 +2,25 @@ import {
   AuthRelayReadScope,
   AuthRelayConfigureScope,
   AuthRelayWriteScope,
+} from "@t3tools/contracts/auth";
+import {
   EnvironmentCloudEndpointUnavailableError,
   EnvironmentHttpApi,
+} from "@t3tools/contracts/environmentHttp";
+import {
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentConnectHttp";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import * as Effect from "effect/Effect";
 // SCIENT-FORK:START — scient/connect
 import * as Option from "effect/Option";
 // SCIENT-FORK:END
 import * as HttpEffect from "effect/http/HttpEffect";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { requireEnvironmentScope } from "../auth/http.ts";

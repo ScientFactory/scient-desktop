@@ -1,8 +1,8 @@
 import type {
   DesktopPreviewSignInBlockedEvent,
   DesktopPreviewTabState,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { accountSite } from "@t3tools/shared/scientBrowserSite";
 import { create } from "zustand";
 

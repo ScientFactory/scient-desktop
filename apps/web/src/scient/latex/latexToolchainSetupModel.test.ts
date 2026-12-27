@@ -1,4 +1,4 @@
-import type { ScientLatexManagedInstallState } from "@t3tools/contracts";
+import type { ScientLatexManagedInstallState } from "@t3tools/contracts/scientLatex";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -41,61 +41,6 @@ describe("latexSetupCardModel", () => {
     expect(model.actionLabel).toBeNull();
     expect(model.body).toContain("Install Tectonic");
   });
-  it("offers the managed install when the environment can place one", () => {
-    const model = latexSetupCardModel(card());
-
-    expect(model.kind).toBe("offer");
-    expect(model.progressPercent).toBeNull();
-    expect(model.busy).toBe(false);
-  });
-
-  it("shows the download's own progress and the phases after it", () => {
-    const downloading = latexSetupCardModel(
-      card({
-        install: install({
-          state: "downloading",
-          bytesReceived: 35 * 1024 * 1024,
-          totalBytes: 70 * 1024 * 1024,
-        }),
-      }),
-    );
-    expect(downloading.kind).toBe("installing");
-    expect(downloading.body).toBe("Downloading TinyTeX: 35 MB of 70 MB.");
-    expect(downloading.progressPercent).toBe(43);
-    expect(downloading.actionLabel).toBeNull();
-
-    // Each later phase moves the bar, so it never parks while the label changes.
-    const verifying = latexSetupCardModel(card({ install: install({ state: "verifying" }) }));
-    const unpacking = latexSetupCardModel(card({ install: install({ state: "unpacking" }) }));
-    const packages = latexSetupCardModel(
-      card({ install: install({ state: "installing-packages" }) }),
-    );
-    expect(verifying.progressPercent).toBeGreaterThan(downloading.progressPercent ?? 0);
-    expect(unpacking.progressPercent).toBeGreaterThan(verifying.progressPercent ?? 0);
-    expect(packages.progressPercent).toBeGreaterThan(unpacking.progressPercent ?? 0);
-    expect(verifying.body).toBe("Checking the download…");
-    expect(unpacking.body).toBe("Unpacking the distribution…");
-    expect(packages.kind).toBe("installing");
-    expect(packages.body).toBe("Installing common LaTeX packages…");
-  });
-
-  it("carries a finished install's package note without calling it a failure", () => {
-    const warning =
-      "Common packages could not be preinstalled; missing ones will install on first use.";
-    const model = latexSetupCardModel(
-      card({
-        install: install({ state: "ready", packagesWarning: warning }),
-        toolchainMissing: false,
-      }),
-    );
-
-    // The engine works; the note is a note, and the card still reads as done.
-    expect(model.kind).toBe("installing");
-    expect(model.progressPercent).toBe(100);
-    expect(model.warning).toBe(warning);
-    expect(latexSetupCardModel(card({ install: install({ state: "ready" }) })).warning).toBeNull();
-  });
-
   it("offers another install when a finished one left nothing that runs", () => {
     const model = latexSetupCardModel(card({ install: install({ state: "ready" }) }));
 

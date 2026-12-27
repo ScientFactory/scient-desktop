@@ -3,7 +3,10 @@
  * only lists attachments by name; the packaged form points at
  * `attachments/…` inside the same `.zip`.
  */
-import { DOCUMENT_ASSET_URL_PREFIX, type ConversationMarkdownPackaging } from "@t3tools/contracts";
+import {
+  DOCUMENT_ASSET_URL_PREFIX,
+  type ConversationMarkdownPackaging,
+} from "@t3tools/contracts/scientConversationExport";
 import type { Image, Link } from "mdast";
 
 import type { ConversationDocumentBundle } from "./conversationDocument.ts";

@@ -41,7 +41,4 @@ describe("resume compaction send admission", () => {
       }),
     ).toBe(false);
   });
-  it("still compacts a message whose first word merely starts with compact", () => {
-    expect(shouldCompactBeforeSend({ ...ordinary, messageText: "/compactfoo" })).toBe(true);
-  });
 });

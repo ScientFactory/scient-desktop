@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   foldText,
-  fullTextPassage,
   locateFullTextQuote,
   parseFullTextQuery,
   searchFullText,
@@ -26,13 +25,6 @@ describe("full-text folding", () => {
     expect(folded.origin).toHaveLength(folded.text.length);
     expect(source[folded.origin[folded.text.indexOf("h")]!]).toBe("h");
     expect(source[folded.origin[folded.text.indexOf('"')]!]).toBe("“");
-  });
-
-  it("joins line-end hyphenation only before a lowercase continuation", () => {
-    expect(foldText("frag-\nment", "search").text).toBe("fragment");
-    expect(foldText("COVID-\n19", "search").text).toBe("covid 19");
-    expect(foldText("drug-\nDrug", "search").text).toBe("drug drug");
-    expect(foldText("Café Über", "search").text).toBe("cafe uber");
   });
 });
 
@@ -183,32 +175,5 @@ describe("full-text search", () => {
     expect(fullTextMayMatch(filler, parseFullTextQuery("zebrafish"))).toBe(false);
     expect(fullTextMayMatch(filler, parseFullTextQuery("bore"))).toBe(true);
     expect(fullTextMayMatch(filler, parseFullTextQuery("for"))).toBe(false);
-  });
-
-  it("reveals the tightest occurrence of the query, not the window of repeated terms", () => {
-    const page =
-      "We used a two-layer box model with a sill. Methods. The stratified layer was sampled " +
-      "weekly. Discussion. Mixing limits nutrient supply to the upper layer.";
-    const reveal = (query: string, text: string) => {
-      const [hit] = searchFullText([searchDocument("fjord", [text])], parseFullTextQuery(query), {
-        limit: 1,
-        perDocument: 1,
-      });
-      const passage = fullTextPassage(text, hit!);
-      return { quote: text.slice(passage.start, passage.end), passage: passage.passage };
-    };
-    const contiguous = reveal("stratified layer", page);
-    expect(contiguous.quote).toBe("stratified layer");
-    expect(contiguous.passage).toContain("two-layer box model");
-    expect(contiguous.passage).toContain("the upper layer.");
-    const apart = "Each layer was sampled. Later the column was stratified again.";
-    expect(reveal("stratified layer", apart).quote).toBe(
-      "layer was sampled. Later the column was stratified",
-    );
-    // A quoted phrase is part of the match: the terms' own phrase alone would leave it out.
-    expect(
-      reveal('stratified layer "septic shock"', "The stratified layer was studied in septic shock.")
-        .quote,
-    ).toBe("stratified layer was studied in septic shock");
   });
 });

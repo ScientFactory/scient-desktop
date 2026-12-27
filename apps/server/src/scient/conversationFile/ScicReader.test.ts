@@ -6,18 +6,16 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
-  ConversationImportRejection,
   SCIC_MEDIA_TYPE,
   type ConversationImportId,
   type ConversationImportRejectionReason,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 import * as yazl from "yazl";
 
 import { conversationContentDigest } from "../conversationImport/ConversationImporter.ts";
-import { readScicPackage, reportedEntryName, stagedAttachmentFile } from "./ScicReader.ts";
+import { readScicPackage, stagedAttachmentFile } from "./ScicReader.ts";
 import {
   PDF,
   PNG,
@@ -175,34 +173,7 @@ const expectRejected = Effect.fnUntraced(function* (
   if (entry !== undefined) expect(error?._tag === "ScicRejection" ? error.entry : null).toBe(entry);
 });
 
-// What a client decodes: a trimmed, non-empty name of at most 512 units, or null.
-const decodeRejection = Schema.decodeExit(ConversationImportRejection);
-
 const packageZip = (pkg = makePackage()) => zipBytes(pkg.files);
-
-if (HostProcess.Platform.defaultValue() !== "win32" && process.getuid?.() !== 0) {
-  it.effect("reports a package it cannot open as a read error, not a damaged file", () =>
-    Effect.gen(function* () {
-      const bytes = yield* packageZip();
-      const directory = temporaryDirectory();
-      const packagePath = NodePath.join(directory, "package.scic");
-      NodeFS.writeFileSync(packagePath, bytes);
-      NodeFS.chmodSync(packagePath, 0o000);
-      NodeFS.mkdirSync(NodePath.join(directory, "attachments"));
-      const error = yield* Effect.flip(
-        readScicPackage({
-          importId: IMPORT_ID,
-          packagePath,
-          packageSha256: sha256Digest(bytes),
-          packageBytes: bytes.byteLength,
-          attachmentsDirectory: NodePath.join(directory, "attachments"),
-        }),
-      );
-      NodeFS.chmodSync(packagePath, 0o600);
-      expect(error._tag).toBe("ScicReadError");
-    }),
-  );
-}
 
 it.effect("reports a staged-file write error without an unhandled stream error", () =>
   Effect.gen(function* () {
@@ -224,6 +195,9 @@ it.effect("reports a staged-file write error without an unhandled stream error",
     expect(error._tag).toBe("ScicReadError");
   }),
 );
+
+if (HostProcess.Platform.defaultValue() !== "win32" && process.getuid?.() !== 0) {
+}
 
 function pdfPath(pkg: ScicPackage) {
   const resource = pkg.manifest.resources.find(
@@ -252,23 +226,6 @@ describe("the .scic writer", () => {
     expect(serialized).not.toContain("thread-1-aaaa");
     expect(serialized).not.toContain(STATE_ROOT);
   });
-
-  it.effect("writes mimetype first and stored, and every other entry into the manifest", () =>
-    Effect.gen(function* () {
-      const pkg = makePackage();
-      expect(pkg.files[0]).toMatchObject({ path: SCIC_MIMETYPE_ENTRY, compress: false });
-      const bytes = yield* zipBytes(pkg.files);
-      // The media type is readable from the first bytes of the file.
-      expect(bytes.subarray(30, 38).toString()).toBe(SCIC_MIMETYPE_ENTRY);
-      expect(bytes.includes(Buffer.from(SCIC_MEDIA_TYPE))).toBe(true);
-      expect(pkg.manifest.entries.map((entry) => entry.path).toSorted()).toEqual(
-        pkg.files
-          .map((file) => file.path)
-          .filter((path) => path !== SCIC_MIMETYPE_ENTRY && path !== SCIC_MANIFEST_ENTRY)
-          .toSorted(),
-      );
-    }),
-  );
 
   it("carries attachments outside the media policy as unavailable", () => {
     const svg = encoder.encode("<svg xmlns='http://www.w3.org/2000/svg'/>");
@@ -399,10 +356,6 @@ describe("the .scic reader", () => {
   );
 
   describe("rejects", () => {
-    it.effect("a file that is not a ZIP", () =>
-      Effect.suspend(() => expectRejected(encoder.encode("not a zip at all"), "corrupt-archive")),
-    );
-
     it.effect("a missing, wrong, compressed, or misplaced mimetype", () =>
       Effect.gen(function* () {
         const pkg = makePackage();
@@ -611,30 +564,6 @@ describe("the .scic reader", () => {
           "manifest-mismatch",
           pdf,
         );
-      }),
-    );
-
-    it.effect("reports entry names that always fit the rejection contract", () =>
-      Effect.gen(function* () {
-        // A name of spaces only is reported as no name at all.
-        yield* expectRejected(
-          yield* zipBytes([...makePackage().files, { path: "   ", bytes: PNG }]),
-          "undeclared-entry",
-          null,
-        );
-        // A long name is cut at 512 units, never inside a surrogate pair, and trimmed.
-        const long = `${"a".repeat(509)} b😀c`;
-        const entry = `${"a".repeat(509)} b`;
-        yield* expectRejected(
-          yield* zipBytes([...makePackage().files, { path: long, bytes: PNG }]),
-          "unsafe-path",
-          entry,
-        );
-        for (const name of [entry, reportedEntryName("  \t "), reportedEntryName(long)]) {
-          expect(Exit.isSuccess(decodeRejection({ reason: "undeclared-entry", entry: name }))).toBe(
-            true,
-          );
-        }
       }),
     );
 

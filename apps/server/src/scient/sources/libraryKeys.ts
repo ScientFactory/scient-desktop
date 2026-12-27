@@ -1,4 +1,5 @@
-import type { AccountSummary, LibraryKeyUse } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { LibraryKeyUse } from "@t3tools/contracts/scient/sourcesSettings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

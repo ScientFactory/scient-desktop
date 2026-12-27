@@ -2,7 +2,7 @@ import {
   customModelAttachmentKey,
   type ModelConnectionReadiness,
   type CustomModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
 import type { ResolvedModelConnection } from "./customModels.ts";
 
 /** Discovery proves configuration availability, never paid inference or account access. */

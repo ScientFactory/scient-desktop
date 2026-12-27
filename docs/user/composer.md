@@ -331,6 +331,8 @@ An attachment still in the message you are writing cannot be quoted yet.
 
 ## Quote an assistant response
 
+This also works for text in a [visual reply](./html-renders.md).
+
 On web and desktop, select text in an assistant response or an expanded proposed plan, then choose
 **Ask in chat** from the menu that appears when you release the selection. The menu sits below the
 selection, starting where you released the mouse, or above it when there is no room below. A
@@ -458,8 +460,9 @@ after you approve it. If your environment isn't reachable over HTTPS or on this 
 OpenRouter shows a code to paste back into Scient instead.
 
 **Local model** reads replies on your selected environment, so the text never leaves it.
-Download a model once from the same settings page, where you can search models and filter them by
-language. The list starts filtered to your language, so clear the filter to see every model.
+Download a model once from the same settings page. After a Scient update, the first playback
+may need an internet connection to update the speech engine. It reuses your downloaded models.
+The list starts filtered to your language, so clear the filter to see every model.
 Kokoro (about 220 MB) is the default, with natural English voices plus Spanish, French, Hindi,
 Italian, and Portuguese. Qwen3-TTS 1.7B (about 2.8 GB) sounds the most natural and reads numbers
 and units best in ten languages, but needs a GPU and about 7 GB of memory; Qwen3-TTS 0.6B (about
@@ -520,6 +523,12 @@ a saved preference, but simultaneous same-name inputs remain separately selectab
 Transcription runs on your device. Scient deletes the temporary audio after
 transcription or cancellation; only the message text is sent when you submit.
 
+## Fold background updates
+
+Turn on **Settings → Labs → Fold background updates** on each device to hide short updates
+from subagents and pull request watches once a newer reply arrives. Expand the work duration
+to read them again. Longer updates and answers to your messages stay visible.
+
 ## Queued messages
 
 On web and desktop, the composer shows **Interrupt** while the agent is working and the draft is
@@ -543,6 +552,9 @@ already running. On web or desktop, **Resume** in an empty composer continues th
 does **Resume queue** on mobile. You can edit or remove held messages without starting them. If
 the thread stopped at a usage limit, Send now says to continue the thread first: use **Resume
 thread** in an empty composer on web or desktop to continue the thread, and the queue follows.
+
+If you choose **Edit from here** on a turn that hit a usage limit, the queue stays paused.
+Review the waiting messages before you resume or send a new one.
 
 Resume and Resume thread continue a stopped run through the agent's own continuation, without
 sending a new prompt. If the agent does not support it, send a message to continue instead. If

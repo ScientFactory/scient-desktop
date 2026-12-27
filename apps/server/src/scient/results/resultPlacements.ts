@@ -12,7 +12,7 @@ import type {
   ComputeResultsFilesChangeResult,
   ComputeResultsPlaceLatexResult,
   ComputeResultsPlacementsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import {
   readResultValues,
   resultCaption,

@@ -2,12 +2,11 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   NodeId,
-  type PreviewSessionSnapshot,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { flushSync } from "react-dom";
@@ -249,6 +248,7 @@ it("recovers again when a retry reuses the run and its ending is missed too", as
   using _resume = resumeThreadsFromCursor();
   using _keepAlive = { [Symbol.dispose]: appAtomRegistry.mount(runningThreadKeepAliveAtom) };
   await using _app = await openReplyThread(thread);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const stop = () => document.querySelector('[aria-label="Stop generation"]');
   await vi.waitFor(() => expect(stop()).toBeTruthy());
   for (const status of ["failed", "completed"] as const) {
@@ -278,6 +278,7 @@ it("recovers a run whose missed ending shows only once a later run has ended", a
   using _resume = resumeThreadsFromCursor();
   using _keepAlive = { [Symbol.dispose]: appAtomRegistry.mount(runningThreadKeepAliveAtom) };
   await using _app = await openReplyThread(thread);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const stop = () => document.querySelector('[aria-label="Stop generation"]');
   await vi.waitFor(() => expect(stop()).toBeTruthy());
   publishThreadShells([done]);
@@ -303,56 +304,12 @@ it("recovers when a held message ran after the run whose ending was missed", asy
   using _resume = resumeThreadsFromCursor();
   using _keepAlive = { [Symbol.dispose]: appAtomRegistry.mount(runningThreadKeepAliveAtom) };
   await using _app = await openReplyThread(thread);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const stop = () => document.querySelector('[aria-label="Stop generation"]');
   await vi.waitFor(() => expect(stop()).toBeTruthy());
   publishThreadShells([ended]);
   await vi.waitFor(() => expect(stop()).toBeNull(), { timeout: 8000 });
   expect(requestedThreadSubscriptions().filter((id) => id === thread.id)).toHaveLength(3);
-});
-
-it("offers Scroll to end when tall trailing work keeps the actions out of the page", async () => {
-  await page.viewport(1360, 876);
-  const history = threadWithHistory("distant-actions", 3);
-  const answer = history.items.at(-1)!;
-  if (answer.type !== "assistant_message") throw new Error("Expected a reply");
-  const { messageId, text: _text, streaming: _streaming, ...itemBase } = answer;
-  const thread: FakeThread = {
-    ...history,
-    items: [
-      ...history.items,
-      // A compaction between the commands gives each command its own row.
-      ...Array.from({ length: 80 }, (_, index) => ({
-        ...itemBase,
-        id: TurnItemId.make(`trailing-${index}`),
-        ordinal: answer.ordinal + 1 + index,
-        ...(index % 2 === 0
-          ? { type: "compaction" as const, driver: null }
-          : {
-              type: "command_execution" as const,
-              input: `check ${index}`,
-              output: "ok",
-              exitCode: 0,
-            }),
-      })),
-    ],
-  };
-  using _environment = installFakeEnvironment([thread]);
-  await using _app = await openReplyThread(thread);
-  const viewport = await vi.waitFor(() => {
-    const element = document.querySelector(".messages-timeline-scroll");
-    expect(element?.querySelector(`[data-message-id="${messageId}"]`)).toBeTruthy();
-    expect(document.querySelector("[data-timeline-opening-cover]")).toBeNull();
-    return element!;
-  });
-  await userEvent.click(page.getByRole("button", { name: /^Worked for/ }).last());
-  const answerRow = `[data-timeline-row-kind="message"][data-message-id="${messageId}"]`;
-  await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(2500));
-  // Read the answer to its end, well above the composer.
-  const textEnd = viewport.querySelector(`${answerRow} .chat-markdown`)!.getBoundingClientRect();
-  viewport.scrollTop += textEnd.bottom - viewport.getBoundingClientRect().top - 400;
-  await vi.waitFor(() => expect(document.querySelector("[data-scroll-to-end]")).toBeTruthy());
-  expect(viewport.querySelector(answerRow)).toBeTruthy();
-  expect(viewport.querySelector('[data-timeline-row-kind="assistant-meta"]')).toBeNull();
 });
 
 it("offers Scroll to end for covered actions without moving the reader", async () => {

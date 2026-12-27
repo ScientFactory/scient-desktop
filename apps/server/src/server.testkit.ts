@@ -13,28 +13,30 @@ import { migratedDatabase } from "./testUtils/migratedSqliteTemplate.ts";
 import * as NodeHttp from "node:http";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
 import {
-  type DeviceServiceState,
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  DEFAULT_SERVER_SETTINGS,
   type DpopFailureReason,
   EnvironmentId,
   EventId,
-  type PreviewEvent,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import {
   computeDpopAccessTokenHash,
   computeDpopJwkThumbprint,
@@ -54,16 +56,15 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-  HttpServer,
-} from "effect/http";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Socket from "effect/socket/Socket";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -110,8 +111,6 @@ import { AcpRegistryCatalog } from "@t3tools/provider-acp-registry/server/AcpReg
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderLifecycleCoordinator from "./scient/providerLifecycle/ProviderLifecycleCoordinator.ts";
 import * as McpSessionRegistryTestkit from "./mcp/McpSessionRegistry.testkit.ts";
-import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
-import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as OrchestrationRuntime from "./orchestration-v2/runtimeLayer.ts";
 import * as ProjectService from "./project/ProjectService.ts";
@@ -210,6 +209,7 @@ import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryR
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import { makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -505,6 +505,7 @@ export const buildAppUnderTest = (options?: {
       checkpoints: {
         captureCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         hasCheckpointRef: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
+        markCheckpointScope: () => Effect.void,
         copyCheckpointRefIfUnchanged: () =>
           Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         restoreCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
@@ -891,6 +892,7 @@ export const buildAppUnderTest = (options?: {
             Layer.provide(Layer.mergeAll(ProviderSessionRuntime.layer, ProjectStoreV2.layer)),
           ),
         ),
+        Layer.provide(WrappedService.layer),
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(ModelManifest.ModelManifest)({
@@ -1339,15 +1341,8 @@ export const buildAppUnderTest = (options?: {
             ),
           };
         }),
-        // The gateway and agent MCP server owners the routes serve, composed as in server.ts.
-        Layer.provideMerge(
-          Layer.mergeAll(
-            McpGateway.layer.pipe(
-              Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-            ),
-            AgentMcpServers.layer,
-          ),
-        ),
+        // SCIENT-FORK: the agent MCP server owner the routes serve, without T3's gateway as in server.ts.
+        Layer.provideMerge(AgentMcpServers.layer),
         Layer.provideMerge(makeAuthTestLayer()),
         Layer.provideMerge(
           Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),

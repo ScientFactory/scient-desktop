@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -8,7 +8,7 @@ import { useCommandPaletteStore } from "../commandPaletteStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { allEnvironmentProjectSnapshotsReadyAtom } from "../state/shell";
 import type { Project } from "../types";
-import { CommandPalette } from "./CommandPalette";
+import { CommandPalette } from "./CommandPaletteHost";
 
 import "~/index.css";
 

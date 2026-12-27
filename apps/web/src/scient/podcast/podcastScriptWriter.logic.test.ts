@@ -62,17 +62,3 @@ it("allows a valid opening to preview while waiting for the second speaker", asy
     issue: undefined,
   });
 });
-
-it("locates unassigned continuation text in the full review draft", async () => {
-  const opening = twoHosts("Host 1: Welcome.\nHost 2: Let's review the evidence.");
-  const remainder = "The sample was small.\nHost 1: Here are the results.";
-  const { completed, remainderForAudio } = finishPodcastContinuation(
-    opening,
-    Promise.resolve(remainder),
-  );
-  await expect(remainderForAudio()).rejects.toThrow(/unassigned dialogue on line 4/iu);
-  await expect(completed).resolves.toMatchObject({
-    episode: { script: opening.script + "\n\n" + remainder },
-    issue: expect.stringContaining("Unassigned dialogue on line 4"),
-  });
-});

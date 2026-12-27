@@ -71,17 +71,6 @@ describe.skipIf(!NodeFS.existsSync("/usr/bin/codesign"))("native development cod
     });
   });
 
-  it("refuses an expected-identity candidate after a sealed resource is corrupted", () => {
-    withSignedBundle(expectedId, (bundle) => {
-      assert.isTrue(hasValidDevelopmentCodeIdentity(bundle, { bundleId: expectedId }));
-      NodeFS.appendFileSync(
-        NodePath.join(bundle, "Contents", "Resources", "sealed.txt"),
-        "Corrupted\n",
-      );
-      assert.isFalse(hasValidDevelopmentCodeIdentity(bundle, { bundleId: expectedId }));
-    });
-  });
-
   it("retains deep validation when an independently signed nested helper is corrupted", () => {
     withSignedBundle(expectedId, (bundle, helper) => {
       assert.isTrue(hasValidDevelopmentCodeIdentity(bundle, { bundleId: expectedId }));

@@ -3,8 +3,13 @@ import {
   projectRefKey,
   clampGeneralIndex,
 } from "@t3tools/shared/threadSectionCatalog";
+import {
+  adjacentGroupMembers,
+  placePinnedGroups,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
-import type { ThreadSection, ThreadSectionId } from "@t3tools/contracts";
+import type { ThreadSection } from "@t3tools/contracts/settings";
+import type { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
@@ -129,7 +134,7 @@ type SectionMember = {
 };
 
 /** Section ids per environment, for resolving membership. */
-function knownSectionIds(
+export function knownSectionIds(
   layouts: readonly EnvironmentSectionLayout[],
 ): ReadonlyMap<string, ReadonlySet<string>> {
   return new Map(
@@ -145,7 +150,7 @@ function knownSectionIds(
  * catalog. An id that catalog doesn't hold (a removed section, or one filed
  * by a client that resolved it elsewhere) reads as General.
  */
-function sectionGroupIdOf(
+export function sectionGroupIdOf(
   thread: SectionMember,
   known: ReadonlyMap<string, ReadonlySet<string>>,
 ): string {
@@ -272,6 +277,93 @@ export function groupThreadsBySection<T extends SectionMember>(input: {
     }));
 }
 
+// ── Thread groups ──────────────────────────────────────────────────────
+
+export interface ArrangedRow<T> {
+  readonly row: T;
+  /** Where the row lists. An unpinned member of a pinned thread group lists with the pinned rows. */
+  readonly lifecycle: "pinned" | "active";
+  readonly threadGroupId: string | null;
+}
+
+/**
+ * A section's rows as it lists them: pinned above active, and each thread group's members together
+ * at the highest one. A group split between sections lists its own part in each, so only a pinned
+ * member in the same section keeps that part among the pinned rows.
+ */
+export function arrangeSectionRows<T>(
+  rows: readonly T[],
+  of: (row: T) => { readonly pinned: boolean; readonly threadGroupId: string | null },
+): ArrangedRow<T>[] {
+  const pinned: Array<{ row: T; group: { id: string; name: string } | null }> = [];
+  const active: typeof pinned = [];
+  for (const row of rows) {
+    const { pinned: isPinned, threadGroupId } = of(row);
+    const group = threadGroupId === null ? null : { id: threadGroupId, name: "" };
+    (isPinned ? pinned : active).push({ row, group });
+  }
+  placePinnedGroups(pinned, active);
+  const listed = (entries: typeof pinned, lifecycle: "pinned" | "active") =>
+    adjacentGroupMembers(entries).map(({ row, group }) => ({
+      row,
+      lifecycle,
+      threadGroupId: group?.id ?? null,
+    }));
+  return [...listed(pinned, "pinned"), ...listed(active, "active")];
+}
+
+/** The row id of a thread group's heading. `part` is the user's section when it lists in one. */
+export function threadGroupHeadingId(lifecycle: string, threadGroupId: string, part?: string) {
+  return `group:${lifecycle}:${threadGroupId}${part === undefined ? "" : `:${part}`}`;
+}
+
+/**
+ * Puts each thread group's heading above its rows. A group `headingOf` does not name (its section
+ * is collapsed) lists its rows as ungrouped ones. The id names the place, not the outline: a part
+ * just dropped into a section still has the outline of the one it left, and drag and drop loses
+ * a heading whose id another one takes for a moment.
+ */
+export function withThreadGroupHeadings(
+  rows: readonly SectionsThreadItem[],
+  headingOf: (
+    threadGroupId: string,
+    members: readonly string[],
+  ) => { readonly collapsed: boolean } | undefined,
+): Array<SectionsThreadItem | SectionsThreadGroupItem> {
+  const items: Array<SectionsThreadItem | SectionsThreadGroupItem> = [];
+  for (let start = 0; start < rows.length;) {
+    const first = rows[start]!;
+    const threadGroupId = first.threadGroupId ?? null;
+    let end = start + 1;
+    while (threadGroupId !== null && rows[end]?.threadGroupId === threadGroupId) end += 1;
+    const run = rows.slice(start, end);
+    start = end;
+    const heading =
+      threadGroupId === null
+        ? undefined
+        : headingOf(
+            threadGroupId,
+            run.map((row) => row.id),
+          );
+    if (threadGroupId === null || heading === undefined) {
+      items.push(...run.map((row) => ({ ...row, threadGroupId: null })));
+      continue;
+    }
+    items.push(
+      {
+        kind: "group",
+        id: threadGroupHeadingId(first.lifecycle, threadGroupId, first.groupId ?? undefined),
+        threadGroupId,
+        groupId: first.groupId,
+        lifecycle: first.lifecycle,
+        collapsed: heading.collapsed,
+      },
+      ...run,
+    );
+  }
+  return items;
+}
+
 // ── Drag and drop ──────────────────────────────────────────────────────
 
 const HEADER_PREFIX = "scient-section-header-";
@@ -287,26 +379,81 @@ export function sectionGroupIdFromHeaderItemId(itemId: string): string | null {
 
 export type SectionsLifecycle = "pinned" | "active" | "snoozed" | "settled";
 
+export interface SectionsThreadItem {
+  readonly kind: "thread";
+  readonly id: string;
+  /** Where the row lists. */
+  readonly lifecycle: SectionsLifecycle;
+  /** The group the row renders in; null on the snoozed and settled shelves. */
+  readonly groupId: string | null;
+  /** Whether the thread is pinned, where its place does not say: a snoozed row that keeps its
+   * pin, or an unpinned member of a pinned thread group. */
+  readonly pinned?: boolean;
+  /** The thread group whose heading the row lists under. */
+  readonly threadGroupId?: string | null;
+}
+
+/** A thread group's heading. Its rows follow it, except those a collapsed group hides. */
+export interface SectionsThreadGroupItem {
+  readonly kind: "group";
+  readonly id: string;
+  readonly threadGroupId: string;
+  readonly groupId: string | null;
+  readonly lifecycle: SectionsLifecycle;
+  readonly collapsed: boolean;
+}
+
 export type SectionsListItem =
   | { readonly kind: "header"; readonly id: string; readonly groupId: string }
-  | {
-      readonly kind: "thread";
-      readonly id: string;
-      readonly lifecycle: SectionsLifecycle;
-      /** The group the row renders in; null on the snoozed and settled shelves. */
-      readonly groupId: string | null;
-      /** A snoozed row that keeps its pin; it rejoins the pinned rows when dropped. */
-      readonly pinned?: boolean;
-    }
+  | SectionsThreadGroupItem
+  | SectionsThreadItem
   | { readonly kind: "shelf"; readonly id: string; readonly shelf: "snoozed" | "settled" };
 
 export type SectionsDropTarget =
-  | { readonly kind: "section"; readonly groupId: string; readonly order: readonly string[] }
+  | {
+      readonly kind: "section";
+      readonly groupId: string;
+      readonly order: readonly string[];
+      /** The thread group a dropped thread joins; null when it leaves its group. */
+      readonly threadGroupId?: string | null | undefined;
+    }
   | { readonly kind: "settled" };
 
 export type SectionsDropPlacement = "before" | "after" | "before-header";
 
-/** The insertion slot in the list without the lifted row. A header
+const isRow = (
+  item: SectionsListItem | undefined,
+): item is SectionsThreadItem | SectionsThreadGroupItem =>
+  item?.kind === "thread" || item?.kind === "group";
+
+const isMemberOf = (item: SectionsListItem | undefined, threadGroupId: string) =>
+  item?.kind === "thread" && item.threadGroupId === threadGroupId;
+
+/** The index after the lifted rows: one thread, or a thread group's heading and the rows under it. */
+export function sectionsDragEnd(items: readonly SectionsListItem[], activeIndex: number): number {
+  const active = items[activeIndex];
+  let end = activeIndex + 1;
+  if (active?.kind === "group") while (isMemberOf(items[end], active.threadGroupId)) end += 1;
+  return end;
+}
+
+/**
+ * The thread group a thread dropped at `index` joins: under a heading or between two members.
+ * The slot below a group's last row belongs to no group, except for that group's own thread.
+ */
+function threadGroupAtSlot(
+  rest: readonly SectionsListItem[],
+  index: number,
+  own: string | null,
+): string | null {
+  const before = rest[index - 1];
+  if (!isRow(before) || before.groupId === null) return null;
+  if (before.kind === "group") return before.threadGroupId;
+  const host = before.threadGroupId ?? null;
+  return host !== null && (host === own || isMemberOf(rest[index], host)) ? host : null;
+}
+
+/** The insertion slot in the list without the lifted rows. A header
  * lower half means the top of its section; its upper half means the end
  * of the preceding section. Row placement is explicit and independent of drag
  * direction. The slot stays on the dropped row's side of the pin boundary. */
@@ -316,39 +463,71 @@ export function sectionsDropIndex(
   overIndex: number,
   placement: SectionsDropPlacement = "before",
 ): number {
+  return sectionsDropSlot(items, activeIndex, overIndex, placement).index;
+}
+
+/** `held` marks a slot moved back to the row's own side of the pin boundary, not one pointed at. */
+function sectionsDropSlot(
+  items: readonly SectionsListItem[],
+  activeIndex: number,
+  overIndex: number,
+  placement: SectionsDropPlacement,
+): { readonly index: number; readonly held: boolean } {
   const active = items[activeIndex];
   const over = items[overIndex];
-  if (activeIndex === overIndex) return activeIndex;
-  const remainingIndex = overIndex - (activeIndex < overIndex ? 1 : 0);
-  const index =
+  const end = sectionsDragEnd(items, activeIndex);
+  if (overIndex >= activeIndex && overIndex < end) return { index: activeIndex, held: false };
+  const down = activeIndex < overIndex;
+  const remainingIndex = overIndex - (down ? end - activeIndex : 0);
+  let index =
     over?.kind === "header"
       ? remainingIndex + (placement === "before-header" && remainingIndex > 0 ? 0 : 1)
-      : over?.kind === "thread" && over.groupId !== null
+      : isRow(over) && over.groupId !== null
         ? remainingIndex + (placement === "after" ? 1 : 0)
-        : overIndex;
-  if (active?.kind !== "thread") return index;
+        : remainingIndex + (down ? 1 : 0);
+  if (!isRow(active)) return { index, held: false };
+  const moved = [...items.slice(0, activeIndex), ...items.slice(end)];
+  if (active.kind === "group") {
+    // A group never lands inside another: it takes the nearer end of that one.
+    const host = threadGroupAtSlot(moved, index, null);
+    if (host !== null) {
+      let start = index - 1;
+      while (isMemberOf(moved[start], host)) start -= 1;
+      let stop = index;
+      while (isMemberOf(moved[stop], host)) stop += 1;
+      index = index - start <= stop - index ? start : stop;
+    }
+  }
   // A drop never changes a pin, and a section lists pinned rows first, so the
   // row lands on its own side of that boundary (where the planner puts it).
-  const moved = items.filter((_, position) => position !== activeIndex);
   let header = -1;
   for (let position = index - 1; position >= 0; position -= 1) {
     const item = moved[position]!;
-    if (item.kind === "thread") continue;
+    if (isRow(item)) continue;
     header = item.kind === "header" ? position : -1;
     break;
   }
-  if (header < 0) return index;
+  if (header < 0) return { index, held: false };
   let firstActive = header + 1;
-  for (let row = moved[firstActive]; row?.kind === "thread" && row.lifecycle === "pinned";) {
+  for (let row = moved[firstActive]; isRow(row) && row.lifecycle === "pinned";) {
     firstActive += 1;
     row = moved[firstActive];
   }
-  return droppedAsPinned(active) ? Math.min(index, firstActive) : Math.max(index, firstActive);
+  if (droppedAsPinned(active))
+    return { index: Math.min(index, firstActive), held: index > firstActive };
+  // An unpinned thread can still join a pinned group, whose heading keeps it among the pinned rows.
+  if (
+    active.kind === "thread" &&
+    threadGroupAtSlot(moved, index, active.threadGroupId ?? null) !== null
+  )
+    return { index, held: false };
+  return { index: Math.max(index, firstActive), held: index < firstActive };
 }
 
-/** Whether a dropped row joins its section's pinned rows (settling clears a pin). */
-function droppedAsPinned(item: Extract<SectionsListItem, { kind: "thread" }>): boolean {
-  return item.lifecycle === "pinned" || (item.lifecycle === "snoozed" && item.pinned === true);
+/** Whether dropped rows join their section's pinned rows (settling clears a pin). */
+function droppedAsPinned(item: SectionsThreadItem | SectionsThreadGroupItem): boolean {
+  if (item.kind === "group") return item.lifecycle === "pinned";
+  return item.pinned ?? item.lifecycle === "pinned";
 }
 
 /**
@@ -380,42 +559,91 @@ export function expandSectionDropOrder(input: {
 
 /**
  * A header targets its own section unless the explicit upper slot selects the preceding one.
- * Snoozed is never a drop destination.
+ * Snoozed is never a drop destination, and a thread group moves between sections only.
+ * `fullRowsOf` gives a section's rows with every hidden one, so the order covers all of them.
  */
 export function resolveSectionsDropTarget(
   items: readonly SectionsListItem[],
   activeId: string,
   overId: string,
   placement: SectionsDropPlacement = "before",
+  fullRowsOf?: (groupId: string) => readonly SectionsListItem[] | undefined,
 ): SectionsDropTarget | null {
   const activeIndex = items.findIndex((item) => item.id === activeId);
   const overIndex = items.findIndex((item) => item.id === overId);
   const active = items[activeIndex];
-  if (activeIndex === -1 || overIndex === -1 || active?.kind !== "thread") return null;
-  const dropIndex = sectionsDropIndex(items, activeIndex, overIndex, placement);
-  const moved = items.filter((_, index) => index !== activeIndex);
-  moved.splice(dropIndex, 0, active);
-  let owner: SectionsListItem | null = null;
+  if (activeIndex === -1 || overIndex === -1 || !isRow(active)) return null;
+  const { index: dropIndex, held } = sectionsDropSlot(items, activeIndex, overIndex, placement);
+  const end = sectionsDragEnd(items, activeIndex);
+  const rest = [...items.slice(0, activeIndex), ...items.slice(end)];
+  // A lifted group stands in the list as its heading alone until its members are filled in below.
+  const moved = [...rest.slice(0, dropIndex), active, ...rest.slice(dropIndex)];
+  type Owner = Extract<SectionsListItem, { kind: "header" | "shelf" }>;
+  const isOwner = (item: SectionsListItem): item is Owner => !isRow(item);
+  let owner: Owner | null = null;
   for (let index = dropIndex - 1; index >= 0; index -= 1) {
     const item = moved[index]!;
-    if (item.kind !== "thread") {
+    if (isOwner(item)) {
       owner = item;
       break;
     }
   }
   // Above the first header: the top of the first section.
   const aboveFirstHeader = owner === null;
-  if (owner === null) owner = moved.find((item) => item.kind !== "thread") ?? null;
+  if (owner === null) owner = moved.find(isOwner) ?? null;
   if (owner === null) return null;
-  if (owner.kind === "shelf") return owner.shelf === "settled" ? { kind: "settled" } : null;
-  const order: string[] = aboveFirstHeader ? [active.id] : [];
+  if (owner.kind === "shelf") {
+    return owner.shelf === "settled" && active.kind === "thread" ? { kind: "settled" } : null;
+  }
+  const { groupId } = owner;
+  const shown: string[] = aboveFirstHeader ? [active.id] : [];
   const start = moved.indexOf(owner);
   for (let index = start + 1; index < moved.length; index += 1) {
     const item = moved[index]!;
-    if (item.kind !== "thread") break;
-    order.push(item.id);
+    if (!isRow(item)) break;
+    shown.push(item.id);
   }
-  return { kind: "section", groupId: owner.groupId, order };
+  const members =
+    active.kind === "thread"
+      ? [active]
+      : ((active.groupId === null ? undefined : fullRowsOf?.(active.groupId)) ?? items).filter(
+          (item) =>
+            item.kind === "thread" &&
+            isMemberOf(item, active.threadGroupId) &&
+            item.groupId === active.groupId,
+        );
+  const memberIds = members.map((item) => item.id);
+  const lifted = new Set(memberIds);
+  const fullRows = fullRowsOf?.(groupId);
+  const rows =
+    fullRows === undefined
+      ? shown
+      : expandSectionDropOrder({
+          shownOrder: shown,
+          fullOrder: fullRows.filter((item) => !lifted.has(item.id)).map((item) => item.id),
+          droppedId: active.id,
+          onHeader: sectionGroupIdFromHeaderItemId(overId) === groupId,
+          atEnd: placement === "before-header",
+        });
+  const headings = new Set(
+    [...items, ...(fullRows ?? [])].flatMap((item) => (item.kind === "group" ? [item.id] : [])),
+  );
+  const order = rows.flatMap((id) => (id === active.id ? memberIds : headings.has(id) ? [] : [id]));
+  const own = active.threadGroupId ?? null;
+  const host =
+    active.kind === "thread" && !aboveFirstHeader ? threadGroupAtSlot(rest, dropIndex, own) : null;
+  // A slot the pin boundary chose can be under a collapsed group the drop never pointed at.
+  const joined = held && host !== own ? null : host;
+  // Within its section a thread dragged clear of its group leaves it. A thread that changes
+  // section, or comes back from a shelf, keeps its group wherever it lands.
+  const leaves =
+    active.kind === "thread" && joined === null && own !== null && active.groupId === groupId;
+  return {
+    kind: "section",
+    groupId,
+    order,
+    threadGroupId: joined ?? (leaves ? null : undefined),
+  };
 }
 
 export interface SectionsDragSource {
@@ -426,19 +654,105 @@ export interface SectionsDragSource {
   readonly pinned: boolean;
 }
 
+/** A dropped thread's place among the rows that share its kind of order key. */
+export interface SectionsPlacement {
+  readonly groupId: string;
+  readonly key: string;
+  readonly order: readonly string[];
+}
+
+export interface SectionsMovePlan {
+  readonly kind: "move";
+  /** Present when the rows change section; null files them in General. */
+  readonly sectionId?: ThreadSectionId | null;
+  readonly unsettle: boolean;
+  readonly unsnooze: boolean;
+  /** Which order key the assignments write. */
+  readonly group: "pinned" | "active";
+  readonly assignments: ReadonlyArray<{ readonly id: string; readonly orderKey: string }>;
+  readonly placements: readonly SectionsPlacement[];
+  /** Present when the thread changes its thread group; null takes it out of its own. */
+  readonly threadGroupId?: string | null;
+}
+
 export type SectionsThreadDropPlan =
   | { readonly kind: "none" }
   | { readonly kind: "settle" }
-  | {
-      readonly kind: "move";
-      /** Present when the thread changes section; null files it in General. */
-      readonly sectionId?: ThreadSectionId | null;
-      readonly unsettle: boolean;
-      readonly unsnooze: boolean;
-      /** Which order key the assignments write. */
-      readonly group: "pinned" | "active";
-      readonly assignments: ReadonlyArray<{ readonly id: string; readonly orderKey: string }>;
-    };
+  | SectionsMovePlan;
+
+/** What a drop reads about thread groups. Each order covers every row of the section. */
+export interface SectionsThreadGroups {
+  readonly of: (key: string) => string | null;
+  /** The section's rows in display order before groups gather their members. */
+  readonly shownOrder: (groupId: string) => readonly string[];
+  /** The section's rows in the order of their keys, which automatic placement does not follow. */
+  readonly savedOrder: (groupId: string) => readonly string[];
+  /** Whether the thread stores its own order key; a member without one follows its group's first. */
+  readonly hasOwnKey: (key: string, kind: "pinned" | "active") => boolean;
+}
+
+const NO_THREAD_GROUPS: Pick<SectionsThreadGroups, "of"> = { of: () => null };
+
+type KeyRow = ArrangedRow<string>;
+
+/**
+ * The rows that decide where `key` goes. A group sits at its first member, so another group is
+ * only that row; the rest of its members hold keys that say nothing about the group's place.
+ * `shownOrder` is the section before groups gather: a row at the top goes above whichever of the
+ * others that order puts first, since the next one down can be a member gathered from below.
+ */
+function rowsAround(
+  rows: readonly KeyRow[],
+  key: string,
+  shownOrder: readonly string[] | undefined,
+): string[] {
+  const own = rows.find((row) => row.row === key)?.threadGroupId ?? null;
+  const order = rows.flatMap(({ row, threadGroupId }, index) =>
+    threadGroupId === null ||
+    threadGroupId === own ||
+    rows[index - 1]?.threadGroupId !== threadGroupId
+      ? [row]
+      : [],
+  );
+  if (order[0] !== key || shownOrder === undefined) return order;
+  const rank = new Map(shownOrder.map((id, index) => [id, index]));
+  const below = order
+    .slice(1)
+    .toSorted((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
+  return [key, ...below];
+}
+
+/** One order-key write per placement, each seeing the keys and order the ones before it left. */
+function planOrderKeys(
+  placements: readonly SectionsPlacement[],
+  keysById: ReadonlyMap<string, string | null | undefined>,
+  savedOrder: (groupId: string) => readonly string[] | undefined,
+): Array<{ readonly id: string; readonly orderKey: string }> {
+  const keys = new Map(keysById);
+  const saved = new Map<string, readonly string[]>();
+  const assigned = new Map<string, string>();
+  for (const { groupId, key, order } of placements) {
+    if (order.length < 2) continue;
+    const before = saved.get(groupId) ?? savedOrder(groupId);
+    const orderedIds =
+      before === undefined ? [...order] : manualOrderForPlacement(before, order, key);
+    saved.set(groupId, orderedIds);
+    for (const { id, orderKey } of planPinnedReorder({
+      orderedIds,
+      keysById: keys,
+      movedId: key,
+    })) {
+      keys.set(id, orderKey);
+      assigned.set(id, orderKey);
+    }
+  }
+  return [...assigned].map(([id, orderKey]) => ({ id, orderKey }));
+}
+
+const sameRows = (left: readonly string[], right: readonly string[]) =>
+  left.length === right.length && left.every((key, index) => key === right[index]);
+
+const rowIds = (rows: readonly KeyRow[]) => rows.map(({ row }) => row);
 
 /**
  * A drop never changes a thread's pin: within a section pinned rows stay
@@ -451,11 +765,13 @@ export function planSectionsThreadDrop(input: {
   readonly target: SectionsDropTarget;
   /** The target group's rows before the drop, in displayed order. */
   readonly targetOrderBefore: readonly string[];
+  /** "pinned" names a pinned thread, not an unpinned member that lists beside one. */
   readonly lifecycleByKey: ReadonlyMap<string, SectionsLifecycle>;
   readonly pinnedKeysById: ReadonlyMap<string, string | null | undefined>;
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
   /** Automatic presentation must not save the whole promoted order on a manual drop. */
   readonly canonicalActiveOrder?: readonly string[] | undefined;
+  readonly threadGroups?: SectionsThreadGroups | undefined;
   readonly toSectionId: (groupId: string) => ThreadSectionId | null;
   /** Whether these threads' servers accept order-key writes (default: yes). */
   readonly canWriteOrderKeys?: (ids: readonly string[], group: "pinned" | "active") => boolean;
@@ -464,37 +780,75 @@ export function planSectionsThreadDrop(input: {
   if (target.kind === "settled") {
     return source.lifecycle === "settled" ? { kind: "none" } : { kind: "settle" };
   }
+  const groupOf = (input.threadGroups ?? NO_THREAD_GROUPS).of;
   const unsettle = source.lifecycle === "settled";
   const unsnooze = source.lifecycle === "snoozed";
   // Settling clears the pin, so an un-settled thread joins the active rows.
   const group = source.pinned && !unsettle ? "pinned" : "active";
-  const inGroup = (key: string) => {
-    if (key === source.key) return true;
-    const lifecycle = input.lifecycleByKey.get(key);
-    return group === "pinned" ? lifecycle === "pinned" : lifecycle === "active";
-  };
-  const orderedIds = target.order.filter(inGroup);
-  const previousIds = input.targetOrderBefore.filter(inGroup);
+  const isPinned = (key: string) =>
+    key === source.key ? group === "pinned" : input.lifecycleByKey.get(key) === "pinned";
+  const ownGroup = groupOf(source.key);
+  const nextGroup = target.threadGroupId === undefined ? ownGroup : target.threadGroupId;
+  const before = arrangeSectionRows(input.targetOrderBefore, (key) => ({
+    pinned: isPinned(key),
+    threadGroupId: groupOf(key),
+  }));
+  const after = arrangeSectionRows(target.order, (key) => ({
+    pinned: isPinned(key),
+    threadGroupId: key === source.key ? nextGroup : groupOf(key),
+  }));
+  const placed = after.find(({ row }) => row === source.key);
+  // The rows whose key of the written kind decides the place. An unpinned member of a pinned
+  // group lists among that group's unpinned members only.
+  const sameKind = (rows: readonly KeyRow[]) =>
+    rows.filter((row) =>
+      group === "pinned"
+        ? isPinned(row.row)
+        : !isPinned(row.row) &&
+          (placed?.lifecycle === "pinned"
+            ? row.threadGroupId === nextGroup
+            : row.lifecycle === "active"),
+    );
+  const ordered = sameKind(after);
   const sectionChanged = source.groupId !== target.groupId;
   const lifecycleChanged = unsettle || unsnooze;
-  const orderChanged =
-    orderedIds.length !== previousIds.length ||
-    orderedIds.some((key, index) => key !== previousIds[index]);
-  if (!sectionChanged && !lifecycleChanged && !orderChanged) return { kind: "none" };
+  const threadGroupChanged = nextGroup !== ownGroup;
+  // A new thread group alone can move the row, to where its old key lists among the members.
+  const unmoved =
+    threadGroupChanged && !sectionChanged && input.threadGroups !== undefined
+      ? arrangeSectionRows(input.threadGroups.shownOrder(target.groupId), (key) => ({
+          pinned: isPinned(key),
+          threadGroupId: key === source.key ? nextGroup : groupOf(key),
+        }))
+      : before;
+  const orderChanged = [before, unmoved].some(
+    (rows) => !sameRows(rowIds(ordered), rowIds(sameKind(rows))),
+  );
+  if (!sectionChanged && !lifecycleChanged && !threadGroupChanged && !orderChanged)
+    return { kind: "none" };
+  const heir = planHeir(input, isPinned, after, threadGroupChanged);
+  const placement = {
+    groupId: target.groupId,
+    key: source.key,
+    order: rowsAround(ordered, source.key, input.threadGroups?.shownOrder(target.groupId)),
+  };
+  const placements = [...(heir === null ? [] : [heir]), ...(orderChanged ? [placement] : [])];
+  const savedOrder = (groupId: string) =>
+    input.threadGroups !== undefined
+      ? input.threadGroups
+          .savedOrder(groupId)
+          .filter((key) => isPinned(key) === (group === "pinned"))
+      : group === "active"
+        ? input.canonicalActiveOrder
+        : undefined;
   // A thread landing alone (an empty or collapsed section) keeps its key:
   // with no neighbours to sit between, a new key would only move it in the
   // Status view.
-  const planned =
-    orderChanged && orderedIds.length > 1
-      ? planPinnedReorder({
-          orderedIds:
-            group === "active" && input.canonicalActiveOrder !== undefined
-              ? manualOrderForPlacement(input.canonicalActiveOrder, orderedIds, source.key)
-              : orderedIds,
-          keysById: group === "pinned" ? input.pinnedKeysById : input.activeKeysById,
-          movedId: source.key,
-        })
-      : [];
+  const planned = planOrderKeys(
+    placements,
+    group === "pinned" ? input.pinnedKeysById : input.activeKeysById,
+    savedOrder,
+  );
   // Keys are written all or nothing; without them only the move itself remains.
   const writable =
     input.canWriteOrderKeys?.(
@@ -505,6 +859,7 @@ export function planSectionsThreadDrop(input: {
   if (
     !sectionChanged &&
     !lifecycleChanged &&
+    !threadGroupChanged &&
     assignments.length === 0 &&
     !(
       orderChanged &&
@@ -517,10 +872,142 @@ export function planSectionsThreadDrop(input: {
   return {
     kind: "move",
     ...(sectionChanged ? { sectionId: input.toSectionId(target.groupId) } : {}),
+    ...(threadGroupChanged ? { threadGroupId: nextGroup } : {}),
     unsettle,
     unsnooze,
     group,
     assignments,
+    placements,
+  };
+}
+
+/**
+ * A thread group sits at its first member. When that one is dragged away, the next member takes
+ * its place, so the group stays where it is. Null when the group does not move, or has no next
+ * member of the same kind to hold its place. A next member without its own key had its place from
+ * the thread that `leaves` the group, so it needs one even when the order looks the same.
+ */
+function planHeir(
+  input: Pick<Parameters<typeof planSectionsThreadDrop>[0], "source" | "threadGroups">,
+  isPinned: (key: string) => boolean,
+  after: readonly KeyRow[],
+  leaves: boolean,
+): SectionsPlacement | null {
+  const { source, threadGroups } = input;
+  if (threadGroups === undefined || source.groupId === null) return null;
+  const own = threadGroups.of(source.key);
+  if (own === null) return null;
+  const shown = threadGroups.shownOrder(source.groupId);
+  const arrange = (keys: readonly string[]) =>
+    arrangeSectionRows(keys, (key) => ({
+      pinned: isPinned(key),
+      threadGroupId: threadGroups.of(key),
+    }));
+  const rows = arrange(shown);
+  const at = rows.findIndex(({ row }) => row === source.key);
+  const next = rows[at + 1];
+  if (
+    at === -1 ||
+    rows[at - 1]?.threadGroupId === own ||
+    next?.threadGroupId !== own ||
+    isPinned(next.row) !== isPinned(source.key)
+  )
+    return null;
+  // Still first in the same section: the group follows its first member.
+  const landed = after.findIndex(({ row }) => row === source.key);
+  if (after[landed]?.threadGroupId === own && after[landed + 1]?.row === next.row) return null;
+  const rest = rows.filter(({ row }) => row !== source.key);
+  const keyed = threadGroups.hasOwnKey(next.row, isPinned(next.row) ? "pinned" : "active");
+  if (
+    (keyed || !leaves) &&
+    sameRows(rowIds(rest), rowIds(arrange(shown.filter((key) => key !== source.key))))
+  )
+    return null;
+  const sameKind = rest.filter(
+    (row) => isPinned(row.row) === isPinned(next.row) && row.lifecycle === next.lifecycle,
+  );
+  return { groupId: source.groupId, key: next.row, order: rowsAround(sameKind, next.row, shown) };
+}
+
+/**
+ * A dragged heading moves its group's rows of one section as a block. In a pinned part only the
+ * pinned members hold a place, so only they take keys.
+ */
+export function planSectionsThreadGroupDrop(
+  input: Pick<
+    Parameters<typeof planSectionsThreadDrop>[0],
+    | "lifecycleByKey"
+    | "pinnedKeysById"
+    | "activeKeysById"
+    | "canonicalActiveOrder"
+    | "toSectionId"
+    | "canWriteOrderKeys"
+  > & {
+    readonly source: Pick<SectionsThreadGroupItem, "threadGroupId" | "lifecycle"> & {
+      readonly groupId: string;
+    };
+    readonly target: Extract<SectionsDropTarget, { kind: "section" }>;
+    readonly threadGroups: SectionsThreadGroups;
+  },
+): { readonly kind: "none" } | SectionsMovePlan {
+  const { source, target, threadGroups } = input;
+  const isPinned = (key: string) => input.lifecycleByKey.get(key) === "pinned";
+  const arrange = (keys: readonly string[]) =>
+    arrangeSectionRows(keys, (key) => ({
+      pinned: isPinned(key),
+      threadGroupId: threadGroups.of(key),
+    }));
+  const group = source.lifecycle === "pinned" ? "pinned" : "active";
+  const movers = arrange(threadGroups.shownOrder(source.groupId)).flatMap(
+    ({ row, threadGroupId }) =>
+      threadGroupId === source.threadGroupId && isPinned(row) === (group === "pinned") ? [row] : [],
+  );
+  const after = arrange(target.order);
+  const sectionChanged = source.groupId !== target.groupId;
+  const orderChanged = !sameRows(
+    rowIds(after),
+    rowIds(arrange(threadGroups.shownOrder(target.groupId))),
+  );
+  if (!sectionChanged && !orderChanged) return { kind: "none" };
+  const waiting = new Set(movers);
+  const sameKind = after.filter((row) =>
+    group === "pinned" ? isPinned(row.row) : row.lifecycle === "active" || waiting.has(row.row),
+  );
+  // With no other row to sit beside, the group keeps its keys.
+  const placements = sameKind.every((row) => waiting.has(row.row))
+    ? []
+    : movers.map((key): SectionsPlacement => {
+        waiting.delete(key);
+        return {
+          groupId: target.groupId,
+          key,
+          order: rowsAround(
+            sameKind.filter((row) => !waiting.has(row.row)),
+            key,
+            threadGroups.shownOrder(target.groupId),
+          ),
+        };
+      });
+  const planned = planOrderKeys(
+    placements,
+    group === "pinned" ? input.pinnedKeysById : input.activeKeysById,
+    (groupId) =>
+      threadGroups.savedOrder(groupId).filter((key) => isPinned(key) === (group === "pinned")),
+  );
+  const writable =
+    input.canWriteOrderKeys?.(
+      planned.map((assignment) => assignment.id),
+      group,
+    ) ?? true;
+  if (!sectionChanged && !writable) return { kind: "none" };
+  return {
+    kind: "move",
+    ...(sectionChanged ? { sectionId: input.toSectionId(target.groupId) } : {}),
+    unsettle: false,
+    unsnooze: false,
+    group,
+    assignments: writable ? planned : [],
+    placements,
   };
 }
 

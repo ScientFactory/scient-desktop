@@ -1,4 +1,4 @@
-import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts";
+import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts/rpc";
 
 import type { WorkspaceFileSystem } from "../../workspace/WorkspaceFileSystem.ts";
 import type { ScientRpcHandlerSubset, ScientRpcObservers } from "../ScientRpcObservers.ts";

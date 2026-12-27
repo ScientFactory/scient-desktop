@@ -1,4 +1,4 @@
-import type { RuntimeRequestId } from "@t3tools/contracts";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import {
   declinePendingApprovals,
   type ApprovalResponder,

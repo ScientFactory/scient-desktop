@@ -1,4 +1,4 @@
-import type { ProviderRuntimeOperation } from "@t3tools/contracts";
+import type { ProviderRuntimeOperation } from "@t3tools/contracts/providerLifecycle";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

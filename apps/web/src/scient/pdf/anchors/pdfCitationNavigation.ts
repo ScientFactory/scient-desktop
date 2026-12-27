@@ -6,12 +6,10 @@ import {
   type PdfDocumentLocator,
   type PdfTarget,
 } from "@scientfactory/document-artifacts";
-import {
-  ChatAttachmentId,
-  EnvironmentId,
-  type PdfCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PdfCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { normalizeProjectPathForComparison, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { formatPdfCitationHref, parsePdfCitationHref } from "@t3tools/shared/pdfCitations";
 import * as Base64Url from "effect/encoding/Base64Url";

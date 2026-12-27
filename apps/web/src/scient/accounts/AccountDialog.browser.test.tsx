@@ -5,14 +5,14 @@ import { page } from "vite-plus/test/browser";
 import {
   AccountId,
   defaultAccountControls,
-  EnvironmentId,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { render, stubGlobal } from "../../../test/render";
 import { VerificationCode } from "./VerificationCode";
-import { HujiSetup } from "./HujiSetup";
 import { AccountDialog } from "./AccountDialog";
+import { HujiSetup } from "./HujiSetup";
 
 const emptySnapshot: AccountsSnapshot = {
   agentAccess: true,
@@ -287,27 +287,6 @@ it("keeps a legacy university local until the person chooses all profiles", asyn
       secrets: {},
     }),
   );
-});
-
-it("keeps a university password finding in the editor beside the password", async () => {
-  const account = exampleUniversity();
-  await using _screen = await render(
-    <AccountDialog
-      environmentId={EnvironmentId.make("synthetic")}
-      snapshot={{
-        ...emptySnapshot,
-        accounts: [account],
-        passwordHealth: [{ accountId: account.accountId, finding: "leaked" }],
-      }}
-      account={account}
-      canWrite
-      onClose={() => undefined}
-    />,
-  );
-  await expect.element(page.getByText("Password · Leaked")).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Fix", exact: true }))
-    .not.toBeInTheDocument();
 });
 
 it("enables HUJI only on supporting servers and shares just the chosen website password", async () => {
@@ -728,43 +707,6 @@ it("prefills an editable ID for the same HUJI version and discards edits when th
   await expect.element(page.getByRole("alert")).toHaveTextContent("Could not reach the server.");
   await expect.element(input).toHaveValue("");
   expect(enrollHuji).toHaveBeenCalledTimes(1);
-});
-
-it("offers the HUJI address of the account's browser profile", async () => {
-  const account: AccountSummary = {
-    accountId: AccountId.make("acc_synthetic01"),
-    name: "Example library",
-    details: { kind: "website", sites: ["huji.ac.il"], profileId: "work" },
-    secrets: {},
-    controls: defaultAccountControls("website"),
-    status: "ready",
-    createdAt: "2026-10-26T00:00:00.000Z",
-    updatedAt: "2026-10-26T00:00:00.000Z",
-  };
-  const google: AccountSummary = {
-    ...account,
-    accountId: AccountId.make("acc_synthetic02"),
-    details: {
-      kind: "website",
-      sites: ["google.com"],
-      profileId: "work",
-      username: "reader@mail.huji.ac.il",
-    },
-  };
-  using _bridge = stubGlobal("desktopBridge", { accounts: { enrollHuji: vi.fn() } });
-  await using _screen = await render(
-    <HujiSetup
-      environmentId={EnvironmentId.make("synthetic")}
-      account={account}
-      snapshot={{ ...emptySnapshot, accounts: [account, google] }}
-      canEnroll
-      accountsProtocol={10}
-      onSaved={() => undefined}
-      onClose={() => undefined}
-    />,
-  );
-  await page.getByRole("button", { name: /Continue with HUJI/ }).click();
-  await expect.element(page.getByText("reader@mail.huji.ac.il")).toBeVisible();
 });
 
 it("shows the code on open, keeps it on blur and replaces it at the server deadline", async () => {

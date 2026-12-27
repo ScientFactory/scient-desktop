@@ -168,7 +168,7 @@ const atyponCodes: Readonly<Record<string, readonly [host: string, code: string]
 };
 
 /** Where each publisher serves the journal's current cover, most specific first. */
-export function journalCoverCandidates(record: ScientSourceRecord): readonly URL[] {
+function journalCoverCandidates(record: ScientSourceRecord): readonly URL[] {
   if (!journalCoverEligible(record)) return [];
   const doi = journalCoverDoiParts(journalRecordDoi(record));
   const prefix = doi?.prefix ?? "";

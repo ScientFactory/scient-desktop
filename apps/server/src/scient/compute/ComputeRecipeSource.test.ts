@@ -7,9 +7,9 @@ import {
   ComputeRecipeCatalog,
   recipeHash,
   recipeIdentity,
-  sealComputeRecipe,
   validateRecipeFiles,
   type ComputeRecipe,
+  sealComputeRecipe,
 } from "./ComputeRecipe.ts";
 import {
   bundledRecipes,
@@ -116,6 +116,7 @@ describe("qualified Compute recipes", () => {
     );
     validateRecipeFiles(helper, helperProject, helperLock, helperProject);
   });
+
   it("derives metadata deterministically and rejects changed content without a newer revision", () => {
     expect(sealComputeRecipe(baseline, project, lock, baseline.revision + 1)).toEqual(baseline);
     expect(() => sealComputeRecipe(baseline, `${project}\n`, lock, baseline.revision)).toThrow(
@@ -125,6 +126,7 @@ describe("qualified Compute recipes", () => {
       sealComputeRecipe(baseline, `${project}\n`, lock, baseline.revision + 1).projectSha256,
     ).toBe(recipeHash(`${project}\n`));
   });
+
   it.each([
     ["integrity", (value: string) => value, (value: string) => `${value}\n`, false],
     [
@@ -218,6 +220,7 @@ describe("qualified Compute recipes", () => {
       offline.prepare("update", installed(baseline), new AbortController().signal),
     ).rejects.toThrow("unavailable");
   });
+
   it("does not advertise a recipe that changes the app's capability set", async () => {
     const catalog = source(
       requestFor({ ...feed(), recipes: [{ ...candidate(), capabilitySha256: "f".repeat(64) }] }),
@@ -225,6 +228,7 @@ describe("qualified Compute recipes", () => {
     await catalog.refresh();
     expect(catalog.latest()?.revision).toBe(baseline.revision);
   });
+
   it("treats an interrupted response body as unavailable, not a valid new recipe", async () => {
     const catalog = source(async (url) =>
       url === COMPUTE_CATALOG_URL
@@ -242,6 +246,7 @@ describe("qualified Compute recipes", () => {
       catalog.prepare("update", installed(baseline), new AbortController().signal),
     ).rejects.toThrow("interrupted");
   });
+
   it("keeps independent MATLAB compatibility and bundled fallback", async () => {
     const helper = bundledRecipes.recipes[1]!;
     const request = requestFor({
@@ -266,6 +271,7 @@ describe("qualified Compute recipes", () => {
     await catalog.refresh();
     expect(catalog.latest()).toEqual(helper);
   });
+
   it("rejects new code even if the new hash is advertised", async () => {
     const changed = `${project}\n[tool.uv.sources]\nnumpy = { path = '/tmp/code' }\n`;
     const advertised = { ...candidate(), projectSha256: recipeHash(changed) };
@@ -324,6 +330,7 @@ describe("qualified Compute recipes", () => {
     ).rejects.toThrow("withdrawn");
     expect(request).not.toHaveBeenCalled();
   });
+
   it("bounds history without evicting the other runtime's latest release", () => {
     const current = mergeComputeCatalog(bundledRecipes, {
       ...feed(),
@@ -337,6 +344,7 @@ describe("qualified Compute recipes", () => {
       bundledRecipes.recipes[1],
     );
   });
+
   it("preserves the last good catalog when a body is malformed or oversized", async () => {
     let body = JSON.stringify(feed());
     const catalog = source(async () => new Response(body));
@@ -349,6 +357,7 @@ describe("qualified Compute recipes", () => {
       expect(catalog.state()).toBe("unavailable");
     }
   });
+
   it("cancels immediately while a shared check remains in flight", async () => {
     const response = Promise.withResolvers<Response>();
     const started = Promise.withResolvers<void>();

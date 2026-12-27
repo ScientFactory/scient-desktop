@@ -10,7 +10,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { isScientProjectName } from "@t3tools/shared/path";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   Select,
   SelectItem,

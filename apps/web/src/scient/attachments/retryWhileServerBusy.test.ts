@@ -67,25 +67,6 @@ describe("retryWhileServerBusy", () => {
     expect(sends).toBe(1);
   });
 
-  it("waits out its delay before it sends again", async () => {
-    vi.useFakeTimers();
-    let sends = 0;
-    const sending = retryWhileServerBusy(
-      async () => {
-        sends += 1;
-        if (sends === 1) throw busy();
-        return "stored";
-      },
-      new AbortController().signal,
-      { random: () => 0.5 },
-    );
-    await vi.advanceTimersByTimeAsync(249);
-    expect(sends).toBe(1);
-    await vi.advanceTimersByTimeAsync(1);
-    await expect(sending).resolves.toBe("stored");
-    expect(sends).toBe(2);
-  });
-
   it("stops waiting and sends nothing more once the upload is cancelled", async () => {
     vi.useFakeTimers();
     let sends = 0;

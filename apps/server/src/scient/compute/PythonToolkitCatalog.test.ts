@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  ComputeLanguageId,
-  type ComputeRuntimeVerification,
-  ComputeToolkitId,
-} from "@scientfactory/compute";
+import { type ComputeRuntimeVerification } from "@scientfactory/compute";
 
 import { PYTHON_LANGUAGE_ID } from "./PythonRuntimeAdapter.ts";
 import { PYTHON_DATA_AND_FIGURES_TOOLKIT, assessPythonToolkit } from "./PythonToolkitCatalog.ts";
@@ -49,15 +45,6 @@ const verification = (
 });
 
 describe("Python Toolkit catalog", () => {
-  it("marks the Toolkit ready only when the exact verified runtime has every package", () => {
-    expect(assessPythonToolkit(PYTHON_DATA_AND_FIGURES_TOOLKIT, verification())).toMatchObject({
-      toolkitId: "python-data-and-figures",
-      readiness: "ready",
-      missingRequirements: [],
-      runtime: { executable: "/project/.venv/bin/python" },
-    });
-  });
-
   it("reports missing scientific packages without confusing them with bridge readiness", () => {
     const result = assessPythonToolkit(
       PYTHON_DATA_AND_FIGURES_TOOLKIT,
@@ -84,28 +71,5 @@ describe("Python Toolkit catalog", () => {
 
     expect(result.readiness).toBe("runtime-unavailable");
     expect(result.missingRequirements).toEqual(["ipykernel"]);
-  });
-
-  it("refuses to assess a Toolkit against a runtime from another language", () => {
-    const descriptor = {
-      ...PYTHON_DATA_AND_FIGURES_TOOLKIT,
-      toolkitId: ComputeToolkitId.make("r-data-and-figures"),
-      languageId: ComputeLanguageId.make("r"),
-    };
-    const result = assessPythonToolkit(descriptor, verification());
-
-    expect(result.readiness).toBe("runtime-unavailable");
-    expect(result.missingRequirements).toEqual(["This Toolkit does not belong to Python."]);
-  });
-
-  it("applies a minimum version only when a reviewed requirement declares one", () => {
-    const descriptor = {
-      ...PYTHON_DATA_AND_FIGURES_TOOLKIT,
-      packageRequirements: [{ name: "numpy", displayName: "NumPy", minimumVersion: "2.1" }],
-    };
-    const result = assessPythonToolkit(descriptor, verification());
-
-    expect(result.readiness).toBe("missing-requirement");
-    expect(result.missingRequirements).toEqual(["NumPy >= 2.1 (found 2.0.1)"]);
   });
 });

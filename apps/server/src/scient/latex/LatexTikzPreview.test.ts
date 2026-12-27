@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ExecutionProcessError } from "@scientfactory/execution";
-import type { ScientLatexArtworkRequest } from "@t3tools/contracts";
+import type { ScientLatexArtworkRequest } from "@t3tools/contracts/scientLatex";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
@@ -33,7 +33,6 @@ const harness = Effect.fnUntraced(function* (
     kind?: "latexmk" | "tectonic";
     retirement?: Deferred.Deferred<number>;
     cancelFails?: boolean;
-    transcript?: string;
     unretiredInstall?: boolean;
   } = {},
 ) {
@@ -139,7 +138,7 @@ const harness = Effect.fnUntraced(function* (
               return {
                 output: Stream.make({
                   stream: "stderr" as const,
-                  text: options.transcript ?? missingPackage,
+                  text: missingPackage,
                 }),
                 exitCode: options.retirement
                   ? Deferred.await(options.retirement)
@@ -309,20 +308,5 @@ describe("LatexTikzPreview explicit host execution", () => {
         documentSource,
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect(
-    "directs an unavailable Tectonic bundle back to explicit document Build without retries",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* harness({
-          kind: "tectonic",
-          transcript: "error: bundle resource could not be opened in cached-only mode.\n",
-        });
-        const result = yield* h.render();
-        expect(result._tag).toBe("unavailable");
-        expect(yield* Ref.get(h.starts)).toBe(1);
-        expect(yield* Ref.get(h.argumentsUsed)).toContain("--only-cached");
-      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

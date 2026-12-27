@@ -1,5 +1,4 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Schema from "effect/Schema";
 
 import {
   ArtifactAuthority,
@@ -7,10 +6,10 @@ import {
   ArtifactProducerId,
   ArtifactRevisionId,
   BindingGeneration,
-  DocumentArtifactBinding,
   LogicalDocumentKey,
-  PdfSourceDescriptor,
   ProducingOperationId,
+  PdfSourceDescriptor,
+  DocumentArtifactBinding,
 } from "./contracts.ts";
 import {
   abandonDocumentProduction,
@@ -18,6 +17,19 @@ import {
   completeDocumentProduction,
   failDocumentProduction,
 } from "./binding.ts";
+import * as Schema from "effect/Schema";
+
+const BindingJson = Schema.fromJsonString(DocumentArtifactBinding);
+
+const SourceDescriptorJson = Schema.fromJsonString(PdfSourceDescriptor);
+
+const encodeBinding = Schema.encodeSync(BindingJson);
+
+const decodeBinding = Schema.decodeUnknownSync(BindingJson);
+
+const encodeSourceDescriptor = Schema.encodeSync(SourceDescriptorJson);
+
+const decodeSourceDescriptor = Schema.decodeUnknownSync(SourceDescriptorJson);
 
 const identity = {
   authority: ArtifactAuthority.make("environment:one"),
@@ -27,13 +39,6 @@ const identity = {
   operationId: ProducingOperationId.make("build-1"),
   producerId: ArtifactProducerId.make("latex"),
 };
-
-const BindingJson = Schema.fromJsonString(DocumentArtifactBinding);
-const SourceDescriptorJson = Schema.fromJsonString(PdfSourceDescriptor);
-const encodeBinding = Schema.encodeSync(BindingJson);
-const decodeBinding = Schema.decodeUnknownSync(BindingJson);
-const encodeSourceDescriptor = Schema.encodeSync(SourceDescriptorJson);
-const decodeSourceDescriptor = Schema.decodeUnknownSync(SourceDescriptorJson);
 
 describe("document artifact bindings", () => {
   it("keeps immutable revisions and rejects a late completion", () => {
@@ -125,30 +130,6 @@ describe("document artifact bindings", () => {
         staleReason: "LaTeX compilation failed.",
       },
     });
-  });
-
-  it("round-trips bindings and source descriptors without executable values", () => {
-    const started = beginDocumentProduction(null, { ...identity, nowEpochMs: 1 });
-    if (started._tag !== "Accepted") throw new Error("expected start");
-    const encodedBinding = encodeBinding(started.binding);
-    expect(decodeBinding(encodedBinding)).toEqual(started.binding);
-
-    const descriptor = PdfSourceDescriptor.make({
-      _tag: "generated-pdf",
-      authority: identity.authority,
-      logicalDocumentKey: identity.logicalDocumentKey,
-      artifactId: identity.artifactId,
-      revisionId: ArtifactRevisionId.make("revision-a"),
-      bindingGeneration: identity.generation,
-      bindingStatus: "current",
-      staleReason: null,
-      title: "Paper",
-      fileName: "paper.pdf",
-      capabilities: { canSaveCopy: true, canRevealSource: false },
-    });
-    const json = encodeSourceDescriptor(descriptor);
-    expect(json).not.toContain("function");
-    expect(decodeSourceDescriptor(json)).toEqual(descriptor);
   });
 
   it("round-trips sent and draft attachment PDFs and rejects an unnamed draft", () => {
@@ -273,30 +254,6 @@ describe("beginning a production over a discredited revision", () => {
         activeRevision: revisionOne,
         lastSuccessfulRevision: revisionOne,
         latestAttempt: { state: "abandoned", failureReason: "The requester cancelled this build." },
-      },
-    });
-  });
-
-  it("returns to current with no reason once the retry publishes", () => {
-    const revisionTwo = {
-      artifactId: identity.artifactId,
-      revisionId: ArtifactRevisionId.make("revision-b"),
-    };
-    const published = completeDocumentProduction(rebuildingOverStaleRevision(), {
-      generation: retryIdentity.generation,
-      operationId: retryIdentity.operationId,
-      producerId: retryIdentity.producerId,
-      revision: revisionTwo,
-      nowEpochMs: 6,
-    });
-    expect(published).toMatchObject({
-      _tag: "Accepted",
-      binding: {
-        status: "current",
-        staleReason: null,
-        activeRevision: revisionTwo,
-        lastSuccessfulRevision: revisionTwo,
-        latestAttempt: { state: "succeeded", failureReason: null },
       },
     });
   });

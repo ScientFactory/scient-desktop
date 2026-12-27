@@ -9,15 +9,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import {
-  type AccountId,
-  type AccountSummary,
-  DEFAULT_BROWSER_PROFILE_ID,
-  type PreviewAutomationStatus,
-  type ProjectId,
-  type SessionCookie,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { AccountId, AccountSummary, SessionCookie } from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import { type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   cookieHeaderFor,
   cookieValueDigest,

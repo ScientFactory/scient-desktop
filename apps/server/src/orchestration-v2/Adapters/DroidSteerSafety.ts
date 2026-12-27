@@ -1,5 +1,5 @@
 // SCIENT-FORK:START — native Droid readiness is a lease, never a persisted execution authority.
-import type { ProviderTurnId, RunAttemptId } from "@t3tools/contracts";
+import type { ProviderTurnId, RunAttemptId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

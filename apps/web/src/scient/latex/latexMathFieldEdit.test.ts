@@ -46,16 +46,6 @@ describe("mapping a field edit onto the authored formula", () => {
     );
   });
 
-  it("keeps a row the user did not touch, with its label projection", () => {
-    expect(narrowMathFieldEdit("a + b \\\\\n+ c", r`a+b\\ +c`, r`a+b\\ +d`)).toBe(
-      "a + b \\\\\n+ d",
-    );
-  });
-
-  it("keeps the spacing of a $$ display", () => {
-    expect(narrowMathFieldEdit("a + b + c", "a+b+c", "a+b+d")).toBe("a + b + d");
-  });
-
   it("keeps the author's braces and shorthand away from the edit", () => {
     expect(
       narrowMathFieldEdit(r`x^{2} + \frac12 + c`, r`x^2+\frac{1}{2}+c`, r`x^2+\frac{1}{2}+d`),

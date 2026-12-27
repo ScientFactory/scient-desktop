@@ -1,7 +1,7 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

@@ -1,15 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- chosen destinations and runtime paths are host paths.
 import * as NodePath from "node:path";
 
+import { ComputeLanguageId, ComputeSessionId } from "@t3tools/contracts/scient-compute";
 import {
-  ComputeLanguageId,
   ComputeResultsError,
-  ComputeSessionId,
-  type ResultHandoffExportInput,
-  type ResultHandoffExportProgress,
   type ComputeResultRevisionId,
-  type ResultHandoffVerifyRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type {
+  ResultHandoffExportInput,
+  ResultHandoffExportProgress,
+  ResultHandoffVerifyRequest,
+} from "@t3tools/contracts/scientResultHandoff";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

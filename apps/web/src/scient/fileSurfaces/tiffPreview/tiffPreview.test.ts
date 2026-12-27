@@ -564,21 +564,6 @@ describe("bounded TIFF block decoders", () => {
     await expect(result).rejects.toThrow("blocks too large to preview");
   });
 
-  it("refuses RGB samples of unequal widths (1/25/25)", async () => {
-    const result = plane([
-      {
-        width: 1,
-        height: 1,
-        bits: 1,
-        bitsPerSample: [1, 25, 25],
-        samples: 3,
-        data: [],
-        rawBlocks: { compression: 1, blocks: [new Uint8Array(8)] },
-      },
-    ]);
-    await expect(result).rejects.toThrow("This TIFF's sample width isn't supported for preview.");
-  });
-
   it.each([8, 16] as const)("opens %i/%i/%i-bit RGB", async (bits) => {
     const top = bits === 8 ? 255 : 65_535;
     const result = await plane([

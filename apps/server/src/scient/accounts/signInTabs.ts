@@ -1,10 +1,7 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type AccountSignInAttempt,
-  type AccountSummary,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { AccountSignInAttempt, AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import { signInReturn, universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { isIdentityPage, isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import * as Effect from "effect/Effect";

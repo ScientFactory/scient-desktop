@@ -1,7 +1,7 @@
 import type { VoiceSetupSnapshot } from "./voiceClient";
 import type { VoiceSetupClient } from "./voiceClient";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import type { VoiceMicrophoneAccessStatus } from "@t3tools/contracts";
+import type { VoiceMicrophoneAccessStatus } from "@t3tools/contracts/voice";
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

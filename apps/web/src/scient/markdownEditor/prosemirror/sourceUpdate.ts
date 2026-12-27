@@ -75,38 +75,6 @@ export function sameBlockMeaning(a: MarkdownSourceBlock, b: MarkdownSourceBlock)
   );
 }
 
-/**
- * Blocks unchanged at the start and the end of two ledgers, for a change that was parsed whole.
- * A block is unchanged when it has the same meaning at the same offset from the start, or from
- * the end of the text.
- */
-function compareMarkdownLedgers(
-  before: MarkdownSourceLedger,
-  after: MarkdownSourceLedger,
-): MarkdownLedgerChange {
-  const a = before.blocks;
-  const b = after.blocks;
-  let from = 0;
-  const limit = Math.min(a.length, b.length);
-  while (
-    from < limit &&
-    a[from]!.start === b[from]!.start &&
-    sameBlockMeaning(a[from]!, b[from]!)
-  ) {
-    from += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < limit - from &&
-    before.source.length - a[a.length - 1 - suffix]!.start ===
-      after.source.length - b[b.length - 1 - suffix]!.start &&
-    sameBlockMeaning(a[a.length - 1 - suffix]!, b[b.length - 1 - suffix]!)
-  ) {
-    suffix += 1;
-  }
-  return { from, removed: a.length - from - suffix, inserted: b.length - from - suffix };
-}
-
 /** For each rich node, the previous ledger block owning exactly its span, or -1. */
 function richBlocks(
   document: ProseMirrorNode,
@@ -189,8 +157,7 @@ function movedBlocks(
 
 /**
  * Plan the update from the rich document (`document` over `ranges`) to `nextLedger`.
- * `change` is the ledger update's block change; without one the ledgers are compared.
- * `nextEnvironment` is computed when the change may touch a definition and not given.
+ * The definitions are read again when the change may touch one.
  */
 export function planScientSourceUpdate(input: {
   readonly document: ProseMirrorNode;
@@ -199,21 +166,19 @@ export function planScientSourceUpdate(input: {
   readonly nextLedger: MarkdownSourceLedger;
   /** The patches from the previous source to the next one: what moved where. */
   readonly patches: ReadonlyArray<MarkdownSourcePatch>;
-  /** The ledger update's block change, to find changed definitions; else the ledgers are compared. */
+  /** The ledger update's block change, to find changed definitions; absent after a whole parse. */
   readonly change?: MarkdownLedgerChange | undefined;
-  readonly nextEnvironment?: MarkdownParseEnvironment | undefined;
   /** The previous ledger was brought up to date over text that may hold a definition. */
   readonly definitionsTouched?: boolean;
 }): ScientSourceUpdatePlan {
-  const { document, ranges, previous, nextLedger } = input;
-  const change = input.change ?? compareMarkdownLedgers(previous.ledger, nextLedger);
+  const { document, ranges, previous, nextLedger, change } = input;
   const environment =
-    input.nextEnvironment ??
-    (input.definitionsTouched ||
+    change === undefined ||
+    input.definitionsTouched ||
     changedText(previous.ledger, change.from, change.removed) ||
     changedText(nextLedger, change.from, change.inserted)
       ? scientMarkdownParseEnvironment(nextLedger.source, nextLedger)
-      : previous.environment);
+      : previous.environment;
   const referencesChanged = !sameScientMarkdownReferences(previous.environment, environment);
   const owners = richBlocks(document, ranges, previous.ledger);
   const moved = movedBlocks(previous.ledger, nextLedger, input.patches);

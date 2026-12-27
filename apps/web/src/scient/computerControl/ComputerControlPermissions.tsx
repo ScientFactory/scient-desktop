@@ -1,4 +1,5 @@
-import type { EnvironmentId, ToolHostPermission } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ToolHostPermission } from "@t3tools/contracts/orchestrationV2";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { useState } from "react";
 

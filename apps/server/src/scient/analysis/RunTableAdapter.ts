@@ -14,14 +14,14 @@ import {
   type AnalysisRunSource,
   type AnalysisRuntimeAdapter,
 } from "@scientfactory/analysis";
+import { COMPUTE_LANGUAGE_CATALOG } from "@t3tools/contracts/scient/computeLanguages";
 import {
-  COMPUTE_LANGUAGE_CATALOG,
   COMPUTE_RUN_TABLE,
   computeRunnableTools,
   isSystemTool,
   type ComputeRunCommand,
   type ComputeRunRoute,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/computeRunTable";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";

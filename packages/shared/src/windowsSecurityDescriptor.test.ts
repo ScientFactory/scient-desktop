@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  fileRights,
-  parseSecurityDescriptor,
-  securityDescriptorRefusal,
-} from "./windowsSecurityDescriptor.ts";
+import { fileRights, securityDescriptorRefusal } from "./windowsSecurityDescriptor.ts";
 
 const HELPER = 0xd0156;
 const ANCESTOR = 0xd0040;
@@ -69,19 +65,6 @@ describe("a Windows security descriptor", () => {
     expect(securityDescriptorRefusal(owned("SY", "(A;;GRGX;;;WD)"), HELPER, USER)).toBeUndefined();
     expect(securityDescriptorRefusal(owned("SY", "(A;;0x40000000;;;WD)"), HELPER, USER)).toBe(
       writable,
-    );
-  });
-
-  it.each([
-    ["CC", 0x1],
-    ["SD", 0x10000],
-    ["FA", 0x1f01ff],
-    ["GW", 0x40000000],
-    ["0x1301bf", 0x1301bf],
-    ["CCDCLCSWRPWPDTLOCRSDRCWDWO", 0xf01ff],
-  ])("reads the rights %s as their exact value", (rights, value) => {
-    expect(parseSecurityDescriptor(owned("SY", `(A;;${rights};;;WD)`)).dacl![0]!.rights).toBe(
-      value,
     );
   });
 

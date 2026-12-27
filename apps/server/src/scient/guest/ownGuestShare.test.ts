@@ -3,12 +3,11 @@ import {
   CommandId,
   EventId,
   GuestShareId,
-  type OrchestrationV2AppThread,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -119,7 +118,12 @@ it.effect("a guest link opens the thread it was made for, never a copy of it", (
     assert.equal((yield* store.getThread(forkId)).guestShare?.id, shareId);
 
     assert.equal(yield* store.findGuestShareThreadId(shareId), sourceId);
+    assert.deepEqual(
+      (yield* store.listGuestShares()).map((row) => row.threadId),
+      [sourceId],
+    );
     yield* setShare(sourceId, null, "source-closed");
+    assert.deepEqual(yield* store.listGuestShares(), []);
     assert.isNull(yield* store.findGuestShareThreadId(shareId));
   }).pipe(Effect.provide(layerTest)),
 );

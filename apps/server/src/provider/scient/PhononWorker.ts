@@ -1,10 +1,14 @@
-import { PhononPodcastVoice, PodcastNarrationError } from "@t3tools/contracts";
+import {
+  PhononPodcastVoice,
+  PodcastNarrationError,
+} from "@t3tools/contracts/scient/chatGptDictation";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Pull from "effect/Pull";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { pcm24kHzWav } from "../../speech/pcm24kHzWav.ts";
 import { PODCAST_SPEECH_ROUTES } from "../../speech/podcastVoiceRoutes.ts";
 

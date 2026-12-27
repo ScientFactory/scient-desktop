@@ -1,10 +1,8 @@
 import { EditorView } from "@codemirror/view";
 import { useGT } from "gt-react";
-import {
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  type ComputeCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import type { ComputeCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { SelectionCitationToolbar } from "~/components/chat/AssistantSelectionToolbar";
 import { toastManager } from "~/components/ui/toast";

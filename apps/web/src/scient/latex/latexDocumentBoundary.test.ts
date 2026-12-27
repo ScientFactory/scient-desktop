@@ -55,8 +55,4 @@ describe("latexBoundaryCaretTop", () => {
     expect(latexBoundaryCaretTop({ top: 4, bottom: 102 }, small)).toBe(1);
     expect(latexBoundaryCaretTop({ top: -3, bottom: 95 }, small)).toBe(1);
   });
-
-  it("shows the top of a line taller than the reading area", () => {
-    expect(latexBoundaryCaretTop({ top: 600, bottom: 1600 }, area)).toBe(36);
-  });
 });

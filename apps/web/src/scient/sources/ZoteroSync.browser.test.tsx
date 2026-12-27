@@ -1,6 +1,6 @@
 import "../../index.css";
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScientSourceZoteroRefreshItem } from "@scientfactory/scient-sources";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

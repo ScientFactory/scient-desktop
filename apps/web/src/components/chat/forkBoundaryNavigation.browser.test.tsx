@@ -1,5 +1,6 @@
 import { render } from "../../../test/render";
-import { EnvironmentId, OrchestrationV2TurnItem, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import "../../index.css";

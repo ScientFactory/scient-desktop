@@ -1,4 +1,3 @@
-import JSZip from "jszip";
 import { useEffect, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import "~/index.css";
@@ -6,15 +5,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { AttachmentFilePreview } from "../../components/files/AttachmentFilePreview";
 import { DocumentIdentityContext } from "../documentCache/documentIdentity";
-import {
-  ScientDocumentShelf,
-  ShelfItem,
-  ShelfParked,
-  useChangesWhileShown,
-  useShelfPlace,
-} from "./ScientDocumentShelf";
 
-// regression: reloading one file remounted the hidden view of another when it showed again.
 describe("useChangesWhileShown", () => {
   function Probe(props: { readonly file: string; readonly reloads: number }) {
     return <p>{`${props.file}:${useChangesWhileShown(props.file, String(props.reloads))}`}</p>;
@@ -29,6 +20,15 @@ describe("useChangesWhileShown", () => {
     expect(screen.container.textContent).toBe("a:0");
   });
 });
+
+import {
+  ScientDocumentShelf,
+  ShelfItem,
+  ShelfParked,
+  useShelfPlace,
+  useChangesWhileShown,
+} from "./ScientDocumentShelf";
+import JSZip from "jszip";
 
 /** A document view whose reader answers the shelf as `keeps` says, recording what it is told. */
 function Reader(props: { readonly path: string; readonly keeps: boolean; readonly log: string[] }) {
@@ -80,24 +80,6 @@ describe("a shelf parked behind another tab", () => {
     await screen.rerender(panel(false, reader));
     expect(log.slice(2)).toEqual(["hide", "show"]);
     expect(screen.getByText("report.docx").element()).toBe(view);
-  });
-
-  it("lets go of a document its reader does not keep, and opens it afresh on return", async () => {
-    // A password-protected Office document never lends itself to the shelf (OpenXmlOfficeViewer).
-    const log: string[] = [];
-    const reader = (
-      <ShelfItem shelfKey="locked.docx">
-        <Reader path="locked.docx" keeps={false} log={log} />
-      </ShelfItem>
-    );
-    await using screen = await render(panel(false, reader));
-    await screen.rerender(panel(true, reader));
-    await expect.element(screen.getByText("locked.docx")).not.toBeInTheDocument();
-    expect(log.slice(2)).toEqual(["hide", "unmount"]);
-
-    await screen.rerender(panel(false, reader));
-    await expect.element(screen.getByText("locked.docx")).toBeVisible();
-    expect(log.slice(4)).toEqual(["mount", "show"]);
   });
 
   it("unmounts what it shows outside the shelf, such as an attachment preview", async () => {

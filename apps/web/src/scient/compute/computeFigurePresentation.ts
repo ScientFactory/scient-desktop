@@ -2,7 +2,7 @@ import type {
   ComputeExecutionId,
   ComputeExecutionRecord,
   ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

@@ -2,8 +2,8 @@ import type {
   FeedbackErrorContext,
   FeedbackScreenshot,
   FeedbackSource,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/feedback";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 
 export interface FeedbackRequest {

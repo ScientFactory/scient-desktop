@@ -4,9 +4,9 @@ import {
   type CustomModelConnection,
   type CustomModelProtocol,
   type ModelConnectionReadiness,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { mSource, msg, type Msg } from "gt-react";
 import { useState } from "react";
 

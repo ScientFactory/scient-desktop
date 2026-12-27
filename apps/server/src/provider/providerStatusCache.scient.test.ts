@@ -1,11 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { defaultInstanceIdForDriver, ProviderDriverKind, ServerProvider } from "@t3tools/contracts";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+} from "@t3tools/contracts/providerInstance";
+import { ServerProvider } from "@t3tools/contracts/server";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { readProviderStatusCache, writeProviderStatusCache } from "./providerStatusCache.ts";
+import {
+  hydrateCachedProvider,
+  readProviderStatusCache,
+  writeProviderStatusCache,
+} from "./providerStatusCache.ts";
 
 const providerSnapshotJson = Schema.fromJsonString(ServerProvider);
 const decodeProviderSnapshotJson = Schema.decodeUnknownEffect(providerSnapshotJson);
@@ -30,6 +38,24 @@ const makeProvider = (
 });
 
 it.layer(NodeServices.layer)("providerStatusCache (Scient)", (it) => {
+  it("restores what the cached agent version loads of Agent Plugins", () => {
+    // A session can start before the first check after a restart; its plugin hooks depend on this.
+    const scient = ProviderDriverKind.make("scient");
+    const agentPlugins = { versions: ["1.1.0"], components: ["skills", "mcp", "hooks"] };
+    const hydrated = hydrateCachedProvider({
+      cachedProvider: makeProvider(scient, { version: "0.1.2", agentPlugins }),
+      fallbackProvider: makeProvider(scient, { installed: false, version: null }),
+    });
+    assert.strictEqual(hydrated.version, "0.1.2");
+    assert.deepStrictEqual(hydrated.agentPlugins, agentPlugins);
+    // Saved while the version was unknown, it cannot be said to be this build's.
+    assert.isUndefined(
+      hydrateCachedProvider({
+        cachedProvider: makeProvider(scient, { version: null, agentPlugins }),
+        fallbackProvider: makeProvider(scient, { installed: false, version: null }),
+      }).agentPlugins,
+    );
+  });
   it.effect("does not persist process-local provider operations", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

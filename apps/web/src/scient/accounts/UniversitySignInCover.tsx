@@ -1,5 +1,5 @@
 import { T, Var } from "gt-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isSignInProbe,
   signInReturn,

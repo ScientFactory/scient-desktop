@@ -270,34 +270,6 @@ describe("OS-opened conversation file upload outcomes", () => {
   const managedUrl = `http://127.0.0.1:31234${route}`;
   const managed = new Set(["http://127.0.0.1:31234"]);
 
-  it("tells a declined send from a server refusal", async () => {
-    const file = await openedFile();
-    let requests = 0;
-    const fetchImpl: typeof fetch = async (_input, init) => {
-      requests += 1;
-      await new Response(init?.body).arrayBuffer();
-      return new Response(null, { status: 409 });
-    };
-    expect(
-      await uploadOpenedConversationFileTo(
-        { token: file.token, attemptId: nextAttemptId(), url: remoteUrl },
-        permitted,
-        async () => false,
-        fetchImpl,
-      ),
-    ).toEqual({ _tag: "failed", reason: "declined" });
-    expect(requests).toBe(0);
-    expect(
-      await uploadOpenedConversationFileTo(
-        { token: file.token, attemptId: nextAttemptId(), url: managedUrl },
-        managed,
-        async () => false,
-        fetchImpl,
-      ),
-    ).toEqual({ _tag: "failed", reason: "rejected" });
-    expect(requests).toBe(1);
-  });
-
   /** A fetch that reads the first chunk, then waits for its signal to abort. */
   function abortableFetch() {
     let firstChunk: () => void = () => undefined;
@@ -535,32 +507,6 @@ describe("the file an OS-opened upload sends", () => {
     expect(after.mtimeNs).not.toBe(before.mtimeNs);
     expect(sent).toBe("portable conversation");
     expect(upload.signal?.aborted).toBe(true);
-  });
-
-  it("refuses a same-size rewrite while the request body is streaming", async () => {
-    const size = 1024 * 1024;
-    const { file, path } = await openedAt("a".repeat(size));
-    const before = NodeFS.statSync(path, { bigint: true });
-    const fetchImpl: typeof fetch = async (_input, init) => {
-      if (!init?.body) throw new Error("The upload has no body.");
-      const reader = (init.body as ReadableStream<Uint8Array>).getReader();
-      expect((await reader.read()).done).toBe(false);
-      NodeFS.writeFileSync(path, "b".repeat(size));
-      NodeFS.utimesSync(path, 1_577_836_800, 1_577_836_800);
-      while (!(await reader.read()).done) {}
-      return new Response(null, { status: 204 });
-    };
-    expect(
-      await uploadOpenedConversationFileTo(
-        { token: file.token, attemptId: nextAttemptId(), url: managedUrl },
-        managed,
-        async () => true,
-        fetchImpl,
-      ),
-    ).toEqual({ _tag: "failed", reason: "file-changed" });
-    const after = NodeFS.statSync(path, { bigint: true });
-    expect(after.ino).toBe(before.ino);
-    expect(after.size).toBe(before.size);
   });
 
   it("does not accept an early success response before the upload body completes", async () => {

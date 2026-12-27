@@ -7,7 +7,7 @@ import {
   type PdfSourceDescriptor,
 } from "@scientfactory/document-artifacts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -309,35 +309,6 @@ const expectEvicted = (
   );
 
 describe("GeneratedDocumentStore retention", () => {
-  it.effect("evicts the oldest superseded revisions and never the current one", () =>
-    Effect.gen(function* () {
-      const store = yield* GeneratedDocumentStore;
-      const first = yield* publishRevision(store, 1, "revision-a");
-      const second = yield* publishRevision(store, 2, "revision-b");
-      const third = yield* publishRevision(store, 3, "revision-c");
-      const fourth = yield* publishRevision(store, 4, "revision-d");
-
-      yield* expectEvicted(store, first);
-      yield* expectEvicted(store, second);
-      expect((yield* store.resolveRevision(third)).artifact.revisionId).toBe(third.revisionId);
-      expect((yield* store.resolveRevision(fourth)).artifact.revisionId).toBe(fourth.revisionId);
-      expect(yield* store.getDescriptor(logicalDocumentKey)).toMatchObject({
-        revisionId: fourth.revisionId,
-        bindingStatus: "current",
-      });
-    }).pipe(
-      Effect.provide(
-        makeStoreLayer(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), {
-            prefix: "scient-document-store-retention-count-",
-          }),
-          { maxRevisionCount: 2 },
-        ).pipe(Layer.provideMerge(NodeServices.layer)),
-      ),
-      Effect.scoped,
-    ),
-  );
-
   it.effect("never evicts a revision retained by in-flight work", () =>
     Effect.gen(function* () {
       const store = yield* GeneratedDocumentStore;

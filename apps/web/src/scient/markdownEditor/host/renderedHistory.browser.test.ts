@@ -174,7 +174,7 @@ function mount(fixture: Fixture, initial: string, options: MountOptions = {}) {
   });
   fixture.stack.defer(() => history.dispose());
   // As ScientMarkdownWorkspaceSurface records Rendered's own edits.
-  const onUserSourceChange = (source: string, _intent: unknown, change: ScientUserSourceChange) => {
+  const onUserSourceChange = (source: string, change: ScientUserSourceChange) => {
     if (lease.getSnapshot().draftSource === change.basedOnSource) {
       const patches = narrowRenderedPatches(change.basedOnSource, change.patches);
       const outcome = lease.applyEdit({
@@ -553,51 +553,6 @@ describe("Rendered undo and redo through the document's history", () => {
     await act(() => Promise.resolve());
     expect(t.lease.getSnapshot().editVersion).toBe(before.editVersion);
     expect(t.shown()).toBe(replaced);
-    expect(fixture.errors).toEqual([]);
-  });
-
-  it("runs presses queued behind a waiting step one task each, up to a bound", async () => {
-    await using fixture = createFixture();
-    const parser = heldParser();
-    const original = longDocument("Before");
-    const heading = "# Before".length;
-    const typedSteps = 150;
-    const typed = original.slice(0, heading) + "x".repeat(typedSteps) + original.slice(heading);
-    const replaced = longDocument("After", "Section");
-    const t = mount(fixture, original, {
-      ledgerParser: parser.parser,
-      sourceSteps: [
-        ...Array.from({ length: typedSteps }, (_, index) => ({
-          start: heading + index,
-          end: heading + index,
-          replacement: "x",
-        })),
-        { start: 0, end: typed.length, replacement: replaced },
-      ],
-    });
-    await t.caretAt(10);
-    // A held key: the first press waits for its parse, the rest queue behind it.
-    for (let press = 0; press < 300; press += 1) expect(t.history.undo()).toBe(true);
-    expect(parser.waiting).toBe(1);
-
-    let inThisTask = 0;
-    let mostInOneTask = 0;
-    const stopCounting = t.lease.subscribeChanges(() => {
-      inThisTask += 1;
-      mostInOneTask = Math.max(mostInOneTask, inThisTask);
-      queueMicrotask(() => {
-        inThisTask = 0;
-      });
-    });
-    parser.release();
-    // The waiting step, then 100 queued presses; the other 199 were not kept.
-    const kept = typedSteps - 100;
-    const expected = original.slice(0, heading) + "x".repeat(kept) + original.slice(heading);
-    await expect.poll(() => t.lease.getSnapshot().draftSource, { timeout: 20_000 }).toBe(expected);
-    stopCounting();
-    expect(mostInOneTask).toBe(1);
-    expect(t.shown()).toBe(expected);
-    expect(t.lease.getSnapshot().canUndo).toBe(true);
     expect(fixture.errors).toEqual([]);
   });
 

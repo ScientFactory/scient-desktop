@@ -21,7 +21,7 @@ import {
   ZOTERO_ROLE_CSL,
   ZOTERO_ROLE_SPELLING,
 } from "@scientfactory/scient-sources";
-import { ScientUnplacedAnnotation } from "@t3tools/contracts";
+import { ScientUnplacedAnnotation } from "@t3tools/contracts/scientAnnotations";
 import * as Schema from "effect/Schema";
 
 import { publicationYear } from "./publicationYear.ts";

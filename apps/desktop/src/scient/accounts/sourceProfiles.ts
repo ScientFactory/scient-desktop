@@ -1,4 +1,4 @@
-import type { DesktopSourceProfileDetails } from "@t3tools/contracts";
+import type { DesktopSourceProfileDetails } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { nativeImage } from "electron";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

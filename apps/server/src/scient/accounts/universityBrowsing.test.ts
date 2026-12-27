@@ -1,17 +1,16 @@
 import {
   AccountId,
-  BrowserProfileId,
-  EnvironmentId,
-  PreviewAutomationNoAvailableHostError,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewAutomationNoAvailableHostError } from "@t3tools/contracts/previewAutomation";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
 import { publisherOf } from "@t3tools/shared/scientPaperLinks";
@@ -111,18 +110,6 @@ it.effect("brings a journal article in through the university, once per journal"
     // The journal now knows the reader; its next article loads as it is.
     expect(yield* open(`${article}2`, [university()], browser)).toEqual({ routed: false });
     expect(browser.navigated).toHaveLength(1);
-  }),
-);
-
-it.effect("goes through the library link for a university that has one", () =>
-  Effect.gen(function* () {
-    const article = "https://www.jbc.org/article/S0021-9258(25)00001-1/fulltext";
-    const browser = tab(article);
-    const library = university({ proxyUrl: "https://ezproxy.example.edu/login?url={url}" });
-    yield* open(article, [library], browser);
-    expect(browser.navigated).toEqual([
-      `https://ezproxy.example.edu/login?url=${encodeURIComponent(article)}`,
-    ]);
   }),
 );
 

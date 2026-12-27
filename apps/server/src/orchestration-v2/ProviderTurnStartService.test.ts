@@ -9,27 +9,28 @@ import {
   CommandId,
   ContextHandoffId,
   ContextTransferId,
-  GitCommandError,
   MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
   ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import {
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -477,6 +478,15 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
                   target.startsWith(worktreePath) ? checkedOut : pendingSetupMarkers.has(target),
                 ),
               realPath: (target: string) => Effect.succeed(normalize(target)),
+              readLink: (target: string) =>
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readLink",
+                    pathOrDescriptor: target,
+                  }),
+                ),
               readFileString: (target: string) =>
                 Effect.fail(
                   PlatformError.systemError({
@@ -1612,8 +1622,16 @@ function makeLocalCommandHarness(input: {
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
   );
-  const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
-    Effect.succeed(id === parentThreadId ? parentRecords : projection),
+  const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>(
+    (id, _fields, filter) =>
+      Effect.succeed(
+        id !== parentThreadId
+          ? projection
+          : filter?.forkSource?.withLaterWork === true
+            ? // The projection store excludes turns of later rolled-back runs from this cut.
+              { ...parentRecords, providerTurns: [parentTurns[0]!.turn] }
+            : parentRecords,
+      ),
   );
   const prepareProviderHandoff = vi.fn<
     ContextHandoffService.ContextHandoffServiceV2["Service"]["prepareProviderHandoff"]
@@ -1793,7 +1811,7 @@ function makeLocalCommandHarness(input: {
                       }),
                     ),
           // SCIENT-FORK: Scient measures native history from byte estimates, not stored items.
-          getNativeHistoryEstimates: () => Effect.succeed([]),
+          sumNativeHistoryEstimates: () => Effect.succeed(0),
           getContextHistoryCandidates,
           getForkHistoryItems: (_threadId, items) => Effect.succeed(items ?? []),
           resolveContextHistory: ({ coverage }) =>

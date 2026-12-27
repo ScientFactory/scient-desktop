@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type {
   ScientSourcesOrganizeRequest,
-  EnvironmentId,
   ScientSourcesOverviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, Var, useGT, useMessages } from "gt-react";
 import { ChevronDown, ChevronRight, Folder, Pin, Plus, Pencil } from "lucide-react";
 import { projectEnvironment } from "../../state/projects";

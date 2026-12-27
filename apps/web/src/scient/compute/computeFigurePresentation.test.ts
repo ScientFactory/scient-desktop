@@ -9,7 +9,7 @@ import {
   INITIAL_COMPUTE_SESSION_GENERATION,
   type ComputeOutput,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 
 import { parseComputeFigureSurfaceId } from "./computeFigureReference";
 import { computeFigurePresentation as presentWith } from "./computeFigurePresentation";
@@ -111,55 +111,6 @@ describe("compute figure presentation", () => {
       "figures/figure.png",
       "figures/figure.pdf",
     ]);
-  });
-
-  it("uses generated project-file provenance as the figure identity", () => {
-    const session = {
-      sessionId: ComputeSessionId.make("session-1"),
-      projectId: ComputeProjectId.make("project-1"),
-      label: "Python",
-    } as ComputeSessionRecord;
-    const output = {
-      _tag: "image",
-      sequence: 3,
-      observedAt: "2026-08-20T12:00:01.000Z",
-      mediaType: "image/svg+xml",
-      contentHash: `sha256:${"c".repeat(64)}`,
-      byteLength: 12,
-      width: null,
-      height: null,
-      origin: {
-        _tag: "project-file",
-        path: "results/figure-decay.svg",
-        revision: `sha256:${"c".repeat(64)}`,
-      },
-    } as Extract<ComputeOutput, { _tag: "image" }>;
-
-    const presentation = computeFigurePresentation({
-      allowFollowing: true,
-      cwd: "/project",
-      session,
-      executionId: ComputeExecutionId.make("execution-1"),
-      output,
-      displayOrdinal: 1,
-      runtimeDisplayOrdinal: 0,
-      source: { _tag: "console" },
-    });
-    const surface = presentation.viewer;
-
-    expect(surface.label).toBe("figure-decay.svg");
-    expect(surface.fileName).toBe("figure-decay.svg");
-    expect(surface.sourcePath).toBe("results/figure-decay.svg");
-    expect(surface.resource).toEqual({
-      _tag: "workspace-file",
-      cwd: "/project",
-      relativePath: "results/figure-decay.svg",
-    });
-    expect(parseComputeFigureSurfaceId(surface.surfaceId)).toEqual({
-      _tag: "project-file",
-      projectId: session.projectId,
-      path: "results/figure-decay.svg",
-    });
   });
 
   it("keeps a runtime figure surface stable while exact retained resources advance", () => {

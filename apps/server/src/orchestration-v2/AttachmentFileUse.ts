@@ -2,15 +2,15 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachment,
   CommandId,
   MessageId,
-  RoomMessageId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { RoomMessageId } from "@t3tools/contracts/scient/threadRoom";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

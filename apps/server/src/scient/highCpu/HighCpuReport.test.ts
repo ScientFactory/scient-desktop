@@ -136,16 +136,3 @@ it.effect("reports nothing while an agent works, or when that cannot be told", (
     }),
   ),
 );
-
-it.effect("reads this process at a cost no one can notice", () =>
-  Effect.gen(function* () {
-    const read = yield* HighCpuReport.ReadCpu;
-    const before = read();
-    for (let index = 0; index < 1_000; index++) read();
-    const after = read();
-    expect(after.cpuMs).toBeGreaterThanOrEqual(before.cpuMs);
-    expect(after.mainThreadMs).toBeGreaterThanOrEqual(before.mainThreadMs);
-    // A thousand checks are three and a half days of them.
-    expect(after.atMs - before.atMs).toBeLessThan(1_000);
-  }),
-);

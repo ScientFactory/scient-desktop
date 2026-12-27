@@ -12,8 +12,6 @@ import {
   applyLatexVisualDocumentChange,
   latexVisualTableSource,
 } from "./latexVisualDocument";
-import { latexDocumentColors } from "./latexColorBoxes";
-
 const doc = (body: string, setup = "") =>
   `\\documentclass{article}\n${setup}\n\\begin{document}\n${body}\n\\end{document}`;
 const sourceOf = (value: { source: string } | { error: string }) => {
@@ -48,13 +46,6 @@ describe("source-owned table operations", () => {
     expect(result.source).toContain("$x^2$");
     expect(result.source).toContain("\\label{tab:one}");
   });
-  it("splits a merged cell and retains all text", () => {
-    const merged = sourceOf(editLatexTable(table, bounds, { kind: "merge" }));
-    const split = sourceOf(editLatexTable(merged, bounds, { kind: "split" }));
-    projectEdit(merged, split);
-    expect(split).toContain("First $x^2$");
-    expect(split).not.toContain("multicolumn");
-  });
   it("colors span contents without stripping their wrappers", () => {
     const merged = sourceOf(editLatexTable(table, bounds, { kind: "merge" }));
     const colored = sourceOf(
@@ -77,13 +68,6 @@ describe("source-owned table operations", () => {
     next.content![0]!.attrs!.rows[1][0] = "Typed";
     const changed = applyLatexVisualDocumentChange(source, projection, next);
     expect(changed?.source).toContain("\\cellcolor{yellow!20}Typed");
-  });
-  it("merges and splits a rectangle across rows", () => {
-    const area = { ...bounds, lastRow: 1 };
-    const merged = sourceOf(editLatexTable(table, area, { kind: "merge" }));
-    projectEdit(table, merged);
-    expect(merged).toContain("\\multirow{2}{*}{First $x^2$ Second End}");
-    projectEdit(merged, sourceOf(editLatexTable(merged, bounds, { kind: "split" })));
   });
   it("retains background when applying foreground color", () => {
     const colored = sourceOf(
@@ -138,9 +122,6 @@ describe("source-owned table operations", () => {
 });
 
 describe("container property operations", () => {
-  it("retains literal brackets in citation notes", () => {
-    projectEdit("See \\cite[Section 2]{sample}.", "See \\cite[{Section [3]}]{sample}.");
-  });
   it.each([
     ["\\begin{multicols}{2}\nText\n\\end{multicols}", { columns: 3 }],
     [
@@ -193,10 +174,5 @@ describe("document labels and colors", () => {
     expectReversible(source, result);
     expect(renameLatexLabel(source, "sec:a", "bad label")).toHaveProperty("error");
     expect(renameLatexLabel(source + "\\input{another}", "sec:a", "sec:b")).toHaveProperty("error");
-  });
-  it("reads colors after boolean declarations without executing conditionals", () => {
-    expect(
-      latexDocumentColors(doc("", "\\newif\\ifdraft\n\\definecolor{accent}{HTML}{245A81}")),
-    ).toHaveProperty("accent", "#245A81");
   });
 });

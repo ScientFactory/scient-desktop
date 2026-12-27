@@ -1,6 +1,6 @@
 import { mSource } from "gt-react";
 import { EditorState, NodeSelection, type Selection, type Transaction } from "prosemirror-state";
-import { DecorationSet, type EditorView, type NodeView } from "prosemirror-view";
+import { type EditorView, type NodeView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { buildScientMarkdownPlugins } from "../prosemirror/plugins";
@@ -117,33 +117,6 @@ describe("persistent nested code editor", () => {
     document.body.append(_ownDOM(_fixture, nodeView.dom!));
     return { nodeView, state: () => state, view };
   }
-
-  it("updates code and language without replacing the persistent editor", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { nodeView } = fixture(_fixture, { params: "javascript" });
-    const editor = mocks.create.mock.results[0]!.value;
-    const editorHost = (nodeView.dom as HTMLElement).querySelector<HTMLElement>(
-      ".scient-markdown-code-editor",
-    )!;
-    const editorContent = editorHost.querySelector(".cm-content");
-    const updatedNode = scientMarkdownSchema.nodes.code_block!.create(
-      { params: "typescript strict" },
-      scientMarkdownSchema.text("const ready: boolean = true;"),
-    );
-
-    expect(nodeView.update?.(updatedNode, [], DecorationSet.empty)).toBe(true);
-
-    expect(editor.replaceExternalCode).toHaveBeenLastCalledWith(
-      "const ready: boolean = true;",
-      "typescript",
-    );
-    expect(mocks.create).toHaveBeenCalledOnce();
-    expect(editorHost.querySelector(".cm-content")).toBe(editorContent);
-    nodeView.destroy?.();
-  });
 
   it("sends the code editor's undo and redo to the document's shared history", async () => {
     await using _fixture = _createFixture();

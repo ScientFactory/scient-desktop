@@ -8,8 +8,8 @@ import type { AnalysisRunContext } from "@scientfactory/analysis";
 import { ExecutionRunId } from "@scientfactory/execution";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { readBatchLog, sasMessages, stataError } from "./batchLogOutput.ts";
 import { makeRunTableAdapters } from "./RunTableAdapter.ts";
+import { readBatchLog, sasMessages } from "./batchLogOutput.ts";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -174,15 +174,6 @@ describe("a SAS run", () => {
 });
 
 describe("reading a log", () => {
-  it("knows a Stata error only when it ends the log", () => {
-    expect(stataError(". display 1\n1\n\nend of do-file\n")).toBeNull();
-    expect(stataError(". use x\nfile x.dta not found\nr(601);\n\nend of do-file\n")).toEqual({
-      code: 601,
-      message: "file x.dta not found",
-      command: "use x",
-    });
-  });
-
   it("joins a SAS message with the lines that continue it", () => {
     expect(sasMessages("ERROR: one\n       two\n12   data x;\nERROR: three", "ERROR")).toEqual([
       { code: null, message: "one two" },

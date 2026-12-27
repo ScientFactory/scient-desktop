@@ -1,11 +1,12 @@
+import type { CommandId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  CommandId,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
+  OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+  OrchestrationV2TurnItem,
+  OrchestrationV2ThreadReference,
+} from "@t3tools/contracts/orchestrationV2";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,68 @@ const QUEUED_COMMAND_STOP_REASONS: ReadonlySet<string> = new Set([
   "Stopped to send a new message",
   "Skipped compaction to send a queued message",
 ]);
+
+// Workflow and MCP callers can interrupt without an originating thread reference.
+const AUTOMATIC_STOP_REASONS = new Set([
+  ...QUEUED_COMMAND_STOP_REASONS,
+  "Stopped by an agent",
+  "Thread archived.",
+  "Its workflow run was cancelled",
+  "Its workflow step ran out of time",
+  "Its workflow step gave up on this turn",
+]);
+
+export function isUserQueueStop(
+  stoppedBy: OrchestrationV2ThreadReference | undefined,
+  reason: string | undefined,
+): boolean {
+  return (
+    stoppedBy === undefined &&
+    (reason === undefined ||
+      (!AUTOMATIC_STOP_REASONS.has(reason) && !reason.startsWith("Stopped by an agent: ")))
+  );
+}
+
+export function holdsQueueForUser(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "run_interrupt_request" &&
+    item.status === "completed" &&
+    (item.userQueueHold === true || isUserQueueStop(item.stoppedBy, item.message))
+  );
+}
+
+export function holdForStop(
+  run: OrchestrationV2Run,
+  command: {
+    readonly stoppedBy?: OrchestrationV2ThreadReference | undefined;
+    readonly reason?: string | undefined;
+  },
+  stoppedRun: OrchestrationV2Run | undefined,
+  owners: ReadonlyArray<OrchestrationV2Run>,
+): OrchestrationV2Run {
+  // A Stop after completion holds the queued row itself. Only a run still
+  // in progress can complete despite the Stop and let a later run release it.
+  const ownerId =
+    stoppedRun === undefined || stoppedRun.status === "completed" ? run.id : stoppedRun.id;
+  if (
+    run.queueStoppedByRunId !== ownerId &&
+    isUserQueueStop(command.stoppedBy, command.reason) &&
+    // A second Stop may itself finish normally. Keep the first unresolved Stop.
+    (run.queueStoppedByRunId === null ||
+      owners.some((owner) => owner.id === run.queueStoppedByRunId && owner.status === "completed"))
+  ) {
+    return { ...run, queueHeld: true, queueStoppedByRunId: ownerId };
+  }
+  return run.queueHeld === true ? run : { ...run, queueHeld: true };
+}
+
+export function releaseQueueHold(run: OrchestrationV2Run): OrchestrationV2Run {
+  return {
+    ...run,
+    queueHeld: false,
+    ...(run.queueStoppedByRunId == null ? {} : { queueStoppedByRunId: null }),
+  };
+}
 
 /** Bind the native terminal reaction once; reads and writes stay lazy under the caller's lock. */
 export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
@@ -80,6 +143,7 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
       projection.turnItems.some(
         (item) =>
           item.type === "run_interrupt_request" &&
+          item.status === "completed" &&
           item.runId === run.id &&
           item.message !== undefined &&
           QUEUED_COMMAND_STOP_REASONS.has(item.message),
@@ -117,9 +181,9 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
       const admissionSequences = new Map<RunId, number>();
       const releaseReceipts = new Map<CommandId, number>();
       const heldRuns = new Set<RunId>();
-      // The latest explicit Send/Resume release of each queued run, and where the stopped run began.
+      // The latest explicit Send/Resume release of each queued run, and where the stopped attempt began.
       const explicitReleases = new Map<RunId, number>();
-      let terminalRunStart: number | undefined;
+      let terminalAttemptStart: number | undefined;
       yield* Stream.concat(
         eventStore.read({ threadId, eventType: "run.created", throughSequence }),
         eventStore.read({ threadId, eventType: "run.updated", throughSequence }),
@@ -129,8 +193,11 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
             const event = entry.event;
             if (event.type !== "run.created" && event.type !== "run.updated") return;
             const payload = event.payload;
-            if (payload.id === terminal.id)
-              terminalRunStart = Math.min(terminalRunStart ?? entry.sequence, entry.sequence);
+            if (payload.id === terminal.id && payload.activeAttemptId === terminal.activeAttemptId)
+              terminalAttemptStart = Math.min(
+                terminalAttemptStart ?? entry.sequence,
+                entry.sequence,
+              );
             if (
               event.type === "run.updated" &&
               payload.id === terminal.id &&
@@ -141,6 +208,8 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
             )
               terminalSequence = Math.min(terminalSequence, entry.sequence);
             if (!queuedIds.has(payload.id) || payload.status !== "queued") return;
+            // A message queued after Stop may inherit its hold at admission.
+            if (payload.queueHeld === true) heldRuns.add(payload.id);
             if (event.type === "run.created") {
               admissionSequences.set(
                 payload.id,
@@ -148,7 +217,6 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
               );
               return;
             }
-            if (payload.queueHeld === true) heldRuns.add(payload.id);
             if (payload.queueHeld !== false) return;
             if (entry.commandId == null) {
               // Only the release of unattended messages after a completed run has no command.
@@ -191,7 +259,10 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
       // A Send or Resume made after Stop was asked for, while the run was still ending, means
       // the person wants the queue to go on once it ends.
       const stopRequested = projection.turnItems.some(
-        (item) => item.type === "run_interrupt_request" && item.runId === run.id,
+        (item) =>
+          item.type === "run_interrupt_request" &&
+          item.status === "completed" &&
+          item.runId === run.id,
       );
       const latestEarlyRelease = Math.max(
         0,
@@ -203,7 +274,9 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
           .read({
             threadId,
             eventType: "turn-item.updated",
-            ...(terminalRunStart === undefined ? {} : { afterSequence: terminalRunStart - 1 }),
+            ...(terminalAttemptStart === undefined
+              ? {}
+              : { afterSequence: terminalAttemptStart - 1 }),
             throughSequence: latestEarlyRelease,
           })
           .pipe(
@@ -215,7 +288,10 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
                   event.payload.type === "run_interrupt_request" &&
                   event.payload.runId === run.id
                 )
-                  stopSequence = Math.min(stopSequence ?? entry.sequence, entry.sequence);
+                  stopSequence =
+                    event.payload.status === "cancelled"
+                      ? undefined
+                      : Math.min(stopSequence ?? entry.sequence, entry.sequence);
               }),
             ),
           );
@@ -309,6 +385,11 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
             ...run,
             status: "queued",
             queueHeld: true,
+            // A failed start returns to the queue behind the same Stop as the waiting messages.
+            ...(run.queueStoppedByRunId !== undefined &&
+            projection.turnItems.some(holdsQueueForUser)
+              ? { queueStoppedByRunId: run.id }
+              : {}),
             startedAt: null,
             completedAt: null,
           },

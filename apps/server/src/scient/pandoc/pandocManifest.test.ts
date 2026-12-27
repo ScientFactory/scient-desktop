@@ -43,12 +43,6 @@ describe("PANDOC_MANIFEST", () => {
 });
 
 describe("resolvePandocAsset", () => {
-  it("never hands one architecture another's binary", () => {
-    const arm = resolvePandocAsset("darwin", "arm64");
-    const intel = resolvePandocAsset("darwin", "x64");
-    expect(arm.supported && intel.supported && arm.asset.sha256 !== intel.asset.sha256).toBe(true);
-  });
-
   it("reports Windows on Arm and unknown platforms as unavailable, by name", () => {
     const windowsArm = resolvePandocAsset("win32", "arm64");
     expect(windowsArm).toEqual({

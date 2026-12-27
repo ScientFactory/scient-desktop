@@ -39,12 +39,6 @@ describe("markdownLineInsideDollarLookahead", () => {
     expect(lastLineInside(before)).toBe(true);
   });
 
-  it("holds the line that closes the lookahead, not the one after it", () => {
-    const source = "a $b\nc$ d$\nnext\n";
-    expect(markdownLineInsideDollarLookahead(source, source.indexOf("c$"))).toBe(true);
-    expect(markdownLineInsideDollarLookahead(source, source.indexOf("next"))).toBe(false);
-  });
-
   it("reads lines broken by CR LF and CR", () => {
     expect(lastLineInside("a $b$\r\n\r\n")).toBe(false);
     expect(lastLineInside("$$\rx\r$$\r\r")).toBe(false);

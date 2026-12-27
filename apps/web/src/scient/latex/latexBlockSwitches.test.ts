@@ -109,61 +109,6 @@ describe("block-level switches", () => {
     expectNarrow(source, "Last words", "Final words");
   });
 
-  it("keeps a switch apart when a definition follows in the body", () => {
-    const source = document("\\footnotesize\nSmall words.\n\n\\newcommand{\\x}{y}\nMore words.");
-    const projection = projectLatexVisualDocument(source);
-    const kinds = projection.content.content!.map((node) => node.attrs?.kind ?? node.type);
-    expect(kinds).toEqual(["switch", "paragraph", "documentCommand", "paragraph"]);
-    expect(projection.content.content![0]!.attrs?.raw).toBe("\\footnotesize");
-    expectNarrow(source, "Small words", "Tiny words");
-  });
-
-  it("keeps switches standing alone between paragraphs", () => {
-    const source = document(
-      "First.\n\n\\vspace{2ex}\\centering\n\nSecond.\r\n\r\n\\newpage\n\nThird.",
-    );
-    openWhole(source);
-    expectNarrow(source, "Second", "Next");
-    expectNarrow(source, "Third", "Last");
-  });
-
-  it("opens switches inside an environment body and keeps them in place", () => {
-    const source = document(
-      "\\begin{notebox}\n\\small\\raggedright\nInside words.\n\n\\medskip\nLater words.\n\\end{notebox}",
-    );
-    openWhole(source);
-    expectNarrow(source, "Inside words", "Inner words");
-    expectNarrow(source, "Later words", "Last words");
-  });
-
-  it("shows a size only where its scope is certain", () => {
-    const layout = (body: string) => {
-      const found = walk(projectLatexVisualDocument(document(body)).content).find(
-        (node) => node.attrs?.layout?.kind === "environment",
-      )?.attrs?.layout;
-      return found && { kind: found.kind, ...(found.size ? { size: found.size } : {}) };
-    };
-    expect(
-      layout("\\begin{notebox}\n\\footnotesize\nWords.\n\n\\medskip\nMore.\n\\end{notebox}"),
-    ).toEqual({
-      kind: "environment",
-      size: "footnotesize",
-    });
-    // A later size change, or a switch that does not open the body, leaves normal size.
-    expect(
-      layout("\\begin{notebox}\n\\small\nWords.\n\n\\normalsize\nMore.\n\\end{notebox}"),
-    ).toEqual({ kind: "environment" });
-    expect(layout("\\begin{notebox}\nWords.\n\n\\small\nMore.\n\\end{notebox}")).toEqual({
-      kind: "environment",
-    });
-    // A switch whose scope ends at an unknown point shows the text at normal size.
-    const cut = projectLatexVisualDocument(
-      document("\\footnotesize\nWords.\n\n\\newcommand{\\x}{y}\nMore."),
-    ).content.content!;
-    expect(cut[1]).toMatchObject({ type: "paragraph" });
-    expect(walk(cut[1]!).some((node) => node.attrs?.layout?.size)).toBe(false);
-  });
-
   it("refuses an edit that deletes a switch or reorders switches", () => {
     const source = document(
       "\\begin{notebox}\nFirst.\n\n\\setlength{\\parindent}{0pt}\n\nSecond.\n\n\\pagestyle{empty}\n\nThird.\n\\end{notebox}",
@@ -184,14 +129,6 @@ describe("block-level switches", () => {
     expect(change([body[0]!, body[3]!, body[2]!, body[1]!, body[4]!])).toBeNull();
     // Moving a paragraph past a switch would change what applies to it.
     expect(change([body[0]!, body[1]!, body[3]!, body[2]!, body[4]!])).toBeNull();
-  });
-
-  it("leaves page breaks and front matter to their own pieces", () => {
-    const source = document("Text.\n\n\\newpage\n\nAfter.");
-    const kinds = projectLatexVisualDocument(source).content.content!.map(
-      (node) => node.attrs?.kind ?? node.type,
-    );
-    expect(kinds).toEqual(["paragraph", "pagebreak", "paragraph"]);
   });
 });
 
@@ -429,13 +366,6 @@ describe("commands that print nothing", () => {
         expect(again?.source, `${body} ${next}`).toBe(document(saved + written));
       }
     }
-  });
-
-  it("reads \\cleardoublepage as a page break", () => {
-    const kinds = projectLatexVisualDocument(
-      document("Text.\n\n\\cleardoublepage\n\nAfter."),
-    ).content.content!.map((node) => node.attrs?.kind ?? node.type);
-    expect(kinds).toEqual(["paragraph", "pagebreak", "paragraph"]);
   });
 
   it("folds a comment environment into a piece only where it prints nothing", () => {

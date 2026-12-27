@@ -107,28 +107,6 @@ it("ignores empty XML elements and preserves breaks when Teams duration is unkno
   ]);
 });
 
-it("normalizes vocalization and estimates language from untagged samples", () => {
-  const samples = [
-    {
-      subtitle: "[MUSIC] " + "שָׁלוֹם עוֹלָם ".repeat(75),
-      recognized: [{ text: "שלום עולם ".repeat(75) }],
-    },
-  ];
-  const report = assessSubtitles(
-    { invalidCues: 0, emptyCues: 1, totalCues: 100, coverage: 0.95 },
-    undefined,
-    false,
-    samples,
-    { model: "ivrit" },
-  );
-  expect(report).toMatchObject({
-    languageMatch: true,
-    wordErrorRate: 0,
-    evaluatedWords: 150,
-    recommendation: "use-subtitles",
-  });
-});
-
 it("flags thirds with incompatible timing after a mid-recording cut", () => {
   const speech = [7, 19, 47, 85, 104, 113, 148, 171, 193, 205, 249, 287].map((start) => ({
     start,

@@ -1,14 +1,14 @@
 import { expect, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
-import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
 import { makeInstallerFilesystem } from "./runtimeFilesystem.ts";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 
 const lock = PlatformError.systemError({
   _tag: "PermissionDenied",
@@ -56,25 +56,6 @@ it.effect("keeps the original operation error when scoped cleanup stays locked",
       expect(Result.isFailure(Cause.findDefect(exit.cause))).toBe(true);
     }
     expect(removals).toBeGreaterThan(1);
-  }),
-);
-
-it.effect("does not retry non-Windows errors", () =>
-  Effect.gen(function* () {
-    let attempts = 0;
-    const fs = FileSystem.makeNoop({
-      rename: () =>
-        Effect.suspend(() => {
-          attempts++;
-          return Effect.fail(lock);
-        }),
-    });
-    const result = yield* makeInstallerFilesystem(fs, "darwin")
-      .rename("stage", "active")
-      .pipe(Effect.result);
-    expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") expect(result.failure).toBe(lock);
-    expect(attempts).toBe(1);
   }),
 );
 

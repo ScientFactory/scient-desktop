@@ -2,7 +2,7 @@
 // through the origin's registered endpoint or draft store, and recheck that endpoint in the frame
 // that submits Send.
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import {
   isQueuedRunEditDraftId,

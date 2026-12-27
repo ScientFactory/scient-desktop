@@ -63,7 +63,7 @@ function resolveOneTimeNearFullMainWindowBounds(
   };
 }
 
-export function resolveOneTimeMainWindowSizeIncrease(
+function resolveOneTimeMainWindowSizeIncrease(
   persistedBounds: DesktopAppSettings.DesktopWindowBounds | null,
   displays: readonly DisplayArea[],
   primaryDisplay: DisplayArea,

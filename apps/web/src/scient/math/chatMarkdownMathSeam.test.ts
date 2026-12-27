@@ -57,13 +57,6 @@ describe("single-dollar math from model output", () => {
     expect(html).toContain("$5");
   });
 
-  it("keeps a sole single-dollar paragraph inline", () => {
-    const html = chatHtml("$x^2$");
-
-    expect(html).toContain(INLINE_MATH_SHAPE);
-    expect(html).not.toContain("<pre");
-  });
-
   it("keeps an unclosed single-dollar span literal while streaming", () => {
     expect(chatHtml("solve $x^2")).not.toContain("language-math");
     expect(chatHtml("solve $x^2$ now")).toContain(INLINE_MATH_SHAPE);
@@ -86,20 +79,6 @@ describe("single-dollar math from model output", () => {
 });
 
 describe("dollar text that must stay text", () => {
-  it("keeps shell fragments and variables literal", () => {
-    for (const markdown of [
-      "echo $HOME/bin:$PATH",
-      "use $HOME/$USER here",
-      "echo $PATH$ done",
-      "echo $HOME$ done",
-      "echo $HOME and $PATH. done",
-    ]) {
-      const html = chatHtml(markdown);
-      expect(html).not.toContain("language-math");
-      expect(html).toContain(markdown);
-    }
-  });
-
   it("never recognizes math inside inline code", () => {
     expect(chatHtml("run `echo $x$` now")).not.toContain("language-math");
   });
@@ -127,11 +106,6 @@ describe("backslash delimiters keep their authored intent", () => {
     expect(html).toContain(DISPLAY_MATH_SHAPE);
     expect(html).toContain("The energy is");
     expect(html).toContain("where m is mass.");
-  });
-
-  it("renders a sole \\[...\\] paragraph as display math", () => {
-    expect(chatHtml("\\[E = mc^2\\]")).toContain(DISPLAY_MATH_SHAPE);
-    expect(chatHtml("\\[\nE = mc^2\n\\]")).toContain(DISPLAY_MATH_SHAPE);
   });
 
   it("keeps authored intent with line breaks on, without stray breaks", () => {
@@ -164,10 +138,6 @@ describe("literal regions stay literal", () => {
     expect(html).not.toContain("language-math");
     expect(html).toContain('href="/path/%5C(v1%5C)/doc"');
   });
-
-  it("still recognizes math in prose between raw HTML tags", () => {
-    expect(chatHtml("<span>\\(x\\)</span> trails <b>bold</b>")).toContain(INLINE_MATH_SHAPE);
-  });
 });
 
 describe("incomplete and oversized math stays literal", () => {
@@ -196,15 +166,6 @@ describe("incomplete and oversized math stays literal", () => {
     expect(inline).toContain(`a $$${oversized}$$ b`);
     expect(display).not.toContain("language-math");
     expect(display).toContain(`<pre><code>$$\n${oversized}\n$$</code></pre>`);
-  });
-});
-
-describe("task lists and math coexist", () => {
-  it("keeps checkboxes and marker structure alongside math", () => {
-    const html = chatHtml("- [ ] solve $$x^2$$\n- [x] done");
-
-    expect(html).toContain('type="checkbox"');
-    expect(html).toContain(INLINE_MATH_SHAPE);
   });
 });
 

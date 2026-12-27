@@ -140,7 +140,7 @@ export const makePandocScratch = Effect.fn("pandocProcess.makePandocScratch")(fu
 });
 
 /** Pandoc's `[WARNING] …` lines, one entry per warning with continuation lines joined. */
-export function parsePandocWarnings(stderr: string): ReadonlyArray<string> {
+function parsePandocWarnings(stderr: string): ReadonlyArray<string> {
   const warnings: string[] = [];
   let current: string | null = null;
   for (const line of stderr.split(/\r?\n/u)) {

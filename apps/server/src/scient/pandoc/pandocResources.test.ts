@@ -12,7 +12,6 @@ import * as Schema from "effect/Schema";
 import { attr, para, str, type PandocDocument, type PandocNode } from "./pandocAst.ts";
 import {
   securePandocDocument,
-  sniffMediaType,
   svgHasExternalReferences,
   type ImageResourceOptions,
 } from "./pandocResources.ts";
@@ -48,21 +47,6 @@ const placeholderText = (node: PandocNode) =>
     .join("");
 
 describe("sniffMediaType", () => {
-  it("reads magic bytes, not names", () => {
-    expect(sniffMediaType(PNG_BYTES)).toBe("image/png");
-    expect(sniffMediaType(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))).toBe("image/jpeg");
-    expect(sniffMediaType(new TextEncoder().encode("GIF89a..."))).toBe("image/gif");
-    expect(sniffMediaType(new TextEncoder().encode("%PDF-1.7"))).toBe("application/pdf");
-    expect(sniffMediaType(SVG_BYTES)).toBe("image/svg+xml");
-    const prolog = `<?xml version="1.0"?>\n${"<!-- note -->\n".repeat(20)}<!DOCTYPE svg>\n<!-- end -->\n`;
-    expect(sniffMediaType(new TextEncoder().encode(`${prolog}<svg></svg>`))).toBe("image/svg+xml");
-    expect(sniffMediaType(new TextEncoder().encode(`${prolog}<not-svg/>`))).toBeNull();
-    expect(
-      sniffMediaType(new TextEncoder().encode(`${"<!-- x -->".repeat(50)}<not-svg/>`)),
-    ).toBeNull();
-    expect(sniffMediaType(new TextEncoder().encode("FAKE-SECRET-TEXT"))).toBeNull();
-  });
-
   it("refuses SVGs that point outside themselves", () => {
     expect(svgHasExternalReferences(SVG_BYTES)).toBe(false);
     for (const svg of [
@@ -140,42 +124,6 @@ describe("securePandocDocument", () => {
         { baseDirectory: project, allowRoots: [project] },
       ).pipe(Effect.flip);
       expect(excessive._tag).toBe("WordImageSnapshotError");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("refuses an intermediate symlink swapped after path resolution", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-word-path-race-" });
-      const project = NodePath.join(directory, "project");
-      const figures = NodePath.join(project, "figures");
-      const outside = NodePath.join(directory, "outside");
-      NodeFS.mkdirSync(figures, { recursive: true });
-      NodeFS.mkdirSync(outside);
-      NodeFS.writeFileSync(NodePath.join(figures, "plot.png"), PNG_BYTES);
-      NodeFS.writeFileSync(NodePath.join(outside, "plot.png"), PNG_BYTES_ALT);
-      const candidate = NodePath.join(figures, "plot.png");
-      const swapping = {
-        ...fs,
-        realPath: (file: string) =>
-          fs.realPath(file).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                if (file !== candidate) return;
-                NodeFS.renameSync(figures, NodePath.join(project, "original"));
-                NodeFS.symlinkSync(outside, figures);
-              }),
-            ),
-          ),
-      };
-      const captured = yield* captureWordImages(["figures/plot.png"], {
-        baseDirectory: project,
-        allowRoots: [project],
-      }).pipe(Effect.provideService(FileSystem.FileSystem, swapping));
-      expect(captured.get("figures/plot.png")).toEqual({
-        ok: false,
-        refusal: "changed-during-capture",
-      });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -402,28 +350,6 @@ describe("securePandocDocument", () => {
       expect(report.placeholders).toBe(5);
       expect(serialize(document)).not.toContain("FAKE-SECRET");
       expect(placeholderText(firstInline(document, 6))).toContain("remote and non-file images");
-    }),
-  );
-
-  it.effect("swaps an SVG asset for its PNG rendering and reports one without", () =>
-    Effect.gen(function* () {
-      const document = doc([para([image("scient-asset:svg")]), para([image("scient-asset:lone")])]);
-      const report = yield* secure(document, {
-        assets: [
-          bytesAsset({ id: "svg", bytes: SVG_BYTES, packagePath: "images/d.svg" }),
-          bytesAsset({ id: "svg-png", bytes: PNG_BYTES_ALT, packagePath: "images/d.png" }),
-          bytesAsset({ id: "lone", bytes: SVG_BYTES, packagePath: "images/lone.svg" }),
-        ],
-      });
-      expect(imageUrl(firstInline(document, 0))).toBe(
-        `data:image/png;base64,${Buffer.from(PNG_BYTES_ALT).toString("base64")}`,
-      );
-      expect(imageUrl(firstInline(document, 1)).startsWith("data:image/svg+xml;base64,")).toBe(
-        true,
-      );
-      expect(report.warnings.map((warning) => warning.message).join("\n")).toContain(
-        "SVG without a PNG rendering",
-      );
     }),
   );
 

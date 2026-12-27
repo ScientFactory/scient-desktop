@@ -10,7 +10,8 @@ import { useState } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { reconcileMarkdown, type MarkdownReconciliation } from "@scientfactory/scient-markdown";
-import { EnvironmentId, ProjectWriteFileError } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import {
   coordinatorHistoryLeaseMembers,
   type MarkdownPersistenceLease,
@@ -70,9 +71,6 @@ describe("Markdown persistence feedback", () => {
       refresh: () => coordinator.refresh(),
       resolveRetainedAttention: (recoveryId, currentRevision) =>
         coordinator.resolveRetainedAttention(recoveryId, currentRevision),
-      reviewRetainedCurrent: (recoveryId) => coordinator.reviewRetainedCurrent(recoveryId),
-      reviewUnchangedRefusal: (currentRevision) =>
-        coordinator.reviewUnchangedRefusal(currentRevision),
       noteMutationFailure: (error) => coordinator.noteMutationFailure(error),
       resolveWithLocal: (revision) => coordinator.resolveWithLocal(revision),
       resolveWithDisk: () => coordinator.resolveWithDisk(),
@@ -213,31 +211,6 @@ describe("Markdown persistence feedback", () => {
     expect(coordinator.getSnapshot().draftSource).toBe("new on disk");
     expect(coordinator.getSnapshot().recoverySource).toBe("my draft");
     expect(write).not.toHaveBeenCalled();
-  });
-
-  it("does not claim unsaved edits when only a clean file refresh failed", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const coordinator = new DocumentPersistenceCoordinator({
-      reconcile: reconcileMarkdown,
-      source: "A",
-      revision: "rA",
-      write: async () => ({ revision: "unused" }),
-      read: async () => {
-        throw new Error("permission denied");
-      },
-      classifyFailure: () => "terminal",
-    });
-    const host = await mount(_fixture, coordinator);
-    await act(async () => coordinator.noteFreshnessHint());
-    expect(coordinator.getSnapshot().pending).toBe(false);
-    expect(host.textContent).toContain("This file couldn’t be refreshed");
-    expect(host.textContent).not.toContain("Couldn’t save");
-    await act(() => coordinator.change("B"));
-    expect(host.textContent).toContain("Couldn’t save");
-    expect(host.querySelector("[role=alert] span[id]")?.textContent).toBe("Couldn’t save");
   });
 
   it("keeps saving and gives the reason and a way to keep the text, not a Try again", async () => {

@@ -304,6 +304,24 @@ export T3CODE_BITBUCKET_API_TOKEN="your-token"
 If both are set, the access token wins. Restart the Scient environment and verify the connection in **Source
 Control settings**.
 
+### For Bitbucket Data Center
+
+Use this for a Bitbucket your organization runs itself, version 8 or later. Bitbucket Cloud
+(`bitbucket.org`) keeps its own settings, and you can use both.
+
+Open **Settings → Source Control & Issues**, expand **Bitbucket Data Center**, and enter:
+
+- **Server URL**: the address you open Bitbucket at, such as `https://git.example.com` or
+  `https://example.com/bitbucket`. SSH remotes are recognized too, even when SSH uses another host
+  name.
+- **HTTP access token**: in Bitbucket, open **Manage account → HTTP access tokens** and create one
+  with write access to repositories. What you do from Scient is done as that account. Creating a
+  repository in a project also needs admin access to the project.
+
+Name repositories as `PROJECT/repository`, or `~user/repository` for a personal one. Tasks show as
+unresolved comments, and resolving one completes the task. Scient connects to one Data Center server
+at a time. Git push and clone still use the Git credentials set up on the server.
+
 ### For Azure DevOps
 
 1. Install Azure CLI:
@@ -583,7 +601,8 @@ review is terminal. An open or unsynced link keeps it active.
 Ask the agent to watch, monitor, or babysit a pull request and it calls `watch_pull_request`. While
 the thread is active, the server checks the pull request every two minutes. On hosts such as Forgejo
 that report check results but send no live updates, it also checks running checks every 30 seconds.
-It wakes the agent when a
+On GitHub, the agent gets a single notice for workflows waiting on approval.
+It also hears when GitHub blocks a workflow. The watch wakes the agent when a
 check fails or waits for a maintainer's approval, the required checks pass, the other checks finish after a failure, someone else comments or reviews, or the branch starts to
 conflict. On github.com it also wakes the agent, with GitHub's reason, when the merge queue drops
 the pull request without merging it. Threads in a project that watch the same pull request share one check. On GitHub, a check
@@ -611,6 +630,25 @@ thread never auto-settles.
 
 Cross-repository links use a project on the same host. Azure DevOps reviews require a project checked
 out from the matching organization and repository.
+
+## Watch a GitHub Actions run
+
+Paste a github.com Actions run link into a thread and ask the agent to watch it.
+You can give it several links, for example the Stable and Beta builds of a release.
+The runs can come from a manual dispatch or a schedule without a pull request.
+
+Scient checks the runs on the server every 30 seconds while it is online. The agent
+can end its turn. It wakes when GitHub marks the run as waiting or requiring action,
+and when the run finishes. If one job needs approval while others are running, the
+notice may come later, when the whole run reports the wait. A watch never grants
+approval. After completion, ask for a new watch if you rerun the workflow.
+
+Scient retries after network outages and rate limits. If GitHub repeatedly refuses
+access or returns an unreadable result, Scient tells the agent and ends that watch.
+
+Ask the agent to stop watching one run, or press **Stop** to end all watches on the
+thread. Neither action cancels a workflow on GitHub. Settling or archiving the thread
+also ends its watches.
 
 ## Issues
 

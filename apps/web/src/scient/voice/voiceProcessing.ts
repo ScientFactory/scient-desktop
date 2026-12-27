@@ -3,16 +3,16 @@ import { dictationSpelling } from "@t3tools/shared/speech";
 // job outside React with an owner fixed at stop; delivery must use that owner.
 
 import { useSyncExternalStore } from "react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DictationVocabulary } from "@t3tools/contracts/transcriptionWords";
 import type {
-  EnvironmentId,
-  DictationVocabulary,
   VoiceCancelTranscriptionRequest,
   VoiceTranscribeRequest,
   VoiceTranscriptionLanguage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voice";
 
 import { randomUUID } from "../../lib/utils.ts";
-import type { ScientAnalyticsUiEvent } from "@t3tools/contracts";
+import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

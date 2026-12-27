@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { discoverLegacyQueueThreads, legacyQueueFilePath, listScientThreadQueue } from "./Store.ts";
 const directories: string[] = [];

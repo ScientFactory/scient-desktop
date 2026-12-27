@@ -2,7 +2,7 @@ import {
   TERMINAL_COMPUTE_SESSION_STATUSES,
   type ComputeLanguageRuntimeInspection,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import { msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

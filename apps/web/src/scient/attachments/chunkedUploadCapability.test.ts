@@ -1,10 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import { SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY } from "@t3tools/contracts/scient/chunkedAttachmentUpload";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { BearerConnectionTarget, RelayConnectionTarget } from "@t3tools/client-runtime/connection";
 import { describe, expect, it } from "vite-plus/test";
 

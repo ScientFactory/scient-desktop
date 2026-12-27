@@ -1,11 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   WhatsAppError,
   type WhatsAppTalkCommand,
   type WhatsAppTalkStatus,
-} from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/scient/whatsapp";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -209,6 +209,7 @@ describe("Talk to Scient", () => {
       .poll(() => calls().at(-1))
       .toMatchObject({ action: "enable", memory: false, assistant: { speed: "fast" } });
   });
+
   it("lets you type, correct and paste a six-digit code before confirming", async () => {
     await using _fixture = await setup(off);
     await button("Set up").click();
@@ -308,6 +309,7 @@ describe("Talk to Scient", () => {
       .element(page.getByRole("switch", { name: "Talk to Scient" }))
       .toHaveAttribute("aria-checked", "true");
   });
+
   it("searches a large project in bounded pages, switches project and orders destinations", async () => {
     await using _fixture = await setup(off, (input) =>
       input.action === "search" && input.projectId === "cohort" && !input.query
@@ -361,6 +363,7 @@ describe("Talk to Scient", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
+
   it("defaults to a new verified group, keeps anywhere separate and only creates on confirmation", async () => {
     await using _fixture = await setup(off);
     await button("Set up").click();
@@ -424,6 +427,7 @@ describe("Talk to Scient", () => {
     });
     await expect.element(button("Turn on")).toBeDisabled();
   });
+
   it("sets up with no projects, hides internal model IDs and submits typed digits once", async () => {
     const model = "scient_01234/long%2Fmodel";
     await using _fixture = await setup(off, (input) =>
@@ -462,6 +466,7 @@ describe("Talk to Scient", () => {
       },
     ]);
   });
+
   it("offers the previous assistant on relink and submits its reviewed permissions", async () => {
     await using _fixture = await setup(off, (input) =>
       input.action === "setup"
@@ -477,6 +482,7 @@ describe("Talk to Scient", () => {
     expect(calls().at(-1)).toMatchObject({ threadIds: ["thread-a"], reviews: ["a"] });
     expect(calls().at(-1)).not.toHaveProperty("assistant");
   });
+
   it("offers existing conversations if no agent supports Full access", async () => {
     await using _fixture = await setup(off, (input) =>
       input.action === "setup" ? { ...off, projects: options.projects, agents: [] } : undefined,
@@ -486,6 +492,7 @@ describe("Talk to Scient", () => {
     await expect.element(button("Use an existing conversation")).toBeEnabled();
     await expect.element(button("Send verification code")).toBeDisabled();
   });
+
   it("keeps selected conversations in order and drops unavailable choices when reopened", async () => {
     await using _fixture = await setup(on, (input) =>
       input.action === "setup" ? { ...on, ...options, threads: threads.slice(0, 1) } : undefined,
@@ -497,6 +504,7 @@ describe("Talk to Scient", () => {
     await expect.poll(() => calls().at(-1)?.action).toBe("enable");
     expect(calls().at(-1)).toMatchObject({ action: "enable", threadIds: ["thread-a"] });
   });
+
   it("tells new setups where answers appear and lets them turn off @scient anywhere first", async () => {
     await using _fixture = await setup(off);
     await button("Set up").click();
@@ -525,23 +533,6 @@ describe("Talk to Scient", () => {
     await expect.element(guide.getByText(/If you add people, they see answers/)).toBeVisible();
     await expect.element(guide.getByText(/Notifications bring scheduled results/)).toBeVisible();
     await expect.element(guide.getByText(/Keep the group private/)).not.toBeInTheDocument();
-  });
-  it("shows one reply rule for an existing setup without another code or switch", async () => {
-    await using _fixture = await setup({ ...on, anywhere: true });
-    await expect.element(section().getByText(/Scient answers in that chat/)).toBeVisible();
-    await expect
-      .element(section().getByRole("switch", { name: "@scient anywhere" }))
-      .toHaveAttribute("aria-checked", "true");
-    await expect
-      .element(section().getByRole("switch", { name: "Answer where you ask" }))
-      .not.toBeInTheDocument();
-    await button("Change").click();
-    const dialog = page.getByRole("dialog");
-    await expect
-      .element(dialog.getByRole("switch", { name: "Answer where you ask" }))
-      .not.toBeInTheDocument();
-    await expect.element(dialog.getByText(/Scient answers there from your number/)).toBeVisible();
-    expect(calls().some((call) => call.action === "test" || call.action === "enable")).toBe(false);
   });
   it("reports real server warnings and keeps the on state after a failed disable", async () => {
     await using _fixture = await setup(

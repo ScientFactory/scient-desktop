@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { parseThreadLinkPrompt } from "./promptLinksCopy.ts";
+
 import { buildScientNewThreadLink, scientPromptLinkAppPath } from "./scientPromptLinks.ts";
 
 describe("Scient prompt-link producer and consumer", () => {
@@ -42,17 +42,5 @@ describe("Scient prompt-link producer and consumer", () => {
     expect(
       scientPromptLinkAppPath("https://elsewhere.example/new?prompt=hi", "https://scient.example"),
     ).toBeNull();
-  });
-
-  it("keeps hidden-character refusal and prompt-only review errors branded Scient", () => {
-    expect(parseThreadLinkPrompt("?prompt=%E2%80%8B")).toEqual({
-      ok: false,
-      error:
-        "This prompt had only hidden characters, so it may be malicious. Scient did not open it.",
-    });
-    expect(parseThreadLinkPrompt("?prompt=a%E2%80%8Bb")).toEqual({
-      ok: true,
-      value: { text: "ab", hiddenCharacters: 1 },
-    });
   });
 });

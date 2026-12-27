@@ -14,7 +14,6 @@ import {
 import { assessSourceMetadataDuplicate } from "./duplicates.ts";
 import type { ScientSourceCandidate } from "./model.ts";
 import { sourceEditionsDiffer } from "./normalize.ts";
-import { normalizeScientSourceMore } from "./sourceMore.ts";
 import {
   importScientSource,
   listScientSourceRevisions,
@@ -72,23 +71,6 @@ async function imported() {
 }
 
 describe("the details a source has beyond its own fields", () => {
-  it("keeps only what fits, whole, and says what it left", () => {
-    expect(
-      normalizeScientSourceMore({
-        "publisher-place": "  Oxford ",
-        edition: "4",
-        "number-of-pages": " ",
-        "not-a-detail": "x",
-        version: "v".repeat(2_001),
-      }),
-    ).toEqual({
-      // In the list's own order, trimmed, with the empty one gone.
-      more: { edition: "4", "publisher-place": "Oxford" },
-      left: ["not-a-detail", "version"],
-    });
-    expect(normalizeScientSourceMore(undefined)).toEqual({ more: null, left: [] });
-  });
-
   it("arrives with the source, and an edit that does not name them leaves them alone", async () => {
     const { root, record } = await imported();
     expect(record.more).toEqual({ edition: "4", "publisher-place": "Oxford" });

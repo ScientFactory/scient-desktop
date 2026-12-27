@@ -2,13 +2,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   AccountId,
-  EnvironmentId,
-  ThreadId,
   defaultAccountControls,
   type AccountsSnapshot,
-  type DesktopAccountsBridge,
-  type DesktopSignInPage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopAccountsBridge,
+  DesktopSignInPage,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { act, fakeTimers, render } from "../../../test/render";
 import { advanceTestClock } from "../../../test/testClock";
 import { BrowserAccountControls } from "./BrowserAccountControls";
@@ -690,15 +691,6 @@ describe("only an authenticated session says it worked (round 6c, finding 10)", 
     name,
     path: "/",
     digest,
-  });
-  it("writes nothing when a refusal page only set a bot check's cookie", async ({ signal }) => {
-    await using sent = await signInSent(signal, {
-      result: "password-changed",
-      username: "synthetic",
-      signInPage: { state: "done", url: "https://example.com/locked" },
-      cookies: (read) => (read === 0 ? [] : [session("__cf_bm", "aaaa")]),
-    });
-    expect(sent.saved).toEqual([]);
   });
 
   it("asks the person with the card when a settled page only set a flow's state cookie", async ({

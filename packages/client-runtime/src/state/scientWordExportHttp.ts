@@ -4,7 +4,7 @@ import {
   SCIENT_WORD_CONVERSION_TIMEOUT_MS,
   type ScientWordFileExportRequest,
   type ScientWordLatexExportRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientPandoc";
 
 import type { PreparedConnection } from "../connection/model.ts";
 

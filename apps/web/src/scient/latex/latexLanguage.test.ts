@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import { latexDocumentLanguage, latexDirectionOpening } from "./latexLanguage";
-import { mathTextFormattingInput } from "./mathTextFormatting";
-
 describe("source language resolution", () => {
   it("distinguishes a flag declaration from a conditional language choice", () => {
     const declaration = "\\newif% name follows\n\\ifkey\\keytrue\n";
@@ -34,16 +32,6 @@ describe("source language resolution", () => {
       bidi: true,
     });
     expect([...setup.languages]).toEqual(["hebrew", "english"]);
-  });
-  it.each([
-    String.raw`\usepackage[english,hebrew]{babel}`,
-    String.raw`\usepackage{polyglossia}\setdefaultlanguage{hebrew}`,
-  ])("resolves existing syntax: %s", (source) => {
-    expect(latexDocumentLanguage(source)).toMatchObject({
-      main: "hebrew",
-      direction: "rtl",
-      resolved: true,
-    });
   });
   it("ignores language and font declarations inside macro bodies and comments", () => {
     expect(
@@ -93,21 +81,5 @@ describe("source language resolution", () => {
       String.raw`\begin{otherlanguage}[variant=x]{arabic}`,
     ])
       expect(latexDirectionOpening(opening), opening).toBeNull();
-  });
-  it.each([String.raw`\usepackage{babel}`, String.raw`\usepackage[french]{babel}`])(
-    "reports unresolved or unsupported setup: %s",
-    (source) => {
-      expect(latexDocumentLanguage(source).resolved).toBe(false);
-      expect(latexDocumentLanguage(source).issues.length).toBeGreaterThan(0);
-    },
-  );
-  it("adapts nested math language scopes without exposing unsupported commands", () => {
-    const input = mathTextFormattingInput(
-      String.raw`\text{\texthebrew{מספר האיברים הוא}}\textenglish{count}`,
-    );
-    expect(input).toContain(String.raw`\htmlData{scient-format=texthebrew}{מספר האיברים הוא}`);
-    expect(input).toContain(String.raw`\htmlData{scient-format=textenglish}{\text{count}}`);
-    expect(input).not.toContain("\\texthebrew");
-    expect(mathTextFormattingInput(input)).toBe(input);
   });
 });

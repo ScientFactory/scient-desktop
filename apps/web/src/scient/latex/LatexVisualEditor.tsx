@@ -54,7 +54,7 @@ import {
   type LatexSourceOwner,
 } from "./latexVisualSelection";
 import type { CitationItem } from "@scientfactory/scient-sources";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { MarkdownCiteHandler } from "../markdownEditor/markdownCitation";
 import { latexVisualNodeSignature } from "./latexVisualDocument";
 import { randomUUID } from "~/lib/utils";
@@ -166,7 +166,8 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { refreshProjectEntriesQuery } from "~/components/files/projectFilesQueryState";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
@@ -7323,6 +7324,8 @@ function LatexVisualEditorReady(
   }, [props.draftKey]);
 
   const deferredSource = useRef(false);
+  // The outside source version the notice last announced as waiting for open drafts.
+  const announcedSource = useRef<string | null>(null);
 
   // The typing snapshot this editor last stored or put back. Another view of
   // the document may have stored a different one since; only ours is removed.
@@ -9446,7 +9449,11 @@ function LatexVisualEditorReady(
       const fields = parkVisualFieldDrafts(draftKeyRef.current, false, props.projectRecovery);
       if (fields) setRecovery(fields);
 
-      setNotice(sourceNotice);
+      // A late draft report runs this again for the same source. By then the notice may be
+      // the answer to an edit refused because of it, which must stay readable.
+      const announced = announcedSource.current === props.sourceSnapshot.id;
+      announcedSource.current = props.sourceSnapshot.id;
+      setNotice((shown) => (announced && shown !== null ? shown : sourceNotice));
       return;
     }
     deferredSource.current = false;

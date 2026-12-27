@@ -1,4 +1,8 @@
-import type { AccountHandoff, AccountsSnapshot, AccountUseAction } from "@t3tools/contracts";
+import type {
+  AccountHandoff,
+  AccountsSnapshot,
+  AccountUseAction,
+} from "@t3tools/contracts/scient/accounts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

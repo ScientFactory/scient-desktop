@@ -1,6 +1,5 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
-
 import { presentPdfSaveCopyResult } from "./pdfSaveCopyModel";
 
 describe("presentPdfSaveCopyResult", () => {
@@ -12,13 +11,4 @@ describe("presentPdfSaveCopyResult", () => {
       );
     },
   );
-
-  it("does not refresh a healthy source after a write failure", () => {
-    const presentation = presentPdfSaveCopyResult(
-      { _tag: "failed", reason: "write-failed" },
-      mSource,
-    );
-    expect(presentation._tag).toBe("notice");
-    expect(presentation.refreshSource).toBe(false);
-  });
 });

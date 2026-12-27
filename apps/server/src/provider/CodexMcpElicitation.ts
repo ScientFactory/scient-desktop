@@ -1,4 +1,7 @@
-import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t3tools/contracts";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
 // SCIENT-FORK:START — URL-mode elicitations are answered only for a link that is safe to open.
 import { parseMcpElicitationUrl } from "@t3tools/shared/mcpElicitationUrl";
 // SCIENT-FORK:END

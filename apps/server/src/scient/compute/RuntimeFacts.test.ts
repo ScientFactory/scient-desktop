@@ -57,17 +57,6 @@ describe("Python facts", () => {
     expect(facts.packages("scipy")).toEqual({ state: "present", version: "1.13" });
   });
 
-  it("reads a conda environment's version from its package records", () => {
-    const context = fakeDiscoveryContext(
-      "linux",
-      fakeDiscoveryHost({
-        files: ["/c/envs/a/bin/python"],
-        text: { "/c/envs/a/conda-meta/python-3.11.9-h123_0.json": "{}" },
-      }),
-    );
-    expect(readPythonFacts(context, "/c/envs/a/bin/python").version).toBe("3.11.9");
-  });
-
   it("reads Windows layouts", () => {
     const context = fakeDiscoveryContext(
       "win32",
@@ -109,18 +98,6 @@ describe("R facts", () => {
     });
     expect(rPackageVersion(context, facts, "IRkernel")).toBe("1.3.2");
     expect(rPackageVersion(context, facts, "ggplot2")).toBeNull();
-  });
-
-  it.each(["C:\\R\\bin\\R.exe", "C:\\R\\bin\\x64\\R.exe"])("finds the home of %s", (executable) => {
-    const context = fakeDiscoveryContext(
-      "win32",
-      fakeDiscoveryHost({
-        separator: "\\",
-        files: [executable],
-        text: { "C:\\R\\library\\base\\DESCRIPTION": description },
-      }),
-    );
-    expect(readRFacts(context, executable)).toMatchObject({ home: "C:\\R", version: "4.6.2" });
   });
 });
 

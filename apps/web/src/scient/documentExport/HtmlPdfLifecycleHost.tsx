@@ -6,13 +6,12 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  AssetCreateUrlResult,
-  EnvironmentFileChangeEvent,
-  ProjectFileWatchEvent,
-} from "@t3tools/contracts";
+import type { AssetCreateUrlResult } from "@t3tools/contracts/assets";
+import type { EnvironmentFileChangeEvent } from "@t3tools/contracts/fileOpening";
+import type { ProjectFileWatchEvent } from "@t3tools/contracts/project";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";

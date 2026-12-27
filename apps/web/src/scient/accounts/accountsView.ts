@@ -3,43 +3,49 @@ import { hujiEmail, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import * as Schema from "effect/Schema";
 import {
   ACCOUNT_CONNECTION_THREAD,
-  type ServerProvider,
-  type ProviderInstanceId,
   ProfilePictureDataUri,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  DEFAULT_BROWSER_PROFILE_ID,
   GOOGLE_SITE,
-  type DesktopLoginForm,
   ProfileColor,
   AccountSite,
   ACCOUNT_SECRET_FIELDS,
   defaultBrowserProfileRecord,
-  isBuiltInBrowserProfileId,
-  BROWSER_PROFILE_NAME_MAX_LENGTH,
   type AccountActivityEntry,
   type AccountChange,
   type AccountTarget,
   type AccountControls,
   type AccountDetails,
   type ApiKeyAuth,
-  type GrantScope,
-  type ProjectId,
   type AccountStoresStatus,
   type AccountsSnapshot,
   type AccountSummary,
   type AutomaticSignInBlock,
-  type ConnectorSummary,
   type AccountUseAction,
   type AccountSaveInput,
   type AccountPlainKey,
-  type DesktopCapturedSignIn,
-  type BrowserProfile,
   type BrowserProfileRecord,
-  type BrowserImportSource,
-  type BrowserImportSourceId,
-  type BrowserImportSourceProfile,
-  type DesktopSourceProfileDetails,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  INCOGNITO_BROWSER_PROFILE_ID,
+  DEFAULT_BROWSER_PROFILE_ID,
+  isBuiltInBrowserProfileId,
+  BROWSER_PROFILE_NAME_MAX_LENGTH,
+  type BrowserProfile,
+} from "@t3tools/contracts/browserProfile";
+import type {
+  DesktopLoginForm,
+  DesktopCapturedSignIn,
+  DesktopSourceProfileDetails,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { GrantScope } from "@t3tools/contracts/scient/secrets";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type {
+  BrowserImportSource,
+  BrowserImportSourceId,
+  BrowserImportSourceProfile,
+} from "@t3tools/contracts/browserImport";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { authorizationDecision } from "@t3tools/shared/scientAccountAuthorization";
 import {

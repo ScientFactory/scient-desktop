@@ -106,6 +106,16 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [187, "ProviderAutoUpdateReleases"],
       [188, "ScheduledTaskCreatedFrom"],
       [189, "ContextHandoffWindowIndex"],
+      [190, "ScopedMessageSearchThreadTriggers"],
+      [191, "RefreshEscapeSearchText"],
+      [192, "WorkflowStepMessage"],
+      [193, "DeletedThreadCleanupClaims"],
+      [194, "LatestAuthoredMessageIndex"],
+      [195, "FewerEventIndexWrites"],
+      [196, "ResumingMessageIndex"],
+      [197, "RunningNativeSubagentIndex"],
+      [198, "RefreshMultilineInlineCodeSearchText"],
+      [199, "ActiveRoomIndex"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

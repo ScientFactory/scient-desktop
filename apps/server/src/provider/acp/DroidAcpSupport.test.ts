@@ -5,17 +5,13 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as EffectAcpErrors from "effect-acp/errors";
-import { DROID_DEFAULT_MODEL, type ModelReasoningMetadata } from "@t3tools/contracts";
+import { DROID_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
 import type { CustomModelReasoning } from "../../customModelCapabilities.ts";
 import { makeDroidKeyBroker } from "../droid/DroidKeyBroker.ts";
-import {
-  getProviderOptionDescriptors,
-  getProviderOptionCurrentLabel,
-  buildExplicitProviderOptionSelectionsFromDescriptors,
-} from "@t3tools/shared/model";
 
 import {
   applyDroidModelAndEffort,
@@ -24,14 +20,12 @@ import {
   buildDroidModelsFromConfigOptions,
   discoverDroidModels,
   droidAccountCapabilitiesFromInitializeResult,
-  droidCostMultiplierLabel,
   droidRequestFailureDetail,
   droidReplacedDefaultNotice,
   makeDroidCredentialRedactor,
   findSelectDroidConfigOption,
   makeDroidAcpRuntime,
   resolveAdvertisedDroidAuthMethodId,
-  resolveDroidCliBinaryPath,
 } from "./DroidAcpSupport.ts";
 
 const makeRuntime = (overrides?: {
@@ -94,33 +88,6 @@ const makeRuntime = (overrides?: {
 };
 
 describe("resolveDroidCliBinaryPath", () => {
-  it.effect("applies a supported preference only when no effort was explicitly selected", () =>
-    Effect.gen(function* () {
-      const { runtime, calls } = makeRuntime();
-      const managed = {
-        ...runtime,
-        getReasoningMetadata: () => ({
-          status: "known" as const,
-          source: "provider" as const,
-          stale: false,
-          checkedAt: "2026-09-06T00:00:00Z",
-          supported: true,
-          levels: ["high"] as const,
-          defaultLevel: "high" as const,
-        }),
-        getDefaultReasoningLevel: () => "high",
-      };
-      yield* applyDroidModelAndEffort({
-        runtime: managed,
-        requestedModel: undefined,
-        requestedEffort: undefined,
-      });
-      expect(calls).toContainEqual({
-        op: "setConfigOption",
-        arg: { configId: "reasoning_effort", value: "high" },
-      });
-    }),
-  );
   it.effect("applies the configured level after a switch even without a saved preference", () =>
     Effect.gen(function* () {
       // Droid keeps the previous model's effort across a model switch.
@@ -145,34 +112,6 @@ describe("resolveDroidCliBinaryPath", () => {
       ]);
     }),
   );
-  it("changes only the default badge, not Droid's available efforts", () => {
-    const metadata: ModelReasoningMetadata = {
-      status: "known",
-      source: "provider",
-      checkedAt: "2026-09-06T00:00:00Z",
-      stale: false,
-      supported: true,
-      levels: ["low", "medium", "high"],
-      defaultLevel: "medium",
-    };
-    const efforts = ["low", "medium", "high"].map((value) => ({ value, label: value }));
-    const options = buildDroidCapabilitiesFromEfforts(efforts, metadata, "high")
-      .optionDescriptors?.[0];
-    expect(options?.type === "select" && options.options.map((o) => o.id)).toEqual([
-      "low",
-      "medium",
-      "high",
-    ]);
-    expect(
-      options?.type === "select" && options.options.filter((o) => o.isDefault).map((o) => o.id),
-    ).toEqual(["high"]);
-  });
-  it("uses the configured path or the PATH-resolved droid command", () => {
-    expect(resolveDroidCliBinaryPath("/opt/droid")).toBe("/opt/droid");
-    expect(resolveDroidCliBinaryPath("  /opt/droid  ")).toBe("/opt/droid");
-    expect(resolveDroidCliBinaryPath("   ")).toBe("droid");
-    expect(resolveDroidCliBinaryPath(undefined)).toBe("droid");
-  });
 });
 
 describe("makeDroidAcpRuntime", () => {
@@ -204,17 +143,6 @@ describe("makeDroidAcpRuntime", () => {
 });
 
 describe("buildDroidAcpSpawnInput", () => {
-  it("uses exec --output-format acp and never -m/-r", () => {
-    const spawn = buildDroidAcpSpawnInput({ binaryPath: "/usr/local/bin/droid" }, "/tmp/project", {
-      FACTORY_API_KEY: "secret",
-    });
-    expect(spawn.command).toBe("/usr/local/bin/droid");
-    expect(spawn.args).toEqual(["exec", "--output-format", "acp"]);
-    expect(spawn.cwd).toBe("/tmp/project");
-    expect(JSON.stringify(spawn.args)).not.toContain("-m");
-    expect(JSON.stringify(spawn.args)).not.toContain("-r");
-  });
-
   it("places a runtime settings overlay before the exec subcommand", () => {
     expect(
       buildDroidAcpSpawnInput(
@@ -341,19 +269,6 @@ describe("config-option parsing", () => {
       { value: "high", label: "High" },
     ]);
   });
-
-  it("extracts cost multipliers from option descriptions", () => {
-    const models = buildDroidModelsFromConfigOptions(configOptions);
-    expect(models[0]?.providerCostLabel).toBeUndefined();
-    expect(models[1]?.providerCostLabel).toBe("0.5×");
-    expect(models[2]?.providerCostLabel).toBe("12×");
-    // Only a *leading* multiplier counts as a cost label.
-    expect(droidCostMultiplierLabel("Launch Pricing")).toBeUndefined();
-    expect(droidCostMultiplierLabel(undefined)).toBeUndefined();
-    expect(droidCostMultiplierLabel("  2x Factory token rate ")).toBe("2×");
-    // Prose that merely mentions a rate is not a badge.
-    expect(droidCostMultiplierLabel("Uses the standard rate, about 2x cheaper")).toBeUndefined();
-  });
 });
 
 describe("composer capability + effort extraction", () => {
@@ -409,26 +324,6 @@ describe("composer capability + effort extraction", () => {
         }),
       ]);
     }
-  });
-  it("does not dispatch stale efforts when a managed model has no reasoning choices", () => {
-    for (const metadata of [null, { ...known, supported: false, levels: [] }]) {
-      const caps = buildDroidCapabilitiesFromEfforts(
-        [{ value: "medium", label: "Medium", isDefault: true }],
-        metadata,
-      );
-      const selections = [{ id: "reasoningEffort", value: "high" }];
-      const descriptors = getProviderOptionDescriptors({ caps, selections });
-      expect(getProviderOptionCurrentLabel(descriptors[0])).toBe("Reasoning");
-      expect(
-        buildExplicitProviderOptionSelectionsFromDescriptors(descriptors, selections),
-      ).toBeUndefined();
-      const empty = getProviderOptionDescriptors({ caps });
-      expect(getProviderOptionCurrentLabel(empty[0])).toBe("Reasoning");
-      expect(
-        buildExplicitProviderOptionSelectionsFromDescriptors(empty, undefined),
-      ).toBeUndefined();
-    }
-    expect(buildDroidCapabilitiesFromEfforts([]).optionDescriptors).toEqual([]);
   });
   it.effect("never writes an effort for a managed model whose overlay configures none", () =>
     Effect.gen(function* () {

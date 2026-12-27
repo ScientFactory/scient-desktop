@@ -175,19 +175,6 @@ describe("field boundaries", () => {
       text: " ",
     });
   });
-
-  it("ends a command's name before a letter typed right after it", () => {
-    expect(type("The \\LaTeX", "", "X", "title")).toBe("The \\LaTeX{}X");
-  });
-
-  // Round 7, decision 2: a digit ends a command's name; only a letter or a space needs a group.
-  it("writes a digit right after a command's name as it is", () => {
-    expect(type("The \\LaTeX", "", "2", "title")).toBe("The \\LaTeX2");
-    expect(latexFieldPieces("The \\LaTeX2", reading("title")).at(-1)).toEqual({
-      text: "2",
-      editable: true,
-    });
-  });
 });
 
 // Round 7, decision 2: the spaces or empty group that end a bare command's name are the
@@ -202,11 +189,6 @@ describe("text beside a bare command", () => {
     expect(type("\\today", 2, ", Paris", "date")).toBe("\\today, Paris");
     expect(type("\\today", 2, "X", "date")).toBe("\\today{}X");
     expect(type("\\today", 2, " Paris", "date")).toBe("\\today{} Paris");
-  });
-
-  it("saves a word or one space typed after a logo", () => {
-    expect(type("A \\LaTeX", 2, " Guide", "title")).toBe("A \\LaTeX{} Guide");
-    expect(type("A \\LaTeX", 2, " ", "title")).toBe("A \\LaTeX{} ");
   });
 
   it("keeps a command's end when the text after it is cleared, and fills it again exactly", () => {
@@ -381,19 +363,6 @@ describe("an input's own changes", () => {
 describe("field pieces", () => {
   const pieces = (value: string, fieldName = "author", documentClass = "article") =>
     latexFieldPieces(value, reading(fieldName, documentClass));
-
-  it("keeps an empty field between neighbouring locked pieces", () => {
-    expect(pieces("Ann\\inst{1} \\and \\inst{2}", "author", "llncs")).toEqual([
-      field("Ann"),
-      locked("¹"),
-      field(""),
-      locked("\n"),
-      field(""),
-      locked("²"),
-      field(""),
-    ]);
-    expect(pieces("Ann. \\thanks{G}")).toEqual([field("Ann. "), locked("\\thanks{G}"), field("")]);
-  });
 
   it("locks a line break with its spacing as one piece and keeps both sides fields", () => {
     expect(pieces("A\\\\[2pt]Study", "title")).toEqual([

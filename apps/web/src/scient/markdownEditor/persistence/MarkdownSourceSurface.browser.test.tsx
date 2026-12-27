@@ -1,7 +1,7 @@
 import { render } from "../../../../test/render";
 import "../../../index.css";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";

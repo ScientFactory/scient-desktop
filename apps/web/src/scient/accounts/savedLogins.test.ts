@@ -1,4 +1,8 @@
-import { AccountId, defaultAccountControls, type AccountSummary } from "@t3tools/contracts";
+import {
+  AccountId,
+  defaultAccountControls,
+  type AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
 import { expect, it } from "vite-plus/test";
 import { orderSavedLogins, possibleDuplicates, savedLogins, signInKeyChoices } from "./savedLogins";
 

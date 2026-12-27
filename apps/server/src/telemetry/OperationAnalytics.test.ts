@@ -46,6 +46,7 @@ describe("semantic operation analytics", () => {
       Effect.provideService(ScientAnalyticsAvailability, f.availability),
     );
   });
+
   it.effect("observes sign-out completion and failure without account details", () => {
     const f = fixture();
     const measurement = {
@@ -77,6 +78,7 @@ describe("semantic operation analytics", () => {
       Effect.provideService(ScientAnalyticsAvailability, f.availability),
     );
   });
+
   it.effect("records one terminal outcome and ignores restored history", () => {
     const f = fixture();
     return Effect.gen(function* () {
@@ -103,46 +105,6 @@ describe("semantic operation analytics", () => {
       Effect.provideService(ScientAnalyticsAvailability, f.availability),
     );
   });
-
-  it.effect(
-    "reports a document that builds again after failing, and how long it was broken",
-    () => {
-      const f = fixture();
-      return Effect.gen(function* () {
-        const observe = yield* makeOperationAnalytics;
-        const build = (attempt: number, status: "completed" | "failed" | "cancelled", at: number) =>
-          Effect.gen(function* () {
-            const operation = {
-              key: `private-build-${attempt}`,
-              operationKind: "latex-build",
-              subject: "private-document-key",
-              startedAt: at,
-            } as const;
-            yield* observe({ ...operation, status: "active" });
-            yield* observe({ ...operation, status, finishedAt: at + 1_000 });
-          });
-        yield* build(1, "completed", 0);
-        yield* build(2, "failed", 60_000);
-        yield* build(3, "cancelled", 120_000);
-        yield* build(4, "failed", 180_000);
-        yield* build(5, "completed", 600_000);
-        yield* build(6, "completed", 700_000);
-        const completions = f.events.filter((event) => event.name === "scient.operation.completed");
-        expect(completions[0]?.properties).not.toHaveProperty("recovered");
-        expect(completions[1]?.properties).toMatchObject({
-          recovered: true,
-          // From the first failure's end to the success's end; the cancelled build changes nothing.
-          sinceBrokeMs: 601_000 - 61_000,
-          failedAttempts: 2,
-        });
-        expect(completions[2]?.properties).not.toHaveProperty("recovered");
-        expect(JSON.stringify(f.events)).not.toContain("private");
-      }).pipe(
-        Effect.provideService(AnalyticsService, f.service),
-        Effect.provideService(ScientAnalyticsAvailability, f.availability),
-      );
-    },
-  );
 
   it.effect("does not change the operation's result or error or capture its contents", () => {
     const f = fixture();

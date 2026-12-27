@@ -1,4 +1,4 @@
-import type { SessionCookie } from "@t3tools/contracts";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 import { applyUnit, type CdpCookie } from "@t3tools/shared/scientSessionCookies";
 import type { BrowserContext } from "playwright-core";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";

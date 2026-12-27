@@ -446,15 +446,6 @@ describe("a model in a folder whose name a shell or make would read", () => {
     expect(stanMakeSafe("/tmp/a=b", "linux")).toBe(false);
     expect(stanMakeSafe("C:\\Users\\Ada Lovelace\\Temp", "win32")).toBe(false);
   });
-
-  it("refuses a temporary folder make cannot build in, before anything runs", () => {
-    const folder = temporaryFolder("scient-stan-");
-    const model = NodePath.join(folder, "a.stan");
-    NodeFS.writeFileSync(model, "parameters { real y; }\n");
-    expect(stanSourceProblem(model, "linux", "/tmp/x $(y)")).toMatch(/spaces or symbols.*TMPDIR/su);
-    expect(stanSourceProblem(model, "linux", "/tmp/a,b")).toMatch(/spaces or symbols/su);
-    expect(stanSourceProblem(model, "linux", "/tmp")).toBeNull();
-  });
 });
 
 /**

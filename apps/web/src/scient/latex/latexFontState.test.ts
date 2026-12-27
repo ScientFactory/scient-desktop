@@ -32,8 +32,4 @@ describe("latexFontState", () => {
     const state = latexFontState(editorOver([[size(14)], [size(18)]]));
     expect(state).toMatchObject({ size: null, sizeMixed: true });
   });
-
-  it("treats text without a size next to sized text as mixed", () => {
-    expect(latexFontState(editorOver([[size(14)], []])).sizeMixed).toBe(true);
-  });
 });

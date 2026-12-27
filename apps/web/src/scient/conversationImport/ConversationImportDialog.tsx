@@ -1,10 +1,10 @@
 import type {
   ConversationImportId,
-  EnvironmentId,
   ScientConversationImportConfirmRequest,
   ScientConversationImportPreview,
   ScientConversationImportResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { FileUpIcon, ImportIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";

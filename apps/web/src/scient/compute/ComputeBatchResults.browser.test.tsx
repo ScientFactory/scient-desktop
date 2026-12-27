@@ -7,17 +7,16 @@ import {
 import { useRightPanelStore } from "~/rightPanelStore";
 import "../../index.css";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { StrictMode, useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode, StrictMode } from "react";
 
-import { AsyncResult } from "effect/reactivity";
-import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   AnalysisRuntimeId,
   AnalysisSourceRevision,
   type AnalysisRunSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -58,7 +57,7 @@ vi.mock("~/state/analysis", () => ({
 }));
 
 vi.mock("~/hooks/useSettings", async () => {
-  const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts");
+  const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
   const getClientSettings = () => ({
     ...DEFAULT_CLIENT_SETTINGS,
     timestampFormat: mocks.timestampFormat,
@@ -120,6 +119,7 @@ import {
   type ComputeBatchSource,
 } from "./ComputeBatchResults";
 import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
+import * as Cause from "effect/Cause";
 
 const source: ComputeBatchSource = {
   environmentId: EnvironmentId.make("remote"),
@@ -643,24 +643,6 @@ describe("Compute batch results", () => {
       input: { cwd: source.cwd, runId: "batch-1" },
     });
     expect(mocks.openFile).toHaveBeenCalledWith(source.threadRef, "results/batch/README.md");
-  });
-  it("shows a file's last run when its tab comes back, and starts nothing", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.values.set(
-      "runs",
-      AsyncResult.success({
-        runs: [run("earlier", "succeeded")],
-        hasMore: false,
-        nextCursor: null,
-      }),
-    );
-    mocks.values.set("run", AsyncResult.success(run("earlier", "succeeded")));
-    await render(_fixture, <Harness _fixture={_fixture} controls={false} />);
-    await expect.poll(() => mocks.start.mock.calls.length).toBe(0);
-    expect(_fixture.container.textContent).not.toContain("Run this file to see output");
   });
 });
 

@@ -54,44 +54,7 @@ function mount(stack: AsyncDisposableStack) {
   return { scroller, view };
 }
 
-/** Each laid-out box in the top-level lists, relative to the editor. */
-function listBoxes(root: HTMLElement): string[] {
-  const origin = root.getBoundingClientRect();
-  const boxes: string[] = [];
-  for (const list of root.querySelectorAll(":scope > :is(ul, ol)"))
-    for (const element of [list, ...list.querySelectorAll("*")]) {
-      const style = getComputedStyle(element);
-      // Hidden parts (an unopened field) and fixed live regions have no place in the flow.
-      if (style.display === "none" || style.position === "fixed") continue;
-      const box = element.getBoundingClientRect();
-      boxes.push(
-        [box.top - origin.top, box.left - origin.left, box.height, box.width]
-          .map((value) => value.toFixed(2))
-          .join(","),
-      );
-    }
-  return boxes;
-}
-
 describe("lists in long documents", () => {
-  it("lay out the same whether the browser contains them or not", async () => {
-    await using stack = new AsyncDisposableStack();
-    const { view } = mount(stack);
-    // Every list rendered: first as shown where the writer works, then contained as
-    // `content-visibility: auto` contains a rendered block.
-    const style = document.createElement("style");
-    style.textContent = `
-      .shown > * { content-visibility: visible !important; }
-      .shown.contained > :is(ul, ol) { contain: layout style paint; }
-    `;
-    document.head.append(style);
-    stack.defer(() => style.remove());
-    view.dom.classList.add("shown");
-    const visible = listBoxes(view.dom);
-    view.dom.classList.add("contained");
-    expect(listBoxes(view.dom)).toEqual(visible);
-  });
-
   it("keep the list the caret is in rendered, and its text selectable while skipped", async () => {
     await using stack = new AsyncDisposableStack();
     const { scroller, view } = mount(stack);

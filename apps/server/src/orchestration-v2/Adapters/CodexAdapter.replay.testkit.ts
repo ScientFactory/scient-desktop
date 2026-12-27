@@ -1,17 +1,19 @@
 import * as Digest from "effect/crypto/Digest";
+import { CodexSettings } from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  CodexSettings,
-  type ModelSelection,
   ThreadId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2AppThread,
   ProjectId,
   RunAttemptId,
   RunId,
   NodeId,
   MessageId,
   ProviderSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2AppThread,
+} from "@t3tools/contracts/orchestrationV2";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as DateTime from "effect/DateTime";

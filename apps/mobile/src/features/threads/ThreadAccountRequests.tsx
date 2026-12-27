@@ -4,13 +4,13 @@ import {
 } from "@t3tools/shared/scientSignInPage";
 import {
   BACKUP_CODE_ID,
-  AuthSettingsWriteScope,
   type AccountSummary,
   SAVED_KEY_CODE_ID,
   type AccountApproval,
   type AccountHandoffInsertCodeInput,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages, plural, part } from "gt-react-native";
 import { useRef, useState } from "react";
 import { useEnvironmentScope } from "../../state/session";

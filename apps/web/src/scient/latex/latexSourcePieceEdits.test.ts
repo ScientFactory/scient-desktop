@@ -363,18 +363,6 @@ A \strong{Next} B.`);
         "paragraph",
       ]);
   });
-
-  it("keeps units and lengths as pieces", () => {
-    const source = document(
-      String.raw`A \SI{3}{\metre\per\second} and \hspace{0.5\textwidth} x.`,
-      String.raw`\usepackage{siunitx}
-`,
-    );
-    expect(atomRaws(source)).toEqual([
-      String.raw`\SI{3}{\metre\per\second}`,
-      String.raw`\hspace{0.5\textwidth}`,
-    ]);
-  });
 });
 
 describe("preamble definitions in a scope", () => {

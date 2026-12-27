@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- A bounded wait inside the browser action that started a download.
-import type { PreviewAutomationDownload } from "@t3tools/contracts";
+import type { PreviewAutomationDownload } from "@t3tools/contracts/previewAutomation";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 
 /** How long an action that may have started a download waits for it to begin. */

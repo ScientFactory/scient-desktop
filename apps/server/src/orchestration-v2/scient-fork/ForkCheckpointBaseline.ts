@@ -5,7 +5,8 @@
  * feature does not widen generic upstream interfaces. Git arguments are passed
  * directly to the existing bounded process service; no shell is involved.
  */
-import { CheckpointRef, type ThreadId, type VcsError } from "@t3tools/contracts";
+import { CheckpointRef, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VcsError } from "@t3tools/contracts/vcs";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";

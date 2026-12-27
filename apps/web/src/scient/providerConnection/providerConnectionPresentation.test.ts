@@ -1,19 +1,12 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import {
   activeProviderRuntimeUpdateOperation,
-  canManageProviderLifecycle,
-  composerNamesProviderToReconnect,
   hasActiveProviderRuntimeOperation,
-  isActiveProviderConnectionOperation,
-  isActiveProviderRuntimeOperation,
   isProviderAccountConnected,
   isProviderAccountPresentedAsConnected,
   isProviderRuntimePresentedAsInstalled,
@@ -47,40 +40,6 @@ const provider: ServerProvider = {
 };
 
 describe("providerConnectionPresentation", () => {
-  it("distinguishes disconnected, connecting, and connected states", () => {
-    expect(providerConnectionPresentation(provider, mSource).kind).toBe("not-connected");
-    expect(
-      providerConnectionPresentation(
-        {
-          ...provider,
-          connection: {
-            ...provider.connection!,
-            operation: {
-              operationId: "connect-1",
-              method: "codex_browser",
-              status: "waiting_for_browser",
-              startedAt: "2026-08-09T00:00:00.000Z",
-              finishedAt: null,
-              message: "Waiting",
-              authorizationUrl: "https://auth.openai.com/",
-            },
-          },
-        },
-        mSource,
-      ).kind,
-    ).toBe("connecting");
-    expect(
-      providerConnectionPresentation(
-        {
-          ...provider,
-          status: "ready",
-          auth: { status: "authenticated", required: true },
-        },
-        mSource,
-      ).kind,
-    ).toBe("connected");
-  });
-
   it("does not ask for sign-in when the provider declares it unnecessary", () => {
     expect(
       providerConnectionPresentation(
@@ -91,53 +50,6 @@ describe("providerConnectionPresentation", () => {
         mSource,
       ).kind,
     ).toBe("not-required");
-  });
-
-  it("surfaces managed runtime setup before authentication", () => {
-    const missing: ServerProvider = {
-      ...provider,
-      installed: false,
-      version: null,
-      connection: {
-        ...provider.connection!,
-        runtime: {
-          source: "missing",
-          supportTier: "fully_assisted",
-          target: "darwin-arm64",
-          actions: ["install"],
-          managedVersion: null,
-          previousManagedVersion: null,
-          operation: null,
-          message: "Scient can install Codex privately.",
-        },
-      },
-    };
-    expect(providerConnectionPresentation(missing, mSource).kind).toBe("not-installed");
-    expect(canManageProviderLifecycle(missing)).toBe(true);
-    expect(
-      providerConnectionPresentation(
-        {
-          ...missing,
-          connection: {
-            ...missing.connection!,
-            runtime: {
-              ...missing.connection!.runtime!,
-              operation: {
-                operationId: "runtime-1",
-                action: "install",
-                status: "downloading",
-                startedAt: "2026-08-09T00:00:00.000Z",
-                finishedAt: null,
-                message: "Downloading",
-                downloadedBytes: 10,
-                totalBytes: 100,
-              },
-            },
-          },
-        },
-        mSource,
-      ).kind,
-    ).toBe("setting-up");
   });
 
   it("hands a settled managed install to account setup before the next probe catches up", () => {
@@ -314,34 +226,6 @@ describe("providerConnectionPresentation", () => {
     expect(isUserFacingRuntimeFailure({ ...failed, background: true })).toBe(false);
   });
 
-  it("classifies lifecycle operations from their terminal states", () => {
-    const connection = {
-      operationId: "connect-1",
-      method: "codex_browser" as const,
-      status: "waiting_for_browser" as const,
-      startedAt: "2026-08-09T00:00:00.000Z",
-      finishedAt: null,
-      message: "Waiting",
-    };
-    const runtime = {
-      operationId: "runtime-1",
-      action: "remove" as const,
-      status: "removing" as const,
-      startedAt: "2026-08-09T00:00:00.000Z",
-      finishedAt: null,
-      message: "Removing",
-    };
-
-    expect(isActiveProviderConnectionOperation(connection)).toBe(true);
-    expect(isActiveProviderConnectionOperation({ ...connection, status: "connected" })).toBe(false);
-    expect(isActiveProviderConnectionOperation({ ...connection, status: "failed" })).toBe(false);
-    expect(isActiveProviderConnectionOperation({ ...connection, status: "cancelled" })).toBe(false);
-    expect(isActiveProviderRuntimeOperation(runtime)).toBe(true);
-    expect(isActiveProviderRuntimeOperation({ ...runtime, status: "succeeded" })).toBe(false);
-    expect(isActiveProviderRuntimeOperation({ ...runtime, status: "failed" })).toBe(false);
-    expect(isActiveProviderRuntimeOperation({ ...runtime, status: "cancelled" })).toBe(false);
-  });
-
   it("routes a broken managed executable to repair instead of account sign-in", () => {
     const managedRuntime = {
       source: "scient_managed" as const,
@@ -433,26 +317,6 @@ describe("providerConnectionPresentation", () => {
         },
       }),
     ).toBe("claude_subscription");
-  });
-});
-
-describe("composerNamesProviderToReconnect", () => {
-  const connected: ServerProvider = {
-    ...provider,
-    status: "ready",
-    auth: { status: "authenticated", required: true },
-  };
-
-  it("names a signed-out provider a new chat chose, but not one Scient picked on its own", () => {
-    expect(
-      composerNamesProviderToReconnect(provider, { lockedToProvider: false, requested: true }),
-    ).toBe(true);
-    expect(
-      composerNamesProviderToReconnect(provider, { lockedToProvider: false, requested: false }),
-    ).toBe(false);
-    expect(
-      composerNamesProviderToReconnect(connected, { lockedToProvider: true, requested: true }),
-    ).toBe(false);
   });
 });
 

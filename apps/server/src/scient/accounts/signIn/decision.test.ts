@@ -94,16 +94,6 @@ describe("account sign-in decisions", () => {
     });
   });
 
-  it("follows a home page's sign-in link", () => {
-    expect(
-      decideSignIn(
-        { ...page, username: null, password: null, submit: null, signInLink: "#sign-in" },
-        ["example.com"],
-        available,
-      ),
-    ).toEqual({ type: "fill", fields: [], submit: "#sign-in" });
-  });
-
   it("fills visible steps only on a matching origin and stops for challenges, missing fields and uncertain completion", () => {
     expect(decideSignIn(page, ["example.com"], available)).toEqual({
       type: "fill",

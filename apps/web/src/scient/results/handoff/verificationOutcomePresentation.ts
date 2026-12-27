@@ -1,4 +1,4 @@
-import { resultHandoffOutcome } from "@t3tools/contracts";
+import { resultHandoffOutcome } from "@t3tools/contracts/scientResultHandoff";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

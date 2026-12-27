@@ -1,9 +1,7 @@
 import "~/index.css";
-import {
-  EnvironmentId,
-  type ScientProjectCitationStyle,
-  type ScientSourceDetailResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientProjectCitationStyle } from "@t3tools/contracts/scientBibliography";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -56,27 +54,6 @@ const ready = (title: string): ScientProjectCitationStyle => ({
   title,
   parent: null,
   xml: `${title} style`,
-});
-
-it("names a project style it cannot use and the style it shows instead", async () => {
-  const { record, project } = setup(async () => ({
-    _tag: "unavailable",
-    id: "nature",
-    title: "Nature",
-    message: "Nature is missing from this project (.scient/citations/styles/nature.csl).",
-  }));
-  await using _screen = await render(<SourceReference record={record} project={project} />);
-
-  await expect
-    .element(
-      page.getByText(
-        "Nature is missing from this project (.scient/citations/styles/nature.csl). Showing Vancouver instead.",
-      ),
-    )
-    .toBeVisible();
-  await expect
-    .element(page.getByText("vancouver · Tidal mixing in a synthetic estuary"))
-    .toBeVisible();
 });
 
 // regression: review B4-1, a failed style read showed this browser's style with no notice

@@ -136,6 +136,15 @@ export default mergeConfig(
           },
         },
         {
+          // T3 always launches the user's Copilot CLI. The SDK's in-process runtime is unused, and
+          // it imports koffi, which a single executable cannot load.
+          name: "t3code:copilot-in-process-runtime",
+          load: {
+            filter: { id: /copilot-sdk[\\/]dist[\\/]ffiRuntimeHost\.js$/ },
+            handler: () => ({ code: "export const FfiRuntimeHost = undefined;", moduleType: "js" }),
+          },
+        },
+        {
           // The web client beside the bundle already ships these engines.
           name: "t3code:office-engines",
           transform: {
@@ -169,12 +178,14 @@ export default mergeConfig(
         },
       ],
       // SEA embeds one entry; expose the workers as hidden subcommands.
+      // Desktop precompiles server.mjs. Shared chunks can also be named server-<hash>.mjs.
       entry: packBootstrap
         ? ["src/bin.ts"]
         : packExecutable
           ? ["src/binMain.ts"]
           : [
               "src/bin.ts",
+              "src/server.ts",
               // SCIENT-FORK:START — execute the real bundled engine from installed qualification.
               "src/overleaf-packaging-probe.ts",
               "src/speech-packaging-probe.ts",
@@ -284,6 +295,12 @@ export default mergeConfig(
             name: "unit-pure",
             include: pureUnitFiles,
             isolate: false,
+            // SCIENT-FORK:START — neither which file loads first nor what one leaves may matter here.
+            setupFiles: [
+              "./src/testUtils/sharedProcess.setup.ts",
+              "../../packages/shared/src/testing/leavesNothingBehind.ts",
+            ],
+            // SCIENT-FORK:END
             benchmark: { exclude: ["**/*"] },
           },
         },

@@ -1,14 +1,13 @@
 import { expect, it } from "@effect/vitest";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 import {
-  AccountId,
   CustomModelError,
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type CustomModelConnection,
   type CustomModelsSettings,
   type CustomModelSaveInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";

@@ -1,6 +1,7 @@
-import { ThreadId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
-import { McpServer } from "effect/ai";
+import * as McpServer from "effect/ai/McpServer";
 import * as Effect from "effect/Effect";
 
 import {

@@ -2,7 +2,10 @@
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
 import * as Predicate from "effect/Predicate";
-import type { ProviderReplayTranscript, ProviderReplayEntry } from "@t3tools/contracts";
+import type {
+  ProviderReplayTranscript,
+  ProviderReplayEntry,
+} from "@t3tools/contracts/orchestrationV2";
 
 interface RecordedSession {
   readonly file: string;

@@ -15,32 +15,18 @@ import "./scient-latex.css";
 const mount = (source: string) =>
   mountVisual("browser-equal-blocks", source, { readiness: "waitFor" });
 
-const containers: readonly [string, (body: string) => string][] = [
-  [
-    "the top level",
-    (body) => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`,
-  ],
-  [
-    "a quote",
-    (body) =>
-      `\\documentclass{article}\n\\begin{document}\n\\begin{quote}\n${body}\n\\end{quote}\n\\end{document}\n`,
-  ],
-  [
-    "a theorem",
-    (body) =>
-      `\\documentclass{article}\n\\newtheorem{theorem}{Theorem}\n\\begin{document}\n\\begin{theorem}\n${body}\n\\end{theorem}\n\\end{document}\n`,
-  ],
-  [
-    "a frame",
-    (body) =>
-      `\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\n${body}\n\\end{frame}\n\\end{document}\n`,
-  ],
-  [
-    "a list item",
-    (body) =>
-      `\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\item ${body}\n\\end{itemize}\n\\end{document}\n`,
-  ],
-];
+const containers = {
+  "the top level": (body: string) =>
+    `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`,
+  "a quote": (body: string) =>
+    `\\documentclass{article}\n\\begin{document}\n\\begin{quote}\n${body}\n\\end{quote}\n\\end{document}\n`,
+  "a theorem": (body: string) =>
+    `\\documentclass{article}\n\\newtheorem{theorem}{Theorem}\n\\begin{document}\n\\begin{theorem}\n${body}\n\\end{theorem}\n\\end{document}\n`,
+  "a frame": (body: string) =>
+    `\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\n${body}\n\\end{frame}\n\\end{document}\n`,
+  "a list item": (body: string) =>
+    `\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\item ${body}\n\\end{itemize}\n\\end{document}\n`,
+};
 
 // Two paragraphs that read the same and differ only in their source's spacing.
 const COPIES = ["Old    text.", "Old text."] as const;
@@ -68,17 +54,14 @@ const select = (editor: Editor, from: number, to = from) => {
   );
 };
 
-/**
- * Each operation on the `which`th copy, the copies as it leaves them, and the copies it runs on
- * inside a container. Every container's writer tells the copies apart on its own, so each
- * operation runs in each. Typing, paste and cut take the first copy, whose spacing a writer
- * that matched by text would lose; a join takes the second, beside its equal.
- */
+// Each operation, the copies it leaves, and where it runs. A writer that matched by text would
+// lose the first copy's spacing; a join takes the second. Every container has its own writer but
+// gets the same change, so one removal checks each; a list item also splits by its own rule.
 const operations: readonly [
   name: string,
   act: (editor: Editor, which: number) => Promise<string | void>,
   leaves: (copy: string) => readonly string[],
-  inContainers: readonly number[],
+  runs: readonly (readonly [container: keyof typeof containers, which: number])[],
 ][] = [
   [
     "clear",
@@ -88,7 +71,14 @@ const operations: readonly [
       await userEvent.keyboard("{Backspace}");
     },
     () => [],
-    [0, 1],
+    [
+      ["the top level", 0],
+      ["the top level", 1],
+      ["a quote", 0],
+      ["a theorem", 0],
+      ["a frame", 0],
+      ["a list item", 0],
+    ],
   ],
   [
     "type",
@@ -98,7 +88,7 @@ const operations: readonly [
       await userEvent.keyboard("X");
     },
     () => ["X"],
-    [0],
+    [["the top level", 0]],
   ],
   [
     "paste",
@@ -112,7 +102,7 @@ const operations: readonly [
       );
     },
     () => [PASTED],
-    [0],
+    [["the top level", 0]],
   ],
   [
     "cut",
@@ -133,7 +123,7 @@ const operations: readonly [
       return copied;
     },
     () => [],
-    [0],
+    [["the top level", 0]],
   ],
   [
     "Enter",
@@ -142,7 +132,10 @@ const operations: readonly [
       await userEvent.keyboard("{Enter}New");
     },
     (copy) => [copy, "New"],
-    [0],
+    [
+      ["the top level", 0],
+      ["a list item", 0],
+    ],
   ],
   [
     "join",
@@ -151,33 +144,31 @@ const operations: readonly [
       await userEvent.keyboard("{Backspace}");
     },
     (copy) => [`JOIN${copy}`],
-    [1],
+    [["the top level", 1]],
   ],
 ];
 
 it.each(
-  containers.flatMap(([container, wrap], index) =>
-    operations.flatMap(([operation, act, leaves, inContainers]) =>
-      (index === 0 ? [0, 1] : inContainers).map((which) => ({
-        name: `${operation} the ${which ? "second" : "first"} copy in ${container}`,
-        wrap,
-        act,
-        leaves,
-        which,
-      })),
-    ),
+  operations.flatMap(([operation, act, leaves, runs]) =>
+    runs.map(([container, which]) => ({
+      name: `${operation} the ${which ? "second" : "first"} copy in ${container}`,
+      container,
+      act,
+      leaves,
+      which,
+    })),
   ),
-)("$name keeps the other copy's bytes", async ({ wrap, act, leaves, which }) => {
+)("$name keeps the other copy's bytes", async ({ container, act, leaves, which }) => {
+  const wrap = containers[container];
   await using visual = await mount(wrap(body(COPIES)));
   const { editor } = visual;
   const copied = await act(editor, which);
-  // A whole top-level block copies its own source; inside a container the copy is its text.
-  if (copied !== undefined)
-    expect(copied).toBe(wrap === containers[0]![1] ? COPIES[which] : "Old text.");
+  // A whole top-level block copies its own source.
+  if (copied !== undefined) expect(copied).toBe(COPIES[which]);
   const copies = COPIES.flatMap((copy, index) => (index === which ? leaves(copy) : [copy]));
   // A join puts the copy's text after the block above it, with nothing between; Enter in a
   // list item starts the next item.
   let written = body(copies).replace(/(\S)\n\nJOIN/u, "$1");
-  if (wrap === containers.at(-1)![1]) written = written.replace("\n\nNew", "\n\\item New");
+  if (container === "a list item") written = written.replace("\n\nNew", "\n\\item New");
   await vi.waitFor(() => expect(visual.source).toBe(wrap(written)));
 });

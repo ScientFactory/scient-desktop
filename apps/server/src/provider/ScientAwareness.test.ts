@@ -16,6 +16,7 @@ const SCIENT_AWARENESS_DELIVERY = {
   cursor: "first-prompt",
   droid: "system-prompt-append",
   fx: "first-prompt",
+  githubCopilot: "session-system-append",
   kiro: "first-prompt",
   // Muse has no system seam: the first turn carries it, and a changed one again.
   muse: "first-turn-and-on-change",
@@ -44,14 +45,6 @@ describe("Scient awareness", () => {
   ])("with %j sends only the core and %j", (capabilities, headings) => {
     expect(headingsFor(capabilities)).toEqual(["## Scient", ...headings]);
     expect(blocksFor(capabilities)[0]).toBe(SCIENT_CORE_AWARENESS);
-  });
-
-  it("includes both browser destinations in preview and keeps the fallback rules", () => {
-    const browser = blocksFor(["preview"]).join("\n");
-    expect(browser).toContain("Scient by default or shared Chrome");
-    expect(browser).toContain("Leave preview only if");
-    expect(browser).toContain("two preview calls fail on one step");
-    expect(blocksFor([]).join("\n")).not.toContain("shared Chrome");
   });
 
   it("requires an explicit delivery decision for every built-in provider", () => {

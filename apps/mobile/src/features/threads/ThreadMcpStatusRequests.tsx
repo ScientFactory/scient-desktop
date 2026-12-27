@@ -1,10 +1,9 @@
 import {
   isActionableThreadMcpStatus,
   isProminentThreadMcpIssue,
-  type EnvironmentId,
-  type ThreadId,
   type ThreadMcpServerObservation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadMcpStatus";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
 import { useState } from "react";

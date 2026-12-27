@@ -1,7 +1,7 @@
 import type { PreparedSignIn } from "../hujiSetup.ts";
 import { HUJI_TRIAL_THREAD } from "../hujiTrial.ts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import {
-  INCOGNITO_BROWSER_PROFILE_ID,
   AccountsError,
   type AccountId,
   type AccountKeyCheck,
@@ -9,13 +9,12 @@ import {
   type AccountSummary,
   type AccountTarget,
   type BrowserProfileRecord,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
   type AccountKeepTypedInput,
   type AccountTabCodeInput,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

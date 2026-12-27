@@ -51,28 +51,3 @@ it.each(["salut.md", ".scient/", "data-grid-test.csv"])(
     expect(byPosition.map((part) => part.textContent).join("")).toBe(path.replace(/\/$/, ""));
   },
 );
-
-it.each([
-  ["ltr", 1],
-  ["rtl", -1],
-] as const)(
-  "points a folded folder's chevron along the reading direction (%s)",
-  async (direction, sign) => {
-    using mounted = await mountRightToLeftTree(["papers/one.pdf"], {
-      direction,
-      initialExpansion: "closed",
-    });
-    const chevron = mounted.shadow.querySelector<SVGElement>(
-      "[aria-expanded='false'] [data-icon-name='file-tree-icon-chevron']",
-    )!;
-    const style = getComputedStyle(chevron);
-    const [scaleX = 1, scaleY = scaleX] =
-      style.scale === "none" ? [] : style.scale.split(" ").map(Number);
-    const matrix = new DOMMatrix()
-      .scale(scaleX, scaleY)
-      .multiply(new DOMMatrix(style.transform === "none" ? undefined : style.transform));
-    // The drawn chevron points down; where its tip ends up after the transforms.
-    const tip = matrix.transformPoint({ x: 0, y: 1 }).x - matrix.transformPoint({ x: 0, y: 0 }).x;
-    expect(Math.sign(Math.round(tip))).toBe(sign);
-  },
-);

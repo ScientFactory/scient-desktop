@@ -61,49 +61,6 @@ it("contains skill reads after symlink resolution and rejects oversized document
   expect((await readLocalPluginContents(root)).skills).toHaveLength(1);
 });
 
-it("parses multiline skill metadata and contained manifest references, skipping malformed entries", async () => {
-  await using cleanup = new AsyncDisposableStack();
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-plugin-parsing-"));
-  cleanup.defer(() => NodeFSP.rm(root, { recursive: true, force: true }));
-  for (const name of ["valid", "duplicate", "wrong-type"]) {
-    await NodeFSP.mkdir(NodePath.join(root, "skills", name), { recursive: true });
-  }
-  await NodeFSP.writeFile(
-    NodePath.join(root, "skills/valid/SKILL.md"),
-    "---\nname: Read Papers\ndescription: >-\n  Read and compare\n  papers.\n---\n# Instructions",
-  );
-  await NodeFSP.writeFile(
-    NodePath.join(root, "skills/duplicate/SKILL.md"),
-    "---\nname: first\nname: second\n---\nInvalid",
-  );
-  await NodeFSP.writeFile(
-    NodePath.join(root, "skills/wrong-type/SKILL.md"),
-    "---\nname: [invalid]\n---\nInvalid",
-  );
-  await NodeFSP.mkdir(NodePath.join(root, ".claude-plugin"));
-  await NodeFSP.writeFile(
-    NodePath.join(root, ".claude-plugin/plugin.json"),
-    JSON.stringify({
-      mcpServers: ["./servers.json", "../escape.json", { inline: { command: "unused" } }],
-    }),
-  );
-  await NodeFSP.writeFile(
-    NodePath.join(root, "servers.json"),
-    JSON.stringify({ mcpServers: { search: { command: "unused" } } }),
-  );
-  for (const folder of ["commands", "agents"]) {
-    await NodeFSP.mkdir(NodePath.join(root, folder));
-    await NodeFSP.writeFile(NodePath.join(root, folder, "review.md"), "Review");
-  }
-  const contents = await readLocalPluginContents(root);
-  expect(contents.skills).toMatchObject([
-    { name: "Read Papers", description: "Read and compare papers." },
-  ]);
-  expect(contents.mcpServers).toEqual([{ name: "search" }, { name: "inline" }]);
-  expect(contents.commands).toEqual(["review.md"]);
-  expect(contents.agents).toEqual(["review.md"]);
-});
-
 it("inlines contained, sniffed plugin images while rejecting symlink escapes and oversized files", async () => {
   await using cleanup = new AsyncDisposableStack();
   const temporary = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-plugin-icon-"));

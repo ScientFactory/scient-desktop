@@ -2,7 +2,7 @@ import * as NodeDns from "node:dns";
 import * as NodeNet from "node:net";
 import * as NodeModule from "node:module";
 import type * as Undici from "undici";
-import { type ApiKeyAuth, AccountsError } from "@t3tools/contracts";
+import { type ApiKeyAuth, AccountsError } from "@t3tools/contracts/scient/accounts";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { isPublicAddress } from "../../extensions/connectors/ConnectorOutbound.ts";
 import {

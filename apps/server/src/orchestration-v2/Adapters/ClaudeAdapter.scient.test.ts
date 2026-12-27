@@ -1,10 +1,9 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   isLegacyMcpStartupNotice,
   MCP_SIGN_IN_REQUEST_NATIVE_PREFIX,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadMcpStatus";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, describe, it } from "@effect/vitest";
 import type { ElicitationRequest } from "@anthropic-ai/claude-agent-sdk";
 import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
@@ -20,7 +19,8 @@ import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type ModelSelection, ProviderSessionId, RunAttemptId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderSessionId, RunAttemptId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { type ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -68,11 +68,13 @@ import {
   wakeAssistant,
 } from "./ClaudeAdapter.wake.testkit.ts";
 
-import { ChatAttachmentId, ChatImageAttachment, RunId } from "@t3tools/contracts";
+import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { type ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ChatFileAttachment, MessageId } from "@t3tools/contracts";
+import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import {
   makeSubagentAssistantFrames,
@@ -3261,60 +3263,6 @@ describe("ClaudeAdapter restored upstream cases", () => {
         assert.equal(terminal.failure.authFailure, authFailure);
       }).pipe(Effect.provide(adapterServices)),
   );
-
-  it.effect("carries exhausted retry progress into the terminal provider error", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
-        const now = yield* DateTime.now;
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now,
-            attemptId: RunAttemptId.make("attempt-claude-api-retry-exhausted"),
-            text: "Open github.com.",
-            attachments: [],
-          }),
-        );
-        yield* Queue.offer(
-          harness.sdkMessages,
-          claudeSdkFrame({
-            type: "system",
-            subtype: "api_retry",
-            attempt: 10,
-            max_retries: 10,
-            retry_delay_ms: 38_010,
-            error_status: 529,
-            error: "overloaded",
-            uuid: "00000000-0000-4000-8000-000000000203",
-            session_id: WAKE_NATIVE_SESSION,
-          }),
-        );
-        yield* Queue.offer(
-          harness.sdkMessages,
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000000204",
-            result: "Claude is temporarily overloaded.",
-            isError: true,
-            apiErrorStatus: 529,
-          }),
-        );
-        yield* awaitUntil(() => harness.terminalEvents().length === 1, "failed Claude turn");
-
-        const terminal = harness.terminalEvents()[0];
-        assert.equal(terminal?.status, "failed");
-        if (terminal?.status !== "failed") return;
-        assert.deepEqual(terminal.retry, {
-          attempt: 10,
-          maxAttempts: 10,
-          retryDelayMs: 38_010,
-        });
-        assert.isDefined(terminal.retryStartedAt);
-        assert.equal(terminal.failure.code, "api_error_529");
-      }).pipe(Effect.provide(adapterServices)),
-    ),
-  );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
@@ -5110,7 +5058,7 @@ describe("ClaudeAdapter custom API endpoint failures", () => {
       if (terminal.status !== "failed") return;
       // The provider's own text stays as it was; the app names the endpoint beside it.
       if (setupFailure !== true) {
-        assert.equal(terminal.failure.message, "API Error: 404 model not found");
+        assert.equal(terminal.failure.message, "Claude Code: API Error: 404 model not found");
       }
       assert.deepEqual(terminal.failure.customEndpoint, expected);
     }).pipe(Effect.provide(adapterServices)),

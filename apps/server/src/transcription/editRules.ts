@@ -1,4 +1,4 @@
-import type { TranscriptionWord } from "@t3tools/contracts";
+import type { TranscriptionWord } from "@t3tools/contracts/transcriptionWords";
 
 const tokens = (text: string) => text.match(/[\p{L}\p{M}\p{Nd}]+(?:['’][\p{L}\p{M}]+)*/gu) ?? [];
 const scripts = [

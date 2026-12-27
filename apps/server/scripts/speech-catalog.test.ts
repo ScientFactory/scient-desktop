@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 
 import { catalog } from "@handy-computer/models";
 // SCIENT-FORK:START every catalog language must be one Scient's pickers can show.
-import { VoiceTranscriptionLanguage } from "@t3tools/contracts";
+import { VoiceTranscriptionLanguage } from "@t3tools/contracts/voice";
 import * as Schema from "effect/Schema";
 // SCIENT-FORK:END
 import policy from "../../../packages/shared/src/speechRecommendationPolicy.json" with { type: "json" };

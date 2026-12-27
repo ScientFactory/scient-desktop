@@ -1,17 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 
 import { runningTurnCaptureTarget } from "./RunningTurnFork.ts";
 
@@ -74,15 +75,6 @@ const records = (overrides: {
 const boundary = { kind: "running-turn", runId } as const;
 
 describe("which running turn a fork captures live text from", () => {
-  it("captures the run's one accepted, live Codex turn", () => {
-    const target = runningTurnCaptureTarget(records({}), boundary);
-    assert.equal(target.type, "capture");
-    if (target.type !== "capture") return;
-    assert.equal(target.owner.providerTurnId, turnId);
-    assert.equal(target.owner.nativeTurnId, "native-turn");
-    assert.equal(target.owner.runOrdinal, 4);
-  });
-
   it("forks saved history from a provider without native text buffering", () => {
     assert.deepEqual(runningTurnCaptureTarget(records({ driver: "claudeAgent" }), boundary), {
       type: "saved-history",

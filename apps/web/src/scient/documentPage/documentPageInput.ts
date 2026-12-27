@@ -2,7 +2,7 @@ import {
   SCIENT_DOCUMENT_CAPTURE_INPUT_FILE,
   SCIENT_DOCUMENT_PAGE_INPUT_PARAMETER,
   ScientDocumentPageInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 import * as Schema from "effect/Schema";
 
 const decodeInput = Schema.decodeUnknownSync(ScientDocumentPageInput);

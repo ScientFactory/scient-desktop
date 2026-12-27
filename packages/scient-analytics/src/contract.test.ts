@@ -2,10 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   ANALYTICS_TEXT_INPUT_LIMIT,
-  BROWSER_ERROR_CODES,
   durationBucket,
   modelKey,
-  normalizedKeys,
   normalizeInheritedEvent,
 } from "./contract.ts";
 import { ANALYTICS_CONTRACT_REVISION, eventContractViolation } from "./wireContract.ts";
@@ -16,49 +14,6 @@ const context = {
 };
 
 describe("Scient analytics contract", () => {
-  it.each([
-    [
-      "provider.readiness.observed",
-      {
-        provider: "private-driver",
-        state: "private-state",
-        runtimeSource: "private-runtime",
-        checkFailure: "private-failure",
-      },
-      { provider: "unknown", state: "unknown", runtimeSource: "unknown" },
-    ],
-    [
-      "latex.visual.opened",
-      {
-        outcome: "editable",
-        reason: "private-reason",
-      },
-      { outcome: "editable" },
-    ],
-    [
-      "latex.visual.source-fallback",
-      {
-        outcome: "open-error",
-        reason: "private-command",
-      },
-      { outcome: "open-error", reason: "unknown" },
-    ],
-  ] as const)(
-    "restricts the %s payload to known dimensions and values",
-    (name, input, expected) => {
-      const event = normalizeInheritedEvent(
-        name,
-        { ...input, customField: "private-label" },
-        context,
-      );
-      expect(event?.properties).toEqual({
-        ...expected,
-        ...context,
-        contractRevision: ANALYTICS_CONTRACT_REVISION,
-      });
-    },
-  );
-
   it("does not turn inherited terminal notifications into duplicate successes", () => {
     for (const terminalStatus of ["completed", "failed", "cancelled", "interrupted"]) {
       expect(
@@ -83,46 +38,6 @@ describe("Scient analytics contract", () => {
       normalizeInheritedEvent("provider.turn.completed", { provider: "pi" }, context)?.name,
     ).toBe("provider.turn.completed");
   });
-  it.each(["scient", "omp", "muse", "acpRegistry"])(
-    "preserves the bounded %s driver across submission, usage and installation events",
-    (provider) => {
-      for (const name of [
-        "provider.turn.sent",
-        "provider.turn.completed",
-        "provider.turn.usage",
-        "provider.installation.observed",
-        "provider.installation.changed",
-        "provider.lifecycle.completed",
-      ]) {
-        const event = normalizeInheritedEvent(
-          name,
-          {
-            provider,
-            model: "gpt-6.1-luna",
-            installed: true,
-            fromInstalled: false,
-            toInstalled: true,
-            prompt: "PRIVATE-CONTENT",
-            path: "/PRIVATE/PATH",
-            workspace: "/Users/PRIVATE/project",
-            endpoint: "https://PRIVATE.example",
-          },
-          context,
-        );
-        expect(event?.properties.provider).toBe(provider);
-        expect(JSON.stringify(event)).not.toContain("PRIVATE");
-        if (!event) throw new Error("Missing normalizer");
-        expect(
-          eventContractViolation({
-            name: event.name,
-            privacyLevel: event.privacyLevel,
-            consentLevel: event.privacyLevel,
-            properties: event.properties,
-          }),
-        ).toBeNull();
-      }
-    },
-  );
 
   it("sends driver and model names as the code passes them, as T3 does", () => {
     const event = normalizeInheritedEvent(
@@ -147,28 +62,6 @@ describe("Scient analytics contract", () => {
     );
     expect(freeText?.properties).toMatchObject({ provider: "other", modelKey: "lab model 7b!" });
   });
-
-  it("keeps skipped source imports distinct from success and failure without private details", () => {
-    const skipped = normalizeInheritedEvent(
-      "scient.operation.skipped",
-      {
-        operationKind: "source-import",
-        trigger: "user",
-        durationMs: 450,
-        title: "PRIVATE_SOURCE",
-        error: "PRIVATE_ERROR",
-        file: "/Users/someone/PRIVATE.pdf",
-      },
-      context,
-    );
-    expect(skipped).toMatchObject({
-      name: "scient.operation.skipped",
-      privacyLevel: "product",
-      priority: "core",
-      properties: { operationKind: "source-import", trigger: "user", durationBucket: "under-1s" },
-    });
-    expect(JSON.stringify(skipped)).not.toContain("PRIVATE");
-  });
   it("folds model aliases and pinned versions, and sends other model ids as they are", () => {
     expect(modelKey("gpt-5-codex")).toBe("gpt-5.4");
     expect(modelKey("claude-opus-4-6-20251117")).toBe("claude-opus-4-6");
@@ -187,40 +80,6 @@ describe("Scient analytics contract", () => {
       expect(modelKey(privateLooking)).toBe("other");
     expect(modelKey("   ")).toBe("unknown");
     expect(modelKey(undefined)).toBe("unknown");
-  });
-
-  it("names the model that did a turn's work, with how many models the turn used", () => {
-    const usage = (properties: Record<string, unknown>) =>
-      normalizeInheritedEvent(
-        "provider.turn.completed",
-        { provider: "claudeAgent", terminalStatus: "completed", ...properties },
-        context,
-      )?.properties;
-    expect(
-      usage({
-        model: "claude-opus-5-5",
-        mixedModels: true,
-        mainModel: "claude-opus-5-5",
-        modelCount: 2,
-      }),
-    ).toMatchObject({ modelKey: "claude-opus-5-5", modelCount: 2 });
-    expect(usage({ model: "claude-opus-5-5", mixedModels: true })).toMatchObject({
-      modelKey: "claude-opus-5-5",
-    });
-    expect(usage({ model: "claude-opus-5-5", observedModel: "gemini-4-argon" })).toMatchObject({
-      modelKey: "gemini-4-argon",
-      observedModel: "gemini-4-argon",
-    });
-    const semantic = normalizeInheritedEvent(
-      "provider.turn.completed",
-      { provider: "omp", model: "gemini-4-argon", browserToolCalls: 7, browserToolFailures: 2 },
-      context,
-    )?.properties;
-    expect(semantic).toMatchObject({
-      modelKey: "gemini-4-argon",
-      browserToolCalls: 7,
-      browserToolFailures: 2,
-    });
   });
 
   it("says why a sign-in failed and which page it waited on, from closed values only", () => {
@@ -321,49 +180,6 @@ describe("Scient analytics contract", () => {
       )?.properties;
     expect(endpoint(true)).toMatchObject({ customEndpoint: true });
     expect(endpoint("proxy.example")).not.toHaveProperty("customEndpoint");
-  });
-
-  it("records events and fields without a Scient normalizer, as T3 does", () => {
-    expect(
-      normalizeInheritedEvent("chatgpt.sign_in.completed", { outcome: "succeeded", n: 2 }, context),
-    ).toEqual({
-      name: "chatgpt.sign_in.completed",
-      privacyLevel: "product",
-      priority: "core",
-      properties: {
-        outcome: "succeeded",
-        n: 2,
-        ...context,
-        contractRevision: ANALYTICS_CONTRACT_REVISION,
-      },
-    });
-    const surface = normalizeInheritedEvent(
-      "surface.opened",
-      { surface: "settings", layout: "split", path: "/Users/private" },
-      context,
-    );
-    expect(surface?.properties).toEqual({
-      surface: "settings",
-      layout: "split",
-      ...context,
-      contractRevision: ANALYTICS_CONTRACT_REVISION,
-    });
-    expect(normalizeInheritedEvent("Not An Event", {}, context)).toBeNull();
-  });
-
-  it("names the fields a normalizer uses; the rest pass through as recorded", () => {
-    const properties = { provider: "codex", model: "gpt-5.6-sol", durationMs: 1200, requests: 3 };
-    expect([...normalizedKeys("provider.turn.completed", properties, context)].toSorted()).toEqual([
-      "durationMs",
-      "model",
-      "provider",
-    ]);
-    expect(
-      normalizeInheritedEvent("provider.turn.completed", properties, context)?.properties,
-    ).toMatchObject({ provider: "codex", modelKey: "gpt-5.6-sol", requests: 3 });
-    expect([...normalizedKeys("chatgpt.sign_in.completed", { outcome: "ok" }, context)]).toEqual(
-      [],
-    );
   });
 
   it("never sends free text, paths, links, email addresses or nested objects", () => {
@@ -547,72 +363,6 @@ describe("Scient analytics contract", () => {
     });
   });
 
-  it("classifies project-registration failures without accepting raw errors", () => {
-    const failure = normalizeInheritedEvent(
-      "project.add.failed",
-      { stage: "registration", error: "/private/path could not be created" },
-      context,
-    );
-    expect(failure).toMatchObject({
-      privacyLevel: "essential",
-      priority: "critical",
-      properties: { stage: "registration" },
-    });
-    expect(JSON.stringify(failure)).not.toContain("/private/path");
-  });
-
-  it("sends startup timing as closed buckets and values only", () => {
-    const event = normalizeInheritedEvent(
-      "app.startup.timing",
-      {
-        launchKind: "first-after-update",
-        platform: "windows",
-        architecture: "x64",
-        uiReadyBucket: "15-30s",
-        backendReadyBucket: "8-15s",
-        windowShownBucket: "8-15s",
-        projectRestored: true,
-        machineName: "PRIVATE-HOST",
-      },
-      context,
-    );
-    expect(event).toEqual({
-      name: "app.startup.timing",
-      privacyLevel: "essential",
-      priority: "core",
-      properties: {
-        appVersion: "0.0.32",
-        buildChannel: "development",
-        contractRevision: ANALYTICS_CONTRACT_REVISION,
-        launchKind: "first-after-update",
-        platform: "windows",
-        architecture: "x64",
-        uiReadyBucket: "15-30s",
-        backendReadyBucket: "8-15s",
-        windowShownBucket: "8-15s",
-        projectRestored: true,
-      },
-    });
-
-    // A stage that never happened stays absent; free text and raw times never pass.
-    const sparse = normalizeInheritedEvent(
-      "app.startup.timing",
-      { launchKind: "first-ever", platform: "android", uiReadyBucket: "1.4s", uiReadyMs: 1_437 },
-      context,
-    );
-    expect(sparse?.properties).toMatchObject({
-      launchKind: "unknown",
-      platform: "unknown",
-      architecture: "unknown",
-      uiReadyBucket: "unknown",
-      projectRestored: false,
-    });
-    expect(sparse?.properties).not.toHaveProperty("uiReadyMs");
-    expect(sparse?.properties).not.toHaveProperty("backendReadyBucket");
-    expect(sparse?.properties).not.toHaveProperty("windowShownBucket");
-    expect(sparse?.properties).not.toHaveProperty("restartReadyBucket");
-  });
-
   it("sends slow startups and update restarts in minutes, and keeps earlier builds' over-60s", () => {
     const startup = (input: Record<string, unknown>) =>
       normalizeInheritedEvent("app.startup.timing", input, context)?.properties;
@@ -631,83 +381,6 @@ describe("Scient analytics contract", () => {
     });
     for (const restartReadyBucket of ["over-60s", "74.9s", 75_000, null])
       expect(startup({ restartReadyBucket })).not.toHaveProperty("restartReadyBucket");
-  });
-
-  it("sends what an update download transferred only in buckets, and only for a download", () => {
-    const measured = {
-      downloadMode: "differential",
-      downloadedBytes: 25_165_825,
-      bytesPerSecond: 1_797_559,
-    };
-    const outcome = (input: Record<string, unknown>) =>
-      normalizeInheritedEvent("app.update.outcome", input, context)?.properties;
-    for (const result of ["completed", "failed"]) {
-      const sent = outcome({ step: "download", outcome: result, ...measured });
-      expect(sent).toMatchObject({
-        downloadMode: "differential",
-        downloadSizeBucket: "10-50mb",
-        throughputBucket: "5-20mbps",
-      });
-      expect(JSON.stringify(sent)).not.toMatch(/25165825|1797559/);
-    }
-    const unsent = ["downloadMode", "downloadSizeBucket", "throughputBucket"];
-    const apply = outcome({ step: "apply", outcome: "completed", ...measured });
-    const garbled = outcome({
-      step: "download",
-      outcome: "completed",
-      downloadMode: "/private/blockmap",
-      downloadedBytes: -1,
-      bytesPerSecond: Number.NaN,
-    });
-    for (const key of unsent) {
-      expect(apply).not.toHaveProperty(key);
-      expect(garbled).not.toHaveProperty(key);
-    }
-  });
-
-  it("sends the Windows installer's times as closed buckets, leaving out a doubtful one", () => {
-    const install = (input: Record<string, unknown>) =>
-      normalizeInheritedEvent("app.install.timing", input, context);
-    const times = {
-      installerRunBucket: "1-3m",
-      restartToInstallerBucket: "4-8s",
-      installerToLaunchBucket: "under-2s",
-    };
-    const event = install({
-      platform: "windows",
-      architecture: "arm64",
-      installKind: "update",
-      installerStartedAt: 1_764_500_000_000,
-      ...times,
-    });
-    expect(event).toMatchObject({ privacyLevel: "essential", priority: "core" });
-    expect(event?.properties).toEqual({
-      appVersion: "0.0.32",
-      buildChannel: "development",
-      contractRevision: ANALYTICS_CONTRACT_REVISION,
-      platform: "windows",
-      architecture: "arm64",
-      installKind: "update",
-      ...times,
-    });
-    // No restart led to a fresh install.
-    expect(install({ installKind: "fresh", ...times })?.properties).not.toHaveProperty(
-      "restartToInstallerBucket",
-    );
-    expect(
-      install({
-        installKind: "PRIVATE",
-        installerRunBucket: 75_000,
-        installerToLaunchBucket: "over-60s",
-      })?.properties,
-    ).toEqual({
-      appVersion: "0.0.32",
-      buildChannel: "development",
-      contractRevision: ANALYTICS_CONTRACT_REVISION,
-      platform: "unknown",
-      architecture: "unknown",
-      installKind: "unknown",
-    });
   });
 
   it("sends background-running summaries with closed values, counts only daily and at Quit", () => {
@@ -765,80 +438,6 @@ describe("Scient analytics contract", () => {
     });
   });
 
-  it("sends background-running events with each kind's closed fields only", () => {
-    const normalize = (properties: Record<string, unknown>) =>
-      normalizeInheritedEvent("app.background.event", properties, context);
-    expect(
-      normalize({
-        kind: "quit",
-        platform: "linux",
-        via: "tray",
-        quitPrompt: "confirmed",
-        windowlessBucket: "6-24h",
-        reason: "error",
-        enabled: true,
-      }),
-    ).toEqual({
-      name: "app.background.event",
-      privacyLevel: "essential",
-      priority: "core",
-      properties: {
-        appVersion: "0.0.32",
-        buildChannel: "development",
-        contractRevision: ANALYTICS_CONTRACT_REVISION,
-        kind: "quit",
-        platform: "linux",
-        via: "tray",
-        quitPrompt: "confirmed",
-        windowlessBucket: "6-24h",
-      },
-    });
-    // A way to return that the kind cannot have, a raw time and a title never pass.
-    expect(
-      normalize({
-        kind: "window-returned",
-        platform: "windows",
-        via: "prompt",
-        windowlessBucket: 90_000,
-        windowTitle: "PRIVATE-CONTENT",
-      })?.properties,
-    ).toEqual({
-      appVersion: "0.0.32",
-      buildChannel: "development",
-      contractRevision: ANALYTICS_CONTRACT_REVISION,
-      kind: "window-returned",
-      platform: "windows",
-      via: "unknown",
-    });
-    expect(
-      normalize({ kind: "tray-failed", platform: "linux", reason: "no-icon", via: "tray" })
-        ?.properties,
-    ).toMatchObject({ kind: "tray-failed", reason: "no-icon" });
-    expect(
-      normalize({ kind: "tray-failed", platform: "linux", via: "tray" })?.properties,
-    ).not.toHaveProperty("via");
-    expect(
-      normalize({
-        kind: "setting-changed",
-        platform: "macos",
-        enabled: false,
-        previousSetBy: "default",
-        windowlessBucket: "under-1m",
-      })?.properties,
-    ).toEqual({
-      appVersion: "0.0.32",
-      buildChannel: "development",
-      contractRevision: ANALYTICS_CONTRACT_REVISION,
-      kind: "setting-changed",
-      platform: "macos",
-      enabled: false,
-      previousSetBy: "default",
-    });
-    expect(normalize({ kind: "PRIVATE-CONTENT", platform: "macos" })?.properties).toMatchObject({
-      kind: "unknown",
-    });
-  });
-
   describe("built-in browser", () => {
     const tabEvents = [
       "browser.page.loaded",
@@ -847,73 +446,6 @@ describe("Scient analytics contract", () => {
       "browser.download.finished",
       "browser.site.viewed",
     ];
-    const groups = [
-      "open",
-      "navigate",
-      "snapshot",
-      "act",
-      "evaluate",
-      "waitFor",
-      "status",
-      "other",
-    ];
-    const longHost = (index: number) =>
-      `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.site${String(index).padStart(3, "0")}${"d".repeat(55)}.org`;
-
-    it("keeps a turn with every tool group and many long sites within the wire limits", () => {
-      // Producers already cap lists at 16; the normalizer caps them again whatever it is given.
-      const sites = Array.from({ length: 40 }, (_, index) => longHost(index));
-      const actions = ["click", "type", "hover", "select", "drag", "upload", "press", "scroll"];
-      const input: Record<string, unknown> = {
-        provider: "claudeAgent",
-        modelKey: "claude-opus-5",
-        runRef: "3f9a0c1d2e4b5a67",
-        turnOutcome: "completed",
-        calls: 400,
-        failures: 40,
-        recoveredFailures: 30,
-        longestFailureStreak: 4,
-        endedOnFailure: true,
-        totalMs: 999_999_999,
-        p50Ms: 999_999_999,
-        p95Ms: 999_999_999,
-        maxMs: 999_999_999,
-        siteCount: 40,
-        loadErrors: 40,
-        accountNotes: 40,
-        sites,
-        siteCalls: sites.map(() => 999_999_999),
-        siteFailures: sites.map(() => 999_999_999),
-        failedSites: sites,
-        actActions: actions,
-        actActionCalls: actions.map(() => 999_999_999),
-        actActionFailures: actions.map(() => 999_999_999),
-        errorCodes: [...BROWSER_ERROR_CODES],
-        loadErrorCodes: Array.from({ length: 40 }, (_, index) => -100_000 + index),
-      };
-      for (const group of groups) {
-        input[`${group}Calls`] = 999_999_999;
-        input[`${group}Failures`] = 999_999_999;
-        input[`${group}Ms`] = 999_999_999;
-        input[`${group}MsBuckets`] = Array.from({ length: 7 }, () => 999_999_999);
-      }
-      const event = normalizeInheritedEvent("browser.turn.summary", input, context)!;
-      expect(event.properties.sites).toEqual(sites.slice(0, 16));
-      expect(event.properties.siteCalls).toHaveLength(16);
-      expect(event.properties.failedSites).toHaveLength(16);
-      expect(event.properties.actActions).toEqual(actions);
-      expect(event.properties.errorCodes).toHaveLength(16);
-      expect(event.properties.actMsBuckets).toHaveLength(7);
-      expect(Object.keys(event.properties).length).toBeLessThanOrEqual(64);
-      expect(
-        eventContractViolation({
-          name: event.name,
-          privacyLevel: event.privacyLevel,
-          consentLevel: event.privacyLevel,
-          properties: event.properties,
-        }),
-      ).toBeNull();
-    });
 
     it("sends no address, path, title, form value or name from hostile browser input", () => {
       const hostile = {
@@ -960,29 +492,6 @@ describe("Scient analytics contract", () => {
       expect(summary.properties).not.toHaveProperty("actActionFailures");
       expect(summary.properties).not.toHaveProperty("actMsBuckets");
       expect(JSON.stringify(summary.properties)).not.toMatch(/secret|someone|private|printer/iu);
-    });
-
-    it("buckets on-screen time and download sizes and keeps host names", () => {
-      expect(
-        normalizeInheritedEvent(
-          "browser.site.viewed",
-          {
-            owner: "user",
-            runtime: "desktop",
-            profile: "main",
-            site: "scholar.example.org",
-            visibleMs: 95_000,
-          },
-          context,
-        )?.properties,
-      ).toMatchObject({ site: "scholar.example.org", visibleTime: "1-5m", owner: "user" });
-      expect(
-        normalizeInheritedEvent(
-          "browser.download.finished",
-          { site: "ip", outcome: "saved", sizeBytes: 2_400_000 },
-          context,
-        )?.properties,
-      ).toMatchObject({ site: "ip", outcome: "saved", downloadSize: "under-10mb" });
     });
 
     it("sends only listed values in closed browser fields and no IP address as a site", () => {

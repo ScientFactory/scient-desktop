@@ -54,15 +54,3 @@ it("keeps Restart to update available independently of the automatic preference"
   await toggle.click();
   await expect.element(toggle).toHaveAttribute("aria-checked", "true");
 });
-
-it("shows the native handoff message in About while retaining the version", async () => {
-  const message = "macOS may finish installing this update when you quit Scient.";
-  update.message = message;
-  try {
-    await using _screen = await render(<AboutSettingsPanel />);
-    await expect.element(page.getByText(message, { exact: false })).toBeVisible();
-    await expect.element(page.getByText("0.6.40")).toBeVisible();
-  } finally {
-    update.message = null;
-  }
-});

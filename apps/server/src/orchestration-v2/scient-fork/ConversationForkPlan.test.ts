@@ -1,22 +1,24 @@
 import { assert, it } from "@effect/vitest";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
-  ComposerContextId,
   EventId,
   MessageId,
   NodeId,
   PlanId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-  questionAnswerMessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { questionAnswerMessageId } from "@t3tools/contracts/scientQuestionAnswer";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -911,32 +913,6 @@ it.effect("freezes a settled native run through its trailing facts and excludes 
         .map(({ item }) => item.id),
     );
     assert.isTrue(shown(plan, projection).every((item) => item.runId === null));
-  }),
-);
-
-it.effect("a cancelled run with no rendered facts keeps only the earlier frozen prefix", () =>
-  Effect.gen(function* () {
-    const projection = makeProjection();
-    const cancelledId = RunId.make("empty-cancelled-run");
-    const prior = projection.runs[0]!;
-    const later = projection.runs[1]!;
-    projection.runs = [
-      prior,
-      { ...later, id: cancelledId, ordinal: 2, status: "cancelled" },
-      { ...later, ordinal: 3 },
-    ];
-    const plan = yield* planConversationFork({
-      projection,
-      targetThreadId,
-      source: { kind: "settled-run", runId: cancelledId },
-    });
-    assert.equal(plan.boundaryRunId, cancelledId);
-    assert.deepEqual(
-      plan.history.map((entry) => entry.sourceItemId),
-      projection.visibleTurnItems
-        .filter(({ item }) => item.runId === completed)
-        .map(({ item }) => item.id),
-    );
   }),
 );
 

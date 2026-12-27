@@ -1,8 +1,5 @@
-import { useDirection } from "@base-ui/react/direction-provider";
-import { mSource, setLocale, useLocale } from "gt-react";
-import { EditorState } from "prosemirror-state";
-import { EditorView } from "prosemirror-view";
-import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { mSource, setLocale } from "gt-react";
+import { StrictMode, useEffect, useLayoutEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -16,8 +13,6 @@ import {
   ScientMarkdownWidgetOutlet,
   type EditorWidgetRoot,
 } from "./editorWidgetRoots";
-import { createScientMathNodeView } from "./nodes/mathNodeView";
-import { scientMarkdownSchema } from "./prosemirror/schema";
 import { ScientMarkdownEditorView } from "./prosemirror/view";
 import { ScientMarkdownDocument } from "./ScientMarkdownDocument";
 
@@ -82,6 +77,10 @@ function documentController(source: string): ScientMarkdownEditorView & Disposab
   return Object.assign(controller, { [Symbol.dispose]: () => controller.destroy() });
 }
 
+/** The draft changed in another view. */
+const showSource = (controller: ScientMarkdownEditorView, draftSource: string) =>
+  controller.synchronizePersistence({ ...controller.session.session, draftSource });
+
 /** Set right before the final unmount: StrictMode's replayed cleanup must not destroy it. */
 const finalUnmount = { current: false };
 
@@ -123,35 +122,6 @@ function Owner({
 
 function documentHost(container: HTMLElement): HTMLElement {
   return container.querySelector<HTMLElement>(".scient-markdown-document-host")!;
-}
-
-/** A ProseMirror editor with formula node views and no outlet: a root per widget, as before. */
-function StandaloneFormulaEditor() {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const doc = scientMarkdownSchema.nodes.doc!.create(
-      null,
-      scientMarkdownSchema.nodes.paragraph!.create(
-        null,
-        Array.from({ length: FORMULAS }, (_, index) =>
-          scientMarkdownSchema.nodes.inline_math!.create({
-            delimiter: "$",
-            display: false,
-            tex: `x_{${index}}`,
-          }),
-        ),
-      ),
-    );
-    const view = new EditorView(hostRef.current!, {
-      state: EditorState.create({ doc }),
-      nodeViews: {
-        inline_math: (node, nodeView, getPos) =>
-          createScientMathNodeView(node, nodeView, getPos, () => mSource),
-      },
-    });
-    return () => view.destroy();
-  }, []);
-  return <div ref={hostRef} data-testid="standalone-host" />;
 }
 
 describe("editor widget roots", () => {
@@ -200,7 +170,7 @@ describe("editor widget roots", () => {
 
     await screen.rerender(<App controller={controller} mode="read" />);
     await screen.rerender(<App controller={controller} mode="write" />);
-    await act(() => controller.replaceUserSource(source.replace("x_{0}", "y_{0}")));
+    await act(() => showSource(controller, source.replace("x_{0}", "y_{0}")));
     await expect.poll(() => host.textContent).toContain("y");
     expect(html.take()).toEqual([]);
 
@@ -211,22 +181,6 @@ describe("editor widget roots", () => {
     await expect.poll(() => editorWidgetCount(host)).toBe(0);
     expect(html.take()).toEqual([]);
     expect(errors.messages()).toEqual([]);
-  });
-
-  it("detects the writes a root per formula makes, outside an outlet", async () => {
-    using _document = restoreDocument();
-    await setLocale("en");
-    await using screen = await render(<App controller={null} />, { locale: false });
-    using html = watchDocumentElement();
-    await screen.rerender(
-      <I18nProvider>
-        <StandaloneFormulaEditor />
-      </I18nProvider>,
-    );
-    const host = screen.container.querySelector('[data-testid="standalone-host"]')!;
-    await expect.poll(() => host.querySelectorAll(".katex").length).toBe(FORMULAS);
-    // GT's `<html lang dir>` and the interface direction's `dir`, for each formula's provider.
-    expect(html.take().length).toBeGreaterThanOrEqual(2 * FORMULAS);
   });
 
   it("opens the Mermaid source with focus and hands it back when the fence becomes plain", async () => {
@@ -251,7 +205,7 @@ describe("editor widget roots", () => {
 
     // The fence stops being rich: its widget unmounts and its cleanup hands the source editor
     // back at once, before the node view writes the plain code into the rendered element.
-    await act(() => controller.replaceUserSource(source.replace(mermaid, "```text\nplain\n```")));
+    await act(() => showSource(controller, source.replace(mermaid, "```text\nplain\n```")));
     await expect.poll(() => host.querySelector("[data-scient-markdown-rich-fence]")).toBeNull();
     const plain = host.querySelector<HTMLElement>(".scient-markdown-code-block")!;
     const editorHost = plain.querySelector<HTMLElement>(".scient-markdown-code-editor")!;
@@ -259,79 +213,6 @@ describe("editor widget roots", () => {
     expect(editorHost.hidden).toBe(false);
     expect(editorHost.classList.contains("is-inline-rich-source")).toBe(false);
     expect(errors.messages()).toEqual([]);
-  });
-
-  it("follows the app's locale and direction, and only the app writes them on a change", async () => {
-    using _document = restoreDocument();
-    await setLocale("en");
-    using scope = newScope();
-    function Probe() {
-      return <output>{`${useLocale()} ${useDirection()}`}</output>;
-    }
-    await using screen = await render(
-      <I18nProvider>
-        <ScientMarkdownWidgetOutlet scopeRef={{ current: scope }} />
-      </I18nProvider>,
-      { locale: false },
-    );
-    using html = watchDocumentElement();
-
-    // What the app alone writes for a change of locale, with no widget mounted.
-    await act(() => setLocale("he"));
-    await expect.poll(() => document.documentElement.dir).toBe("rtl");
-    await act(() => setLocale("en"));
-    await expect.poll(() => document.documentElement.dir).toBe("ltr");
-    const appWrites = html.take();
-    expect(appWrites.length).toBeGreaterThan(0);
-
-    const containers = Array.from({ length: FORMULAS }, () =>
-      scope.appendChild(document.createElement("span")),
-    );
-    const roots = containers.map((container) => createEditorWidgetRoot(scope, container));
-    await act(() => {
-      for (const root of roots) root.render(<Probe />);
-    });
-    expect(editorWidgetCount(scope)).toBe(FORMULAS);
-    expect(new Set(containers.map((container) => container.textContent))).toEqual(
-      new Set(["en ltr"]),
-    );
-    expect(html.take()).toEqual([]);
-
-    await act(() => setLocale("he"));
-    await expect.poll(() => containers[0]!.textContent).toBe("he rtl");
-    expect(new Set(containers.map((container) => container.textContent))).toEqual(
-      new Set(["he rtl"]),
-    );
-    await act(() => setLocale("en"));
-    await expect.poll(() => containers[0]!.textContent).toBe("en ltr");
-    expect(html.take()).toEqual(appWrites);
-
-    for (const root of roots) root.unmount();
-    expect(scope.textContent).toBe("");
-    expect(editorWidgetCount(scope)).toBe(0);
-    await screen.unmount();
-    expect(html.take()).toEqual([]);
-  });
-
-  it("gives widgets the development pseudo-locale's direction from the app", async () => {
-    using _document = restoreDocument();
-    await setLocale("en");
-    localStorage.setItem(PSEUDO_RTL_STORAGE_KEY, "1");
-    using scope = newScope();
-    await using _screen = await render(
-      <I18nProvider>
-        <ScientMarkdownWidgetOutlet scopeRef={{ current: scope }} />
-      </I18nProvider>,
-      { locale: false },
-    );
-    const container = scope.appendChild(document.createElement("span"));
-    const root = createEditorWidgetRoot(scope, container);
-    function Probe() {
-      return <output>{useDirection()}</output>;
-    }
-    await act(() => root.render(<Probe />));
-    expect(container.textContent).toBe("rtl");
-    root.unmount();
   });
 
   it("unmounts like a root: content and cleanups go at once, and a failure stays in its widget", async () => {

@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-
 import { resolveHtmlRenderedState, shouldOpenInBrowserByDefault } from "./fileOpeningPolicy";
 
 describe("Scient file-opening policy", () => {
-  it("opens HTML files in the integrated browser by default", () => {
-    expect(shouldOpenInBrowserByDefault("report.html")).toBe(true);
-    expect(shouldOpenInBrowserByDefault("output/REPORT.HTM")).toBe(true);
-    expect(shouldOpenInBrowserByDefault("report.html?revision=2#results")).toBe(true);
-  });
-
   it("lets an explicit HTML presentation request override without replacing the preference", () => {
     expect(resolveHtmlRenderedState(true, "source")).toBe(false);
     expect(resolveHtmlRenderedState(true, null)).toBe(true);

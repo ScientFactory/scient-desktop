@@ -3,6 +3,7 @@
   "owner": "ScientFactory",
   "ownedRoots": [],
   "ownedFiles": [
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "apps/web/src/scient/sidebar/SidebarNavRail.tsx",
     "apps/web/src/scient/sidebar/CollectionMenuItems.tsx",

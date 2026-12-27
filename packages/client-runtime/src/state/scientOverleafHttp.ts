@@ -11,7 +11,7 @@ import type {
   ScientOverleafUndoRequest,
   ScientOverleafSetAsideRequest,
   ScientOverleafWorkspaceRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 
 import type { PreparedConnection } from "../connection/model.ts";
 

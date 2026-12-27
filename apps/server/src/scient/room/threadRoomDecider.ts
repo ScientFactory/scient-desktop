@@ -1,16 +1,15 @@
 import {
   GuestMessageId,
   GuestShareId,
+  type MessageId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   ROOM_ACCESS_DURATION_MS,
   ROOM_MESSAGE_MAX_ATTACHMENTS,
   ROOM_MESSAGE_MAX_LENGTH,
   ROOM_PARTICIPANT_LIMIT,
   ROOM_REPLY_EXCERPT_MAX_LENGTH,
-  type MessageId,
-  type OrchestrationMessageContext,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
   type RoomAuthor,
   type RoomMessageId,
   type RoomParticipant,
@@ -20,9 +19,14 @@ import {
   type ThreadRoom,
   type ThreadRoomOwnerAction,
   type ThreadRoomServerAction,
-  TurnItemId,
-  type ChatAttachment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 

@@ -1,5 +1,6 @@
 import { T, useGT, useMessages } from "gt-react";
-import type { EnvironmentId, ScientSourcesReadingStateResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourcesReadingStateResult } from "@t3tools/contracts/scientSources";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import {

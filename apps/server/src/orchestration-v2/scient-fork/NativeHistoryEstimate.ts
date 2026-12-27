@@ -1,11 +1,6 @@
 /** SCIENT-OWNED: missing native telemetry must not materialize a transcript. */
-import {
-  ThreadId,
-  RunId,
-  ProviderThreadId,
-  TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { ThreadId, RunId, ProviderThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { attachmentTokenAllowance } from "@t3tools/provider-core/server/handoffBudget";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -23,9 +18,11 @@ export interface NativeHistoryEstimate {
   readonly attachmentTokens: number;
 }
 
-export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read")(function* (
+export const sumNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.sum")(function* (
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
+  cost: (item: NativeHistoryEstimate) => number,
+  limit = Number.POSITIVE_INFINITY,
 ) {
   const shownBody = sql`COALESCE(frozen.item_json, item.payload_json)`;
   const strip = (body: typeof shownBody) => sql`CASE json_extract(${body}, '$.type')
@@ -90,8 +87,9 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
       AND (json_extract(body, '$.type') <> 'user_input_request' OR (
         json_extract(body, '$.status') = 'completed' AND json_type(body, '$.questionAnswer') = 'object'))
   `;
-  const estimates: NativeHistoryEstimate[] = [];
+  let sum = 0;
   for (const row of rows) {
+    if (sum >= limit) break;
     let textBytes = row.raw_bytes + 512;
     if (row.small_bytes <= 128_000) {
       const payload = yield* sql<{ readonly payload_json: string }>`
@@ -116,7 +114,7 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
       const message = historicalMessage(item);
       textBytes = message === null ? 0 : row.stripped_bytes + Buffer.byteLength(message.text);
     }
-    estimates.push({
+    sum += cost({
       id: TurnItemId.make(row.id),
       runId: row.run_id === null ? null : RunId.make(row.run_id),
       providerThreadId:
@@ -129,5 +127,5 @@ export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read"
     });
     yield* Effect.yieldNow;
   }
-  return estimates;
+  return sum;
 });

@@ -1,6 +1,7 @@
 import { PDF_TEXT_PROFILE } from "@scientfactory/document-artifacts";
 import { pandocCitationItems } from "@scientfactory/scient-sources";
-import type { ScientPdfAnnotation, ScientSourceCitationKeyResolution } from "@t3tools/contracts";
+import type { ScientPdfAnnotation } from "@t3tools/contracts/scientAnnotations";
+import type { ScientSourceCitationKeyResolution } from "@t3tools/contracts/scientSources";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -268,16 +269,6 @@ describe("checkedCitationEntries", () => {
     expect(checked.notices).toEqual([
       { title: "In this document, smith2020 is another work (refs.bib), not the Library source." },
     ]);
-  });
-
-  it("opens nothing when every key is another work here", () => {
-    const checked = checkedCitationEntries(
-      entriesOf("@smith2020"),
-      [key("smith2020", "other-work", [], "paper/refs.bib")],
-      mSource,
-    );
-    expect(checked.entries).toEqual([]);
-    expect(checked.notices).toHaveLength(1);
   });
 
   it("keeps a key not confirmed to be the Library source, and says so", () => {

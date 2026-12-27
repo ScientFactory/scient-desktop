@@ -2,13 +2,15 @@ import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+} from "@t3tools/contracts/desktopBootstrap";
+import {
   DesktopUpdateChannelSchema,
   type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
@@ -217,6 +219,11 @@ type DesktopUpdateReadyRecord = typeof DesktopUpdateReadyRecord.Type;
 const decodeReadyRecord = Schema.decodeUnknownEffect(DesktopUpdateReadyRecord);
 const encodeReadyRecord = Schema.encodeEffect(DesktopUpdateReadyRecord);
 // SCIENT-FORK:END
+
+// Squirrel.Mac's staged install request. Its other fields must survive the rewrite.
+const SquirrelInstallState = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeSquirrelInstallState = Schema.decodeUnknownEffect(SquirrelInstallState);
+const encodeSquirrelInstallState = Schema.encodeEffect(SquirrelInstallState);
 
 // A null retry time means both attempts were used. Only an explicit retry can try again.
 const DownloadAttempts = Schema.fromJsonString(
@@ -1051,8 +1058,8 @@ export const make = Effect.gen(function* () {
     }
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
-    // An older build can lack migrations this one ran. Only a guarded track switch's own check
-    // may offer one.
+    // An older build can lack migrations this one ran. Only checks for a track switch may offer
+    // one.
     yield* electronUpdater.setAllowDowngrade(false);
     yield* electronUpdater.setFullChangelog(allowsPrerelease);
     yield* logUpdaterInfo("using update channel", {
@@ -1109,7 +1116,10 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK: one outcome per check.
       yield* outcomes.checkStarted(reason);
 
-      return yield* runUpdaterCheck(allowDowngrade).pipe(
+      // The release a guarded switch cleared stays on offer until this build leaves its track.
+      const switchPending =
+        state.channel !== runningChannel && Option.isSome(yield* Ref.get(releaseFloorRef));
+      return yield* runUpdaterCheck(allowDowngrade || switchPending).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
         Effect.as(true),
         // SCIENT-FORK: the updater's events applied the check's result before it resolved.
@@ -1490,6 +1500,31 @@ export const make = Effect.gen(function* () {
     ),
     Effect.catch((error) =>
       logUpdaterWarning("Could not write the update-in-progress marker.", { errorTag: error._tag }),
+    ),
+  );
+  // Squirrel.Mac renames the .app to match the update's executable, which differs per channel and
+  // label, then relaunches from the old path and fails. Its installer rereads this file after quit.
+  const keepMacAppName = Effect.gen(function* () {
+    const statePath = environment.path.join(
+      environment.homeDirectory,
+      "Library/Caches",
+      `${environment.appUserModelId}.ShipIt`,
+      "ShipItState.plist",
+    );
+    const tempPath = `${statePath}.t3.tmp`;
+    const state = yield* fileSystem
+      .readFileString(statePath)
+      .pipe(Effect.flatMap(decodeSquirrelInstallState));
+    const contents = yield* encodeSquirrelInstallState({ ...state, useUpdateBundleName: false });
+    yield* fileSystem
+      .writeFileString(tempPath, contents)
+      .pipe(
+        Effect.andThen(fileSystem.rename(tempPath, statePath)),
+        Effect.ensuring(fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+      );
+  }).pipe(
+    Effect.catch((error) =>
+      logUpdaterWarning("Could not keep the installed macOS app name.", { errorTag: error._tag }),
     ),
   );
   const removeUpdateInProgressMarker = fileSystem
@@ -2007,6 +2042,7 @@ export const make = Effect.gen(function* () {
             yield* handleUpdaterError(staging.error.value);
             return { accepted: true, completed: false, failed: true };
           }
+          if (environment.platform === "darwin") yield* keepMacAppName;
           yield* restartTiming.nativeHandoff;
           // SCIENT-FORK: the installer may end this process before anything else is recorded.
           yield* outcomes.installHandoff;

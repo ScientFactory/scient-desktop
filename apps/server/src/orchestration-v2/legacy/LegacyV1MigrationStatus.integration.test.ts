@@ -1,9 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import {
-  NonNegativeInt,
-  ServerLifecycleLegacyThreadMigrationPayload,
-  ThreadId,
-} from "@t3tools/contracts";
+import { NonNegativeInt, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ServerLifecycleLegacyThreadMigrationPayload } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

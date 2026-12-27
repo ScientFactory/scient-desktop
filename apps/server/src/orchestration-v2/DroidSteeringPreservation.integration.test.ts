@@ -1,4 +1,5 @@
 /** Native causal preservation cases; no injected provider receipts or scheduling replacements. */
+import { stripT3PromptInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as NodeUtil from "node:util";
@@ -7,22 +8,24 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
-  ChatAttachmentId,
-  OrchestrationMessageContext,
-  DroidSettings,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
+  type RunId,
+  type RunAttemptId,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { DroidSettings } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2Command,
   OrchestrationV2RunJson,
   OrchestrationV2CheckpointScopeJson,
   OrchestrationV2CheckpointJson,
-  type RunId,
-  type RunAttemptId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -35,7 +38,8 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { AcpProtocolLogEvent } from "effect-acp/protocol";
 import * as Config from "../config.ts";
@@ -98,8 +102,6 @@ const fixtureServices = Layer.mergeAll(
   ),
 );
 const outer = ScientTestProviderHost.layer.pipe(Layer.provideMerge(fixtureServices));
-const userText = (text: string) =>
-  text.match(/<user_request>\n([\s\S]*)\n<\/user_request>$/u)?.[1] ?? text;
 const decodePhase = Schema.decodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -132,7 +134,7 @@ const steps = (...calls) => {
 };
 function onPrompt(message) {
   const full = message.params.prompt[0].text;
-  const text = full.match(/<user_request>\\n([\\s\\S]*)\\n<\\/user_request>$/)?.[1] ?? full;
+  const text = full.match(/^<user_request>\\n([\\s\\S]*)\\n<\\/user_request>/)?.[1] ?? full;
   fs.appendFileSync(controls + "/phases.ndjson", JSON.stringify({text, cwd: process.cwd(), model: state.model, autonomy: state.autonomy}) + "\\n");
   pending.push(message);
   if (text === "ordinary-restart" || text.endsWith("User message:\\nordinary-restart")) fs.writeFileSync("ordinary-restart.txt", JSON.stringify({cwd: process.cwd(), autonomy: state.autonomy}));
@@ -553,7 +555,7 @@ const fixture = Effect.fnUntraced(function* (name: string, variant = "normal") {
           row.method === "session/cancel"
             ? ["cancel"]
             : row.method === "session/prompt"
-              ? [userText(decodeNativePrompt(row.params).prompt[0]!.text)]
+              ? [stripT3PromptInstructions(decodeNativePrompt(row.params).prompt[0]!.text)]
               : [],
         ),
       ),

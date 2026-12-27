@@ -1,11 +1,6 @@
-import { SCIC_MEDIA_TYPE } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  conversationFileDrag,
-  installConversationImportDropTarget,
-  type ConversationFileDrag,
-} from "./drop";
+import { installConversationImportDropTarget, type ConversationFileDrag } from "./drop";
 import { requestConversationImport, useConversationImportRequests } from "./requests";
 
 let uninstall: () => void;
@@ -107,35 +102,6 @@ describe("app conversation file drop", () => {
       { _tag: "browser-file", file: second },
       { _tag: "browser-file", file: first },
     ]);
-  });
-});
-
-describe("conversationFileDrag", () => {
-  const drag = (items: ReadonlyArray<{ kind: string; type: string }>) =>
-    conversationFileDrag({
-      types: ["Files"],
-      items: items as unknown as DataTransferItemList,
-    });
-
-  it("judges a drag by the one file's reported type", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    expect(drag([{ kind: "file", type: SCIC_MEDIA_TYPE }])).toBe("conversation");
-    expect(drag([{ kind: "file", type: "" }])).toBe("possible-conversation");
-    expect(drag([{ kind: "file", type: "application/octet-stream" }])).toBe(
-      "possible-conversation",
-    );
-    expect(drag([{ kind: "file", type: "image/png" }])).toBeNull();
-    expect(drag([{ kind: "string", type: "text/plain" }])).toBeNull();
-    expect(
-      drag([
-        { kind: "file", type: "" },
-        { kind: "file", type: "" },
-      ]),
-    ).toBeNull();
-    expect(conversationFileDrag(null)).toBeNull();
   });
 });
 

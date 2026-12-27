@@ -1,5 +1,5 @@
 import { createElement, type SVGProps } from "react";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { providerClients, resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
 import {
@@ -67,6 +67,7 @@ export type ModelEsque = {
   isLegacy?: boolean | undefined;
   /** Provider-reported compact cost label (e.g. `"0.5×"`); absent when unknown. */
   providerCostLabel?: string | undefined;
+  notice?: string | undefined;
   isUnavailable?: boolean | undefined;
 };
 

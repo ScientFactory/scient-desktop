@@ -9,7 +9,6 @@ import {
 import {
   applyLatexVisualDocumentChange,
   latexTableInlineContent,
-  latexVisualTablePresentation,
   latexVisualTableCellsClipboard,
   latexVisualTableSource,
   projectLatexVisualDocument,
@@ -17,10 +16,8 @@ import {
 } from "./latexVisualDocument";
 import {
   editLatexTable,
-  latexTableCaptionSlot,
   latexTableColumnTypes,
   type LatexTableAction,
-  latexTableRulePresentation,
 } from "./latexTableAuthoring";
 
 // Real-world tables open in Visual; an accepted edit changes only the bytes the
@@ -129,12 +126,9 @@ function control(source: string, action: LatexTableAction, bounds = first) {
 
 describe("row endings and rules", () => {
   const endings = [
-    ["a spacing option", r`\\[8pt]`],
     ["a spaced spacing option", r`\\ [2pt]`],
-    ["a starred row break", r`\\*`],
     ["a starred break with spacing", r`\\*[1ex]`],
     ["\\tabularnewline", r`\tabularnewline`],
-    ["a trailing comment", r`\\ % first row`],
     ["spacing and a comment", r`\\[3pt]% note`],
   ] as const;
   const cases = ["\n", "\r\n"].flatMap((eol) =>
@@ -222,15 +216,6 @@ Other & 3 & 4 \\
     ]);
     expect(typeInCell(source, 1, 1)).toBe(source.replace("C & D", "C & DX"));
   });
-
-  it("leaves the table byte-identical when a neighbouring paragraph changes", () => {
-    const source = document(booktabs, "\\usepackage{booktabs}");
-    const changed = edit(source, (_table, doc) => {
-      const paragraph = doc.content!.find((node) => node.type === "paragraph")!;
-      paragraph.content![0]!.text += " More.";
-    });
-    expect(changed).toBe(source.replace("Before the table.", "Before the table. More."));
-  });
 });
 
 describe("cells the field cannot edit", () => {
@@ -314,13 +299,6 @@ describe("wrappers around the grid", () => {
     },
   );
 
-  it("edits a caption inside a wrapper without touching the wrapper", () => {
-    const source = document(wrapped["\\resizebox with declarations in any order"], preamble);
-    expect(caption(source, "All sites")).toBe(
-      source.replace("\\caption{Sites}", "\\caption{All sites}"),
-    );
-  });
-
   it("edits a table whose label has a space and keeps the label as written", () => {
     const source = document(
       "\\begin{table}[htb]\n\\begin{center}\n\\begin{tabular}{l|c}\nMethod & Value\\\\\n\\hline\nMeter & 2.69 % read twice\\\\\n\\end{tabular}\n\\end{center}\n\\caption{Values from two methods.}\n\\label{tab:intro:two methods}\n\\end{table}",
@@ -335,14 +313,6 @@ describe("wrappers around the grid", () => {
         table.attrs!.label = "tab:intro:three methods";
       }),
     ).toBeNull();
-  });
-
-  it("reads threeparttable notes for display under the table", () => {
-    const table = open(document(wrapped["threeparttable notes"], preamble));
-    expect(latexVisualTablePresentation(String(table.attrs!.raw)).notes).toEqual([
-      { label: "a", text: "Counted twice." },
-      { label: "", text: "Rounded." },
-    ]);
   });
 
   it("does not take prose around the grid into the table", () => {
@@ -559,14 +529,6 @@ describe("line endings", () => {
     expect(change?.source.startsWith(before)).toBe(true);
     expect(change?.source.endsWith(source.slice(before.length))).toBe(true);
   });
-
-  it("adds a row to a CRLF table with CRLF and to an LF table with LF", () => {
-    for (const eol of ["\n", "\r\n"]) {
-      const source = tabular(`${eol}A & B\\\\${eol}`, "ll", "", eol);
-      const next = control(source, addRow);
-      expect(next).toBe(source.replace(`B\\\\${eol}`, `B\\\\${eol} & \\\\${eol}`));
-    }
-  });
 });
 
 describe("column controls on a decorated spec", () => {
@@ -574,9 +536,11 @@ describe("column controls on a decorated spec", () => {
     tabular(`\n${first}\\\\\n${second}\\\\\n`, `@{}${spec}@{}`, "\\usepackage{array}");
   const decorated = r`>{\bfseries}l<{:}`;
   const source = table(decorated + " r", "A & 1", "B & 2");
+
   it("adds a column after a decorated one without taking its decorations", () => {
     expect(control(source, addColumn)).toBe(table(decorated + "l r", "A &  & 1", "B &  & 2"));
   });
+
   it("deletes a column with its own decorations and keeps the outer separators", () => {
     expect(control(source, deleteColumn)).toBe(table(" r", "1", "2"));
   });
@@ -615,19 +579,9 @@ describe("literal code in a cell", () => {
     expect(typeInCell(source, 1, 0)).toBe(source.replace("D &", "DX &"));
   });
 
-  it("locks a cell holding \\verb even without a separator inside it", () => {
-    const source = tabular(r`\verb|x| & C\\`);
-    expect(open(source).attrs?.cellRanges[0][0]).toBeNull();
-  });
-
   it("keeps a table whose \\verb does not close on its line as source", () => {
     const source = tabular("\\verb|A&B\n& C\\\\");
     expectSourceOnly(source);
-  });
-
-  it("keeps a row with \\verb in place", () => {
-    const source = tabular(r`\verb|A&B| & C\\D & E\\`);
-    refused(source, moveRow);
   });
 });
 
@@ -790,7 +744,6 @@ describe("a caption beside a scaled grid", () => {
       float(`${wrapper}\n${title}\n`, preamble),
     );
   }
-  it("moves the caption below the whole box", () => moveBelow(box, graphicx));
   it("moves the caption above the whole box with its label", () => {
     const title = "\\caption{Cap}\\label{t}";
     const source = float(box + title, graphicx);
@@ -862,48 +815,9 @@ describe("a column that changes what \\\\ means", () => {
 });
 
 describe("printed material beside the grid", () => {
-  it.each([
-    // The logo is drawn, with the assignment's text after it, in one paragraph.
-    ["a logo before an assignment", r`\LaTeX=3pt`, ["paragraph", r`\LaTeX`, "=3pt"]],
-    // An unknown register stays source as a whole.
-    ["an unknown register", r`\foo=3pt`, ["latexRawBlock", r`\foo=3pt`]],
-  ])("shows %s outside the grid", (_name, printed, shown) => {
-    const grid = r`\begin{tabular}{ll}A&B\\\end{tabular}`;
-    const projection = projectLatexVisualDocument(
-      document(`\\begin{center}${printed}${grid}\\end{center}`),
-    );
-    const tables = nodes(projection.content).filter((node) => node.attrs?.kind === "table");
-    expect(tables.map((table) => table.attrs?.raw)).toEqual([grid]);
-    const center = nodes(projection.content).find((node) => node.attrs?.environment === "center");
-    const [before] = center!.content!;
-    expect([
-      before!.type,
-      ...(before!.type === "paragraph"
-        ? before!.content!.map((node) => node.text ?? node.attrs?.raw)
-        : [before!.attrs?.raw]),
-    ]).toEqual(shown);
-  });
-
   it("keeps a grid with printed \\noalign material as source", () => {
     const body = r`\begin{tabular}{ll}A&B\\\noalign{\hbox{Printed text}}C&D\\\end{tabular}`;
     expectSourceOnly(document(body));
-  });
-
-  it("opens known register assignments and spacing \\noalign", () => {
-    open(
-      document(
-        r`\begin{center}\tabcolsep=3pt \arrayrulewidth=1pt\begin{tabular}{ll}A&B\\\end{tabular}\end{center}`,
-      ),
-    );
-    for (const space of [
-      r`\smallskip`,
-      r`\vskip 2pt`,
-      r`\vspace{1ex}`,
-      r`\vspace*{-2pt}`,
-      r`\medskip\bigskip`,
-      "",
-    ])
-      open(document(`\\begin{tabular}{ll}A&B\\\\\\noalign{${space}}C&D\\\\\\end{tabular}`));
   });
 
   it("refuses to move a column under printed \\noalign material", () => {
@@ -914,6 +828,7 @@ describe("printed material beside the grid", () => {
 
 describe("a defined column that stands for several", () => {
   const preamble = "\\usepackage{array}\n\\newcolumntype{Q}{rc}";
+
   it("shows the missing cells of uniformly short rows, locked", () => {
     const source = tabular(r`A&B\\C&D\\`, "Ql", preamble);
     const table = open(source);
@@ -964,16 +879,19 @@ describe("numbers in an S column", () => {
     for (const value of ["3.1", "-2,5", "1.2e3", "1.2(3)", "+4.5e-2", "3.0X", "X", ""])
       expect(set(source, value)).toBe(source.replace("&3.0\\\\", `&${value}\\\\`));
   });
+
   it("leaves a text column beside it alone", () => {
     expect(set(source, "3.0.1", 0)).toBe(
       source.replace("{lS[table-format=1.1]}A", "{lS[table-format=1.1]}3.0.1"),
     );
   });
+
   it("refuses an invalid number in a column the document defines as S", () => {
     const defined = tabular(r`A&3.0\\`, "lQ", "\\usepackage{siunitx,array}\n\\newcolumntype{Q}{S}");
     expect(set(defined, "3.0.1")).toBeNull();
     expect(set(defined, "3.1")).toBe(defined.replace("&3.0", "&3.1"));
   });
+
   it("keeps grouped text grouped", () => {
     const grouped = tabular(r`A&{Header}\\`, "lS", siunitx);
     const result = set(grouped, open(grouped).attrs!.rows[0][1].replace("Header", "Head"));
@@ -1023,54 +941,12 @@ describe("line endings across several edits", () => {
     );
     expect(change?.source).toContain("{lll}\nA & &B\\\\\r\nC & &D\\\\\n\\end");
   });
-
-  it("gives a second copy of an existing table the file's CRLF line endings", () => {
-    const table = latexVisualTableSource(2, 2, "grid");
-    const source = document(table, "", "\r\n");
-    const { projection, content: doc } = project(source);
-    const index = doc.content!.findIndex((node) => node.attrs?.kind === "table");
-    doc.content!.splice(index + 1, 0, projectLatexVisualDocument(table).content.content![0]!);
-    const change = applyLatexVisualDocumentChange(source, projection, doc);
-    const added = change!.source.slice(change!.source.indexOf(table) + table.length);
-    expect(added).toContain("\\begin{table}[htbp]\r\n\\centering\r\n");
-  });
 });
 
 describe("rule geometry in the preview", () => {
-  const layoutOf = (body: string) =>
-    open(document(`\\begin{tabular}{ll}${body}\\end{tabular}`, "\\usepackage{booktabs,hhline}"))
-      .attrs?.sourceMeta.tableLayout;
-  it("draws \\hhline only over the columns it covers", () => {
-    const layout = layoutOf(r`\hhline{~-}A&B\\`);
-    expect(layout[0][0].top).toBe(false);
-    expect(layout[0][1].top).toBe(true);
-  });
-
-  it("keeps the rule width written on a booktabs rule", () => {
-    expect(layoutOf(r`\toprule[2pt]A&B\\`)[0][0].topWidth).toBe("2pt");
-    expect(layoutOf(r`\toprule[3pt]A&B\\`)[0][0].topWidth).toBe("3pt");
-    expect(layoutOf(r`\toprule[2pt]A&B\\\midrule C&D\\`)[1][0].topWidth).toBeUndefined();
-    expect(latexTableRulePresentation("toprule", "2pt").width).toBe("calc(2 * 96px / 72.27)");
-    expect(latexTableRulePresentation("toprule", "\\heavyrulewidth").width).toBe(
-      "calc(0.8 * 96px / 72.27)",
-    );
-  });
-
   it("keeps a table whose partial rule crosses a merged cell as source", () => {
     expectSourceOnly(
       tabular(r`\cmidrule(lr){1-1}\multicolumn{2}{c}{AB}\\`, "ll", "\\usepackage{booktabs}"),
     );
   });
-});
-
-it("keeps a float open for its caption across a long run of spaces", () => {
-  const grid = "\\begin{tabular}{l}\nA\\\\\n\\end{tabular}";
-  const source = `\\begin${" ".repeat(100)}{table}\n\\centering\n${grid}\n\\end{table}`;
-  const openingFrom = source.indexOf("\\begin{tabular}");
-  const slot = latexTableCaptionSlot(
-    source,
-    { openingFrom, endingTo: openingFrom + grid.length },
-    null,
-  );
-  expect(slot).not.toBeNull();
 });

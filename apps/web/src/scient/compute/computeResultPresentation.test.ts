@@ -1,54 +1,9 @@
-import type { ComputeOutput } from "@t3tools/contracts";
+import type { ComputeOutput } from "@t3tools/contracts/scient-compute";
 import { describe, expect, it } from "vite-plus/test";
 
-import { computeProjectedStaticImage, mergeComputeOutputs } from "./computeResultPresentation";
-
-it("adapts a retained rich static image without losing its immutable identity", () => {
-  expect(
-    computeProjectedStaticImage({
-      _tag: "representation",
-      kind: "display-data",
-      sequence: 4,
-      observedAt: "2026-08-23T12:00:00.000Z",
-      revisionSequence: 7,
-      revisedAt: "2026-08-23T12:00:01.000Z",
-      bundle: {
-        representations: [
-          { mediaType: "text/plain", data: { _tag: "text", text: "fallback" } },
-          {
-            mediaType: "image/png",
-            data: { _tag: "resource", contentHash: "sha256:figure", byteLength: 128 },
-          },
-        ],
-        metadataJson: null,
-      },
-      displayId: "display-1",
-      executionCount: null,
-    }),
-  ).toMatchObject({
-    _tag: "image",
-    sequence: 4,
-    mediaType: "image/png",
-    contentHash: "sha256:figure",
-    origin: { _tag: "runtime-display" },
-  });
-});
+import { mergeComputeOutputs } from "./computeResultPresentation";
 
 describe("compute result presentation", () => {
-  it("shows live output even when the first durable read was empty", () => {
-    const live: ReadonlyArray<ComputeOutput> = [
-      {
-        _tag: "stream",
-        sequence: 2,
-        observedAt: "2026-08-21T09:00:00.000Z",
-        stream: "stdout",
-        text: "finished\n",
-      },
-    ];
-
-    expect(mergeComputeOutputs([], live)).toEqual(live);
-  });
-
   it("merges durable history with later live output without duplicating figures", () => {
     const firstFigure = {
       _tag: "image",

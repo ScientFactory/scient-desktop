@@ -4,7 +4,7 @@ import type {
   ConversationImportId,
   ScientConversationImportConfirmRequest,
   ScientConversationImportCreateUploadRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
 
 import type { PreparedConnection } from "../connection/model.ts";
 

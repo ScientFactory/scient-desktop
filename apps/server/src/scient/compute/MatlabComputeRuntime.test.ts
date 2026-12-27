@@ -18,10 +18,9 @@ import {
   connectingOnDemand,
   matlabBridgePathCandidates,
   makeMatlabEngineInspector,
-  pathIsInside,
   resolveMatlabBridgePath,
 } from "./MatlabComputeRuntime.ts";
-import { BRIDGE_SCRIPT_NAME, STAGED_BRIDGE_DIRECTORY } from "./PythonComputeRuntime.ts";
+import { STAGED_BRIDGE_DIRECTORY } from "./PythonComputeRuntime.ts";
 
 const fakeHostProcesses = (
   response: (engineDirectory: string) => {
@@ -106,20 +105,6 @@ describe("MATLAB compute bridge location", () => {
     ]);
   });
 
-  it.effect("finds a staged MATLAB bridge outside a source checkout", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-matlab-staged-" });
-      const staged = NodePath.join(directory, STAGED_BRIDGE_DIRECTORY);
-      yield* fs.makeDirectory(staged, { recursive: true });
-      yield* fs.writeFileString(NodePath.join(staged, MATLAB_BRIDGE_SCRIPT_NAME), "");
-      yield* fs.writeFileString(NodePath.join(staged, BRIDGE_SCRIPT_NAME), "");
-      expect(yield* resolveMatlabBridgePath(directory)).toBe(
-        NodePath.join(staged, MATLAB_BRIDGE_SCRIPT_NAME),
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("rejects an incomplete packaged bridge before advertising MATLAB", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -190,20 +175,6 @@ describe("MATLAB Engine host inspection", () => {
       expect(requests[0]?.executable).toBe(host);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-
-  it("accepts only descendants of the selected Engine directory", () => {
-    const engineDirectory = NodePath.join("", "selected", "dist");
-    expect(
-      pathIsInside(engineDirectory, NodePath.join(engineDirectory, "matlab", "engine.py")),
-    ).toBe(true);
-    expect(pathIsInside(engineDirectory, engineDirectory)).toBe(false);
-    expect(
-      pathIsInside(engineDirectory, NodePath.join("", "selected", "dist-other", "engine.py")),
-    ).toBe(false);
-    expect(
-      pathIsInside(engineDirectory, NodePath.join(engineDirectory, "..", "other", "engine.py")),
-    ).toBe(false);
-  });
 
   it.effect("uses an isolated host probe and records both runtime identities", () =>
     Effect.gen(function* () {

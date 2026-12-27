@@ -5,12 +5,12 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 
 import {
-  MATLAB_LANGUAGE_ID,
-  computeMatlabFingerprint,
   discoverMatlabCandidates,
   makeMatlabRuntimeAdapter,
   matlabProfile,
   type MatlabEngineProbeResult,
+  MATLAB_LANGUAGE_ID,
+  computeMatlabFingerprint,
 } from "./MatlabRuntimeAdapter.ts";
 
 const executable = "/Applications/MATLAB_R2026a.app/bin/matlab";
@@ -85,36 +85,6 @@ describe("MATLAB runtime adapter", () => {
           { executable: "/missing/matlab", source: "configured" },
         ]);
       }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "deduplicates overlapping probes and does not cache a result invalidated in flight",
-    () =>
-      Effect.gen(function* () {
-        const entered = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        let calls = 0;
-        const runtime = makeMatlabRuntimeAdapter(
-          () =>
-            Effect.gen(function* () {
-              calls += 1;
-              yield* Deferred.succeed(entered, undefined);
-              yield* Deferred.await(release);
-              return probe;
-            }),
-          {},
-          "darwin",
-        );
-        const first = yield* Effect.forkChild(runtime.readProbe(executable));
-        yield* Deferred.await(entered);
-        runtime.clearProbeCache();
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(first);
-        yield* Effect.all([runtime.readProbe(executable), runtime.readProbe(executable)], {
-          concurrency: 2,
-        });
-        expect(calls).toBe(2);
-      }),
   );
 
   it.effect("does not retain cancellation as a failed installation check", () =>

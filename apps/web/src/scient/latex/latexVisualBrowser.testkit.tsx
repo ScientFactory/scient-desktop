@@ -9,6 +9,12 @@ import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./lat
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
 
+/**
+ * For waits whose condition usually holds within a frame of the act: Visual's focus, saves and
+ * loading. The default 50 ms between checks was most of the time of a file with many mounts.
+ */
+export const SOON = { interval: 5 } as const;
+
 type VisualOptions = {
   width?: number;
   height?: number;
@@ -71,7 +77,9 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
     stack.defer(() => clearTypingDraft(draftKey));
   } else {
     clearVisualDraft(draftKey);
-    await page.viewport(...(options.viewport ?? [1400, 900]));
+    const [width, height] = options.viewport ?? [1400, 900];
+    if (window.innerWidth !== width || window.innerHeight !== height)
+      await page.viewport(width, height);
     container.style.width = `${options.width ?? 1200}px`;
     container.style.height = `${options.height ?? 900}px`;
   }
@@ -110,7 +118,7 @@ async function waitForEditor(container: HTMLElement, readiness: VisualOptions["r
       .poll(() => {
         mounted = readMountedLatexVisualTestEditor(container);
         return !!mounted && mounted.view.dom.dataset.latexLoading === undefined;
-      })
+      }, SOON)
       .toBe(true);
     return mounted!;
   }
@@ -123,14 +131,18 @@ async function waitForEditor(container: HTMLElement, readiness: VisualOptions["r
       const found = read();
       expect(found).toBeTruthy();
       return found!;
-    });
+    }, SOON);
   } else {
-    await expect.poll(read).toBeTruthy();
+    await expect.poll(read, SOON).toBeTruthy();
     editor = read()!;
   }
+  // Tiptap creates the editor one timer after it mounts, and Visual then places the first caret.
   await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
+    .poll(() => editor.isInitialized && !editor.view.dom.hasAttribute("data-latex-loading"), {
+      ...SOON,
+      timeout: 15000,
+    })
+    .toBe(true);
   return editor;
 }
 

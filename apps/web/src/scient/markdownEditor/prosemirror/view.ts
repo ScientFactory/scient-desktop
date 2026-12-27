@@ -1,8 +1,4 @@
-import type {
-  MarkdownDocumentMode,
-  MarkdownSaveIntent,
-  MarkdownExternalUpdate,
-} from "@scientfactory/scient-markdown";
+import type { MarkdownDocumentMode, MarkdownExternalUpdate } from "@scientfactory/scient-markdown";
 import * as Schema from "effect/Schema";
 import { markdownLinkAtPosition, selectedMarkdownLink } from "./links";
 import { closeHistory, redoDepth, undoDepth } from "prosemirror-history";
@@ -28,8 +24,6 @@ import type { ScientRichFenceContextMenuHandler } from "~/scient/presentation/Ri
 import {
   ScientProseMirrorSession,
   scientMarkdownTransactionOriginKey,
-  type ScientExternalSourceResult,
-  type ScientExternalConflictResolution,
   type ScientMarkdownTransactionOrigin,
   type ScientMarkdownPendingWriteback,
   type ScientProseMirrorSessionOptions,
@@ -50,9 +44,8 @@ import type {
   ScientMarkdownImageNodeViewRegistration,
 } from "../nodes/imageNodeView";
 import type { MarkdownDocumentFont } from "../documentFont";
+import { documentFontEditable, documentFontOf } from "./frontMatterFont";
 import {
-  documentFontEditable,
-  documentFontOf,
   filterScientMarkdownSlashCommands,
   runScientMarkdownCommand,
   runScientMarkdownDocumentFont,
@@ -222,11 +215,7 @@ export interface ScientMarkdownEditorViewOptions extends Pick<
   readonly mode?: MarkdownDocumentMode;
   readonly ariaLabel: string;
   /** Passed to the session as is; `change` has the exact patches and the history intent. */
-  readonly onUserSourceChange?: (
-    source: string,
-    intent: MarkdownSaveIntent | null,
-    change: ScientUserSourceChange,
-  ) => void;
+  readonly onUserSourceChange?: (source: string, change: ScientUserSourceChange) => void;
   readonly onWritebackRefusal?: (pending: ScientMarkdownPendingWriteback | null) => void;
   readonly onLocalHeadingOpened?: () => void;
   readonly onOpenLink?: ScientMarkdownLinkOpenHandler;
@@ -239,7 +228,6 @@ export interface ScientMarkdownEditorViewOptions extends Pick<
   readonly showFootnoteContextMenu?: ScientMarkdownFootnoteContextMenuHandler;
   readonly showRichFenceContextMenu?: ScientRichFenceContextMenuHandler;
   readonly showTableContextMenu?: ScientMarkdownTableContextMenuHandler;
-  readonly onSelectionSourceOffsetChange?: (sourceOffset: number) => void;
   readonly resolveImageSource?: ScientMarkdownImageSourceResolver;
   readonly imageOptions?: Omit<
     ScientMarkdownImageNodeViewOptions,
@@ -582,8 +570,6 @@ export class ScientMarkdownEditorView {
   private readonly imageUploads = new Map<string, ImageUploadEntry>();
   private linkEditRequest = 0;
   private wikiLinkEditRequest = 0;
-  private lastPublishedSelectionSourceOffset: number | null = null;
-  private selectionSyncSuppressed = false;
   private snapshotVersion = 0;
   private snapshot: ScientMarkdownEditorSnapshot;
 
@@ -654,7 +640,7 @@ export class ScientMarkdownEditorView {
       else this.acceptsInput = false;
     }
     if (view) setLazyViewportActive(view, active);
-    if (active && this.snapshotStale) this.publishSnapshot(false);
+    if (active && this.snapshotStale) this.publishSnapshot();
     // Uploads that finished while hidden go in now, at their placeholders as since mapped.
     if (active)
       for (const entry of this.imageUploads.values())
@@ -1027,8 +1013,7 @@ export class ScientMarkdownEditorView {
     if (this.editorView !== null) return this.editorView;
     this.editorView = new EditorView(element, this.directProps());
     // The snapshot published below picks up any history change made since construction.
-    this.releaseHistory ??=
-      this.options.history?.subscribe(() => this.publishSnapshot(false)) ?? null;
+    this.releaseHistory ??= this.options.history?.subscribe(() => this.publishSnapshot()) ?? null;
     // Observer reports arrive asynchronously, so a dormant mount is marked before any of them.
     if (!this.active) setLazyViewportActive(this.editorView, false);
     this.keyboardStatus = document.createElement("span");
@@ -1135,7 +1120,7 @@ export class ScientMarkdownEditorView {
     const selection = this.editorView?.state.selection;
     if (!modeIsEditable(this.mode) || !(selection instanceof TextSelection)) return false;
     this.linkEditRequest += 1;
-    this.publishSnapshot(false);
+    this.publishSnapshot();
     return true;
   }
 
@@ -1174,20 +1159,6 @@ export class ScientMarkdownEditorView {
     this.publishSnapshot();
   }
 
-  replaceUserSource(source: string): void {
-    const wasEmpty = this.editorView ? documentIsEmpty(this.editorView.state.doc) : true;
-    this.invalidateImageEditing();
-    const state = this.session.replaceUserSource(source);
-    this.editorView?.updateState(state);
-    this.refreshImageContexts();
-    this.refreshFootnoteNodeViews();
-    if (wasEmpty !== documentIsEmpty(state.doc)) {
-      this.syncViewProps();
-    }
-    this.slashActiveIndex = 0;
-    this.publishSnapshot(false);
-  }
-
   /**
    * Takes back the refused edits the rich view holds, showing the text as it was before the first
    * of them (the draft never had them). With a shared history there is no ProseMirror undo to roll
@@ -1200,7 +1171,7 @@ export class ScientMarkdownEditorView {
     this.refreshImageContexts();
     this.refreshFootnoteNodeViews();
     this.syncViewProps();
-    this.publishSnapshot(false);
+    this.publishSnapshot();
     return true;
   }
 
@@ -1214,11 +1185,7 @@ export class ScientMarkdownEditorView {
     this.refreshImageContexts();
     this.refreshFootnoteNodeViews();
     this.syncViewProps();
-    this.publishSnapshot(false);
-  }
-
-  confirmSave(intent: MarkdownSaveIntent, revision: string): void {
-    this.session.confirmSave(intent, revision);
+    this.publishSnapshot();
   }
 
   synchronizePersistence(snapshot: ScientProseMirrorSession["session"]): void {
@@ -1228,7 +1195,7 @@ export class ScientMarkdownEditorView {
     this.refreshImageContexts();
     this.refreshFootnoteNodeViews();
     this.syncViewProps();
-    this.publishSnapshot(false);
+    this.publishSnapshot();
   }
 
   /**
@@ -1265,54 +1232,7 @@ export class ScientMarkdownEditorView {
     this.refreshImageContexts();
     this.refreshFootnoteNodeViews();
     this.syncViewProps();
-    this.publishSnapshot(false);
-  }
-
-  /** A save intent for the current draft against the current baseline revision. */
-  createSaveIntent(): MarkdownSaveIntent | null {
-    return this.session.createSaveIntent();
-  }
-
-  receiveExternalSource(input: {
-    readonly source: string;
-    readonly revision: string;
-  }): ScientExternalSourceResult {
-    const result = this.session.receiveExternalSource(input);
-    if (result === "adopted") {
-      this.invalidateImageEditing();
-      this.editorView?.updateState(this.session.state);
-      this.refreshImageContexts();
-      this.refreshFootnoteNodeViews();
-      this.syncViewProps();
-      this.slashActiveIndex = 0;
-      this.publishSnapshot(false);
-    }
-    return result;
-  }
-
-  resolveExternalConflict(resolution: ScientExternalConflictResolution): void {
-    if (resolution === "disk") this.invalidateImageEditing();
-    const state = this.session.resolveExternalConflict(resolution);
-    this.editorView?.updateState(state);
-    this.refreshImageContexts();
-    this.refreshFootnoteNodeViews();
-    this.syncViewProps();
-    this.publishSnapshot(false);
-  }
-
-  /** Adopt a complete disk snapshot as the CAS baseline without replacing the local document. */
-  rebaseLocalChanges(input: { readonly source: string; readonly revision: string }): void {
-    this.session.rebaseLocalChanges(input);
-  }
-
-  discardLocalChanges(input: { readonly source: string; readonly revision: string }): void {
-    this.invalidateImageEditing();
-    const state = this.session.discardLocalChanges(input);
-    this.editorView?.updateState(state);
-    this.refreshImageContexts();
-    this.refreshFootnoteNodeViews();
-    this.syncViewProps();
-    this.publishSnapshot(false);
+    this.publishSnapshot();
   }
 
   private resultReferencesOf(state: EditorState): ReadonlyArray<EditorResultReference> {
@@ -1583,13 +1503,13 @@ export class ScientMarkdownEditorView {
   acknowledgeWikiLinkEditRequest(request: number): void {
     if (request === 0 || request !== this.wikiLinkEditRequest) return;
     this.wikiLinkEditRequest = 0;
-    this.publishSnapshot(false);
+    this.publishSnapshot();
   }
 
   acknowledgeLinkEditRequest(request: number): void {
     if (request === 0 || request !== this.linkEditRequest) return;
     this.linkEditRequest = 0;
-    this.publishSnapshot(false);
+    this.publishSnapshot();
   }
 
   executeBlock(action: ScientMarkdownBlockAction): boolean {
@@ -1620,29 +1540,6 @@ export class ScientMarkdownEditorView {
       dom.scrollIntoView({ block: "start" });
     }
     view.focus();
-    return true;
-  }
-
-  navigateToSourceOffset(sourceOffset: number): boolean {
-    const view = this.editorView;
-    const nodePosition = this.session.documentPositionForSourceOffset(sourceOffset);
-    if (!view || nodePosition === null) return false;
-    const selectionPosition = Math.min(nodePosition + 1, view.state.doc.content.size);
-    this.selectionSyncSuppressed = true;
-    try {
-      view.dispatch(
-        view.state.tr
-          .setSelection(Selection.near(view.state.doc.resolve(selectionPosition), 1))
-          .setMeta(scientMarkdownTransactionOriginKey, "system")
-          .setMeta("addToHistory", false),
-      );
-    } finally {
-      this.selectionSyncSuppressed = false;
-    }
-    const dom = view.nodeDOM(nodePosition);
-    if (dom instanceof HTMLElement && typeof dom.scrollIntoView === "function") {
-      dom.scrollIntoView({ block: "center" });
-    }
     return true;
   }
 
@@ -2421,7 +2318,7 @@ export class ScientMarkdownEditorView {
     if (action === "edit") {
       if (request.kind === "wiki-link") this.wikiLinkEditRequest += 1;
       else this.linkEditRequest += 1;
-      this.publishSnapshot(false);
+      this.publishSnapshot();
     }
   }
 
@@ -2783,7 +2680,7 @@ export class ScientMarkdownEditorView {
     };
   }
 
-  private publishSnapshot(syncSelection = true): void {
+  private publishSnapshot(): void {
     // A document change can remove the field being composed in; its `compositionend` never comes.
     if (this.dropEndedFieldComposition()) this.scheduleCompositionSettled();
     // A hidden view publishes once when shown, not on every catch-up step.
@@ -2795,12 +2692,6 @@ export class ScientMarkdownEditorView {
     this.snapshotVersion += 1;
     this.snapshot = this.createSnapshot();
     this.listeners.forEach((listener) => listener());
-    if (!syncSelection || this.selectionSyncSuppressed) return;
-    const state = this.editorView?.state ?? this.session.state;
-    const sourceOffset = this.session.sourceOffsetForDocumentPosition(state.selection.head);
-    if (sourceOffset === null || sourceOffset === this.lastPublishedSelectionSourceOffset) return;
-    this.lastPublishedSelectionSourceOffset = sourceOffset;
-    this.options.onSelectionSourceOffsetChange?.(sourceOffset);
   }
 
   private slashQuery(): string | null {
@@ -2828,7 +2719,7 @@ export class ScientMarkdownEditorView {
   setLibraryCitations(candidates: ReadonlyArray<LibraryCitationCandidate>): void {
     if (candidates === this.citationCandidates) return;
     this.citationCandidates = candidates;
-    this.publishSnapshot(false);
+    this.publishSnapshot();
   }
 
   private openCitation(position: number, at: ScientMarkdownCitationOpenRequest["at"]): boolean {
@@ -2895,13 +2786,13 @@ export class ScientMarkdownEditorView {
       const direction = event.key === "ArrowDown" ? 1 : -1;
       this.citationActiveIndex =
         (this.citationActiveIndex + direction + menu.items.length) % menu.items.length;
-      this.publishSnapshot(false);
+      this.publishSnapshot();
       return true;
     }
     if (event.key === "Escape") {
       event.preventDefault();
       this.citationDismissedFrom = menu.query.from;
-      this.publishSnapshot(false);
+      this.publishSnapshot();
       return true;
     }
     if (event.key !== "Enter" && event.key !== "Tab") return false;
@@ -2949,6 +2840,8 @@ export class ScientMarkdownEditorView {
       event.preventDefault();
       return true;
     }
+    // The sequence above leaves AltGraph and dead keys to typing. Firefox on macOS reports
+    // AltGraph with every Option key press, so these still answer Option+Up and the like.
     if (matchesScientMarkdownShortcut(event, "find")) {
       event.preventDefault();
       this.requestFind();

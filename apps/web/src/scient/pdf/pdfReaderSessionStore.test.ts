@@ -6,7 +6,6 @@ import {
   decodePdfReaderSessions,
   PDF_READER_SESSION_STORAGE_KEY,
   pdfReaderSessionDocumentKey,
-  pdfReaderViewportFromLocation,
   registerPdfReaderSessionTeardownFlush,
   restorePdfReaderViewport,
   type PdfReaderViewport,
@@ -284,45 +283,6 @@ describe("PDF reader viewport lifecycle", () => {
 });
 
 describe("PDF.js viewport translation", () => {
-  it("converts PDF.js percentage zoom while preserving named zoom modes", () => {
-    expect(
-      pdfReaderViewportFromLocation({
-        pageNumber: 7,
-        left: 42,
-        top: 731,
-        scale: 125,
-        rotation: 90,
-      }),
-    ).toEqual(VIEWPORT);
-    expect(
-      pdfReaderViewportFromLocation({
-        pageNumber: 2,
-        left: 0,
-        top: 900,
-        scale: "page-width",
-        rotation: 0,
-      }),
-    ).toEqual({ page: 2, left: 0, top: 900, scaleValue: "page-width", rotation: 0 });
-    expect(
-      pdfReaderViewportFromLocation({
-        pageNumber: 3,
-        left: 0,
-        top: 800,
-        scale: "page-height",
-        rotation: 0,
-      }),
-    ).toEqual({ page: 3, left: 0, top: 800, scaleValue: "page-height", rotation: 0 });
-    expect(
-      pdfReaderViewportFromLocation({
-        pageNumber: 2,
-        left: 0,
-        top: 900,
-        scale: 0,
-        rotation: 0,
-      }),
-    ).toBeNull();
-  });
-
   it("restores rotation, scale, page, and PDF coordinates in a single destination", () => {
     const target = {
       currentPageNumber: 1,

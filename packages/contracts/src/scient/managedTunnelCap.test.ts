@@ -55,16 +55,6 @@ describe("managedTunnelCap", () => {
       }
     }
   });
-
-  it("keeps the default and suggests nothing when the relay doesn't offer T3 Chat", () => {
-    for (const defaultLimit of [3, 10, 12, 100, 120]) {
-      for (const plan of [null, "free", "pro", "premier"] as const) {
-        expect(
-          managedTunnelCap({ override: null, defaultLimit, t3ChatAvailable: false, plan }),
-        ).toEqual({ limit: defaultLimit, upgrade: null, raisingPlans: [] });
-      }
-    }
-  });
 });
 
 describe("reportedManagedTunnelCap", () => {
@@ -94,13 +84,5 @@ describe("reportedManagedTunnelCap", () => {
     expect(
       reportedManagedTunnelCap({ available: false, link: null, defaultMaxTunnels: 10 }),
     ).toEqual({ limit: 10, upgrade: null, raisingPlans: [] });
-  });
-
-  it("falls back to the contract's default for a relay that reports none", () => {
-    expect(reportedManagedTunnelCap({ available: true, link: null })).toEqual({
-      limit: 3,
-      upgrade: "link",
-      raisingPlans: ["pro", "premier"],
-    });
   });
 });

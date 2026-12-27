@@ -3,7 +3,7 @@ import type {
   NotebookEdit,
   NotebookEditResult,
   NotebookView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientNotebook";
 import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 import { describe, expect, it, vi } from "vite-plus/test";
 

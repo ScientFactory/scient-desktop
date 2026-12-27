@@ -1,4 +1,4 @@
-import type { LiveVoicePhase } from "@t3tools/contracts";
+import type { LiveVoicePhase } from "@t3tools/contracts/scient/liveVoice";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { AudioLinesIcon, CircleAlertIcon, MicIcon, MicOffIcon, PhoneOffIcon } from "lucide-react";
 

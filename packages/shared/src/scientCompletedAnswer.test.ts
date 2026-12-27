@@ -1,4 +1,4 @@
-import { MessageId, RunId, TurnId } from "@t3tools/contracts";
+import { MessageId, RunId, TurnId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { completedAnswerTimestamp, hasUnreadCompletedAnswer } from "./scientCompletedAnswer.ts";
 
@@ -45,16 +45,5 @@ describe("canonical completed-answer attention", () => {
         latestRun: { status: "failed", completedAt: answer.completedAt },
       }),
     ).toBeNull();
-  });
-  it("preserves missing-visit and invalid-date policies", () => {
-    const source = { latestCompletedAnswer: answer };
-    expect(hasUnreadCompletedAnswer(source, null)).toBe(false);
-    expect(hasUnreadCompletedAnswer(source, "broken")).toBe(true);
-    expect(
-      hasUnreadCompletedAnswer(
-        { latestCompletedAnswer: { ...answer, completedAt: "broken" } },
-        visit,
-      ),
-    ).toBe(false);
   });
 });

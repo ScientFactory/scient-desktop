@@ -24,7 +24,7 @@ import {
   type ScientCitationStyleSummary,
   type ScientCitationStylesResult,
   type ScientProjectCitationStyle,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientBibliography";
 import * as Schema from "effect/Schema";
 
 import { isNodeError } from "../workspace/WorkspaceFileErrors.ts";

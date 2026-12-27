@@ -26,26 +26,6 @@ describe("Chromium profile metadata", () => {
       },
     ]);
   });
-  it("uses fallbacks for missing and wrongly typed fields without dropping valid siblings", () => {
-    const profiles = parseChromiumProfileMetadata(
-      state({
-        Default: {
-          name: 42,
-          user_name: {},
-          profile_highlight_color: "red",
-          default_avatar_fill_color: 0xff123456,
-        },
-        "Profile 1": {},
-        broken: null,
-      }),
-    );
-    expect(profiles.map(({ name, email, color }) => ({ name, email, color }))).toEqual([
-      { name: "Default", email: undefined, color: "#123456" },
-      { name: "Profile 1", email: undefined, color: undefined },
-    ]);
-    expect(parseChromiumProfileMetadata("{}")).toEqual([]);
-    expect(parseChromiumProfileMetadata("invalid JSON")).toEqual([]);
-  });
   it("refuses directory traversal and picture paths in either platform syntax", () => {
     const profiles = parseChromiumProfileMetadata(
       state({

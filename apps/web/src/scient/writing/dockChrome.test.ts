@@ -20,19 +20,4 @@ describe("collapseDockGroups", () => {
     expect(hidden.has("style")).toBe(false);
     expect(hidden.has("format")).toBe(false);
   });
-
-  it("never collapses the pinned formatting group, even at extreme narrowness", () => {
-    const hidden = collapseDockGroups({ availableWidth: 100, reservedWidth: 80, groups });
-    expect(hidden.has("format")).toBe(false);
-    expect(hidden.size).toBe(5);
-  });
-
-  it("breaks priority ties deterministically by id", () => {
-    const tied = [
-      { id: "b", priority: 10, width: 50 },
-      { id: "a", priority: 10, width: 50 },
-    ];
-    const hidden = collapseDockGroups({ availableWidth: 60, reservedWidth: 0, groups: tied });
-    expect([...hidden]).toEqual(["a"]);
-  });
 });

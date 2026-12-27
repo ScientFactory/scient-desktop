@@ -1,10 +1,6 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  ProjectReadFileError,
-  type ProjectReadFileResult,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -29,7 +25,7 @@ const state = vi.hoisted(() => ({
   assetUrl: { _tag: "Loading" } as TestAssetUrl,
   assetUrlForRevision: null as ((revision: string | null | undefined) => TestAssetUrl) | null,
   assetRenewed: null as TestAssetUrl | null,
-  assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
+  assetResources: [] as Array<import("@t3tools/contracts/assets").AssetResource>,
   mintUrl: vi.fn<() => Promise<string | null>>(),
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
@@ -85,7 +81,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   useAssetUrlRefresh: () => state.mintUrl,
   useAssetUrlState: (
     _environmentId: unknown,
-    resource: import("@t3tools/contracts").AssetResource | null,
+    resource: import("@t3tools/contracts/assets").AssetResource | null,
     revision?: string | null,
   ) => {
     const key = JSON.stringify([resource, revision]);
@@ -940,6 +936,8 @@ describe("an open Markdown document's two views", () => {
       await expect.poll(renderedText).toContain(needle + typed + token);
     }
     await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+    // Source can show the text before the switch places its caret, which would undo a click.
+    await expect.poll(() => paired()?.dataset.activeView).toBe("source");
     for (const [index, { needle, typed }] of steps.entries())
       await expect.poll(() => sourceRoot().textContent).toContain(`${needle}${typed}Wv${index}V`);
 

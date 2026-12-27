@@ -9,7 +9,7 @@ import {
   FeedbackReport,
   FeedbackReportId,
   FeedbackReportStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/feedback";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

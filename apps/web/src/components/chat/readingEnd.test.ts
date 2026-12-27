@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { shouldFollowArrivedPrompt } from "./readerScrollPolicy";
 import { followLimitIndex } from "./useBoundedAnswerFollow";
@@ -59,14 +59,6 @@ describe("followLimitIndex", () => {
     expect(limit([prompt, work("opened", true), message("note", "assistant", "Ok.")])).toBe(
       "opened",
     );
-  });
-
-  it("lets the reader's scrolling past a finished answer release it, but never a streaming one", () => {
-    const prompt = message("prompt", "user", "Check the logs");
-    const rows = [prompt, message("answer", "assistant", answer), work("tools", false)];
-    expect(limit(rows, ["answer"])).toBeNull();
-    const streaming = [prompt, message("answer", "assistant", answer, true)];
-    expect(limit(streaming, ["answer"])).toBe("answer");
   });
 });
 

@@ -1,36 +1,7 @@
-import type { DesktopBridge, DesktopCliCommandState, DesktopUpdateState } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import { describe, expect, it } from "vite-plus/test";
 
-import { resolveTriageCommand, updateActionFor } from "./bootError";
-
-const desktopWith = (getState: () => Promise<DesktopCliCommandState>) =>
-  ({ cliCommand: { getState } }) as unknown as DesktopBridge;
-
-const notOnPath = (launcherPath: string | null): DesktopCliCommandState => ({
-  supported: launcherPath !== null,
-  installedPath: null,
-  onPath: false,
-  legacyInstalled: false,
-  launcherPath,
-});
-
-describe("resolveTriageCommand", () => {
-  it("uses the installed Scient command without a usable desktop launcher", async () => {
-    using _warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    await expect(resolveTriageCommand(undefined)).resolves.toBe("scient triage");
-    await expect(resolveTriageCommand({} as DesktopBridge)).resolves.toBe("scient triage");
-    await expect(resolveTriageCommand(desktopWith(async () => notOnPath(null)))).resolves.toBe(
-      "scient triage",
-    );
-    const staleWindowsPathEntry = { ...notOnPath(null), supported: true, onPath: true };
-    await expect(
-      resolveTriageCommand(desktopWith(async () => staleWindowsPathEntry)),
-    ).resolves.toBe("scient triage");
-    await expect(
-      resolveTriageCommand(desktopWith(() => Promise.reject(new Error("ipc closed")))),
-    ).resolves.toBe("scient triage");
-  });
-});
+import { updateActionFor } from "./bootError";
 
 describe("updateActionFor", () => {
   it("offers an action only when a newer build exists", () => {

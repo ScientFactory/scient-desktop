@@ -1,8 +1,10 @@
 import { render } from "../../../test/render";
 import "../../index.css";
 
-import { Atom, AsyncResult } from "effect/reactivity";
-import { EnvironmentId, type ScientOverleafKeptCopies } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientOverleafKeptCopies } from "@t3tools/contracts/scientOverleaf";
 import type { RemoteOpenResolution } from "~/remoteOpen";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";

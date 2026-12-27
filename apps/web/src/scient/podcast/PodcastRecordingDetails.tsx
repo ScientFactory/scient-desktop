@@ -1,8 +1,8 @@
 import {
   DESKTOP_PODCAST_NARRATOR_NAMES,
   DesktopPodcastNarrator,
-  PHONON_VOICE_CATALOGUE,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import { PHONON_VOICE_CATALOGUE } from "@t3tools/contracts/scient/phononVoiceCatalogue";
 import { DESKTOP_PODCAST_VOICES } from "@t3tools/shared/desktopPodcastVoices";
 import { PODCAST_VOICES, type PodcastVoice } from "@t3tools/shared/podcastDocument";
 import {

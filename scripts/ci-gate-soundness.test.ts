@@ -291,7 +291,7 @@ describe("CI gate static soundness", () => {
       realKernel: true,
       managedPython: true,
       pythonProduct: false,
-      platforms: "all",
+      platforms: "no-intel",
     });
   });
 

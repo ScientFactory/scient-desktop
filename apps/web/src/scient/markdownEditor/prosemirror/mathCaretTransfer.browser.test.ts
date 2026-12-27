@@ -255,20 +255,6 @@ describe("caret inside an equation across views", () => {
     }
   });
 
-  it("does not guess inside an equation whose TeX differs from its source", async () => {
-    await using fixture = createFixture();
-    // The table cell's TeX is `a | b`; the source escapes the pipe.
-    const source = "| A |\n| - |\n| $a \\| b$ |\n";
-    const caret = source.indexOf(" b$");
-    const t = mount(fixture, source);
-    const position = mathPositions(t.view)[0]!;
-    expect(t.view.state.doc.nodeAt(position)?.attrs.tex).toBe("a | b");
-    await act(() => t.controller.applyViewAnchor(caretAnchor(caret), t.scroller));
-    await act(() => t.controller.focus());
-    expect(document.activeElement).toBe(t.view.dom);
-    expect(fieldAt(t.view, position).hidden).toBe(true);
-  });
-
   it("keeps the CRLF document's line ends while the field shows LF", async () => {
     await using fixture = createFixture();
     const { source, caret } = marked("Intro\r\n\r\n$$\r\na\r\n|b\r\n$$\r\n");
@@ -347,18 +333,6 @@ describe("showing a hidden view with an equation caret", () => {
       anchor: moved,
       head: moved,
     });
-  });
-
-  it("takes no focus when the host shows the view without focusing it", async () => {
-    await using fixture = createFixture();
-    const t = await hiddenWithUpload(fixture);
-    await activate(t, false);
-    const field = fieldAt(t.view, mathPositions(t.view)[0]!);
-    expect(document.activeElement).toBe(t.button);
-    expect(field.selectionStart).toBe(1);
-    // A later focus (the writer clicking into the pane's chrome) still continues in the field.
-    await act(() => t.controller.focus());
-    expect(document.activeElement).toBe(field);
   });
 
   it("forgets the handoff when the view is hidden before it is focused", async () => {

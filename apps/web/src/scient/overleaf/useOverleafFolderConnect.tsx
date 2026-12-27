@@ -1,6 +1,6 @@
 // SCIENT-OWNED: what the Files panel needs for Overleaf: the Connect dialog
 // for a folder, and the folders that carry Overleaf's mark in the tree.
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useState } from "react";
 
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";

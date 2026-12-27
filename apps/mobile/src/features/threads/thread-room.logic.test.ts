@@ -2,7 +2,7 @@ import {
   ROOM_MESSAGE_MAX_ATTACHMENTS,
   ROOM_MESSAGE_MAX_ATTACHMENT_BYTES,
   ROOM_MESSAGE_MAX_LENGTH,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
 import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 

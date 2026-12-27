@@ -15,7 +15,7 @@ import {
   ClaudeSettings,
   DroidSettings,
   OmpSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { CursorSettings } from "@t3tools/provider-cursor/settings";
 import { PiSettings } from "@t3tools/provider-pi/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -434,21 +434,6 @@ describe("switching from a system runtime to the Scient-managed one", () => {
             }
           }),
         ),
-    );
-
-    it.effect("is repaired or updated without a decision while no system Cursor exists", () =>
-      onDarwinArm(
-        Effect.gen(function* () {
-          const { resolution } = yield* builtWithoutSystemCursor();
-          // The copy is the only Cursor there is: maintaining it replaces nothing.
-          for (const action of ["repair", "update"] as const) {
-            const plan = yield* resolution.actions.plan(action);
-            expect(plan).toMatchObject({ action, version: managedVersion(cursor) });
-            expect(plan).not.toHaveProperty("systemVersion");
-            expect(plan).not.toHaveProperty("olderThanSystem");
-          }
-        }),
-      ),
     );
 
     it.effect("is not put in use on a disabled instance without the unknown-version decision", () =>

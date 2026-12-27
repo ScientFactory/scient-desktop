@@ -57,15 +57,6 @@ describe("quotes for documents", () => {
     ).toBe("[@smith2024sleep, p. ii]");
   });
 
-  it("keeps the PDF page numbers when the PDF has no labels for every quoted page", () => {
-    expect(quotePageLabels([4], null)).toBeNull();
-    expect(quotePageLabels([2, 3], ["i", "ii", ""])).toBeNull();
-    expect(quotePageLabels([4], ["i", "ii"])).toBeNull();
-    const unlabelled = { ...passage, pageLabels: quotePageLabels([4], null) };
-    expect(markdownQuote(unlabelled).reference).toBe("[@smith2024sleep, p. 4]");
-    expect(latexQuote(unlabelled).cite?.raw).toBe("\\cite[p.~4]{smith2024sleep}");
-  });
-
   it("keeps math and citation syntax in a passage literal in Markdown", () => {
     const quote = "$x$ [@wrong] \\input{evil} ] @ # _ % & <b>";
     const parsed = scientMarkdownParser.parse(

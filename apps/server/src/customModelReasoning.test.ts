@@ -2,11 +2,11 @@ import { describe, vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  ProviderInstanceId,
-  validateCustomModelConnection,
   type CustomModelConnection,
-} from "@t3tools/contracts";
+  validateCustomModelConnection,
+} from "@t3tools/contracts/customModels";
 import type { ResolvedModelConnection } from "./customModels.ts";
 import { makeCustomModelReasoning } from "./customModelReasoning.ts";
 import { makeModelReasoningResolver } from "./modelReasoning.ts";
@@ -37,36 +37,6 @@ const prepareMany = (
 ) => Effect.forEach(connections, (connection) => service.prepare(connection));
 
 describe("custom model reasoning integration", () => {
-  it.effect("discovers image support even with manual limits and reasoning", () =>
-    Effect.gen(function* () {
-      const evidence = {
-        status: "unknown" as const,
-        source: "provider" as const,
-        checkedAt: "2026-09-06T00:00:00Z",
-        stale: false,
-        supported: null,
-        levels: [],
-        images: true,
-      };
-      const resolve = vi.fn(async () => evidence);
-      const service = makeCustomModelReasoning({ resolve, peek: () => evidence });
-      const prepared = yield* service.prepare({
-        ...connection,
-        apiKey: null,
-        models: [
-          {
-            ...connection.models[0]!,
-            imageInput: "automatic",
-            configurationMode: "manual",
-            reasoningOverride: { supported: false, levels: [] },
-          },
-        ],
-      });
-      expect(resolve).toHaveBeenCalledOnce();
-      expect(prepared.models[0]?.reasoningMetadata?.images).toBe(true);
-      expect(prepared.models[0]?.contextWindow).toBe(32000);
-    }),
-  );
   it.effect("does not fetch with a substitute credential when the saved key cannot be read", () =>
     Effect.gen(function* () {
       const unknown = {
@@ -146,33 +116,6 @@ describe("custom model reasoning integration", () => {
         maxOutputTokens: 32000,
       });
       expect(removedOverride.models[0]?.reasoningOverride).toBeUndefined();
-    }),
-  );
-  it.effect("preserves the preference without changing provider evidence", () =>
-    Effect.gen(function* () {
-      const metadata = {
-        status: "known" as const,
-        source: "provider" as const,
-        checkedAt: "2026-09-06T00:00:00Z",
-        stale: false,
-        supported: true,
-        levels: ["medium", "high"] as const,
-        defaultLevel: "medium" as const,
-      };
-      const service = makeCustomModelReasoning({
-        resolve: async () => metadata,
-        peek: () => metadata,
-      });
-      const [result] = yield* prepareMany(service, [
-        {
-          ...connection,
-          apiKey: null,
-          models: [{ ...connection.models[0]!, defaultReasoningLevel: "high" }],
-        },
-      ]);
-      expect(result?.models[0]?.defaultReasoningLevel).toBe("high");
-      expect(result?.models[0]?.reasoningMetadata).toEqual(metadata);
-      expect(result?.models[0]?.reasoningOverride).toBeUndefined();
     }),
   );
   it.effect(

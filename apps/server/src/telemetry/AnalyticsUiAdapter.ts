@@ -1,4 +1,7 @@
-import type { ScientAnalyticsStatus, ScientAnalyticsUiEvent } from "@t3tools/contracts";
+import type {
+  ScientAnalyticsStatus,
+  ScientAnalyticsUiEvent,
+} from "@t3tools/contracts/scientAnalytics";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type { AnalyticsService } from "./AnalyticsService.ts";

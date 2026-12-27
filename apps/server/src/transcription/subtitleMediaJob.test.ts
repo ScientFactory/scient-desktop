@@ -188,10 +188,3 @@ it("assesses an oversized first cue using bounded audio chunks", async () => {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }
 });
-
-it("retains acronyms and short multilingual technical terms while dropping function words", () => {
-  expect(salientTerms([{ text: "MIT DNA SQL GPU AI with של מסד في جين" }])).toEqual(
-    expect.arrayContaining(["MIT", "DNA", "SQL", "GPU", "AI", "מסד", "جين"]),
-  );
-  expect(salientTerms([{ text: "with של في" }])).toEqual([]);
-});

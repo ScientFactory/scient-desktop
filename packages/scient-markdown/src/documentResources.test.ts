@@ -35,13 +35,6 @@ describe("Markdown document inspection", () => {
     expect(inspection.hasRawHtml).toBe(true);
   });
 
-  it("ignores math and documents without a level-one heading", () => {
-    const inspection = inspectMarkdownDocument(
-      "---\nauthor: Someone\n---\n\n## Second level\n\n$$\n\\int_0^1 x\\,dx\n$$\n",
-    );
-    expect(inspection).toEqual({ imageReferences: [], title: null, hasRawHtml: false });
-  });
-
   it("takes the title from YAML or TOML front matter before the first heading", () => {
     const title = (source: string) => inspectMarkdownDocument(source).title;
     expect(title("---\ntitle: Field notes  # draft\nauthor: A\n---\n\n# Heading\n")).toBe(

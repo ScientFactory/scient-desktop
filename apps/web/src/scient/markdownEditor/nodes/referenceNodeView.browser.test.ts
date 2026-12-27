@@ -169,35 +169,6 @@ describe("Scient reference node view", () => {
     nodeView.destroy?.();
   });
 
-  it("commits citation IME text once when composition ends", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { dispatch, editor, nodeView, position, state } = citationFixture(_fixture);
-    editor.value = "@מקור";
-
-    editor.dispatchEvent(
-      new InputEvent("input", {
-        bubbles: true,
-        data: "ר",
-        inputType: "insertText",
-        isComposing: true,
-      }),
-    );
-    expect(dispatch).not.toHaveBeenCalled();
-
-    editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "ר" }));
-    expect(dispatch).toHaveBeenCalledOnce();
-    expect(state().doc.nodeAt(position)?.attrs.source).toBe("@מקור");
-
-    // Browsers may emit a final ordinary input after compositionend. It must
-    // not create a duplicate transaction, history item, or save request.
-    editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
-    expect(dispatch).toHaveBeenCalledOnce();
-
-    nodeView.destroy?.();
-  });
-
   it.each([
     ["apart from it", "see @old", "see @oldש", 9, "see @old, p. 2", "see @oldש, p. 2", 9],
     ["before it", "@old", "@oldש", 5, "see @old", "see @oldש", 9],

@@ -7,6 +7,12 @@ import * as Schema from "effect/Schema";
  * primitives internal: consumers should depend on field contracts, not incidental width aliases.
  */
 export const EntityId = Schema.NonEmptyString.check(Schema.isMaxLength(128));
+/**
+ * The host thread an agent acted from. Host thread ids have no length limit, and derived ones
+ * (a delegated task encodes its command id) run past EntityId, so this is bounded like ShortText.
+ * Never a storage path segment.
+ */
+export const ThreadReference = Schema.NonEmptyString.check(Schema.isMaxLength(4096));
 export const Slug = Schema.NonEmptyString.check(Schema.isMaxLength(64));
 export const Label = Schema.String.check(Schema.isMaxLength(256));
 export const ShortText = Schema.String.check(Schema.isMaxLength(4096));

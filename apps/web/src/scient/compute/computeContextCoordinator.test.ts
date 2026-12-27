@@ -1,10 +1,7 @@
-import type { ComputeSessionRecord } from "@t3tools/contracts";
-import {
-  AnalysisRunId,
-  ComputeSessionGeneration,
-  ComputeSessionId,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import type { ComputeSessionRecord } from "@t3tools/contracts/scient-compute";
+import { AnalysisRunId } from "@t3tools/contracts/scientAnalysis";
+import { ComputeSessionGeneration, ComputeSessionId } from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import { mSource } from "gt-react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";

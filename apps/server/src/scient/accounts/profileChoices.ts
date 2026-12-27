@@ -1,9 +1,11 @@
 import {
   DEFAULT_BROWSER_PROFILE_ID,
-  type BrowserProfileChoiceInput,
-  type BrowserProfileChoices,
   type BrowserProfileId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type {
+  BrowserProfileChoiceInput,
+  BrowserProfileChoices,
+} from "@t3tools/contracts/scient/accounts";
 import { pageSite } from "@t3tools/shared/scientBrowserProfileChoice";
 
 const MAX_THREADS = 500;

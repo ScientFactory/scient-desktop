@@ -18,7 +18,14 @@ const REPLACED_BY_NOTES = [
   "windows_packaging",
   "remote_server_packaging",
 ];
-const JOBS = ["queue_ci", "release_notes", ...STANDARD, ...Object.keys(GATED), ...REPORTERS];
+const JOBS = [
+  "queue_ci",
+  "release_notes",
+  "test_growth",
+  ...STANDARD,
+  ...Object.keys(GATED),
+  ...REPORTERS,
+];
 // Evidence and upkeep only: these run beside the gate and never block a merge.
 const ADVISORY = ["overleaf_macos", "main_caches"];
 
@@ -53,6 +60,8 @@ function jobFailures(needs, { eventName, qualifyingPr = false, receipt = false }
     if (job === "queue_ci") skip = !probes;
     else if (job === "qualification") skip = !qualify;
     else if (job === "release_notes") skip = !notesOnly;
+    // Labels and descriptions belong to pull requests; the queue merges what one accepted.
+    else if (job === "test_growth") skip = eventName !== "pull_request";
     else if (notesOnly && REPLACED_BY_NOTES.includes(job)) skip = true;
     else if (reporting) skip = !reused;
     else if (job === "overleaf_windows")

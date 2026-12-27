@@ -6,9 +6,8 @@ import {
   ACCOUNTS_PROTOCOL_1,
   type AccountId,
   type AccountSaveResult,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";

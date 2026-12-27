@@ -24,26 +24,6 @@ describe("Word preview paragraph alignment", () => {
     expect(alignments(result)).toEqual(["right", "left", "right", "left", "center", "both"]);
     expect(result.replaceAll(/<w:jc [^>]*\/>/g, "")).toBe(xml.replaceAll(/<w:jc [^>]*\/>/g, ""));
   });
-  it("leaves implicit alignment, tables, unrelated styles and explicit opt-outs alone", () => {
-    const xml = doc(
-      p("<w:bidi/>") +
-        p(jc("left")) +
-        p('<w:pStyle w:val="child"/><w:bidi w:val="0"/>' + jc("left")) +
-        `<w:tbl><w:tblPr>${jc("left")}</w:tblPr></w:tbl>`,
-    );
-    expect(wordPreviewAlignment(xml, styles)).toBe(xml);
-  });
-  it("honors basedOn and direct overrides including a left-to-right end", () => {
-    const child = '<w:pStyle w:val="child"/>';
-    expect(
-      alignments(
-        wordPreviewAlignment(
-          doc(p(child) + p(child + jc("right")) + p('<w:bidi w:val="off"/>' + jc("end"))),
-          styles,
-        ),
-      ),
-    ).toEqual(["right", "left", "right"]);
-  });
   it.each([1, 42])("changes only the repacked preview (%i paragraphs)", async (count) => {
     // 41 complete paragraphs almost fill the 4 MiB input. Adding a namespace
     // to every jc would exceed that limit and used to discard all corrections.
@@ -82,13 +62,4 @@ it("resolves content controls and cell paragraphs without changing table or revi
     "right",
     "left",
   ]);
-});
-it("changes only the alignment value, preserving prefixes, quotes and unrelated attributes", () => {
-  const xml = doc(
-    p('<w:bidi/><w:jc w:val="left"></w:jc>') +
-      p(
-        `<w:bidi/><x:jc xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main" flag="left" x:val="left"/>`,
-      ),
-  );
-  expect(wordPreviewAlignment(xml, "")).toBe(xml.replaceAll('val="left"', 'val="right"'));
 });

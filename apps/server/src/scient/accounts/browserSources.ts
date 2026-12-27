@@ -1,4 +1,4 @@
-import type { BrowserSourceProfile } from "@t3tools/contracts";
+import type { BrowserSourceProfile } from "@t3tools/contracts/scient/accounts";
 
 /** How a source's browser is named to agents and in a new profile's name: "Chrome · Work". */
 const BROWSER_NAMES: Record<BrowserSourceProfile["browser"], string> = {

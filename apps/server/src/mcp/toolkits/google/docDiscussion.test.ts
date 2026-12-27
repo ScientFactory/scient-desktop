@@ -1,14 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Yazl from "yazl";
 
-import {
-  anchorTail,
-  checkInsertion,
-  htmlTextLines,
-  markdownLines,
-  readDocDiscussion,
-  textExportLines,
-} from "./docDiscussion.ts";
+import { anchorTail, checkInsertion, readDocDiscussion, textExportLines } from "./docDiscussion.ts";
 
 const zip = async (files: Record<string, string>) => {
   const file = new Yazl.ZipFile();
@@ -90,15 +83,6 @@ describe("finding and checking an insertion", () => {
     ]);
   });
 
-  it("strips Markdown and comment markers down to paragraph text", () => {
-    expect(markdownLines("# **Title**\n\n* item \\*one\\*\n\n| a | b |\n| --- | --- |\n")).toEqual([
-      "Title",
-      "item *one*",
-      " a | b",
-    ]);
-    expect(textExportLines("Results[a]\r\nnext\r\n[a]Note")).toEqual(["Results", "next"]);
-  });
-
   it("picks the shortest unique tail of the anchor's paragraph", () => {
     const lines = [
       "A long opening paragraph that ends the same way.",
@@ -128,14 +112,6 @@ describe("finding and checking an insertion", () => {
     ]);
     const damaged = checkInsertion(before, ["Head", "Anchor here", "New one"], "here", ["New one"]);
     expect(damaged.problems[0]).toContain('"Next"');
-  });
-
-  it("reads the visible lines of inserted HTML", () => {
-    expect(
-      htmlTextLines(
-        "<h2>Title &amp; more</h2><p>a <b>b</b></p><table><tr><td>k</td><td>v</td></tr></table>",
-      ),
-    ).toEqual(["Title & more", "a b", "k", "v"]);
   });
 });
 

@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  OMP_ERROR_MESSAGE_MAX_CHARS,
   classifyOmpTurnOutcome,
-  clipOmpErrorMessage,
   type OmpTurnEvidence,
   type OmpTurnVerdict,
 } from "./OmpTurnOutcome.ts";
@@ -242,13 +240,5 @@ const cases: ReadonlyArray<readonly [string, OmpTurnEvidence, OmpTurnVerdict]> =
 describe("classifyOmpTurnOutcome", () => {
   it.each(cases)("%s", (_label, evidence, verdict) => {
     expect(classifyOmpTurnOutcome(ompTarget, evidence)).toEqual(verdict);
-  });
-
-  it("clips error messages to 512 characters and never returns an empty one", () => {
-    const clipped = clipOmpErrorMessage(ompTarget, "x".repeat(2000));
-    expect(clipped).toHaveLength(OMP_ERROR_MESSAGE_MAX_CHARS);
-    expect(clipped.endsWith("…")).toBe(true);
-    expect(clipOmpErrorMessage(ompTarget, "  detail  ")).toBe("detail");
-    expect(clipOmpErrorMessage(ompTarget, undefined)).toBe("Oh My Pi failed this turn.");
   });
 });

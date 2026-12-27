@@ -1,4 +1,4 @@
-import type { AccountPageOffer } from "@t3tools/contracts";
+import type { AccountPageOffer } from "@t3tools/contracts/scient/accounts";
 import {
   loginFieldsKit,
   loginFieldsKitSource,

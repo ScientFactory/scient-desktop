@@ -1,5 +1,5 @@
 import { render as renderUi } from "../../../test/render";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";

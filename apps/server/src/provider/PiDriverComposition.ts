@@ -1,12 +1,7 @@
-import {
-  ProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderThreadId,
-  type RunId,
-  type ThreadId,
-  type ServerProvider,
-  type ServerSettings as ServerSettingsData,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsData } from "@t3tools/contracts/settings";
 import type { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";

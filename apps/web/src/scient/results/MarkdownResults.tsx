@@ -2,8 +2,8 @@ import { ResultComparison } from "./ResultComparison";
 import type {
   ComputeResultResolution,
   ComputeResultSummary,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatResultTarget,

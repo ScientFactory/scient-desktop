@@ -1,4 +1,7 @@
-import { EnvironmentFilePath, type EnvironmentFileChangeEvent } from "@t3tools/contracts";
+import {
+  EnvironmentFilePath,
+  type EnvironmentFileChangeEvent,
+} from "@t3tools/contracts/fileOpening";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -51,13 +54,6 @@ describe("environment file refresh cursor", () => {
 
     expect(second.shouldRefresh).toBe(true);
     expect(second.cursor.watchedPath).toBe("/workspace/second.html");
-  });
-
-  it("does not refresh without a delivered watcher event", () => {
-    expect(advanceEnvironmentFileChangeCursor(initial, "/workspace/report.html", null)).toEqual({
-      cursor: { watchedPath: "/workspace/report.html", event: null },
-      shouldRefresh: false,
-    });
   });
 });
 

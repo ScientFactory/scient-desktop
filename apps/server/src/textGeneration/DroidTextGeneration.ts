@@ -7,16 +7,18 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { DROID_DEFAULT_MODEL, type DroidSettings, type ModelSelection } from "@t3tools/contracts";
+import { DROID_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { DroidSettings } from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import { MODEL_TOKEN_LIMIT_MESSAGE } from "@t3tools/shared/model";
 
-import { TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import * as TextGeneration from "./TextGeneration.ts";
 import {
   buildBranchNamePrompt,

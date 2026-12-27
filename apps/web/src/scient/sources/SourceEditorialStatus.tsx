@@ -1,5 +1,5 @@
 import { T, useMessages } from "gt-react";
-import type { ScientSourceDetailResult } from "@t3tools/contracts";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 
 import { Button } from "../../components/ui/button";
 import { readLocalApi } from "../../localApi";

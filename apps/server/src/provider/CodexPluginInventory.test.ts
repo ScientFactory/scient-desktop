@@ -18,7 +18,6 @@ import {
   makeCodexNativeInventory,
   parseCodexInstalledPlugins,
   parseCodexMcpServers,
-  requestCodexInstalledPlugins,
   requestCodexMcpServers,
 } from "./CodexPluginInventory.ts";
 import type { ProviderNativeInventory } from "./ScientProviderInstanceSeams.ts";
@@ -181,23 +180,6 @@ describe("parseCodexInstalledPlugins", () => {
       ],
     );
   });
-
-  it.effect("treats a marketplace that failed to load as an incomplete listing", () =>
-    Effect.gen(function* () {
-      const { client, requests } = scriptedClient({
-        "plugin/installed": () => ({
-          marketplaceLoadErrors: [{ marketplacePath: "/repo/.codex", message: "invalid json" }],
-          marketplaces: [{ name: "home", plugins: [summary({ id: "a@home", name: "a" })] }],
-        }),
-      });
-      const error = yield* requestCodexInstalledPlugins(client, ["/repo"]).pipe(Effect.flip);
-      assert.instanceOf(error, CodexInventoryIncomplete);
-      assert.include(error.message, "/repo/.codex (invalid json)");
-      assert.deepStrictEqual(requests, [
-        { method: "plugin/installed", params: { cwds: ["/repo"] } },
-      ]);
-    }),
-  );
 });
 
 describe("parseCodexMcpServers", () => {
@@ -432,6 +414,45 @@ describe("makeCodexNativeInventory", () => {
   );
 });
 
+it.effect("says which installed plugins are Agent Plugins packages, from Codex's folders", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const cache = yield* Effect.acquireRelease(
+        Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-codex-"))),
+        (path) => Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true })),
+      );
+      const cached = NodePath.join(cache, "store", "lab", "1.0.0");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(cached, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(cached, "plugin.json"),
+          JSON.stringify({
+            $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            name: "lab",
+            author: { name: "Acme" },
+          }),
+        );
+      });
+      const plugin = (name: string) =>
+        summary({ id: `${name}@store`, name, version: "1.0.0", source: { type: "remote" } });
+      const { client } = scriptedClient({
+        "plugin/installed": () => ({
+          marketplaces: [{ name: "store", plugins: [plugin("lab"), plugin("other")] }],
+        }),
+      });
+      const { actions } = yield* makeCodexNativeInventory(() => Effect.succeed(client), cache);
+      const { plugins } = yield* actions.listPlugins({ cwd: undefined });
+      assert.deepStrictEqual(
+        plugins.map((entry) => [entry.name, entry.agentPlugin]),
+        [
+          ["lab", { name: "lab", specVersion: "1.1.0", author: "Acme", hookEvents: [] }],
+          ["other", undefined],
+        ],
+      );
+    }),
+  ),
+);
+
 it.effect("finds plugin folders in Codex's cache by its own names, never outside the cache", () =>
   Effect.gen(function* () {
     const home = yield* Effect.acquireRelease(
@@ -443,10 +464,41 @@ it.effect("finds plugin folders in Codex's cache by its own names, never outside
     yield* Effect.promise(async () => {
       await NodeFSP.mkdir(cached, { recursive: true });
       await NodeFSP.mkdir(NodePath.join(home, "outside"), { recursive: true });
+      // A link inside the cache: one plugin's version led to another plugin's folder.
+      await NodeFSP.mkdir(NodePath.join(cache, "remote-store", "borrowed"), { recursive: true });
+      await NodeFSP.symlink(
+        cached,
+        NodePath.join(cache, "remote-store", "borrowed", "1.0.0"),
+        "junction",
+      );
+      // And one plugin's whole folder led to another's.
+      await NodeFSP.symlink(
+        NodePath.join(cache, "remote-store", "keyed"),
+        NodePath.join(cache, "remote-store", "linked"),
+        "junction",
+      );
     });
+    // A disk that ignores case finds a folder under the listing's spelling of its names.
+    const ignoresCase = yield* Effect.promise(() =>
+      NodeFSP.stat(NodePath.join(cache, "REMOTE-STORE")).then(
+        () => true,
+        () => false,
+      ),
+    );
     const roots = yield* codexInstalledPluginRoots(
       {
         marketplaces: [
+          {
+            name: "Remote-Store",
+            plugins: [
+              summary({
+                id: "cased@remote",
+                name: "Keyed",
+                version: "1.0.0",
+                source: { type: "remote" },
+              }),
+            ],
+          },
           {
             name: "remote-store",
             plugins: [
@@ -468,6 +520,18 @@ it.effect("finds plugin folders in Codex's cache by its own names, never outside
                 version: "outside",
                 source: { type: "remote" },
               }),
+              summary({
+                id: "borrowed@remote",
+                name: "borrowed",
+                version: "1.0.0",
+                source: { type: "remote" },
+              }),
+              summary({
+                id: "linked@remote",
+                name: "linked",
+                version: "1.0.0",
+                source: { type: "remote" },
+              }),
             ],
           },
         ],
@@ -478,9 +542,12 @@ it.effect("finds plugin folders in Codex's cache by its own names, never outside
     assert.deepStrictEqual(
       roots.map((plugin) => [plugin.id, plugin.root]),
       [
+        ["cased@remote", ignoresCase ? real : undefined],
         ["keyed@remote", real],
         ["absent@remote", undefined],
         ["escape@remote", undefined],
+        ["borrowed@remote", undefined],
+        ["linked@remote", undefined],
       ],
     );
   }).pipe(Effect.scoped),

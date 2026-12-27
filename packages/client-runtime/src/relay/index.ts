@@ -8,3 +8,4 @@ export * from "./managedRelayState.ts";
 export * from "./accountDeletion.ts";
 // SCIENT-FORK:END account-deletion
 export * from "./hostRequestNotice.ts";
+export * from "./failureReason.ts";

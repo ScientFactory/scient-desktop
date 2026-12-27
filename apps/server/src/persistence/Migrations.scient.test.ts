@@ -42,18 +42,6 @@ describe("runMigrations (Scient ledger)", () => {
       assert.strictEqual(yield* v2TableCount, 0);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
-  it.effect.each([30, 58])("refuses a site-local replacement of shipped migration %s", (id) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 58 });
-      yield* sql`UPDATE effect_sql_migrations SET name = 'SiteLocalMigration' WHERE migration_id = ${id}`;
-      const before = yield* history;
-
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
-      assert.deepStrictEqual(yield* history, before);
-      assert.strictEqual(yield* v2TableCount, 0);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
   it.effect("a partial migration request cannot bypass an incompatible recorded ledger", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

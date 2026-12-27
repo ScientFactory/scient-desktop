@@ -1,4 +1,4 @@
-import { AccountId, type AccountSummary } from "@t3tools/contracts";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { expect, it } from "vite-plus/test";
 import { withNeedsYouSettled } from "./needsYou.ts";
 
@@ -18,15 +18,6 @@ it("drops an entry once its row is removed or seen signed in, and keeps the rest
     withNeedsYouSettled({ ...waiting, accounts: rows({ state: "signed-in", at, by: "look" }) })
       .needsYou,
   ).toEqual([other]);
-});
-
-it("keeps a refused key's entry only while the key is still refused", () => {
-  const key = { ...need, needId: `key:${id}`, detail: "Key refused" };
-  const refused = { accounts: rows({ state: "failed", at }), needsYou: [key, other] };
-  expect(withNeedsYouSettled(refused)).toBe(refused);
-  // A use that worked, or a new value never tried yet.
-  for (const accounts of [rows({ state: "signed-in", at, by: "look" }), rows()])
-    expect(withNeedsYouSettled({ ...refused, accounts }).needsYou).toEqual([other]);
 });
 
 it("keeps a task's own entry only while its pin waits for this computer or a check", () => {

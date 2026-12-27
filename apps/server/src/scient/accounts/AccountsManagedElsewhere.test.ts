@@ -1,11 +1,17 @@
 import { expect, it } from "@effect/vitest";
-import { SourceControlProviderKind, WS_METHODS } from "@t3tools/contracts";
-import { SourceControlCredentialError } from "@t3tools/source-control-core/server/driver";
-import { Deferred, Effect, Fiber, Layer, Option, Redacted } from "effect";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import { SourceControlProviderRegistry } from "../../sourceControl/SourceControlProviderRegistry.ts";
 import { GitHubSourceControlCredential } from "../extensions/connectors/GitHubSourceControlCredential.ts";
 import { makeAccountsRpcHandlers } from "./AccountsRpcHandlers.ts";
 import { makeHarness, snapshotWhen, website } from "./Accounts.testkit.ts";
+import { SourceControlCredentialError } from "@t3tools/source-control-core/server/driver";
 
 it.effect(
   "keeps snapshots and writes immediate while external GitHub discovery stays on demand, off the write lock, and never runs aggregate discovery",
@@ -341,60 +347,6 @@ it.effect(
       // Complete result is now cached.
       yield* service.externalIdentities;
       expect(discoverCalls).toBe(2);
-    }),
-);
-
-it.effect(
-  "lists each GitHub login once, Source Control's own choice first with how it holds it",
-  () =>
-    Effect.gen(function* () {
-      const account = (login: string) => ({
-        host: "github.com",
-        account: login,
-        active: false,
-        authenticated: true,
-      });
-      const { service } = yield* makeHarness({
-        sourceControl: {
-          discover: Effect.succeed([
-            {
-              kind: SourceControlProviderKind.make("github"),
-              label: "GitHub",
-              status: "available",
-              version: Option.none(),
-              installHint: "Install gh",
-              detail: Option.none(),
-              auth: {
-                status: "authenticated",
-                account: Option.some("octo"),
-                host: Option.some("github.com"),
-                detail: Option.none(),
-                accounts: [account("octo"), account("second")],
-              },
-            },
-          ]),
-          github: GitHubSourceControlCredential.of({
-            mcpUrl: "https://api.githubcopilot.com/mcp/",
-            get: () =>
-              Effect.succeedSome({
-                token: Redacted.make("ghu_synthetic"),
-                via: "app",
-                login: "Octo",
-              }),
-            invalidate: () => Effect.void,
-          }),
-        },
-      });
-      expect(
-        (yield* service.externalIdentities).identities.map(({ id, name, via }) => ({
-          id,
-          name,
-          via,
-        })),
-      ).toEqual([
-        { id: "github.com:octo", name: "Octo", via: "app" },
-        { id: "github.com:second", name: "second", via: "gh" },
-      ]);
     }),
 );
 

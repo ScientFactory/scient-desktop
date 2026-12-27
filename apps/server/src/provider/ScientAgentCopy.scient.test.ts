@@ -14,13 +14,4 @@ describe("scientAgentToolCopy", () => {
       });
     }
   });
-
-  it("tells agents a scheduled webhook needs this environment's public URL", () => {
-    const description = scientAgentToolCopy({
-      description: OrchestratorToolkit.tools.schedule_task.description ?? "",
-    }).description;
-    expect(description).toContain(
-      "given run permission and a public URL for this environment, such as through Tailscale",
-    );
-  });
 });

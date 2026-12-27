@@ -76,11 +76,13 @@ package published on npm's registry.
 The desktop app and a service that use the same Scient home share its data, and
 only one server can use that data at a time:
 
-- While the service runs, the desktop app reports that the data directory is
-  unavailable. Stop the service with `scient service uninstall`, or turn off
-  **Local environment** in **Settings → Environments** and connect to the
-  service instead; see
+- While the service runs, the desktop app offers **Turn off and open**. This
+  turns off **Local environment** in **Settings → Environments** and leaves the
+  service running. If your projects don't appear, sign in to Scient Connect, or
+  run `scient pair` and add the link in **Settings → Environments**; see
   [Use the desktop app only for remote environments](./remote-access.md#use-the-desktop-app-only-for-remote-environments).
+  To go back to the app's own server, run `scient service uninstall`, then turn
+  **Local environment** back on.
 - While the desktop app runs, the service waits and starts once the app quits.
 
 ## Local network access
@@ -231,17 +233,14 @@ credentials or the secrets directory.
 
 ## Reclaim database space
 
-Scient removes internal history older than a day on its own while it runs;
-your conversations are kept. A database created before this shrank automatically
-still holds the freed space on disk until a one-time offline repair returns it
-and turns on automatic shrinking. **Settings → Maintenance** suggests the repair
-when at least 1 GiB can be reclaimed and shows the exact command for that
-environment. Copy and run that command on the machine that hosts the
-environment; it names the installation and data directory that reported the
-space.
+Scient keeps your conversations while clearing old internal records. It
+returns free space to the disk in the background. On a large database this
+can take several hours. In **Settings → Maintenance** on your computer or
+phone, check how much space you can reclaim and whether the database needs
+a one-time repair to turn on automatic shrinking.
 
 When the desktop app or the background service runs Scient on that machine,
-select **Reclaim** in Settings on web or desktop. Scient checks for free disk
+select **Reclaim** in Settings. Scient checks for free disk
 space, then stops, repairs the database, and starts again. It is offline while
 the repair runs, and running agents stop. If the repair fails, Settings shows
 why. In other cases, such as a server you started by hand, run the command

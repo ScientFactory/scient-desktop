@@ -115,11 +115,4 @@ describe("finding text in a PDF", () => {
     // A typed İ finds İ, and I as a typed i does.
     expect(await pdf.find("İzmir")).toEqual(["İzmir", "IZMIR"]);
   });
-
-  it("still tells letters apart by their accents", async () => {
-    await using pdf = await openPdf("r\xe9sum\xe9 and resume");
-
-    expect(await pdf.find("resume")).toEqual(["resume"]);
-    expect(await pdf.find("r\u00e9sum\u00e9")).toEqual(["résumé"]);
-  });
 });

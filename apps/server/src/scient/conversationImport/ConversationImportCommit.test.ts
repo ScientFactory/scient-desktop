@@ -1,14 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  CommandId,
-  EventId,
-  OrchestrationV2DomainEvent,
-  ProviderDriverKind,
-  ThreadId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { CommandId, EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { buildConversationSnapshot } from "@scientfactory/conversation";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

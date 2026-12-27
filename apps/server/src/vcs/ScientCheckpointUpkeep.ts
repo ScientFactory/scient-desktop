@@ -55,7 +55,7 @@ export interface UpkeepPolicy {
  * From `git config --type=bool --get maintenance.auto` and `git config --type=expiry-date --get
  * gc.pruneExpire` (seconds since the epoch; `now` reads as the largest value, `never` as 0).
  */
-export function parseUpkeepPolicy(input: {
+function parseUpkeepPolicy(input: {
   readonly maintenanceAuto: string;
   readonly pruneExpire: string;
   readonly nowSeconds: number;

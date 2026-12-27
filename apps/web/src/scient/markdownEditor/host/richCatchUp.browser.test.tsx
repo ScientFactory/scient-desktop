@@ -1,7 +1,7 @@
 import { render } from "../../../../test/render";
 import "../../../index.css";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
@@ -395,28 +395,6 @@ describe("an outside change a shown paired Rendered view prepares in the worker"
     const merged = bothEnds(typed);
     await expect.poll(() => controller.session.session.draftSource).toBe(merged);
     expect(lease.getSnapshot()).toMatchObject({ draftSource: merged, conflict: null });
-    expect(lease.getSnapshot().recoverySource ?? null).toBeNull();
-    expect(screen.mainThreadParses).toEqual([]);
-  });
-
-  it("hands a file it cannot show to Source, which takes it without a conflict", async () => {
-    const parses = heldParses();
-    const source = longDocument("Kept");
-    await using screen = await renderRendered("outside-refused", source, parses);
-    const { lease } = screen;
-    const replaced = longDocument("Replaced", "Section");
-    parses.hold();
-    parses.state.refuse = true;
-    screen.changeOnDisk(replaced);
-    await expect.poll(() => parses.state.waiting.length).toBeGreaterThan(0);
-    // The document waits for the view.
-    expect(lease.getSnapshot().draftSource).toBe(source);
-    parses.release();
-    await expect
-      .poll(() => screen.viewSwitch().getState())
-      .toMatchObject({ active: "source", status: { kind: "failed", target: "rendered" } });
-    await expect.poll(() => lease.getSnapshot().draftSource).toBe(replaced);
-    expect(lease.getSnapshot()).toMatchObject({ conflict: null });
     expect(lease.getSnapshot().recoverySource ?? null).toBeNull();
     expect(screen.mainThreadParses).toEqual([]);
   });

@@ -1,11 +1,9 @@
 /** Scient's reviewed manifest updates catalogs without a release; failed fetches never fail provider checks.
  * Prefer remote, then disk, then bundle. Authoritative discovery uses only classification;
  * static providers decode their allowlisted adapter payload separately. */
-import {
-  ModelCapabilities,
-  TrimmedNonEmptyString,
-  type ProviderDriverKind,
-} from "@t3tools/contracts";
+import { ModelCapabilities } from "@t3tools/contracts/model";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -15,7 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import type { FeaturedModels, ManifestDefaultModels } from "@t3tools/shared/model"; // SCIENT-FORK

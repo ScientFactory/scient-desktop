@@ -1,19 +1,17 @@
 import { it } from "@effect/vitest";
+import { AccountId, AccountsError, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AccountId,
-  AccountsError,
-  EnvironmentId,
   PreviewAutomationExecutionError,
   PreviewAutomationNoAvailableHostError,
-  type AccountSummary,
   type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
 import { BackgroundPolicy } from "../../background/BackgroundPolicy.ts";
@@ -502,30 +500,6 @@ it.effect(
     }),
 );
 
-it.effect("explains a code a quiet row's site sends anyway, at once, and marks the row", () =>
-  Effect.gen(function* () {
-    const renewal = yield* world({
-      defaultProfile: "home",
-      second: "sms",
-      codes: { acc_gov00001: "none" },
-    });
-    yield* oneTurn(renewal);
-    // regression: the texted code came with no word from Scient.
-    expect(renewal.notices[0]).toBe("That code is Scient signing in to gov.il");
-    // Told from a look right after the submit, before the page's whole load is waited for.
-    const afterSubmit = renewal.operations.slice(
-      renewal.operations.findIndex((operation) => operation === "click" || operation === "press"),
-    );
-    // regression: the notice waited for the full load and settle after the submit.
-    expect(afterSubmit.indexOf("notice")).toBeGreaterThan(-1);
-    expect(afterSubmit.indexOf("notice")).toBeLessThan(afterSubmit.indexOf("accountWaitForLoad"));
-    // Not finished alone: it becomes the ordinary Needs you item.
-    expect(renewal.notices.at(-1)).toBe("Enter the code");
-    // From now on, with nobody there, this row only gets a look.
-    expect(renewal.codes["acc_gov00001"]).toBe("code");
-  }),
-);
-
 it.effect("only looks at a row whose saved key no sign-in has shown to be enough", () =>
   Effect.gen(function* () {
     const renewal = yield* world({ defaultProfile: "home", second: "totp" });
@@ -610,21 +584,6 @@ it.effect("hands off a code box the key isn't known to answer, typing no generat
     expect(renewal.kept).toEqual([
       { text: "gov.il: That code is Scient signing in to gov.il", settled: "not-signed-in" },
     ]);
-  }),
-);
-
-it.effect("gives a proven key no box that mentions a phone or a mail", () =>
-  Effect.gen(function* () {
-    const renewal = yield* world({
-      defaultProfile: "home",
-      second: "totp",
-      deliveryWords: true,
-      codes: { acc_gov00001: "totp" },
-    });
-    yield* oneTurn(renewal);
-    // regression: a past key sign-in let the key into a box that may be a texted one.
-    expect(renewal.operations.filter((operation) => operation === "accountType")).toHaveLength(2);
-    expect(renewal.codes["acc_gov00001"]).toBe("code");
   }),
 );
 

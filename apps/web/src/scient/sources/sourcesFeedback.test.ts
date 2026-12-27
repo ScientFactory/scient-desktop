@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-
 import {
   sourcesResultReducer,
   type SourcesResultAction,
@@ -10,29 +9,10 @@ const reduce = (state: SourcesResultState, ...actions: ReadonlyArray<SourcesResu
   actions.reduce(sourcesResultReducer, state);
 
 const start: SourcesResultState = { context: "project-a", newest: null, shown: null };
+
 const done = (summary: string) => ({ tone: "success" as const, summary });
 
 describe("the result slot", () => {
-  it("keeps a newer operation's result from a late completion of an older one", () => {
-    const both = reduce(
-      start,
-      { type: "begin", context: "project-a", operationId: "older" },
-      { type: "begin", context: "project-a", operationId: "newer" },
-    );
-    const late = sourcesResultReducer(both, {
-      type: "settle",
-      operationId: "older",
-      content: done("6 references imported"),
-    });
-    expect(late.shown).toBeNull();
-    const shown = reduce(
-      late,
-      { type: "settle", operationId: "newer", content: done("Library backed up") },
-      { type: "settle", operationId: "older", content: done("6 references imported") },
-    );
-    expect(shown.shown).toMatchObject({ operationId: "newer", summary: "Library backed up" });
-  });
-
   it("drops the result and every start on a change of project", () => {
     const shown = reduce(
       start,

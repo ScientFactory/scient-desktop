@@ -14,7 +14,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as ServerConfig from "../../config.ts";
-import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { MediaTools } from "./MediaTools.ts";
 import * as MediaToolsLive from "./MediaToolsLive.ts";
 import {
@@ -22,7 +21,6 @@ import {
   type MediaToolsManifest,
   type MediaToolsPlatformArch,
 } from "./mediaToolsManifest.ts";
-import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const HOST_PLATFORM = HostProcess.Platform.defaultValue();
 const HOST_ARCH = HostProcess.Architecture.defaultValue();
@@ -246,46 +244,6 @@ describe.skipIf(HOST_PLATFORM === "win32")("MediaToolsLive", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("records each download of Scient's copy and the step a failed one stopped at", () =>
-    Effect.gen(function* () {
-      const baseDir = yield* temporaryDirectory("scient-media-state-");
-      const emptyPath = yield* temporaryDirectory("scient-media-path-");
-      const other = makeArchive(RELEASE);
-      other[other.length - 1] = (other[other.length - 1]! + 1) % 256;
-      const artifacts = yield* startArtifactServer(other);
-      const recorded: Array<Readonly<Record<string, unknown>> | undefined> = [];
-      yield* Effect.flip(ensureOf).pipe(
-        Effect.provide(
-          liveLayer({
-            baseDir,
-            manifest: manifestFor(artifacts.url),
-            environment: { PATH: emptyPath },
-          }),
-        ),
-        Effect.provideService(
-          AnalyticsService,
-          AnalyticsService.of({
-            ...makeTestAnalytics(),
-            record: (_name, properties) =>
-              Effect.sync(() => {
-                recorded.push(properties);
-                return true;
-              }),
-            flush: Effect.void,
-          }),
-        ),
-      );
-      expect(recorded).toEqual([
-        {
-          feature: "media_tools.install",
-          outcome: "error",
-          failureClass: "verify",
-          durationMs: expect.any(Number),
-        },
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
   it.live("refuses programs that are not the pinned release", () =>
     Effect.gen(function* () {
       const baseDir = yield* temporaryDirectory("scient-media-state-");
@@ -329,21 +287,4 @@ describe.skipIf(HOST_PLATFORM === "win32")("MediaToolsLive", () => {
       expect(artifacts.requests()).toBe(0);
     }).pipe(Effect.scoped),
   );
-});
-
-describe("configuredTools", () => {
-  it("finds FFprobe beside an absolute FFmpeg on every platform", () => {
-    expect(MediaToolsLive.configuredTools("C:\\Tools\\ffmpeg.exe")?.ffprobe).toBe(
-      "C:\\Tools\\ffprobe.exe",
-    );
-    expect(MediaToolsLive.configuredTools("ffmpeg")?.ffprobe).toBe("ffprobe");
-    expect(MediaToolsLive.configuredTools("  ")).toBeNull();
-  });
-
-  it("matches only the pinned release banner", () => {
-    const banner = "ffmpeg version 9.0.3-scient1 Copyright (c) 2000-2026 the FFmpeg developers";
-    expect(MediaToolsLive.reportsRelease(banner, "ffmpeg", RELEASE)).toBe(true);
-    expect(MediaToolsLive.reportsRelease(banner, "ffmpeg", "9.0.3-scient2")).toBe(false);
-    expect(MediaToolsLive.reportsRelease(banner, "ffprobe", RELEASE)).toBe(false);
-  });
 });

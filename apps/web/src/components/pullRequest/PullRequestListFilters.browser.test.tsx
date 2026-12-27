@@ -1,9 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActor,
   PullRequestLabel,
   PullRequestListFilters,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
