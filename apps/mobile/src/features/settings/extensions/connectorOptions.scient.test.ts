@@ -1,21 +1,23 @@
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ConnectorSummary, ExtensionsInventory } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import {
+  type ChangeLock,
   connectorAgents,
-  keepAnswer,
-  latestInventory,
   needsComputerSignIn,
   phoneCallbackOrigin,
   projectChange,
-  type SavedAnswer,
-  toggleSelection,
+  readLanded,
+  sendChange,
+  shownInventory,
 } from "./connectorOptions";
 
 it("uses the connected HTTPS tunnel or direct origin, never a desktop-only or path-scoped callback", () => {
@@ -58,90 +60,162 @@ it("switches a withheld project explicitly and keeps ordinary project edits sepa
   });
 });
 
-it("builds a second project or agent change on the first while the list is still being re-read", () => {
-  const [a, b] = [ProjectId.make("a"), ProjectId.make("b")];
-  const agents = ["codex", "claude", "scient"].map((id) => ProviderInstanceId.make(id));
-  const list = (revision: number, projectIds: readonly ProjectId[], selected = agents) =>
-    ({
-      revision,
-      connectors: [{ availability: { type: "projects", projectIds }, agents: selected }],
-    }) as unknown as ExtensionsInventory;
-  // The computer replaces the list it is sent; the phone still shows the read from before.
-  const read = list(4, [a, b]);
-  const shown = (answer: ExtensionsInventory | undefined) =>
-    latestInventory(read, answer && { inventory: answer, session: 1 }, 1)!.connectors[0]!;
+/** The phone's side of one environment. Each read of the list waits in `reads` for the computer. */
+function phone() {
+  const registry = AtomRegistry.make();
+  const lock = Atom.make<ChangeLock>({ sending: false }).pipe(Atom.keepAlive);
+  const connection = Atom.make(1);
+  const reads: Array<PromiseWithResolvers<ExtensionsInventory>> = [];
+  const landed: ExtensionsInventory[] = [];
+  const read = Atom.make((get) => {
+    get(connection);
+    return Effect.tryPromise({
+      try: () => {
+        const answer = Promise.withResolvers<ExtensionsInventory>();
+        reads.push(answer);
+        return answer.promise;
+      },
+      catch: () => "offline" as const,
+    }).pipe(
+      Effect.tap((inventory) =>
+        Effect.sync(() => {
+          landed.push(inventory);
+          readLanded(get.registry, lock, inventory);
+        }),
+      ),
+    );
+  });
+  /** Answers the newest read, and waits for the page to hear of it. */
+  const settle = (answer: (read: PromiseWithResolvers<ExtensionsInventory>) => void) => {
+    const settled = Promise.withResolvers<void>();
+    const stop = registry.subscribe(read, (result) => {
+      if (result.waiting) return;
+      stop();
+      settled.resolve();
+    });
+    answer(reads.at(-1)!);
+    return settled.promise;
+  };
+  const writes: Array<(result: AtomCommandResult<ExtensionsInventory, never>) => void> = [];
+  return {
+    registry,
+    connection,
+    read,
+    reads,
+    landed,
+    writes,
+    open: () => registry.subscribe(read, () => {}),
+    /** What a page created now shows: it remembers nothing of an earlier one. */
+    page: () =>
+      shownInventory(
+        AsyncResult.getOrElse(registry.get(read), () => null),
+        registry.get(lock),
+      ),
+    land: (inventory: ExtensionsInventory) => settle((read) => read.resolve(inventory)),
+    fail: () => settle((read) => read.reject()),
+    /** Sends a change built from `basis`; the computer's answer waits in `writes`. */
+    change: (basis: ExtensionsInventory) =>
+      sendChange(registry, read, lock, basis, () => {
+        const answer = Promise.withResolvers<AtomCommandResult<ExtensionsInventory, never>>();
+        writes.push(answer.resolve);
+        return answer.promise;
+      }),
+    gone: () => vi.waitFor(() => expect(registry.getNodes().has(read)).toBe(false)),
+  };
+}
 
-  expect(projectChange(shown(undefined), [a, b], a, false).availability).toEqual({
-    type: "projects",
-    projectIds: [b],
-  });
-  expect(projectChange(shown(list(4, [b])), [a, b], b, false).availability).toEqual({
-    type: "projects",
-    projectIds: [],
-  });
-  const withoutCodex = list(5, [], toggleSelection(agents, agents[0]!, false));
-  expect(toggleSelection(shown(withoutCodex).agents!, agents[1]!, false)).toEqual([agents[2]]);
+const [a, b, c] = [ProjectId.make("a"), ProjectId.make("b"), ProjectId.make("c")];
+const list = (revision: number, projectIds: readonly ProjectId[]) =>
+  ({
+    revision,
+    connectors: [{ availability: { type: "projects", projectIds } }],
+  }) as unknown as ExtensionsInventory;
+const turnOffB = (inventory: ExtensionsInventory) =>
+  projectChange(inventory.connectors[0]!, [a, b, c], b, false).availability;
+
+it("refuses a second change, even from a reopened page, until a read that began after the first lands", async () => {
+  const { registry, read, reads, landed, writes, open, page, land, change } = phone();
+  open();
+  await land(list(5, [a, b, c]));
+  const before = page().inventory!;
+  const first = change(before);
+  // The page is closed and opened again before the computer answers.
+  expect(page()).toEqual({ inventory: before, locked: true });
+  expect(change(before)).toBeUndefined();
+  // A read that lands while the change is on its way unlocks nothing: it may be older.
+  registry.refresh(read);
+  await land(list(5, [a, b, c]));
+  expect(page().locked).toBe(true);
+
+  // Another is in flight when the answer comes. The computer turned C off before the answer
+  // read its revision: an older list, the number of the read to come.
+  registry.refresh(read);
+  writes[0]!(AsyncResult.success(list(6, [b, c])));
+  await first;
+  reads[2]!.resolve(before);
+  // The answer is shown, and nothing is built on it.
+  const answered = page();
+  expect(answered).toEqual({ inventory: list(6, [b, c]), locked: true });
+  expect(change(answered.inventory!)).toBeUndefined();
+  expect(writes).toHaveLength(1);
+
+  await land(list(6, [b]));
+  // The read in flight when the change ended never landed.
+  expect(landed.map((inventory) => inventory.revision)).toEqual([5, 5, 6]);
+  const fresh = page();
+  expect(fresh).toEqual({ inventory: list(6, [b]), locked: false });
+  // A callback left from a render of the older list sends nothing.
+  expect(change(before)).toBeUndefined();
+  // Turning B off keeps C off, as the computer has it.
+  expect(turnOffB(fresh.inventory!)).toEqual({ type: "projects", projectIds: [] });
+  expect(change(fresh.inventory!)).toBeDefined();
+  expect(writes).toHaveLength(2);
 });
 
-it("replaces a change's answer with the first read that began after it, whatever their revisions", async () => {
-  const [a, b, c] = [ProjectId.make("a"), ProjectId.make("b"), ProjectId.make("c")];
-  const list = (revision: number, projectIds: readonly ProjectId[]) =>
-    ({
-      revision,
-      connectors: [{ availability: { type: "projects", projectIds } }],
-    }) as unknown as ExtensionsInventory;
-  // Each read of the list waits here for the computer's answer.
-  const reads: Array<(inventory: ExtensionsInventory) => void> = [];
-  const read = Atom.make(() =>
-    Effect.promise(() => {
-      const answer = Promise.withResolvers<ExtensionsInventory>();
-      reads.push(answer.resolve);
-      return answer.promise;
-    }),
-  );
-  const kept = Atom.make<SavedAnswer | undefined>(undefined);
-  const registry = AtomRegistry.make();
-  const landed: ExtensionsInventory[] = [];
-  let onLanding = () => {};
-  registry.subscribe(read, (result) => {
-    if (result._tag !== "Success" || result.waiting) return;
-    landed.push(result.value);
-    onLanding();
-  });
-  const land = (index: number, inventory: ExtensionsInventory) => {
-    const landing = Promise.withResolvers<void>();
-    onLanding = landing.resolve;
-    reads[index]!(inventory);
-    return landing.promise;
-  };
-  const turnOffB = () =>
-    projectChange(
-      latestInventory(landed.at(-1)!, registry.get(kept), 1)!.connectors[0]!,
-      [a, b, c],
-      b,
-      false,
-    ).availability;
+it("unlocks on the retry of a failed re-read, and leaves nothing reading the list once the page has gone", async () => {
+  const { registry, read, writes, open, page, land, fail, change, gone } = phone();
+  const close = open();
+  await land(list(1, [a, b, c]));
+  const sent = change(page().inventory!);
+  writes[0]!(AsyncResult.success(list(2, [b, c])));
+  await sent;
+  await fail();
+  expect(page()).toEqual({ inventory: list(2, [b, c]), locked: true });
 
-  await land(0, list(5, [a, b, c]));
-  // A background read is in flight when the phone turns A off.
+  close();
+  await gone();
+  // The page comes back and Try again reads the list; the computer turned C off meanwhile.
+  const closeAgain = open();
   registry.refresh(read);
-  // The computer turned C off before the answer read its revision: an older list, the same number.
-  keepAnswer(registry, read, kept, { inventory: list(6, [b, c]), session: 1 });
-  reads[1]!(list(5, [a, b, c]));
-  expect(turnOffB()).toEqual({ type: "projects", projectIds: [c] });
-  await land(2, list(6, [b]));
-  // The read from before the change never landed, and C stays off.
-  expect(landed.map((inventory) => inventory.revision)).toEqual([5, 6]);
-  expect(turnOffB()).toEqual({ type: "projects", projectIds: [] });
+  await land(list(3, [b]));
+  expect(page()).toEqual({ inventory: list(3, [b]), locked: false });
+  closeAgain();
+  await gone();
+});
 
-  // The computer restarted: its revisions begin again below the answer's.
-  const answer = { inventory: list(9, [a, b]), session: 1 };
-  keepAnswer(registry, read, kept, answer);
-  expect(turnOffB()).toEqual({ type: "projects", projectIds: [a] });
-  // Over a new connection the answer is not built on, nor the older read.
-  expect(latestInventory(landed.at(-1)!, answer, 2)).toBeNull();
-  await land(3, list(0, [b, c]));
-  expect(turnOffB()).toEqual({ type: "projects", projectIds: [c] });
+it("never builds a change on an answer kept across a reconnect", async () => {
+  const { registry, connection, writes, open, page, land, change, gone } = phone();
+  const close = open();
+  await land(list(7, [a, b, c]));
+  const sent = change(page().inventory!);
+  // The answer arrives after the page has closed. The computer then restarts with C turned off.
+  close();
+  await gone();
+  writes[0]!(AsyncResult.success(list(8, [b, c])));
+  await sent;
+  registry.set(connection, 2);
+
+  open();
+  const reopened = page();
+  expect(reopened).toEqual({ inventory: list(8, [b, c]), locked: true });
+  expect(change(reopened.inventory!)).toBeUndefined();
+  expect(writes).toHaveLength(1);
+  // Its revisions begin again below the answer's.
+  await land(list(0, [b]));
+  const fresh = page();
+  expect(fresh).toEqual({ inventory: list(0, [b]), locked: false });
+  expect(turnOffB(fresh.inventory!)).toEqual({ type: "projects", projectIds: [] });
+  expect(change(fresh.inventory!)).toBeDefined();
 });
 
 it("sends the person to the computer only for a sign-in the connector is waiting for", () => {

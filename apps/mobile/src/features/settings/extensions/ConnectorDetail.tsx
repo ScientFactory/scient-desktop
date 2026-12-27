@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   connectorActions,
@@ -6,6 +6,7 @@ import {
   TEST_OUTCOME_LABELS,
 } from "@t3tools/client-runtime/scient-extensions";
 import {
+  type AtomCommand,
   type AtomCommandResult,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -20,7 +21,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
@@ -34,29 +35,40 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { SettingsSection } from "../components/SettingsSection";
 import { ConnectorAccess } from "./ConnectorAccess";
 import { needsComputerSignIn, phoneCallbackOrigin } from "./connectorOptions";
-import { extensions } from "./extensionsState";
-
-// Never log command failures. A failed request can contain a typed key.
-const quiet = { reportFailure: false, reportDefect: false };
+import { changeConnectors, extensions, quiet } from "./extensionsState";
 
 const isExtensionsError = Schema.is(ExtensionsError);
+
+/** Sends changes built from `data`, the list on screen. */
+function useChange(data: ExtensionsInventory) {
+  const registry = useContext(RegistryContext);
+  return <W extends { readonly environmentId: EnvironmentId }, E>(
+    command: AtomCommand<W, ExtensionsInventory, E>,
+    target: W,
+  ) => changeConnectors(registry, command, target, data);
+}
 
 function useAction(disabled: boolean) {
   const gt = useGT();
   const running = useRef(false);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<{ readonly at: string; readonly message: string }>();
-  /** `name` is the action, and by default the section that shows its failure. */
+  /**
+   * `name` is the action, and by default the section that shows its failure. An action that
+   * sends nothing was refused: the list moved on from the one this render built it from.
+   */
   const run = async <A,>(
     name: string,
-    action: () => Promise<AtomCommandResult<A, unknown>>,
+    action: () => Promise<AtomCommandResult<A, unknown>> | undefined,
     at = name,
   ) => {
     if (disabled || running.current) return;
+    const sent = action();
+    if (sent === undefined) return;
     running.current = true;
     setPending(name);
     setError(undefined);
-    const result = await action().finally(() => {
+    const result = await sent.finally(() => {
       running.current = false;
       setPending(null);
     });
@@ -75,14 +87,16 @@ function useAction(disabled: boolean) {
 export function RemovedConnector({
   environmentId,
   item,
+  data,
   disabled,
 }: {
   readonly environmentId: EnvironmentId;
   readonly item: RemovedConnectorSummary;
+  readonly data: ExtensionsInventory;
   readonly disabled: boolean;
 }) {
   const gt = useGT();
-  const undo = useAtomCommand(extensions.undo, quiet);
+  const change = useChange(data);
   const allowed = useAtomValue(extensions.undo.permissionAtom(environmentId));
   const { run, pending, error, locked } = useAction(disabled || !allowed);
   return (
@@ -93,7 +107,9 @@ export function RemovedConnector({
         loading={pending !== null}
         disabled={locked}
         onPress={() =>
-          void run("undo", () => undo({ environmentId, input: { connectorId: item.connectorId } }))
+          void run("undo", () =>
+            change(extensions.undo, { environmentId, input: { connectorId: item.connectorId } }),
+          )
         }
       />
       {error && (
@@ -110,11 +126,14 @@ export function ConnectorDetail({
   connector,
   data,
   canWrite,
+  readOnly,
 }: {
   readonly environmentId: EnvironmentId;
   readonly connector: ConnectorSummary;
   readonly data: ExtensionsInventory;
   readonly canWrite: boolean;
+  /** No change can be built from `data`: this connection can't, or the list is being re-read. */
+  readonly readOnly: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -125,14 +144,13 @@ export function ConnectorDetail({
     prepared._tag === "Some"
       ? phoneCallbackOrigin(prepared.value.target._tag, prepared.value.httpBaseUrl)
       : null;
-  const update = useAtomCommand(extensions.update, quiet);
-  const remove = useAtomCommand(extensions.remove, quiet);
+  const change = useChange(data);
   const test = useAtomCommand(extensions.test, quiet);
   const signIn = useAtomCommand(extensions.signIn, quiet);
   const canTest = useAtomValue(extensions.test.permissionAtom(environmentId));
   const canRemove = useAtomValue(extensions.remove.permissionAtom(environmentId));
   const canSignIn = useAtomValue(extensions.signIn.permissionAtom(environmentId));
-  const { run, pending, locked, error, setError } = useAction(!canWrite);
+  const { run, pending, locked, error, setError } = useAction(readOnly);
   const [tested, setTested] = useState<{ revision: number; result: ConnectorTestResult }>();
   // Every finished sign-in moves `authRevision`; other changes to the connector leave it.
   const [opening, setOpening] = useState<{ readonly revision: number; readonly until: number }>();
@@ -143,13 +161,15 @@ export function ConnectorDetail({
   const movedTo = result?.movedTo;
   const allowed = connectorActions(connector);
   const problem = (section: string) => (error?.at === section ? error.message : undefined);
+  const send = (patch: Omit<ConnectorUpdateInput, "connectorId">) =>
+    change(extensions.update, { environmentId, input: { connectorId, ...patch } });
   const updateSettings = async (
     patch: Omit<ConnectorUpdateInput, "connectorId">,
     section: string,
   ) => {
     const response = await run(
       patch.credentialValue ? "key" : "update",
-      () => update({ environmentId, input: { connectorId, ...patch } }),
+      () => send(patch),
       section,
     );
     return response?.connectors.find((item) => item.connectorId === connectorId);
@@ -171,11 +191,7 @@ export function ConnectorDetail({
     if (answer?.connectorId === connectorId) setTested({ revision: authRevision, result: answer });
   };
   const saveAddress = async (url: string) => {
-    const saved = await run(
-      "move",
-      () => update({ environmentId, input: { connectorId, url } }),
-      "connection",
-    );
+    const saved = await run("move", () => send({ url }), "connection");
     if (saved) setTested(undefined);
   };
   const open = async (callbackOrigin: string) => {
@@ -306,7 +322,7 @@ export function ConnectorDetail({
             label={gt`Remove`}
             loading={pending === "remove"}
             disabled={locked}
-            onPress={() => void run("remove", () => remove(target))}
+            onPress={() => void run("remove", () => change(extensions.remove, target))}
           />
         </SettingsSection>
       )}

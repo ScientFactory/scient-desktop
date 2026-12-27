@@ -1,5 +1,6 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { connectorsReach, providerAvailable } from "@t3tools/client-runtime/scient-extensions";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
   ConnectorProviderSupport,
   ConnectorSummary,
@@ -55,47 +56,57 @@ export function needsComputerSignIn(
   );
 }
 
-/** The computer's answer to this phone's last change, and the connection it arrived over. */
-export interface SavedAnswer {
-  readonly inventory: ExtensionsInventory;
-  /** The count of connections to the computer when it arrived. */
-  readonly session: number;
+/** What this phone's changes to an environment's connectors leave to build on and to show. */
+export interface ChangeLock {
+  /** A change is on its way to the computer. */
+  readonly sending: boolean;
+  /** The last read of the list to land, when it began after this phone's last change ended. */
+  readonly read?: ExtensionsInventory;
+  /** The computer's answer to the last change: shown until that read lands, never built on. */
+  readonly answer?: ExtensionsInventory;
 }
 
 /**
- * Keeps a change's answer until a read that began after it lands. Refreshing drops every read
- * in flight, so the next one to land began here; one that began before the change can be older
- * than it. Revisions can't order the two: the computer reads its list before its revision, so
- * an answer can carry the revision of a later list, and the count restarts with the computer.
+ * Sends a change built from `basis`, or refuses it (`undefined`) unless `basis` is a read that
+ * began after this phone's last change ended. The computer replaces the list it is sent, so a
+ * change built on an older one undoes the change before it. An answer is no basis either: it can
+ * be older than its revision says, and the computer may have restarted since.
  */
-export function keepAnswer(
+export function sendChange<E>(
   registry: AtomRegistry.AtomRegistry,
   read: Atom.Atom<AsyncResult.AsyncResult<ExtensionsInventory, unknown>>,
-  kept: Atom.Writable<SavedAnswer | undefined>,
-  answer: SavedAnswer,
-): void {
-  registry.refresh(read);
-  registry.set(kept, answer);
-  const stop = registry.subscribe(read, (result) => {
-    if (result._tag !== "Success" || result.waiting) return;
-    stop();
-    // A later change's answer waits for its own read.
-    if (registry.get(kept) === answer) registry.set(kept, undefined);
+  lock: Atom.Writable<ChangeLock>,
+  basis: ExtensionsInventory,
+  send: () => Promise<AtomCommandResult<ExtensionsInventory, E>>,
+): Promise<AtomCommandResult<ExtensionsInventory, E>> | undefined {
+  if (registry.get(lock).read !== basis) return undefined;
+  const sent = send();
+  registry.set(lock, { sending: true });
+  return sent.then((result) => {
+    registry.set(
+      lock,
+      result._tag === "Success" ? { sending: false, answer: result.value } : { sending: false },
+    );
+    // Drops every read in flight, so the next to land began here. A change that failed is
+    // re-read too: it may have reached the computer.
+    registry.refresh(read);
+    return result;
   });
 }
 
-/**
- * The list to show and to build the next change from: the last read, or a change's answer while
- * it is kept. Over a new connection there is neither until its first read lands: the read is
- * older than the change, and the computer may have changed since the answer.
- */
-export function latestInventory(
-  read: ExtensionsInventory,
-  answer: SavedAnswer | undefined,
-  session: number,
-): ExtensionsInventory | null {
-  if (answer === undefined) return read;
-  return answer.session === session ? answer.inventory : null;
+/** Call where each read of the list lands. A read that lands outside a change began after it. */
+export function readLanded(
+  registry: AtomRegistry.AtomRegistry,
+  lock: Atom.Writable<ChangeLock>,
+  inventory: ExtensionsInventory,
+): void {
+  if (!registry.get(lock).sending) registry.set(lock, { sending: false, read: inventory });
+}
+
+/** The list to show, and whether its controls must wait: `locked` unless it can be built on. */
+export function shownInventory(read: ExtensionsInventory | null, lock: ChangeLock) {
+  const inventory = lock.answer ?? read;
+  return { inventory, locked: inventory === null || inventory !== lock.read };
 }
 
 export function connectorAgents(
