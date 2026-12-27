@@ -57,6 +57,22 @@ test("undeclared cross-package and doc-reader seams expand affected packages wit
   );
 });
 
+test("local test consumers follow workspace dependencies without triggering release smoke", () => {
+  for (const [file, consumers] of [
+    ["apps/server/src/mcp/McpHttpServer.ts", ["@t3tools/evals", "@t3tools/scripts"]],
+    ["apps/mobile-nitro/src/features/keyboard/commandPaletteItems.ts", ["@t3tools/evals"]],
+    ["packages/client-runtime/src/work-log/itemDetail.ts", ["@t3tools/provider-pi"]],
+    // Cursor also affects client-runtime, which Pi's adapter test imports.
+    ["packages/provider-cursor/src/server/sdk.ts", ["@t3tools/scripts", "@t3tools/provider-pi"]],
+  ]) {
+    const { affected, outputs } = decide([file], packages, false);
+    for (const consumer of consumers) {
+      assert.ok(affected.includes(consumer), `${file} should select ${consumer}`);
+    }
+    assert.equal(outputs.release_smoke, false, file);
+  }
+});
+
 test("mobile_native covers install inputs and narrows root package.json and pnpm-lock.yaml when diff bounds are available", (t) => {
   assert.equal(decide(["pnpm-workspace.yaml"], packages, false).outputs.mobile_native, true);
   assert.equal(decide(["scripts/package.json"], packages, false).outputs.mobile_native, true);

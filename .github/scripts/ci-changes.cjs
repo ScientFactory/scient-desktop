@@ -69,6 +69,26 @@ const RUST_INPUT =
   /(?:^|\/)(?:[^/]+\.rs|Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?)$|(?:^|\/)\.cargo\//;
 // SCIENT-FORK:END
 
+// These tests read other packages without declaring dependencies.
+const TEST_ONLY_DEPS = {
+  // Evals import the server's source to test its real model-facing text, and each client's search
+  // order to test where results land.
+  "@t3tools/evals": [
+    "t3",
+    "@t3tools/client-runtime",
+    "@t3tools/mobile",
+    "@t3tools/mobile-nitro",
+    "@t3tools/web",
+  ],
+  "@t3tools/provider-pi": ["@t3tools/client-runtime"],
+  "@t3tools/scripts": [
+    "@t3tools/desktop",
+    "@t3tools/mobile",
+    "@t3tools/web",
+    "t3",
+    "@t3tools/provider-cursor",
+  ],
+};
 // The server bundles the web build without importing it.
 const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 
@@ -260,6 +280,9 @@ function decide(files, packages, full, context = null) {
       }
     }
     scriptsChanged = affected.has("@t3tools/scripts");
+    for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {
+      if (deps.some((dep) => affected.has(dep))) affected.add(name);
+    }
     // SCIENT-FORK:START — add test-only reverse-seam consumers without affecting release_smoke.
     for (const file of files ?? []) {
       for (const [pattern, names] of TEST_ONLY_EXTRA_OWNERS) {
