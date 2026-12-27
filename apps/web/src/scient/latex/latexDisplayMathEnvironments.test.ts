@@ -163,11 +163,16 @@ describe("more display maths environments", () => {
     ).toBe(source.replace("After.", "After that."));
   });
 
-  it("edits multline, flalign and displaymath bodies, changing only the edited bytes", () => {
+  it("edits multline, flalign, displaymath and split bodies, changing only the edited bytes", () => {
     for (const [body, from, to] of [
       [multline, "+ d + e", "+ d + f"],
       [flalign, "y &= 2", "y &= 3"],
       [displaymath, "f(x)", "g(x)"],
+      [
+        r`\begin{equation}\begin{split}T&=\frac{n}{2}\\ U&=v\end{split}\end{equation}`,
+        "{2}",
+        "{27}",
+      ],
     ] as const) {
       const source = document(body);
       expect(
@@ -224,6 +229,18 @@ describe("more display maths environments", () => {
       name: "grouped align* with authored spacing",
       body: "\\begin{subequations}\n  \\begin{align*}\n a &= 1 \\\\[3pt]\n b &= 2\n \\end{align*}\n\\end{subequations}",
       edit: ["b &= 2", "b &= 23"],
+      refused: [],
+    },
+    {
+      name: "the row after a comment",
+      body: "\\begin{align}\n x &= 1 \\\\\n% keep\n y &= \\frac{1}{2}\\label{eq:second}\n\\end{align}",
+      edit: ["{2}", "{27}"],
+      refused: [],
+    },
+    {
+      name: "align beside a stacked limit",
+      body: "\\begin{align} T&=\\sum_{\\substack{i\\\\\\cdot\\vspace{-2pt}\\\\j}}\\frac{n}{2}\\\\ U&=v\\end{align}",
+      edit: ["{2}", "{27}"],
       refused: [],
     },
   ])(
