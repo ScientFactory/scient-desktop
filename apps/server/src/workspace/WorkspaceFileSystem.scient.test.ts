@@ -284,7 +284,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
         const cwd = yield* makeTempDir;
         const relativePath = "racing.tex";
         const path = yield* Path.Path;
-        const text = "a".repeat(1024 * 1024) + "שלום\n";
+        const text = "a".repeat(512 * 1024) + "שלום\n";
         yield* writeTextFile(cwd, relativePath, text);
         const open = vi.mocked(NodeFSP.open);
         const original = open.getMockImplementation()!;
@@ -324,12 +324,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
         const cwd = yield* makeTempDir;
         const relativePath = "writing.tex";
         const file = { cwd, relativePath };
-        const mib = 1024 * 1024;
-        let text = "a".repeat(mib - 1) + "🙂שלום\r\n% end\n";
+        const half = 512 * 1024;
+        let text = "a".repeat(half - 1) + "🙂שלום\r\n% end\n";
         yield* writeTextFile(cwd, relativePath, text);
         const first = yield* service.readFile(file);
         expect(first.truncated).toBe(false);
-        for (const at of [0, mib / 2, text.length - 1]) {
+        for (const at of [0, half / 2, text.length - 1]) {
           const current = yield* service.readFile(file);
           expect(current.contents === text).toBe(true);
           text = text.slice(0, at) + "é" + text.slice(at);
@@ -365,11 +365,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
         });
         expect(renamed.truncated).toBe(false);
         expect(renamed.contents === text).toBe(true);
-        const tooLarge = "a".repeat(mib * 2 - 1) + "🙂שלום";
+        const tooLarge = "a".repeat(half * 2 - 1) + "🙂שלום";
         yield* writeTextFile(cwd, relativePath, tooLarge);
         const partial = yield* service.readFile(file);
         expect(partial.truncated).toBe(true);
-        expect(partial.contents.length).toBe(mib * 2 - 1);
+        expect(partial.contents.length).toBe(half * 2 - 1);
         yield* service
           .writeFile({
             ...file,

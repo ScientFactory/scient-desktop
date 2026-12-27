@@ -5,8 +5,7 @@ source ownership, approximate-preview boundary, supported subset, and remaining
 qualification boundaries.
 
 Workspace text reads, revision-checked updates and guarded renames use a
-2 MiB source limit for `.tex`, `.ltx` and `.latex` (case insensitive). Other text
-files default to 1 MiB. A short read or a change in size, modification time or
+1 MiB limit. A short read or a change in size, modification time or
 change time during a read leaves the result truncated. Even a truncated read
 can carry a revision. Check `truncated` before using the contents or revision
 for editing. The recovery journal budgets each manuscript snapshot separately

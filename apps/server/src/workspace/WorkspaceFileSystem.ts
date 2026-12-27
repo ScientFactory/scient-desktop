@@ -50,7 +50,6 @@ import {
   WorkspaceFileMutationIntentConflictError,
 } from "../scient/workspace/WorkspaceFileErrors.ts";
 import {
-  documentTextLimit,
   makeWorkspaceFileMutations,
   revisionForBytes,
   type WorkspaceFileMutationMethods,
@@ -838,7 +837,7 @@ export const make = Effect.gen(function* () {
     input: ProjectReadFileInput,
     purpose: "view" | "contained",
     mappedPath?: string,
-    maxBytes = documentTextLimit(input.relativePath),
+    maxBytes = PROJECT_READ_FILE_MAX_BYTES,
   ) {
     const target = yield* resolveReadTarget(input, purpose, mappedPath);
     return yield* readTarget(input, target, maxBytes);
