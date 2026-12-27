@@ -39,7 +39,6 @@ const EXTRA_OWNERS = [
   [/^apps\/web\/src\/session-logic\.ts$/, ["t3"]],
   [/^apps\/web\/public\/\.well-known\//, ["@t3tools/mobile"]],
   [/^apps\/web\/src\/assets\//, ["@t3tools/mobile"]],
-  [/^apps\/mobile\/src\/lib\/threadActivity\.ts$/, ["t3"]],
   [/^packages\/client-runtime\/src\/state\//, ["t3"]],
   // SCIENT-FORK:END
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
@@ -61,6 +60,8 @@ const EXTRA_OWNERS = [
 const TEST_ONLY_EXTRA_OWNERS = [
   [/^apps\/web\/src\/lib\/diffRendering\.ts$/, ["@t3tools/shared"]],
   [/^apps\/desktop\/src\/ipc\/DesktopIpcHandlers\.ts$/, ["@t3tools/web"]],
+  [/^apps\/desktop\/src\/i18n\/translations\/he\.json$/, ["@t3tools/web"]],
+  [/^packages\/client-runtime\/src\/work-log\/threadFeed\.ts$/, ["t3"]],
 ];
 // SCIENT-FORK:END
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;

@@ -35,12 +35,13 @@ test("undeclared cross-package and doc-reader seams expand affected packages wit
     ["docs/fixtures/scient-chat-plotly.md", "@t3tools/web"],
     ["apps/desktop/src/scient/documentExport/helper.ts", "@t3tools/web"],
     ["apps/desktop/src/ipc/DesktopIpcHandlers.ts", "@t3tools/web"],
+    ["apps/desktop/src/i18n/translations/he.json", "@t3tools/web"],
     ["apps/server/src/scient/markdown/http.ts", "@t3tools/web"],
     ["apps/web/src/session-logic.ts", "t3"],
     ["apps/web/src/lib/diffRendering.ts", "@t3tools/shared"],
     ["apps/web/public/.well-known/apple-app-site-association", "@t3tools/mobile"],
     ["apps/web/src/assets/icon.svg", "@t3tools/mobile"],
-    ["apps/mobile/src/lib/threadActivity.ts", "t3"],
+    ["packages/client-runtime/src/work-log/threadFeed.ts", "t3"],
     ["packages/client-runtime/src/state/threads.ts", "t3"],
   ]) {
     const result = decide([file], packages, false);
