@@ -239,10 +239,6 @@ export function JumpHintBadge(props: { label: string }) {
   );
 }
 
-// SCIENT-FORK: When the star shares this line, stack the time and actions in one
-// grid cell. Both contribute to its width so hovering cannot slide the star.
-const FIXED_ACTION_SLOT = "grid justify-items-end *:col-start-1 *:row-start-1 *:static!";
-
 // The hint stacks over the slot's hidden contents, so the slot keeps their width and the row
 // does not shift under the pointer when the hint is narrower (⌘N on macOS).
 export const JUMP_HINT_SLOT_CLASS_NAME =
@@ -1945,7 +1941,9 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
-    const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    const controlsTakeRoom =
+      outline &&
+      "self-stretch group-any-hover/sidebar-row:static focus-visible:static has-[:focus-visible]:static";
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
       variantAction === "unsnooze"
@@ -2072,15 +2070,13 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                 <T>Regenerating title</T>
               </span>
             ) : null}
-            {favoriteButton}
             {sortable?.isDragging ? (
               dragDestination
             ) : (
               <span
                 className={cn(
-                  "relative flex h-6 shrink-0 items-center justify-end",
-                  outline ? "-ms-2.5 *:not-empty:ms-2.5" : "min-w-8",
-                  favoriteButton ? FIXED_ACTION_SLOT : !outline && "ms-auto",
+                  "group/sidebar-status-slot relative flex h-6 shrink-0 items-center justify-end",
+                  outline ? "-ms-2.5 *:not-empty:ms-2.5" : "ms-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2088,12 +2084,14 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    hoverControlRenders && "group-any-hover/sidebar-row:opacity-0",
+                    // SCIENT-FORK: the hidden label must yield to both pointer and keyboard actions.
+                    hoverControlRenders &&
+                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:opacity-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     hoverControlRenders &&
                       ((variantAction === "settle" && showSnoozeButton) || outline) &&
-                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:end-0",
+                      "group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:end-0 group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:end-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
                     snoozeMenuOpen && "pointer-events-none absolute end-0 opacity-0",
                   )}
@@ -2215,6 +2213,8 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
               </span>
             )}
             {props.sweepAction !== null ? dragDestination : null}
+            {/* SCIENT-FORK: keep the star at the edge without reserving the hover actions' width. */}
+            {favoriteButton}
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
