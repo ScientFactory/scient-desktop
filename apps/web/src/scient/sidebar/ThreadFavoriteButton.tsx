@@ -36,7 +36,7 @@ export function ThreadFavoriteButton(props: {
           className={cn(
             "ms-auto -me-1 inline-flex h-5 w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/60",
             favorite
-              ? "text-warning"
+              ? "thread-favorite text-warning"
               : "pointer-events-none text-muted-foreground opacity-0 hover:text-warning focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
           )}
         />

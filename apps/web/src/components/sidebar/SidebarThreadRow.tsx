@@ -1349,7 +1349,8 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-start outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
-      "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
+      // SCIENT-FORK: keep the favorite and its SVG orange when the settled row is muted.
+      "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*,.thread-favorite,.thread-favorite_*)]:text-secondary-label",
     props.isActive
       ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
       : isSelected || props.sweepAction !== null
