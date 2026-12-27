@@ -2,6 +2,7 @@ import { applyDocumentSourcePatches, SourceText } from "@scientfactory/scient-do
 import { describe, expect, it } from "vitest";
 
 import {
+  carrySourcePatches,
   pierreForm,
   pierreLineEnding,
   pierrePosition,
@@ -47,6 +48,19 @@ describe("Pierre source changes", () => {
     expect(
       sourcePatchesForPierreChanges(SourceText.from("a\nb"), [{ start: 9, end: 9, text: "x" }]),
     ).toBeNull();
+  });
+
+  it("carries an edit of the shown text into a newer one", () => {
+    const carry = (start: number, end: number, replacement: string, newer: string) =>
+      applyDocumentSourcePatches(
+        newer,
+        carrySourcePatches([{ start, end, replacement }], "one two", newer),
+      );
+    expect(carry(7, 7, "!", "zero one two")).toBe("zero one two!");
+    expect(carry(7, 7, "!", "one two three")).toBe("one two three!");
+    expect(carry(4, 7, "2", "one, two")).toBe("one, 2");
+    // The words it replaced are no longer there: both texts stay.
+    expect(carry(4, 7, "2", "one six")).toBe("one six2");
   });
 
   it("writes Pierre's text with its one line ending", () => {

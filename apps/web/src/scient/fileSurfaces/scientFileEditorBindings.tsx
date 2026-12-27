@@ -112,6 +112,8 @@ export function useScientFileEditorBindings<Annotation>({
   useLayoutEffect(() => {
     if (sharesHistory) editor?.setOptions({ externalHistory: true });
   }, [editor, sharesHistory]);
+  // Takes the newer version that waits for the composition in this editor to end.
+  const takeHeldVersion = useRef<(() => void) | null>(null);
   const replayedVersion = useRef<number | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notes which document version this view's own Undo or Redo made
   useLayoutEffect(
@@ -126,25 +128,35 @@ export function useScientFileEditorBindings<Annotation>({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings a new version of the file into the open editor, which holds its own text.
   useLayoutEffect(() => {
+    takeHeldVersion.current = null;
     if (editor === null || outsideSource === null) return;
     if (externalPersistence === undefined) {
       moveEditorToSource(editor, outsideSource, applyingExternal);
       return;
     }
-    const { draftSource, editVersion } = externalPersistence.getSnapshot();
-    // A newer version is on its way to this view.
-    if (draftSource !== outsideSource) return;
-    const shown = readShownSource();
-    const patches = diffSourceLines(shown, outsideSource);
-    const prepared = prepareShownSourceEdits(editor, shown, shown, patches);
-    if (prepared === null) return;
-    applyShownSource({ applyingExternal, projectedSource }, outsideSource, prepared);
-    markShown(outsideSource, editVersion);
-    // Only the writer's own Undo or Redo takes the caret to the change.
-    const change = sourceEditHistoryOptions(patches).selectionAfter;
-    if (replayedVersion.current !== editVersion || !change) return;
-    const caret = pierrePosition(SourceText.from(outsideSource), change.head);
-    editor.setViewState({ selections: [{ start: caret, end: caret, direction: 0 }] });
+    const take = () => {
+      takeHeldVersion.current = null;
+      const { draftSource, editVersion } = externalPersistence.getSnapshot();
+      // A newer version is on its way to this view.
+      if (draftSource !== outsideSource) return;
+      // Changing the text now would drop what is being composed.
+      if (editor.isComposing) {
+        takeHeldVersion.current = take;
+        return;
+      }
+      const shown = readShownSource();
+      const patches = diffSourceLines(shown, outsideSource);
+      const prepared = prepareShownSourceEdits(editor, shown, shown, patches);
+      if (prepared === null) return;
+      applyShownSource({ applyingExternal, projectedSource }, outsideSource, prepared);
+      markShown(outsideSource, editVersion);
+      // Only the writer's own Undo or Redo takes the caret to the change.
+      const change = sourceEditHistoryOptions(patches).selectionAfter;
+      if (replayedVersion.current !== editVersion || !change) return;
+      const caret = pierrePosition(SourceText.from(outsideSource), change.head);
+      editor.setViewState({ selections: [{ start: caret, end: caret, direction: 0 }] });
+    };
+    take();
   }, [
     applyingExternal,
     editor,
@@ -263,9 +275,12 @@ export function useScientFileEditorBindings<Annotation>({
 
   return {
     mathInput,
+    /** Whether a newer version waits for the composition in this editor to end. */
+    isHolding: () => takeHeldVersion.current !== null,
     onCompositionEnd: () =>
       queueMicrotask(() => {
         externalBindings.current.externalPersistence?.resumeExternalUpdates();
+        takeHeldVersion.current?.();
         onCompositionSettled?.();
       }),
     onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {

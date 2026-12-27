@@ -252,6 +252,7 @@ import {
   rememberedSourceView,
 } from "~/scient/markdownEditor/host/sourceViewMemory";
 import {
+  applyDocumentSourcePatches,
   normalizeSourceLineBreaks,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
@@ -1313,7 +1314,7 @@ export function EditableFileEditor({
   /** The whole edited text, for a file without a document session. */
   onContentsChange?: (source: string) => void;
   /** Exact edits for a document session; returns the accepted source, or null when refused. */
-  onSourcePatches?: (patches: ReadonlyArray<DocumentSourcePatch>) => string | null;
+  onSourcePatches?: (patches: ReadonlyArray<DocumentSourcePatch>, heldAt?: string) => string | null;
   /** The mounted document owns history across projections of this source. */
   nativeHistoryGeneration?: number;
   onSessionEdit?:
@@ -1452,8 +1453,7 @@ export function EditableFileEditor({
   // With a document session, so does a step another view of the document made (Visual replays
   // Source's Undo): a reload would close the editor the writer is typing in.
   const updatesInPlace =
-    editorOpen &&
-    (externalPersistence === undefined || (onSessionEdit !== undefined && !editor?.isComposing));
+    editorOpen && (externalPersistence === undefined || onSessionEdit !== undefined);
   // `onAttach` belongs to the render that created the editor, which a newer version can follow.
   const moveToLatestSource = useStableCallback((attachedEditor: FileEditor) => {
     moveEditorToSource(attachedEditor, contents, applyingExternal);
@@ -1694,12 +1694,17 @@ export function EditableFileEditor({
         const patches = sourcePatchesForPierreChanges(shownSourceText(previousSource), changes);
         const lease = externalBindings.current.externalPersistence;
         const previous = onSessionEdit && lease?.getSnapshot();
-        const accepted = patches === null ? null : onSourcePatches(patches);
+        const heldAt = isHolding() ? previousSource : undefined;
+        const accepted = patches === null ? null : onSourcePatches(patches, heldAt);
         if (accepted !== null && previous && lease && lease.getSnapshot().draftSource === accepted)
           onSessionEdit?.(lease, previous, accepted);
         // A refused edit leaves the editor on text the document did not take: reload the
         // accepted source (Pierre's own text differs from it, which reads as an outside change).
-        nextContents = accepted ?? file.contents;
+        // After a composition that held a newer version back, that version comes in as one too.
+        nextContents =
+          accepted === null || patches === null || heldAt === undefined
+            ? (accepted ?? file.contents)
+            : applyDocumentSourcePatches(heldAt, patches);
       }
     } else {
       // The editor uses one line ending throughout. Undoing back to the loaded text must
@@ -1760,7 +1765,7 @@ export function EditableFileEditor({
     setRestorationBlocked(false);
     onExternalVersionApplied?.(version);
   };
-  const { mathInput, onCompositionEnd, onKeyDownCapture } = useScientFileEditorBindings({
+  const { mathInput, isHolding, onCompositionEnd, onKeyDownCapture } = useScientFileEditorBindings({
     editor,
     environmentId,
     cwd,

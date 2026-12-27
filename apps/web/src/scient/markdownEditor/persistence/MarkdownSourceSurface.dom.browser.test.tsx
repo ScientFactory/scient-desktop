@@ -4,7 +4,7 @@ import "../../../index.css";
 import { EditStateManager, type Editor } from "@pierre/diffs/edit";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 
 type ObservedEditor = Pick<
   Editor<"file", unknown, undefined>,
@@ -1188,6 +1188,9 @@ describe("Markdown source persistence integration", () => {
         act(async () => {
           expect(await lease.flushNow()).toBe(true);
         }),
+      /** Another view of the document edits it. */
+      elsewhere: (next: string) =>
+        act(async () => expect(lease.change(next, lease.getSnapshot().editVersion)).toBe(true)),
       /** Another program writes the file, and the document takes it. */
       outside: async (next: string) => {
         disk = { source: next, revision: disk.revision + "outside" };
@@ -1239,6 +1242,22 @@ describe("Markdown source persistence integration", () => {
     await tex.outside("A\nBXC\r\n");
     await userEvent.keyboard("Y");
     expect(tex.draft()).toBe("A\nBXYC\r\n");
+  });
+
+  // regression: an edit from Visual reloaded Source and dropped the text being composed
+  it("keeps the text being composed when another view edits the document", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openTex(_fixture, "First line.\n\nLast line.\n", true);
+    const input = cdp() as { send(method: string, options: object): Promise<unknown> };
+    const composing = { text: "ni", selectionStart: 2, selectionEnd: 2 };
+    await input.send("Input.imeSetComposition", composing);
+    await tex.elsewhere("Added.\n\nFirst line. MORE\n\nLast line.\n");
+    await input.send("Input.imeSetComposition", { ...composing, text: "nih" });
+    await input.send("Input.insertText", { text: "你" });
+    await expect.poll(tex.draft).toBe("Added.\n\nFirst line. MORE你\n\nLast line.\n");
+    await expect.poll(tex.shown).toContain("First line. MORE你");
+    await userEvent.keyboard("!");
+    expect(tex.draft()).toBe("Added.\n\nFirst line. MORE你!\n\nLast line.\n");
   });
 
   // regression: a paused Source has no editor, and every later version waited for one
