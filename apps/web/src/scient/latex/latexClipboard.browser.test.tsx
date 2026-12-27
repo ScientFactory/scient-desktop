@@ -17,6 +17,7 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { mountVisual, type MountedVisual } from "./latexVisualBrowser.testkit";
+import { createWorkspaceFocusController } from "~/lib/workspaceFocus";
 import "./scient-latex.css";
 
 const draftKey = "clipboard-regression";
@@ -653,10 +654,11 @@ it("moves a paragraph Visual would respell by cut and paste, keeping its bytes",
 
 it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   await using fixture = clipboardFixture();
-  const editor = await fixture.mount("AB.");
+  const table = "\\begin{tabular}{ll}\nName & Value \\\\\nA & 1 \\\\\n\\end{tabular}";
+  const editor = await fixture.mount(`AB.\n\nNext.\n\nMiddle.\n\n${table}\n\nEnd.`);
   const original = fixture.source;
-  const paste = (text: string) => {
-    editor.commands.setTextSelection(2);
+  const paste = (text: string, at = 2) => {
+    editor.commands.setTextSelection(at);
     const transfer = new DataTransfer();
     transfer.setData("text/plain", text);
     clipboard(editor, "paste", transfer);
@@ -666,13 +668,26 @@ it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   await expect.poll(() => fixture.source).toBe(original.replace("AB.", "A \\textbf{word} B."));
   paste(" $x$ ");
   await expect.poll(() => fixture.source).toBe(original.replace("AB.", "A $x$  \\textbf{word} B."));
-  // An equation pasted at the paragraph's end stayed selected, so the next keys went into it.
-  editor.commands.setTextSelection(editor.state.doc.firstChild!.nodeSize - 1);
-  const equation = new DataTransfer();
-  equation.setData("text/plain", "\\begin{equation}\nz = 1\n\\end{equation}");
-  clipboard(editor, "paste", equation);
-  await expect.poll(() => fixture.source).toContain("z = 1");
-  expect(editor.state.selection instanceof NodeSelection).toBe(false);
+  // Keys typed after an equation pasted at a paragraph's end go after it. The app gives focus
+  // that a closing field drops to the nearest control in view: here, a cell of the table.
+  fixture.host.dataset.workspaceArea = "panel";
+  fixture.host.style.cssText = "display:flex;flex-direction:column;width:1100px;height:600px";
+  const workspace = createWorkspaceFocusController(globalThis.document);
+  using _workspace = { [Symbol.dispose]: workspace.dispose };
+  const equation = "\\begin{equation}\nz = 1\n\\end{equation}";
+  let expected = fixture.source;
+  for (const [line, keys, below, typed] of [
+    ["B.", "abc", "\n\nNext.", "\n\nabcNext."],
+    ["Middle.", "def", `\n\n${table}`, `\n\ndef\n\n${table}`],
+    ["End.", "ghi", "", "\n\nghi"],
+  ] as const) {
+    editor.view.focus();
+    paste(equation, after(editor, line));
+    await expect.poll(() => globalThis.document.activeElement).not.toBe(globalThis.document.body);
+    await userEvent.keyboard(keys);
+    expected = expected.replace(line + below, () => `${line}\n\n${equation}${typed}`);
+    await expect.poll(() => fixture.source).toBe(expected);
+  }
 });
 
 it.each([
