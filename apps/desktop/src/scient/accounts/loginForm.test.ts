@@ -199,6 +199,7 @@ it("takes a page's own username only from one plain sign-in form, when reported 
       "<span>Register</span><span>now</span>",
       "Register<b>now</b>",
       "<span>Reg</span>ister<br>now",
+      'Sign <span style="display:none">in</span><span>up</span>',
     ].map(
       (label) =>
         `<form><input type="email" value="${ada}"><input type="password"><button>${label}</button></form>`,

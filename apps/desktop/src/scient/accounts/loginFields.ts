@@ -48,6 +48,8 @@ function prefilledSignIn(login: LoginFieldsKit) {
     path(form.getAttribute("action")),
     ...buttons.flatMap((button) => [
       button.textContent,
+      // Hidden words can stand between the ones on show.
+      button.innerText,
       button.value,
       button.getAttribute("aria-label"),
       button.getAttribute("alt"),
