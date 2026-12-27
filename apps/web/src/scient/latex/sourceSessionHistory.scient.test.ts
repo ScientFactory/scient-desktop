@@ -95,6 +95,19 @@ describe("accepted Source projection in Visual history", () => {
     expect(applyDocumentSourcePatches(after + "XY", group.physical![0]!.patches)).toBe(before);
   });
 
+  it("restores the exact text from before an edit made while the save keeps failing", () => {
+    const f = fixture();
+    const failing = { error: "locked" };
+    f.set(failing);
+    f.change(after, failing);
+    const action = f.take()!;
+    const undo = action.inverse!.physical![0]!;
+    expect(undo).toMatchObject({ documentId: "a", path: "a.tex", source: after });
+    expect(applyDocumentSourcePatches(after, undo.patches)).toBe(before);
+    expect(applyDocumentSourcePatches(before, action.edit!.physical![0]!.patches)).toBe(after);
+    expect(f.take()).toBeNull();
+  });
+
   type Fixture = ReturnType<typeof fixture>;
   const takeFrom =
     (current: typeof owner | undefined, start = before) =>
@@ -104,7 +117,6 @@ describe("accepted Source projection in Visual history", () => {
     ...[
       { editingBlocked: true },
       { conflict: {} },
-      { error: "locked" },
       { editVersion: 3 },
       { draftSource: "external" },
     ].flatMap((extra): [string, (f: Fixture) => void][] => [
