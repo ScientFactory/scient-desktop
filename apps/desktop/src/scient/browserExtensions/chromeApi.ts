@@ -194,8 +194,8 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     return (guest && tabOf(guest)) ?? tabs()[0];
   };
   /**
-   * A page of an extension's own opens web pages as tabs beside the one it came from, and goes on
-   * only to other pages of that extension.
+   * A page of an extension's own opens web pages as tabs beside the one it came from, and its own
+   * pages in windows of their own. In place it goes on only to other pages of that extension.
    */
   const follow = (
     page: Electron.WebContents,
@@ -205,8 +205,11 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   ) => {
     const open = (url: string) => {
       const tab = tabs().find((each) => each.tabId === tabId) ?? currentTab();
-      if (!tab || !isWebPage(url)) return;
-      host.openPage(tab, url);
+      const extension = session.extensions.getExtension(extensionId);
+      if (extension && ownPage(extensionId, url))
+        void openOwnWindow(extension, url, undefined, tab).catch(() => undefined);
+      else if (tab && isWebPage(url)) host.openPage(tab, url);
+      else return;
       onOpen?.();
     };
     page.setWindowOpenHandler(({ url }) => {
@@ -224,8 +227,8 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     extension: Electron.Extension,
     url: string,
     size?: { width?: number; height?: number },
+    from = currentTab(),
   ) => {
-    const from = currentTab();
     const parent = from?.window;
     const window = new Electron.BrowserWindow({
       width: size?.width ?? 800,
@@ -405,6 +408,11 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
         window.destroy();
       }
     },
+    // The library leaves out which kinds of window were asked for.
+    "windows.getAll": (_event, query: { windowTypes?: ReadonlyArray<string> } = {}) =>
+      [...(store.windows as Set<Electron.BrowserWindow>)]
+        .map((window) => api.windows.getWindowDetails(window))
+        .filter(({ type }) => query?.windowTypes?.includes(type) ?? true),
     "windows.create": async (
       { extension },
       details: { url?: string | string[]; width?: number; height?: number } = {},

@@ -1,6 +1,4 @@
 // Runs in extension pages and workers, and on the Chrome Web Store; other web pages get nothing.
-import "./scient/browserExtensions/preloadFirst.ts";
-import "electron-chrome-extensions/preload";
 import { contextBridge, ipcRenderer } from "electron";
 
 import { makeStorePageApi, STORE_ORIGIN } from "./scient/browserExtensions/storePage.ts";
@@ -9,7 +7,14 @@ import { makeStorePageApi, STORE_ORIGIN } from "./scient/browserExtensions/store
 const sendIcon = (id: string, details: object) =>
   ipcRenderer.invoke("crx-msg", id, "browserAction.setIcon", details).then(() => undefined);
 
-if (process.type === "service-worker" || location.href.startsWith("chrome-extension://"))
+const ownPage =
+  process.type === "service-worker" || location.href.startsWith("chrome-extension://");
+// An offscreen page has no world of its own for this script, and Chrome gives it `chrome.runtime`
+// alone: nothing is added there, the library's APIs neither.
+if (ownPage && process.contextIsolated) {
+  // Required, not imported: only here, and in this order.
+  require("./scient/browserExtensions/preloadFirst.ts");
+  require("electron-chrome-extensions/preload");
   contextBridge.executeInMainWorld({
     args: [sendIcon],
     func: (send: typeof sendIcon) => {
@@ -79,6 +84,49 @@ if (process.type === "service-worker" || location.href.startsWith("chrome-extens
         );
         Object.defineProperty(chrome, name, { value: api, configurable: true, enumerable: true });
       }
+      // The library's events throw when asked whether a listener is theirs, and Zotero asks as it
+      // starts. Each keeps its own.
+      type Heard = { hasListener: (listener: unknown) => boolean };
+      const listeners = new WeakMap<object, Set<unknown>>();
+      const never = () => {};
+      const libraryEvent = (() => {
+        for (const api of Object.values(chrome)) {
+          if (!api || typeof api !== "object") continue;
+          for (const each of Object.values(api) as ReadonlyArray<Partial<Heard> | null>) {
+            if (typeof each?.hasListener !== "function") continue;
+            try {
+              each.hasListener(never);
+            } catch {
+              return each;
+            }
+          }
+        }
+        return undefined;
+      })();
+      if (libraryEvent) {
+        type Listen = (this: object, listener: unknown) => void;
+        const events = Object.getPrototypeOf(libraryEvent) as {
+          addListener: Listen;
+          removeListener: Listen;
+          hasListener: (this: object, listener: unknown) => boolean;
+          hasListeners: (this: object) => boolean;
+        };
+        const { addListener, removeListener } = events;
+        events.addListener = function (listener) {
+          listeners.set(this, (listeners.get(this) ?? new Set()).add(listener));
+          addListener.call(this, listener);
+        };
+        events.removeListener = function (listener) {
+          listeners.get(this)?.delete(listener);
+          removeListener.call(this, listener);
+        };
+        events.hasListener = function (listener) {
+          return listeners.get(this)?.has(listener) ?? false;
+        };
+        events.hasListeners = function () {
+          return (listeners.get(this)?.size ?? 0) > 0;
+        };
+      }
       // The library drops an icon given as pixels, and the button would be blank. The pixels go as
       // pictures instead, which it draws.
       const { action } = chrome;
@@ -131,8 +179,9 @@ if (process.type === "service-worker" || location.href.startsWith("chrome-extens
         });
     },
   });
+}
 // The store's own page, in a tab: its "Add to Chrome" button adds to the tab's profile.
-else if (location.origin === STORE_ORIGIN && window.top === window) {
+else if (!ownPage && location.origin === STORE_ORIGIN && window.top === window) {
   contextBridge.exposeInMainWorld(
     "scientWebStore",
     makeStorePageApi(ipcRenderer, process.versions.chrome),
