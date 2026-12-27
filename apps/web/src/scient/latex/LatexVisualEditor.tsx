@@ -3928,7 +3928,7 @@ function LatexRichPreviewView({
         contentEditable={false}
       >
         <h2>{languageLabels.abstract}</h2>
-        <LatexTextField aria-label={gt`Abstract`} prose {...bodyField()} />
+        <LatexTextField aria-label={gt`Abstract`} prose="paragraphs" {...bodyField()} />
       </NodeViewWrapper>
     );
   }
