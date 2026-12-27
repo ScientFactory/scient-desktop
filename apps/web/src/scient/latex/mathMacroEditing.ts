@@ -72,6 +72,11 @@ function delimiterMacro(macro: unknown) {
 function unwrapArgument(body: string, shells: readonly string[]) {
   for (const shell of shells) {
     if (!body.startsWith(shell)) return null;
+    // MathLive compacts a root of one digit to \sqrt2.
+    if (/^\d$/u.test(body.slice(shell.length))) {
+      body = body.slice(shell.length);
+      continue;
+    }
     const inner = latexSourceArgument(body, shell.length);
     if (inner?.end !== body.length) return null;
     body = inner.value;

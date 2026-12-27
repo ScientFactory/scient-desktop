@@ -348,7 +348,14 @@ export function narrowMathFieldEdit(
   return regroupMathFieldEdit(authored, baseline, next);
 }
 
-// MathLive braces a script the author wrote as `^\text{op}`.
+// MathLive's own spellings of `\frac{1}{2}`, `\sqrt{2}` and `^\text{op}`. A row break is
+// consumed first, so its second slash never starts a command.
+const expandDigits = (value: string) =>
+  value.replace(
+    /\\\\|(\\[dt]?frac)(\d)(\d)|(\\sqrt)(\d)/gu,
+    (match, frac, top, bottom, root, digit) =>
+      frac ? `${frac}{${top}}{${bottom}}` : root ? `${root}{${digit}}` : match,
+  );
 const bareScripts = (value: string) =>
   value.replace(/([\^_])\{(\\(?:text|math)[a-z]*\{[^{}]*\})\}/gu, "$1$2");
 
@@ -361,9 +368,12 @@ function regroupMathFieldEdit(authored: string, baseline: string, next: string):
   const original = mathTokens(authored);
   if (original.comments.length) return null;
   const keys = JSON.stringify(latexMathTokenKeys(authored));
-  const spell = [(value: string) => value, bareScripts].find(
-    (respell) => JSON.stringify(latexMathTokenKeys(respell(baseline))) === keys,
-  );
+  const spell = [
+    (value: string) => value,
+    expandDigits,
+    bareScripts,
+    (value: string) => bareScripts(expandDigits(value)),
+  ].find((respell) => JSON.stringify(latexMathTokenKeys(respell(baseline))) === keys);
   if (!spell) return null;
   const before = original.tokens;
   const spelled = spell(next);

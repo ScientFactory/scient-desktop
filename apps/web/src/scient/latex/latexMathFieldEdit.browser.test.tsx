@@ -74,7 +74,12 @@ const replaceLastLetter = (_fixture: _Fixture, letter: string) =>
   typeAtEnd(_fixture, `{Backspace}${letter}`);
 
 describe("an edit in the mounted math field", () => {
-  const MACROS = ["\\newcommand{\\vect}[1]{\\mathbf{#1}}", "\\def\\foo#1{\\mathsf{#1}}"].join("\n");
+  const left = (steps: number) => "{ArrowLeft}".repeat(steps);
+  const MACROS = [
+    "\\newcommand{\\sq}[1]{\\sqrt{#1}}",
+    "\\newcommand{\\vect}[1]{\\mathbf{#1}}",
+    "\\def\\foo#1{\\mathsf{#1}}",
+  ].join("\n");
   const multline = (label: string) =>
     `\t\\begin{multline}${label}\r\n\ta + b \\\\\r\n\t + c\r\n\t\\end{multline}`;
 
@@ -162,7 +167,14 @@ describe("an edit in the mounted math field", () => {
       "{ArrowLeft}{ArrowLeft}x",
       "\\boldsymbol{\\Delta}^\\text{opx}",
     ],
-    // A macro call stays the author's, whatever is typed beside it.
+    // MathLive writes one-digit arguments without braces; the author's braces stay.
+    [`\\frac{1}{2} mv^2`, `${left(6)}{Backspace}3`, `\\frac{1}{3} mv^2`],
+    [`\\frac{1}{2} mv^2`, `${left(6)}3`, `\\frac{1}{23} mv^2`],
+    [`\\frac{1}{2} mv^2`, `${left(4)}{Backspace}n`, `\\frac{1}{2} nv^2`],
+    ["\\sqrt{2} m", "{Backspace}n", "\\sqrt{2} n"],
+    // A macro call stays the author's, whatever is typed in it or beside it.
+    ["\\sq{2}", `${left(2)}3`, "\\sq{23}"],
+    ["E=\\sq{2} m", "{Backspace}n", "E=\\sq{2} n"],
     ["\\vect{v}", "_1", "\\vect{v}_1"],
     ["\\vect{v}", "{ArrowLeft}{ArrowRight}_1", "\\vect{v}_1"],
     ["\\foo{g}", "h", "\\foo{g}h"],
@@ -286,7 +298,7 @@ describe("an edit in the mounted math field", () => {
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     await mount(
       _fixture,
-      "Before.\n\n\\begin{equation}\\label{eq:a}c = d\\end{equation}\n\nAfter.",
+      "Before\\ref{eq:uno}.\n\n\\begin{equation}\\label{eq:a}c = d\\end{equation}\n\nAfter.",
     );
     const original = _fixture.source;
     await openField(_fixture);
@@ -301,10 +313,24 @@ describe("an edit in the mounted math field", () => {
       await advanceAdmissionClock(100);
       expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
     });
-    // Nothing can refer to an equation without a number, so its label goes with it.
-    editor(_fixture).commands.setTextSelection(1);
-    await openField(_fixture);
-    await userEvent.click(_fixture.host.querySelector("[data-latex-number-toggle]")!);
+    // Back in the equation, the field takes the keys again.
+    await userEvent.click(page.getByText("After."));
+    await userEvent.click(_fixture.host.querySelector(".scient-latex-visual-display-math")!);
+    expect(document.activeElement?.tagName).toBe("MATH-FIELD");
+    // The switch has no size without the app's utility styles, so press it in the page.
+    const press = () =>
+      act(() => _fixture.host.querySelector<HTMLElement>("[data-latex-number-toggle]")!.click());
+    const labelled = _fixture.source;
+    await press();
+    await advanceAdmissionClock(600);
+    await expect
+      .element(page.getByText("The text refers to this equation. Remove those references first."))
+      .toBeInTheDocument();
+    expect(_fixture.source).toBe(labelled);
+    // Nothing refers to it any more: its label goes with its number.
+    const from = 1 + "Before".length;
+    await act(() => editor(_fixture).commands.deleteRange({ from, to: from + 1 }));
+    await press();
     await vi.waitFor(async () => {
       await advanceAdmissionClock(100);
       expect(_fixture.source).toMatch(/Before\.\n\n\\\[\s*c = d\s*\\\]\n\nAfter\./u);
