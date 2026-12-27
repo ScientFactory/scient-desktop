@@ -194,6 +194,14 @@ export function latexDocumentObjectSelection() {
         }
         release = captureLatexObjectDrag(event, move, finish);
       };
+      // The editor took a repeated press. It extends by words, over formulas too. The browser still
+      // owes the first press on a selection its caret, and would place it at this release.
+      const taken = (event: MouseEvent) => {
+        if (event.detail < 2 || !event.defaultPrevented) return;
+        if (!(event.target instanceof Element) || !view.dom.contains(event.target)) return;
+        if (!drag?.origin) stop();
+        window.addEventListener("mouseup", (released) => released.preventDefault(), { once: true });
+      };
       const click = (event: MouseEvent) => {
         if (!suppressClick) return;
         suppressClick = false;
@@ -257,6 +265,7 @@ export function latexDocumentObjectSelection() {
       view.dom.addEventListener("pointerdown", start, true);
       view.dom.addEventListener("click", click, true);
       view.dom.addEventListener("dragstart", dragStart, true);
+      window.addEventListener("mousedown", taken);
       window.addEventListener("mousemove", nativeMove, true);
       window.addEventListener("pointerup", pointerFinished, true);
       window.addEventListener("pointercancel", pointerFinished, true);
@@ -268,6 +277,7 @@ export function latexDocumentObjectSelection() {
           view.dom.removeEventListener("pointerdown", start, true);
           view.dom.removeEventListener("click", click, true);
           view.dom.removeEventListener("dragstart", dragStart, true);
+          window.removeEventListener("mousedown", taken);
           window.removeEventListener("mousemove", nativeMove, true);
           window.removeEventListener("pointerup", pointerFinished, true);
           window.removeEventListener("pointercancel", pointerFinished, true);

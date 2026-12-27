@@ -16,7 +16,8 @@ import {
   useLatexVisualTestOwner,
 } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
-import { batch, click, press, typing } from "./latexCdpInput.testkit";
+import { position } from "./latexVisualBrowser.testkit";
+import { batch, click, drag, press, typing } from "./latexCdpInput.testkit";
 import { clearTypingDraft } from "./visualTyping";
 
 const KEY = "corpus-preview";
@@ -201,6 +202,38 @@ it.each([
     });
   },
 );
+
+it("keeps what a repeated click selected, and drags by words across a formula", async () => {
+  const source =
+    "\\documentclass{article}\n\\begin{document}\nChange a term in this $x+1$ whole paragraph.\n\\end{document}";
+  await withDocument(source, async (editor, container) => {
+    container.querySelector<HTMLElement>(".tiptap p")!.scrollIntoView({ block: "center" });
+    const selected = () => {
+      const { from, to } = editor.state.selection;
+      return editor.state.doc.textBetween(from, to, "", "|");
+    };
+    const over = (text: string) => {
+      const { left, top, bottom } = editor.view.coordsAtPos(position(editor, text) - 1);
+      return [left, (top + bottom) / 2] as const;
+    };
+    // Each repeated press keeps its selection at the release, also over one already there.
+    const [x, y] = over("term");
+    await batch([
+      ...click(...over("whole")),
+      ...[1, 2, 3, 1, 2, 3].flatMap((count) => click(x, y, count)),
+    ]);
+    expect(document.getSelection()!.isCollapsed).toBe(false);
+    await expect.poll(selected).toBe("Change a term in this | whole paragraph.");
+    // A drag from the second press takes whole words, over a formula too.
+    const formula = container.querySelector(".node-latexInlineMath")!.getBoundingClientRect();
+    const inFormula = [formula.x + formula.width / 2, y] as const;
+    await batch([
+      ...click(x, y),
+      ...drag([[x, y], over("this"), inFormula, over("whole"), over("paragraph")], 2),
+    ]);
+    await expect.poll(selected).toBe("term in this | whole paragraph");
+  });
+});
 
 it("inserts an equation and a captioned figure, references it, and undoes only a cell change", async () => {
   const preamble = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n";

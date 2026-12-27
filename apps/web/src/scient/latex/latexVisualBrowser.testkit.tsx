@@ -4,6 +4,7 @@ import { createRef, useImperativeHandle, useState } from "react";
 import { expect, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
+import { ReaderBarHostContext } from "../writing/readerBarHost";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
@@ -24,6 +25,8 @@ type VisualOptions = {
   captureFinish?: boolean;
   renderEmptyFirst?: boolean;
   readiness?: "waitFor" | "typing";
+  /** The reader controls stand in a header, as in the app, and the footer states the caret's place. */
+  hosted?: boolean;
 };
 
 /** A single file per mount. Read source on the fixture at assertion time to see later writes. */
@@ -39,6 +42,7 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
   const registerFinishEditing = (finish: typeof finishEditing) => {
     finishEditing = finish;
   };
+  const host = options.hosted ? { slot: document.createElement("div"), onHosted: () => {} } : null;
   function Harness() {
     const [text, setText] = useState(initial);
     const owner = useLatexVisualTestOwner(text);
@@ -47,7 +51,7 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
       setText(next);
     };
     useImperativeHandle(update, () => replaceSource);
-    return (
+    const visual = (
       <LatexVisualEditor
         draftKey={draftKey}
         fileRevision="r1"
@@ -67,6 +71,7 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
         }}
       />
     );
+    return host ? <ReaderBarHostContext value={host}>{visual}</ReaderBarHostContext> : visual;
   }
 
   await using stack = new AsyncDisposableStack();

@@ -126,7 +126,7 @@ it.each([
 
 it("a click in a paragraph after selecting table cells puts the caret there", async () => {
   const original = doc(`Before.\n\n${TABLE}\n\nAfter.`);
-  await using visual = await mount(original);
+  await using visual = await mountVisual("browser-experience", original, { hosted: true });
   const { editor, container } = visual;
   const cell = (at: string) => container.querySelector(`[data-table-cell="${at}"]`)!;
   caretAfter(editor, "Before.");
@@ -136,6 +136,22 @@ it("a click in a paragraph after selecting table cells puts the caret there", as
   await vi.waitFor(() => expect(editor.state.selection.$from.parent.textContent).toBe("After."));
   await userEvent.keyboard("{End}x");
   await vi.waitFor(() => expect(visual.source).toBe(original.replace("After.", "After.x")));
+  // In a narrow panel the footer keeps the label field readable: the position gives way.
+  await userEvent.click(cell("0-0"));
+  const footer = page.getByRole("contentinfo", { name: "Document status" });
+  const label = footer.getByRole("textbox", { name: /reference label/iu });
+  await expect.element(label).toHaveValue("tab:one");
+  for (const width of [540, 480]) {
+    container.style.width = `${width}px`;
+    const place = footer.getByText("Table · row 1, column 1").element();
+    await vi.waitFor(() => expect(footer.element().clientWidth).toBeLessThanOrEqual(width));
+    expect(label.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      place.getBoundingClientRect().left,
+    );
+    expect(label.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      footer.element().getBoundingClientRect().right,
+    );
+  }
 });
 
 it("keeps a saved verbatim block read-only under keyboard deletion", async () => {

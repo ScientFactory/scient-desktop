@@ -13,7 +13,6 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { mountVisual, article as doc } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
-import { PDF_FIT_WIDTH_PADDING } from "../pdf/pdfReaderModel";
 import { latexPagedKey, pagedLayoutSettled, pageScale } from "./latexPagedGeometry";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 
@@ -330,13 +329,13 @@ function readPage(editor: Editor) {
     ],
   };
 }
-async function compareFresh(editor: Editor, settle = stableLayout) {
-  await settle(editor);
+async function compareFresh(editor: Editor) {
+  await stableLayout(editor);
   const before = readPage(editor);
   const selection = editor.state.selection;
   const prior = latexPagedKey.getState(editor.state)!.plan;
   editor.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
-  await settle(editor);
+  await stableLayout(editor);
   expect(latexPagedKey.getState(editor.state)!.plan).not.toBe(prior);
   const after = readPage(editor);
   expect({ ...after, boxes: null }).toEqual({ ...before, boxes: null });
@@ -509,196 +508,4 @@ it("converts deep page coordinates without rounding the sheet width", () => {
   } finally {
     box.remove();
   }
-});
-
-// The shipped editor does not do this: only a removed experiment did.
-it.fails("applies optical tracking to 12pt Computer Modern prose without tracking math", async () => {
-  const text = doc("This line contains $a+b$ and more text.").replace(
-    "{article}",
-    "[12pt]{article}",
-  );
-  await using visual = await mount(text);
-  const { editor } = visual;
-  const paragraph = editor.view.dom.querySelector("p")!;
-  expect(parseFloat(getComputedStyle(paragraph).letterSpacing)).toBeCloseTo(-0.164, 2);
-  expect(
-    getComputedStyle(paragraph.querySelector(".scient-latex-math-preview")!).letterSpacing,
-  ).toBe("normal");
-  // Compare ink to ink, not a provisional preview to the loaded math font.
-  await expect
-    .poll(() =>
-      paragraph
-        .querySelector(".scient-latex-math-preview")
-        ?.shadowRoot?.querySelector("[data-math-preview-ready]"),
-    )
-    .toBeTruthy();
-  await document.fonts.ready;
-  await compareFresh(editor);
-  expect(visual.source).toBe(text);
-});
-
-// The shipped editor does not do this: only a removed experiment did.
-it.fails("fits intrinsic tag widths, stacked rows and prose anchors without changing source", async () => {
-  const key = "anchor-with-a-long-nonprinting-name";
-  const tag = "Extended-tag-123456789";
-  const huge = "W".repeat(48);
-  const text = doc(
-    "\\label{" +
-      key +
-      "} Read this.\n\n" +
-      "\\begin{equation}" +
-      "a+".repeat(24) +
-      "b\\tag{" +
-      tag +
-      "}\\end{equation}\n\n" +
-      "\\begin{align}x&=1\\tag{2a}\\\\y&=2\\tag{" +
-      tag +
-      "}\\end{align}\n\n" +
-      "\\begin{equation}x\\tag{" +
-      huge +
-      "}\\end{equation}\n\nNext.",
-    "\\usepackage{amsmath}\n",
-  );
-  await using visual = await mount(text, 308);
-  const { editor, container } = visual;
-  const root = editor.view.dom;
-  const label = root.querySelector<HTMLElement>("[data-prose-label] button")!;
-  expect(label.getAttribute("aria-description")).toBe(key);
-  expect(label.offsetWidth).toBeLessThan(28);
-  const displays = [...root.querySelectorAll<HTMLElement>("[data-equation-numbered]")];
-  expect(displays).toHaveLength(3);
-  await expect
-    .poll(
-      () =>
-        displays.every((n) =>
-          n
-            .querySelector(".scient-latex-math-preview")
-            ?.shadowRoot?.querySelector("[data-math-preview-ready]"),
-        ),
-      { timeout: 15000 },
-    )
-    .toBe(true);
-  await document.fonts.ready;
-  const pane = root.closest<HTMLElement>(".scient-latex-visual-scroll")!;
-  const paper = root.closest<HTMLElement>(".scient-latex-visual-paper")!;
-  for (const width of [308, 1190, 350]) {
-    container.style.width = width + "px";
-    await expect
-      .poll(() =>
-        Math.abs(paper.getBoundingClientRect().width - (pane.clientWidth - PDF_FIT_WIDTH_PADDING)),
-      )
-      .toBeLessThan(0.6);
-    await expect.poll(() => pagedLayoutSettled(editor.view), { timeout: 8000 }).toBe(true);
-    for (const [i, display] of displays.entries()) {
-      const formula = display.querySelector(".scient-latex-mathfield")!.getBoundingClientRect();
-      const bounds = display.getBoundingClientRect();
-      const rows = [...display.querySelectorAll<HTMLElement>("[data-latex-equation-row]")];
-      expect(rows.map((n) => n.textContent)).toEqual(
-        i === 1 ? ["(2a)", "(" + tag + ")"] : ["(" + (i === 2 ? huge : tag) + ")"],
-      );
-      let bottom = bounds.top - 1;
-      for (const row of rows) {
-        const r = row.getBoundingClientRect();
-        expect(r.top).toBeGreaterThanOrEqual(bottom - 1);
-        expect(r.bottom).toBeLessThanOrEqual(bounds.bottom + 1);
-        expect(r.right).toBeLessThanOrEqual(bounds.right + 1);
-        expect(r.left).toBeGreaterThanOrEqual(bounds.left - 1);
-        expect(r.left > formula.right || r.top > formula.bottom).toBe(true);
-        bottom = r.bottom;
-      }
-    }
-  }
-  expect(visual.source).toBe(text);
-});
-
-// The shipped editor does not do this: only a removed experiment did.
-it.fails("keeps an overlong display reachable inside the number lane through resize", async () => {
-  const body = "Read $a$.\\begin{equation}" + "a+".repeat(22) + "b\\end{equation}\n\nNext.";
-  const text = doc(body, "\\usepackage[textwidth=3in]{geometry}\n");
-  await using visual = await mount(text, 308);
-  const { editor, container } = visual;
-  const root = editor.view.dom;
-  // A settled provisional layout can still contain raw TeX. Wait for both
-  // preview callbacks and the resulting font and resize work before sampling.
-  async function waitForInk() {
-    await expect
-      .poll(
-        () =>
-          [...root.querySelectorAll(".scient-latex-math-preview")].filter((preview) =>
-            preview.shadowRoot?.querySelector("[data-math-preview-ready]"),
-          ).length,
-        { timeout: 15000 },
-      )
-      .toBe(2);
-    await document.fonts.ready;
-    let previous = "";
-    await expect
-      .poll(
-        () => {
-          const screen = latexPagedKey.getState(editor.state);
-          if (!screen?.plan || !pagedLayoutSettled(editor.view)) {
-            previous = "";
-            return false;
-          }
-          const current = JSON.stringify([screen.revision, readPage(editor)]);
-          const stable = current === previous;
-          previous = current;
-          return stable;
-        },
-        { interval: 100, timeout: 8000 },
-      )
-      .toBe(true);
-  }
-  await waitForInk();
-  const viewport = root.querySelector<HTMLElement>(
-    ".node-latexDisplayMath .scient-latex-mathfield",
-  )!;
-  const number = root.querySelector<HTMLElement>("[data-latex-equation-row]")!;
-  expect(number.textContent).toBe("(1)");
-  expect(viewport.getBoundingClientRect().right).toBeLessThan(number.getBoundingClientRect().left);
-  viewport.scrollLeft = viewport.scrollWidth;
-  expect(viewport.scrollLeft).toBeGreaterThan(0);
-  const ink = viewport.querySelector(".scient-latex-math-preview")!;
-  expect(ink.getBoundingClientRect().right).toBeLessThanOrEqual(
-    viewport.getBoundingClientRect().right + 1,
-  );
-  expect(ink.getBoundingClientRect().bottom).toBeLessThan(viewport.getBoundingClientRect().bottom);
-  await compareFresh(editor, waitForInk);
-  // Fit zoom changes the screen width without reflowing the manuscript.
-  const lineWidth = viewport.clientWidth;
-  container.style.width = "1190px";
-  const pane = root.closest<HTMLElement>(".scient-latex-visual-scroll")!;
-  const paper = root.closest<HTMLElement>(".scient-latex-visual-paper")!;
-  await expect
-    .poll(() =>
-      Math.abs(paper.getBoundingClientRect().width - (pane.clientWidth - PDF_FIT_WIDTH_PADDING)),
-    )
-    .toBeLessThan(0.6);
-  const sheets = container.querySelector<HTMLElement>(".scient-latex-page-sheets")!;
-  await expect.poll(() => sheets.dataset.width).toBe(String(root.offsetWidth));
-  expect(viewport.clientWidth).toBe(lineWidth);
-  expect(viewport.scrollWidth).toBeGreaterThan(lineWidth);
-  expect(viewport.getBoundingClientRect().right).toBeLessThan(number.getBoundingClientRect().left);
-  expect(ink.getBoundingClientRect().right).toBeLessThanOrEqual(
-    viewport.getBoundingClientRect().right + 1,
-  );
-  await compareFresh(editor, waitForInk);
-  expect(visual.source).toBe(text);
-
-  // Only a wider text area should remove the need to pan the same formula.
-  const wider = doc(body, "\\usepackage[textwidth=7in]{geometry}\n");
-  visual.replaceSource(wider);
-  await expect
-    .poll(
-      () =>
-        root.querySelector<HTMLElement>(".node-latexDisplayMath .scient-latex-mathfield")
-          ?.clientWidth,
-    )
-    .toBeGreaterThan(lineWidth);
-  await waitForInk();
-  const expanded = root.querySelector<HTMLElement>(
-    ".node-latexDisplayMath .scient-latex-mathfield",
-  )!;
-  expect(expanded.scrollWidth - expanded.clientWidth).toBeLessThanOrEqual(1);
-  expect(visual.source).toBe(wider);
 });
