@@ -464,6 +464,8 @@ it("opens only a package signed by the key it is named after, and unpacks it for
   // Nor two names that are one file once on a disk.
   await expect(install(zip({ ...files("1.0"), "./page.js": "2" }))).rejects.toThrow("plain name");
   await expect(install(zip({ ...files("1.0"), "a//b.js": "2" }))).rejects.toThrow("plain name");
+  // Node refuses such a name before it opens the file, not while it writes.
+  await expect(install(zip({ ...files("1.0"), "a\0b.js": "2" }))).rejects.toThrow("plain name");
   // A file that is not the size it says ends the install, in whichever folder it was to go.
   const lie = { packed: NodeZlib.deflateRawSync(Buffer.alloc(4096, "a")), size: 10 };
   await expect(install(zip({ ...files("1.0"), "deep/down/big.js": lie }))).rejects.toThrow("bytes");

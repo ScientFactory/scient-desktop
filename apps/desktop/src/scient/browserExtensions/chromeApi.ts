@@ -129,8 +129,9 @@ const cssColor = (color: ActionDetails["color"]) =>
     ? color
     : `#${byte(color[0] ?? 0)}${byte(color[1] ?? 0)}${byte(color[2] ?? 0)}`;
 
-const ownPage = (id: string, url: string | undefined) =>
-  id !== "" && url?.startsWith(`chrome-extension://${id}/`) === true;
+/** `url` is as an extension gave it: `action.setPopup` keeps a `false` as it came. */
+const ownPage = (id: string, url: unknown) =>
+  id !== "" && typeof url === "string" && url.startsWith(`chrome-extension://${id}/`);
 /** Whether a call came from a page or the worker of the extension it names. */
 const isFrom = (event: MessageEvent, id: string) =>
   ownPage(id, event.type === "frame" ? event.senderFrame?.url : event.serviceWorker?.scope);

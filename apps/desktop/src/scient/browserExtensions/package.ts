@@ -130,8 +130,17 @@ async function unzip(archive: Buffer, folder: string) {
     folders.add(parent);
     return target;
   };
-  const write = (stream: NodeStream.Readable, target: string) =>
-    asNew(NodeStreamPromises.pipeline(stream, NodeFS.createWriteStream(target, { flags: "wx" })));
+  /** Fails like any other file when the name is one Node refuses before it opens anything. */
+  const write = async (stream: NodeStream.Readable, target: string) => {
+    let file: NodeFS.WriteStream;
+    try {
+      file = NodeFS.createWriteStream(target, { flags: "wx" });
+    } catch (error) {
+      stream.destroy();
+      throw error;
+    }
+    return asNew(NodeStreamPromises.pipeline(stream, file));
+  };
   let [entries, bytes] = [0, 0];
   await new Promise<void>((resolve, reject) => {
     zip.on("error", reject);
@@ -142,8 +151,11 @@ async function unzip(archive: Buffer, folder: string) {
       if (++entries > MAX_FILES || bytes > MAX_UNPACKED_BYTES)
         return reject(new Error("The package is too large"));
       if (item.fileName.endsWith("/")) return zip.readEntry();
-      // One name for one file: `a/./b` and `a//b` would both be `a/b`.
-      if (item.fileName.split("/").some((part) => part === "" || part === "."))
+      // One name for one file: `a/./b` and `a//b` would both be `a/b`. No disk takes a NUL.
+      if (
+        item.fileName.includes("\0") ||
+        item.fileName.split("/").some((part) => part === "" || part === ".")
+      )
         return reject(new Error("The package has a file without a plain name"));
       const name = item.fileName.toLowerCase();
       if (taken.has(name)) return reject(new Error(TWICE));
