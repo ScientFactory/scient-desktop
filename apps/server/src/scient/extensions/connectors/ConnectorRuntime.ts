@@ -3313,21 +3313,32 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
    * record that was probed: a sign-in, new headers or a move since then has its own answer.
    */
   const connectWithoutSignIn = (probed: ConnectorRecord) =>
-    updateRecord(probed.connectorId, (current, updatedAt) =>
-      current.authRevision !== probed.authRevision ||
-      current.url !== probed.url ||
-      current.auth.type !== "oauth" ||
-      current.auth.credentialRef !==
-        (probed.auth.type === "oauth" ? probed.auth.credentialRef : undefined)
-        ? current
-        : {
-            ...current,
-            auth: { type: "none" },
-            authRevision: current.authRevision + 1,
-            status: "connected",
-            lastError: undefined,
-            updatedAt,
-          },
+    // Under the lock a sign-in's callback saves its grant under, so one of the two wins whole.
+    lifecycle(probed.connectorId).withPermits(1)(
+      updateRecord(probed.connectorId, (current, updatedAt) =>
+        current.authRevision !== probed.authRevision ||
+        current.url !== probed.url ||
+        current.auth.type !== "oauth" ||
+        current.auth.credentialRef !==
+          (probed.auth.type === "oauth" ? probed.auth.credentialRef : undefined)
+          ? current
+          : {
+              ...current,
+              auth: { type: "none" },
+              authRevision: current.authRevision + 1,
+              status: "connected",
+              lastError: undefined,
+              updatedAt,
+            },
+      ).pipe(
+        // A sign-in begun while it asked for one is not this connector's any more, whatever
+        // it comes to ask later.
+        Effect.tap((connected) =>
+          Effect.sync(() => {
+            if (connected) flows.voidConnector(probed.connectorId);
+          }),
+        ),
+      ),
     );
 
   /** Whether the connector is still the record a check began with: no save, sign-in or move since. */
@@ -3500,7 +3511,21 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return yield* lifecycle(record.connectorId).withPermits(1)(
       Effect.gen(function* () {
         const current = yield* findRecord(record.connectorId);
-        if (current === undefined || current.auth.type !== "oauth" || !isLive(record.connectorId)) {
+        if (current === undefined || !isLive(record.connectorId)) {
+          yield* revokeLater(record, result.session);
+          return signInFailed(undefined, removedMessage, "removed");
+        }
+        // Started before it was used without sign-in again: a refusal since then asks anew.
+        if (!flows.isCurrent(claimed)) {
+          yield* revokeLater(current, result.session);
+          return signInFailed(
+            current.displayName,
+            `${current.displayName} changed while signing in. Sign in again from Scient.`,
+            "superseded",
+            current,
+          );
+        }
+        if (current.auth.type !== "oauth") {
           yield* revokeLater(record, result.session);
           return signInFailed(undefined, removedMessage, "removed");
         }

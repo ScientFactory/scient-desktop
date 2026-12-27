@@ -393,6 +393,12 @@ backed by the credential port, following MCP authorization 2025-11-25:
      probed. It checks revision and address before discovery starts and again
      before it returns the sign-in page's address; overtaken, it says the
      connector changed and drops only that sign-in.
+   - Connecting without sign-in (Try without sign-in, an open probe at Sign
+     in, the check after a header save) is saved under the lifecycle lock a
+     callback saves its grant under, and voids every sign-in begun before it:
+     one still starting, a pending callback, and a callback already
+     exchanging its code (`ConnectorOAuthFlows.voidConnector`). A refusal
+     after that asks anew.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
    When neither exists and the sign-in can't start, the error says the service
    has no sign-in Scient can find and names the other routes (a request header,

@@ -1576,6 +1576,55 @@ describe("connector OAuth sign-in", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live.each(["before its callback", "while its code is exchanged", "after its grant is saved"])(
+    "lets no earlier sign-in undo a try without sign-in made %s",
+    (order) =>
+      Effect.gen(function* () {
+        vendor.allowAnonymous = true;
+        vendor.callsNeedSignIn = true;
+        const harness = yield* makeHarness();
+        const { connector } = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+        });
+        const { connectorId } = connector;
+        harness.delivered.add(connectorId);
+        const refused = (id: number) =>
+          harness.proxy(connectorId, toolCall(id)).pipe(Effect.flatMap(readText));
+        yield* refused(1);
+        // The sign-in page is open in the browser when the person tries without it instead.
+        const { callback } = yield* harness.authorize(connectorId);
+        const finish = harness.send(new Request(callback.href)).pipe(Effect.flatMap(readText));
+        const retry = harness.runtime.update({ connectorId, withoutSignIn: true });
+        const listed = Effect.map(harness.runtime.list(), ({ connectors }) => connectors);
+        if (order === "after its grant is saved") {
+          const handshake = gateOf(vendor.handshake);
+          const retrying = yield* retry.pipe(Effect.flip, Effect.forkScoped);
+          yield* Effect.promise(() => handshake.arrived);
+          expect(yield* finish).toContain("is connected");
+          handshake.release();
+          expect((yield* Fiber.join(retrying)).message).toBe(
+            "127.0.0.1 changed while it was being checked. Try again.",
+          );
+          expect(yield* listed).toMatchObject([{ auth: { type: "oauth" }, status: "connected" }]);
+          return;
+        }
+        const exchange = gateOf(vendor.exchange);
+        const finishing =
+          order === "while its code is exchanged" ? yield* Effect.forkScoped(finish) : undefined;
+        if (finishing) yield* Effect.promise(() => exchange.arrived);
+        // It works without sign-in, and the next call is refused again: that asks anew.
+        yield* retry;
+        yield* refused(2);
+        exchange.release();
+        expect(yield* finishing ? Fiber.join(finishing) : finish).toContain(
+          finishing ? "changed while signing in" : "invalid or has expired",
+        );
+        expect(yield* listed).toMatchObject([
+          { auth: { type: "oauth", refusedCall: true }, status: "needs-auth" },
+        ]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("keeps what a refused stream said about signing in, unless another address said it", () =>
     Effect.gen(function* () {
       vendor.allowAnonymous = true;

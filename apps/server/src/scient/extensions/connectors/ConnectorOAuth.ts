@@ -294,6 +294,8 @@ interface PendingSignIn {
   readonly codeVerifier: string;
   readonly fetch: ConnectorFetch;
   readonly expiresAt: number;
+  /** How often the connector's sign-ins had been voided when this one started. */
+  readonly voidings: number;
 }
 
 export interface ClaimedSignIn {
@@ -351,6 +353,8 @@ export class ConnectorOAuthFlows {
    * or cancelled start never installs state.
    */
   private readonly starting = new Map<string, symbol>();
+  /** How often each connector's sign-ins were voided, claimed ones included. */
+  private readonly voidings = new Map<string, number>();
   private readonly now: () => number;
 
   constructor(now: () => number) {
@@ -370,6 +374,19 @@ export class ConnectorOAuthFlows {
     for (const [state, entry] of this.pending) {
       if (entry.connectorId === connectorId) this.pending.delete(state);
     }
+  }
+
+  /**
+   * The connector no longer waits for a sign-in: none begun before this lands, not even one whose
+   * callback was claimed and is exchanging its code (`isCurrent`).
+   */
+  voidConnector(connectorId: string): void {
+    this.cancelConnector(connectorId);
+    this.voidings.set(connectorId, (this.voidings.get(connectorId) ?? 0) + 1);
+  }
+
+  isCurrent({ connectorId, pending }: ClaimedSignIn): boolean {
+    return pending.voidings === (this.voidings.get(connectorId) ?? 0);
   }
 
   /** Forget one started sign-in, by the `state` its `start` returned. */
@@ -549,6 +566,7 @@ export class ConnectorOAuthFlows {
       codeVerifier,
       fetch: input.fetch,
       expiresAt,
+      voidings: this.voidings.get(input.connectorId) ?? 0,
     });
     return { authorizationUrl: authorizationUrl.href, expiresAt, state };
   }
