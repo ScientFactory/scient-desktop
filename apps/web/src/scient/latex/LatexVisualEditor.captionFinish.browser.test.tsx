@@ -81,6 +81,18 @@ it("a second Enter in a caption is refused, and the text typed after it is kept"
   await userEvent.keyboard("Z");
   await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nZnal"));
   expect(field.value).toBe("Sig\nZnal");
+  // Pasted text holding a blank line would end the argument too.
+  const copied = document.body.appendChild(document.createElement("textarea"));
+  using _copied = { [Symbol.dispose]: () => copied.remove() };
+  copied.value = "one\n\ntwo";
+  copied.select();
+  await userEvent.copy();
+  field.focus();
+  await userEvent.paste();
+  await expect
+    .poll(() => visual.container.textContent)
+    .toContain("This edit is unavailable in Visual");
+  expect(field.value).toBe("Sig\nZnal");
 });
 
 it("text the editor did not take stays unfinished", async () => {

@@ -645,4 +645,20 @@ it("Enter splits a macro's argument only where the build takes a paragraph", asy
   await vi.waitFor(() =>
     expect(visual.source).toBe(doc("\\banner{Own tiZtle}{Own sub\n\nZtitle}", setup)),
   );
+  const paste = (text: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    editor.view.dom.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  };
+  caretAfter(editor, "Own tiZ");
+  paste("one\n\ntwo");
+  await expect
+    .poll(() => visual.container.textContent)
+    .toContain("This edit is unavailable in Visual");
+  paste("P");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("\\banner{Own tiZPtle}{Own sub\n\nZtitle}", setup)),
+  );
 });
