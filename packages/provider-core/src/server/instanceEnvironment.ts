@@ -7,6 +7,8 @@ import * as Effect from "effect/Effect";
 // SCIENT-FORK: agents reach the network through Scient while the system's name lookup is stuck.
 import { withNameLookupProxy } from "./nameLookupProxy.ts";
 import { expandHomeVariable } from "./pathExpansion.ts";
+// SCIENT-FORK: a driver finds an inherited variable whatever its case is on Windows.
+import { readableEnvironment } from "./windowsEnvironment.ts";
 
 /**
  * Appends the vendor CLI install folders after PATH's own entries, so a CLI T3 Code just installed
@@ -53,7 +55,8 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
 
   const home = yield* HostProcess.HomeDirectory;
   const windows = (yield* HostProcess.Platform) === "win32";
-  const next: NodeJS.ProcessEnv = { ...hostEnv };
+  // SCIENT-FORK: see the import.
+  const next = readableEnvironment(hostEnv, windows ? "win32" : "linux");
   for (const variable of environment) {
     // Windows reads names without regard to case, and a child gets the first spelling in sort
     // order. Upper case sorts first, so the configured value wins even where a spawn merges the

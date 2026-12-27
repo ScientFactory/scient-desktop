@@ -137,18 +137,21 @@ describe("agent process environment", () => {
     expect(environment).not.toHaveProperty("T3CODE_OTLP_HEADERS");
   });
 
-  it("replaces an inherited Windows variable written in another case", () => {
+  it("finds a Windows variable however it was written", () => {
     const configured = {
-      baseEnv: { LAB_MODE: "inherited", Path: "C:\\bin" },
+      baseEnv: { LAB_MODE: "inherited", Path: "C:\\bin", claude_config_dir: "D:\\claude" },
       instanceEnvironment: [
         { name: "lab_mode", value: "first", sensitive: false },
         { name: "Lab_Mode", value: "configured", sensitive: false },
       ],
     };
     const windows = agentProcessEnvironment({ ...configured, platform: "win32" });
-    expect(windows).toMatchObject({ Lab_Mode: "configured", Path: "C:\\bin" });
-    expect(windows).not.toHaveProperty("LAB_MODE");
-    expect(windows).not.toHaveProperty("lab_mode");
+    expect(windows).toEqual({
+      LAB_MODE: "configured",
+      PATH: "C:\\bin",
+      CLAUDE_CONFIG_DIR: "D:\\claude",
+      NO_PROXY: "127.0.0.1,localhost,::1",
+    });
     // Elsewhere the spellings are different variables.
     expect(agentProcessEnvironment(configured)).toMatchObject({
       LAB_MODE: "inherited",

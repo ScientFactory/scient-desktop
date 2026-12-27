@@ -3,6 +3,7 @@ import {
   exemptLoopbackFromProxy,
   withNameLookupProxy,
 } from "@t3tools/provider-core/server/nameLookupProxy";
+import { readableEnvironment } from "@t3tools/provider-core/server/windowsEnvironment";
 
 /**
  * Filter bootstrap, auth, ports, telemetry, Vite, and Electron-as-Node internals case-insensitively
@@ -26,7 +27,8 @@ const isScientInternalEnvironmentName = (name: string): boolean => {
 /**
  * Filter only inherited server internals, then apply the instance environment exactly as configured
  * and exempt loopback from proxies. Agents need the user's login toolchains; explicit instance
- * variables remain valid even with internal-looking names. Add no secrets here.
+ * variables remain valid even with internal-looking names. On Windows every name is in upper case,
+ * so what reads or sets one by name finds it however it was written. Add no secrets here.
  */
 export const agentProcessEnvironment = (input: {
   readonly baseEnv?: NodeJS.ProcessEnv | undefined;
@@ -34,19 +36,17 @@ export const agentProcessEnvironment = (input: {
   readonly platform: NodeJS.Platform;
 }): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(input.baseEnv ?? process.env)) {
+  const inherited = readableEnvironment(input.baseEnv ?? process.env, input.platform);
+  for (const [name, value] of Object.entries(inherited)) {
     if (value !== undefined && !isScientInternalEnvironmentName(name)) env[name] = value;
   }
   for (const variable of input.instanceEnvironment ?? []) {
     // An unresolved secret reference carries no value; the registry resolves it for the provider.
     if (typeof variable.value !== "string") continue;
-    // Windows sees one variable whatever its case, and would keep the inherited spelling's value.
-    // Lists of proxy exemptions are joined below instead.
+    // Lists of proxy exemptions are joined below, whatever their names' case.
     const folded = variable.name.toUpperCase();
-    if (input.platform === "win32" && folded !== "NO_PROXY") {
-      for (const name of Object.keys(env)) if (name.toUpperCase() === folded) delete env[name];
-    }
-    env[variable.name] = variable.value;
+    const name = input.platform === "win32" && folded !== "NO_PROXY" ? folded : variable.name;
+    env[name] = variable.value;
   }
   const finished = withNameLookupProxy(env, input.instanceEnvironment);
   exemptLoopbackFromProxy(finished, input.platform);
