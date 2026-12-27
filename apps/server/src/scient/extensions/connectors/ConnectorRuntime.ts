@@ -2287,6 +2287,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly chooseIn?: ProjectId;
       /** Connectors the new one takes the place of; the caller removes them. */
       readonly replacing?: ReadonlySet<ConnectorId> | undefined;
+      /** Connectors the caller removes: they leave their places, and keep their names till then. */
+      readonly retiring?: ReadonlySet<ConnectorId> | undefined;
       /** `record.serverName` as it is, or not at all. */
       readonly exactName?: boolean;
     } = {},
@@ -2294,7 +2296,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const others = current.connectors.filter(
       (existing) => options.replacing?.has(existing.connectorId) !== true,
     );
-    if (others.length >= MAX_CONNECTORS) {
+    const staying = others.filter(
+      (existing) => options.retiring?.has(existing.connectorId) !== true,
+    );
+    if (staying.length >= MAX_CONNECTORS) {
       return yield* extensionsError(
         "limit-reached",
         `Scient supports at most ${MAX_CONNECTORS} connected services.`,
@@ -2351,11 +2356,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     {
       chooseIn,
       replacing,
+      retiring,
       exactName = false,
       move,
     }: {
       readonly chooseIn?: ProjectId | undefined;
       readonly replacing?: ReadonlySet<ConnectorId> | undefined;
+      readonly retiring?: ReadonlySet<ConnectorId> | undefined;
       readonly exactName?: boolean;
       readonly move?: SettingsMove | undefined;
     } = {},
@@ -2377,6 +2384,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           {
             ...(chooseIn === undefined ? {} : { chooseIn }),
             replacing,
+            retiring,
             exactName,
           },
         );
@@ -2625,11 +2633,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly displayName: string;
       readonly description: string | undefined;
       readonly replacing?: ReadonlySet<ConnectorId>;
+      readonly retiring?: ReadonlySet<ConnectorId>;
     },
     program: PluginProgram,
   ) {
     const others = (yield* store.read).connectors.filter(
-      (record) => input.replacing?.has(record.connectorId) !== true,
+      (record) =>
+        input.replacing?.has(record.connectorId) !== true &&
+        input.retiring?.has(record.connectorId) !== true,
     );
     if (others.length >= MAX_CONNECTORS) {
       return yield* extensionsError(
@@ -2667,7 +2678,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         updatedAt: createdAt,
         local: { ...prepared.local, changedBy: "you" },
       },
-      { replacing: input.replacing },
+      { replacing: input.replacing, retiring: input.retiring },
     ).pipe(Effect.tapError(() => prepared.cleanup));
     yield* publishChange;
     return connectorId;
@@ -3091,7 +3102,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           // folder and record are kept so Undo can bring it back.
           if (last.local !== undefined) {
             if (options.keepCopy === false) yield* localConnectors.discard(last.local);
-            else yield* authoring.keepRemoved(last);
+            else if (retained !== undefined) yield* authoring.keepRemoved(last);
+            else {
+              // A plugin's own removal: Undo would bring back a connector no plugin owns.
+              yield* localConnectors.discard(last.local);
+              yield* logs.remove(connectorId);
+              if (Option.isSome(signInSessions)) yield* signInSessions.value.remove(connectorId);
+            }
           }
           const session = oauth?.material.session;
           if (session !== undefined) yield* revokeLater(last, session);
@@ -5041,7 +5058,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           createdAt,
           updatedAt: createdAt,
         },
-        { replacing: input.replacing },
+        { replacing: input.replacing, retiring: input.retiring },
       );
       yield* publishChange;
       // Not awaited: an install must not wait for, or fail on, a server that is slow or offline.
@@ -5362,7 +5379,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     remove: Effect.fn("ConnectorRuntime.remove")(function* (input) {
       yield* authoring.exclusive(input.connectorId)(
         Effect.flatMap(requireRecord(input.connectorId), (record) =>
-          removeRecord(record, { removedBy: input.removedBy ?? "you" }),
+          removeRecord(
+            record,
+            input.removedBy === "plugin" ? {} : { removedBy: input.removedBy ?? "you" },
+          ),
         ),
       );
     }),

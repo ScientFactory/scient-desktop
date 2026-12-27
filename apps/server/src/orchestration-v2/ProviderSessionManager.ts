@@ -1316,8 +1316,10 @@ export const layerWithOptions = (
             const agentPluginHooks =
               adapter.driver === "scient" && Option.isSome(routing)
                 ? yield* routing.value.plan(
-                    (yield* providerRegistry.getProviders).find(
-                      (item) => item.instanceId === providerInstanceId,
+                    providerRegistry.getProviders.pipe(
+                      Effect.map((providers) =>
+                        providers.find((item) => item.instanceId === providerInstanceId),
+                      ),
                     ),
                   )
                 : undefined;

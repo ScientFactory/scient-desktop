@@ -290,7 +290,12 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
     });
     yield* authorizeRequest(tag, input);
     const observer = yield* EnvironmentRpcRequestObserver;
-    const methods: UnaryRpcMethods = session.client;
+    // SCIENT-FORK:START — Checking the whole client against `UnaryRpcMethods` instantiates every
+    // method's types at once. With Scient's methods added that reaches the checker's limit
+    // (TS2589) in programs that come to this file late, such as `evals`, and whether it does
+    // changes with unrelated edits elsewhere. The streaming methods below are cast the same way.
+    const methods = session.client as unknown as UnaryRpcMethods;
+    // SCIENT-FORK:END
     const method = methods[tag];
     const completeObservation = yield* observer.observe({
       environmentId: supervisor.target.environmentId,
