@@ -891,6 +891,16 @@ function equivalentRange(
   };
 }
 
+/**
+ * New text with the line end of the file it goes into. The writer reads the assembled paper, which
+ * looks like CRLF as soon as one of its files is.
+ */
+function withFileLineEnds(contents: string, text: string): string {
+  return contents.includes("\n") && !contents.includes("\r\n")
+    ? text.replaceAll("\r\n", "\n")
+    : text;
+}
+
 /** Map already-owned original-coordinate patches; never infer an edit from a text diff. */
 export function planVisualProjectEdit(
   document: VisualProjectDocument,
@@ -965,11 +975,12 @@ export function planVisualProjectEdit(
         return refused("The source map is no longer current. Reopen the document before editing.");
       const { from: start, to: end } = bound;
       const expected = document.source.slice(patch.start, patch.end);
-      append(span.path, { start, end, replacement: patch.replacement, expected });
+      const replacement = withFileLineEnds(file.contents, patch.replacement);
+      append(span.path, { start, end, replacement, expected });
       const byAppearance = appearances.get(span.path) ?? new Map<number, string[]>();
       byAppearance.set(span.occurrence, [
         ...(byAppearance.get(span.occurrence) ?? []),
-        JSON.stringify([start, end, patch.replacement]),
+        JSON.stringify([start, end, replacement]),
       ]);
       appearances.set(span.path, byAppearance);
     }
