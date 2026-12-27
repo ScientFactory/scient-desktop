@@ -1383,7 +1383,8 @@ once (`scientAgentCapabilities`): `hostCommands` containing `apps` means it runs
 ChatGPT apps, and `enableSources` containing `codex-plugins`, unless the agent's
 `disabledProviders` names it, sets the provider's `usesCodexPlugins`;
 `hostEnvironment` containing `SCIENT_AGENT_CODEX_REMOTE_PLUGINS` as well sets
-`usesCodexRemotePlugins`. A failed read keeps what the same build last reported.
+`usesCodexRemotePlugins`. A failed read keeps what the same build last reported,
+also when the whole check failed before it saw a version.
 
 Codex keeps the plugins it installs from OpenAI's online catalogs
 (`openai-curated-remote`, `created-by-me-remote` and the `workspace-*`

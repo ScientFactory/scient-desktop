@@ -410,13 +410,15 @@ export const ScientAgentDriver: ScientProviderDriver<
                 { concurrency: "unbounded" },
               ).pipe(
                 Effect.flatMap(([skills, usageLimits, read]) =>
-                  // A failed read keeps what this same build last reported.
+                  // A failed read keeps what this build last reported. A check that failed before it
+                  // saw a version is no sign of another build: only a different version is.
+                  // Forgetting here would restart running sessions without their plugin hooks.
                   Ref.modify(lastCapabilities, (last) => {
                     const { version } = snapshot;
                     const known =
                       read ??
-                      (version !== null && last?.version === version
-                        ? last.capabilities
+                      (version === null || last?.version === version
+                        ? last?.capabilities
                         : undefined);
                     return [
                       known,

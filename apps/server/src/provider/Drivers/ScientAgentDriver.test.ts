@@ -167,18 +167,27 @@ const firstCheckAfterRestart = Effect.fn("firstCheckAfterRestart")(function* (
     environment: [],
     config: ScientAgentDriver.defaultConfig(),
   });
-  return yield* instance.snapshotForCwd!(baseDir);
+  return { instance, snapshot: yield* instance.snapshotForCwd!(baseDir) };
 });
 
 it.layer(testLayer)("ScientAgentDriver", (it) => {
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "keeps the saved Agent Plugins support of the same build when the first read of it fails",
+    "keeps the Agent Plugins support of the same build when a read of it or a whole check fails",
     () =>
       Effect.gen(function* () {
         yield* installAgent("capabilities-unread");
-        const snapshot = yield* firstCheckAfterRestart("scient-saved-capabilities", "0.1.0");
+        const { instance, snapshot } = yield* firstCheckAfterRestart(
+          "scient-saved-capabilities",
+          "0.1.0",
+        );
         expect(snapshot.version).toBe("0.1.0");
         expect(snapshot.agentPlugins).toEqual(AGENT_PLUGINS);
+
+        // A later check that fails before it sees a version says nothing about another build.
+        const { baseDir } = yield* installAgent("version-unknown");
+        const failed = yield* instance.snapshotForCwd!(baseDir);
+        expect(failed).toMatchObject({ installed: true, version: null });
+        expect(failed.agentPlugins).toEqual(AGENT_PLUGINS);
       }).pipe(Effect.scoped),
   );
 
@@ -187,7 +196,7 @@ it.layer(testLayer)("ScientAgentDriver", (it) => {
     () =>
       Effect.gen(function* () {
         yield* installAgent("version-unknown");
-        const snapshot = yield* firstCheckAfterRestart("scient-unversioned-capabilities", null);
+        const { snapshot } = yield* firstCheckAfterRestart("scient-unversioned-capabilities", null);
         // Installed, but which build is unknown, and so is whether the saved support is its own.
         expect(snapshot).toMatchObject({ installed: true, version: null });
         expect(snapshot.agentPlugins).toBeUndefined();
