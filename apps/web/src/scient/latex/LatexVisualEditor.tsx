@@ -9916,6 +9916,21 @@ function LatexVisualEditorReady(
             return true;
           }
         }
+        // Two paragraphs are a blank line, which ends an argument TeX reads as short.
+        const { $from } = view.state.selection;
+        if (
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          $from.depth > 1 &&
+          $from.node(-1).attrs.layout?.short === true
+        ) {
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          return true;
+        }
         // Enter before an interword space consumes it under TeX paragraph
         // rules. Restore just that separator on immediate Backspace, only
         // when the two plain paragraphs still prove exactly that split.
