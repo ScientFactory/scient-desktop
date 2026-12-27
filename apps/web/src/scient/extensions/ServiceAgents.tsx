@@ -31,6 +31,8 @@ import { ActionFeedback } from "./ExtensionItems";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
 import {
   actOnProviderPlugin,
+  AGENT_CHECK_WAIT_MS,
+  agentCheckWaits,
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
@@ -54,6 +56,8 @@ import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
  */
 export function useAccountService(service: AccountService) {
   const { environmentId, canWrite, providers, providerInventory } = useExtensionsEnvironment();
+  const registry = useContext(RegistryContext);
+  const waits = useAtomValue(agentCheckWaits(environmentId));
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
   // While a sign-in may still finish in the browser, returning to Scient re-reads the agents: it
   // can take several visits, so the window stays open for a while rather than one return.
@@ -70,20 +74,36 @@ export function useAccountService(service: AccountService) {
   const routes = accountServiceRoutes(
     service,
     current,
-    serviceInventoryRead(providerInventory.phase),
+    serviceInventoryRead(providerInventory.phase, waits),
     messages,
   );
   // A Claude plugin added for one agent reaches the others that load Claude's plugins too. Codex's
   // whole store is left alone: what it lists does not change with a connection.
   const reread = () => {
     if (providerInventory.readDenied) return;
-    for (const route of routes)
-      void act({
-        environmentId,
-        input: {
-          instanceId: route.instanceId,
-          action: { type: "refresh-inventory", connectionsOnly: true },
+    const atom = agentCheckWaits(environmentId);
+    // Each agent is waited for again. A check can succeed and still leave a field unreported, so
+    // only the wait's own time ends it then.
+    const until = Date.now() + AGENT_CHECK_WAIT_MS;
+    registry.set(
+      atom,
+      new Map([
+        ...registry.get(atom),
+        ...routes.map((route) => [route.instanceId, until] as const),
+      ]),
+    );
+    for (const { instanceId } of routes)
+      void act(
+        {
+          environmentId,
+          input: { instanceId, action: { type: "refresh-inventory", connectionsOnly: true } },
         },
+        // An agent's checks run one at a time, so one that never answers must not hold the next.
+        { signal: AbortSignal.timeout(AGENT_CHECK_WAIT_MS) },
+      ).then((result) => {
+        // A later check of the same agent has its own wait.
+        if (result._tag === "Failure" && registry.get(atom).get(instanceId) === until)
+          registry.set(atom, new Map(registry.get(atom)).set(instanceId, 0));
       });
   };
   useWindowFocusRefresh(() => {
@@ -227,6 +247,18 @@ function RouteAction({
     );
   if ((route.state === "sign-in" || route.state === "update") && provider)
     return <AgentSetupLink provider={provider} />;
+  // What the account has is unknown, not empty: its own page still shows it and connects it.
+  if (route.state === "unavailable" && isAccountRoute(route))
+    return (
+      <>
+        <StatusText>
+          <T>Unavailable</T>
+        </StatusText>
+        <Button variant="ghost-muted" size="sm" onClick={() => open(route.page)}>
+          {route.family === "chatgpt" ? <T>Manage in ChatGPT</T> : <T>Manage on claude.ai</T>}
+        </Button>
+      </>
+    );
   return (
     <StatusText>
       {route.state === "connected" || route.state === "added" ? (
