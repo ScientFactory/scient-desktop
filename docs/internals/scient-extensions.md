@@ -1593,7 +1593,8 @@ contained); `env` must not set
 `PLUGIN_ROOT` or `PLUGIN_DATA` (§9.2: such a server is invalid; on Windows,
 where names ignore case, other spellings are replaced); `cwd` is `./…`, `${PLUGIN_ROOT}…` or `${PLUGIN_DATA}…`; remote URLs
 are https (http only on loopback) without userinfo or fragment, and header names
-must not repeat case-insensitively. A skill that is not a valid Agent Skill, or
+must not repeat case-insensitively. Reading the plugins an agent has installed
+gives their manifests and hooks the same per-file limit as an install. A skill that is not a valid Agent Skill, or
 carries a reserved `scient.skill.json`, is left out with a note. A skill whose
 name is in use waits for that name to become available. The plugin page says
 who has the name. Scient's own skills come first, then plugins that

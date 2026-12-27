@@ -15,6 +15,7 @@ import {
   packageIdentityOf,
   readAgentPluginPackage,
 } from "./plugins/AgentPluginPackage.ts";
+import { AGENT_PLUGIN_BUNDLE_LIMITS } from "./plugins/BundleSnapshot.ts";
 import {
   ExtensionsError,
   type ExtensionPluginContents,
@@ -22,6 +23,8 @@ import {
 import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 
 const MAX_BYTES = 256 * 1024;
+/** Manifests and hooks get the package's own file limit, so a package that installs is also seen. */
+const MAX_MANIFEST_BYTES = AGENT_PLUGIN_BUNDLE_LIMITS.fileBytes;
 const MAX_ENTRIES = 200;
 const Metadata = Schema.Struct({
   name: Schema.optional(Schema.String),
@@ -39,7 +42,11 @@ function isPluginPathContained(root: string, file: string): boolean {
   );
 }
 
-async function readContainedPluginBytes(root: string, file: string): Promise<Buffer> {
+async function readContainedPluginBytes(
+  root: string,
+  file: string,
+  maxBytes = MAX_BYTES,
+): Promise<Buffer> {
   const realRoot = await NodeFSP.realpath(root);
   const realFile = await NodeFSP.realpath(NodePath.resolve(root, file));
   if (!isPluginPathContained(realRoot, realFile))
@@ -50,10 +57,10 @@ async function readContainedPluginBytes(root: string, file: string): Promise<Buf
   );
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > MAX_BYTES)
-      throw new Error("The skill is not a file or exceeds 256 KB.");
-    const bytes = await readOpenFileBounded(handle, stat.size, MAX_BYTES);
-    if (bytes.length > MAX_BYTES) throw new Error("The skill exceeds 256 KB.");
+    if (!stat.isFile() || stat.size > maxBytes)
+      throw new Error(`This is not a file or exceeds ${maxBytes / 1024} KB.`);
+    const bytes = await readOpenFileBounded(handle, stat.size, maxBytes);
+    if (bytes.length > maxBytes) throw new Error(`The file exceeds ${maxBytes / 1024} KB.`);
     if (
       (await NodeFSP.realpath(realFile)) !== realFile ||
       (await NodeFSP.realpath(root)) !== realRoot
@@ -67,6 +74,10 @@ async function readContainedPluginBytes(root: string, file: string): Promise<Buf
 
 export async function readContainedPluginText(root: string, file: string): Promise<string> {
   return (await readContainedPluginBytes(root, file)).toString("utf8");
+}
+
+async function readPluginManifestText(root: string, file: string): Promise<string> {
+  return (await readContainedPluginBytes(root, file, MAX_MANIFEST_BYTES)).toString("utf8");
 }
 
 export async function readContainedPluginIcon(root: string, file: string) {
@@ -122,7 +133,7 @@ async function readLocalPluginMcpContents(root: string) {
     // Antigravity plugins declare their servers here, as `mcpServers`.
     "mcp_config.json",
   ]) {
-    const text = await readContainedPluginText(root, file).catch((error: unknown) => {
+    const text = await readPluginManifestText(root, file).catch((error: unknown) => {
       if (!(
         typeof error === "object" &&
         error !== null &&
@@ -143,7 +154,7 @@ async function readLocalPluginMcpContents(root: string) {
         try {
           const manifest =
             typeof source === "string"
-              ? decodeRecord(JSON.parse(await readContainedPluginText(root, source)))
+              ? decodeRecord(JSON.parse(await readPluginManifestText(root, source)))
               : decodeRecord(source);
           const record = decodeRecord(manifest.mcpServers ?? manifest);
           if (Object.keys(record).length > MAX_ENTRIES) keysKnown = false;
@@ -223,7 +234,7 @@ async function contentsWith(
 async function localPluginHookEvents(root: string): Promise<ReadonlyArray<string>> {
   const events = new Set<string>();
   for (const file of ["hooks.json", "hooks/hooks.json"]) {
-    const text = await readContainedPluginText(root, file).catch(() => undefined);
+    const text = await readPluginManifestText(root, file).catch(() => undefined);
     if (text === undefined) continue;
     try {
       for (const event of declaredHookEvents(JSON.parse(text)).slice(0, MAX_ENTRIES))
@@ -238,7 +249,7 @@ async function localPluginHookEvents(root: string): Promise<ReadonlyArray<string
 /** The folder's manifest and hooks as an Agent Plugins package; `undefined` for any other plugin. */
 async function readAgentPackage(root: string) {
   const read = (relativePath: string) =>
-    readContainedPluginBytes(root, relativePath).then(
+    readContainedPluginBytes(root, relativePath, MAX_MANIFEST_BYTES).then(
       (bytes) => [{ relativePath, bytes }],
       () => [],
     );
