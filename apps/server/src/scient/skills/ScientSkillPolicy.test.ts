@@ -212,6 +212,34 @@ describe("Scient skill policy", () => {
     }),
   );
 
+  it.effect(
+    "keeps choices for a skill named in another script, and for the longest plugin id",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = yield* Effect.promise(fixture);
+        const configLayer = ServerConfig.layerTest(process.cwd(), baseDir).pipe(
+          Layer.provide(NodeServices.layer),
+        );
+        const policyLayer = ScientSkillPolicy.layer.pipe(Layer.provide(configLayer));
+        const plugin = {
+          id: `plugin.${"p".repeat(64)}.${"s".repeat(64)}`,
+          version: "1.0.0",
+          digest: `sha256:${"a".repeat(64)}`,
+          origin: `addon:${"p".repeat(64)}@1.0.0`,
+        };
+        yield* Effect.gen(function* () {
+          const policy = yield* ScientSkillPolicy.ScientSkillPolicy;
+          yield* policy.setProjectSkillPreference("project-identity", "数据", false, "explicit");
+          yield* policy.setUserSkillActivation(plugin, false, "automatic");
+        }).pipe(Effect.provide(policyLayer));
+        const restarted = yield* Effect.gen(function* () {
+          return yield* (yield* ScientSkillPolicy.ScientSkillPolicy).snapshot;
+        }).pipe(Effect.provide(policyLayer));
+        expect(restarted.projectSkills).toMatchObject([{ name: "数据", active: false }]);
+        expect(restarted.userSkills).toMatchObject([{ release: { id: plugin.id }, active: false }]);
+      }),
+  );
+
   it.effect("persists an explicit project preference including a return to automatic", () =>
     Effect.gen(function* () {
       const baseDir = yield* Effect.promise(fixture);

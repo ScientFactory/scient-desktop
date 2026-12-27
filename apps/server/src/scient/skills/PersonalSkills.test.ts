@@ -381,6 +381,59 @@ describe("PersonalSkills", () => {
       }),
     ),
   );
+  it.live("saves, reads, exports, removes and brings back a skill named in another script", () =>
+    inScratch(() =>
+      Effect.gen(function* () {
+        const management = yield* ScientSkillManagement.ScientSkillManagement;
+        const personal = management.personal;
+        const listed = Effect.map(management.list(), ({ skills }) =>
+          skills.filter((skill) => skill.origin === "personal").map((skill) => skill.name),
+        );
+        for (const name of ["数据", "résumé"]) {
+          const files = { "SKILL.md": document(name, "Follow the lab's way.") };
+          expect(yield* personal.save({ name, files })).toEqual({ created: true, active: true });
+          expect(yield* personal.read(name)).toMatchObject([{ content: files["SKILL.md"] }]);
+          const zip = yield* personal.exportZip(name);
+          expect(zip.fileName).toBe(`${name}.zip`);
+          expect(
+            yield* Effect.promise(() => unzipNames(Buffer.from(zip.base64, "base64"))),
+          ).toEqual([`${name}/SKILL.md`]);
+          yield* personal.remove(name);
+          expect(yield* listed).not.toContain(name);
+          yield* personal.undo(name);
+          expect(yield* listed).toContain(name);
+        }
+      }),
+    ),
+  );
+
+  it.live("asks to rename a folder only the file system tells apart from its skill's name", () =>
+    inScratch(() =>
+      Effect.gen(function* () {
+        const personal = yield* PersonalSkills.PersonalSkills;
+        yield* personal.save({
+          name: "notes",
+          files: { "SKILL.md": document("notes", "Keep notes.") },
+        });
+        const root = NodePath.dirname((yield* personal.details).byName.get("notes")!.folder);
+        const decomposed = "re\u0301sume\u0301";
+        yield* Effect.promise(() =>
+          writeFiles(root, { [`${decomposed}/SKILL.md`]: document("résumé", "Write a résumé.") }),
+        );
+        const { byName, diagnostics } = yield* personal.details;
+        // macOS opens the folder by either spelling, so there the skill simply works.
+        if (byName.has("résumé")) expect(yield* personal.read("résumé")).toHaveLength(1);
+        else
+          expect(diagnostics).toMatchObject([
+            {
+              code: "personal-skill-invalid",
+              message: expect.stringContaining("Rename it to “résumé”"),
+            },
+          ]);
+      }),
+    ),
+  );
+
   it.live("lists a skill folder linked to another one already read once", () =>
     inScratch(({ home }) =>
       Effect.gen(function* () {

@@ -58,7 +58,8 @@ export {
   type ProjectSkillDiagnostic,
 } from "./projectSkills.ts";
 export {
+  isSkillName,
+  normalizeSkillName,
   parseSkillDocument,
-  SKILL_NAME_PATTERN,
   type ParsedSkillDocument,
 } from "./skillDocument.ts";

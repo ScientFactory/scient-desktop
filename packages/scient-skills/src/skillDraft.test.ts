@@ -26,6 +26,27 @@ describe("prepareSkillDocument", () => {
     });
   });
 
+  it("keeps a valid name in any script, and makes one from a file named in it", () => {
+    for (const name of ["résumé", "数据"])
+      expect(prepareSkillDocument(skill(`name: ${name}\ndescription: d`), "x")).toMatchObject({
+        status: "ready",
+        name,
+        notes: [],
+      });
+    // The same name with its accents written apart is not renamed.
+    expect(
+      prepareSkillDocument(skill("name: re\u0301sume\u0301\ndescription: d"), "x"),
+    ).toMatchObject({
+      status: "ready",
+      name: "résumé",
+      notes: [],
+    });
+    const fromFile = (file: string) => prepareSkillDocument(skill("description: d"), file);
+    expect(fromFile("实验 数据.md")).toMatchObject({ status: "ready", name: "实验-数据" });
+    expect(fromFile("データ.md")).toMatchObject({ status: "ready", name: "データ" });
+    expect(fromFile("Résumé Notes.md")).toMatchObject({ status: "ready", name: "resume-notes" });
+  });
+
   it("reads past a byte-order mark", () => {
     expect(
       prepareSkillDocument(String.fromCharCode(0xfeff) + skill("name: a\ndescription: b"), "a"),

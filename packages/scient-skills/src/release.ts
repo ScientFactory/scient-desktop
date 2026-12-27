@@ -15,7 +15,7 @@ import {
   type SkillReleaseManifest,
   type SkillResourceSummary,
 } from "./model.ts";
-import { parseSkillDocument } from "./skillDocument.ts";
+import { normalizeSkillName, parseSkillDocument } from "./skillDocument.ts";
 
 export const MAX_RELEASE_FILES = 200;
 export const MAX_RELEASE_BYTES = 5 * 1024 * 1024;
@@ -383,7 +383,7 @@ export async function loadProjectSkillRelease(
   const files = await collectReleaseFiles(rootPath);
   return releaseFromFiles(directoryName, files, {
     apiVersion: "scient.skills/v1alpha1",
-    id: `project.${projectId}.${directoryName}`,
+    id: `project.${projectId}.${normalizeSkillName(directoryName)}`,
     version: "0.0.0",
     category: "Project skills",
     categoryDescription: "Skills owned by this Scient project.",
@@ -396,7 +396,7 @@ export async function loadProjectSkillRelease(
 
 const personalManifest = (name: string): SkillReleaseManifest => ({
   apiVersion: "scient.skills/v1alpha1",
-  id: `personal.${name}`,
+  id: `personal.${normalizeSkillName(name)}`,
   version: "0.0.0",
   category: "Your skills",
   categoryDescription: "Skills you or an agent added for you.",
@@ -455,7 +455,7 @@ export function addonSkillReleaseFromFiles(
     Object.entries(files).map(([relativePath, bytes]) => ({ relativePath, bytes })),
     {
       apiVersion: "scient.skills/v1alpha1",
-      id: `plugin.${addon.addonId}.${directoryName}`,
+      id: `plugin.${addon.addonId}.${normalizeSkillName(directoryName)}`,
       version: addon.addonVersion,
       category: addon.category,
       categoryDescription: "Skills from a plugin you added.",

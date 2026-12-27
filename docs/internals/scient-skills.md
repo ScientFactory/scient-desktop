@@ -37,6 +37,14 @@ resource reads only from that private snapshot. Invalid or duplicate releases
 are quarantined independently and cannot prevent a healthy release or the
 server from starting.
 
+A name follows the [Agent Skills](https://agentskills.io/specification) rule, as Scient Agent
+reads it (`isSkillName`): 1 to 64 lowercase letters and digits of any script (`résumé`, `数据`),
+with single hyphens between them. The name and its directory are compared in one Unicode spelling
+(NFKC), which is also the one Scient lists, saves and looks up. A personal skill's folder is found
+by that name, so on Windows and Linux one spelled another way is reported with the name to give it.
+`$name` in a message takes such names too; after another currency sign only ASCII ones, so that an
+amount such as `¥一百` stays text.
+
 `allowed-tools` is preserved as informational Agent Skills metadata. Scient
 never converts it into authority.
 

@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 
 import {
   addonSkillReleaseFromFiles,
+  normalizeSkillName,
   isStrictSemver,
   loadEmbeddedSkillRelease,
   skillOriginKey,
@@ -1468,7 +1469,13 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                     name &&
                     file === SKILL_DOCUMENT_FILE &&
                     rest.length === 0
-                    ? [{ id: undefined, name, origin: `addon:${record.pluginId}` }]
+                    ? [
+                        {
+                          id: undefined,
+                          name: normalizeSkillName(name),
+                          origin: `addon:${record.pluginId}`,
+                        },
+                      ]
                     : [];
                 });
               return claims.map(({ id, name, origin }) => ({
@@ -1485,8 +1492,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             const since = previous && yieldedSince(previous.record, name);
             // An update does not take away a name this plugin already had.
             const had =
-              previous?.record.skillFiles?.includes(
-                `skills/${release.name}/${SKILL_DOCUMENT_FILE}`,
+              previous?.record.skillFiles?.some(
+                (path) =>
+                  normalizeSkillName(path) === `skills/${release.name}/${SKILL_DOCUMENT_FILE}`,
               ) === true ||
               previous?.bundle?.releases.some((other) => other.name.toLowerCase() === name) ===
                 true;

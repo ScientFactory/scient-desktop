@@ -11,13 +11,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
+  isSkillName,
   loadPersonalSkillCatalog,
   MAX_PERSONAL_SKILL_BYTES,
   MAX_PERSONAL_SKILLS,
   personalSkillReleaseFromFiles,
   prepareSkillDocument,
   SKILL_DOCUMENT_FILE,
-  SKILL_NAME_PATTERN,
   toSkillReleaseRef,
 } from "@scientfactory/scient-skills";
 import {
@@ -632,7 +632,7 @@ const make = Effect.fn("PersonalSkills.make")(function* () {
     function* (input) {
       const note = yield* StepNote;
       note.files = Object.keys(input.files).length;
-      if (!SKILL_NAME_PATTERN.test(input.name) || input.name.length > 64) {
+      if (!isSkillName(input.name)) {
         return yield* managementError(
           "save",
           "A skill name is lowercase words joined by hyphens, at most 64 characters.",

@@ -7,6 +7,7 @@ import {
   readProjectSkillLock,
   type SkillInvocationPolicy,
   type SkillReleaseRef,
+  isSkillName,
 } from "@scientfactory/scient-skills";
 import { AgentPluginIdentity } from "@t3tools/contracts/scient/extensions";
 import * as Context from "effect/Context";
@@ -22,7 +23,8 @@ import * as ServerConfig from "../../config.ts";
 
 const MAX_POLICY_BYTES = 1024 * 1024;
 const SkillReleaseRefSchema = Schema.Struct({
-  id: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+  /** `plugin.<plugin name>.<skill name>` is the longest: two names of up to 64 characters. */
+  id: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
   version: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
   digest: Schema.String.pipe(Schema.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u))),
   origin: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
@@ -41,8 +43,7 @@ const UserSkillActivationSchema = Schema.Struct({
 const ProjectSkillPreferenceSchema = Schema.Struct({
   projectId: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
   name: Schema.Trimmed.check(
-    Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
-    Schema.isMaxLength(64),
+    Schema.makeFilter((name: string) => isSkillName(name) || "This is not a skill name."),
   ),
   active: Schema.Boolean,
   invocationPolicy: Schema.Literals(["automatic", "explicit"]),
