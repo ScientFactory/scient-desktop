@@ -198,6 +198,7 @@ import {
   Fragment as ProseMirrorFragment,
   Slice,
   type Node as ProseMirrorNode,
+  type ResolvedPos,
 } from "@tiptap/pm/model";
 import { closeHistory, isHistoryTransaction, redoDepth, undoDepth } from "@tiptap/pm/history";
 import {
@@ -889,6 +890,12 @@ function afterLocalEdit(doc: ProseMirrorNode, position: number): Selection {
   return Selection.findFrom(edge, 1, true) ?? new GapCursor(edge);
 }
 
+/** The caret between two objects that meet at `edge`, where the document allows one. */
+function caretBetweenObjects(view: EditorView, edge: ResolvedPos): GapCursor | null {
+  const between = view.someProp("createSelectionBetween", (create) => create(view, edge, edge));
+  return between instanceof GapCursor ? between : null;
+}
+
 function insertVisualMath(
   editor: Editor,
   display: boolean,
@@ -1181,19 +1188,12 @@ function LatexMathView({
     // consume the next undo, and the next key would replace a selected
     // equation or remove a selected table. It leaves a caret between two
     // objects where the document allows one, or at the nearest text.
-    const between =
-      escape && display
-        ? editor.view.someProp("createSelectionBetween", (create) =>
-            create(editor.view, edge, edge),
-          )
-        : null;
     const rest =
-      between instanceof GapCursor
-        ? between
-        : escape && display
-          ? (Selection.findFrom(edge, direction, true) ??
-            Selection.findFrom(edge, direction > 0 ? -1 : 1, true))
-          : null;
+      escape && display
+        ? (caretBetweenObjects(editor.view, edge) ??
+          Selection.findFrom(edge, direction, true) ??
+          Selection.findFrom(edge, direction > 0 ? -1 : 1, true))
+        : null;
     const nextView =
       display && direction > 0 && adjacent?.type.name === "latexRichPreview"
         ? editor.view.nodeDOM(boundary)
@@ -9621,22 +9621,24 @@ function LatexVisualEditorReady(
             .run();
         // Paste a complete display as a block. Admitting its live editor here would
         // measure the transient field and redirect subsequent typing into the paste.
-        const done = editor.commands.insertContent({
-          type: "latexDisplayMath",
-          attrs: pasted.attributes,
-        });
-        // At a paragraph's end the insertion leaves the new display selected, which
-        // opens its field: the caret goes after it instead.
-        const { selection, doc } = editor.state;
-        if (
-          done &&
-          selection instanceof NodeSelection &&
-          selection.node.type.name === "latexDisplayMath"
-        )
-          editor.view.dispatch(
-            editor.state.tr.setSelection(afterLocalEdit(doc, selection.from)).scrollIntoView(),
-          );
-        return done;
+        return editor
+          .chain()
+          .insertContent({ type: "latexDisplayMath", attrs: pasted.attributes })
+          .command(({ tr }) => {
+            // At a paragraph's end the insertion selects the new display. A view that shows it
+            // selected opens its field and moves focus there, so the caret goes after it in
+            // this same transaction.
+            const { selection, doc } = tr;
+            if (
+              selection instanceof NodeSelection &&
+              selection.node.type.name === "latexDisplayMath"
+            )
+              tr.setSelection(
+                caretBetweenObjects(view, selection.$to) ?? afterLocalEdit(doc, selection.from),
+              ).scrollIntoView();
+            return true;
+          })
+          .run();
       },
       handleDrop(view, event, slice, moved) {
         const items = view.dragging && view.editable ? selectedItems(view.state) : null;
