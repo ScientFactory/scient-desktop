@@ -293,49 +293,63 @@ describe("an edit in the mounted math field", () => {
     });
   });
 
-  it("changes an equation's label from its Label field, and Numbered off removes number and label", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    await mount(
-      _fixture,
-      "Before\\ref{eq:uno}.\n\n\\begin{equation}\\label{eq:a}c = d\\end{equation}\n\nAfter.",
-    );
-    const original = _fixture.source;
-    await openField(_fixture);
-    const label = _fixture.host.querySelector<HTMLTextAreaElement>(
-      "[aria-label='Equation reference label']",
-    )!;
-    await userEvent.click(label);
-    await act(() => label.select());
-    await userEvent.keyboard("eq:uno");
-    await act(() => label.blur());
-    await vi.waitFor(async () => {
-      await advanceAdmissionClock(100);
-      expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
-    });
-    // Back in the equation, the field takes the keys again.
-    await userEvent.click(page.getByText("After."));
-    await userEvent.click(_fixture.host.querySelector(".scient-latex-visual-display-math")!);
-    expect(document.activeElement?.tagName).toBe("MATH-FIELD");
-    // The switch has no size without the app's utility styles, so press it in the page.
-    const press = () =>
-      act(() => _fixture.host.querySelector<HTMLElement>("[data-latex-number-toggle]")!.click());
-    const labelled = _fixture.source;
-    await press();
-    await advanceAdmissionClock(600);
-    await expect
-      .element(page.getByText("The text refers to this equation. Remove those references first."))
-      .toBeInTheDocument();
-    expect(_fixture.source).toBe(labelled);
-    // Nothing refers to it any more: its label goes with its number.
-    const from = 1 + "Before".length;
-    await act(() => editor(_fixture).commands.deleteRange({ from, to: from + 1 }));
-    await press();
-    await vi.waitFor(async () => {
-      await advanceAdmissionClock(100);
-      expect(_fixture.source).toMatch(/Before\.\n\n\\\[\s*c = d\s*\\\]\n\nAfter\./u);
-    });
-  });
+  it.each([
+    // A label's own line goes with it: the blank line would not build.
+    ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n"],
+    ["a \\in\\label{eq:a}t", "a \\in t"],
+  ])(
+    "changes the label of %j from its Label field, and Numbered off saves %j",
+    async (body, off) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      await mount(
+        _fixture,
+        `Before\\ref{eq:uno}.\n\n\\begin{equation}${body}\\end{equation}\n\nAfter.`,
+      );
+      const original = _fixture.source;
+      await openField(_fixture);
+      const label = _fixture.host.querySelector<HTMLTextAreaElement>(
+        "[aria-label='Equation reference label']",
+      )!;
+      await userEvent.click(label);
+      await act(() => label.select());
+      await userEvent.keyboard("eq:uno");
+      await act(() => label.blur());
+      await vi.waitFor(async () => {
+        await advanceAdmissionClock(100);
+        expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
+      });
+      // Back in the equation, the field takes the keys again.
+      await userEvent.click(page.getByText("After."));
+      await userEvent.click(_fixture.host.querySelector(".scient-latex-visual-display-math")!);
+      expect(document.activeElement?.tagName).toBe("MATH-FIELD");
+      // The switch has no size without the app's utility styles, so press it in the page.
+      const press = () =>
+        act(() => _fixture.host.querySelector<HTMLElement>("[data-latex-number-toggle]")!.click());
+      const labelled = _fixture.source;
+      await press();
+      await advanceAdmissionClock(600);
+      await expect
+        .element(page.getByText("The text refers to this equation. Remove those references first."))
+        .toBeInTheDocument();
+      expect(_fixture.source).toBe(labelled);
+      // Nothing refers to it any more: its label goes with its number.
+      const from = 1 + "Before".length;
+      await act(() => editor(_fixture).commands.deleteRange({ from, to: from + 1 }));
+      const unreferenced = labelled.replace("\\ref{eq:uno}", "");
+      expect(_fixture.source).toBe(unreferenced);
+      await press();
+      await vi.waitFor(async () => {
+        await advanceAdmissionClock(100);
+        expect(_fixture.source).toBe(
+          original.replace(/Before[^]*After/u, () => `Before.\n\n\\[${off}\\]\n\nAfter`),
+        );
+      });
+      await act(() => editor(_fixture).commands.undo());
+      await advanceAdmissionClock(600);
+      expect(_fixture.source).toBe(unreferenced);
+    },
+  );
 });
 
 // SCIENT-FORK:START ? use the mounted owner and admission clock above.
