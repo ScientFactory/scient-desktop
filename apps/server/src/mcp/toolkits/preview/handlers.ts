@@ -183,7 +183,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
           const status = yield* broker.invoke<PreviewAutomationStatus>({
             scope,
             operation: "status",
-            input: snapshot ? { waitForQuiet: true } : {},
+            // For an action that names no tab, the check names the one the action would use.
+            input: { forAction: true, ...(snapshot ? { waitForQuiet: true } : {}) },
             timeoutMs: snapshot ? statusMs + QUIET_WAIT_MS : statusMs,
             updateCurrentTab: false,
             ...(tabId === undefined ? {} : { tabId }),

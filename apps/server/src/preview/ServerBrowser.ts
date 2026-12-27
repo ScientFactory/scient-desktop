@@ -3015,14 +3015,24 @@ const make = Effect.gen(function* () {
       ? { url: null, title: null }
       : { url: session.navStatus.url, title: session.navStatus.title || null };
 
-  /** The waiting tab a request means: the one it names, or the last used if none has a page. */
+  /**
+   * The waiting tab a request means: the one it names, or if none of the thread's tabs has a page,
+   * the agent's own last. Only an action, or the check before one, falls back on another's: to an
+   * open, that tab would be one it reuses, and its profile the one to open in.
+   */
   const waitingTarget = async (request: PreviewAutomationRequest) => {
     if (persistentKeyOf(request.input) !== undefined) return undefined;
     const waiting = await waitingTabs(request.threadId);
     if (request.tabId !== undefined) return waiting.find(({ tabId }) => tabId === request.tabId);
-    return latestThreadTab(request.threadId, request.agentSessionId)
-      ? undefined
-      : waiting.findLast((session) => !heldPrivate(session));
+    if (latestThreadTab(request.threadId, request.agentSessionId)) return undefined;
+    const readable = waiting.filter((session) => !heldPrivate(session));
+    const acts =
+      (request.operation !== "status" && request.operation !== "open") ||
+      asRecord(request.input)?.forAction === true;
+    return (
+      readable.findLast(({ automationOwner }) => automationOwner === request.agentSessionId) ??
+      (acts ? readable.at(-1) : undefined)
+    );
   };
 
   /** The tab a request that names none means: one with a page, or else a waiting one. */
@@ -3046,12 +3056,43 @@ const make = Effect.gen(function* () {
     return true;
   };
 
-  /** Before an action, the address its tab still has to load, within half the time it has. */
-  const loadWaitingPage = async (tab: ServerTab, deadlineMs: number) => {
+  const within = <A>(work: () => Promise<A>, deadlineMs: number, share = 1) =>
+    runPromise(
+      Effect.timeoutOption(
+        Effect.promise(work),
+        Math.max(0, deadlineMs - performance.now()) * share,
+      ),
+    );
+
+  /**
+   * Loads the address its tab waits with before an action, which never runs on the empty page.
+   * Once the page is there, half the time left may go to the rest of it.
+   */
+  const loadWaitingPage = async (
+    tab: ServerTab,
+    request: PreviewAutomationRequest,
+    deadlineMs: number,
+  ) => {
     const { unloaded } = tab;
     if (!unloaded) return;
-    const budgetMs = Math.max(0, deadlineMs - performance.now()) / 2;
-    await runPromise(Effect.timeoutOption(Effect.promise(unloaded.load), budgetMs));
+    const loaded = unloaded.load();
+    const arrived = await within(
+      () =>
+        Promise.resolve(tab.initialNavigation).then(
+          () => undefined,
+          (cause: unknown) => ({ cause }),
+        ),
+      deadlineMs,
+    );
+    if (Option.isNone(arrived))
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationTimeoutError",
+        message: "The tab's page did not arrive in time.",
+        detail: { reason: "Its page is still loading, so nothing was done there. Try again." },
+      });
+    // What a page that didn't load shows can be looked at, but it isn't the one to act on.
+    if (arrived.value && !onlyReads(request)) throw arrived.value.cause;
+    await within(() => loaded, deadlineMs, 0.5);
   };
 
   /**
@@ -4108,7 +4149,7 @@ const make = Effect.gen(function* () {
         )
           void temporary.returnControl().catch(Function.constVoid);
       });
-    if (tab.unloaded && !leavesPage(request)) await loadWaitingPage(tab, deadlineMs);
+    if (tab.unloaded && !leavesPage(request)) await loadWaitingPage(tab, request, deadlineMs);
     // SCIENT-FORK:END
     return tab;
   };
@@ -4259,18 +4300,19 @@ const make = Effect.gen(function* () {
             reason: "tabRequired",
           });
 
-        // SCIENT-FORK:START — a tab without a page that this open can't reuse is given none.
+        // SCIENT-FORK:START — a tab without a page is reused by the agent that opened it, or by name.
         const waiting = reuse ? await waitingTarget(request) : undefined;
         const unusable =
           (await waitsInOtherStore(request)) ||
           (waiting !== undefined &&
             !request.tabIdExplicit &&
             waiting.automationOwner !== request.agentSessionId);
+        const reusedTabId = unusable ? undefined : (request.tabId ?? waiting?.tabId);
         // SCIENT-FORK:END
         const found =
-          reuse && request.tabId !== undefined && !unusable
+          reuse && reusedTabId !== undefined
             ? await runPromise(
-                findTab(request.threadId, request.tabId).pipe(
+                findTab(request.threadId, reusedTabId).pipe(
                   Effect.catchTags({
                     ServerBrowserTabNotFoundError: () => Effect.void,
                   }),
@@ -4340,7 +4382,7 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
-        if (existing && !url) await loadWaitingPage(existing, deadlineMs);
+        if (existing?.unloaded && !url) await within(existing.unloaded.load, deadlineMs, 0.5);
         const agentSessionId = request.agentSessionId;
         const assertCurrent = writeGuard(tab, request);
         // A sign-in joins an agent's tab whose person is still at its streamed view: joining only

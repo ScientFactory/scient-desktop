@@ -49,6 +49,7 @@ import {
 } from "../scient/browser/PersistentBrowserBinding.ts";
 // SCIENT-FORK:END
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
+import { authorizePreviewProfile } from "../scient/accounts/agent/previewProfileAccess.ts";
 import * as SignInAttempts from "../scient/accounts/agent/signInAttempts.ts";
 import { ownerSignInLink } from "../scient/accounts/agent/ownerSignInLink.ts";
 import { makeHarness } from "../scient/accounts/Accounts.testkit.ts";
@@ -1035,13 +1036,43 @@ it.effect("after a restart, an agent goes on in the tab it noted, and the others
         expect(yield* Effect.flip(askBrowser("snapshot", enrolment))).toMatchObject({
           _tag: "PreviewAutomationTabNotFoundError",
         });
-        expect((yield* askBrowser("status")).tabId).toBe(player);
+        // The person's tab is listed for an agent that names none, not taken for its own.
+        expect(yield* askBrowser("status")).toMatchObject({
+          tabId: null,
+          tabs: [{ tabId: player, url: url("player"), owner: "unclaimed" }],
+        });
         expect(contexts).toHaveLength(0);
         expect((yield* askBrowser("open", player)).url).toBe(url("player"));
         expect(contexts[0]!.page.goto).toHaveBeenCalledExactlyOnceWith(
           url("player"),
           expect.anything(),
         );
+      }),
+    );
+
+    // regression: a click or a script ran on the empty page while the address was still loading.
+    yield* server(
+      Effect.gen(function* () {
+        const started = Promise.withResolvers<void>();
+        const arrives = Promise.withResolvers<void>();
+        initialNavigation = () => {
+          started.resolve();
+          return arrives.promise;
+        };
+        const act = askBrowser("evaluate", player, { expression: "act()" });
+        const acted = () =>
+          contexts[0]!.sessions[0]!.send.mock.calls.filter(([, input]) =>
+            JSON.stringify(input ?? null).includes("act()"),
+          ).length;
+        const acting = yield* refusalOf(act).pipe(Effect.forkChild);
+        yield* Effect.promise(() => started.promise);
+        yield* TestClock.adjust("15 seconds");
+        expect(yield* Fiber.join(acting)).toMatch(/still loading, so nothing was done/);
+        expect(acted()).toBe(0);
+        arrives.resolve();
+        yield* act;
+        expect(acted()).toBe(1);
+        expect(contexts[0]!.page.goto).toHaveBeenCalledOnce();
       }),
     );
 
@@ -1068,11 +1099,13 @@ it.effect("after a restart, an agent goes on in the tab it noted, and the others
         expect(desktopConnections[0]!.context.page.goto).not.toHaveBeenCalled();
         // Its window closes: the agent, and one new to it, still find it, and neither look loads it.
         yield* windowCloses(player);
-        for (const agent of [scope.providerSessionId, "agent-b"])
+        for (const [agent, tabId] of [
+          [scope.providerSessionId, player],
+          ["agent-b", null],
+        ] as const)
           expect(yield* askBrowser("status", undefined, {}, agent)).toMatchObject({
-            tabId: player,
-            url: url("player"),
-            tabs: [{ tabId: player }],
+            tabId,
+            tabs: [{ tabId: player, url: url("player") }],
           });
         expect(contexts).toHaveLength(0);
         yield* askBrowser("snapshot", undefined, {}, "agent-b");
@@ -1151,6 +1184,43 @@ const makeCheckedAgent = Effect.gen(function* () {
       return result;
     });
 }).pipe(Effect.provide(NodeServices.layer));
+
+// regression: the person's waiting tab counted as the one an agent's open would reuse, so its
+// profile won over the one the agent asked for.
+it.effect("an open that names no tab goes back to the agent's own, never to a person's", () =>
+  Effect.gen(function* () {
+    const server = yield* makeRestarts;
+    yield* server(openPersonTab("https://home.example/", "profile-home"));
+    const { service } = yield* makeHarness();
+    const own = yield* server(
+      Effect.gen(function* () {
+        yield* reportWorkAndHome(yield* ServerBrowser.ServerBrowser);
+        const input = { url: "https://work.example/", profileId: "profile-work" };
+        const { profileId } = yield* authorizePreviewProfile(
+          { threadId: scope.threadId, projectId: undefined, unattended: true },
+          yield* askBrowser("status"),
+          input,
+        ).pipe(Effect.provideService(AccountsService, service));
+        expect(profileId).toBe("profile-work");
+        const { tabId } = yield* askBrowser("open", undefined, input);
+        expect(contextRequests).toEqual([{ profileId: "profile-work", isolated: false }]);
+        return tabId;
+      }),
+    );
+    yield* server(
+      Effect.gen(function* () {
+        expect((yield* askBrowser("status")).tabId).toBe(own);
+      }),
+    );
+    yield* server(
+      Effect.gen(function* () {
+        const url = "https://work.example/next";
+        expect(yield* askBrowser("open", undefined, { url })).toMatchObject({ tabId: own, url });
+        expect(yield* tabIdsOf).toHaveLength(2);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect("an agent that names no tab acts in the one that was checked for it", () =>
   Effect.gen(function* () {
