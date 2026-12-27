@@ -10685,6 +10685,8 @@ function LatexVisualEditorReady(
     }
     if (editor && !readOnly) {
       const target = latexEditingTarget(editor);
+      if (target.view.hasFocus() && target.state.selection instanceof TextSelection)
+        readLiveSelection(target.view);
       if (display && target !== editor && !tex) {
         setNotice(gt`Use inline math inside a table cell.`);
         return;

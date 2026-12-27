@@ -1342,6 +1342,12 @@ export const LatexMathField = forwardRef<
         // Admission already focused the field and its keyboard sink. Repeating
         // MathLive focus here also schedules another delayed focus attempt.
         if (math.ownerDocument.activeElement !== math || !math.hasFocus()) math.focus();
+        // MathLive moves focus 60 ms after a press. Until then the keys would
+        // reach the formula or prose left behind. Complete the handoff on this press.
+        if (!math.closest("[data-math-editor-staging]")) {
+          const sink = math.shadowRoot?.querySelector<HTMLElement>(".ML__keyboard-sink");
+          if (sink && math.shadowRoot?.activeElement !== sink) sink.focus({ preventScroll: true });
+        }
         const now = performance.now();
         const previousTap = lastTap;
         const repeated =
