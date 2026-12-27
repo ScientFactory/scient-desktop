@@ -157,35 +157,6 @@ describe("reference counter dependencies", () => {
     expect(number("\\setcounter{claim}{8}")).toBeNull();
   });
 
-  // The shipped editor does not do this: only a removed experiment did.
-  it.fails("counts a cited raw theorem across a drawing and stops at an unknown command", () => {
-    const raw = (value: string) => schema.node("latexRawBlock", { raw: value });
-    const first = "\\begin{thm}[{\\cite[p.3]{book}}]\\label{one}X\\end{thm}";
-    const picture =
-      "\\begin{figure}\\begin{tikzpicture}\\draw (0,0);\\end{tikzpicture}\\end{figure}";
-    const second = schema.node("latexScientific", { environment: "thm" }, [
-      schema.node("paragraph", null, [schema.node("latexInlineCommand", { argument: "two" })]),
-    ]);
-    for (const [middle, expected] of [
-      [picture, "2"],
-      ["\\unknown", null],
-    ] as const) {
-      const native =
-        "\\documentclass{article}\\newtheorem{thm}{Theorem}\\begin{document}" +
-        first +
-        middle +
-        "\\begin{thm}\\label{two}\\end{thm}\\end{document}";
-      const state = EditorState.create({
-        schema,
-        doc: schema.node("doc", null, [raw(first), raw(middle), second]),
-        plugins: [latexEquationReferences(() => native)],
-      });
-      const refs = latexEquationReferencesKey.getState(state);
-      expect(refs?.labels.get("one")?.number).toBe("1");
-      expect(refs?.labels.get("two")?.number).toBe(expected);
-    }
-  });
-
   it("rechecks label ownership when a label moves out of its statement", () => {
     const native = source(String.raw`\begin{theorem}\label{thm:one}\end{theorem}`);
     const label = schema.node("latexInlineCommand", { name: "label", argument: "thm:one" });
