@@ -3383,11 +3383,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     if (probe.type !== "auth-required" && probe.type !== "open")
       return yield* probeFailure(probe, record.displayName, secrets);
-    // The hints are this record's. A header save may since have made one of them a key's echo,
-    // and a move made them another address's: then nothing is discovered from them.
+    const entry = yield* loadOAuth(record);
+    // The hints are this record's. A header save during the handshake or the vault read may have
+    // made one of them a key's echo, and a move another address's: nothing is discovered from them.
     if (!(yield* isUnchanged(record)))
       return yield* extensionsError("invalid-input", changedWhileChecked(record));
-    const entry = yield* loadOAuth(record);
     const started = yield* Effect.tryPromise({
       try: () =>
         flows.start({

@@ -1571,7 +1571,7 @@ describe("connector OAuth sign-in", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live.each(["handshake", "metadata"] as const)(
+  it.live.each(["handshake", "saved sign-in's read", "metadata"] as const)(
     "gives no sign-in page from hints a header save or a move overtook during its %s",
     (held) =>
       Effect.gen(function* () {
@@ -1579,7 +1579,22 @@ describe("connector OAuth sign-in", () => {
         vendor.allowAnonymous = true;
         vendor.callsNeedSignIn = true;
         vendor.echoKeyIn = "scope";
-        const harness = yield* makeHarness();
+        // Holds the next read of one vault entry: the sign-in a restarted Scient has yet to load.
+        const vault: Gate & { ref?: string } = { gate: undefined, arrived: undefined };
+        const options: Parameters<typeof makeHarness>[0] = {
+          wrapCredentials: (store) => ({
+            ...store,
+            readOwned: (ref, owner) => {
+              if (ref !== vault.ref) return store.readOwned(ref, owner);
+              delete vault.ref;
+              return Effect.andThen(
+                Effect.promise(() => passGate(vault)),
+                store.readOwned(ref, owner),
+              );
+            },
+          }),
+        };
+        let harness = yield* makeHarness(options);
         for (const change of ["key", "move"] as const) {
           const url = `${vendor.base}/secure/mcp/${change}`;
           const { connector } = yield* harness.runtime.add({
@@ -1590,8 +1605,17 @@ describe("connector OAuth sign-in", () => {
           harness.delivered.add(connectorId);
           // Its refusal repeats the header in its scope, which is no key yet.
           yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+          if (held === "saved sign-in's read") {
+            // Signed in, then restarted: signing in again reads the saved sign-in first.
+            yield* harness.signIn(connectorId);
+            harness = yield* makeHarness(options);
+            const state = JSON.parse(
+              yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+            ) as { connectors: ReadonlyArray<{ auth: { credentialRef: string } }> };
+            vault.ref = state.connectors.at(-1)!.auth.credentialRef;
+          }
           const asked = vendor.requests.length;
-          const gate = gateOf(vendor[held]);
+          const gate = gateOf(held === "saved sign-in's read" ? vault : vendor[held]);
           const started = yield* harness.runtime
             .startSignIn({ connectorId, callbackOrigin: CALLBACK_ORIGIN })
             .pipe(
@@ -1610,7 +1634,7 @@ describe("connector OAuth sign-in", () => {
             "127.0.0.1 changed while it was being checked. Try again.",
           );
           // Overtaken before discovery began, the old hints are not followed anywhere either.
-          if (held === "handshake")
+          if (held !== "metadata")
             expect(
               vendor.requests.slice(asked).filter((sent) => sent.includes("/.well-known/")),
               change,
