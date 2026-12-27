@@ -319,18 +319,19 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
     );
 
     it.effect(
-      "refuses a paper that is still being written, and shows a growing log as incomplete",
+      "refuses a paper or bibliography that is still being written, and shows a growing log",
       () =>
         Effect.gen(function* () {
           const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
           const cwd = yield* makeTempDir;
           yield* writeTextFile(cwd, "growing.tex", "Paper.\n");
+          yield* writeTextFile(cwd, "growing.bib", "@book{a}\n");
           yield* writeTextFile(cwd, "growing.log", "Line.\n");
           const open = vi.mocked(NodeFSP.open);
           const original = open.getMockImplementation()!;
           open.mockImplementation(async (name, flags, mode) => {
             const handle = await original(name, flags, mode);
-            if (/growing\.(?:tex|log)$/u.test(String(name))) {
+            if (/growing\.(?:tex|bib|log)$/u.test(String(name))) {
               const stat = handle.stat.bind(handle);
               // Another program writes between every look at the file.
               vi.spyOn(handle, "stat").mockImplementation(async () => {
@@ -341,17 +342,17 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
             return handle;
           });
           try {
-            const paper = yield* service
-              .readFile({ cwd, relativePath: "growing.tex" })
-              .pipe(Effect.flip);
-            expect(paper).toMatchObject({
-              _tag: "WorkspaceFileSystemOperationError",
-              operation: "read",
-            });
+            for (const relativePath of ["growing.tex", "growing.bib"]) {
+              const refused = yield* service.readFile({ cwd, relativePath }).pipe(Effect.flip);
+              expect(refused).toMatchObject({
+                _tag: "WorkspaceFileSystemOperationError",
+                operation: "read",
+              });
+            }
             const log = yield* service.readFile({ cwd, relativePath: "growing.log" });
             expect(log.contents.startsWith("Line.\nmore\n")).toBe(true);
-            // Shown, and incomplete: an editor does not take it as a file to save over.
-            expect(log.truncated).toBe(true);
+            // Not marked incomplete, which would close an editor's save session over a draft.
+            expect(log.truncated).toBe(false);
           } finally {
             open.mockImplementation(original);
           }
