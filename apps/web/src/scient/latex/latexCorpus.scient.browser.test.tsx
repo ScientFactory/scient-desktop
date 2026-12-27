@@ -134,12 +134,31 @@ it("preserves grid table rows and opens the exact float, including its caption a
   });
 });
 
-it("keeps code examples protected and opens the entire unmodified environment", async () => {
-  const code = "\\begin{forestexample}\n  [Top [Left] [Right]]\n\\end{forestexample}";
-  const source = SOURCE.replace("\\[\\mesh{(1,1)}\\]", code);
+it("keeps code examples protected and whole, and opens the entire unmodified environment", async () => {
+  const lines = "  [Top [Left] [Right]]\n".repeat(90).trimEnd();
+  const code = `\\begin{forestexample}\n${lines}\n\\end{forestexample}`;
+  const unknown = `\\mystery{${"Very long content ".repeat(300)}}`;
+  const source = SOURCE.replace("\\[\\mesh{(1,1)}\\]", `${code}\n\n${unknown}\n\nAfter.`);
   await withDocument(source, async (editor, container, read) => {
     const pre = container.querySelector<HTMLElement>('[data-reading-layout="code"] pre')!;
-    expect(pre?.textContent).toBe("  [Top [Left] [Right]]");
+    expect(pre?.textContent).toBe(lines);
+    // Nothing scrolls inside a block, even one taller than a page: the pages go on below it.
+    await expect
+      .poll(() => {
+        const sheets = container.querySelectorAll(".scient-latex-page-sheet");
+        const after = editor.view.dom.lastElementChild!.getBoundingClientRect();
+        return (
+          sheets.length > 2 &&
+          sheets[sheets.length - 1]!.getBoundingClientRect().bottom >= after.bottom &&
+          after.top >=
+            editor.view.dom
+              .querySelector('[data-reading-layout="literal"]')!
+              .getBoundingClientRect().bottom
+        );
+      })
+      .toBe(true);
+    for (const box of container.querySelectorAll(".scient-latex-visual-raw pre"))
+      expect(box.scrollHeight).toBe(box.clientHeight);
     expect(pre.isContentEditable).toBe(false);
     await userEvent.click(pre);
     expect(container.querySelector(".scient-local-panel")).toBeNull();
