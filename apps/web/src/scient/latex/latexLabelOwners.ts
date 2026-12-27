@@ -194,29 +194,3 @@ const isLabel = (node: JSONContent) =>
 export function latexWithoutLabels(content: readonly JSONContent[]): JSONContent[] {
   return content.filter((node) => !isLabel(node));
 }
-
-/** A pure transposition must carry every label's original numbering token.
- * Ordinary edits continue to use the stricter stationary-owner check. */
-export function latexSwapPreservesOwners(
-  before: string,
-  after: string,
-  a: number,
-  b: number,
-  c: number,
-) {
-  if (
-    !(0 <= a && a < b && b < c && c <= before.length) ||
-    after !== before.slice(0, a) + before.slice(b, c) + before.slice(a, b) + before.slice(c)
-  )
-    return false;
-  const was = labelOwners(latexLabelFacts(before));
-  const now = labelOwners(latexLabelFacts(after));
-  if (was.size !== now.size) return false;
-  for (const [key, owner] of was) {
-    const next = now.get(key);
-    if (!next || typeof owner === "string" || typeof next === "string") return false;
-    const shift = owner.from < a || owner.from >= c ? 0 : owner.from < b ? c - b : a - b;
-    if (owner.from + shift !== next.from || owner.to + shift !== next.to) return false;
-  }
-  return true;
-}
