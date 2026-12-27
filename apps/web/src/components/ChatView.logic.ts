@@ -138,6 +138,15 @@ export const MAX_HIDDEN_MOUNTED_TERMINAL_THREADS = 10;
 
 export const ENVIRONMENT_RECONNECT_WARNING_GRACE_MS = 2_000;
 
+// SCIENT-FORK:START — the agent the next message goes to. The active agent stays with a started
+// thread until that message moves it, so what is picked in the composer comes first.
+export const resolveNextProviderStatus = (
+  statuses: ReadonlyArray<ServerProvider>,
+  picked: ProviderInstanceId | null | undefined,
+  active: ServerProvider | null,
+): ServerProvider | undefined =>
+  statuses.find((status) => status.instanceId === picked) ?? active ?? undefined;
+// SCIENT-FORK:END
 // SCIENT-FORK:START — fork command acceptance clears the stale fork target.
 export type ForkAcceptanceOutcome = "accepted" | "not-accepted";
 
