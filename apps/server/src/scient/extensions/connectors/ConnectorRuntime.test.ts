@@ -126,6 +126,8 @@ interface FakeVendor {
   allowAnonymous?: boolean;
   /** With `allowAnonymous`: only the handshake and listing are open; a tool call needs the sign-in. */
   callsNeedSignIn?: boolean;
+  /** With `allowAnonymous`: a GET stream needs the sign-in. */
+  streamsNeedSignIn?: boolean;
   /** The `x-tenant-key` a key service at `/gh/mcp` also asks for. */
   tenantKey?: string;
   /** Where a `/secure/mcp` refusal repeats the `x-tenant-key` it was sent. */
@@ -287,7 +289,9 @@ const handleMcp = async (
   }
   if (request.method === "GET") {
     if (challenge === undefined) {
-      response.writeHead(405);
+      if (vendor.streamsNeedSignIn)
+        response.writeHead(401, { "www-authenticate": signInChallenge(request, "calls", "calls") });
+      else response.writeHead(405);
       response.end();
       return;
     }
@@ -1490,19 +1494,43 @@ describe("connector OAuth sign-in", () => {
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { auth: { type: "oauth" }, status: "connected" },
       ]);
-      // What it said was about that address, and about an answer that address gave itself.
+      // What it said was about that address.
       yield* harness.runtime.update({ connectorId, url: `${vendor.base}/secure/mcp/moved` });
-      const open = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/open/mcp` },
+      expect(yield* challenges).toEqual([undefined]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps what a refused stream said about signing in, unless another address said it", () =>
+    Effect.gen(function* () {
+      vendor.allowAnonymous = true;
+      vendor.streamsNeedSignIn = true;
+      const harness = yield* makeHarness();
+      const stream = Effect.fnUntraced(function* (path: string) {
+        const { connector } = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}${path}` },
+        });
+        harness.delivered.add(connector.connectorId);
+        return harness.forwardStream(connector.connectorId).pipe(Effect.scoped);
       });
-      harness.delivered.add(open.connector.connectorId);
+      // Only its stream needs the sign-in, so only the stream's own answer says where it is.
+      yield* yield* stream("/secure/mcp");
+      // A bare GET that followed a move was answered by another address.
+      const moved = yield* stream("/open/mcp");
       vendor.moves.set("/open/mcp", { status: 307, location: "/pivot/mcp" });
-      yield* harness.forwardStream(open.connector.connectorId).pipe(Effect.scoped);
-      expect((yield* harness.runtime.list()).connectors[1]).toMatchObject({
-        auth: { type: "oauth" },
-        status: "needs-auth",
-      });
-      expect(yield* challenges).toEqual([undefined, undefined]);
+      yield* moved;
+      const state = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ) as { connectors: ReadonlyArray<{ status: string; auth: { challenge?: unknown } }> };
+      expect(state.connectors.map(({ status, auth }) => [status, auth.challenge])).toEqual([
+        [
+          "needs-auth",
+          {
+            resourceMetadata: `${vendor.base}/.well-known/oauth-protected-resource/calls`,
+            scope: "calls",
+          },
+        ],
+        ["needs-auth", undefined],
+      ]);
     }).pipe(Effect.provide(testLayer)),
   );
 

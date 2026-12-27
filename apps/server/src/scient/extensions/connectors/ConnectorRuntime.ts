@@ -109,6 +109,7 @@ import {
   sessionServes,
 } from "./ConnectorOAuth.ts";
 import {
+  cameAfterRedirect,
   checkConnectorUrl,
   classifyTypedAddress,
   type ConnectorAddressClass,
@@ -602,7 +603,7 @@ type SignInChallenge = NonNullable<Extract<ConnectorAuthRecord, { type: "oauth" 
  * with it: the hints go on to discovery and into the sign-in page's address.
  */
 const signInChallengeOf = (
-  hints: { readonly resourceMetadataUrl?: URL | undefined; readonly scope?: string | undefined },
+  hints: { readonly resourceMetadata?: string | undefined; readonly scope?: string | undefined },
   secrets: ReadonlyArray<string | undefined>,
 ): SignInChallenge => {
   const sent = credentialSet(secrets);
@@ -610,7 +611,7 @@ const signInChallengeOf = (
     text === undefined || text.trim().length === 0 || isTainted(text, sent)
       ? undefined
       : text.trim();
-  const resourceMetadata = kept(hints.resourceMetadataUrl?.href);
+  const resourceMetadata = kept(hints.resourceMetadata);
   const scope = kept(hints.scope);
   return {
     ...(resourceMetadata === undefined ? {} : { resourceMetadata }),
@@ -2158,13 +2159,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     }
     if (record.auth.type === "none") {
-      // Its handshake may stay open: only this answer says where its sign-in is. A bare GET may
-      // have followed a move, and then the answer is another address's.
+      // Its handshake may stay open: only this answer says where its sign-in is. One that a
+      // followed move brought is another address's.
+      const said = cameAfterRedirect(first.value)
+        ? undefined
+        : extractWWWAuthenticateParams(first.value);
       yield* requireFirstSignIn(
         record,
-        request.method === "POST"
-          ? signInChallengeOf(extractWWWAuthenticateParams(first.value), credential.secrets)
-          : undefined,
+        said &&
+          signInChallengeOf(
+            { resourceMetadata: said.resourceMetadataUrl?.href, scope: said.scope },
+            credential.secrets,
+          ),
       );
       return {
         type: "rejected",
@@ -3280,6 +3286,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     );
   });
 
+  /** One handshake with the connector's headers and no sign-in: whether it asks for one at all. */
+  const handshakeWithoutSignIn = Effect.fn("ConnectorRuntime.handshakeWithoutSignIn")(function* (
+    record: ConnectorRecord,
+  ) {
+    const extra = yield* extraHeadersOf(record);
+    const probe = yield* Effect.promise((signal) =>
+      probeConnector({
+        url: record.url,
+        fetch: controlFetch(policyOf(record), lifetimeOf(record.connectorId)),
+        signal,
+        headers: { ...sentHeadersOf(record), ...headerFields(extra) },
+      }),
+    );
+    return { probe, secrets: headerSecrets(extra) };
+  });
+
   /**
    * Its handshake was answered without a sign-in: it needs none, and is connected. Only the
    * record that was probed: a sign-in, new headers or a move since then has its own answer.
@@ -3316,22 +3338,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (record.auth.type !== "oauth") {
       return yield* extensionsError("invalid-input", `${record.displayName} does not use sign-in.`);
     }
-    const fetch = controlFetch(policyOf(record), lifetimeOf(record.connectorId));
-    const extra = yield* extraHeadersOf(record);
-    const probe = yield* Effect.promise((signal) =>
-      probeConnector({
-        url: record.url,
-        fetch,
-        signal,
-        headers: { ...sentHeadersOf(record), ...headerFields(extra) },
-      }),
-    );
+    const { probe, secrets } = yield* handshakeWithoutSignIn(record);
     // A handshake that asks for no sign-in can't say where one is; a request it refused did.
     const challenge =
       probe.type === "open"
         ? record.auth.challenge
         : probe.type === "auth-required"
-          ? signInChallengeOf(probe, headerSecrets(extra))
+          ? signInChallengeOf(
+              { resourceMetadata: probe.resourceMetadataUrl?.href, scope: probe.scope },
+              secrets,
+            )
           : undefined;
     if (probe.type === "open" && challenge === undefined) {
       return yield* extensionsError(
@@ -3342,7 +3358,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     }
     if (probe.type !== "auth-required" && probe.type !== "open")
-      return yield* probeFailure(probe, record.displayName, headerSecrets(extra));
+      return yield* probeFailure(probe, record.displayName, secrets);
     const entry = yield* loadOAuth(record);
     const started = yield* Effect.tryPromise({
       try: () =>
@@ -4098,18 +4114,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return;
     // A request it refused showed that its open handshake proves nothing, whatever a save changes.
     if (record.auth.challenge !== undefined) return;
-    const extra = yield* extraHeadersOf(record);
-    const probe = yield* Effect.promise((signal) =>
-      probeConnector({
-        url: record.url,
-        fetch: controlFetch(policyOf(record), lifetimeOf(connectorId)),
-        signal,
-        headers: { ...sentHeadersOf(record), ...headerFields(extra) },
-      }),
-    );
+    const { probe, secrets } = yield* handshakeWithoutSignIn(record);
     if (probe.type === "open") yield* connectWithoutSignIn(record);
     else if (probe.type !== "auth-required")
-      yield* failed(probeFailure(probe, record.displayName, headerSecrets(extra)).message);
+      yield* failed(probeFailure(probe, record.displayName, secrets).message);
   });
 
   const test: ConnectorRuntimeShape["test"] = (input) => runTest(input);
