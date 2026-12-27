@@ -60,8 +60,17 @@ export class SourceSessionHistory {
     return this.ownership.shared;
   }
 
+  private replaying = false;
+  /** While a Source key's Undo or Redo is being applied. */
+  readonly isReplaying = () => this.replaying;
+
   replay(redo: boolean) {
-    return this.route?.(redo) ?? false;
+    this.replaying = true;
+    try {
+      return this.route?.(redo) ?? false;
+    } finally {
+      this.replaying = false;
+    }
   }
 
   private pending?:

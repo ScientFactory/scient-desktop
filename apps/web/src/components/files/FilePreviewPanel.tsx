@@ -1280,6 +1280,7 @@ export function EditableFileEditor({
   onContentsChange,
   onSourcePatches,
   onSessionEdit,
+  isReplaying,
   nativeHistoryGeneration = 0,
   onProjectionApplied,
   externalPersistence,
@@ -1322,6 +1323,8 @@ export function EditableFileEditor({
         source: string,
       ) => void)
     | undefined;
+  /** Whether the change being made is this view's own Undo or Redo, replayed by another view. */
+  isReplaying?: (() => boolean) | undefined;
   onProjectionApplied?: (source: string) => void;
   externalPersistence?: MarkdownPersistenceLease;
   onExternalVersionApplied?: (version: number) => void;
@@ -1758,6 +1761,7 @@ export function EditableFileEditor({
     surfaceRef,
     externalPersistence,
     externalBindings,
+    isReplaying,
     applyingExternal,
     editorSelectionFrameRef,
     reportEditorSelectionRef,
