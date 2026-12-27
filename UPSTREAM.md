@@ -814,6 +814,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`f803310c407e20ef08ce90a3bec1f71f7edeadb9` is recorded in
+[the 2026-12-27 f803310c407 receipt](docs/internals/t3-upstream-sync-20261227-f803310c407.md), Scient PR #1677.
+Literal merge `5d204ce460960d24996cf54a6236d4dfaef853d8` retains the 258 official commits after
+`89559876e06` from owned base `e3e291058c090945365a2b11b844172cb3170f2d`.
+T3's migrations 186–188 are 196–198 here. Migration 199 indexes rooms with guest
+invitations. The MCP gateway stays off under Decision A.
+
+The previous committed alignment through
 `89559876e06f3337036d60095b4a1de5dc2775e9` is recorded in
 [the 2026-12-26 89559876e06 receipt](docs/internals/t3-upstream-sync-20261226-89559876e06.md), Scient PR #1668.
 Literal merge `7b6d448eca72843d5f5bb4507e902f0edfff52a5` retains the 287 official commits after
