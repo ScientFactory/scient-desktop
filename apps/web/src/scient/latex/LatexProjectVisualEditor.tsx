@@ -734,16 +734,16 @@ export function LatexProjectVisualEditor(props: Props) {
     editorSnapshot,
   ]);
   const projectRecovery: ProjectRecovery = {
-    checkpoint: ({ id, source }) => {
+    checkpoint: ({ id, source }, previousSource) => {
       // A new include can change the file list before the React echo.
       // Stamp both encodings with the accepted graph, even if a lease
       // cannot be verified and only the assembled source is available.
       const current = snapshot.current;
       if (!current?.document || current.editorSnapshot.id !== id)
-        return checkpointVisualDraft(draftKey, source, fileRevision);
+        return checkpointVisualDraft(draftKey, source, fileRevision, undefined, previousSource);
       const revision = projectRevision(current.document.paths, current.files);
       if (current.document.paths.length < 2)
-        return checkpointVisualDraft(draftKey, source, revision);
+        return checkpointVisualDraft(draftKey, source, revision, undefined, previousSource);
       const changed: ProjectDraft["files"][number][] = [];
       for (const path of current.document.paths) {
         const file = current.files.get(path);
@@ -756,7 +756,7 @@ export function LatexProjectVisualEditor(props: Props) {
           live.editVersion !== file.owner.editVersion ||
           live.draftSource !== file.contents
         )
-          return checkpointVisualDraft(draftKey, source, revision);
+          return checkpointVisualDraft(draftKey, source, revision, undefined, previousSource);
         if (live.pending || live.baselineSource !== file.contents)
           changed.push({ path, source: file.contents, baseRevision: live.baselineRevision });
       }
@@ -766,6 +766,7 @@ export function LatexProjectVisualEditor(props: Props) {
         source,
         revision,
         first ? [first, ...others] : undefined,
+        previousSource,
       );
     },
     matches: (draft) =>
@@ -928,6 +929,8 @@ export function LatexProjectVisualEditor(props: Props) {
           `${props.environmentId}\0${props.cwd}\0${path}`,
           live.contents,
           file.revision,
+          undefined,
+          file.contents,
         );
     }
     const nextAbsent = absentPaths(nextStates);

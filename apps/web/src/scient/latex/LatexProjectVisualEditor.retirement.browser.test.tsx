@@ -793,6 +793,54 @@ describe("retiring the project's recovery copy", () => {
     await expectRetiredAfterWrite(record);
   });
 
+  it.each(["single file", "included file"])(
+    "advances a second view's checkpoint to the newer edit in a %s",
+    async (kind) => {
+      await using fixture = await setup();
+      const withChapter = kind === "included file";
+      disk.set(path, {
+        source: tex(
+          withChapter ? `${"Unchanged root. ".repeat(30)}\n\n\\input{chapter}` : "Original.",
+        ),
+        revision: "r1",
+      });
+      if (withChapter) disk.set("chapter.tex", { source: "Original.", revision: "c1" });
+      const chapter = withChapter ? acquire("chapter.tex") : null;
+      const firstView = await openRoot(fixture);
+      await settle(20);
+      const edit = (from: string, to: string) => {
+        const props = visual.props!;
+        const outcome = expectAccepted(replaceVisualText(props.source, from, to));
+        props.projectRecovery!.checkpoint(outcome.snapshot, props.source);
+        return outcome.snapshot.source;
+      };
+      const expectCopy = (source: string, chapterSource: string) => {
+        const stored = readPersistedVisualDraft(KEY);
+        if (withChapter) {
+          expect(stored).toMatchObject({
+            source: null,
+            files: [{ path: "chapter.tex", source: chapterSource }],
+          });
+        } else expect(stored?.source).toBe(source);
+      };
+      const first = await act(() => edit("Original.", "First draft."));
+      expect(flushVisualDraft(KEY)).toBe(true);
+      expectCopy(first, "First draft.");
+      const latest = await act(() => edit("First draft.", "Latest draft."));
+      expectCopy(first, "First draft.");
+
+      await mount(fixture, <Surface lease={acquire(path)} />);
+      const reopened = visual.props!;
+      expect(reopened.source).toBe(latest);
+      expect(
+        readStartupRecovery(KEY, { source: reopened.source, project: reopened.projectRecovery! })
+          .recovery,
+      ).toBeNull();
+      expectCopy(latest, "Latest draft.");
+      await act(() => save(chapter ?? firstView));
+    },
+  );
+
   it("keeps it when an included file returns while its session has unsaved work", async () => {
     await using fixture = await setup();
 

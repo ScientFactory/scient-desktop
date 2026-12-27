@@ -46,7 +46,10 @@ export interface LatexVisualRecovery {
 }
 
 export interface ProjectRecovery {
-  readonly checkpoint: (snapshot: { id: string; source: string }) => VisualCheckpoint | null;
+  readonly checkpoint: (
+    snapshot: { id: string; source: string },
+    previousSource?: string,
+  ) => VisualCheckpoint | null;
   /** Match the open files themselves, even when an include hides a change. */
   readonly matches: (draft: ProjectDraft) => boolean;
   readonly compare: (draft: ProjectDraft) => string | null;
@@ -243,10 +246,10 @@ function readQueue(key: string) {
     const decoded: unknown = JSON.parse(raw ?? "[]");
     if (!Array.isArray(decoded)) return null;
     const records: readonly unknown[] = decoded;
-    const entries = records
-      .filter(isParkedEntry)
-      .map((entry) => ({ entry, identity: serialize(entry) }));
-    return { raw, records, entries };
+    const entries = records.flatMap((entry, index) =>
+      isParkedEntry(entry) ? [{ entry, index, identity: serialize(entry) }] : [],
+    );
+    return { raw, count: records.length, entries };
   } catch {
     return null;
   }
@@ -256,10 +259,51 @@ function readParked(key: string) {
   return readQueue(key)?.entries ?? [];
 }
 
-function writeParked(key: string, expected: string | null, records: readonly unknown[]): boolean {
+/** Slice the values of an already validated JSON array without re-encoding them. */
+function parkedRecordText(raw: string): string[] {
+  const records: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  // Consume escapes before looking for quotes, including escaped backslashes.
+  for (const token of raw.matchAll(/\\.|["{},[\]]/g)) {
+    const kind = token[0];
+    if (kind === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (kind === "[" || kind === "{") {
+      if (depth === 0) start = token.index + 1;
+      depth++;
+    } else if (kind === "]" || kind === "}") {
+      depth--;
+      if (depth === 0) {
+        records.push(raw.slice(start, token.index));
+        break;
+      }
+    } else if (kind === "," && depth === 1) {
+      records.push(raw.slice(start, token.index));
+      start = token.index + 1;
+    }
+  }
+  return records;
+}
+
+function writeParked(
+  key: string,
+  queue: NonNullable<ReturnType<typeof readQueue>>,
+  change: { prepend?: string; remove?: readonly (string | undefined)[] },
+): boolean {
   try {
-    const value = records.length === 0 ? null : JSON.stringify(records);
-    if (localStorage.getItem(parkedKey(key)) !== expected) return false;
+    const records = queue.raw === null || queue.count === 0 ? [] : parkedRecordText(queue.raw);
+    if (records.length !== queue.count) return false;
+    const removed = new Set(
+      queue.entries
+        .filter(({ identity }) => change.remove?.includes(identity))
+        .map(({ index }) => index),
+    );
+    const remaining = records.filter((_, index) => !removed.has(index));
+    if (change.prepend !== undefined) remaining.unshift(change.prepend);
+    const value = remaining.length === 0 ? null : `[${remaining.join(",")}]`;
+    if (localStorage.getItem(parkedKey(key)) !== queue.raw) return false;
     if (value === null) localStorage.removeItem(parkedKey(key));
     else localStorage.setItem(parkedKey(key), value);
     return localStorage.getItem(parkedKey(key)) === value;
@@ -282,10 +326,7 @@ function park(key: string, entry: ParkedEntry): boolean {
     )
   )
     return true;
-  return (
-    existing.length === queue.records.length &&
-    writeParked(key, queue.raw, [entry, ...queue.records])
-  );
+  return writeParked(key, queue, { prepend: identity });
 }
 
 /** A typing snapshot holds editor content over an older source; recover it as source when possible. */
@@ -351,10 +392,10 @@ export function readStartupRecovery(
       else unparkedTyping = offered(entry, LIVE_TYPING + identity, false);
     }
   }
-  const draft = readStartupVisualDraft(key, current.source);
+  const draft = readStartupVisualDraft(key, current.source, current.project?.matches);
   const accepted =
     draft?.source === null ? current.project?.matches(draft) : draft?.source === current.source;
-  if (draft && accepted) adoptPersistedVisualDraft(key, draft);
+  if (draft && accepted) adoptPersistedVisualDraft(key, current.source, draft);
   if (draft && !accepted) {
     const entry: ParkedEntry = {
       origin: "source",
@@ -527,16 +568,12 @@ export function parkUnconvertedInput(
   const entry: ParkedEntry = { origin: "typing", source: null, text, baseRevision: null, snapshot };
   const identity = serialize(entry);
   const queue = readQueue(key);
-  const remaining = (queue?.entries ?? [])
-    .filter((item) => item.identity !== identity && item.identity !== previous?.identity)
-    .map((item) => item.entry);
   if (
     !queue ||
-    queue.entries.length !== queue.records.length ||
-    !writeParked(key, queue.raw, [entry, ...remaining])
+    !writeParked(key, queue, { prepend: identity, remove: [identity, previous?.identity] })
   ) {
     window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
-    return offered(entry, UNSTORED + serialize(entry), false);
+    return offered(entry, UNSTORED + identity, false);
   }
   return offered(entry, identity, true);
 }
@@ -590,11 +627,8 @@ export function removeRecovery(key: string, recovery: LatexVisualRecovery): bool
   if (recovery.parked) {
     const queue = readQueue(key);
     if (!queue) return false;
-    // Keep unrecognized neighbors while removing the exact entry shown to the user.
-    const remaining = queue.records.filter(
-      (record) => !isParkedEntry(record) || serialize(record) !== recovery.identity,
-    );
-    return remaining.length === queue.records.length || writeParked(key, queue.raw, remaining);
+    if (!queue.entries.some(({ identity }) => identity === recovery.identity)) return true;
+    return writeParked(key, queue, { remove: [recovery.identity] });
   }
   if (recovery.identity.startsWith(UNSTORED)) return true;
   if (recovery.identity.startsWith(LIVE_TYPING))
@@ -618,7 +652,7 @@ export function journalAppliedRecovery(
   const inSourceSlot = !recovery.parked && recovery.identity.startsWith(LIVE_SOURCE);
   if (inSourceSlot) {
     if (recovery.baseRevision !== null)
-      adoptPersistedVisualDraft(key, {
+      adoptPersistedVisualDraft(key, recovery.source, {
         source: recovery.source,
         baseRevision: recovery.baseRevision,
       });

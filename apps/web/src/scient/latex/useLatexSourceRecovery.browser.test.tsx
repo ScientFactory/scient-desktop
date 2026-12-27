@@ -381,7 +381,7 @@ describe("Source recovery without a Visual editor", () => {
       after: { source: base, baseRevision: "r1" },
     });
   });
-  it.each(["before", "after"])("keeps edits made %s save acknowledgement", async (when) => {
+  it.each(["before", "after", "after remount"])("keeps edits %s acknowledgement", async (when) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -421,7 +421,12 @@ describe("Source recovery without a Visual editor", () => {
     expect(disk.source).toBe(mine);
     expect(lease.getSnapshot()).toMatchObject({ draftSource: newer, pending: true });
     expect(readPersistedVisualDraft(key)).toEqual({ source: newer, baseRevision: "r1" });
-    const latest = when === "after" ? `${newer}\n% later` : newer;
+    if (when === "after remount") {
+      await act(async () => await _fixture.root0.rerender(null));
+      await mount(_fixture);
+      expect(_fixture.recovery.recovery).toBeNull();
+    }
+    const latest = when === "before" ? newer : `${newer}\n% later`;
     if (latest !== newer) {
       await act(async () => {
         expect(lease.change(latest, lease.getSnapshot().editVersion)).toBe(true);

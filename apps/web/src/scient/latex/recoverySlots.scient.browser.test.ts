@@ -2,14 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isRecoveryUnstored,
   journalAppliedRecovery,
+  parkUnappliedInput,
   parkUnpublishedSource,
   readStoredRecovery,
   removeRecovery,
 } from "./visualRecovery";
 import { clearVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
 
+const unrecognized = ` { "origin": "future", "sequence": 9007199254740993, "payload": ${JSON.stringify(["[", "\\", 'quoted " }, ['])} } `;
+
 describe("recovery writes with unreadable neighbors", () => {
-  it.each(["{", "[null]"])(
+  it.each(["{", "{}"])(
     "keeps the damaged queue intact and uses the free source slot (%s)",
     (raw) => {
       const key = "synthetic-recovery-slots";
@@ -44,9 +47,11 @@ describe("recovery writes with unreadable neighbors", () => {
         baseRevision: "rev",
         snapshot: null,
       };
-      const unknown = { origin: "unrecognized", payload: ["keep", { text: "this" }] };
       const next = { ...entry, source: "another draft", text: "another draft" };
-      localStorage.setItem(queue, JSON.stringify([unknown, entry, next]));
+      localStorage.setItem(
+        queue,
+        `[${unrecognized},${JSON.stringify(entry)},${JSON.stringify(next)}]`,
+      );
       try {
         const recovery = readStoredRecovery(key)!;
         expect(recovery.source).toBe(entry.source);
@@ -65,7 +70,7 @@ describe("recovery writes with unreadable neighbors", () => {
         } else {
           expect(removeRecovery(key, recovery)).toBe(true);
         }
-        expect(JSON.parse(localStorage.getItem(queue)!)).toEqual([unknown, next]);
+        expect(localStorage.getItem(queue)).toBe(`[${unrecognized},${JSON.stringify(next)}]`);
         expect(readStoredRecovery(key)?.source).toBe(next.source);
       } finally {
         clearVisualDraft(key);
@@ -73,4 +78,32 @@ describe("recovery writes with unreadable neighbors", () => {
       }
     },
   );
+
+  it("persists raw edits without changing unknown records or dropping neighboring drafts", () => {
+    const key = "synthetic-partial-raw-queue";
+    const queue = "scient:latex-visual-draft:recovered:" + key;
+    const neighbor = JSON.stringify({
+      origin: "source",
+      source: "other draft",
+      text: "other draft",
+      baseRevision: "rev",
+      snapshot: null,
+    });
+    const original = `[${unrecognized},${neighbor},null]`;
+    localStorage.setItem(queue, original);
+    try {
+      const first = parkUnappliedInput(key, "first edit", "interaction");
+      const latest = parkUnappliedInput(key, "latest edit", "interaction", first);
+      expect(first.parked).toBe(true);
+      expect(latest.parked).toBe(true);
+      expect(readStoredRecovery(key)?.text).toBe("latest edit");
+      expect(localStorage.getItem(queue)).toBe(
+        `[${latest.identity},${unrecognized},${neighbor},null]`,
+      );
+      expect(removeRecovery(key, latest)).toBe(true);
+      expect(localStorage.getItem(queue)).toBe(original);
+    } finally {
+      localStorage.removeItem(queue);
+    }
+  });
 });
