@@ -79,6 +79,17 @@ describe("a new empty paragraph is written only once it has content", () => {
     expect(visual.source).toBe(original);
   });
 
+  it.each([
+    ["labelled", "\\section{Second heading}\\label{sec:two}"],
+    ["labelled on the next line", "\\section{Second heading}\n\\label{sec:two}"],
+    ["without a number", "\\section*{Second heading}"],
+  ])("Enter at the end of a heading %s starts a plain paragraph", async (_case, heading) => {
+    await using visual = await mount(doc(`${heading}\n\nAfter.`));
+    caretAfter(visual.editor, "Second heading");
+    await userEvent.keyboard("{Enter}Hi");
+    await vi.waitFor(() => expect(visual.source).toBe(doc(`${heading}\n\nHi\n\nAfter.`)));
+  });
+
   it("a save between the letters typed in it keeps them one undo step", async () => {
     await using visual = await mount(original);
     const { editor } = visual;
