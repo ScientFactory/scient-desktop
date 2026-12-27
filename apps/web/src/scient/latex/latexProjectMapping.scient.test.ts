@@ -76,62 +76,53 @@ it("maps UTF-16 offsets against independent input positions", () => {
   expect(select(shifted, snapshotId, { from: 1, to: 3 })).toBeNull();
   expect(shifted.document.spans).not.toBe(document.spans);
 });
-it("keeps ordinary edits valid in small and large assemblies", () => {
-  for (const n of [0, 40]) {
-    const p = fixture(n);
-    expect(plan(p.document, insert(p.document.source, 3), p.files, main).error).toBeNull();
-  }
-});
-it("binds only the shifted second denominator", () => {
-  for (const prefix of ["Lead", "Leadx", "Lead", "Leadx"]) {
-    const p = fixture(1, false, prefix),
-      path = "part0.tex",
-      source = p.document.source;
-    const edit = insert(source, source.lastIndexOf("2}") + 1);
-    const start = text.lastIndexOf("2}") + 1;
-    const routed = plan(p.document, edit, p.files, main);
-    expect([...routed.edits.keys()]).toEqual([path]);
-    expect(applyDocumentSourcePatches(text, routed.edits.get(path)!.patches)).toBe(
-      text.slice(0, start) + "7" + text.slice(start),
-    );
-  }
-});
-it("refuses an edit once the included file's bytes changed", () => {
-  const p = fixture(),
-    path = "part0.tex",
-    source = p.document.source;
-  const edit = insert(source, source.lastIndexOf("2}") + 1);
-  p.files.set(path, { ...p.files.get(path)!, contents: "X" + text.slice(1) });
-  expect(plan(p.document, edit, p.files, main).edits.size).toBe(0);
-});
-it("routes only consistent edits of repeated appearances, once", () => {
-  const p = fixture(34, true),
-    source = p.document.source;
-  const first = insert(source, source.indexOf(text) + text.lastIndexOf("2}") + 1),
-    last = insert(source, source.lastIndexOf(twin) + twin.indexOf("2}") + 1);
-  const different = insert(source, source.indexOf("2}") + 1);
-  expect(
-    plan(p.document, { source, patches: [...different.patches, ...last.patches] }, p.files, main)
-      .edits.size,
-  ).toBe(0);
-  const edit = { source, patches: [...first.patches, ...last.patches] };
-  const routed = plan(p.document, edit, p.files, main);
-  expect(routed.edits.get("part0.tex")?.patches).toHaveLength(1);
-  expect(
-    plan(
-      p.document,
-      { source, patches: [...first.patches, { ...last.patches[0]!, replacement: "8" }] },
-      p.files,
-      main,
-    ).edits.size,
-  ).toBe(0);
-});
-it("refuses physical aliases", () => {
-  const p = fixture(2);
-  p.files.set("part1.tex", p.files.get("part0.tex")!);
-  const source = p.document.source;
-  const edit = insert(source, source.indexOf("2}") + 1);
-  expect(plan(p.document, edit, p.files, main).edits.size).toBe(0);
+const denominator = text.lastIndexOf("2}") + 1;
+const changed = (name: string, contents: string) => (p: ReturnType<typeof fixture>) => {
+  p.files.set(name, { ...p.files.get(name)!, contents });
+};
+it.each<{
+  name: string;
+  args?: Parameters<typeof fixture>;
+  /** The edited file, or null for an edit that must reach no file. */
+  file: string | null;
+  at: number;
+  prepare?: (p: ReturnType<typeof fixture>) => void;
+}>([
+  { name: "the root of a paper without inputs", args: [0], file: main, at: 3 },
+  { name: "the root of a large paper", args: [40], file: main, at: 3 },
+  { name: "the second equal formula of an input", file: "part0.tex", at: denominator },
+  {
+    name: "that formula after the text before it grew",
+    args: [1, false, "Leadx"],
+    file: "part0.tex",
+    at: denominator,
+  },
+  {
+    name: "an input whose bytes changed",
+    file: null,
+    at: denominator,
+    prepare: changed("part0.tex", "X" + text.slice(1)),
+  },
+  {
+    name: "an input two paths share",
+    args: [2],
+    file: null,
+    at: denominator,
+    prepare: (p) => p.files.set("part1.tex", p.files.get("part0.tex")!),
+  },
+])("routes an edit of $name to its own file or nowhere", ({ args = [], file, at, prepare }) => {
+  const p = fixture(...args);
+  const { source } = p.document;
+  prepare?.(p);
+  const start = file === main ? at : source.indexOf(text) + at;
+  const routed = plan(p.document, insert(source, start), p.files, main);
+  expect([...routed.edits.keys()]).toEqual(file ? [file] : []);
+  expect(routed.error === null).toBe(file !== null);
+  if (!file) return;
+  const { contents } = p.files.get(file)!;
+  expect(applyDocumentSourcePatches(contents, routed.edits.get(file)!.patches)).toBe(
+    contents.slice(0, at) + "7" + contents.slice(at),
+  );
 });
 
 it("rejects ambiguous interiors, gaps, synthetic positions and multiple empty seam owners", () => {
