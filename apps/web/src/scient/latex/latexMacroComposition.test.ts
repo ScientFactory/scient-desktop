@@ -13,7 +13,8 @@ it("draws the helper's bold paragraph and keeps the outer banner as the source",
   expect(block.source).toBe(call);
   expect(block.node.attrs?.layout).toMatchObject({ kind: "macroLayout", role: "heading" });
   expect(block.node.content?.map((field) => field.attrs?.layout)).toEqual([
-    { kind: "macroField", index: 0, weight: 700 },
+    // `\textbf` reads its argument without `\long`; the group around the second takes paragraphs.
+    { kind: "macroField", index: 0, weight: 700, short: true },
     { kind: "macroField", index: 1 },
   ]);
   expect(walk(block.node).flatMap((node) => node.text ?? [])).toEqual(["Title", "Subtitle"]);
