@@ -1,16 +1,35 @@
 import type { Node as DocumentNode } from "@tiptap/pm/model";
+import { escapeText } from "./latexVisualDocument";
 
 interface NavigationEntry {
   level: number;
   position: number;
   /** Empty for a heading without text; the outline shows "Untitled heading". */
   title: string;
+  /** The title as LaTeX when it holds a formula, to draw instead of `title`. */
+  source?: string | undefined;
   runningTitle: string;
   unnumbered: boolean;
   untitled?: boolean;
 }
 
 const entries = new WeakMap<DocumentNode, NavigationEntry[]>();
+
+/** A heading's text as LaTeX when it holds a formula; a plain heading needs no drawing. */
+export function latexHeadingWithMath(node: DocumentNode): string | undefined {
+  let math = false;
+  let source = "";
+  node.forEach((child) => {
+    if (child.type.name === "latexInlineMath") {
+      math = true;
+      source += `$${String(child.attrs.tex ?? "")}$`;
+    } else
+      source += escapeText(
+        child.text ?? String(child.attrs.linkText ?? child.attrs.argument ?? ""),
+      );
+  });
+  return math ? source.trim() : undefined;
+}
 
 /** Immutable editor nodes reuse their heading index when only another paragraph changes. */
 export function latexNavigationEntries(node: DocumentNode): NavigationEntry[] {
@@ -27,6 +46,7 @@ export function latexNavigationEntries(node: DocumentNode): NavigationEntry[] {
         level: node.attrs.level === 6 ? 0 : Number(node.attrs.level ?? 1),
         position: 0,
         title: text.trim(),
+        source: latexHeadingWithMath(node),
         untitled: !text.trim(),
         runningTitle: text,
         unnumbered: Boolean(node.attrs.unnumbered),

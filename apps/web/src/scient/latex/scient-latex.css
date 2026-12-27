@@ -531,17 +531,18 @@
   content-visibility: visible;
 }
 /* Float skips belong to the outer block so adjacent floats share one skip.
-   Keep these margins in force when computing the first live origins, before publication. */
-.scient-latex-visual-paper[data-paged]
+   Not only once [data-paged] is set: the first pass measures blocks before it sets that,
+   and would place what follows a float without the float's skips. */
+.scient-latex-visual-paper
   .react-renderer:has(> .scient-latex-rich-preview[data-kind="table"] figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer:has(> .scient-latex-content-layout[data-layout="contentFloat"]) {
   margin-block: calc(12 * 96px / 72.27);
 }
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer
   > .scient-latex-rich-preview[data-kind="table"]:has(figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer
   > .scient-latex-content-layout[data-layout="contentFloat"] {
   margin-block: 0;
@@ -2285,10 +2286,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-bottom: 5px;
 }
 .scient-latex-visual-raw pre {
-  /* Raw blocks are atomic in page flow. Keep the entire source scrollable and
-     the edit action reachable even for a multi-page longtable or drawing. */
-  max-block-size: 9.6em;
-  overflow: auto;
+  /* Shown whole, however long: nothing the author wrote may hide behind an inner
+     scroll. A block taller than a page runs on over the next ones. */
   overflow-wrap: anywhere;
   tab-size: 2;
   margin: 0;
@@ -2305,25 +2304,12 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   padding: 0;
   margin-block: 0.8em;
 }
-/* Literal blocks keep the source font and 9.6em scroll limit above. Equal
+/* Literal blocks keep the source font above. Equal
    specificity across lazy stylesheets made pagination depend on load order. */
 .scient-latex-visual-raw[data-reading-layout]:not([data-reading-layout="literal"]) pre {
   font: inherit;
   white-space: normal;
-  max-block-size: 18em;
   text-indent: 0;
-}
-/* Prose reads like the text around it: all of it, with no inner scrolling. */
-.scient-latex-visual-raw[data-reading-layout]:is(
-    [data-reading-layout="paragraph"],
-    [data-reading-layout="heading"],
-    [data-reading-layout="quote"],
-    [data-reading-layout="center"],
-    [data-reading-layout="abstract"]
-  )
-  pre {
-  max-block-size: none;
-  overflow: visible;
 }
 .scient-latex-visual-raw[data-reading-layout] pre:focus-visible {
   outline: 2px solid var(--ring);
@@ -2342,7 +2328,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-grid-float {
   display: block;
   max-width: 100%;
-  max-block-size: 24em;
   overflow: auto;
   margin: 0.8em auto;
   text-align: center;
@@ -3468,7 +3453,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-tikz > pre {
   max-width: 100%;
-  max-height: 12em;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
