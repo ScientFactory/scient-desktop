@@ -293,15 +293,22 @@ describe("an edit in the mounted math field", () => {
     });
   });
 
-  it.each([
+  it.each<[string, string, string, string?]>([
     // A label's own line goes with it: the blank line would not build.
     ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n", "\\hyperref[eq:uno]{see it}"],
     ["a \\in\\label{eq:a}t", "a \\in t", "\\crefrange{eq:x}{eq:uno}"],
     ["\\label{eq:a}c = d", "c = d", "\\ref {eq:uno}"],
     ["\\label{eq:a}c = d", "c = d", "\\cref{eq:uno%secret\n,eq:x}"],
+    // A first label goes into the equation as written.
+    [
+      "\n  c\n    = d\n  ",
+      "\n  c\n    = d\n  ",
+      "\\eqref{eq:uno}",
+      "\n  c\n    = d\n  \\label{eq:uno}\n  ",
+    ],
   ])(
     "changes the label of %j from its Label field, and Numbered off saves %j without %s",
-    async (body, off, reference) => {
+    async (body, off, reference, named = body.replace("eq:a", "eq:uno")) => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
       await mount(
@@ -320,7 +327,7 @@ describe("an edit in the mounted math field", () => {
       await act(() => label.blur());
       await vi.waitFor(async () => {
         await advanceAdmissionClock(100);
-        expect(_fixture.source).toBe(original.replace("eq:a", "eq:uno"));
+        expect(_fixture.source).toBe(original.replace(`{equation}${body}`, `{equation}${named}`));
       });
       // Back in the equation, the field takes the keys again.
       await userEvent.click(page.getByText("After."));

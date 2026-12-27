@@ -359,14 +359,9 @@ export function withMathReferenceLabel(source: string, label: string): string | 
     equation.head + body.slice(0, from) + value + body.slice(to) + equation.tail;
   if (!equation.label) {
     if (!command) return source;
-    // Its own line, above the end's: a blank line would not build.
-    const eol = /\r?\n/u.exec(body)?.[0] ?? "\n";
-    const indent = /\n([\t ]*)$/u.exec(body)?.[1];
-    return patch(
-      body.length,
-      body.length,
-      indent === undefined ? eol + command + eol : command + eol + indent,
-    );
+    // After the math, or on a line of its own above an end that has one: no blank line.
+    const end = /(\r?\n)([\t ]*)$/u.exec(body);
+    return patch(body.length, body.length, end ? command + end[1] + end[2] : command);
   }
   const { from, to } = equation.label;
   if (command) return patch(from, to, command);

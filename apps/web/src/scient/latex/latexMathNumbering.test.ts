@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { patchNumberedMathSource, withMathReferenceLabel } from "./latexMathNumbering";
+import { article, crlf, save, walk } from "./latexVisualDocument.testkit";
 import {
   applyLatexVisualDocumentChange,
   latexVisualMathSource,
@@ -94,7 +95,7 @@ describe("numbered equation source preservation", () => {
     ["\\label{a}\n  c = d \n", "", "\n  c = d \n"],
     ["\nc = d \\label{a}\n", "", "\nc = d \n"],
     ["\n\\label{a} c = d\n", "", "\n c = d\n"],
-    ["c = d", "a", "c = d\n\\label{a}\n"],
+    ["c = d", "a", "c = d\\label{a}"],
     ["\nc\n= d\n", "a", "\nc\n= d\n\\label{a}\n"],
     ["\r\n  c = d\r\n  ", "a", "\r\n  c = d\r\n  \\label{a}\r\n  "],
     ["\n", "a", "\n\\label{a}\n"],
@@ -102,6 +103,36 @@ describe("numbered equation source preservation", () => {
     expect(withMathReferenceLabel(`\\begin{equation}${body}\\end{equation}`, label)).toBe(
       `\\begin{equation}${saved}\\end{equation}`,
     );
+  });
+
+  it.each([
+    ["c = d", "c = d\\label{a}"],
+    ["\n\tc\n\t  = d \n\t", "\n\tc\n\t  = d \n\t\\label{a}\n\t"],
+  ])("writes a first label into the equation %j as written", (body, saved) => {
+    const equation = (inner: string) => `\\begin{equation}${inner}\\end{equation}`;
+    const labelled = parseLatexVisualMathSource(equation("c\\label{a}"), true)!;
+    const list = `\\begin{itemize}\n\\item Text\n${equation(body)}\n\\end{itemize}`;
+    for (const block of [equation(body), list])
+      for (const file of [article(block), crlf(article(block))]) {
+        const change = save(file, (content) => {
+          const node = walk(content).find((entry) => entry.type === "latexDisplayMath")!;
+          const { tex } = node.attrs!;
+          const numberingSource = equation(`\n${tex}\n\\label{a}\n`);
+          node.attrs = { ...node.attrs, ...labelled, tex, numberingSource };
+        });
+        const expected = article(block.replace(equation(body), equation(saved)));
+        expect(change).toBe(file.includes("\r\n") ? crlf(expected) : expected);
+      }
+  });
+
+  it("writes a labelled equation put in place of another as it is", () => {
+    const equation = "\\begin{equation}\n  \\label{a} x \\tag{T}\n\\end{equation}";
+    const amsmath = "\\usepackage{amsmath}\n";
+    const replaced = save(article("\\begin{equation}c = d\\end{equation}", amsmath), (content) => {
+      const node = content.content![0]!;
+      node.attrs = { ...node.attrs, ...parseLatexVisualMathSource(equation, true) };
+    });
+    expect(replaced).toBe(article(equation, amsmath));
   });
 });
 
