@@ -1587,7 +1587,9 @@ non-fatal problem is shown on the plugin's
 page as a note, sent as `AgentPluginNote` data that the page words in the reader's
 language. The spec limits neither the size of `plugin.json` nor the number of
 servers, so only the package limits below apply. Servers follow the spec's rules:
-a stdio `command` is one bare program or a contained `./` path; `env` must not set
+a stdio `command` is one bare program or a contained `./` path (`.` and `..` are
+resolved first, as for a `cwd` or a hook's command, so `./lib/../server` is
+contained); `env` must not set
 `PLUGIN_ROOT` or `PLUGIN_DATA` (§9.2: such a server is invalid; on Windows,
 where names ignore case, other spellings are replaced); `cwd` is `./…`, `${PLUGIN_ROOT}…` or `${PLUGIN_DATA}…`; remote URLs
 are https (http only on loopback) without userinfo or fragment, and header names

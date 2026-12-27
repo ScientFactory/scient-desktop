@@ -6,6 +6,7 @@ import {
   agentPluginIdentity,
   expandPluginPlaceholders,
   isAgentPluginName,
+  pluginRelativePath,
   readAgentPluginPackage,
   type AgentPluginPackage,
 } from "./AgentPluginPackage.ts";
@@ -192,6 +193,44 @@ describe("Agent Plugins packages", () => {
       { kind: "hook-skipped", event: "PreToolUse", reason: "invalid-handler" },
       { kind: "hook-skipped", event: "PostToolUse", reason: "no-handlers" },
     ]);
+  });
+
+  it("resolves dot segments in package paths before deciding whether they escape (§4.1)", () => {
+    const paths = {
+      inner: { command: "./lib/../bin/server", cwd: "./lib/../work" },
+      root: { command: "./bin/server", cwd: "${PLUGIN_ROOT}/lib/.." },
+      data: { command: "./bin/server", cwd: "${PLUGIN_DATA}/a/../b" },
+      command_escapes: { command: "./lib/../../server" },
+      command_is_root: { command: "./lib/.." },
+      cwd_escapes: { command: "server", cwd: "./lib/../.." },
+      data_escapes: { command: "server", cwd: "${PLUGIN_DATA}/a/../../b" },
+    };
+    const pkg = read({
+      "plugin.json": manifest("1.1.0"),
+      "mcp.json": {
+        $schema: `${SCHEMAS}/1.1.0/mcp.schema.json`,
+        mcpServers: Object.fromEntries(
+          Object.entries(paths).map(([name, server]) => [name, { type: "stdio", ...server }]),
+        ),
+      },
+      "hooks.json": {
+        $schema: `${SCHEMAS}/1.1.0/hooks.schema.json`,
+        hooks: {
+          SessionStart: [{ command: "./lib/../hooks/start" }],
+          Stop: [{ command: "./hooks/../../stop" }],
+        },
+      },
+    });
+    expect(pkg.servers.map((server) => server.name)).toEqual(["inner", "root", "data"]);
+    expect(pkg.hookEvents).toEqual(["SessionStart"]);
+    expect(pkg.problems).toEqual([
+      { kind: "server-skipped", server: "command_escapes", reason: "command" },
+      { kind: "server-skipped", server: "command_is_root", reason: "command" },
+      { kind: "server-skipped", server: "cwd_escapes", reason: "cwd" },
+      { kind: "server-skipped", server: "data_escapes", reason: "cwd" },
+      { kind: "hook-skipped", event: "Stop", reason: "invalid-handler" },
+    ]);
+    expect(pluginRelativePath("./lib/../bin/server")).toBe("bin/server");
   });
 
   it("takes plugin names exactly as the format defines them (§5.5)", () => {

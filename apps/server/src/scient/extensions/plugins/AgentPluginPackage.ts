@@ -194,20 +194,28 @@ const isStringRecord = (value: unknown): value is Readonly<Record<string, string
 /** `extensions`: namespaces mapped to objects. Unimplemented namespaces are never inspected. */
 const isExtensions = (value: unknown) => isRecord(value) && Object.values(value).every(isRecord);
 
-/** A plugin-relative path (`./…`) that stays inside the package, or `undefined` when it escapes. */
-export const pluginRelativePath = (value: string): string | undefined => {
-  if (!value.startsWith("./")) return undefined;
-  const segments = value.slice(2).split("/");
-  if (value.includes("\\") || segments.some((segment) => segment === "..")) return undefined;
-  return segments.filter((segment) => segment !== "" && segment !== ".").join("/");
+/** `relative` with its `.` and `..` resolved, or `undefined` when it leaves its root (§4.1). */
+const containedPath = (relative: string): string | undefined => {
+  if (relative.includes("\\")) return undefined;
+  const resolved: string[] = [];
+  for (const segment of relative.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") resolved.push(segment);
+    else if (resolved.pop() === undefined) return undefined;
+  }
+  return resolved.join("/");
 };
+
+/** A plugin-relative path (`./…`) resolved inside the package; `undefined` when it escapes. */
+export const pluginRelativePath = (value: string): string | undefined =>
+  value.startsWith("./") ? containedPath(value.slice(2)) : undefined;
 
 /** A single executable token: a bare name, or a contained plugin-relative path. */
 const isCommandToken = (value: unknown): value is string =>
   typeof value === "string" &&
   value.trim() !== "" &&
   (value.startsWith("./")
-    ? pluginRelativePath(value) !== undefined && pluginRelativePath(value) !== ""
+    ? Boolean(pluginRelativePath(value))
     : !value.includes("/") && !value.includes("\\") && !/\s/u.test(value));
 
 const PLACEHOLDER_ROOTS = ["${PLUGIN_ROOT}", "${PLUGIN_DATA}"] as const;
@@ -216,9 +224,7 @@ const isValidCwd = (value: string): boolean => {
   const root = PLACEHOLDER_ROOTS.find(
     (placeholder) => value === placeholder || value.startsWith(`${placeholder}/`),
   );
-  if (root === undefined) return false;
-  const rest = value.slice(root.length + 1);
-  return !rest.split("/").some((segment) => segment === "..") && !rest.includes("\\");
+  return root !== undefined && containedPath(value.slice(root.length + 1)) !== undefined;
 };
 
 const isLoopbackHost = (hostname: string): boolean =>
