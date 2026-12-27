@@ -1,11 +1,18 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Hashes manifest values, as the bundle snapshot does its files.
 /**
  * Agent Plugins (agent-plugins.org) packages, read from a bundle snapshot with the spec's failure
  * boundaries: a bad `plugin.json` rejects the plugin; a bad `mcp.json` or `hooks.json` (or a
  * mismatched `$schema` version) disables that component; a bad entry is skipped. Each non-fatal
  * problem is reported.
  */
+import * as NodeCrypto from "node:crypto";
+
 import {
+  AGENT_PLUGIN_AUTHOR_LENGTH,
+  AGENT_PLUGIN_REPOSITORY_LENGTH,
+  comparableAgentPluginRepository,
   ExtensionsError,
+  shortenedAgentPluginValue,
   type AgentPluginIdentity,
   type AgentPluginNote,
 } from "@t3tools/contracts/scient/extensions";
@@ -425,18 +432,36 @@ const readSkillDirectories = (files: ReadonlyArray<BundleFile>, problems: AgentP
   return [...directories].sort();
 };
 
+/** `text`, or what fits of it with a hash of all it is compared by: a cut-off one matches others. */
+const recorded = (text: string, limit: number, compared: string) =>
+  text.length <= limit
+    ? text
+    : shortenedAgentPluginValue(
+        text,
+        limit,
+        NodeCrypto.createHash("sha256").update(compared).digest("hex"),
+      );
+
 /** What tells this package from another with its name. */
 export const packageIdentityOf = (manifest: AgentPluginManifest): AgentPluginIdentity => {
   // A blank name says nothing about the author, so the email speaks for it.
-  const author = (manifest.author?.name?.trim() || manifest.author?.email?.trim())
-    ?.slice(0, 500)
-    .trim();
-  const repository = manifest.repository?.slice(0, 2000).trim();
+  const author = manifest.author?.name?.trim() || manifest.author?.email?.trim();
+  const repository = manifest.repository?.trim();
   return {
     name: manifest.name,
     specVersion: manifest.specVersion,
-    ...(author ? { author } : {}),
-    ...(repository ? { repository } : {}),
+    ...(author
+      ? { author: recorded(author, AGENT_PLUGIN_AUTHOR_LENGTH, author.toLowerCase()) }
+      : {}),
+    ...(repository
+      ? {
+          repository: recorded(
+            repository,
+            AGENT_PLUGIN_REPOSITORY_LENGTH,
+            comparableAgentPluginRepository(repository),
+          ),
+        }
+      : {}),
   };
 };
 

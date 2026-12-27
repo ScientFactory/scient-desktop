@@ -1,48 +1,68 @@
 import * as Schema from "effect/Schema";
 import { TrimmedNonEmptyString } from "../baseSchemas.ts";
 
+/** A longer author or repository is recorded shortened, with a hash of all of it. */
+export const AGENT_PLUGIN_AUTHOR_LENGTH = 500;
+export const AGENT_PLUGIN_REPOSITORY_LENGTH = 2000;
+
 /** What an Agent Plugins (agent-plugins.org) package's `plugin.json` says it is. */
 export const AgentPluginIdentity = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   /** The Agent Plugins version the package targets. */
   specVersion: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
-  author: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(500))),
-  repository: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(2000))),
+  author: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(AGENT_PLUGIN_AUTHOR_LENGTH)),
+  ),
+  repository: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(AGENT_PLUGIN_REPOSITORY_LENGTH)),
+  ),
 });
 export type AgentPluginIdentity = typeof AgentPluginIdentity.Type;
 
-const comparable = (text: string) =>
-  text
-    .trim()
-    .toLowerCase()
-    .replace(/\/+$/u, "")
-    .replace(/\.git$/u, "");
+const WHOLE_VALUE_HASH = / sha256:[0-9a-f]{64}$/u;
+/** The shortened text of a value too long to record, told apart by the hash of all of it. */
+export const shortenedAgentPluginValue = (whole: string, limit: number, sha256: string) =>
+  `${whole.slice(0, limit - ` sha256:${sha256}`.length).trimEnd()} sha256:${sha256}`;
+
+const folded = (text: string) => WHOLE_VALUE_HASH.exec(text)?.[0] ?? text.trim().toLowerCase();
 
 /** One repository, however it is written: `git+https://…/x.git`, `http://…/x/`, `git@host:o/x`. */
-const comparableRepository = (text: string) =>
-  comparable(text)
+export const comparableAgentPluginRepository = (text: string) =>
+  folded(text)
+    .replace(/\/+$/u, "")
+    .replace(/\.git$/u, "")
     .replace(/^git\+/u, "")
     .replace(/^[a-z][a-z0-9+.-]*:\/\//u, "")
     .replace(/^[^/@]+@/u, "")
     .replace(/^([^/:]+):(?!\d+(?:\/|$))/u, "$1/");
 
 /**
- * Whether two packages are the same plugin, in any version. Names are not globally unique, so a
- * different repository, or a different author when a repository is missing, means another plugin.
+ * What two packages say of being the same plugin, in any version. Names are not globally unique:
+ * only a shared repository, or a shared author when a repository is missing, shows `same`, and a
+ * different one shows `different`. A package that names no maker leaves it `unknown`.
+ */
+export const compareAgentPlugins = (
+  left: AgentPluginIdentity | undefined,
+  right: AgentPluginIdentity | undefined,
+): "same" | "different" | "unknown" => {
+  if (left === undefined || right === undefined || left.name !== right.name) return "different";
+  if (left.repository !== undefined && right.repository !== undefined)
+    return comparableAgentPluginRepository(left.repository) ===
+      comparableAgentPluginRepository(right.repository)
+      ? "same"
+      : "different";
+  if (left.author === undefined || right.author === undefined) return "unknown";
+  return folded(left.author) === folded(right.author) ? "same" : "different";
+};
+
+/**
+ * Whether an agent's own copy of a package counts as Scient's. Nothing is replaced on this answer,
+ * so packages of one name that name no maker count as one, and a server or hook is not run twice.
  */
 export const isSameAgentPlugin = (
   left: AgentPluginIdentity | undefined,
   right: AgentPluginIdentity | undefined,
-): boolean => {
-  if (left === undefined || right === undefined || left.name !== right.name) return false;
-  if (left.repository !== undefined && right.repository !== undefined)
-    return comparableRepository(left.repository) === comparableRepository(right.repository);
-  return (
-    left.author === undefined ||
-    right.author === undefined ||
-    comparable(left.author) === comparable(right.author)
-  );
-};
+): boolean => compareAgentPlugins(left, right) !== "different";
 
 /** A name from a package file (field, server, hook event or skill), shown as written. */
 const NoteSubject = Schema.String.check(Schema.isMaxLength(200));
