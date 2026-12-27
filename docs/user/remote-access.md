@@ -615,6 +615,16 @@ pairing code itself; otherwise paste one from that machine's
 From a terminal, use
 `scient environment link <address> --pairing-code <code> --access <mode>`.
 
+To link over plain HTTP on a trusted local network, enter the machine’s private IPv4
+address in the 10.x, 172.16–31.x or 192.168.x range. The link uses plain HTTP only when
+that is the only route offered. If HTTPS, Tailscale or Scient Connect is offered too,
+the link uses that route and never falls back to plain HTTP. To switch an existing
+encrypted link to HTTP, forget the link first.
+
+Plain HTTP sends credentials without encryption. If your server uses a proxy, put the
+exact address in `NO_PROXY` to keep the credentials out of the proxy. A network range
+such as `192.168.0.0/16` does not work here.
+
 To link many machines at once, choose **Link several…** (it appears once this
 app has two other machines saved). Tick the machines, pick one access level for
 all of them, and confirm once. A machine can be ticked when this app is

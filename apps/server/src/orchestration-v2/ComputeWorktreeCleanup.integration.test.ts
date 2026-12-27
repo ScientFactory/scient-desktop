@@ -15,7 +15,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeLinkedWorktreeCleanupFixture } from "../testUtils/linkedWorktreeCleanupFixture.ts";
 import { threadCreated, THREAD_ID } from "../../benchmarks/TransferBudgetV2Fixture.integration.ts";
 import { ServerConfig } from "../config.ts";
@@ -318,50 +317,7 @@ describe("V2 Compute worktree cleanup lifecycle", () => {
                 Effect.sync(() => ({
                   commitSha: "a".repeat(40),
                 })),
-              execute: (input) =>
-                Effect.gen(function* () {
-                  const gitPaths = [
-                    "index",
-                    "rebase-merge",
-                    "rebase-apply",
-                    "MERGE_HEAD",
-                    "MERGE_AUTOSTASH",
-                    "BISECT_LOG",
-                  ];
-                  if (input.operation === "StorageCleanup.branchChanged") {
-                    assert.deepEqual(
-                      input.args,
-                      input.args[0] === "symbolic-ref"
-                        ? ["symbolic-ref", "--quiet", "HEAD"]
-                        : input.args[1] === "--verify"
-                          ? ["rev-parse", "--verify", "--quiet", "refs/heads/feature"]
-                          : ["rev-parse", ...gitPaths.flatMap((file) => ["--git-path", file])],
-                    );
-                  }
-                  if (
-                    input.operation === "StorageCleanup.cleanupGit" ||
-                    input.operation === "StorageCleanup.worktreeAdminDir" ||
-                    input.operation === "StorageCleanup.worktreeRepository"
-                  ) {
-                    return yield* executeWorktreeGit(input);
-                  }
-                  return {
-                    exitCode: ChildProcessSpawner.ExitCode(0),
-                    stdout:
-                      input.operation === "StorageCleanup.branchChanged"
-                        ? input.args[0] === "rev-parse"
-                          ? input.args[1] === "--verify"
-                            ? `${"a".repeat(40)}\n`
-                            : gitPaths
-                                .map((file) => path.join(config.baseDir, `fixture-${file}`))
-                                .join("\n")
-                          : "refs/heads/feature\n"
-                        : "",
-                    stderr: "",
-                    stdoutTruncated: false,
-                    stderrTruncated: false,
-                  };
-                }).pipe(Effect.orDie),
+              execute: executeWorktreeGit,
             }),
           ),
         ),

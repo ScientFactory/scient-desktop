@@ -98,6 +98,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   readonly updateRestartMarkers: Set<string>;
   readonly updateInProgressMarker: () => string | undefined;
   readonly installRecords: Map<string, string>;
+  readonly files: Map<string, string>;
   readonly deletedFiles: Set<string>;
   readonly previousInstallRecord: () => string | undefined;
   // SCIENT-FORK:START — the ready update the app recorded, as the next launch reads it, and the
@@ -512,6 +513,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     updateInProgressMarker: () =>
       [...updateMarkerContents].find(([path]) => path.endsWith("/desktop-update-in-progress"))?.[1],
     installRecords,
+    /** Contents of the other files the updater reads and writes. */
+    files: updateMarkerContents,
     /** Paths removed behind the app's back, as by a cache cleaner. */
     deletedFiles,
     previousInstallRecord: () => previousInstallRecord,

@@ -31,6 +31,7 @@ export function AssistantSelectionMenu({
       tabIndex={-1}
       onBlur={onBlur}
       onKeyUp={onKeyUp}
+      data-assistant-selection-menu=""
       askInChatRef={citeButtonRef}
       assistantCiteAction={hiddenThread ? undefined : tooLong ? "disabled" : "enabled"}
       {...(tooLong

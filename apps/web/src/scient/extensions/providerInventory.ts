@@ -150,6 +150,7 @@ export function createProviderInventoryRequest({
       const reply = await read({
         ...target,
         workspaceSnapshotsOnDemand: false,
+        omitProviders: false,
         refreshModels: false,
         refreshManagedRuntimeCatalog: false,
       });

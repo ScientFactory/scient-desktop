@@ -1811,7 +1811,7 @@ function makeLocalCommandHarness(input: {
                       }),
                     ),
           // SCIENT-FORK: Scient measures native history from byte estimates, not stored items.
-          getNativeHistoryEstimates: () => Effect.succeed([]),
+          sumNativeHistoryEstimates: () => Effect.succeed(0),
           getContextHistoryCandidates,
           getForkHistoryItems: (_threadId, items) => Effect.succeed(items ?? []),
           resolveContextHistory: ({ coverage }) =>

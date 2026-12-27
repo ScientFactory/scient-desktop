@@ -1,4 +1,5 @@
 /** Native causal preservation cases; no injected provider receipts or scheduling replacements. */
+import { stripT3PromptInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as NodeUtil from "node:util";
@@ -101,8 +102,6 @@ const fixtureServices = Layer.mergeAll(
   ),
 );
 const outer = ScientTestProviderHost.layer.pipe(Layer.provideMerge(fixtureServices));
-const userText = (text: string) =>
-  text.match(/<user_request>\n([\s\S]*)\n<\/user_request>$/u)?.[1] ?? text;
 const decodePhase = Schema.decodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -135,7 +134,7 @@ const steps = (...calls) => {
 };
 function onPrompt(message) {
   const full = message.params.prompt[0].text;
-  const text = full.match(/<user_request>\\n([\\s\\S]*)\\n<\\/user_request>$/)?.[1] ?? full;
+  const text = full.match(/^<user_request>\\n([\\s\\S]*)\\n<\\/user_request>/)?.[1] ?? full;
   fs.appendFileSync(controls + "/phases.ndjson", JSON.stringify({text, cwd: process.cwd(), model: state.model, autonomy: state.autonomy}) + "\\n");
   pending.push(message);
   if (text === "ordinary-restart" || text.endsWith("User message:\\nordinary-restart")) fs.writeFileSync("ordinary-restart.txt", JSON.stringify({cwd: process.cwd(), autonomy: state.autonomy}));
@@ -556,7 +555,7 @@ const fixture = Effect.fnUntraced(function* (name: string, variant = "normal") {
           row.method === "session/cancel"
             ? ["cancel"]
             : row.method === "session/prompt"
-              ? [userText(decodeNativePrompt(row.params).prompt[0]!.text)]
+              ? [stripT3PromptInstructions(decodeNativePrompt(row.params).prompt[0]!.text)]
               : [],
         ),
       ),

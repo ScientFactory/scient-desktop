@@ -14,6 +14,7 @@ type ThreadLineage = OrchestrationV2ThreadShell["lineage"];
  */
 export function threadWork(
   shell: OrchestrationV2ThreadShell,
+  runningNativeAgent = false,
 ): "executing" | "waiting" | "finished" {
   if (shell.archivedAt !== null || shell.deletedAt !== null) return "finished";
   const request = shell.pendingRuntimeRequest;
@@ -21,6 +22,7 @@ export function threadWork(
     request !== null && request.kind !== "dynamic_tool_call" && request.blocking !== false;
   // A run only waiting on another thread is that thread's work, which reports for itself.
   const executing =
+    runningNativeAgent ||
     ((shell.activityRunStatus ?? null) !== null && shell.blockedOnThreadWait !== true) ||
     (shell.pendingBackgroundTasks ?? []).some((task) => task.kind !== "monitor");
   if (executing && !needsAnswer) return "executing";

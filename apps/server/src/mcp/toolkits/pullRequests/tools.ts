@@ -890,7 +890,7 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
-    "Push the branch. Open and link a PR or return one. For another worktree pass its branch as `head`.",
+    "Push this thread's branch, or `head`, then open and link its PR or return its open PR. First check `head` out in a worktree.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     // SCIENT-FORK:START — constrain checkout selection to the thread's Git folders.

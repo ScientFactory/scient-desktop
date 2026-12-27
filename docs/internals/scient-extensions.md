@@ -855,9 +855,16 @@ Streamable HTTP:
   replace files atomically under the host's lock. A revision check fences
   delayed replies after invalidation. Entries expire after four hours or a
   shorter server TTL. A changed launch, list change notice, startup failure,
-  Restart, setup edit, Turn off or Remove invalidates discovery. When the
+  Restart, setup edit, Turn off or Remove invalidates discovery. A program that
+  stopped or could not start invalidates it without the change notice: a chat
+  answered from memory starts no copy until its own next request. Only the digest
+  of each list stays on disk, until a list is saved over it or the connector is
+  cleared, and those chats stay on record, so a later tool change or Restart
+  still advances the revision and reaches them, also after a start that failed
+  in between. When the
   saved list is unusable, the program starts and its real list is compared with
-  the old one: only a different list counts as a tool change.
+  the old one: only a different list counts as a tool change, and the order of
+  the tools does not.
 - **Start with every chat** in Edit setup sets `local.startWithEveryChat`.
   When absent it defaults to the manifest's
   `_meta["com.scientfactory.scient"].startWithEveryChat`, otherwise false.
@@ -876,7 +883,13 @@ Streamable HTTP:
   list is kept for the agent's next `tools/list`. The program can negotiate an
   older supported MCP version on stdio. On a miss every other agent, including Test, waits for the real handshake.
 - Restart, setup changes, a crash or 30 minutes without requests (swept every
-  minute) stop the process tree. Copies set to start with every chat skip the idle sweep. Up to 8 processes per connector and 32 total
+  minute) stop the process tree. Copies set to start with every chat skip the idle sweep.
+  A revoked provider session stops every copy its agent opened, those included
+  and all together (`endProviderSession`, from the session registry's `onRevoke`),
+  and a request of that session still on its way opens nothing (the host
+  remembers the last 4,096 ended sessions); an expired one stops none, since it
+  can be revived. A request whose own session was closed while it waited in the
+  host starts nothing. Up to 8 processes per connector and 32 total
   can run. The host stops the least recently used idle process to make room.
   After any of these, the first tool result includes a warning that the
   previous program's in-memory state was lost. Clients that ignore server
@@ -969,7 +982,8 @@ on Scient's Node) instead of the program: it lists the manifest's declared tools
 and answers every call with what is missing and to call `scient_connector_setup`.
 `extensions.connectors.update` with `localSetup` (the page's Edit setup) and the
 agent tool `scient_connector_setup` save answers and keys and restart the
-connector. The agent's next request in the same session reaches the newly
+connector. A setting sent empty is cleared; one left out is kept. The agent's
+next request in the same session reaches the newly
 configured program. `scient_connector_setup` saves plain answers the agent
 collected in chat; each missing key goes through `scient_account_add`'s private
 secret card, or links a matching saved key without one; `replaceKeys` asks again for

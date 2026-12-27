@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 
 import {
+  GuestShareId,
   IsoDateTime,
   MessageId,
   NonNegativeInt,
@@ -28,6 +29,12 @@ export const ThreadRoomId = TrimmedNonEmptyString.pipe(Schema.brand("ThreadRoomI
 export type ThreadRoomId = typeof ThreadRoomId.Type;
 export const RoomParticipantId = TrimmedNonEmptyString.pipe(Schema.brand("RoomParticipantId"));
 export type RoomParticipantId = typeof RoomParticipantId.Type;
+
+// Guest share IDs are base64url. A colon distinguishes a room invite even in a mixed list.
+const INVITE_PREFIX = "room:";
+export const roomShareId = (id: string) => GuestShareId.make(INVITE_PREFIX + id);
+export const roomShareParticipant = (id: GuestShareId) =>
+  id.startsWith(INVITE_PREFIX) ? RoomParticipantId.make(id.slice(INVITE_PREFIX.length)) : null;
 export const RoomMessageId = TrimmedNonEmptyString.pipe(Schema.brand("RoomMessageId"));
 export type RoomMessageId = typeof RoomMessageId.Type;
 

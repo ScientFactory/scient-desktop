@@ -5,8 +5,11 @@ import { flushSync } from "react-dom";
 import { Link } from "@tanstack/react-router";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
-import type { ServerUpdateTarget } from "~/components/ServerUpdateAction";
-import type { UpdateEverythingMachine } from "~/components/sidebar/updateEverything.logic";
+import { ServerUpdateErrorText, type ServerUpdateTarget } from "~/components/ServerUpdateAction";
+import type {
+  UpdateEverythingMachine,
+  UpdateEverythingRow,
+} from "~/components/sidebar/updateEverything.logic";
 import { useUpdateEverythingRun } from "~/components/sidebar/updateEverythingRun";
 import {
   Popover,
@@ -33,16 +36,20 @@ import { OTHER_UPDATES_TONE } from "./otherUpdatesTone";
 /** How long the finished check stays before the circle steps aside. */
 const OTHER_UPDATES_DONE_VISIBLE_MS = 2_500;
 
-const CIRCLE_LABELS: Record<OtherUpdatesCircleState, string> = {
+type CircleState = OtherUpdatesCircleState | "skipped";
+
+const CIRCLE_LABELS: Record<CircleState, string> = {
   idle: msg("Other updates available"),
   updating: msg("Other updates in progress"),
   failed: msg("Other update failed"),
+  skipped: msg("Server update skipped"),
   done: msg("Other updates done"),
 };
 
-const CIRCLE_TONES: Record<OtherUpdatesCircleState, string> = {
+const CIRCLE_TONES: Record<CircleState, string> = {
   idle: OTHER_UPDATES_TONE,
   updating: OTHER_UPDATES_TONE,
+  skipped: OTHER_UPDATES_TONE,
   failed:
     "bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-400/22 dark:text-red-300 dark:hover:bg-red-400/30",
   done: "bg-green-100 text-green-700 dark:bg-green-400/20 dark:text-green-300",
@@ -297,10 +304,16 @@ function OtherUpdateRowItem({
 export function SidebarOtherUpdates({
   servers,
   current,
+  report,
   updateAll,
   placement = "pill",
 }: {
   readonly servers: ReadonlyArray<OtherServerUpdate>;
+  readonly report: {
+    readonly hasRefusedServer: boolean;
+    readonly rows: readonly UpdateEverythingRow[];
+    readonly uncheckedProvidersNote: string | null;
+  };
   /** Every server as it is now, so a pass's failure restored after a relaunch offers Retry. */
   readonly current: ReadonlyArray<UpdateEverythingMachine>;
   /**
@@ -319,7 +332,9 @@ export function SidebarOtherUpdates({
   const [open, setOpen] = useState(false);
   /** The row key, or "all", whose action is asking before it stops running threads. */
   const [asking, setAsking] = useState<string | null>(null);
-  const { rows, circle, forget, stoppedThreads, busy } = updates;
+  const { rows, forget, stoppedThreads, busy } = updates;
+  // A server that refused this release has no Update button. Keep its reason reachable.
+  const circle = updates.circle ?? (report.hasRefusedServer ? "skipped" : null);
   const doneKeys = rows.flatMap(({ item, state }) => (state.status === "done" ? [item.key] : []));
   const finishedKey = circle === "done" && !open ? doneKeys.join("\n") : null;
 
@@ -403,7 +418,7 @@ export function SidebarOtherUpdates({
         }
       >
         {circle === "updating" ? <ProgressRing large={placement === "rail"} /> : null}
-        {circle === "failed" ? (
+        {circle === "failed" || circle === "skipped" ? (
           <ExclamationGlyph />
         ) : circle === "done" ? (
           <CheckIcon aria-hidden="true" className="size-3" strokeWidth={2.75} />
@@ -421,7 +436,7 @@ export function SidebarOtherUpdates({
         width="sm"
       >
         <div className="flex flex-col gap-2.5 text-xs">
-          <ul className="flex flex-col gap-2">
+          <ul className="flex flex-col gap-2 empty:hidden">
             {rows.map((row) => (
               <OtherUpdateRowItem
                 asking={asking === row.item.key}
@@ -441,6 +456,16 @@ export function SidebarOtherUpdates({
               />
             ))}
           </ul>
+          {report.rows.map((row) =>
+            row.skipped === null ? null : (
+              <p key={row.environmentId} className="wrap-anywhere text-muted-foreground">
+                <bdi>{row.label}</bdi>: <ServerUpdateErrorText message={row.skipped} />
+              </p>
+            ),
+          )}
+          {report.uncheckedProvidersNote === null ? null : (
+            <p className="wrap-anywhere text-muted-foreground">{report.uncheckedProvidersNote}</p>
+          )}
           {canUpdateAll ? (
             <div className="flex justify-end">
               <AskingAction
