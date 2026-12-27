@@ -373,8 +373,7 @@ describe("live math history", () => {
     expect(fixture.source).toBe(initial);
   });
 
-  // The shipped editor does not do this: only a removed experiment did.
-  it.fails("hands the keyboard to the mounted field in the pointer task", async () => {
+  it("hands the keyboard to the mounted field in the pointer task", async () => {
     await using fixture = _createFixture();
     await start(fixture);
     const field = await openField(fixture);
