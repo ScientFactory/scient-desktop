@@ -42,6 +42,8 @@ import * as ConnectHttp from "./http.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 // SCIENT-FORK:START — these cases cover builds with Scient Connect off.
+import * as RelayClient from "@t3tools/shared/relayClient";
+import * as Host from "../scient/connect/ScientConnectHost.ts";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 
 const scientIdentity = SCIENT_DESKTOP_IDENTITY as { cloudEnabled: boolean };
@@ -90,72 +92,85 @@ const layerConfig = Layer.effect(
 ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-proof-test-" })));
 
 // Real credential issuance, verification, origin checks and signing; no relay or tunnel is started.
-const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
-  Layer.provide([AuthHttp.layer, ConnectHttp.layer]),
-  Layer.provide(AuthHttp.layerAuthenticatedAuth),
-  Layer.provide(ServerHttp.layerApiBodyLimit),
-  Layer.provide(CloudLink.layerWithAwarenessCatchUp()),
-  Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-  Layer.provide(EnvironmentKeys.layer),
-  Layer.provide(ConnectReachability.layer),
-  Layer.provide(CliTokenManager.layer),
-  Layer.provide(ExternalLauncher.layer),
-  Layer.provide(EnvironmentAuth.layer),
-  Layer.provide([
-    ManagedPolicy.layerTest(),
-    SqlitePersistence.layerMemory,
-    ServerEnvironment.layerIdentity,
-    Layer.succeed(
-      ServerEnvironment.ServerEnvironment,
-      ServerEnvironment.ServerEnvironment.of({
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("wsl-environment")),
-        getDescriptor: Effect.succeed({
-          environmentId: EnvironmentId.make("wsl-environment"),
-          label: "WSL",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.0.0-test",
-          capabilities: { repositoryIdentity: false },
-        }),
-      }),
+// SCIENT-FORK:START — exercise older clients against a self-managed desktop too.
+const managedHost = Layer.effect(Host.ScientConnectHost, Host.make({ cloudConfigured: true })).pipe(
+  Layer.provide(
+    Layer.unwrap(
+      Effect.map(ServerConfig.ServerConfig, ({ baseDir }) =>
+        RelayClient.layerCloudflared({ baseDir }),
+      ),
     ),
-    Layer.succeed(
-      ManagedEndpointRuntime.CloudManagedEndpointRuntime,
-      ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
-        applyConfig: () => Effect.succeed({ status: "disabled" }),
-        inspectConnector: Effect.succeed(null),
-        readinessChanged: Stream.never,
-        recoveryRequests: Stream.never,
-        requestRecovery: () => Effect.void,
-        restartConnector: () => Effect.succeed(false),
-        tunnelConnected: Stream.never,
-        tunnelWanted: Stream.empty,
-        withLinkStateLock: (effect) => effect,
-      }),
-    ),
-    Layer.succeed(
-      HttpServer.HttpServer,
-      HttpServer.HttpServer.of({
-        address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
-        serve: () => Effect.void,
-      }),
-    ),
-    Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make(() => Effect.die("Unexpected relay call")),
-    ),
-  ]),
-  Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provide(layerConfig),
-  Layer.provideMerge(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  ),
 );
+const linkProofRoutes = (managed = false) =>
+  HttpApiBuilder.layer(LinkProofTestApi).pipe(
+    Layer.provide([AuthHttp.layer, ConnectHttp.layer]),
+    Layer.provide(managed ? managedHost : Layer.empty),
+    // SCIENT-FORK:END
+    Layer.provide(AuthHttp.layerAuthenticatedAuth),
+    Layer.provide(ServerHttp.layerApiBodyLimit),
+    Layer.provide(CloudLink.layerWithAwarenessCatchUp()),
+    Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+    Layer.provide(EnvironmentKeys.layer),
+    Layer.provide(ConnectReachability.layer),
+    Layer.provide(CliTokenManager.layer),
+    Layer.provide(ExternalLauncher.layer),
+    Layer.provide(EnvironmentAuth.layer),
+    Layer.provide([
+      ManagedPolicy.layerTest(),
+      SqlitePersistence.layerMemory,
+      ServerEnvironment.layerIdentity,
+      Layer.succeed(
+        ServerEnvironment.ServerEnvironment,
+        ServerEnvironment.ServerEnvironment.of({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("wsl-environment")),
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("wsl-environment"),
+            label: "WSL",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0-test",
+            capabilities: { repositoryIdentity: false },
+          }),
+        }),
+      ),
+      Layer.succeed(
+        ManagedEndpointRuntime.CloudManagedEndpointRuntime,
+        ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+          applyConfig: () => Effect.succeed({ status: "disabled" }),
+          inspectConnector: Effect.succeed(null),
+          readinessChanged: Stream.never,
+          recoveryRequests: Stream.never,
+          requestRecovery: () => Effect.void,
+          restartConnector: () => Effect.succeed(false),
+          tunnelConnected: Stream.never,
+          tunnelWanted: Stream.empty,
+          withLinkStateLock: (effect) => effect,
+        }),
+      ),
+      Layer.succeed(
+        HttpServer.HttpServer,
+        HttpServer.HttpServer.of({
+          address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
+          serve: () => Effect.void,
+        }),
+      ),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Unexpected relay call")),
+      ),
+    ]),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provide(layerConfig),
+    Layer.provideMerge(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 
 const responseJson = (response: Response) => Effect.promise(() => response.json());
 
 // Scoped: the web handler and its layer are disposed when the test's scope closes.
-const linkProofClient = Effect.gen(function* () {
+const makeLinkProofClient = Effect.fnUntraced(function* (managed = false) {
   const { handler } = yield* Effect.acquireRelease(
-    Effect.sync(() => HttpRouter.toWebHandler(layerLinkProofRoutes, { disableLogger: true })),
+    Effect.sync(() => HttpRouter.toWebHandler(linkProofRoutes(managed), { disableLogger: true })),
     (web) => Effect.promise(() => web.dispose()),
   );
   const post = (path: string, payload: unknown, headers?: Record<string, string>) =>
@@ -200,6 +215,7 @@ const linkProofClient = Effect.gen(function* () {
     );
   return { post, exchange, linkableHere };
 });
+const linkProofClient = makeLinkProofClient();
 
 describe("link proof over a non-loopback transport", () => {
   // SCIENT-FORK:START — the routes run only with the dormant cloud guard's test opt-in.
@@ -284,6 +300,24 @@ describe("link proof over a non-loopback transport", () => {
       });
     }),
   );
+
+  // SCIENT-FORK:START — older phones send both preferences with no field to update.
+  it.effect("rejects ambiguous preference writes on a managed desktop", () =>
+    Effect.gen(function* () {
+      const { post, exchange } = yield* makeLinkProofClient(true);
+      const token = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:write");
+      const response = yield* post(
+        "/api/connect/preferences",
+        { publishAgentActivity: true },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(response.status).toBe(409);
+      expect(yield* responseJson(response)).toMatchObject({
+        message: expect.stringContaining("Update Scient"),
+      });
+    }),
+  );
+  // SCIENT-FORK:END
 
   it.effect("allows relay writers to set preferences without creating a link", () =>
     Effect.gen(function* () {

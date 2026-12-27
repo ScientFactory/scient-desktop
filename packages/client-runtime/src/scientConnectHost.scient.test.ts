@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
@@ -215,6 +216,8 @@ const openPhone = Effect.fn(function* (computer: {
     );
   return {
     asked,
+    host,
+    command,
     registry,
     settings,
     target: (id: AccessSettingId) => accessSettingTarget(id, settings()),
@@ -222,6 +225,55 @@ const openPhone = Effect.fn(function* (computer: {
     failure,
   };
 });
+
+it.effect("onboarding refuses activity alone and saves against the newly authorized link", () =>
+  Effect.gen(function* () {
+    const { registry, host, command } = yield* openPhone({ status: ON });
+    const next = { ...binding, generation: 8 };
+    const authorize = vi.fn(() => ({ ...ON, connect: next }));
+    const reconcile = createScientConnectReconcile(registry, {
+      ...host,
+      turnOn: { authorize: command("authorize", authorize), describe: () => null },
+    });
+    const unexpected = async (): Promise<never> => {
+      throw new Error("Unexpected relay change");
+    };
+    const updatePreferences = vi.fn(async () => AsyncResult.success(undefined));
+    const onboard = (managedTunnel: boolean) =>
+      Effect.promise(() =>
+        reconcile(
+          {
+            environmentId,
+            desired: { operation: "onboard", managedTunnel, publish: true },
+            relayProviderKind: undefined,
+          },
+          {
+            resolve: mSource,
+            hasScope: () => true,
+            canConfigureRelay: () => true,
+            readState: () => LINKED,
+            readClerkToken: async () => "token",
+            refreshState: () => {},
+            onTunnelsChanged: () => {},
+            link: unexpected,
+            unlink: unexpected,
+            refreshRelayEnvironments: unexpected,
+            updatePreferences,
+          },
+        ),
+      );
+    expect((yield* onboard(false)).kind).toBe("failed");
+    expect(authorize).not.toHaveBeenCalled();
+    expect(updatePreferences).not.toHaveBeenCalled();
+    expect((yield* onboard(true)).kind).toBe("saved");
+    expect(updatePreferences).toHaveBeenCalledExactlyOnceWith({
+      target: { environmentId },
+      field: "activity",
+      expected: next,
+      publishAgentActivity: true,
+    });
+  }),
+);
 
 it.effect(
   "sends the displayed generation once without a token, then confirms via relay after a lost reply",

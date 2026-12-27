@@ -571,7 +571,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   }
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const state = yield* Journal.read(secrets);
-  const liveResult = yield* runLiveCloudUnlink(state !== null);
+  const liveResult: LiveCloudActionResult = yield* runLiveCloudUnlink(state !== null);
   if (
     state &&
     !state.off &&
@@ -580,11 +580,12 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
     // Leave the signed retirement and copy pause for the active service on its next start.
     yield* Journal.save(secrets, Journal.beginOff(state));
   }
-  const relayResult = yield* Effect.exit(
+  const relayResult =
     liveResult.status === "succeeded" && liveResult.hostReporting
-      ? Effect.succeed({ status: "host-reporting" } as const)
-      : unlinkRelayEnvironment(state?.installed ?? state?.cleanup?.observed ?? null),
-  );
+      ? Exit.succeed({ status: "host-reporting" } as const)
+      : yield* Effect.exit(
+          unlinkRelayEnvironment(state?.installed ?? state?.cleanup?.observed ?? null),
+        );
   // SCIENT-FORK:START — Scient Accounts: only with no server running does the CLI clear the stored
   // link itself; a running server's unlink clears it in its relay's turn, and one that failed
   // keeps it.

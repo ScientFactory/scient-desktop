@@ -286,6 +286,14 @@ export const createScientConnectReconcile =
       return { kind: "tracking" };
     }
 
+    // A managed host cannot publish activity alone. The connection may have changed
+    // while onboarding was open, so never silently leave it on or authorize it here.
+    if (operation === "onboard" && !desired.managedTunnel)
+      return refused(
+        status.phase === "connected"
+          ? msg("Settings changed on the computer.")
+          : msg("Scient Connect is not on yet."),
+      );
     if (operation === "on" || operation === "onboard") {
       if (!host.turnOn || status.mayTurnOn === false)
         return refused(msg("Turn it on at the computer"));

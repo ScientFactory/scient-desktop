@@ -24,6 +24,7 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useUpdatePrimarySettings } from "~/hooks/useSettings";
+import { useScientConnectHost } from "~/scient/connect/connectHost";
 import { isHostedStaticApp } from "~/hostedPairing";
 import {
   useEnvironments,
@@ -122,7 +123,7 @@ function ConfiguredConnectOnboardingDialog() {
   const [requestedAccount, setRequestedAccount] = useState<string | null>(null);
   const [openForAccount, setOpenForAccount] = useState<string | null>(null);
   const [step, setStep] = useState<OnboardingStep>("devices");
-  const [exposeEnvironment, setExposeEnvironment] = useState(true);
+  const [requestedExposure, setExposeEnvironment] = useState(true);
   const [publishAgentActivity, setPublishAgentActivity] = useState(true);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
@@ -179,6 +180,11 @@ function ConfiguredConnectOnboardingDialog() {
   }
 
   const linkStateData = controller.linkState.data;
+  // Onboarding can enable an environment. Only Settings confirms turning a managed host off.
+  const host = useScientConnectHost(openForAccount === null ? null : primaryEnvironmentId);
+  const publishLocked =
+    host?.phase === "connected" && !host.off && host.linkedAccountId === openForAccount;
+  const exposeEnvironment = publishLocked || requestedExposure;
   if (openForAccount !== null && !prefilledFromLinkState && linkStateData !== null) {
     setPrefilledFromLinkState(true);
     if (
@@ -231,7 +237,7 @@ function ConfiguredConnectOnboardingDialog() {
     }
     setIsApplying(true);
     const ok = await controller.reconcileCloudState({
-      operation: exposeEnvironment ? "onboard" : "activity",
+      operation: publishLocked ? "activity" : "onboard",
       managedTunnel: exposeEnvironment,
       publish: publishAgentActivity,
     });
@@ -289,6 +295,7 @@ function ConfiguredConnectOnboardingDialog() {
         <WizardPanel>
           {step === "publish" ? (
             <PublishStep
+              publishLocked={publishLocked}
               exposeEnvironment={exposeEnvironment}
               publishAgentActivity={publishAgentActivity}
               requireDeviceApproval={
@@ -353,6 +360,7 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
 };
 
 function PublishStep({
+  publishLocked,
   exposeEnvironment,
   publishAgentActivity,
   requireDeviceApproval,
@@ -365,6 +373,7 @@ function PublishStep({
   onExposeEnvironmentChange,
   onPublishAgentActivityChange,
 }: {
+  readonly publishLocked: boolean;
   readonly exposeEnvironment: boolean;
   readonly publishAgentActivity: boolean;
   /** Null when this session cannot change who may connect. */
@@ -386,7 +395,7 @@ function PublishStep({
           title={gt`Publish this environment`}
           description={gt`Make this environment available to your other devices through Scient Connect.`}
           checked={exposeEnvironment}
-          disabled={disabled}
+          disabled={disabled || publishLocked}
           onCheckedChange={onExposeEnvironmentChange}
         />
         <OnboardingToggleRow
