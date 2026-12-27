@@ -1342,6 +1342,54 @@ it.live(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect.each([false, true])(
+  "an implicit stop follows its own reopening tab with another recording and a visible idle tab: %s",
+  (showIdle) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const other = { ...scope, providerSessionId: "agent-b" };
+        const open = (caller: typeof scope) =>
+          broker
+            .invoke<PreviewAutomationStatus>({
+              scope: caller,
+              operation: "open",
+              input: { reuseExistingTab: false, show: false },
+            })
+            .pipe(Effect.map((opened) => PreviewTabId.make(opened.tabId!)));
+        // Closing the current tab clears the broker's assignment without closing our first tab.
+        yield* broker.invoke({ scope, tabId: yield* open(scope), operation: "close", input: {} });
+        const theirs = { scope: other, tabId: yield* open(other), input: {} };
+        yield* broker.invoke({ ...theirs, operation: "recordingStart" });
+        if (showIdle) yield* browser.attachViewer(viewerInput(yield* open(other), false));
+
+        contextGate = Promise.withResolvers<void>();
+        contextEntered = Promise.withResolvers<void>();
+        contexts[0]!.page.emit("crash");
+        yield* Effect.promise(() => contextEntered!.promise);
+        const start = yield* broker
+          .invoke({ scope, tabId, operation: "recordingStart", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const stop = yield* broker
+          .invoke({ scope, operation: "recordingStop", input: {} })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        // The observer answers after both requests arrive, without waiting for our tab.
+        yield* broker.invoke({
+          scope: { ...scope, providerSessionId: "observer" },
+          operation: "status",
+          input: {},
+        });
+        contextGate.resolve();
+        yield* Fiber.join(start);
+        yield* Fiber.join(stop);
+        expect(
+          yield* refusalOf(broker.invoke({ scope, tabId, operation: "recordingStop", input: {} })),
+        ).toContain("No recording is active");
+        yield* broker.invoke({ ...theirs, operation: "recordingStop" });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.live("stopping the current recording skips another agent's start waiting for a person", () =>
   Effect.scoped(
     Effect.gen(function* () {

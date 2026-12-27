@@ -436,7 +436,7 @@ export function SidebarOtherUpdates({
         width="sm"
       >
         <div className="flex flex-col gap-2.5 text-xs">
-          <ul className="flex flex-col gap-2">
+          <ul className="flex flex-col gap-2 empty:hidden">
             {rows.map((row) => (
               <OtherUpdateRowItem
                 asking={asking === row.item.key}
