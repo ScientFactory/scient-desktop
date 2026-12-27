@@ -79,7 +79,9 @@ merge.
 
 ## Quarantined rows
 
-None.
+| Row                      | Job › step › test                                                                                                                                         | Signature                                                                  | Owner         | Quarantined → expires   | Occurrences (running count)                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web-latex-late-formula` | Test Web (any shard) › Test › `browser (chromium)` `latexReadingAnchor.browser.test.tsx` › stays still while a formula above it on its page is drawn late | `AssertionError: expected 0.739501953125 to be less than or equal to 0.51` | Daily CI care | 2026-12-27 → 2027-01-03 | 12-26 [PR](https://github.com/ScientFactory/scient-desktop/actions/runs/52022510753/job/160849990831) (1), passed on the same head on attempt 2; 12-27 [queue](https://github.com/ScientFactory/scient-desktop/actions/runs/52060062499/job/160970980848) (2), removed #1684. Next: whether two corrections of at most 0.5 px each, which `latexReadingAnchor.ts` skips, add up |
 
 ## Listed, not quarantined
 
