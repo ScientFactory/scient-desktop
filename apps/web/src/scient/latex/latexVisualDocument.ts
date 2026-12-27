@@ -47,6 +47,7 @@ import {
   latexCommentRanges as sourceCommentRanges,
   latexVerbatimArgumentEnd,
   latexSpacesEnd,
+  latexGainsBlankLine,
 } from "./latexSourceSyntax";
 import {
   applyDocumentSourcePatches,
@@ -6265,7 +6266,11 @@ function serializeFigureLayout(node: JSONContent): string | null {
     } else if (panel.path === null) {
       if (!patch(panel.textRange, item.body)) return null;
     } else if (!patch(panel.textRange, item.path, "path")) return null;
-    if (!patch(panel.captionRange, item.caption) || !patch(panel.labelRange, item.label, "label"))
+    if (
+      latexGainsBlankLine(item.caption, panel.captionRange?.original) ||
+      !patch(panel.captionRange, item.caption) ||
+      !patch(panel.labelRange, item.label, "label")
+    )
       return null;
   }
   if (meta.captionLocked && meta.captionRange?.original !== node.attrs?.caption) {
@@ -7154,6 +7159,7 @@ function patchPageLayoutStructure(
       const caption = String(next.attrs?.caption ?? "");
       const label = safeLatexLabel(next.attrs?.label ?? "");
       if (label === null || (!range.caption && caption) || (!range.label && label)) return null;
+      if (latexGainsBlankLine(caption, range.caption?.value)) return null;
       if (range.caption && caption !== metadataText(range.caption.value))
         patches.push(replaceField(range.caption, escapeText(caption)));
       if (range.label && label !== range.label.value)
@@ -11086,6 +11092,9 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
   const attrs = node.attrs;
   const raw = String(attrs?.raw ?? "");
   if (attrs?.editable !== true) return raw;
+  // A blank line ends \caption's argument in the build.
+  if (latexGainsBlankLine(String(attrs.caption ?? ""), attrs.sourceMeta?.captionRange?.original))
+    return null;
   switch (attrs.kind) {
     case "part": {
       const label = safeLatexLabel(attrs.label ?? "");

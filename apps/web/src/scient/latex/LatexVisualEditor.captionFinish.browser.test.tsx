@@ -93,6 +93,26 @@ it("a second Enter in a caption is refused, and the text typed after it is kept"
     .poll(() => visual.container.textContent)
     .toContain("This edit is unavailable in Visual");
   expect(field.value).toBe("Sig\nZnal");
+  // So would taking out the only word between two line ends, however it goes.
+  field.setSelectionRange(5, 5);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nZ\nnal"));
+  const composition = (text: string) => ({
+    method: "Input.imeSetComposition" as const,
+    event: { text, selectionStart: text.length, selectionEnd: text.length },
+  });
+  for (const remove of [
+    () => userEvent.keyboard("{Delete}"),
+    () => userEvent.cut(),
+    () => batch([composition("x"), composition("")]),
+  ]) {
+    field.setSelectionRange(4, 5);
+    await remove();
+    expect(field.value).toBe("Sig\nZ\nnal");
+  }
+  field.setSelectionRange(5, 5);
+  await userEvent.keyboard("Y");
+  await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nZY\nnal"));
 });
 
 it("text the editor did not take stays unfinished", async () => {

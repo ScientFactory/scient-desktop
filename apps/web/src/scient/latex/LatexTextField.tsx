@@ -14,6 +14,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { afterEditorPaint } from "./afterEditorPaint";
+import { latexGainsBlankLine } from "./latexSourceSyntax";
 import { latexProseBeforeInput, latexProseCompositionEnd } from "./latexProseInput";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { installLatexTextSelectionSession } from "./latexTextSelectionSession";
@@ -152,6 +153,7 @@ export function LatexTextField({
   const beforeInput = useRef<{
     text: string;
     start: number;
+    end: number;
     history: boolean;
     redo: boolean;
   } | null>(null);
@@ -167,6 +169,22 @@ export function LatexTextField({
     notice(m(msg("This edit is unavailable in Visual. Edit this part in Source."))),
   );
   const composing = useRef(false);
+  // The text and selection a composition started from.
+  const beforeComposition = useRef<{ text: string; start: number; end: number } | null>(null);
+  /**
+   * Puts back what the field held `before` an input that left a blank line, such as a word
+   * deleted between two line ends; true when it did.
+   */
+  const refuseBlankResult = (
+    element: HTMLTextAreaElement,
+    before: { text: string; start: number; end: number } | null,
+  ) => {
+    if (prose !== true || !latexGainsBlankLine(element.value, before?.text ?? draft)) return false;
+    element.value = before?.text ?? draft;
+    if (before) element.setSelectionRange(before.start, before.end);
+    refuseBlankLine();
+    return true;
+  };
   const field = useRef<HTMLTextAreaElement>(null);
   const [publication] = useState(() => createEditorBackgroundTask(180));
   const cancelJournal = useRef<(() => void) | null>(null);
@@ -281,6 +299,7 @@ export function LatexTextField({
         beforeInput.current = {
           text: element.value,
           start: element.selectionStart,
+          end: element.selectionEnd,
           history: event.inputType.startsWith("history"),
           redo: event.inputType === "historyRedo",
         };
@@ -458,6 +477,11 @@ export function LatexTextField({
       }}
       onChange={(event) => {
         const element = event.currentTarget;
+        // What was typed before a refused input stays pending.
+        if (!composing.current && refuseBlankResult(element, beforeInput.current)) {
+          beforeInput.current = null;
+          return;
+        }
         const text = element.value;
         const caret = element.selectionStart === element.selectionEnd ? element.selectionEnd : null;
         const history = beforeInput.current?.history
@@ -472,6 +496,8 @@ export function LatexTextField({
       onInput={onInput}
       onCompositionStart={(event) => {
         composing.current = true;
+        const { value: text, selectionStart: start, selectionEnd: end } = event.currentTarget;
+        beforeComposition.current = { text, start, end };
         reportDraft(id, true);
         publication.cancel();
         onCompositionStart?.(event);
@@ -481,8 +507,12 @@ export function LatexTextField({
         const element = event.currentTarget;
         // Composed text becomes prose once the composition ends.
         if (prose) latexProseCompositionEnd(element, event.data);
-        const text = event.currentTarget.value;
-        retain(text, text === pending.current?.text ? latexKeptAll(text.length) : null);
+        const refused = refuseBlankResult(element, beforeComposition.current);
+        beforeComposition.current = null;
+        const text = element.value;
+        // A refused composition is taken back, as Undo would.
+        if (refused) retain(text, null, "undo");
+        else retain(text, text === pending.current?.text ? latexKeptAll(text.length) : null);
         schedule();
         onCompositionEnd?.(event);
       }}
