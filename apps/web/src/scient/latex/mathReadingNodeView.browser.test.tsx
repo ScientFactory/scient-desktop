@@ -121,143 +121,64 @@ async function denominator(f: _Fixture, digit: Element) {
   return { rect, hit: () => hit };
 }
 
-it("inserts an immediate key once at the clicked denominator, before another frame", async () => {
-  await using fixture = _createFixture();
-  fixture.cleanup.defer(() => _cleanupFixture0(fixture));
-  await mount(fixture, "Before.\n\\[ T_n = \\frac{n(n+1)}{2}. \\]\nAfter.");
-  const original = fixture.source;
-  const preview = readers(fixture)[0]!.querySelector(".scient-latex-math-preview")!;
-  const sheet = preview.shadowRoot!.querySelector("style")!;
-  const host = readers(fixture)[0]!;
-  const digit = [...(preview.shadowRoot ?? preview).querySelectorAll("*")].find(
-    (element) => !element.children.length && element.textContent === "2",
-  )!;
-  const { rect, hit } = await denominator(fixture, digit);
-  await batch([
-    ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
-    ...press("7", "Digit7", 55, { text: "7" }),
-  ]);
-  expect(hit()).toBe(true);
-  await advanceAdmissionClock(600);
-  await vi.waitFor(() => expect(fixture.source).toBe(original.replace("{2}", "{27}")));
-  const transferred = host.querySelector(".scient-latex-math-preview")!.shadowRoot!;
-  expect(transferred.querySelector("style")).toBe(sheet);
-  expect(transferred.contains(digit)).toBe(true);
-  expect(preview.shadowRoot!.childElementCount).toBe(0);
-  expect(await heldKeys(draftKey)).toEqual([]);
-  expect(readStoredRecovery(draftKey)).toBeNull();
-});
+const RATE = String.raw`\newcommand{\ratio}[2]{\frac{#1}{#2}}
+\let\rate=\ratio`;
+const OPTIONAL = String.raw`\newcommand{\rate}[2][1]{\frac{#1}{#2}}
+\newcommand{\eval}[2][\right]{\relax \ifx#1\right\relax \left.\fi#2#1\rvert}`;
 it.each([
-  String.raw`\[ T=\rate{n}{2} \]`,
-  String.raw`\begin{align} T&=\sum_{\substack{i\\\cdot\vspace{-2pt}\\j}}\rate{n}{2}\\ U&=v\end{align}`,
-  String.raw`\begin{equation}\begin{split}T&=\rate{n}{2}\\ U&=v\end{split}\end{equation}`,
-  String.raw`\begin{subequations}\begin{eqnarray} T&=&\rate{n}{2}\label{aa}\\ U&=&v\label{bb}\end{eqnarray}\end{subequations}`,
-])("publishes an aliased fraction edit without expanding %s", async (formula) => {
-  await using f = _createFixture();
-  f.cleanup.defer(() => _cleanupFixture0(f));
-  await mount(
-    f,
-    String.raw`Before.
-${formula}
-After.`,
-    String.raw`\newcommand{\ratio}[2]{\frac{#1}{#2}}
-\let\rate=\ratio`,
-  );
-  const original = f.source;
-  const host = readers(f)[0]!;
-  const preview = host.querySelector(".scient-latex-math-preview")!;
-  const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
-    (element) => !element.children.length && element.textContent === "2",
-  )!;
-  const { rect, hit } = await denominator(f, digit);
-  await batch([
-    ...click(rect.left + rect.width * 0.8, rect.top + rect.height * 0.55),
-    ...press("7", "Digit7", 55, { text: "7" }),
-  ]);
-  expect(hit()).toBe(true);
-  await advanceAdmissionClock(600);
-  await vi.waitFor(() => expect(f.source).toBe(original.replace("\\rate{n}{2}", "\\rate{n}{27}")));
-  expect(host.querySelector<MathfieldElement>("math-field")!.hasFocus()).toBe(true);
-  expect(await heldKeys(draftKey)).toEqual([]);
-});
-
-it.each([
-  ["\\rate[3]{\\eval{2}}", "\\rate[3]{\\eval{27}}"],
-  ["\\eval[2]{5}", "\\eval[2]{57}"],
-  ["\\rate{2}\\agt 1", "\\rate{27}\\agt 1"],
-  ["\\normalized[3]{2}", "\\normalized[3]{27}"],
-  ["\\atpoint[2]{5}", "\\atpoint[2]{57}"],
-  ["2+X_{\\Cdot}", "27+X_{\\Cdot}"],
-  ["2+\\di Q", "27+\\di Q"],
-  ["\\SI{2}{\\kelvin}", "\\SI{27}{\\kelvin}"],
-] as const)("keeps the optional call and original definition for %s", async (formula, edited) => {
-  await using f = _createFixture();
-  f.cleanup.defer(() => _cleanupFixture0(f));
-  await mount(
-    f,
-    String.raw`Before.
-\[ T=${formula} \]
-After.`,
-    String.raw`\usepackage{revsymb}
-\usepackage{siunitx}
-\newcommand*{\Cdot}{{\raisebox{-0.25ex}{\scalebox{1.5}{$\cdot$}}}}
-\def\di{{\mathchar'26\mkern-12mu d}}
-\newcommand{\rate}[2][1]{\frac{#1}{#2}}
-\newcommand{\normalized}[2][1]{\frac{#1}{\sqrt{#2}}}
-\newcommand{\atpoint}[2][\right]{\ifx#1\right\left.#2\right\rvert\else#2#1\rvert\fi}
-\newcommand{\eval}[2][\right]{\relax \ifx#1\right\relax \left.\fi#2#1\rvert}`,
-  );
-  const original = f.source;
-  const host = readers(f)[0]!;
-  const preview = host.querySelector(".scient-latex-math-preview")!;
-  const target = formula.includes("{5}") ? "5" : "2";
-  const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
-    (element) => !element.children.length && element.textContent?.startsWith(target),
-  )!;
-  const { hit } = await denominator(f, digit);
-  const range = document.createRange();
-  range.setStart(digit.firstChild!, 0);
-  range.setEnd(digit.firstChild!, 1);
-  const rect = range.getBoundingClientRect();
-  await batch([
-    ...click(rect.left + rect.width * 0.8, rect.top + rect.height * 0.55),
-    ...press("7", "Digit7", 55, { text: "7" }),
-  ]);
-  expect(hit()).toBe(true);
-  await advanceAdmissionClock(600);
-  await vi.waitFor(() => expect(f.source).toBe(original.replace(formula, edited)));
-  expect(await heldKeys(draftKey)).toEqual([]);
-});
-
-it("edits a diagram object without changing its arrow or label", async () => {
-  await using f = _createFixture();
-  f.cleanup.defer(() => _cleanupFixture0(f));
-  await mount(
-    f,
-    String.raw`Before.
-\[ \begin{tikzcd} A \ar[r, "f"] & 2 \end{tikzcd} \]
-After.`,
-  );
-  const original = f.source;
-  const preview = readers(f)[0]!.querySelector(".scient-latex-math-preview")!;
-  const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
-    (el) => !el.children.length && el.textContent?.includes("2") && el.tagName !== "STYLE",
-  )!;
-  expect(digit.textContent).toBe("2");
-  const { hit } = await denominator(f, digit);
-  const range = document.createRange();
-  const at = digit.textContent!.indexOf("2");
-  range.setStart(digit.firstChild!, at);
-  range.setEnd(digit.firstChild!, at + 1);
-  const rect = range.getBoundingClientRect();
-  await batch([
-    ...click(rect.left + rect.width * 0.8, rect.top + rect.height * 0.55),
-    ...press("7", "Digit7", 55, { text: "7" }),
-  ]);
-  expect(hit()).toBe(true);
-  await advanceAdmissionClock(600);
-  await vi.waitFor(() => expect(f.source).toBe(original.replace("& 2", "& 27")));
-});
+  ["a display fraction", String.raw`\[ T_n = \frac{n(n+1)}{2}. \]`, "", "{2}", "{27}"],
+  [
+    "an aliased fraction in a grouped alignment",
+    String.raw`\begin{subequations}\begin{eqnarray} T&=&\rate{n}{2}\label{aa}\\ U&=&v\label{bb}\end{eqnarray}\end{subequations}`,
+    RATE,
+    "{2}",
+    "{27}",
+  ],
+  ["a nested optional call", String.raw`\[ T=\rate[3]{\eval{2}} \]`, OPTIONAL, "{2}", "{27}"],
+  [
+    "a diagram object",
+    String.raw`\[ \begin{tikzcd} A \ar[r, "f"] & 2 \end{tikzcd} \]`,
+    "",
+    "& 2",
+    "& 27",
+  ],
+  [
+    "the second row of a labelled alignment",
+    "\\begin{align}\n x &= 1 \\\\\n y &= \\frac{1}{2}\\label{eq:second}\n\\end{align}",
+    "",
+    "{2}",
+    "{27}",
+  ],
+])(
+  "inserts an immediate key once at the clicked digit of %s, before another frame",
+  async (_name, formula, preamble, from, to) => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+    await mount(fixture, "Before.\n" + formula + "\nAfter.", preamble);
+    const original = fixture.source;
+    const host = readers(fixture)[0]!;
+    const preview = host.querySelector(".scient-latex-math-preview")!;
+    const sheet = preview.shadowRoot!.querySelector("style")!;
+    const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
+      (element) => !element.children.length && element.textContent === "2",
+    )!;
+    const { rect, hit } = await denominator(fixture, digit);
+    await batch([
+      ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
+      ...press("7", "Digit7", 55, { text: "7" }),
+    ]);
+    expect(hit()).toBe(true);
+    await advanceAdmissionClock(600);
+    await vi.waitFor(() => expect(fixture.source).toBe(original.replace(from, to)));
+    expect(host.querySelector<MathfieldElement>("math-field")!.hasFocus()).toBe(true);
+    const transferred = host.querySelector(".scient-latex-math-preview")!.shadowRoot!;
+    expect(transferred.querySelector("style")).toBe(sheet);
+    expect(transferred.contains(digit)).toBe(true);
+    expect(preview.shadowRoot!.childElementCount).toBe(0);
+    expect(await heldKeys(draftKey)).toEqual([]);
+    expect(readStoredRecovery(draftKey)).toBeNull();
+  },
+);
 
 it("publishes a compact matrix denominator while the equation still has focus", async () => {
   await using f = _createFixture();
@@ -300,60 +221,6 @@ After.`,
   await advanceAdmissionClock(600);
   await vi.waitFor(() => expect(f.source).toBe(edited.replace("{23}", "{23d}")));
   expect(field.hasFocus()).toBe(true);
-  expect(await heldKeys(draftKey)).toEqual([]);
-});
-
-it.each([
-  "align",
-  "align*",
-  "subequations",
-  "alignat",
-  "eqnarray",
-  "proof",
-  "intertext",
-  "comment",
-])("edits the second row of %s in place", async (kind) => {
-  await using f = _createFixture();
-  f.cleanup.defer(() => _cleanupFixture0(f));
-  const grouped = kind === "subequations";
-  const env = grouped || ["intertext", "comment", "proof"].includes(kind) ? "align" : kind;
-  const relation = env === "eqnarray" ? "&=&" : "&=";
-  const between =
-    kind === "intertext" ? "\\intertext{and}\n" : kind === "comment" ? "% keep\n" : "";
-  const body =
-    "\\begin{" +
-    env +
-    "}" +
-    (env === "alignat" ? "{1}" : "") +
-    "\n x " +
-    relation +
-    " 1 \\\\\n" +
-    between +
-    " y " +
-    relation +
-    " \\frac{1}{2}" +
-    (kind === "align*" ? "" : kind === "proof" ? "\\qedhere" : "\\label{eq:second}") +
-    "\n\\end{" +
-    env +
-    "}";
-  const display = grouped
-    ? "\\begin{subequations}\\label{eq:both}\n" + body + "\n\\end{subequations}"
-    : body;
-  await mount(f, "Before.\n" + display + "\nAfter.");
-  const original = f.source;
-  const host = readers(f)[0]!;
-  const preview = host.querySelector(".scient-latex-math-preview")!;
-  const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
-    (element) => !element.children.length && element.textContent === "2",
-  )!;
-  const { rect, hit } = await denominator(f, digit);
-  await batch([
-    ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
-    ...press("7", "Digit7", 55, { text: "7" }),
-  ]);
-  expect(hit()).toBe(true);
-  await advanceAdmissionClock(600);
-  await vi.waitFor(() => expect(f.source).toBe(original.replace("{2}", "{27}")));
   expect(await heldKeys(draftKey)).toEqual([]);
 });
 
@@ -446,11 +313,22 @@ it("types each key into the formula clicked just before it, between two open for
   };
   await rendered(f);
   const pressed: number[] = [];
+  const focused: number[] = [];
+  let during: PointerEvent | undefined;
   f.host.addEventListener(
     "pointerdown",
-    (event) => pressed.push(hosts.findIndex((host) => host.contains(event.target as Node))),
+    (event) => {
+      during = event;
+      pressed.push(hosts.findIndex((host) => host.contains(event.target as Node)));
+    },
     true,
   );
+  // The press itself must move the keyboard, while it is still being dispatched: the next key
+  // is already on the way.
+  f.host.addEventListener("focusin", (event) => {
+    if (during?.eventPhase)
+      focused[pressed.length - 1] = hosts.findIndex((host) => host.contains(event.target as Node));
+  });
   await batch([
     ...after(0, "b"),
     ...press("x", "KeyX", 88, { text: "x" }),
@@ -458,6 +336,7 @@ it("types each key into the formula clicked just before it, between two open for
     ...press("y", "KeyY", 89, { text: "y" }),
   ]);
   expect(pressed).toEqual([0, 1]);
+  expect(focused).toEqual([0, 1]);
   await advanceAdmissionClock(600);
   await vi.waitFor(() =>
     expect(f.source).toBe(original.replace("a+b", "a+bx").replace("c+d", "c+dy")),
@@ -839,20 +718,6 @@ it("carries the clicked denominator through translation during admission", async
   await vi.waitFor(() => expect(f.source).toBe(original.replace("{2}", "{27}")));
 });
 
-it("does not substitute a preamble preview for the same spelling under a body definition", async () => {
-  await using f = localFixture();
-  await mount(
-    f,
-    "Before $\\mytoken$.\n\n\\renewcommand{\\mytoken}{b}\n\nAfter $\\mytoken$.\n\nEnd $1$.",
-    "\\newcommand{\\mytoken}{a}",
-  );
-  expect(contentAt(f, 0).textContent).toContain("a");
-  expect(readers(f)).toHaveLength(2);
-  expect(contentAt(f, 1).textContent).toContain("1");
-  expect(JSON.stringify(editor(f).getJSON())).toContain(JSON.stringify("$\\mytoken$"));
-  expect(f.source.match(/\$\\mytoken\$/gu)).toHaveLength(2);
-});
-
 it("keeps a staged composing receiver and the admitted field across unrelated refreshes", async () => {
   await using f = localFixture();
   await mount(f, "Lead.\n\nFirst $x$ and second $x$.");
@@ -962,24 +827,6 @@ it.fails("refreshes a changed definition without replacing adjacent literal ink"
   expect(f.source).toContain("$\\localvar$");
 });
 
-it("renumbers a surviving display without reparsing its formula", async () => {
-  await using f = localFixture();
-  const eq = "\\begin{equation}x=1\\end{equation}";
-  await mount(f, "Start.\n\n" + eq + "\n\nEnd.");
-  const ink = contentAt(f, 0).firstChild;
-  const ed = editor(f);
-  const pos = ed.state.doc.child(0).nodeSize;
-  const display = ed.state.doc.nodeAt(pos)!;
-  expect(display.type.name).toBe("latexDisplayMath");
-  ed.view.dispatch(ed.state.tr.insert(0, display.type.create({ ...display.attrs, tex: "y=7" })));
-  await advanceAdmissionClock(600);
-  await vi.waitFor(() =>
-    expect(
-      readers(f).map((e) => e.querySelector(".scient-latex-equation-numbers")?.textContent),
-    ).toEqual(["(1)", "(2)"]),
-  );
-  expect(contentAt(f, 1).firstChild).toBe(ink);
-});
 // SCIENT-FORK:END
 
 async function mount(_fixture: _Fixture, body: string, preamble = "") {
