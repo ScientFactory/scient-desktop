@@ -3583,6 +3583,24 @@ describe("a plugin's hosted servers", () => {
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { connectorId: own, serverName: "guard" },
       ]);
+      // One its own update drops leaves its place at the limit, and keeps its name till it is gone.
+      for (let n = 1; n < 30; n += 1)
+        yield* harness.runtime.addFromPlugin({
+          ...server,
+          displayName: `other ${n}`,
+          url: `${server.url}?n=${n}`,
+        });
+      const moved = { ...server, url: `${server.url}?moved` };
+      expect((yield* Effect.flip(harness.runtime.addFromPlugin(moved))).reason).toBe(
+        "limit-reached",
+      );
+      const next = yield* harness.runtime.addFromPlugin({ ...moved, retiring: new Set([own]) });
+      expect(
+        (yield* harness.runtime.list()).connectors.filter((item) => item.displayName === "guard"),
+      ).toMatchObject([
+        { connectorId: own, serverName: "guard" },
+        { connectorId: next, serverName: "guard_2" },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

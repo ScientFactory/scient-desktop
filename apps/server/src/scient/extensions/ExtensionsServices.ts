@@ -212,11 +212,14 @@ export interface ConnectorRuntimeShape {
       readonly pluginId: string;
       readonly displayName: string;
       readonly description: string | undefined;
-      /**
-       * Connectors this one takes the place of, removed afterwards: those of a plugin it
-       * replaces, or those an update of its own plugin drops.
-       */
+      /** Connectors of the plugin this one takes the place of; they are removed afterwards. */
       readonly replacing?: ReadonlySet<ConnectorId>;
+      /**
+       * Connectors an update of its own plugin drops, removed afterwards. They do not count against
+       * the limit. Their server names stay theirs until they are gone, so that a name never says
+       * two connectors if that removal fails.
+       */
+      readonly retiring?: ReadonlySet<ConnectorId>;
     } & (
       | {
           readonly url: string;
