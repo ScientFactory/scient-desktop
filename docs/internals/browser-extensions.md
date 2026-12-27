@@ -74,9 +74,9 @@ rules by the manifest (`access.ts`):
 - Cookies need the `cookies` permission and the site. A list holds only its sites' cookies, and it
   hears only their changes.
 - A tab's address, title and icon show with `tabs`, with the site, or with `activeTab` after the
-  person pressed the extension's button on that tab. That lasts until the tab goes to another
-  site, and coming back does not restore it. `action.openPopup()` is no press: for an extension
-  without a popup it does nothing.
+  person pressed the extension's button on that tab. That lasts until the tab shows another site
+  or an error page, and coming back does not restore it. `action.openPopup()` is no press: for an
+  extension without a popup it does nothing.
   Without one of them a tab comes without those fields, and can't be found by address or title.
 - A site the extension has is the whole site: the path of a host pattern means nothing, as in
   Chrome, and a pattern that names no port takes every port.
@@ -84,6 +84,7 @@ rules by the manifest (`access.ts`):
 - A page hears events only while it is the main page of its window and of that extension. A window
   of an extension goes on only to that extension's pages.
 - `tabs.update` sends a tab only to a web page, and an extension's window only to its own pages.
+  A popup set to any other address (`action.setPopup`) counts as no popup.
 
 A refused call answers nothing: the library logs the error in the extension's console and gives
 `undefined`.
@@ -121,8 +122,8 @@ The store's own manifest is kept in `<version>.json` beside the copy.
 The page script also keeps an offscreen document from cameras and microphones. Electron answers
 such a page through a check written for Chrome apps, and stops the whole browser when it asks which
 devices there are. There the list is empty and the request is refused; the extension's other pages
-ask the person as a web page does. An offscreen document is told by having no size and no
-`runtime.getContexts`.
+ask the person as a web page does. A page counts as an offscreen document when it has no size or
+lacks `runtime.getContexts`; in Electron 44 such a document has neither.
 
 In extension pages and workers the preload also:
 

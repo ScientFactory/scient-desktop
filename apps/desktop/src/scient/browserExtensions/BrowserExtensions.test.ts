@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 import type * as Electron from "electron";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -14,8 +15,8 @@ import { installPackage, preparedManifest, removeFolder } from "./package.ts";
 import { mayHave } from "./permissions.ts";
 import { compareVersions, storeVersions } from "./store.ts";
 
-/** A stored (uncompressed) zip, as small as one can be. */
-function zip(files: Record<string, string>) {
+/** A zip as small as one can be: files stored as they are, or deflated and said to be of some size. */
+function zip(files: Record<string, string | { packed: Buffer; size: number }>) {
   const crc = (data: Buffer) => {
     let value = ~0;
     for (const byte of data) {
@@ -27,14 +28,15 @@ function zip(files: Record<string, string>) {
   const local: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
-  for (const [name, text] of Object.entries(files)) {
-    const data = Buffer.from(text);
+  for (const [name, entry] of Object.entries(files)) {
+    const data = typeof entry === "string" ? Buffer.from(entry) : entry.packed;
     const file = Buffer.from(name);
     const shared = Buffer.alloc(26);
     shared.writeUInt16LE(20, 0);
+    if (typeof entry !== "string") shared.writeUInt16LE(8, 4);
     shared.writeUInt32LE(crc(data), 10);
     shared.writeUInt32LE(data.length, 14);
-    shared.writeUInt32LE(data.length, 18);
+    shared.writeUInt32LE(typeof entry === "string" ? data.length : entry.size, 18);
     shared.writeUInt16LE(file.length, 22);
     const head = Buffer.concat([Buffer.from("PK\x03\x04"), shared, file, data]);
     central.push(
@@ -462,6 +464,9 @@ it("opens only a package signed by the key it is named after, and unpacks it for
   // Nor two names that are one file once on a disk.
   await expect(install(zip({ ...files("1.0"), "./page.js": "2" }))).rejects.toThrow("plain name");
   await expect(install(zip({ ...files("1.0"), "a//b.js": "2" }))).rejects.toThrow("plain name");
+  // A file that is not the size it says ends the install, in whichever folder it was to go.
+  const lie = { packed: NodeZlib.deflateRawSync(Buffer.alloc(4096, "a")), size: 10 };
+  await expect(install(zip({ ...files("1.0"), "deep/down/big.js": lie }))).rejects.toThrow("bytes");
   await expect(install(zip(files("1.1")))).rejects.toThrow("store named");
   expect(await NodeFSP.readdir(folder)).toEqual([]);
 
@@ -520,6 +525,10 @@ it("reads the store's offers by id, and grants only what a manifest names", asyn
   const narrow = { host_permissions: ["https://*.example.com/*"] };
   expect(mayHave(narrow, { origins: ["https://www.example.com/*"] })).toBe(true);
   expect(mayHave(narrow, { origins: ["https://example.com.evil.test/*"] })).toBe(false);
+  // Every site is every web site, not the browser's own pages.
+  const all = { host_permissions: ["<all_urls>"] };
+  expect(mayHave(all, { origins: ["https://a.test/*", "*://*/*"] })).toBe(true);
+  expect(mayHave(all, { origins: ["chrome://settings/*"] })).toBe(false);
 
   // The store's address is sent on only to another of Google's: the download asks before it goes.
   const sentOn = (to: string) => async (_url: string, follows: (url: string) => boolean) => {

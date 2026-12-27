@@ -4,6 +4,13 @@ type Manifest = Record<string, unknown>;
 const PATTERN = /^(\*|[a-z-]+):\/\/([^/]*?)(?::(\d+|\*))?\/.*$/;
 /** What `<all_urls>` takes in. */
 const ALL_URLS = ["http", "https", "ws", "wss", "file", "ftp"];
+const PORTS: Readonly<Record<string, string>> = {
+  http: "80",
+  ws: "80",
+  https: "443",
+  wss: "443",
+  ftp: "21",
+};
 
 const coversScheme = (wide: string, scheme: string) =>
   wide === scheme || (wide === "*" && /^https?$/.test(scheme));
@@ -17,8 +24,9 @@ const coversPort = (wide: string | undefined, port: string | undefined) =>
 
 /** Whether the host pattern `wide` takes in every address of `narrow`. */
 function coversPattern(wide: string, narrow: string): boolean {
-  if (wide === "<all_urls>" || wide === narrow) return true;
+  if (wide === narrow) return true;
   const [a, b] = [PATTERN.exec(wide), PATTERN.exec(narrow)];
+  if (wide === "<all_urls>") return !!b && (b[1] === "*" || ALL_URLS.includes(b[1] ?? ""));
   if (!a || !b) return false;
   const [, wideScheme = "", wideHost = "", widePort] = a;
   const [, scheme = "", host = "", port] = b;
@@ -32,7 +40,7 @@ function coversAddress(pattern: string, address: URL): boolean {
   const scheme = address.protocol.slice(0, -1);
   if (pattern === "<all_urls>") return ALL_URLS.includes(scheme);
   const [, wideScheme = "", wideHost = "", widePort] = PATTERN.exec(pattern) ?? [];
-  const port = address.port || (/^(?:https|wss)$/.test(scheme) ? "443" : "80");
+  const port = address.port || PORTS[scheme];
   return (
     coversScheme(wideScheme, scheme) &&
     coversHost(wideHost, address.hostname) &&

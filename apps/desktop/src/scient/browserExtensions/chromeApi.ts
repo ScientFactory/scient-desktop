@@ -80,6 +80,7 @@ interface Internals {
       popup?: Popup | undefined;
       readonly actionMap: Map<string, ActionDetails & { tabs: Record<number, ActionDetails> }>;
       onUpdate(): void;
+      getPopupUrl(extensionId: string, tabId: number): string | undefined;
       activateClick(details: {
         extensionId: string;
         tabId: number;
@@ -319,6 +320,13 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   api.windows.getWindowDetails = api.windows.createWindowDetails;
   api.tabs.onActivated = () => {};
   api.browserAction.onUpdate = host.onChange;
+  // `action.setPopup` takes any address, and a popup's first page asks no one. One that is not the
+  // extension's own counts as no popup.
+  const popupUrl = api.browserAction.getPopupUrl.bind(api.browserAction);
+  api.browserAction.getPopupUrl = (extensionId, tabId) => {
+    const url = popupUrl(extensionId, tabId);
+    return ownPage(extensionId, url) ? url : undefined;
+  };
 
   /** The tabs each extension was used on, with the site each showed then. */
   const used = new Map<string, Map<number, string>>();
@@ -327,9 +335,18 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     if (!page || !site) return;
     used.set(id, (used.get(id) ?? new Map<number, string>()).set(page.id, site));
   };
+  /** The site of the page a tab shows, by the page itself: an error page or a sandboxed one has none. */
+  const shown = (guest: Electron.WebContents) => {
+    try {
+      return siteOf(guest.mainFrame.origin);
+    } catch {
+      return undefined;
+    }
+  };
   /** A tab that went on to another site is no longer the one it was used on, even back there. */
-  const leave = (tabId: number, url: string) => {
-    for (const tabs of used.values()) if (tabs.get(tabId) !== siteOf(url)) tabs.delete(tabId);
+  const leave = (guest: Electron.WebContents) => {
+    const site = shown(guest);
+    for (const tabs of used.values()) if (tabs.get(guest.id) !== site) tabs.delete(guest.id);
   };
   const askerOf = ({ id, manifest }: Electron.Extension): Asker => ({
     manifest: manifest as Record<string, unknown>,
@@ -492,7 +509,10 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       known.add(guest);
       store.emit("tab-added", guest);
       const { id } = guest;
-      guest.on("did-navigate", (_event, url) => leave(id, url));
+      guest.on("did-navigate", () => leave(guest));
+      // A page that failed to load took the place of the one before it; a load that was stopped
+      // did not.
+      guest.on("did-fail-load", () => leave(guest));
       guest.once("destroyed", () => {
         store.emit("tab-removed", id);
         for (const tabs of used.values()) tabs.delete(id);
@@ -642,7 +662,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
         api.browserAction.popup = undefined;
       }
       opening = { id, tabId, at: performance.now() };
-      use(id, { id: tab.guest.id, url: tab.guest.getURL() });
+      use(id, { id: tab.guest.id, url: shown(tab.guest) });
       // The library measures from the window's outer corner, which a maximized window on Windows
       // has off the screen; the button's place is the page's.
       const outer = tab.window.getBounds();

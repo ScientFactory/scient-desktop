@@ -240,20 +240,26 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
   ) => {
     if (current && copy) {
       const api = await current.api;
-      // Held while it loads: another profile's removal must not delete the copy under it.
-      current.starting.add(id);
       try {
-        const here = await NodeFSP.access(NodePath.join(copy.folder, "manifest.json")).then(
-          () => true,
-          () => false,
-        );
+        // Held while it loads, from the packages' turn on: a start that is deleting the other
+        // copies has finished by then, and none begins while this one is held.
+        const here = await inPackages(() => {
+          current.starting.add(id);
+          return NodeFSP.access(NodePath.join(copy.folder, "manifest.json")).then(
+            () => true,
+            () => false,
+          );
+        });
         if (here) await api.load(id, copy.folder);
         if (here || current.loaded.has(id)) await api.clearStorage(id);
       } catch (error) {
         options.warn("An extension's settings could not be cleared by itself", error);
       }
-      api.unload(id);
-      current.starting.delete(id);
+      try {
+        api.unload(id);
+      } finally {
+        current.starting.delete(id);
+      }
       current.loaded.delete(id);
       current.failed.delete(id);
     }

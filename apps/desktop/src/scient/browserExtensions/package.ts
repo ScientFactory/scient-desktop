@@ -122,15 +122,16 @@ async function unzip(archive: Buffer, folder: string) {
   /** As a disk that ignores case has them: there, a second `Manifest.json` would replace the first. */
   const taken = new Set<string>();
   const folders = new Set<string>();
-  const write = async (stream: NodeStream.Readable, name: string) => {
+  /** The file's place, with its folder there before any of it arrives. */
+  const placeFor = async (name: string) => {
     const target = NodePath.join(folder, name);
     const parent = NodePath.dirname(target);
     if (!folders.has(parent)) await NodeFSP.mkdir(parent, { recursive: true });
     folders.add(parent);
-    await asNew(
-      NodeStreamPromises.pipeline(stream, NodeFS.createWriteStream(target, { flags: "wx" })),
-    );
+    return target;
   };
+  const write = (stream: NodeStream.Readable, target: string) =>
+    asNew(NodeStreamPromises.pipeline(stream, NodeFS.createWriteStream(target, { flags: "wx" })));
   let [entries, bytes] = [0, 0];
   await new Promise<void>((resolve, reject) => {
     zip.on("error", reject);
@@ -147,15 +148,21 @@ async function unzip(archive: Buffer, folder: string) {
       const name = item.fileName.toLowerCase();
       if (taken.has(name)) return reject(new Error(TWICE));
       taken.add(name);
-      zip.openReadStream(item, (error, stream) => {
-        if (!stream) return reject(error ?? new Error("Unreadable package"));
-        const done = isRead(item.fileName)
-          ? NodeStreamConsumers.buffer(stream).then(
-              (content) => void read.set(item.fileName, content),
-            )
-          : write(stream, item.fileName);
-        done.then(() => zip.readEntry(), reject);
-      });
+      const held = isRead(item.fileName);
+      // A stream is taken up the moment it opens: it runs from then, and an error with no one
+      // listening would stop the app.
+      const open = (target: string) =>
+        zip.openReadStream(item, (error, stream) => {
+          if (!stream) return reject(error ?? new Error("Unreadable package"));
+          const done = held
+            ? NodeStreamConsumers.buffer(stream).then(
+                (content) => void read.set(item.fileName, content),
+              )
+            : write(stream, target);
+          done.then(() => zip.readEntry(), reject);
+        });
+      if (held) open("");
+      else placeFor(item.fileName).then(open, reject);
     });
     zip.readEntry();
   });
