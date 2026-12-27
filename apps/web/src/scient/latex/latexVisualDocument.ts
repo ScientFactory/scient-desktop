@@ -3241,10 +3241,9 @@ function displayMathWrapper(node: JSONContent): string {
 }
 
 /**
- * An edited display with the same wrapper keeps every byte outside its body: the opening and
- * closing lines, their spacing and line endings. Toggling numbering by the environment's star
- * changes the two stars and nothing else. Numbered and locked displays have their own
- * writers. Undefined: not this kind of change.
+ * An edited display with the same wrapper keeps every byte outside its body, or outside the two
+ * stars that toggle its numbering, and a first label goes into it as written. Numbered and locked
+ * displays have their own writers. Undefined: not this kind of change.
  */
 function patchedDisplayMathBody(
   previous: { readonly node: JSONContent; readonly source: string },
@@ -3252,6 +3251,19 @@ function patchedDisplayMathBody(
 ): string | null | undefined {
   if (previous.node.type !== "latexDisplayMath" || node.type !== "latexDisplayMath")
     return undefined;
+  const { numberingSource } = node.attrs ?? {};
+  if (typeof numberingSource === "string" && !previous.node.attrs?.numberingSource) {
+    const attrs = { ...node.attrs, tex: node.attrs!.tex, numbering: null, numberingSource: null };
+    const label = singleMathReferenceLabel(numberingSource);
+    // Only the Label field's own writing; an equation put in place of this one is kept as it is.
+    if (
+      !label ||
+      withMathReferenceLabel(latexVisualMathSource(attrs, true), label) !== numberingSource
+    )
+      return undefined;
+    const plain = patchedDisplayMathBody(previous, { ...node, attrs });
+    return (plain && withMathReferenceLabel(plain, label)) ?? undefined;
+  }
   const before = String(previous.node.attrs?.environment ?? "");
   const after = String(node.attrs?.environment ?? "");
   const star = before !== after && before.replace(/\*$/u, "") === after.replace(/\*$/u, "");
