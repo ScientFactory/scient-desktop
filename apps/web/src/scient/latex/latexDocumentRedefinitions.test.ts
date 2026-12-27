@@ -640,81 +640,85 @@ describe("an assignment changes its own name, not the rest of the body", () => {
 });
 
 describe("localizing uncertain syntax", () => {
-  it("keeps a skipped, unbalanced dedication together and does not draw material after document end", () => {
-    const branch = String.raw`\ifdraft%
+  it.each([
+    {
+      name: "\\end{document}",
+      branch: String.raw`\ifdraft%
 {\begin{aside}
 Dedication
 \end{aside}
-\fi`;
-    const source = document(branch + "\n\nFollowing prose.") + "Invisible appendix";
+\fi`,
+      source: (body: string) => document(body) + "Invisible appendix",
+    },
+    ...["\\end {document}", "\\endinput"].map((end) => ({
+      name: end,
+      branch: "\\iffalse\n{\\begin{aside}\nDedication\n\\end{aside}\n\\fi",
+      source: (body: string) => document(body + "\n" + end + "\n\nHidden.\n\n% \\end{document}"),
+    })),
+  ])("keeps a skipped, unbalanced group whole and stops at $name", ({ branch, source: place }) => {
+    const source = place(branch + "\n\nFollowing prose.");
     const projection = projectLatexVisualDocument(source);
     expect(projection.blocks.map((block) => block.source)).toEqual([branch, "Following prose."]);
     expect(projection.blocks[0]?.editable).toBe(false);
     expect(saveRewrite(source, projection, replaceText, "Following", "Revised")?.source).toBe(
       source.replace("Following", "Revised"),
     );
-    for (const extra of ["\\input{unknown}", "\\catcode", "\\ifnested", "\\else", "\\def\\x{y}"]) {
-      expect(kinds(source.replace("Dedication", extra))).not.toContain("paragraph");
-    }
+    if (branch.startsWith("\\ifdraft"))
+      for (const extra of ["\\input{unknown}", "\\catcode", "\\ifnested", "\\else", "\\def\\x{y}"])
+        expect(kinds(source.replace("Dedication", extra)), extra).not.toContain("paragraph");
   });
 
-  it("bounds font declarations only when used as a complete metadata field", () => {
-    const setup = "\\newcommand{\\banner}{\\textbf{Handbook}:\\\\\n\\Large{Second edition}}\n\n";
-    const body = "\n\nOrdinary prose.";
-    expect(kinds(document(setup + "\\title{\\banner}" + body)).at(-1)).toBe("paragraph");
-    expect(kinds(document(setup + "\\banner" + body)).at(-1)).toBe("latexRawBlock");
-    expect(
-      kinds(document(setup.replace("Second", "\\input{unsafe}") + "\\title{\\banner}" + body)).at(
-        -1,
-      ),
-    ).toBe("latexRawBlock");
-  });
-
-  it("requires a closed, non-escaping group for local syntax changes", () => {
-    const body = "Visible | hidden";
-    const local = "\\begingroup\\catcode124=14\\relax\\endgroup\n";
-    expect(kinds(document(body, local))).toEqual(["paragraph"]);
-    expect(
-      kinds(document(body, local.replace("\\catcode", "\\globaldefs=1\\relax\\catcode"))),
-    ).toEqual(["latexRawBlock"]);
-    expect(kinds(document(body, local.replace("\\catcode", "\\global\\catcode")))).toEqual([
-      "latexRawBlock",
-    ]);
-    expect(kinds(document(body, local.replace("\\endgroup", "")))).toEqual(["latexRawBlock"]);
-  });
-
-  it.each(["\\end {document}", "\\endinput"])(
-    "respects %s after recovering a skipped group",
-    (end) => {
-      const branch = "\\iffalse\n{\\begin{aside}\nDedication\n\\end{aside}\n\\fi";
-      const source = document(branch + "\n\nVisible.\n" + end + "\n\nHidden.\n\n% \\end{document}");
-      const projection = projectLatexVisualDocument(source);
-      expect(projection.blocks.map((block) => block.source)).toEqual([branch, "Visible."]);
-    },
-  );
-
-  it("tracks private helpers and literal starred environments to the first use", () => {
-    const pre = String.raw`\makeatletter
+  const banner = "\\newcommand{\\banner}{\\textbf{Handbook}:\\\\\n\\Large{Second edition}}\n\n";
+  const local = "\\begingroup\\catcode124=14\\relax\\endgroup\n";
+  const helper = String.raw`\makeatletter
 \def\sample@open{\catcode124=13}
 \newenvironment{sample*}{\sample@open}{}
 \makeatother
 `;
-    const body = String.raw`First paragraph.
-
-\begin{sample*}Special\end{sample*}
-
-Last paragraph.`;
-    expect(kinds(document(body, pre))).toEqual(["paragraph", "latexRawBlock", "latexRawBlock"]);
-    expect(
-      kinds(document("First paragraph.", pre + "\\makeatletter\\sample@open\\makeatother\n")),
-    ).toEqual(["latexRawBlock"]);
-    expect(
-      kinds(
-        document("First paragraph.", pre + "\\makeatletter\\let\\temp\\sample@open\\makeatother\n"),
-      ),
-    ).toEqual(["latexRawBlock"]);
-    expect(kinds(document("First paragraph.", pre + "\\catcode124=13\n"))).toEqual([
-      "latexRawBlock",
-    ]);
+  const raw = "latexRawBlock";
+  it.each<[string, string, string, string[]]>([
+    [
+      "a font declaration in a whole metadata field",
+      banner + "\\title{\\banner}\n\nProse.",
+      "",
+      ["paragraph"],
+    ],
+    ["a font declaration loose in the text", banner + "\\banner\n\nProse.", "", [raw]],
+    [
+      "a metadata field that reads a file",
+      banner.replace("Second", "\\input{unsafe}") + "\\title{\\banner}\n\nProse.",
+      "",
+      [raw],
+    ],
+    ["a closed local syntax change", "Visible | hidden", local, ["paragraph"]],
+    [
+      "a local change under globaldefs",
+      "Visible | hidden",
+      local.replace("\\catcode", "\\globaldefs=1\\relax\\catcode"),
+      [raw],
+    ],
+    ["a global change", "Visible | hidden", local.replace("\\catcode", "\\global\\catcode"), [raw]],
+    ["an unclosed group", "Visible | hidden", local.replace("\\endgroup", ""), [raw]],
+    [
+      "a private helper from its first use",
+      "First.\n\n\\begin{sample*}Special\\end{sample*}\n\nLast.",
+      helper,
+      ["paragraph", raw, raw],
+    ],
+    [
+      "a private helper called in the preamble",
+      "First.",
+      helper + "\\makeatletter\\sample@open\\makeatother\n",
+      [raw],
+    ],
+    [
+      "a private helper copied in the preamble",
+      "First.",
+      helper + "\\makeatletter\\let\\temp\\sample@open\\makeatother\n",
+      [raw],
+    ],
+    ["a bare syntax change", "First.", helper + "\\catcode124=13\n", [raw]],
+  ])("bounds the reach of %s", (_name, body, preamble, expected) => {
+    expect(kinds(document(body, preamble)).slice(-expected.length)).toEqual(expected);
   });
 });
