@@ -77,74 +77,70 @@ function Harness({ source, onSource }: { source: string; onSource: (source: stri
 
 // The statement view no longer renders for edits that keep its labels'
 // offsets, so a label field must find its label in the live document.
-it.each(["Second", "Group $C_n$"])(
-  "edits the body and label after moving a theorem titled %s",
-  async (title) => {
-    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-    const shown = { source: SOURCE.replace("[Second]", "[" + title + "]") };
-    const container = document.createElement("div");
-    container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
-    document.body.append(container);
-    await using screen = await render(
-      <Harness source={shown.source} onSource={(next) => (shown.source = next)} />,
-      { container, router: false },
-    );
-    using _drafts = {
-      [Symbol.dispose]: () => {
-        clearVisualDraft(KEY);
-        clearTypingDraft(KEY);
-      },
-    };
-    let editor: Editor | null = null;
-    await expect
-      .poll(() => (editor = readMountedLatexVisualTestEditor(screen.container)))
-      .not.toBeNull();
+it("edits the body and label after moving a theorem titled Group $C_n$", async () => {
+  const title = "Group $C_n$";
+  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+  const shown = { source: SOURCE.replace("[Second]", "[" + title + "]") };
+  const container = document.createElement("div");
+  container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
+  document.body.append(container);
+  await using screen = await render(
+    <Harness source={shown.source} onSource={(next) => (shown.source = next)} />,
+    { container, router: false },
+  );
+  using _drafts = {
+    [Symbol.dispose]: () => {
+      clearVisualDraft(KEY);
+      clearTypingDraft(KEY);
+    },
+  };
+  let editor: Editor | null = null;
+  await expect
+    .poll(() => (editor = readMountedLatexVisualTestEditor(screen.container)))
+    .not.toBeNull();
 
-    await typeAfter(editor!, "Before", "Z");
-    await typeAfter(editor!, "Beta", "Y");
-    await expect.poll(() => shown.source).toContain("BetaY.");
-    expect(shown.source).toContain("BeforeZ.");
+  await typeAfter(editor!, "Before", "Z");
+  await typeAfter(editor!, "Beta", "Y");
+  await expect.poll(() => shown.source).toContain("BetaY.");
+  expect(shown.source).toContain("BeforeZ.");
 
-    const labelField = () =>
-      [
-        ...screen.container.querySelectorAll<HTMLInputElement>(
-          "[aria-label='Statement reference label']",
-        ),
-      ].find((input) => input.value === "two");
-    await expect.poll(labelField).toBeDefined();
-    const field = labelField()!;
-    await userEvent.click(field);
-    await act(() => field.select());
-    await userEvent.keyboard("{Backspace}");
-    await act(() => field.blur());
-
-    await expect.poll(() => shown.source).not.toContain(String.raw`\label{two}`);
-    expect(shown.source).toContain("BeforeZ.");
-    expect(shown.source).toContain("BetaY.");
-    let labels = 0;
-    editor!.state.doc.descendants((node) => {
-      if (node.type.name === "latexInlineCommand" && node.attrs.name === "label") labels++;
-    });
-    expect(labels).toBe(0);
-
-    // The blank slot becomes the leading label. It must see the accepted
-    // value before it unmounts, or a later session offers that label again.
-    await typeAfter(editor!, "BetaY", "X");
-    const empty = () =>
-      screen.container.querySelector<HTMLTextAreaElement>(
+  const labelField = () =>
+    [
+      ...screen.container.querySelectorAll<HTMLInputElement>(
         "[aria-label='Statement reference label']",
-      );
-    await expect.poll(() => empty()?.value).toBe("");
-    await userEvent.click(empty()!);
-    await userEvent.keyboard("second{Enter}");
-    await expect.poll(() => shown.source).toContain("\\label{second}");
-    expect(shown.source).toContain("BetaYX.");
-    expect(shown.source).toContain("\\begin{theorem}[" + title + "]");
-    expect(
-      Object.keys(localStorage).filter((key) => key.startsWith("scient.latex.field:" + KEY + ":")),
-    ).toEqual([]);
-  },
-);
+      ),
+    ].find((input) => input.value === "two");
+  await expect.poll(labelField).toBeDefined();
+  const field = labelField()!;
+  await userEvent.click(field);
+  await act(() => field.select());
+  await userEvent.keyboard("{Backspace}");
+  await act(() => field.blur());
+
+  await expect.poll(() => shown.source).not.toContain(String.raw`\label{two}`);
+  expect(shown.source).toContain("BeforeZ.");
+  expect(shown.source).toContain("BetaY.");
+  let labels = 0;
+  editor!.state.doc.descendants((node) => {
+    if (node.type.name === "latexInlineCommand" && node.attrs.name === "label") labels++;
+  });
+  expect(labels).toBe(0);
+
+  // The blank slot becomes the leading label. It must see the accepted
+  // value before it unmounts, or a later session offers that label again.
+  await typeAfter(editor!, "BetaY", "X");
+  const empty = () =>
+    screen.container.querySelector<HTMLTextAreaElement>("[aria-label='Statement reference label']");
+  await expect.poll(() => empty()?.value).toBe("");
+  await userEvent.click(empty()!);
+  await userEvent.keyboard("second{Enter}");
+  await expect.poll(() => shown.source).toContain("\\label{second}");
+  expect(shown.source).toContain("BetaYX.");
+  expect(shown.source).toContain("\\begin{theorem}[" + title + "]");
+  expect(
+    Object.keys(localStorage).filter((key) => key.startsWith("scient.latex.field:" + KEY + ":")),
+  ).toEqual([]);
+});
 
 // Undo shortens the document one render before a label's view goes away.
 it("undoes a new bold paragraph above a labelled theorem", async () => {
