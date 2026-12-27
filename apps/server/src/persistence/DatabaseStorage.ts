@@ -275,14 +275,13 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  // Succeeds with whether the pass stopped at the page limit.
-  const reclaimPass = Effect.suspend(() => {
+  const reclaim = Effect.suspend(() => {
     let reclaimed = 0;
     let heldMs = 0;
     let batchSize = RECLAIM_MIN_BATCH_SIZE;
     return Effect.gen(function* () {
       const { incrementalVacuum, pageSize } = yield* readLayout;
-      if (!incrementalVacuum) return false;
+      if (!incrementalVacuum) return;
       const pages = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
       const free = pages[0]?.freelist_count ?? 0;
       const backlog = free * pageSize >= DATABASE_COMPACTION_RECOMMENDED_BYTES;
@@ -322,14 +321,11 @@ const make = Effect.gen(function* () {
           if (yield* walOverLimit) break;
         }
       }
-      return !backlog && reclaimed >= RECLAIM_PAGES_PER_PASS;
     }).pipe(
       Effect.ensuring(
         Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
       ),
-      Effect.catch((cause) =>
-        Effect.logWarning("Database space reclamation failed", { cause }).pipe(Effect.as(false)),
-      ),
+      Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
       // The pass owns the span; tracing each batch floods the server trace.
       Effect.withTracerEnabled(false),
       Effect.withSpan("DatabaseStorage.reclaim"),
@@ -681,7 +677,7 @@ const make = Effect.gen(function* () {
   );
 
   return DatabaseStorage.of({
-    reclaim: Effect.asVoid(reclaimPass),
+    reclaim,
     optimizeHistory,
     status: SubscriptionRef.changes(statusRef),
     requestReclaim,

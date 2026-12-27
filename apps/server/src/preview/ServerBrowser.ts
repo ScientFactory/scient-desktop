@@ -851,7 +851,9 @@ const make = Effect.gen(function* () {
 
   /** Recording starts still finding their tab, which takes a while when its page is reopening. */
   const startsFindingTab = new Set<{
-    readonly request: PreviewAutomationRequest;
+    // SCIENT-FORK: A different session of this thread can stop the same tab.
+    readonly threadId: string;
+    readonly tabId: string | undefined;
     readonly found: Promise<ServerTab>;
   }>();
 
@@ -4001,6 +4003,10 @@ const make = Effect.gen(function* () {
   };
   // SCIENT-FORK:END
 
+  // SCIENT-FORK: Record the same implicit target requireTab picks before a handoff can change it.
+  const recordingTabId = (request: PreviewAutomationRequest) =>
+    request.tabId ?? latestThreadTab(request.threadId, request.agentSessionId)?.tabId;
+
   const runOperation = async (
     request: PreviewAutomationRequest,
     deadlineMs: number,
@@ -4272,22 +4278,29 @@ const make = Effect.gen(function* () {
               "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
             reason: "tabRequired",
           });
-        // A start that came first joins its tab's queue before this stop looks for it.
+        // SCIENT-FORK:START — Any agent of the thread may stop a recording. Only wait for
+        // starts in other tabs when falling back to the thread's sole recording.
+        const targetTabId = recordingTabId(request);
+        const target =
+          targetTabId === undefined ? undefined : tabs.get(tabKey(request.threadId, targetTabId));
         const earlierStarts = [...startsFindingTab].filter(
-          (start) =>
-            // SCIENT-FORK:START — any agent of the thread may stop a recording in its tabs.
-            start.request.threadId === request.threadId &&
-            // SCIENT-FORK:END
-            (!request.tabIdExplicit || start.request.tabId === request.tabId),
+          (start) => start.threadId === request.threadId,
         );
-        for (const start of earlierStarts) await start.found.catch(Function.constVoid);
+        const matching = earlierStarts.filter((start) => start.tabId === targetTabId);
+        const fallback =
+          !request.tabIdExplicit &&
+          !target?.recording &&
+          !target?.pendingRecordingStarts &&
+          !matching.length;
+        // A start that came first joins its tab's queue before this stop looks for it.
+        for (const start of fallback ? earlierStarts : matching)
+          await start.found.catch(Function.constVoid);
+        // SCIENT-FORK:END
         const recordings = [...tabs.values()].filter(
           (candidate) =>
             candidate.threadId === request.threadId &&
             (candidate.recording || candidate.pendingRecordingStarts > 0),
         );
-        const targetTabId =
-          request.tabId ?? latestThreadTab(request.threadId, request.agentSessionId)?.tabId;
         const tab =
           recordings.find((candidate) => candidate.tabId === targetTabId) ??
           (!request.tabIdExplicit && recordings.length === 1 ? recordings[0] : undefined);
@@ -4313,14 +4326,17 @@ const make = Effect.gen(function* () {
     const signInRead = request.scientSignIn === true && signInObservation(request);
     const signInInspection = signInRead && request.operation === "evaluate";
     const found = requireTab(request, deadlineMs, signInInspection);
+    const start =
+      request.operation === "recordingStart"
+        ? { threadId: request.threadId, tabId: recordingTabId(request), found }
+        : undefined;
+    if (start) startsFindingTab.add(start);
     // SCIENT-FORK:END
-    const start = { request, found };
-    if (request.operation === "recordingStart") startsFindingTab.add(start);
     let tab: ServerTab;
     try {
       tab = await found;
     } finally {
-      startsFindingTab.delete(start);
+      if (start) startsFindingTab.delete(start);
     }
     // SCIENT-FORK:START
     const assertCurrent = writeGuard(tab, request);

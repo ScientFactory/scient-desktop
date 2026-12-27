@@ -70,6 +70,7 @@ export function firstListedModel(
         .filter(
           (model) =>
             !model.isLegacy &&
+            // SCIENT-FORK: a listed model may be unavailable on this account.
             !model.unavailableReason &&
             (model.isCustom || !hidden.has(model.slug)),
         )

@@ -36,16 +36,20 @@ import { OTHER_UPDATES_TONE } from "./otherUpdatesTone";
 /** How long the finished check stays before the circle steps aside. */
 const OTHER_UPDATES_DONE_VISIBLE_MS = 2_500;
 
-const CIRCLE_LABELS: Record<OtherUpdatesCircleState, string> = {
+type CircleState = OtherUpdatesCircleState | "skipped";
+
+const CIRCLE_LABELS: Record<CircleState, string> = {
   idle: msg("Other updates available"),
   updating: msg("Other updates in progress"),
   failed: msg("Other update failed"),
+  skipped: msg("Server update skipped"),
   done: msg("Other updates done"),
 };
 
-const CIRCLE_TONES: Record<OtherUpdatesCircleState, string> = {
+const CIRCLE_TONES: Record<CircleState, string> = {
   idle: OTHER_UPDATES_TONE,
   updating: OTHER_UPDATES_TONE,
+  skipped: OTHER_UPDATES_TONE,
   failed:
     "bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-400/22 dark:text-red-300 dark:hover:bg-red-400/30",
   done: "bg-green-100 text-green-700 dark:bg-green-400/20 dark:text-green-300",
@@ -330,7 +334,7 @@ export function SidebarOtherUpdates({
   const [asking, setAsking] = useState<string | null>(null);
   const { rows, forget, stoppedThreads, busy } = updates;
   // A server that refused this release has no Update button. Keep its reason reachable.
-  const circle = updates.circle ?? (report.hasRefusedServer ? "failed" : null);
+  const circle = updates.circle ?? (report.hasRefusedServer ? "skipped" : null);
   const doneKeys = rows.flatMap(({ item, state }) => (state.status === "done" ? [item.key] : []));
   const finishedKey = circle === "done" && !open ? doneKeys.join("\n") : null;
 
@@ -414,7 +418,7 @@ export function SidebarOtherUpdates({
         }
       >
         {circle === "updating" ? <ProgressRing large={placement === "rail"} /> : null}
-        {circle === "failed" ? (
+        {circle === "failed" || circle === "skipped" ? (
           <ExclamationGlyph />
         ) : circle === "done" ? (
           <CheckIcon aria-hidden="true" className="size-3" strokeWidth={2.75} />
