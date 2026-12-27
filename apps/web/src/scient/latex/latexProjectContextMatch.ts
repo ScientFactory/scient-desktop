@@ -14,7 +14,7 @@ function ordered(a: readonly string[], b: readonly string[]) {
 // Equal assembled text need not mean equal bindings. Author file identities
 // and same-directory rename continuity are checked by keepsEditorSnapshot.
 // Only compare occurrence structure and the extra declaration dependencies here.
-export function sameScientTeXContext(before: Context, after: Context) {
+export function sameLatexProjectContext(before: Context, after: Context) {
   const a = before.document,
     b = after.document,
     x = before.context,

@@ -1,5 +1,3 @@
-import { liveEnabled } from "./scientTeXSchedule";
-import { literalCounterCommands, rawCounterEffect } from "./scientTeXRawCounters";
 import type { JSONContent } from "@tiptap/core";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
@@ -579,30 +577,6 @@ function equationReferences(
       headingsReliable =
       footnotesReliable =
         false;
-  const advanceStatement = (declaration: LatexEnvironmentDeclaration | undefined) => {
-    let number: string | null = null;
-    if (declaration?.counter) {
-      const counterScope =
-        declaration.within === "chapter"
-          ? chapterLabel()
-          : declaration.within === "section"
-            ? `${chapterPrefix()}${latexCounterLabel(section, appendix && documentClass === "article" ? "Alph" : "arabic")}`
-            : "";
-      const current = statementCounters.get(declaration.counter);
-      const value = current?.scope === counterScope ? current.value + 1 : 1;
-      statementCounters.set(declaration.counter, { value, scope: counterScope });
-      if (statementsReliable && !(documentClass === "article" && declaration.within === "chapter"))
-        number = `${counterScope ? `${counterScope}.` : ""}${value}`;
-    }
-    return number;
-  };
-  const inspectRaw = liveEnabled();
-  let literalCommands: Set<string> | undefined;
-  const statementNames = new Set(
-    [...declarations.environments]
-      .filter(([, declaration]) => declaration.counter)
-      .map(([name]) => name),
-  );
   const bySourceId = new Map<string, number>();
   doc.forEach((node, position) => {
     if (node.attrs.sourceId != null) bySourceId.set(String(node.attrs.sourceId), position);
@@ -783,29 +757,7 @@ function equationReferences(
         });
     }
     if (node.type.name === "latexRawBlock" && String(node.attrs.raw ?? "").includes("\\")) {
-      // Preserve only independent counters through recognized opaque floats.
-      // Unsupported commands still invalidate all subsequent numbering.
-      const effect = inspectRaw
-        ? rawCounterEffect(
-            latexWithoutComments(String(node.attrs.raw)),
-            statementNames,
-            (literalCommands ??= literalCounterCommands(preamble)),
-          )
-        : null;
-      if (!effect) headingsReliable = statementsReliable = false;
-      if (effect?.statement) {
-        const declaration = declarations.environments.get(effect.statement);
-        const number = advanceStatement(declaration);
-        if (effect.label && declaration) {
-          addLabel(effect.label, {
-            position,
-            row: 0,
-            number,
-            kind: "statement",
-            title: declaration.title,
-          });
-        }
-      }
+      headingsReliable = statementsReliable = false;
       reliable = false;
       tablesReliable = false;
       figuresReliable = false;
@@ -1017,7 +969,23 @@ function equationReferences(
     if (node.type.name === "latexScientific" && !node.attrs.layout) {
       const environment = String(node.attrs.environment);
       const declaration = declarations.environments.get(environment);
-      const number = advanceStatement(declaration);
+      let number: string | null = null;
+      if (declaration?.counter) {
+        const counterScope =
+          declaration.within === "chapter"
+            ? chapterLabel()
+            : declaration.within === "section"
+              ? `${chapterPrefix()}${latexCounterLabel(section, appendix && documentClass === "article" ? "Alph" : "arabic")}`
+              : "";
+        const current = statementCounters.get(declaration.counter);
+        const value = current?.scope === counterScope ? current.value + 1 : 1;
+        statementCounters.set(declaration.counter, { value, scope: counterScope });
+        if (
+          statementsReliable &&
+          !(documentClass === "article" && declaration.within === "chapter")
+        )
+          number = `${counterScope ? `${counterScope}.` : ""}${value}`;
+      }
       const title = declaration?.title ?? environment[0]!.toUpperCase() + environment.slice(1);
       result.statements.set(position, {
         title,

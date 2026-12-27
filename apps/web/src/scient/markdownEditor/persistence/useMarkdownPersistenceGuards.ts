@@ -2,7 +2,6 @@ import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects"
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useSyncExternalStore } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
-import { documentViewSubscription } from "./documentViewNotifications";
 
 import { filesWithNoticeWithoutChoice } from "../../fileSurfaces/fileNoticeWithoutChoice";
 import type { PendingSurfaceDepartureOptions } from "../../fileSurfaces/usePendingSurfaceDeparture";
@@ -116,24 +115,16 @@ export function createMarkdownPersistenceGuards(input: {
   return { ...snapshot, departureOptions };
 }
 
-// Keep panel subscription identity stable for the lifetime of its registry.
-export function createGuardSource(
-  registry: GuardRegistry & Pick<typeof markdownPersistenceRegistry, "subscribe">,
-) {
-  return { registry, subscribeToPanel: documentViewSubscription(registry.subscribe) };
-}
-
-const defaultSource = createGuardSource(markdownPersistenceRegistry);
+type GuardSource = GuardRegistry & Pick<typeof markdownPersistenceRegistry, "subscribe">;
 const noSubscription = () => () => {};
 
 export function useSelectedFilePending(
   workspace: WorkspaceIdentity,
   id: string | null,
-  source = defaultSource,
+  registry: GuardSource = markdownPersistenceRegistry,
 ) {
-  const { registry, subscribeToPanel } = source;
   return useSyncExternalStore(
-    id === null ? noSubscription : subscribeToPanel,
+    id === null ? noSubscription : registry.subscribe,
     () =>
       id !== null &&
       registry
@@ -149,8 +140,7 @@ export function useSelectedFilePending(
 // Chat displays attention and needs to know which files save quietly. Its
 // rendered pending set contains generic files only. The live getters above
 // always include document drafts, even before a render or during a flush.
-function useGuardFiles(observePending: boolean, source: typeof defaultSource) {
-  const { registry, subscribeToPanel } = source;
+function useGuardFiles(observePending: boolean, registry: GuardSource) {
   const membership = useSyncExternalStoreWithSelector(
     registry.subscribe,
     registry.getSnapshot,
@@ -167,10 +157,8 @@ function useGuardFiles(observePending: boolean, source: typeof defaultSource) {
         );
       }),
   );
-  // Only panel presentation waits for local Ink paint. Membership, attention
-  // and queued departures observe the unwrapped registry.
   const panel = useSyncExternalStore(
-    observePending ? subscribeToPanel : noSubscription,
+    observePending ? registry.subscribe : noSubscription,
     () => (observePending ? registry.getSnapshot() : null),
     () => (observePending ? registry.getSnapshot() : null),
   );
@@ -184,10 +172,9 @@ export function useMarkdownPersistenceGuards(
     readonly genericPendingIds: ReadonlySet<string>;
     readonly onAttention?: (surfaceId: string) => void;
   },
-  source = defaultSource,
+  registry: GuardSource = markdownPersistenceRegistry,
 ) {
-  const { registry } = source;
-  const files = useGuardFiles(input.observePending !== false, source);
+  const files = useGuardFiles(input.observePending !== false, registry);
   return createMarkdownPersistenceGuards({
     files,
     subscribeToPending: registry.subscribe,
@@ -203,10 +190,9 @@ export function useMarkdownPersistenceNavigationGuards(
     readonly genericPendingByWorkspace: ReadonlyMap<string, ReadonlySet<string>>;
     readonly onAttention?: (surfaceId: string) => void;
   },
-  source = defaultSource,
+  registry: GuardSource = markdownPersistenceRegistry,
 ) {
-  const { registry } = source;
-  const files = useGuardFiles(false, source);
+  const files = useGuardFiles(false, registry);
   return createMarkdownPersistenceGuards({
     files,
     subscribeToPending: registry.subscribe,

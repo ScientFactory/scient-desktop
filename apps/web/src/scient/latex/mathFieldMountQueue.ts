@@ -1,5 +1,5 @@
 import { afterLatexInputQuiet, latexInputQuietDelay } from "./latexInputPriority";
-import { COMPOSER_PROGRESS_MS, COMPOSER_QUIET_MS } from "./scientTeXSchedule";
+import { COMPOSER_PROGRESS_MS, COMPOSER_QUIET_MS } from "./latexInputTiming";
 import { mathReadingPriority, mathReadingPriorityRevision } from "./mathReadingPriority";
 
 type Mount = () => void;

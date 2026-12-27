@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { assembleLatexProject } from "./latexProjectContext";
 import { planVisualProjectEdit } from "./latexProjectVisual";
-import { sameScientTeXContext } from "./scientTeXContext";
+import { sameLatexProjectContext } from "./latexProjectContextMatch";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 
 function make(chapter = "Alpha", style = "\\newcommand{\\foo}{Foo}", revision = "1") {
@@ -30,15 +30,15 @@ function make(chapter = "Alpha", style = "\\newcommand{\\foo}{Foo}", revision = 
 }
 it("invalidates declaration revisions, negative lookups and remapped occurrences", () => {
   const a = make();
-  expect(sameScientTeXContext(a, make())).toBe(true);
+  expect(sameLatexProjectContext(a, make())).toBe(true);
   expect(a.context.paths).toContain("local.sty");
-  expect(sameScientTeXContext(a, make(undefined, undefined, "2"))).toBe(false);
-  expect(sameScientTeXContext(a, make(undefined, "\\newcommand{\\foo}{Bar}"))).toBe(false);
-  expect(sameScientTeXContext(a, { ...a, context: { ...a.context, absent: ["other.sty"] } })).toBe(
-    false,
-  );
+  expect(sameLatexProjectContext(a, make(undefined, undefined, "2"))).toBe(false);
+  expect(sameLatexProjectContext(a, make(undefined, "\\newcommand{\\foo}{Bar}"))).toBe(false);
   expect(
-    sameScientTeXContext(a, {
+    sameLatexProjectContext(a, { ...a, context: { ...a.context, absent: ["other.sty"] } }),
+  ).toBe(false);
+  expect(
+    sameLatexProjectContext(a, {
       ...a,
       document: {
         ...a.document,

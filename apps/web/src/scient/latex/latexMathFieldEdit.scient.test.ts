@@ -1,5 +1,9 @@
 import { expect, it } from "vite-plus/test";
 import { narrowMathFieldEdit } from "./latexMathFieldEdit";
+import {
+  applyLatexVisualDocumentChange,
+  projectLatexVisualDocument as parse,
+} from "./latexVisualDocument";
 
 it("maps a braced fraction inside a repeated alignment and checks the entire old grid", () => {
   const source = "x &= \\frac{1}{2} \\\\\n y &= \\frac{1}{2}";
@@ -61,4 +65,17 @@ it("keeps both levels of the authored numeric fraction across inner expansion an
   expect(
     narrowMathFieldEdit(pair, "\\frac{\\frac12}{\\frac12}", "\\frac{\\frac12}{\\frac{1}{27}}"),
   ).toBe("\\frac{\\frac{1}{2}}{\\frac{1}{27}}");
+});
+
+it("keeps nested braces and a single physical digit edit", () => {
+  const source = "Earlier.\n\nThe text\n\\[\n  T_n = \\frac{n}{\\frac{3}{2}}.\n\\]\n\nLater.";
+  const doc = parse(source);
+  const next = structuredClone(doc.content);
+  const math = next.content!.find((n) => n.type === "latexDisplayMath")!;
+  const before = "T_{n}=\\frac{n}{\\frac{3}{2}}.";
+  math.attrs!.tex = narrowMathFieldEdit(math.attrs!.tex, before, before.replace("{2}", "{27}"));
+  expect(math.attrs!.tex).toContain("{27}");
+  expect(applyLatexVisualDocumentChange(source, doc, next)?.source).toBe(
+    source.replace("{2}", "{27}"),
+  );
 });

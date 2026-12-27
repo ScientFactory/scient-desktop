@@ -35,10 +35,7 @@ import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { scheduleMathFieldMount } from "./mathFieldMountQueue";
 import { observeMathReadingPriority } from "./mathReadingPriority";
 import { retainMathField } from "./mathFieldPool";
-import { mathBookmark, type MathBookmark, type MathEditSelection } from "./mathFieldHistory";
 import { captureMathField, restoreMathField, type MathFieldSnapshot } from "./mathFieldSnapshot";
-import { observeResize } from "~/lib/observeResize";
-import { liveEnabled } from "./scientTeXSchedule";
 import { refreshMathFieldAccessibleLabel } from "./mathFieldAccessibility";
 import {
   installMathReadingPreview,
@@ -91,7 +88,6 @@ import {
   mathCellRectangle,
   mathLeftCellBoundary,
   mathRightCellBoundary,
-  mathEditingScopes,
   mathSelectionAtOffset,
   mathSelectionPoint,
   mathSelectionEndpoints,
@@ -118,7 +114,6 @@ MathfieldElement.computeEngine = null;
 export interface LatexMathFieldHandle {
   readonly focus: () => void;
   readonly flush: () => boolean;
-  readonly syncHistory: (value: string) => void;
   readonly getSource: () => string;
   readonly isEmpty: () => boolean;
   readonly clearSelection: () => void;
@@ -165,12 +160,7 @@ export const LatexMathField = forwardRef<
       baseline: string,
       /** The runs of `baseline`'s tokens the user's inputs kept, when known. */
       kept: LatexKeptRuns | null,
-      selection?: MathEditSelection,
     ) => { readonly accepted: boolean; readonly value: string };
-    readonly historySelection?: (
-      field: MathfieldElement,
-      signature: string,
-    ) => MathfieldElement["selection"] | undefined;
     readonly onFocus: () => void;
     readonly onContextChange?: (context: MathArrayContext | null) => void;
     readonly onFormattingChange?: (state: string) => void;
@@ -191,7 +181,6 @@ export const LatexMathField = forwardRef<
     disabled,
     display,
     editing,
-    historySelection,
     onChange,
     onFocus,
     onContextChange,
@@ -234,12 +223,6 @@ export const LatexMathField = forwardRef<
   const currentConfiguration = useRef({ value, display, disabled });
   const baseMacros = useRef<MacroDictionary>({});
   const appliedMacroSignature = useRef("");
-  const editStart = useRef<MathBookmark | null>(null);
-  const takeSelection = useRef(historySelection);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Expose the committed selection to MathLive history.
-  useLayoutEffect(() => {
-    takeSelection.current = historySelection;
-  }, [historySelection]);
   const displayMode = useRef(display);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring macros and configuration for the imperative math field to read
   useLayoutEffect(() => {
@@ -266,7 +249,6 @@ export const LatexMathField = forwardRef<
       completionContext.current.source,
       currentConfiguration.current.value,
     );
-  const syncValue = useRef<(next: string) => void>(() => {});
   const journalKey = useRef(draftKey);
   // An in-place rename moves where drafts are kept. A field with unsaved input
   // keeps its key until that input is published (a rename waits for it anyway).
@@ -350,12 +332,6 @@ export const LatexMathField = forwardRef<
         // Unopened reading previews have no input to publish. A document save
         // must never initialize every formula just to ask whether it is dirty.
         return flush.current();
-      },
-      syncHistory: (next) => {
-        // A key and Undo can commit in one React batch. In that case the
-        // value prop never changes, but the native field already did.
-        if (field.current && !dirty.current && field.current.mode !== "latex")
-          syncValue.current(next);
       },
       getSource: () =>
         field.current && (dirty.current || field.current.mode === "latex")
@@ -582,12 +558,7 @@ export const LatexMathField = forwardRef<
       dirty.current = recovered !== lastAcknowledged.current;
       // A recovered draft's edits have no known place.
       edits.current = dirty.current ? { spelling: "", kept: null } : null;
-      editStart.current = null;
-      if (!dirty.current) {
-        baseline.current = fieldSource(math);
-        const bookmark = takeSelection.current?.(math, appliedMacroSignature.current);
-        if (bookmark) applyMathSelection(math, bookmark);
-      }
+      if (!dirty.current) baseline.current = fieldSource(math);
       refreshMathFieldAccessibleLabel(math);
       reportDraft(draftId, dirty.current);
       math.smartFence = true;
@@ -725,17 +696,8 @@ export const LatexMathField = forwardRef<
         const previousAcknowledged = lastAcknowledged.current;
         const returnedToBaseline = source === baseline.current;
         const kept = edits.current?.spelling === source ? edits.current.kept : null;
-        const start = editStart.current;
-        const result = change.current(
-          source,
-          baseline.current,
-          kept,
-          start && start.signature === appliedMacroSignature.current
-            ? { before: start, after: mathBookmark(math, start.signature) }
-            : undefined,
-        );
+        const result = change.current(source, baseline.current, kept);
         if (result.accepted) {
-          editStart.current = null;
           lastAcknowledged.current = result.value;
           baseline.current = source;
           edits.current = null;
@@ -767,8 +729,6 @@ export const LatexMathField = forwardRef<
         selectionContinuation = null;
         refreshFormatting.current();
         revealCaret();
-        // A delayed notification for a flushed key can arrive after Undo.
-        if (announceSlot && !dirty.current && fieldSource(math) === baseline.current) return;
         dirty.current = true;
         reportDraft(draftId, true);
         publication.schedule(publish);
@@ -777,9 +737,6 @@ export const LatexMathField = forwardRef<
       // keys since. Its range is read here and what it changed right after the edit.
       const beforeInput = (event: InputEvent) => {
         const spelling = fieldSource(math);
-        // Notifications may trail several keys. Preserve the range before the edit.
-        if (announceSlot && takeSelection.current && spelling === baseline.current)
-          editStart.current = mathBookmark(math, appliedMacroSignature.current);
         const place = mathInputPlace(
           math,
           event.inputType,
@@ -872,35 +829,7 @@ export const LatexMathField = forwardRef<
         // between math and text slots changes mode without editing the source.
         if (completedCommand) queueMicrotask(input);
       };
-      const announceSlot = liveEnabled();
-      const describeSlot = () => {
-        if (!announceSlot || !math.isConnected) return;
-        const path = mathEditingScopes(math)
-          .filter((scope) => scope.kind === "slot" || scope.kind === "cell")
-          .map((scope) => scope.label);
-        const exit = m(msg("Escape to leave the equation"));
-        const description = [...path, exit].join(". ");
-        const sink = math.shadowRoot?.querySelector(".ML__keyboard-sink");
-        for (const target of [math, sink]) {
-          if (target && target.getAttribute("aria-description") !== description)
-            target.setAttribute("aria-description", description);
-        }
-      };
-      // MathLive sometimes clears the spoken label for aligned arrays.
-      // Preserve its speech whenever present, including after later edits.
-      const sink = math.shadowRoot?.querySelector(".ML__keyboard-sink");
-      const ensureLabel = () => {
-        const label = math.getAttribute("aria-label");
-        if (label && sink && !sink.getAttribute("aria-label")?.trim()) {
-          sink.setAttribute("aria-label", label);
-        }
-      };
-      const speech = announceSlot && sink ? new MutationObserver(ensureLabel) : null;
-      if (speech && sink)
-        speech.observe(sink, { attributes: true, attributeFilter: ["aria-label"] });
       const focused = () => {
-        if (speech) ensureLabel();
-        describeSlot();
         lease?.touch();
         if (!math.readOnly) {
           mathViewport.setEditing(currentConfiguration.current.display);
@@ -1050,7 +979,6 @@ export const LatexMathField = forwardRef<
       } | null = null;
       let pointerResult: MathfieldElement["selection"] | null = null;
       const selectionChanged = () => {
-        describeSlot();
         refreshFormatting.current();
         revealCaret();
         contextChange.current?.(mathArrayContext(math));
@@ -1400,12 +1328,6 @@ export const LatexMathField = forwardRef<
         // Admission already focused the field and its keyboard sink. Repeating
         // MathLive focus here also schedules another delayed focus attempt.
         if (math.ownerDocument.activeElement !== math || !math.hasFocus()) math.focus();
-        // A previously mounted field can still leave the keyboard in prose
-        // until MathLive's delayed focus. Complete the handoff on this press.
-        if (announceSlot && !math.closest("[data-math-editor-staging]")) {
-          const sink = math.shadowRoot?.querySelector<HTMLElement>(".ML__keyboard-sink");
-          if (sink && math.shadowRoot?.activeElement !== sink) sink.focus({ preventScroll: true });
-        }
         const now = performance.now();
         const previousTap = lastTap;
         const repeated =
@@ -1595,20 +1517,7 @@ export const LatexMathField = forwardRef<
         container.dispatchEvent(new CustomEvent("scient-latex-math-preview", { bubbles: true }));
         return true;
       });
-      // History can set a new value before MathLive updates its ink. The
-      // paragraph height need not change when the fraction wraps or returns.
-      const stopFieldSize = announceSlot
-        ? observeResize(
-            math,
-            () => {
-              if (container.contains(math) && math.isConnected)
-                math.dispatchEvent(new Event("scient-latex-content-resized", { bubbles: true }));
-            },
-            { box: "border-box" },
-          )
-        : undefined;
       return () => {
-        stopFieldSize?.();
         cancelReadiness();
         lease?.release();
         selectionSession.dispose();
@@ -1645,7 +1554,6 @@ export const LatexMathField = forwardRef<
         math.removeEventListener("blur", blurred);
         math.removeEventListener("keydown", keydown, true);
         math.removeEventListener("move-out", moveOut);
-        speech?.disconnect();
         math.removeEventListener("selection-change", selectionChanged);
         math.removeEventListener("pointerdown", pointerDown, true);
         math.removeEventListener("copy", copied, true);
@@ -1846,9 +1754,10 @@ export const LatexMathField = forwardRef<
     const mode = display ? "math" : "inline-math";
     if (field.current.defaultMode !== mode) field.current.defaultMode = mode;
   }, [display]);
-  // Both a prop refresh and synchronous document history use the same setter.
-  const synchronize = (value: string) => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs read-only state and external value into the MathLive field, preserving its selection
+  useEffect(() => {
     if (!field.current) return;
+    if (field.current.readOnly !== disabled) field.current.readOnly = disabled;
     if (
       lastAcknowledged.current !== value &&
       field.current.getValue("latex-without-placeholders") !== value
@@ -1862,15 +1771,11 @@ export const LatexMathField = forwardRef<
       );
       field.current.resetUndo();
       const end = field.current.lastOffset;
-      editStart.current = null;
       edits.current = null;
-      const bookmark = takeSelection.current?.(field.current, appliedMacroSignature.current);
-      if (bookmark) applyMathSelection(field.current, bookmark);
-      else
-        field.current.selection = {
-          ...selection,
-          ranges: selection.ranges.map(([from, to]) => [Math.min(from, end), Math.min(to, end)]),
-        };
+      field.current.selection = {
+        ...selection,
+        ranges: selection.ranges.map(([from, to]) => [Math.min(from, end), Math.min(to, end)]),
+      };
       dirty.current = false;
       reportDraft(draftId, false);
     }
@@ -1878,16 +1783,6 @@ export const LatexMathField = forwardRef<
       baseline.current = fieldSource(field.current);
     lastAcknowledged.current = value;
     refreshMathFieldAccessibleLabel(field.current);
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Expose the current value synchronizer to MathLive.
-  useLayoutEffect(() => {
-    syncValue.current = synchronize;
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs external changes into the mounted field
-  useEffect(() => {
-    if (!field.current) return;
-    if (field.current.readOnly !== disabled) field.current.readOnly = disabled;
-    syncValue.current(value);
   }, [disabled, value, reportDraft, draftId]);
   return (
     <span ref={host} className="scient-latex-mathfield" contentEditable={false}>

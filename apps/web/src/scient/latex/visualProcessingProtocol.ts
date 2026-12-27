@@ -9,8 +9,6 @@ export type VisualProcessingInput =
       kind: "change";
       source: string;
       snapshotId: string;
-      localBase?: string | undefined;
-      liveDefinitions?: boolean;
       setupSource: string;
       projection: LatexVisualDocument;
       content: JSONContent;

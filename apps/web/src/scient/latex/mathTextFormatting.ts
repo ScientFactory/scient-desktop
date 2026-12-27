@@ -65,19 +65,6 @@ const formattingStyles: Readonly<Record<string, Style>> = {
 };
 const scopeMarker = "scient-format=";
 export const mathLanguageStyles = `
-  /* Vertical list alignment boxes extend far above the ink. A zero-height
-     box in the next formula can otherwise win a fractional CSS-pixel hit. */
-  /* Check the editor mode once at the host, not at each glyph. */
-  :host-context([data-live-typesetting]) {
-    --scient-alignment-hit: none;
-    --scient-ink-hit: auto;
-  }
-  .ML__vlist > span, .ML__vlist > span > .ML__pstrut {
-    pointer-events: var(--scient-alignment-hit, revert-layer);
-  }
-  .ML__vlist > span > :not(.ML__pstrut) {
-    pointer-events: var(--scient-ink-hit, revert-layer);
-  }
   [data-scient-format^="text"] {
     display: inline-block; unicode-bidi: isolate;
     direction: var(--scient-latex-text-direction, ltr);

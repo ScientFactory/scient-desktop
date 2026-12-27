@@ -34,11 +34,7 @@ self.addEventListener("message", (event: MessageEvent<VisualProcessingRequest>) 
       };
     else {
       const notices: string[] = [];
-      const matchedBase = !!input.localBase && input.localBase === input.snapshotId;
       const change = applyLatexVisualDocumentChange(input.source, input.projection, input.content, {
-        localRoot: matchedBase,
-        stableLocalBase: matchedBase && !input.liveDefinitions,
-        liveDefinitions: input.liveDefinitions === true,
         rootSource: input.rootSource,
         setupSource: input.setupSource,
         allowRootUpdates: input.allowRootUpdates,

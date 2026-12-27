@@ -204,7 +204,6 @@ export function narrowMathFieldEdit(
   baseline: string,
   next: string,
   kept: LatexKeptRuns | null = null,
-  allowCompactFraction = false,
 ): string | null {
   if (baseline === next) return authored;
   if (authored.includes("\\text{") && baseline.includes("&") && baseline.includes("\\\\")) {
@@ -263,7 +262,7 @@ export function narrowMathFieldEdit(
   // Both directions are unambiguous when the entire physical source is the
   // exact expanded form. Never apply this shortcut to surrounding TeX or
   // an authored compact spelling. Keep the original token checks below.
-  if (!allowCompactFraction && /^\\frac\{\d+\}\{\d+\}$/u.test(authored)) {
+  if (/^\\frac\{\d+\}\{\d+\}$/u.test(authored)) {
     const expand = (value: string) => value.replace(/^\\frac(\d)(\d)$/u, "\\frac{$1}{$2}");
     const expanded = expand(next);
     if (
@@ -273,31 +272,6 @@ export function narrowMathFieldEdit(
     ) {
       baseline = authored;
       next = expanded;
-      kept = null;
-    }
-  }
-  // MathLive can serialize a nested fraction as \frac32 until one argument grows.
-  // Use explicit braces only if the complete token stream then matches the author.
-  if (allowCompactFraction && !kept && !baseline.includes("%") && !baseline.includes("\\\\")) {
-    const explicit = baseline.replace(/\\frac([0-9])([0-9])/gu, "\\frac{$1}{$2}");
-    if (
-      explicit !== baseline &&
-      JSON.stringify(latexMathTokenKeys(explicit)) === JSON.stringify(latexMathTokenKeys(authored))
-    ) {
-      baseline = explicit;
-    }
-  }
-  // Replacing a selection can also compact the *new* spelling. Normalize
-  // only a complete pair of literal digit arguments with an exact old token
-  // match. Runs from the compact spelling don't index the expanded braces.
-  if (allowCompactFraction && /^\\frac\d\d$/u.test(next) && !authored.includes("%")) {
-    const previous = baseline.replace(/^\\frac(\d)(\d)$/u, "\\frac{$1}{$2}");
-    if (
-      /^\\frac\{\d+\}\{\d+\}$/u.test(previous) &&
-      JSON.stringify(latexMathTokenKeys(previous)) === JSON.stringify(latexMathTokenKeys(authored))
-    ) {
-      baseline = previous;
-      next = next.replace(/^\\frac(\d)(\d)$/u, "\\frac{$1}{$2}");
       kept = null;
     }
   }

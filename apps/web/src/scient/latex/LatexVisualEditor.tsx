@@ -17,7 +17,6 @@ import { fieldNavigation, latexTableCellVertically } from "./latexFieldNavigatio
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { createLayoutMarkers, isLayoutMarker, useLayoutMarkerLabels } from "./latexLayoutMarkers";
-import { beginOpeningLines } from "./latexOpeningLines";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import type { PagedTableLayout } from "./latexPagedGeometry";
 import { resolvedLatexFontSize } from "./latexVisualLayout";
@@ -322,7 +321,6 @@ import { LatexMathField, type LatexMathFieldHandle } from "./LatexMathField";
 import {
   LATEX_OPEN_MATH,
   mathReadingNodeView,
-  noteMathArrow,
   refreshMathReadingContext,
   type MathReadingNodeOptions,
 } from "./mathReadingNodeView";
@@ -1668,19 +1666,7 @@ function LatexMathView({
         onExtendOutside={extendOutside}
         onUndo={(redo) => {
           if (!mathField.current?.flush()) return false;
-          const handled = redo ? editor.commands.redo() : editor.commands.undo();
-          if (handled && liveEnabled() && !editor.isDestroyed) {
-            const pos = getPos();
-            const doc = editor.state.doc;
-            if (pos !== undefined && hasMathSelection(doc, pos)) {
-              const restored = doc.nodeAt(pos);
-              if (restored?.type === node.type)
-                mathField.current?.syncHistory(
-                  mathFieldSource(restored.attrs.tex, restored.attrs.environment),
-                );
-            }
-          }
-          return handled;
+          return redo ? editor.commands.redo() : editor.commands.undo();
         }}
         onRemoveEmpty={(direction) => {
           if (!mathField.current?.isEmpty()) return false;
@@ -1704,11 +1690,7 @@ function LatexMathView({
           moveFocus(() => (editor.isDestroyed ? null : editor.view));
           return true;
         }}
-        historySelection={(field, signature) => {
-          if (!editable || editor.isDestroyed || !liveEnabled()) return;
-          return takeMathSelection(editor.state.doc, getPos(), field, signature);
-        }}
-        onChange={(tex, baseline, kept, selection) => {
+        onChange={(tex, baseline, kept) => {
           const published = mathEnvironmentBody(tex, attributes.environment);
           // The field wraps an environment's body: what the user kept of the body.
           const wrapper = latexDisplayMathKind(attributes.environment)?.field;
@@ -1728,18 +1710,9 @@ function LatexMathView({
             mathEnvironmentBody(baseline, attributes.environment),
             published,
             keptBody,
-            liveEnabled(),
           );
           if (body !== null && editor.isEditable && live?.type === node.type) {
-            if (body !== live.attrs.tex) {
-              if (selection && position !== undefined && liveEnabled()) {
-                const tr = editor.state.tr.setNodeMarkup(position, undefined, {
-                  ...live.attrs,
-                  tex: body,
-                });
-                editor.view.dispatch(markMathEdit(tr, position, selection));
-              } else updateAttributes({ tex: body });
-            }
+            if (body !== live.attrs.tex) updateAttributes({ tex: body });
           }
           const accepted = String(
             (position === undefined ? node : editor.state.doc.nodeAt(position))?.attrs.tex ??
@@ -2728,7 +2701,7 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
   const raw = String(node.attrs.raw ?? "");
   const caption = figureSummary(raw);
   const reading = caption ? null : protectedPreview(raw);
-  const regions = caption || liveEnabled() ? scientificParts(raw) : [];
+  const regions = caption ? scientificParts(raw) : [];
   const sketches = (() => {
     if (!caption) return null;
     const pictures = regions.filter((part) => part.role === "drawing");
@@ -2796,14 +2769,14 @@ function LatexRawBlockView({ node, editor, getPos }: NodeViewProps) {
                 regions
                   .filter((part) => part.role === "drawing")
                   .map((part) => (
-                    <span className="block" key={part.key}>
+                    <span className="block" key={part.from}>
                       {raw.slice(part.from, part.to)}
                     </span>
                   ))}
               {captions.map((part) => {
                 const text = raw.slice(part.from, part.to).replace(/\s+/g, " ").trim();
                 return text && text !== caption ? (
-                  <span className="block" key={part.key}>
+                  <span className="block" key={part.from}>
                     {text}
                   </span>
                 ) : null;
@@ -6649,10 +6622,10 @@ function sameAttribute(before: unknown, after: unknown): boolean {
 
 // A click in the same batch as the keys has moved the browser's caret, but
 // the editor reads it only after this listener; loading maps the old one.
-function readLiveSelection(view: EditorView, rangeOnly = false) {
+function readLiveSelection(view: EditorView) {
   const live = (view.root as Document).getSelection?.();
   const { anchorNode, focusNode } = live ?? {};
-  if ((rangeOnly && live?.isCollapsed) || !live || !anchorNode || !focusNode) return;
+  if (!live || !anchorNode || !focusNode) return;
   const inside = (node: globalThis.Node) => {
     const element = node instanceof HTMLElement ? node : node.parentElement;
     return element?.closest("[contenteditable]") === view.dom;
@@ -6856,113 +6829,8 @@ function projectWithoutWorker(source: string, setup: string): LatexVisualDocumen
   }
 }
 
-import {
-  compileScientTeXReading,
-  LiveIndex,
-  scientificParts,
-  stableCompilerEnabled,
-} from "./scientTeXLive";
-import {
-  hasMathSelection,
-  markMathEdit,
-  takeMathSelection,
-  trackMathHistory,
-} from "./mathFieldHistory";
+import { scientificParts } from "./latexScientificParts";
 import type { SourceSessionHistory, SourceOwner } from "./sourceSessionHistory";
-import { liveEnabled, traceLive } from "./scientTeXSchedule";
-
-// Only the committed project can authorize caching a parse of saved bytes.
-// The cache has no role in applying changes, recovering drafts or saving files.
-function compiledScope(props: LatexVisualEditorProps) {
-  if (
-    !props.stableOpening ||
-    !stableCompilerEnabled() ||
-    props.projectIncomplete ||
-    !props.relativePath ||
-    props.sourceSnapshot.setupSource !== props.source
-  )
-    return;
-  const project = props.readLiveProject?.();
-  if (
-    !project ||
-    project.editorSnapshot !== props.sourceSnapshot ||
-    project.editorSnapshot.source !== props.source ||
-    project.files.get(props.relativePath)?.contents !== project.editorSnapshot.rootSource
-  )
-    return;
-  const { document, files } = project;
-  if (
-    document.source !== props.source ||
-    document.incomplete ||
-    document.changesIncludes ||
-    document.errors.length ||
-    document.missing.length ||
-    !document.paths.includes(props.relativePath)
-  )
-    return;
-  const leases = new Map<string, MarkdownPersistenceLease>();
-  for (const lease of props.documentPersistence ?? []) {
-    const { environmentId, cwd, relativePath } = lease.target;
-    if (
-      props.draftKey !== `${environmentId}\0${cwd}\0project-visual:${props.relativePath}` ||
-      leases.has(relativePath)
-    )
-      return;
-    leases.set(relativePath, lease);
-  }
-  for (const path of document.paths) {
-    const file = files.get(path);
-    const lease = leases.get(path);
-    if (
-      !file?.owner ||
-      file.truncated ||
-      !lease ||
-      lease.documentId !== file.owner.documentId ||
-      lease.getPendingInput() ||
-      lease.getRenameIntent()
-    )
-      return;
-    const saved = lease.getSnapshot();
-    if (
-      saved.pending ||
-      saved.inFlight ||
-      saved.reading ||
-      saved.retrying ||
-      saved.publicationIntent ||
-      saved.conflict ||
-      saved.error ||
-      saved.attention ||
-      saved.publicationAttention ||
-      saved.currentMissing ||
-      saved.editingBlocked ||
-      saved.restoredDraft ||
-      saved.editVersion !== file.owner.editVersion ||
-      !file.revision ||
-      saved.baselineRevision !== file.revision ||
-      saved.baselineSource !== file.contents ||
-      saved.draftSource !== file.contents
-    )
-      return;
-  }
-  return JSON.stringify([props.draftKey, document.paths]);
-}
-
-function scientTeXMode(props: LatexVisualEditorProps) {
-  if (
-    !import.meta.env.DEV ||
-    !props.singleFileDocument ||
-    props.projectIncomplete ||
-    props.source.length > 608 ||
-    props.relativePath !== "Visual sample.tex"
-  )
-    return;
-  try {
-    const mode = localStorage.getItem("scient.scienttex");
-    if (mode === "compare" || mode === "restore" || mode === "fresh") return mode;
-  } catch {
-    // Private storage unavailable. Continue through the ordinary editor path.
-  }
-}
 
 /**
  * One row of a fixed height, which the reading area takes out of its end space, so the paper never
@@ -7000,8 +6868,7 @@ export function LatexVisualEditor(props: LatexVisualEditorProps) {
     const cached = visualProjectionCache.get(source, setupSource);
     if (cached) return { key: identity, projection: cached };
     const threshold = props.stableOpening ? 4_096 : 12_000;
-    if ((source.length >= threshold || scientTeXMode(props)) && typeof Worker !== "undefined")
-      return null;
+    if (source.length >= threshold && typeof Worker !== "undefined") return null;
     const projection = projectLatexVisualDocument(source, 0, setupSource);
     visualProjectionCache.put(source, setupSource, projection);
     return { key: identity, projection };
@@ -7532,10 +7399,6 @@ function VisualHistoryTools({
   );
 }
 
-function traceSyncCompiler(...detail: (string | number | boolean)[]) {
-  traceLive("sync-compiler", detail);
-}
-
 function protectedPreview(raw: string) {
   const block = readProtectedBlock(raw);
   if (!block) return null;
@@ -7776,36 +7639,6 @@ function LatexVisualEditorReady(
     (!renderedMathTarget?.formattingAvailable || mathFormattingState.endsWith(":latex"));
   const [initial] = useState(props.initialProjection);
   const projection = useRef<LatexVisualDocument>(initial);
-  const [live] = useState(() => (liveEnabled() ? new LiveIndex() : null));
-  const { readLiveProject } = props;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Install the live compiler projection and cancel stale idle discovery.
-  useEffect(() => {
-    if (!live || props.projectIncomplete) return;
-    const project = readLiveProject?.();
-    if (!project || project.editorSnapshot.id !== props.sourceSnapshot.id) return;
-    live.install(projection.current, project);
-    // Discovery is optional. Never block a key or assume unvisited blocks
-    // are independent. Large papers require explicit preparation.
-    if (
-      !live.needsDiscovery ||
-      live.revision !== project.editorSnapshot.id ||
-      live.entries.length > 128 ||
-      project.document.source.length > 12000 ||
-      typeof requestIdleCallback !== "function"
-    )
-      return;
-    // Coalesce unsupported edits and discard work for a superseded revision.
-    let handle: number | undefined;
-    const quiet = window.setTimeout(() => {
-      handle = window.requestIdleCallback((deadline) => {
-        if (deadline.timeRemaining() >= 8) live.prepareDependencies(project.editorSnapshot.id);
-      });
-    }, 500);
-    return () => {
-      window.clearTimeout(quiet);
-      if (handle !== undefined) window.cancelIdleCallback(handle);
-    };
-  }, [live, props.sourceSnapshot.id, props.projectIncomplete, readLiveProject]);
   // While the document loads, its references are numbered from all of it.
   const loadingReferences = useStableCallback(() =>
     loadingPlan.current ? { document: initial.content, start: loadingPlan.current.start } : null,
@@ -8065,59 +7898,6 @@ function LatexVisualEditorReady(
       ? gt`Adding image to the project…`
       : noticeState;
   const canEditRoot = props.canEditRoot === true;
-  const [stableCompiler] = useState(() => !live && stableCompilerEnabled());
-  const reading = useRef<ReturnType<typeof compileScientTeXReading>>(null);
-  const stableBase = useStableCallback(
-    (doc: LatexVisualDocument, snapshot: LatexEditorSourceSnapshot) => {
-      if (
-        !reading.current ||
-        !props.stableOpening ||
-        !props.singleFileDocument ||
-        props.projectIncomplete ||
-        !props.canEditRoot ||
-        !props.relativePath ||
-        editBlocked.current ||
-        deferredSource.current ||
-        snapshot !== currentSnapshot.current ||
-        doc !== projection.current ||
-        doc.source !== currentSource.current ||
-        currentSetupSource.current !== doc.source
-      )
-        return;
-      const project = props.readLiveProject?.();
-      const base = reading.current.compilationBase(doc, snapshot, project);
-      if (!base || !project) return;
-      // The project ref can lag a lease transition. Unsaved drafts qualify
-      // only when the exact working bytes and their owner are still current.
-      const file = project.files.get(props.relativePath);
-      const leases = props.documentPersistence;
-      const lease = leases?.length === 1 ? leases[0] : undefined;
-      if (
-        !lease ||
-        !file?.owner ||
-        lease.target.relativePath !== props.relativePath ||
-        lease.documentId !== file.owner.documentId ||
-        lease.getRenameIntent() ||
-        lease.getPendingInput()
-      )
-        return;
-      const state = lease.getSnapshot();
-      if (
-        state.editVersion !== file.owner.editVersion ||
-        state.baselineRevision !== file.revision ||
-        state.draftSource !== file.contents ||
-        state.conflict ||
-        state.error ||
-        state.attention ||
-        state.publicationAttention ||
-        state.currentMissing ||
-        state.editingBlocked ||
-        state.restoredDraft
-      )
-        return;
-      return base;
-    },
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps refs mirroring the source-edit projection functions for the editor to call
   useLayoutEffect(() => {
     explicitSourceChange.current = (edit, content) =>
@@ -8139,8 +7919,6 @@ function LatexVisualEditorReady(
             )
           : undefined;
       if (lift !== undefined) return lift;
-      const local =
-        !live && source === document.source && stableBase(document, currentSnapshot.current);
       // Shift-Tab on a middle item keeps the numbers of the items after it.
       return applyLatexVisualDocumentChange(
         source,
@@ -8150,22 +7928,6 @@ function LatexVisualEditorReady(
           rootSource: currentSnapshot.current.rootSource ?? null,
           setupSource: currentSetupSource.current,
           allowRootUpdates: canEditRoot,
-          ...(live
-            ? {
-                localRoot: !!live.compilationBase(
-                  props.readLiveProject?.(),
-                  currentSnapshot.current.id,
-                ),
-                onCompile: traceSyncCompiler,
-              }
-            : local
-              ? {
-                  localRoot: true,
-                  stableLocalBase: true,
-                  liveDefinitions: false,
-                  onCompile: traceSyncCompiler,
-                }
-              : {}),
           onMissingRequirement: (message) => setNotice(message),
           ...(hint?.pasted ? { pasted: true } : {}),
           ...(hint?.items ? { items: hint.items } : {}),
@@ -8411,37 +8173,12 @@ function LatexVisualEditorReady(
           accepted: false,
           reason: gt`The source snapshot is no longer current.`,
         };
-      const project = live && props.readLiveProject?.();
-      const target = project && live.target(project, edit);
-      if (target)
-        traceLive("slot", [
-          target.role,
-          target.offset,
-          target.start,
-          target.end,
-          target.blockId,
-          target.origin.id,
-        ]);
       const outcome = onEdit.current({
         snapshot,
         edit,
-        ...(target?.origin.physical.owner
-          ? {
-              expectedTarget: {
-                path: target.origin.physical.path,
-                documentId: target.origin.physical.owner.documentId,
-                revision: target.origin.physical.revision,
-                editVersion: target.origin.physical.owner.editVersion,
-                occurrence: target.origin.physical.occurrence,
-                start: target.start,
-                end: target.end,
-              },
-            }
-          : {}),
         ...(quietAdmission.current ? { quiet: true } : {}),
       });
       if (outcome.accepted) {
-        live?.accepted(snapshot.id, outcome.snapshot.id, edit);
         ownedSnapshots.current.add(outcome.snapshot.id);
         const physical = outcome.inverseEdit.physical;
         latestWrite.current =
@@ -8933,10 +8670,6 @@ function LatexVisualEditorReady(
             kind: "change",
             source: expected,
             snapshotId: snapshot.id,
-            liveDefinitions: !!live,
-            localBase: live
-              ? live.compilationBase(props.readLiveProject?.(), snapshot.id)
-              : stableBase(document, snapshot),
             projection: document,
             content: latexEditedContent(editRanges.current, doc, content),
             origins: latexBlockOrigins(editRanges.current, doc, document.blocks.length),
@@ -9296,7 +9029,6 @@ function LatexVisualEditorReady(
         transaction.step(new LatexSourceStep(0, 0, Slice.empty, history));
       }
       accepted.current = { doc: transaction.doc, published: true };
-      if (live) trackMathHistory(transaction);
       adoptAcceptedProjection(
         change,
         outcome,
@@ -9909,16 +9641,6 @@ function LatexVisualEditorReady(
           const boundary = latexDocumentBoundaryKey(event);
           if (boundary) return moveToLatexDocumentBoundary(view, boundary, event.shiftKey);
         }
-        // Shift+Arrow moves the native selection immediately. A deletion can
-        // arrive before selectionchange publishes the last endpoint to PM.
-        if (
-          live &&
-          (event.key === "Backspace" || event.key === "Delete") &&
-          view.hasFocus() &&
-          view.state.selection instanceof TextSelection
-        )
-          readLiveSelection(view, true);
-        if (live) noteMathArrow(view, event);
         if (
           event.key === "Tab" &&
           !event.altKey &&
@@ -10146,88 +9868,6 @@ function LatexVisualEditorReady(
   });
 
   const opening = useStableLatexOpening(editor, loading, !!props.stableOpening);
-  const readLineScope = useEffectEvent((preparing: boolean) =>
-    opening.preparing === preparing ? compiledScope(props) : undefined,
-  );
-  const lineSession = useRef<{
-    scope: string;
-    editor: Editor;
-    source: string;
-    session: ReturnType<typeof beginOpeningLines>;
-  } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Attach line measurement to the editor and cancel on replacement.
-  useEffect(() => {
-    if (
-      !editor ||
-      editor.isDestroyed ||
-      !stableCompiler ||
-      !props.stableOpening ||
-      props.source.length < 4096
-    )
-      return;
-    const scope = readLineScope(true);
-    if (!scope) return;
-    const session = beginOpeningLines(editor.view, scope, props.source);
-    lineSession.current = { scope, editor, source: props.source, session };
-    return () => {
-      session.stop();
-      if (lineSession.current?.session === session) lineSession.current = null;
-    };
-  }, [editor, stableCompiler, props.stableOpening, props.source]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop opening measurements and persist the snapshot during idle time.
-  useEffect(() => {
-    const active = lineSession.current;
-    if (!opening.ready || !active || active.editor !== editor || active.source !== props.source)
-      return;
-    active.session.stop();
-    const save = () => {
-      if (active.scope === readLineScope(false)) void active.session.save();
-    };
-    const idle = typeof requestIdleCallback === "function";
-    const handle = idle ? requestIdleCallback(save) : window.setTimeout(save, 0);
-    return () => (idle ? cancelIdleCallback(handle) : window.clearTimeout(handle));
-  }, [opening.ready, editor, props.source]);
-  // Keep the ordinary writing path independent of experimental live editing.
-  // Do no directory or dependency work before reveal. Coalesce edits while
-  // the browser is busy, then bind only the currently displayed snapshot.
-  const prepareReading = useEffectEvent((..._changes: readonly unknown[]) => {
-    if (
-      !props.relativePath ||
-      currentSnapshot.current !== props.sourceSnapshot ||
-      currentSetupSource.current !== props.sourceSnapshot.setupSource ||
-      currentSource.current !== props.sourceSnapshot.source ||
-      deferredSource.current
-    )
-      return;
-    reading.current = compileScientTeXReading(
-      projection.current,
-      props.sourceSnapshot,
-      props.relativePath,
-      props.readLiveProject?.(),
-    );
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedule reading preparation on the browser idle queue.
-  useEffect(() => {
-    if (!stableCompiler || !props.stableOpening || !opening.ready || props.projectIncomplete)
-      return;
-    const idle = typeof requestIdleCallback === "function";
-    const prepare = () =>
-      prepareReading(props.relativePath, props.sourceSnapshot, props.fileRevision);
-    const handle = idle ? requestIdleCallback(prepare) : window.setTimeout(prepare, 0);
-    return () => {
-      if (idle) cancelIdleCallback(handle);
-      else window.clearTimeout(handle);
-      reading.current = null;
-    };
-  }, [
-    stableCompiler,
-    props.stableOpening,
-    opening.ready,
-    props.projectIncomplete,
-    props.relativePath,
-    props.sourceSnapshot,
-    props.fileRevision,
-  ]);
   const reportReadyOpen = useEffectEvent(() => {
     props.onOpenResult?.({
       outcome: projection.current.rawBlocks > 0 ? "source-only-content" : "editable",
@@ -12753,9 +12393,7 @@ function LatexVisualEditorReady(
             top: Math.max(box.top, paper.top) + 8,
           });
       const scale = paper.width / editor.view.dom.offsetWidth;
-      // Page jumps leave a gap above the requested sheet. Sample just
-      // inside it even when scrollTop rounds to the nearest device pixel.
-      const top = box.top - paper.top + (live ? PAGE_JUMP_INSET + 1 : 0);
+      const top = box.top - paper.top;
       const pages = planned
         ? [Math.max(1, Math.min(planned.pages, pagedSheetAt(planned, top / scale) + 1))]
         : hit
@@ -12785,7 +12423,7 @@ function LatexVisualEditorReady(
       editor.off("transaction", rebuilt);
       cancelAnimationFrame(frame);
     };
-  }, [editor, pageCount, live, livePage, opening.preparing]);
+  }, [editor, pageCount, livePage, opening.preparing]);
 
   // The same character styles, in the same order, as the Markdown Formatting card. Bold, italic
   // and code also act inside math; the others apply to prose only.
@@ -13200,21 +12838,6 @@ function LatexVisualEditorReady(
       anchor,
       schematic,
     } = target;
-    // Compare only on explicit inspection. Never replace the checked binding
-    // or put a filename, document text or owner id in the performance trace.
-    if (reading.current) {
-      const link = reading.current.sourceLink(
-        projection.current,
-        props.readLiveProject?.(),
-        from,
-        to,
-      );
-      traceLive("source-link", [
-        !!link,
-        !!link && link.physical.path === binding?.path && link.physical.from === binding.from,
-        link?.physical.occurrence ?? -1,
-      ]);
-    }
     setLocalError(null);
     rawInputInteraction.current = randomUUID();
     rawInputRecovery.current = null;
@@ -15001,14 +14624,6 @@ function LatexVisualEditorReady(
                                     >
                                       <div
                                         className="scient-latex-visual-paper"
-                                        data-live-typesetting={live ? "" : undefined}
-                                        data-cm-twelve={
-                                          live &&
-                                          layout.fontSizePt === 12 &&
-                                          layout.fontFamily.startsWith('"KaTeX_Main"')
-                                            ? ""
-                                            : undefined
-                                        }
                                         dir={
                                           documentLanguage.directionKnown
                                             ? documentLanguage.direction
@@ -15380,52 +14995,6 @@ function ReferenceReturn({ editor }: { editor: Editor }) {
       editor.off("update", clear);
     };
   }, [editor]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Track the jump destination while delayed page layout settles.
-  useLayoutEffect(() => {
-    if (!hop || hop.back || !liveEnabled()) return;
-    const dom = editor.view.dom;
-    const scroller = dom.closest<HTMLElement>(".scient-latex-visual-scroll");
-    if (!scroller) return;
-    // Revealing a distant virtual page can change its measured height after
-    // the initial scroll. Keep the same reference anchored until input resumes.
-    const controller = new AbortController();
-    const { signal } = controller;
-    let frame = 0;
-    const stop = () => {
-      controller.abort();
-      cancelAnimationFrame(frame);
-    };
-    const correct = () => {
-      if (
-        signal.aborted ||
-        editor.isDestroyed ||
-        !dom.contains(hop.origin) ||
-        editor.state.doc !== hop.selection.$from.doc ||
-        !editor.state.selection.eq(hop.selection)
-      )
-        return stop();
-      const rect = hop.origin.getBoundingClientRect();
-      const bounds = scroller.getBoundingClientRect();
-      if (hop.originTop < bounds.top || hop.originTop + rect.height > bounds.bottom) return stop();
-      const drift = rect.top - hop.originTop;
-      if (Math.abs(drift) >= 1) scroller.scrollBy({ top: drift, behavior: "instant" });
-    };
-    const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(correct);
-    };
-    for (const event of ["wheel", "pointerdown", "keydown", "touchstart", "beforeinput"])
-      dom.ownerDocument.addEventListener(event, stop, { capture: true, passive: true, signal });
-    dom.addEventListener("scient-latex-layout", schedule, { signal });
-    const stopResize = observeResize(dom, schedule);
-    signal.addEventListener("abort", stopResize, { once: true });
-    schedule();
-    const timeout = setTimeout(stop, 4000);
-    return () => {
-      clearTimeout(timeout);
-      stop();
-    };
-  }, [editor, hop]);
   if (!hop?.back) return null;
   return (
     <button

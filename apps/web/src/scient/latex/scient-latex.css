@@ -536,16 +536,16 @@
 }
 /* Float skips belong to the outer block so adjacent floats share one skip.
    Keep these margins in force when computing the first live origins, before publication. */
-.scient-latex-visual-paper:is([data-paged], [data-live-typesetting])
+.scient-latex-visual-paper[data-paged]
   .react-renderer:has(> .scient-latex-rich-preview[data-kind="table"] figure[data-table-float]),
-.scient-latex-visual-paper:is([data-paged], [data-live-typesetting])
+.scient-latex-visual-paper[data-paged]
   .react-renderer:has(> .scient-latex-content-layout[data-layout="contentFloat"]) {
   margin-block: calc(12 * 96px / 72.27);
 }
-.scient-latex-visual-paper:is([data-paged], [data-live-typesetting])
+.scient-latex-visual-paper[data-paged]
   .react-renderer
   > .scient-latex-rich-preview[data-kind="table"]:has(figure[data-table-float]),
-.scient-latex-visual-paper:is([data-paged], [data-live-typesetting])
+.scient-latex-visual-paper[data-paged]
   .react-renderer
   > .scient-latex-content-layout[data-layout="contentFloat"] {
   margin-block: 0;
@@ -1009,15 +1009,6 @@ tr[data-latex-longtable-band] {
   text-align-last: auto;
   hyphens: auto;
   hyphenate-limit-chars: 6 3 3;
-}
-/* KaTeX_Main has cmr10 advances. The mean lowercase advance in TeX's
-   cmr12 is 0.47828em instead of 0.48857em. Approximate the optical
-   size for prose only, without scaling glyphs or math. */
-[data-cm-twelve] .scient-latex-visual-document > p {
-  letter-spacing: -0.01029em;
-}
-[data-cm-twelve] .scient-latex-visual-document > p > * {
-  letter-spacing: normal;
 }
 .scient-latex-visual-paper[data-indent-after-heading="false"]
   .scient-latex-visual-document
@@ -1624,39 +1615,6 @@ tr[data-latex-longtable-band] {
   padding-inline: 3em;
 }
 
-/* The natural width of the widest tag owns the end of the line. When
-   that would leave less than a short formula, let the band move intact
-   below the scrollport. This also runs in inert measurement copies. */
-[data-live-typesetting] .scient-latex-visual-display-math[data-equation-numbered] {
-  display: flex;
-  flex-wrap: wrap;
-  padding-inline: min(3em, 10%) 0;
-  gap: 1em;
-}
-[data-live-typesetting] [data-equation-numbered] > .scient-latex-mathfield {
-  flex: 1 1 8em;
-  min-width: 0;
-}
-[data-live-typesetting] [data-equation-numbered] > .scient-latex-equation-numbers {
-  position: relative;
-  inset: auto;
-  display: grid;
-  grid-auto-rows: 1fr;
-  flex: none;
-  min-width: min(2em, 100%);
-  max-width: 100%;
-  margin-inline-start: auto;
-}
-[data-live-typesetting] [data-equation-numbered] > .scient-latex-equation-numbers > span {
-  position: relative;
-  place-self: start end;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: end;
-  top: 50%;
-}
-
 /* Blocks off screen skip style, layout and paint, and keep the height they
    last rendered at; until each has rendered once, it reserves a few lines
    (latexReadingAnchor.ts renders them all once while idle). Containment moves
@@ -1905,19 +1863,6 @@ tr[data-latex-longtable-band] {
 .scient-latex-mathfield[data-math-viewport-active]::-webkit-scrollbar {
   display: none;
   height: 0;
-}
-/* Reserve the tag lane even before MathLive admission. The same native
-   scrollport and gutter apply to inert measurement copies and active ink. */
-[data-live-typesetting] .scient-latex-visual-display-math > .scient-latex-mathfield {
-  overflow-x: auto;
-  scrollbar-width: thin;
-  overscroll-behavior-inline: contain;
-}
-[data-live-typesetting]
-  .scient-latex-visual-display-math
-  > .scient-latex-mathfield::-webkit-scrollbar {
-  display: block;
-  height: 7px;
 }
 /* MathLive mounts this panel under body and injects its default styles after
    ours; the body prefix outranks them. Only Scient formulas use MathLive. */
@@ -2235,22 +2180,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-citation button:is(:hover, :focus-visible) {
   text-decoration: underline;
-}
-/* Labels are source anchors, not part of the printed sentence. Keep the
-   key on the accessible, keyboard-reachable control and in its tooltip. */
-[data-live-typesetting] .scient-latex-visual-command[data-prose-label] > button {
-  padding-inline: 0.2em;
-  vertical-align: baseline;
-}
-[data-live-typesetting] .scient-latex-visual-command[data-prose-label] > button::before {
-  content: "#";
-}
-[data-live-typesetting] .scient-latex-visual-command[data-prose-label] > button > span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  pointer-events: none;
 }
 .scient-latex-visual-command[data-statement-label] {
   position: relative;
@@ -5216,30 +5145,4 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-title-preview > .scient-latex-keywords textarea {
   text-align: start;
-}
-
-/* A local size group ends before the centered paragraph's line break.
-   Keep its outer leading. */
-[data-live-typesetting]
-  .scient-latex-alignment-block[data-alignment="center"]
-  p
-  > strong:only-child
-  > span[data-latex-text-style="large"]:only-child {
-  line-height: var(--scient-latex-baseline-normalsize);
-}
-[data-live-typesetting]
-  .scient-latex-alignment-block[data-alignment="center"]
-  p:has(> strong:only-child > span[data-latex-text-style="large"]:only-child) {
-  padding-block-start: 0.15em;
-}
-
-/* The terminal ProseMirror caret line already consumes one line of leading.
-   Keep its native caret stop and the explicit skip, without charging both.
-   As soon as prose follows the break the ordinary full line returns. */
-[data-live-typesetting]
-  .scient-latex-alignment-block[data-alignment="center"]
-  p:has(> .ProseMirror-separator + br.ProseMirror-trailingBreak:last-child)
-  > .node-latexInlineCommand:nth-last-child(3)
-  > [data-spaced-break] {
-  margin-block-end: -1lh;
 }

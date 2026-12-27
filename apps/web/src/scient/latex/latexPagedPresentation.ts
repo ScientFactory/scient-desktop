@@ -308,7 +308,7 @@ function measured(
         }[] = [];
         let text: globalThis.Node | null;
         while ((text = walker.nextNode())) {
-          for (const rawLine of naturalTextLines(text, range, view)) {
+          for (const rawLine of naturalTextLines(text, range)) {
             const line = {
               ...rawLine,
               top: rawLine.top / scale,
