@@ -65,6 +65,29 @@ it("agrees with fresh reads and undo after prose and definition edits", () => {
   expect(meaning(updated, "Last")).toEqual(meaning(parse(changedSource), "Last"));
   expect(meaning(updated, "Last")).toMatchObject(definition("red"));
   expect(meaning(original, "Last")).toEqual(prior);
+
+  // A macro that reads \animal finds the binding of each place it is used in.
+  const relayed = document(
+    "\\newcommand{\\relay}{\\animal+1}\n\nLead.\n\n$\\relay$.\n\n" +
+      "{\\def\\animal{fox}Local $\\relay$.}\n\nAfter $\\relay$.",
+  );
+  for (const value of ["base", "dog", "base"]) {
+    const source = relayed.replace("{base}", "{" + value + "}");
+    const before = parse(source);
+    const items = structuredClone(before.content.content!);
+    const lead = items.flatMap((n) => n.content ?? []).find((n) => n.text?.includes("Lead."))!;
+    lead.text = lead.text!.replace("Lead.", "Leadx.");
+    const change = applyLatexVisualDocumentChange(source, before, {
+      ...before.content,
+      content: items,
+    })!;
+    expect(change.source).toBe(source.replace("Lead.", "Leadx."));
+    const uses = [...change.source.matchAll(/\\relay\$/gu)].map((use) => use.index);
+    for (const reading of [change.projection, parse(change.source)])
+      expect(uses.map((at) => lookup(reading, at, "animal"))).toMatchObject(
+        [value, "fox", value].map(definition),
+      );
+  }
 });
 
 it("respects exact local shadowing and exit, refusing unbounded effects", () => {
