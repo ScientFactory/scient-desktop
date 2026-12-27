@@ -7882,8 +7882,12 @@ function LatexVisualEditorReady(
     if (pendingFields.current.has(id) === pending) return;
     if (pending) pendingFields.current.add(id);
     else pendingFields.current.delete(id);
+    // After this task, when the file's owner has the text this report says is handed over.
     if (!pendingFields.current.size)
-      for (const lease of leasesNow() ?? []) lease.resumeExternalUpdates();
+      queueMicrotask(() => {
+        if (!pendingFields.current.size)
+          for (const lease of leasesNow() ?? []) lease.resumeExternalUpdates();
+      });
     if (id === "ordinary-text" && pending && pendingFields.current.size === 1)
       localDraftReporter.current?.(true, true);
     else localDraftReporter.current?.(pendingFields.current.size > 0);
