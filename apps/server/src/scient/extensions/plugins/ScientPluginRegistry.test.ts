@@ -390,7 +390,11 @@ const makeConnectorRuntime = () => {
         undoable.push(
           ...connectors
             .filter(({ connectorId }) => connectorId === input.connectorId)
-            .map((connector) => ({ connector, removedAt: `removal ${(sequence += 1)}` })),
+            // A time as the real runtime saves it, before the test clock's start.
+            .map((connector) => ({
+              connector,
+              removedAt: `1969-12-31T23:59:59.${String((sequence += 1)).padStart(3, "0")}Z`,
+            })),
         );
         connectors = connectors.filter((connector) => connector.connectorId !== input.connectorId);
       }),
