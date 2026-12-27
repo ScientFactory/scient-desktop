@@ -465,6 +465,7 @@ import {
   latexParagraphFormatEdit,
   latexFormattedSelection,
   latexParagraphSelection,
+  latexSourceLineEnding,
   type LatexBlockSource,
   type LatexBlockTarget,
   type LatexParagraphFormat,
@@ -9520,10 +9521,7 @@ function LatexVisualEditorReady(
         const editor = editorRef.current;
         const copied = bytes || event.clipboardData?.getData("text/plain");
         // Another program's line ends are not this file's: a paste never mixes the two.
-        const payload =
-          copied && !currentSource.current.includes("\r\n")
-            ? copied.replace(/\r\n?/gu, "\n")
-            : copied;
+        const payload = copied?.replace(/\r\n?|\n/gu, latexSourceLineEnding(currentSource.current));
         const trimmed = payload?.trim();
         if (!payload || !trimmed) return false;
         const source = latexEquationPasteSource(
