@@ -1141,6 +1141,42 @@ describe("retiring the project's recovery copy", () => {
     });
   });
 
+  it.each([path, "one.tex"])(
+    "takes edits in every file while %s waits on a conflict, and still offers the outside version",
+    async (held) => {
+      await using fixture = await setup();
+      disk.set(path, { source: tex("Root.\n\n\\input{one}\n\n\\input{two}"), revision: "r1" });
+      disk.set("one.tex", { source: "One.\n", revision: "o1" });
+      disk.set("two.tex", { source: "Two.\n", revision: "t1" });
+      await openRoot(fixture);
+      await settle(20);
+      const [conflicted, other] = [acquire(held), acquire("two.tex")];
+      const passage = held === path ? "Root" : "One";
+      await editCurrent(`${passage}.`, `${passage}, mine.`);
+      const theirs = disk.get(held)!.source.replace(`${passage}.`, `${passage}, theirs.`);
+      disk.set(held, { source: theirs, revision: "outside" });
+      // Preparing a build saves every file, and stops at the first conflict.
+      await act(async () => {
+        expect(await conflicted.flushNow({ stopOnConflict: true })).toBe(false);
+      });
+      await settle(2000);
+      const conflict = { externalSource: theirs, externalRevision: "outside" };
+      expect(conflicted.getSnapshot().conflict).toEqual(conflict);
+
+      await editCurrent("Two.", "Two, edited.");
+      await act(() => save(other));
+      expect(disk.get("two.tex")!.source).toBe("Two, edited.\n");
+      expect(conflicted.getSnapshot().conflict).toEqual(conflict);
+
+      await editCurrent(`${passage}, mine.`, `${passage}, mine too.`);
+      const mine = theirs.replace("theirs", "mine too");
+      expect(conflicted.getSnapshot().draftSource).toBe(mine);
+      await act(async () => acknowledge());
+      expect(disk.get(held)!.source).toBe(mine);
+      expect(conflicted.getSnapshot()).toMatchObject({ conflict: null, recoverySource: theirs });
+    },
+  );
+
   it("opens around a chapter that is not there and a file of the TeX distribution", async () => {
     await using fixture = await setup();
 
