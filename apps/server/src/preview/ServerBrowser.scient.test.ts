@@ -1059,11 +1059,15 @@ it.effect("after a restart, an agent goes on in the tab it noted, and the others
         yield* Effect.promise(() => started.promise);
         yield* TestClock.adjust("15 seconds");
         expect(yield* Fiber.join(acting)).toMatch(/still loading, so nothing was done/);
+        // Nor on the page of a load that failed: each try loads it again.
+        arrives.reject(new Error("net::ERR_NAME_NOT_RESOLVED"));
+        yield* Effect.promise(() => arrives.promise.catch(() => {}));
+        initialNavigation = () => Promise.reject(new Error("net::ERR_NAME_NOT_RESOLVED"));
+        expect(yield* refusalOf(act)).toMatch(/ERR_NAME_NOT_RESOLVED/);
         expect(acted()).toBe(0);
-        arrives.resolve();
         yield* act;
         expect(acted()).toBe(1);
-        expect(contexts[0]!.page.goto).toHaveBeenCalledOnce();
+        expect(contexts[0]!.page.goto).toHaveBeenCalledTimes(3);
       }),
     );
 

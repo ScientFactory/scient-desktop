@@ -2074,6 +2074,8 @@ const make = Effect.gen(function* () {
     });
     // frameNavigated is cross-document only; a select's handle dies with its document.
     cdp.on("Page.frameNavigated", ({ frame }) => {
+      // SCIENT-FORK: a page is there, whoever loaded it. Chromium's error page isn't one.
+      if (!frame.parentId && !frame.unreachableUrl) tab.wake = null;
       // SCIENT-FORK:START — Left, the guest's page is never one Back returns to, for anyone.
       if (!frame.parentId && tab.guestDocument) {
         tab.guestDocument = false;
@@ -2294,17 +2296,18 @@ const make = Effect.gen(function* () {
     if (firstNavigation !== undefined) void loadFirst(firstNavigation);
     else if (snapshot.asleep && snapshot.navStatus._tag === "Success") {
       const { url } = snapshot.navStatus;
-      let woken: Promise<unknown> | undefined;
-      tab.wake = () =>
-        (woken ??= desktop
-          ? page.waitForURL(({ href }) => href !== "about:blank", { waitUntil: "domcontentloaded" })
-          : loadFirst(url).then(() =>
-              ServerBrowserPage.orDialog(
-                page,
-                page.waitForLoadState("domcontentloaded"),
-                Function.constVoid,
-              ),
-            ));
+      const load = async () => {
+        if (desktop)
+          return page.waitForURL(({ href }) => href !== "about:blank", {
+            waitUntil: "domcontentloaded",
+          });
+        await loadFirst(url);
+        const loaded = page.waitForLoadState("domcontentloaded");
+        return ServerBrowserPage.orDialog(page, loaded, Function.constVoid);
+      };
+      let waking: Promise<unknown> | undefined;
+      // One that failed is tried again by the next request.
+      tab.wake = () => (waking ??= load().finally(() => (waking = undefined)));
     }
     // SCIENT-FORK:END
     return tab;
@@ -3030,9 +3033,11 @@ const make = Effect.gen(function* () {
           message: "The tab's page did not arrive in time.",
           detail: { reason: "Its page is still loading, so nothing was done there. Try again." },
         });
-      // A page that didn't load can be looked at, but isn't the one to act on.
-      tab.wake = null;
-      if (woken.value && !onlyReads(request)) throw woken.value.cause;
+      if (woken.value) {
+        // A page that didn't load can be looked at, but isn't the one to act on.
+        if (onlyReads(request)) return;
+        throw woken.value.cause;
+      }
     }
     tab.wake = null;
   };

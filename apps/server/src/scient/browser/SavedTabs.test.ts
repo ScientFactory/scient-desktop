@@ -83,10 +83,10 @@ it.layer(NodeServices.layer)("SavedTabs", (it) => {
           const manager = yield* PreviewManager.PreviewManager;
           const read = yield* open(url("start"), { profileId: "profile-work" });
           yield* report(read, { _tag: "Success", url: url("lesson-1"), title: "Lesson 1" });
-          const broken = yield* open(url("broken"));
+          const broken = yield* open(url("api/assets/images/broken.png"));
           yield* report(broken, {
             _tag: "LoadFailed",
-            url: url("broken"),
+            url: url("api/assets/images/broken.png"),
             title: "",
             code: -105,
             description: "ERR_NAME_NOT_RESOLVED",
@@ -96,7 +96,12 @@ it.layer(NodeServices.layer)("SavedTabs", (it) => {
           // Each of these ends with the server.
           yield* open(url("private"), { profileId: "incognito" });
           yield* open(url("agent-only"), { automationOwner: "agent-a", reveal: false });
-          yield* open("http://127.0.0.1:3773/api/assets/signed-token/report.html");
+          yield* open(url("sign-in-window"), { openerTabId: read });
+          yield* open(
+            `http://127.0.0.1:3773/api/assets/${"a".repeat(40)}.${"b".repeat(43)}/a.html`,
+          );
+          // Cut short when it was reported, it would open another page.
+          yield* open(url("report?").padEnd(2048, "x"));
           yield* manager.open({ threadId, runtime: "server" });
           return [read, broken] as const;
         }),
@@ -111,7 +116,7 @@ it.layer(NodeServices.layer)("SavedTabs", (it) => {
       // It is tried again rather than shown as failed.
       expect(retried).toEqual({
         tabId: broken,
-        url: url("broken"),
+        url: url("api/assets/images/broken.png"),
         status: "Success",
         asleep: true,
       });

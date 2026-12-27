@@ -26,17 +26,23 @@ const decodeFile = Schema.decodeUnknownEffect(SavedTabsFile);
 const encodeFile = Schema.encodeSync(SavedTabsFile);
 const decodeTab = Schema.decodeUnknownOption(PreviewSessionSnapshot);
 
+/** An address this long was cut short when the tab reported it, and could open another page. */
+const CUT_URL_LENGTH = 2048;
+/** A file's link names its token, a payload and its signature. Other sites use this path too. */
+const SIGNED_FILE_PATH = /^\/api\/assets\/[\w-]{20,}\.[\w-]{20,}\//;
+
 /**
  * The tab as a restart brings it back, or null for one that ends with the server: an Incognito one,
- * an agent's hidden one, an empty one, and a file's signed link, which stops working within the hour.
+ * an agent's hidden one, a pop-up, an empty one, and a file's signed link, which stops working
+ * within the hour.
  */
 function keptTab(session: PreviewSessionSnapshot): PreviewSessionSnapshot | null {
   const { navStatus, threadId, tabId, updatedAt } = session;
-  if (navStatus._tag === "Idle" || session.reveal === false) return null;
+  if (navStatus._tag === "Idle" || navStatus.url.length >= CUT_URL_LENGTH) return null;
+  if (session.reveal === false || session.openerTabId !== undefined) return null;
   if (session.profileId === INCOGNITO_BROWSER_PROFILE_ID) return null;
   const url = URL.parse(navStatus.url);
-  if (!url || !/^https?:$/.test(url.protocol) || url.pathname.startsWith("/api/assets/"))
-    return null;
+  if (!url || !/^https?:$/.test(url.protocol) || SIGNED_FILE_PATH.test(url.pathname)) return null;
   const { viewport, colorScheme, zoomFactor, profileId, runtime, automationOwner } = session;
   return {
     threadId,

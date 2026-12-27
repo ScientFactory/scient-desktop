@@ -62,8 +62,8 @@ page is already in another window, **Show here** brings it to this one.
 
 Browser tabs stay open when Scient restarts or updates. A page loads again when
 you show its tab or an agent uses it, so text you had typed there but not sent
-is lost. Incognito tabs, empty tabs, files opened from your computer and pop-up
-windows don't come back.
+is lost. Incognito tabs, empty tabs, tabs an agent keeps hidden, files opened
+from your computer and pop-up windows don't come back.
 
 ## Reopen a closed tab
 
