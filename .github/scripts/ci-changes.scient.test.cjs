@@ -9,6 +9,25 @@ const { decide, readWorkspace } = require("./ci-changes.cjs");
 
 const packages = readWorkspace();
 
+test("test:affected recognizes every workspace package that owns tracked tests", () => {
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", "*.test.*", "*.spec.*"], {
+    cwd: path.resolve(__dirname, "../.."),
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  // A nested workspace owns its tests even when its parent also has a test task.
+  const deepestFirst = packages.toSorted((a, b) => b.dir.length - a.dir.length);
+  const owners = new Set();
+  for (const file of tracked.split("\0")) {
+    if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) continue;
+    const owner = deepestFirst.find((pkg) => file.startsWith(`${pkg.dir}/`));
+    if (owner) owners.add(owner);
+  }
+  assert.ok(owners.size > 0);
+  const missing = [...owners].filter((pkg) => !pkg.hasTest).map((pkg) => pkg.name);
+  assert.deepEqual(missing, []);
+});
+
 test("undeclared cross-package and doc-reader seams expand affected packages without polluting release_smoke", () => {
   for (const [file, expectedOwner] of [
     ["docs/user/scient-connect-troubleshooting.md", "t3"],
