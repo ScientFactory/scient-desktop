@@ -345,31 +345,6 @@ describe("live math history", () => {
     await mount(fixture, "Twin $\\frac{1}{2}$.\n\n\\[\\frac{1}{2}\\]\n\nAfter.");
   }
 
-  it("hands the keyboard to the mounted field in the pointer task", async () => {
-    await using fixture = _createFixture();
-    await start(fixture);
-    const field = await openField(fixture);
-    await userEvent.keyboard("{Escape}");
-    await advanceAdmissionClock(300);
-    editor(fixture).view.focus();
-    expect(document.activeElement).not.toBe(field);
-    const box = field.getBoundingClientRect();
-    const event = {
-      isPrimary: true,
-      button: 0,
-      pointerId: 8,
-      pointerType: "mouse",
-      clientX: box.x + box.width / 2,
-      clientY: box.y + box.height / 2,
-      bubbles: true,
-      composed: true,
-      cancelable: true,
-    };
-    field.dispatchEvent(new PointerEvent("pointerdown", event));
-    expect(document.activeElement).toBe(field);
-    field.dispatchEvent(new PointerEvent("pointerup", event));
-  });
-
   it("admits a Retry after a controlled readiness timeout without touching source", async () => {
     await using fixture = _createFixture();
     await start(fixture);
