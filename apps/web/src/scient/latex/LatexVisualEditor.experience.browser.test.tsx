@@ -124,6 +124,20 @@ it.each([
   await vi.waitFor(() => expect(visual.source).toBe(original));
 });
 
+it("a click in a paragraph after selecting table cells puts the caret there", async () => {
+  const original = doc(`Before.\n\n${TABLE}\n\nAfter.`);
+  await using visual = await mount(original);
+  const { editor, container } = visual;
+  const cell = (at: string) => container.querySelector(`[data-table-cell="${at}"]`)!;
+  caretAfter(editor, "Before.");
+  await userEvent.dragAndDrop(cell("0-0"), cell("0-1"));
+  expect(container.querySelector('[data-table-selection="cells"]')).not.toBeNull();
+  await userEvent.click(page.getByText("After.", { exact: true }));
+  await vi.waitFor(() => expect(editor.state.selection.$from.parent.textContent).toBe("After."));
+  await userEvent.keyboard("{End}x");
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace("After.", "After.x")));
+});
+
 it("keeps a saved verbatim block read-only under keyboard deletion", async () => {
   const original = doc(
     "Before.\n\n\\begin{SaveVerbatim}{sample}\nAlpha\n\\end{SaveVerbatim}\n\nAfter.",
