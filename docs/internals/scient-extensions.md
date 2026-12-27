@@ -1636,7 +1636,9 @@ changes with an update.
   file. A server added there, or a hosted one with a new address, needs the package
   added again. A changed `plugin.json` withholds the whole copy until it is repaired.
 - **Same name.** A package from another repository, or of another author when a
-  repository is missing, is another plugin (`isSameAgentPlugin`). It cannot replace
+  repository is missing, is another plugin (`isSameAgentPlugin`). The author is the
+  stated name, or the email when the name is blank. When the copy is damaged and its
+  record names neither, only a package with the same content is the same plugin. It cannot replace
   an installed one without confirmation. Repositories compare without scheme,
   `git+`, `.git`, a trailing slash or case. The refusal carries `sameNamePlugin`.
   After confirmation, the client sends its `revision` back as `replace`. The registry

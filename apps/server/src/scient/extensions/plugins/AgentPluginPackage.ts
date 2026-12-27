@@ -427,7 +427,10 @@ const readSkillDirectories = (files: ReadonlyArray<BundleFile>, problems: AgentP
 
 /** What tells this package from another with its name. */
 export const packageIdentityOf = (manifest: AgentPluginManifest): AgentPluginIdentity => {
-  const author = (manifest.author?.name ?? manifest.author?.email)?.slice(0, 500).trim();
+  // A blank name says nothing about the author, so the email speaks for it.
+  const author = (manifest.author?.name?.trim() || manifest.author?.email?.trim())
+    ?.slice(0, 500)
+    .trim();
   const repository = manifest.repository?.slice(0, 2000).trim();
   return {
     name: manifest.name,

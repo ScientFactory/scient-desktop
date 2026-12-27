@@ -197,6 +197,13 @@ const namesOwnFolders = (record: {
     (folder) => folder === record.pluginId || folder.startsWith(`${record.pluginId}@`),
   );
 
+/** What an installed plugin says it is. Its record alone may predate how an author is read. */
+const identityOf = ({ record, bundle }: InstalledPlugin): AgentPluginIdentity | undefined =>
+  bundle?.agentPlugin?.identity ?? record.identity;
+
+const namesItsMaker = (identity: AgentPluginIdentity | undefined) =>
+  identity?.author !== undefined || identity?.repository !== undefined;
+
 /** What an unreadable record must still say for Scient to take its word on whose it is. */
 const decodeOwnershipEvidence = Schema.decodeUnknownExit(
   Schema.Struct({
@@ -1381,13 +1388,19 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const installed = current.plugins.find((plugin) => plugin.record.pluginId === pluginId);
           // Names are not unique: an update may not replace, or take over the data and sign-ins of,
           // another plugin that happens to share the name.
-          const installedAs =
-            installed?.record.identity ?? installed?.bundle?.agentPlugin?.identity;
+          const installedAs = installed && identityOf(installed);
           const offeredAs = loaded.agentPlugin?.identity;
+          // A record can lack an author its package states. Without the package, only the same
+          // content shows that both are one plugin.
+          const unsure =
+            installedAs === undefined ||
+            (installed?.bundle === undefined &&
+              !namesItsMaker(installedAs) &&
+              namesItsMaker(offeredAs));
           const different =
             installed?.record.format === "agent-plugins" &&
             (offeredAs === undefined ||
-              (installedAs === undefined
+              (unsure
                 ? installed.record.digest !== loaded.digest
                 : !isSameAgentPlugin(installedAs, offeredAs)));
           // A folder can change while the dialog is open. Another client can also update or
@@ -1713,7 +1726,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         const plugin = yield* findPlugin(current, input.pluginId);
         yield* commit(current.plugins.filter((entry) => entry !== plugin));
         // Without this note, a failed write included, adding the plugin again starts afresh.
-        const removedPlugin = plugin.record.identity ?? plugin.bundle?.agentPlugin?.identity;
+        const removedPlugin = identityOf(plugin);
         yield* skillPolicy
           .rewritePluginChoices(input.pluginId, (choice) => ({ ...choice, removedPlugin }))
           .pipe(

@@ -2020,6 +2020,58 @@ describe("Scient plugin registry", () => {
     }),
   );
 
+  it.effect("asks before replacing a plugin whose author name is blank by another author's", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const by = (email: string, version: string) => {
+        const files = bundleFiles({ version, connectors: [] });
+        const manifest = JSON.parse(files["plugin.json"]!);
+        return writeBundle({
+          ...files,
+          "plugin.json": JSON.stringify({ ...manifest, author: { name: " ", email } }),
+        });
+      };
+      const one = yield* by("one@example.test", "1.0.0");
+      const two = yield* by("two@example.test", "1.0.0");
+      const stateDir = yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: one });
+        expect(
+          (yield* expectRejected(registry.install({ path: two }))).sameNamePlugin,
+        ).toBeDefined();
+        // The same author's next version is an update.
+        yield* registry.install({ path: yield* by("ONE@example.test", "1.1.0") });
+        return yield* stateDirectory;
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+
+      // An earlier build recorded no author for it.
+      const recordWithoutAuthor = (damage: boolean) =>
+        Effect.promise(async () => {
+          const path = NodePath.join(stateDir, PluginRegistry.SCIENT_PLUGINS_STATE_FILE);
+          const state = JSON.parse(await NodeFSP.readFile(path, "utf8"));
+          delete state.plugins[0].identity.author;
+          await NodeFSP.writeFile(path, JSON.stringify(state));
+          if (damage)
+            await NodeFSP.appendFile(
+              NodePath.join(stateDir, "scient-plugins", state.plugins[0].directory, "plugin.json"),
+              " ",
+            );
+        });
+      for (const damage of [false, true]) {
+        yield* recordWithoutAuthor(damage);
+        yield* Effect.gen(function* () {
+          const registry = yield* ScientPluginRegistry;
+          expect(
+            (yield* expectRejected(registry.install({ path: two }))).sameNamePlugin,
+          ).toBeDefined();
+          // Its own files still repair it without a question.
+          yield* registry.install({ path: yield* by("ONE@example.test", "1.1.0") });
+        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      }
+    }),
+  );
+
   it.effect("keeps the previous version while a connector could not move off it", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
