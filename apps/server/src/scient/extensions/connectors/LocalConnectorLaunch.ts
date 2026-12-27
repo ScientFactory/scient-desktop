@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { agentProcessEnvironment } from "../../../provider/agentProcessEnvironment.ts";
+import { ownEntry } from "./ownEntry.ts";
 
 /** Stored per connector. Environment values may name vault-stored keys as `${secret:<name>}`. */
 export interface LocalLaunchTemplate {
@@ -83,7 +84,7 @@ export const resolveLocalLaunch = Effect.fn("LocalConnectorLaunch.resolve")(func
       secrets === undefined
         ? stored
         : stored.replace(SECRET_PATTERN, (_match, key: string) => {
-            const secret = secrets[key];
+            const secret = ownEntry(secrets, key);
             if (secret === undefined) missing = key;
             return secret ?? "";
           });
