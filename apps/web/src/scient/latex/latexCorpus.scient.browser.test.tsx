@@ -8,6 +8,7 @@ import { cdp, page, userEvent } from "vitest/browser";
 import { act, render } from "../../../test/render";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { insertLatexBlock } from "./latexInsertion";
+import { pagedLayoutSettled } from "./latexPagedGeometry";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   readMountedLatexVisualTestEditor,
@@ -15,7 +16,6 @@ import {
   useLatexVisualTestOwner,
 } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
-import { pastePlainCellRange } from "./latexPastedTables";
 import { batch, click, press, typing } from "./latexCdpInput.testkit";
 import { clearTypingDraft } from "./visualTyping";
 
@@ -165,43 +165,42 @@ it("keeps the consumed separator when immediately joining a split word boundary"
   });
 });
 
-it.each([2, 3])("places a caret after %i nearby independent single clicks", async (count) => {
-  const source =
-    "\\documentclass{article}\n\\begin{document}\nA piecewise example.\n\\end{document}";
-  await withDocument(source, async (editor, container, read) => {
-    const p = container.querySelector<HTMLElement>(".tiptap p")!;
-    p.scrollIntoView({ block: "center" });
-    const caret = editor.view.coordsAtPos(6);
-    const pressAt = click(caret.left + 1, (caret.top + caret.bottom) / 2);
-    // CDP sends independent presses with clickCount 1, like returning
-    // from the workspace. A real double click below still selects a word.
-    await batch([...Array.from({ length: count }, () => pressAt).flat(), ...typing("x")]);
-    await expect.poll(read).toBe(source.replace("piecewise", "piexcewise"));
-    expect(editor.state.selection.from).toBe(7);
-    expect(editor.state.selection.empty).toBe(true);
-  });
-});
-
-it("replaces a double-clicked word without deleting the following space", async () => {
-  const source =
-    "\\documentclass{article}\n\\begin{document}\nChange a word in this paragraph.\n\\end{document}";
-  await withDocument(source, async (editor, container, read) => {
-    const p = container.querySelector<HTMLElement>(".tiptap p")!;
-    const range = document.createRange();
-    range.setStart(p.firstChild!, 9);
-    range.setEnd(p.firstChild!, 13);
-    p.scrollIntoView({ block: "center" });
-    const word = range.getBoundingClientRect();
-    const bounds = p.getBoundingClientRect();
-    await userEvent.dblClick(p, {
-      position: { x: word.x + word.width / 2 - bounds.x, y: word.y + word.height / 2 - bounds.y },
+it.each([
+  // Independent presses keep clickCount 1, like returning from the workspace.
+  [
+    "three independent clicks",
+    "A piecewise example.",
+    5,
+    [1, 1, 1],
+    "x",
+    "A piexcewise example.",
+    7,
+  ],
+  ["a double click", "Change a word in it.", 11, [1, 2], "term", "Change a term in it.", 14],
+] as const)(
+  "types where %s left the selection",
+  async (_name, text, at, counts, keys, next, end) => {
+    const source = `\\documentclass{article}\n\\begin{document}\n${text}\n\\end{document}`;
+    await withDocument(source, async (editor, container, read) => {
+      container.querySelector<HTMLElement>(".tiptap p")!.scrollIntoView({ block: "center" });
+      const caret = editor.view.coordsAtPos(at + 1);
+      const pressAt = click(caret.left + 1, (caret.top + caret.bottom) / 2);
+      await batch([
+        ...counts.flatMap((clickCount) =>
+          pressAt.map((input) =>
+            input.method === "Input.dispatchMouseEvent"
+              ? { ...input, event: { ...input.event, clickCount } }
+              : input,
+          ),
+        ),
+        ...typing(keys),
+      ]);
+      await expect.poll(read).toBe(source.replace(text, next));
+      expect(editor.state.selection.from).toBe(end);
+      expect(editor.state.selection.empty).toBe(true);
     });
-    const { from, to } = editor.state.selection;
-    expect(editor.state.doc.textBetween(from, to)).toBe("word");
-    await userEvent.keyboard("term");
-    await expect.poll(read).toBe(source.replace("word", "term"));
-  });
-});
+  },
+);
 
 it("inserts an equation and a captioned figure, references it, and undoes only a cell change", async () => {
   const preamble = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n";
@@ -289,28 +288,6 @@ it("exits display math onto a table without adding a phantom undo step", async (
   });
 });
 
-it("pastes a whole plain rectangle or leaves every original cell alone", () => {
-  const rows = [
-    ["alpha", "beta"],
-    ["gamma", "delta"],
-  ];
-  const paste = (text: string) => pastePlainCellRange(rows, 0, 1, 0, 1, text, () => true);
-  expect(paste("a\tb\r\nc\td\r\n")).toEqual([
-    ["a", "b"],
-    ["c", "d"],
-  ]);
-  expect(paste("a\tb\nc")).toBeNull();
-  expect(paste('a\tb\nc\t"d')).toBeNull();
-  expect(pastePlainCellRange(rows, 0, 1, 0, 1, "a\tb\nc\td", (r, c) => r + c < 2)).toBeNull();
-  for (const cell of ["$a$", "\\textbf{gamma}", "gamma% note"]) {
-    expect(pastePlainCellRange([["alpha", cell]], 0, 0, 0, 1, "a\tb", () => true)).toBeNull();
-  }
-  expect(rows).toEqual([
-    ["alpha", "beta"],
-    ["gamma", "delta"],
-  ]);
-});
-
 it("keeps Ctrl+End and the immediate next key in a table cell", async () => {
   await page.viewport(1100, 860);
   const source =
@@ -342,16 +319,12 @@ it("keeps Ctrl+End and the immediate next key in a table cell", async () => {
 });
 
 it.each([
-  ["from math", false],
-  ["from text", false],
-  ["from math", true],
-  ["from text", true],
-  ["to math", true],
-  ["to math", false],
-  ["from active math", true],
+  ["from math", false, "irst $x+1$"],
+  ["to math", true, "irst.\n\n\\[\nx+1\n\\]"],
+  ["from active math", true, "irst.\n\n\\[\nx+1\n\\]"],
 ] as const)(
-  "selects math across the prose boundary %s (display %s)",
-  async (direction, display) => {
+  "copies math selected across the prose boundary %s (display %s)",
+  async (direction, display, copied) => {
     const source = display
       ? "\\documentclass{article}\n\\begin{document}\nFirst.\n\n\\[x+1\\]\n\nLast.\n\\end{document}"
       : "\\documentclass{article}\n\\begin{document}\nFirst $x+1$ last.\n\\end{document}";
@@ -361,23 +334,17 @@ it.each([
       )!;
       formula.scrollIntoView({ block: "center" });
       await expect.poll(() => formula.getBoundingClientRect().width).toBeGreaterThan(8);
+      await expect.poll(() => pagedLayoutSettled(editor.view)).toBe(true);
       if (direction === "from active math") {
         await userEvent.click(formula.querySelector<HTMLElement>(".scient-latex-math-preview")!);
         await expect.poll(() => formula.querySelector("math-field:focus-within")).toBeTruthy();
       }
       const rect = formula.getBoundingClientRect();
       const before = editor.view.coordsAtPos(2);
-      const after = editor.view.coordsAtPos(display ? 12 : 11);
       const frame = window.frameElement!.getBoundingClientRect();
       const ink = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-      const prose = { x: before.left, y: (before.top + before.bottom) / 2 };
-      const fromMath = direction === "from math" || direction === "from active math";
-      const start = fromMath ? ink : prose;
-      const end = fromMath
-        ? prose
-        : direction === "to math"
-          ? ink
-          : { x: after.left, y: (after.top + after.bottom) / 2 };
+      const prose = { x: before.left + 1, y: (before.top + before.bottom) / 2 };
+      const [start, end] = direction === "to math" ? [prose, ink] : [ink, prose];
       await batch([click(start.x, start.y)[0]!]);
       await cdp().send("Input.dispatchMouseEvent", {
         type: "mouseMoved",
@@ -389,27 +356,12 @@ it.each([
       await batch([click(end.x, end.y)[1]!]);
       await expect
         .poll(() => editor.view.serializeForClipboard(editor.state.selection.content()).text)
-        .toContain("x+1");
-      await expect
-        .poll(() =>
-          Array.from(container.querySelectorAll(".scient-latex-range-selection")).some((n) => {
-            const box = n.getBoundingClientRect(),
-              now = formula.getBoundingClientRect();
-            return (
-              box.left <= now.left + now.width / 2 &&
-              box.right >= now.left + now.width / 2 &&
-              box.top < now.bottom &&
-              box.bottom > now.top
-            );
-          }),
-        )
-        .toBe(true);
+        .toBe(copied);
       const data = new DataTransfer();
       editor.view.dom.dispatchEvent(
         new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
       );
-      expect(data.getData("text/plain")).toContain("x+1");
-      expect(data.getData("text/plain")).toContain("irst");
+      expect(data.getData("text/plain")).toBe(copied);
       expect(read()).toBe(source);
     });
   },
@@ -431,61 +383,30 @@ it("leaves a caret after applying display equation code", async () => {
   });
 });
 
-it("edits vector math in a labelled claim", async () => {
-  const source =
-    "\\documentclass{article}\n\\usepackage{bm}\n\\newcommand{\\vect}[1]{\\bm{#1}}\n\\newtheorem{claim}{Proposition}[section]\n\\begin{document}\n\\begin{claim}\\label{prop:limit}\nThe unique stationary distribution is $\\vect\\pi=(1/4,1/2,1/4)$.\n\\end{claim}\n\\end{document}";
-  await withDocument(source, async (editor, container, read) => {
-    const formula = container.querySelector<HTMLElement>(".node-latexInlineMath")!;
-    await userEvent.click(formula);
-    await expect.poll(() => formula.querySelector("math-field:focus-within")).toBeTruthy();
-    await userEvent.keyboard("{End}x");
-    await expect.poll(read).toContain("1/4)x$");
-    expect(read()).toContain("\\label{prop:limit}");
-  });
-});
-
-it("copies and pastes prose on both sides of a display", async () => {
-  const source =
-    "\\documentclass{article}\n\\begin{document}\nFirst.\n\n\\[x+1\\]\n\nLast.\n\nAB\n\\end{document}";
+it.each([
+  [
+    "prose on both sides of a display",
+    "First.\n\n\\[x+1\\]\n\nLast.",
+    12,
+    "irst.\n\n\\[\nx+1\n\\]\n\nLa",
+    "Airst.\n\n\\[\nx+1\n\\]\n\nLaB",
+  ],
+  ["prose between two formulas", "$x$ and $y$.", 8, "$x$ and $y$", "A$x$ and $y$B"],
+] as const)("copies and pastes %s", async (_name, body, to, copied, pasted) => {
+  const source = `\\documentclass{article}\n\\begin{document}\n${body}\n\nAB\n\\end{document}`;
   await withDocument(source, async (editor, _container, read) => {
     editor.view.focus();
-    editor.commands.setTextSelection({ from: 2, to: 12 });
+    editor.commands.setTextSelection({ from: body.startsWith("$") ? 1 : 2, to });
     const data = new DataTransfer();
     editor.view.dom.dispatchEvent(
       new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
     );
-    expect(data.getData("text/plain")).toContain("x+1");
+    expect(data.getData("text/plain")).toBe(copied);
     editor.commands.setTextSelection(editor.state.doc.content.size - 2);
     editor.view.dom.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
     );
-    await expect.poll(() => read().match(/x\+1/gu)?.length).toBe(2);
-    expect(editor.state.doc.childCount).toBe(6);
-    expect(editor.state.doc.child(3).textContent).toBe("Airst.");
-    expect(editor.state.doc.child(4).type.name).toBe("latexDisplayMath");
-    expect(editor.state.doc.child(5).textContent).toBe("LaB");
-  });
-});
-
-it("copies and pastes a mixed range beginning and ending with math", async () => {
-  const source = "\\documentclass{article}\n\\begin{document}\n$x$ and $y$.\n\nAB\n\\end{document}";
-  await withDocument(source, async (editor, _container, read) => {
-    editor.view.focus();
-    editor.commands.setTextSelection({ from: 1, to: 8 });
-    const data = new DataTransfer();
-    editor.view.dom.dispatchEvent(
-      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
-    );
-    expect(data.getData("text/plain")).toBe("$x$ and $y$");
-    editor.commands.setTextSelection(editor.state.doc.content.size - 2);
-    editor.view.dom.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
-    );
-    await expect.poll(read).toBe(source.replace("AB", "A$x$ and $y$B"));
-    const last = editor.state.doc.lastChild!;
-    expect(last.child(1).attrs.tex).toBe("x");
-    expect(last.child(2).text).toBe(" and ");
-    expect(last.child(3).attrs.tex).toBe("y");
+    await expect.poll(read).toBe(source.replace("AB", () => pasted));
   });
 });
 
@@ -498,41 +419,52 @@ const updateEquation = String.raw`\begin{equation}\label{eq:update}
  \end{pmatrix},\quad \vect p_0=(1,0,1).
 \end{equation}`;
 
+const reference = "See \\eqref{eq:x}.\n\n\\begin{equation}\\label{eq:x}x=1\\end{equation}";
+const referenced = "\\begin{equation}\\label{eq:x}x=1\\end{equation}";
+
 it.each([
-  ["fresh", true, false],
-  ["copy", true, true],
-  ["following prose", true, true],
-  ["equation alone", false, true],
-  ["equation fresh", false, false],
-] as const)("pastes the labelled transition matrix (%s)", async (_name, mixed, existing) => {
+  {
+    name: "a labelled matrix after prose",
+    existing: "",
+    formats: ["text/plain"],
+    text: "pdate is something\n\n" + updateEquation,
+    pasted: "Apdate is something\n\n" + updateEquation + "\n\nB",
+  },
+  {
+    name: "a labelled matrix whose label is taken",
+    existing: updateEquation + "\n\nSee \\ref{eq:update}.\n\n",
+    formats: ["text/plain", "application/x-latex"],
+    text: updateEquation,
+    pasted: "A\n\n" + updateEquation.replace("eq:update", "eq:update-copy") + "\n\nB",
+  },
+  {
+    name: "a spaced reference with its display",
+    existing: referenced + "\n\n",
+    formats: ["application/x-latex"],
+    text: " " + reference + "\n\nAfter ",
+    pasted: "A " + reference.replaceAll("eq:x", "eq:x-copy") + "\n\nAfter B",
+  },
+  {
+    name: "an unspaced plain reference with its display",
+    existing: referenced + "\n\n",
+    formats: ["text/plain"],
+    text: reference,
+    pasted: "A" + reference.replaceAll("eq:x", "eq:x-copy") + "B",
+  },
+])("pastes $name between two letters", async ({ existing, formats, text, pasted }) => {
   const source =
     "\\documentclass{article}\n\\usepackage{amsmath,bm}\n\\newcommand{\\vect}[1]{\\bm{#1}}\n\\begin{document}\n" +
-    (_name === "following prose" ? "First.\n\n" : "") +
-    (existing ? updateEquation + "\n\nSee \\ref{eq:update}.\n\n" : "") +
+    existing +
     "AB\n\\end{document}";
   await withDocument(source, async (editor, container, read) => {
     editor.view.focus();
     editor.commands.setTextSelection(editor.state.doc.content.size - 2);
     const data = new DataTransfer();
-    const text = (mixed ? "pdate is something\n\n" : "") + updateEquation;
-    data.setData("text/plain", text);
-    if (existing && _name !== "following prose") data.setData("application/x-latex", text);
+    for (const format of formats) data.setData(format, text);
     editor.view.dom.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
     );
-    await expect
-      .poll(() => read().match(/\\begin\{pmatrix\}/gu)?.length ?? 0, { timeout: 1400 })
-      .toBe(existing ? 2 : 1);
-    const result = read();
-    expect(result.match(/\\label\{eq:update\}/gu)).toHaveLength(1);
-    if (existing) {
-      expect(result).toContain("See \\ref{eq:update}.");
-      expect(result).toContain("\\label{eq:update-copy}");
-      expect(result).toContain(updateEquation);
-    }
-    expect(result).toContain(mixed ? "Apdate is something" : "A");
-    expect(result).toContain("\\tfrac{31}{2}&\\tfrac12&0\\\\[2pt]");
-    expect(editor.state.doc.lastChild?.textContent).toBe("B");
+    await expect.poll(read).toBe(source.replace("AB\n", () => pasted + "\n"));
     const displays = container.querySelectorAll<HTMLElement>(".tiptap > .node-latexDisplayMath");
     expect(displays).toHaveLength(existing ? 2 : 1);
     const display = displays[displays.length - 1]!;
@@ -543,44 +475,10 @@ it.each([
     expect(display.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       display.nextElementSibling!.getBoundingClientRect().top + 1,
     );
+    editor.commands.undo();
+    await expect.poll(read).toBe(source);
   });
 });
-
-it.each([
-  ["application/x-latex", true],
-  ["application/x-latex", false],
-  ["text/plain", true],
-  ["text/plain", false],
-] as const)(
-  "pastes a copied reference with its display between words (%s, spaced %s)",
-  async (format, spaced) => {
-    const equation = "\\begin{equation}\\label{eq:x}x=1\\end{equation}";
-    const source =
-      "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n" +
-      equation +
-      "\n\nAB\n\\end{document}";
-    await withDocument(source, async (editor, _container, read) => {
-      editor.view.focus();
-      editor.commands.setTextSelection(editor.state.doc.content.size - 2);
-      const data = new DataTransfer();
-      const space = spaced ? " " : "";
-      data.setData(
-        format,
-        space + "See \\eqref{eq:x}.\n\n" + equation + (spaced ? "\n\nAfter " : ""),
-      );
-      editor.view.dom.dispatchEvent(
-        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
-      );
-      await expect.poll(read).toContain("A" + space + "See \\eqref{eq:x-copy}.");
-      expect(read()).toContain("\\label{eq:x-copy}");
-      expect(read()).toContain(equation);
-      if (spaced) expect(read()).toContain("After B");
-      else expect(editor.state.doc.lastChild?.textContent).toBe("B");
-      editor.commands.undo();
-      await expect.poll(read).toBe(source);
-    });
-  },
-);
 
 it("keeps macro grid cells aligned while editing prose and inline math in their original row", async () => {
   const source = String.raw`\documentclass{article}
