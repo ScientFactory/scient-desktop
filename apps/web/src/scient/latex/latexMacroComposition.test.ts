@@ -42,4 +42,11 @@ it.each([0, 1])("maps and edits only banner argument %i when both spellings matc
   expect(walk(reopened).flatMap((node) => node.text ?? [])).toEqual(
     index === 0 ? ["Changed", word] : [word, "Changed"],
   );
+  // A second paragraph is a blank line, which only the second argument can hold.
+  const split = save(source, (doc) => {
+    const field = doc.content![0]!.content![index]!;
+    field.content!.push({ type: "paragraph", content: [{ type: "text", text: "More" }] });
+  });
+  if (index === 0) expect(split).toBeNull();
+  else expect(split).toMatch(/\{Echo\s+More\}/u);
 });

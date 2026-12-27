@@ -7117,7 +7117,7 @@ function patchPageLayoutStructure(
     )
       return null;
     const patches: FieldPatch[] = [];
-    for (const [index, { range }] of template.fields.entries()) {
+    for (const [index, { range, style }] of template.fields.entries()) {
       const child = next.content[index]!;
       if (
         child.type !== "latexScientific" ||
@@ -7128,7 +7128,8 @@ function patchPageLayoutStructure(
       const prior = previous?.content?.[index];
       if (prior && latexVisualNodeSignature(prior) === latexVisualNodeSignature(child)) continue;
       const value = patchNestedBody(range.value, child, setup, rootSource);
-      if (value === null) return null;
+      // A blank line ends an argument TeX reads as short.
+      if (value === null || (style.short && /\n[\t ]*\r?\n/u.test(value))) return null;
       patches.push({ from: range.from, to: range.to, value });
     }
     return applyPatches(raw, patches);

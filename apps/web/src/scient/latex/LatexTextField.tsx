@@ -60,13 +60,16 @@ function inputKept(
     : null;
 }
 
-/** Whether Enter would leave a blank line in `field`, where TeX ends a command's argument. */
+/** Whether the input would leave a blank line in `field`, where TeX ends a command's argument. */
 function endsLatexArgument(field: HTMLTextAreaElement, event: InputEvent) {
-  return (
-    event.inputType === "insertLineBreak" &&
-    (/\n[\t ]*$/u.test(field.value.slice(0, field.selectionStart)) ||
-      /^[\t ]*\n/u.test(field.value.slice(field.selectionEnd)))
-  );
+  const entered =
+    event.inputType === "insertLineBreak"
+      ? "\n"
+      : (event.data ?? event.dataTransfer?.getData("text/plain") ?? "").replace(/\r\n?/gu, "\n");
+  if (!entered.includes("\n")) return false;
+  const before = /\n?[\t ]*$/u.exec(field.value.slice(0, field.selectionStart))![0];
+  const after = /^[\t ]*\n?/u.exec(field.value.slice(field.selectionEnd))![0];
+  return /\n[\t ]*\n/u.test(before + entered + after);
 }
 
 /** The nearest state in the history's direction from `at` whose text is `text`, else -1. */
