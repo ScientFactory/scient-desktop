@@ -37,7 +37,7 @@ import * as PluginConnectorEligibility from "./PluginConnectorEligibility.ts";
 import * as PluginRegistry from "./ScientPluginRegistry.ts";
 
 const temporaryRoots: string[] = [];
-export const temporaryDirectory = (prefix: string) =>
+const temporaryDirectory = (prefix: string) =>
   Effect.promise(async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), prefix));
     temporaryRoots.push(root);

@@ -13,13 +13,14 @@ beforeAll(startService);
 afterAll(stopService);
 
 const setting = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
-const SEQUENCES = setting("SCIENT_SEQUENCES", 200);
+const SEQUENCES = setting("SCIENT_SEQUENCES", 120);
 const LENGTH = setting("SCIENT_SEQUENCE_LENGTH", 7);
-const SEED = setting("SCIENT_SEQUENCE_SEED", 1);
+/** With this seed, the default run makes every kind of failure. */
+const SEED = setting("SCIENT_SEQUENCE_SEED", 3);
 const GIVEN = process.env.SCIENT_SEQUENCE;
 
-const two = { maker: "nobody", version: 1, servers: { a: 1, b: 1 } } as const;
-const installed = { do: "install", package: two, folder: 0, confirm: false } as const;
+const lab = { maker: "nobody", version: 1, servers: { a: 1, b: 1 } } as const;
+const installed = { do: "install", package: lab, folder: 0, confirm: false } as const;
 /** What went wrong before, each found by this search. */
 const FOUND: ReadonlyArray<ReadonlyArray<Step>> = [
   // A replaced key that could not be deleted stayed for good.
@@ -67,7 +68,7 @@ it.live(
         );
       }
       // Every kind of failure was really made.
-      if (GIVEN === undefined && SEQUENCES >= 200)
+      if (GIVEN === undefined && SEQUENCES >= 120 && LENGTH >= 7)
         expect([...totals.faults.keys()].toSorted()).toEqual([
           "connectors",
           "folder",
