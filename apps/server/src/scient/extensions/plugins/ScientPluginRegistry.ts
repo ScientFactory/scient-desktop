@@ -172,6 +172,72 @@ const PersistedPluginsStateJson = Schema.fromJsonString(PersistedPluginsState);
 const decodePersistedPluginsState = Schema.decodeUnknownExit(PersistedPluginsStateJson);
 const encodePersistedPluginsState = Schema.encodeEffect(PersistedPluginsStateJson);
 const decodeInstalledPluginRecord = Schema.decodeUnknownExit(InstalledPluginRecord);
+const encodeInstalledPluginRecord = Schema.encodeEffect(InstalledPluginRecord);
+
+const PUBLISHER_NOT_STATED = "Not stated";
+
+/** An earlier build saved a blank author name as written, which no later start could read. */
+const withStatedPublisher = (entry: unknown) =>
+  typeof entry === "object" &&
+  entry !== null &&
+  "publisher" in entry &&
+  typeof entry.publisher === "string" &&
+  entry.publisher.trim() === ""
+    ? { ...entry, publisher: PUBLISHER_NOT_STATED }
+    : entry;
+
+/** Whether a record's folders are its plugin's: a version folder and a data folder carry its id. */
+const namesOwnFolders = (record: {
+  readonly pluginId: string;
+  readonly directory: string;
+  readonly dataDirectory?: string | undefined;
+}) =>
+  [record.directory, record.dataDirectory ?? record.pluginId].every(
+    (folder) => folder === record.pluginId || folder.startsWith(`${record.pluginId}@`),
+  );
+
+/** What an unreadable record must still say for Scient to take its word on whose it is. */
+const decodeOwnershipEvidence = Schema.decodeUnknownExit(
+  Schema.Struct({
+    pluginId: ScientPluginId,
+    directory: Schema.String,
+    dataDirectory: Schema.optional(Schema.String),
+    connectors: Schema.Array(Schema.Struct({ connectorId: Schema.String })),
+  }),
+);
+
+/**
+ * The plugins whose unreadable records were preserved: what they own is unknown, so it is left
+ * alone. `undefined` when a record does not show whose it is, and then nothing's owner is known.
+ * A damaged id would protect the wrong plugin and give up the record's own, so the id must be a
+ * plugin's, the record's folders must carry it, and the connectors it lists must be that plugin's.
+ */
+const pluginsOfPreserved = (
+  preserved: ReadonlyArray<unknown>,
+  connectors: ConnectorInventory["connectors"],
+) => {
+  const ids = new Set<string>();
+  for (const entry of preserved) {
+    const evidence = decodeOwnershipEvidence(entry);
+    if (Exit.isFailure(evidence)) return undefined;
+    const { pluginId, connectors: listed } = evidence.value;
+    const ofAnother = connectors.some(
+      ({ connectorId, source }) =>
+        listed.some((item) => item.connectorId === connectorId) &&
+        !(source.type === "plugin" && source.pluginId === pluginId),
+    );
+    if (!namesOwnFolders(evidence.value) || ofAnother) return undefined;
+    ids.add(pluginId);
+  }
+  return ids;
+};
+
+/**
+ * Whether cleanup removes a connector of `pluginId` that no record owns. Not while an unreadable
+ * record may be its owner (`unknown` is `pluginsOfPreserved`): then it is turned off and stays.
+ */
+const retiresConnectorsOf = (unknown: ReadonlySet<string> | undefined, pluginId: string) =>
+  unknown?.has(pluginId) === false;
 
 /** A server the plugin's layer makes into a connector, keyed for retention across updates. */
 interface PluginServerEntry {
@@ -517,7 +583,7 @@ const loadAgentPluginBundle = (
     version: manifest.version,
     displayName,
     description: manifest.description ?? "A plugin you added.",
-    publisher: manifest.author?.name ?? "Not stated",
+    publisher: manifest.author?.name?.trim() || PUBLISHER_NOT_STATED,
     digest: bundle.digest,
     skillAddonVersion,
     releases,
@@ -573,6 +639,12 @@ const installedComponents = (skillFiles: ReadonlyArray<string>) => {
     );
   };
 };
+
+/** Since when a skill has waited for its name. `constructor` is a name like any other. */
+const yieldedSince = (record: Pick<InstalledPluginRecord, "yieldedSkills">, name: string) =>
+  record.yieldedSkills !== undefined && Object.hasOwn(record.yieldedSkills, name)
+    ? record.yieldedSkills[name]
+    : undefined;
 
 const digest12 = (digest: string) => digest.slice("sha256:".length, "sha256:".length + 12);
 /** An old bundle's folder: it holds data only, so nothing can be running from it. */
@@ -678,8 +750,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const preserved: unknown[] = [];
   if (persisted.status === "read") {
     for (const entry of persisted.entries) {
-      const decoded = decodeInstalledPluginRecord(entry);
-      if (Exit.isFailure(decoded)) {
+      const decoded = decodeInstalledPluginRecord(withStatedPublisher(entry));
+      // A record that names another plugin's folders has a damaged id: it is read as neither's.
+      if (Exit.isFailure(decoded) || !namesOwnFolders(decoded.value)) {
         preserved.push(entry);
         continue;
       }
@@ -795,16 +868,31 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     });
 
   /**
-   * Encode the full state, preserved entries included. It must fit the startup
-   * reader's budget, otherwise the next start could not read it.
+   * Encode the full state, preserved entries included. Every record must be one the next start
+   * can read, and the whole must fit the startup reader's budget.
    */
   const encodeWithinBudget = Effect.fn("ScientPluginRegistry.encodeWithinBudget")(function* (
     plugins: ReadonlyArray<InstalledPlugin>,
   ) {
     const current = yield* Ref.get(state);
+    const records = yield* Effect.forEach(plugins, ({ record }) =>
+      encodeInstalledPluginRecord(record).pipe(
+        Effect.tapError((issue) =>
+          Effect.logWarning("A Scient plugin record does not match its schema.", {
+            pluginId: record.pluginId,
+            issue: issue.message,
+          }),
+        ),
+        Effect.mapError(() =>
+          invalidInput(
+            `Scient cannot save the details of plugin '${record.pluginId}', so nothing was changed.`,
+          ),
+        ),
+      ),
+    );
     const contents = yield* encodePersistedPluginsState({
       formatVersion: 1,
-      plugins: [...plugins.map((plugin) => plugin.record), ...current.preserved],
+      plugins: [...records, ...current.preserved],
     }).pipe(
       Effect.mapError(
         () =>
@@ -850,7 +938,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     startup: boolean,
     /** Plugins with a connector that still starts from an earlier version's folder. */
     behind: ReadonlySet<string>,
+    /** Plugins with an unreadable record, whose folders and data may still be theirs. */
+    unknown: ReadonlySet<string>,
   ): Promise<number> => {
+    const kept = new Set([...behind, ...unknown]);
     let left = 0;
     const listed = (root: string) =>
       NodeFSP.readdir(root).catch((error: unknown): string[] => {
@@ -863,7 +954,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       });
     const referenced = new Set(plugins.map((plugin) => plugin.record.directory));
     for (const name of await listed(bundlesRoot)) {
-      if (referenced.has(name) || behind.has(name.split("@", 1)[0]!)) continue;
+      if (referenced.has(name) || kept.has(name.split("@", 1)[0]!)) continue;
       if (startup || name.startsWith(STAGING_PREFIX) || isLegacyDirectory(name))
         await discard(NodePath.join(bundlesRoot, name));
     }
@@ -874,15 +965,16 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         .map((plugin) => dataDirectoryOf(plugin.record)),
     );
     for (const name of await listed(dataRoot)) {
-      if (!packages.has(name)) await discard(NodePath.join(dataRoot, name));
+      if (!packages.has(name) && !unknown.has(name.split("@", 1)[0]!))
+        await discard(NodePath.join(dataRoot, name));
     }
     return left;
   };
 
   /**
    * Converge connectors and storage on the committed plugin records. Fails
-   * closed: when ownership cannot be established (unreadable state or
-   * unreadable records), plugin connectors are disabled rather than removed.
+   * closed: when ownership cannot be established (unreadable state, or an
+   * unreadable record of that plugin), plugin connectors are disabled rather than removed.
    */
   const reconcileWith = Effect.fn("ScientPluginRegistry.reconcile")(function* (startup: boolean) {
     const current = yield* Ref.get(state);
@@ -903,7 +995,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         ),
       );
     const inventory = yield* connectors.listStored();
-    const ownershipKnown = !current.unreadable && current.preserved.length === 0;
+    // One unreadable record leaves the other plugins' leftovers known for what they are.
+    const unknown = current.unreadable
+      ? undefined
+      : pluginsOfPreserved(current.preserved, inventory.connectors);
     const pluginConnectors = inventory.connectors.flatMap((connector) => {
       if (connector.source.type !== "plugin") return [];
       const { pluginId } = connector.source;
@@ -935,9 +1030,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     const behind = new Set<string>();
     for (const { connector, pluginId, plugin, entry } of pluginConnectors) {
       const { connectorId, displayName } = connector;
-      if (entry === undefined && ownershipKnown) {
+      if (entry === undefined && retiresConnectorsOf(unknown, pluginId)) {
         yield* attempt(
-          connectors.remove({ connectorId }),
+          // Not the person's removal: nothing is kept for an Undo the plugin could not honour.
+          connectors.remove({ connectorId, removedBy: "plugin" }),
           pluginId,
           `Connector '${displayName}' no longer belongs to an installed plugin and could not be removed.`,
         );
@@ -991,8 +1087,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         "The repaired plugin's connectors could not be recorded.",
       );
     }
-    if (ownershipKnown) {
-      const left = yield* Effect.promise(() => removeLeftovers(current.plugins, startup, behind));
+    if (unknown !== undefined) {
+      const left = yield* Effect.promise(() =>
+        removeLeftovers(current.plugins, startup, behind, unknown),
+      );
       if (left > 0) {
         problems.push({
           code: "plugin-invalid",
@@ -1287,9 +1385,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           }
           // One it replaces passes on nothing: not its data, sign-ins, settings or skill names.
           const previous = different ? undefined : installed;
-          const replacing = new Set(
-            different ? installed.record.connectors.map((entry) => entry.connectorId) : [],
-          );
           const updating = previous?.record.format === "agent-plugins";
           const dataDirectory =
             !legacy && !updating && (different || (yield* dataFolderTaken(pluginId)))
@@ -1321,14 +1416,14 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 id,
                 name,
                 origin,
-                waiting: record.yieldedSkills?.[name.toLowerCase()] !== undefined,
+                waiting: yieldedSince(record, name.toLowerCase()) !== undefined,
               }));
             }),
           ];
           const yieldedSkills: Record<string, string> = {};
           for (const release of loaded.releases) {
             const name = release.name.toLowerCase();
-            const since = previous?.record.yieldedSkills?.[name];
+            const since = previous && yieldedSince(previous.record, name);
             // An update does not take away a name this plugin already had.
             const had =
               previous?.record.skillFiles?.includes(
@@ -1387,10 +1482,15 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               } satisfies InstalledPlugin,
             ].sort((left, right) => compareStrings(left.record.pluginId, right.record.pluginId));
 
+          // A program whose launch the update changed keeps its connector, as one edited in the
+          // installed copy does: what the person chose for it stays, and it starts the new launch.
+          const owned =
+            previous === undefined
+              ? []
+              : withEditedPrograms({ ...previous, bundle: loaded }).record.connectors;
+          const wanted = loaded.servers;
           // Reconcile against a complete connector inventory before committing removals. A degraded
           // listing can make a retained connector appear dropped and erase its ownership/sign-in.
-          const owned = previous?.record.connectors ?? [];
-          const wanted = loaded.servers;
           // One listing answers both: is it complete, and which owned connectors are live.
           const inventory = yield* connectors.listStored();
           const liveIds = authoritativeIds(inventory);
@@ -1429,6 +1529,20 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             .map(rememberNames);
           const retainedKeys = new Set(retained.map((entry) => retentionKey(entry.url)));
           const toAdd = wanted.filter((server) => !retainedKeys.has(server.key));
+          // What the install drops is removed once it commits, and until then takes no place at
+          // the limit. An update's removal is cleanup's: while cleanup cannot tell whose
+          // connectors are, the dropped ones stay, turned off, and keep their places.
+          const dropped = different
+            ? installed.record.connectors
+            : retiresConnectorsOf(
+                  pluginsOfPreserved(current.preserved, inventory.connectors),
+                  pluginId,
+                )
+              ? owned.filter(
+                  (entry) => !retained.some((kept) => kept.connectorId === entry.connectorId),
+                )
+              : [];
+          const leaving = new Set(dropped.map((entry) => entry.connectorId));
 
           // Size the full candidate before creating/retiring anything. Count longest-ID
           // placeholders because they are not live yet; prune only other plugins as the eventual
@@ -1459,7 +1573,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const rollback = Effect.suspend(() =>
             Effect.forEach(
               added,
-              (entry) => connectors.remove({ connectorId: entry.connectorId }).pipe(Effect.ignore),
+              (entry) =>
+                connectors
+                  .remove({ connectorId: entry.connectorId, removedBy: "plugin" })
+                  .pipe(Effect.ignore),
               { discard: true },
             ),
           ).pipe(Effect.andThen(copy.restore), Effect.andThen(discardNewData));
@@ -1471,7 +1588,13 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 pluginId,
                 displayName: server.displayName,
                 description: server.description,
-                ...(different ? { replacing } : {}),
+                // An update's keep their names till they are gone: were the removal to fail, a
+                // name would say two connectors. A replaced plugin's give theirs up.
+                ...(leaving.size === 0
+                  ? {}
+                  : different
+                    ? { replacing: leaving }
+                    : { retiring: leaving }),
               };
               const connectorId = yield* connectors
                 .addFromPlugin(

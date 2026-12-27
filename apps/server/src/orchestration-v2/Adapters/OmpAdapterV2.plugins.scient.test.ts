@@ -41,7 +41,14 @@ const plugin = {
   connectorByServer: new Map(),
   hookEvents: ["Stop"],
 };
-const open = Effect.fnUntraced(function* (enabled: boolean) {
+const supported = {
+  driver: "scient",
+  agentPlugins: { versions: ["1.1.0"], components: ["hooks", "skills", "mcp"] },
+} as unknown as ServerProvider;
+const open = Effect.fnUntraced(function* (
+  enabled: boolean,
+  provider: Effect.Effect<ServerProvider> = Effect.succeed(supported),
+) {
   const target = scientAgentTarget;
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -55,10 +62,6 @@ const open = Effect.fnUntraced(function* (enabled: boolean) {
   const threadId = ThreadId.make("hook-thread");
   const routing = yield* Routing.AgentPluginRouting;
   yield* routing.publish(enabled ? [plugin] : []);
-  const provider = {
-    driver: "scient",
-    agentPlugins: { versions: ["1.1.0"], components: ["hooks", "skills", "mcp"] },
-  } as unknown as ServerProvider;
   const plan = yield* routing.plan(provider);
   const sessions = yield* McpProviderSessions.McpProviderSessions;
   yield* sessions.set({
@@ -111,6 +114,24 @@ it.layer(TestLayer)("plugin launch policy", (it) => {
             JSON.stringify({ [plugin.root]: plugin.data }),
           );
           assert.isFalse(launch?.extraArgs?.includes("--plugin-dir") ?? false);
+        }),
+      ),
+  );
+  it.effect(
+    "replaces an idle owner that started before the agent's first check after a restart",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Restored from the cache of a build that did not save what the agent supports.
+          let known = { driver: "scient" } as unknown as ServerProvider;
+          const { launch, runtime } = yield* open(
+            true,
+            Effect.sync(() => known),
+          );
+          assert.isUndefined(launch?.env?.SCIENT_AGENT_PLUGIN_DATA_DIRS);
+          assert.isFalse(yield* runtime.pluginHooksChanged!);
+          known = supported;
+          assert.isTrue(yield* runtime.pluginHooksChanged!);
         }),
       ),
   );
