@@ -653,7 +653,13 @@ const handleVendor = async (
       });
     }
     case "/as/token":
-    case "/as2/token": {
+    case "/as2/token":
+    // Where a code is exchanged when no metadata says where, by a server that issues secrets.
+    case "/token": {
+      if (url.pathname === "/token" && !vendor.clientSecrets) {
+        response.writeHead(404);
+        return response.end();
+      }
       const form = Object.fromEntries(new URLSearchParams(await readBody(request)));
       vendor.tokenRequests.push(form);
       if (form.grant_type === "authorization_code") {
@@ -1457,18 +1463,17 @@ describe("connector OAuth sign-in", () => {
       };
       expect(yield* refused(1)).toContain("sign in");
       expect(yield* challenges).toEqual([said]);
-      // Its handshake was open all along: saving the same headers is no reason to try again.
+      // Its handshake was open all along, so a save is no reason to deliver it again, whatever
+      // the save changes: which headers would have done it is not for a save to tell.
       yield* first.runtime.update({ connectorId, headers: [] });
-      expect(yield* challenges).toEqual([said]);
-      // Other headers are: the next call says whether they were what it lacked.
       yield* first.runtime.update({
         connectorId,
         headers: [{ name: "X-Org", value: "acme", secret: false }],
       });
+      expect(yield* challenges).toEqual([said]);
       expect((yield* first.runtime.list()).connectors).toMatchObject([
-        { auth: { type: "none" }, status: "connected" },
+        { auth: { type: "oauth" }, status: "needs-auth" },
       ]);
-      expect(yield* refused(2)).toContain("sign in");
       // After a restart too: what the refused call said is kept with the connector.
       const harness = yield* makeHarness();
       harness.delivered.add(connectorId);
@@ -1553,8 +1558,8 @@ describe("connector OAuth sign-in", () => {
       expect(yield* client).toEqual(["client-1", "client-secret-1"]);
       // With no metadata at all no server names itself, and the endpoints are only guessed.
       vendor.discovery = "none";
-      const guessed = yield* harness.authorize(connectorId);
-      expect(guessed.authorizationUrl.searchParams.get("client_id")).toBe("client-3");
+      expect(yield* client).toEqual(["client-3", "client-secret-3"]);
+      // Nor is a client that was registered where one was guessed kept for the server itself.
       delete vendor.discovery;
       expect(yield* client).toEqual(["client-1", "client-secret-1"]);
     }).pipe(Effect.provide(testLayer)),
@@ -1877,10 +1882,14 @@ describe("connector extra headers", () => {
   it.live("replaces headers whose saved values can't be read, unless one is kept", () =>
     Effect.gen(function* () {
       let unreadable = false;
+      const reads: string[] = [];
       const harness = yield* makeHarness({
         wrapCredentials: (store) => ({
           ...store,
-          readOwned: (...input) => (unreadable ? Effect.succeedNone : store.readOwned(...input)),
+          readOwned: (ref, owner) => {
+            reads.push(ref);
+            return unreadable ? Effect.succeedNone : store.readOwned(ref, owner);
+          },
         }),
       });
       const connectorId = yield* tenant(harness);
@@ -1889,6 +1898,8 @@ describe("connector extra headers", () => {
         harness.runtime.update({ connectorId, headers: toOrg("globex") }),
       );
       expect(kept.message).toBe("Scient couldn't read its headers.");
+      // Replacing every value asks for none of the saved ones: a failed read is not swallowed.
+      const asked = reads.length;
       yield* harness.runtime.update({
         connectorId,
         headers: [
@@ -1896,6 +1907,7 @@ describe("connector extra headers", () => {
           { name: "X-Tenant-Key", value: "tenant-secret-value", secret: true },
         ],
       });
+      expect(reads.slice(asked)).toEqual([]);
       unreadable = false;
       expect(
         echoTenant(yield* readText(yield* harness.proxy(connectorId, toolCall(1, "echo-tenant")))),
@@ -1969,6 +1981,48 @@ describe("connector extra headers", () => {
       yield* Fiber.join(saved);
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { auth: { type: "oauth", issuer: `${vendor.base}/as` }, status: "connected" },
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps a refusal that arrives while a header save puts the old values away", () =>
+    Effect.gen(function* () {
+      vendor.allowAnonymous = true;
+      const reached = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let hold = false;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          remove: (ref) =>
+            hold
+              ? Deferred.succeed(reached, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(store.remove(ref)),
+                )
+              : store.remove(ref),
+        }),
+      });
+      const org = (value: string) => [{ name: "X-Org", value, secret: false }];
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp` },
+        headers: org("acme"),
+      });
+      const { connectorId } = connector;
+      harness.delivered.add(connectorId);
+      hold = true;
+      const saved = yield* harness.runtime
+        .update({ connectorId, headers: org("globex") })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(reached);
+      // The new headers are in use already, and a call made with them is refused.
+      vendor.callsNeedSignIn = true;
+      expect(yield* readText(yield* harness.proxy(connectorId, toolCall(1)))).toContain("sign in");
+      hold = false;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(saved);
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { auth: { type: "oauth" }, status: "needs-auth" },
       ]);
     }).pipe(Effect.provide(testLayer)),
   );

@@ -375,9 +375,8 @@ backed by the credential port, following MCP authorization 2025-11-25:
    starts from them. Without them an open probe means no sign-in is needed.
    Only a `POST`'s answer is kept: a bare `GET` may have followed a same-origin
    move, and its answer is then another address's. A saved move drops the
-   hints. While they are kept, an open handshake does not connect it again:
-   only saving different headers does (the next call then says whether they
-   were what it lacked), so saving the same headers changes nothing. An open
+   hints. While they are kept, an open handshake does not connect it again,
+   whatever a header save changes. An open
    probe's answer is applied only to the record that was probed (same
    revision, address and sign-in state), so a sign-in, a header change or a
    move that lands during the probe is never undone by it.
@@ -579,8 +578,9 @@ apply that one rule, so a form refuses a name before it sends anything. No redir
 them. Changing them
 cuts running calls and sessions, since they can name another tenant; it is saved on its own,
 never with other changes. Saved values are read only for a header sent without a value, so
-unreadable ones can still be replaced. After the save a connector that is not connected is
-checked once with the new headers: a key connector as Test does, which connects it when the
+unreadable ones can still be replaced. After the save a connector that it left not connected is
+checked once with the new headers, unless the record has changed since (a call may use them
+before the check, and its refusal stands): a key connector as Test does, which connects it when the
 service answers or records the refusal again, and one that never signed in by its handshake,
 which connects it without a sign-in if the headers open it. The save stands either way, and
 a check that could not be made becomes the connector's error, for both kinds: a timeout, a

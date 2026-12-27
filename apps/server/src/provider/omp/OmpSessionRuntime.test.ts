@@ -13,7 +13,7 @@ import {
   type OmpRpcNotification,
 } from "effect-omp-rpc/client";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
-import type { OmpRpcResponse } from "effect-omp-rpc/schema";
+import type { OmpRpcEvent, OmpRpcResponse, OmpRpcState } from "effect-omp-rpc/schema";
 
 import { makeOmpScriptedWire } from "./OmpCaptureReplay.testFixtures.ts";
 import { makeOmpSessionRuntime, type OmpSessionUpdate } from "./OmpSessionRuntime.ts";
@@ -28,7 +28,11 @@ const response = (command: string, data: unknown = {}): OmpRpcResponse => ({
   data,
 });
 
-const makeClient = (events: Queue.Queue<OmpRpcNotification, Cause.Done>) =>
+const makeClient = (
+  events: Queue.Queue<OmpRpcNotification, Cause.Done>,
+  /** What the agent reports of itself, on top of an idle session. */
+  state: () => Partial<OmpRpcState> = () => ({}),
+) =>
   ({
     ready: Effect.succeed({
       type: "ready" as const,
@@ -45,11 +49,12 @@ const makeClient = (events: Queue.Queue<OmpRpcNotification, Cause.Done>) =>
     followUp: () => Effect.succeed(response("follow_up")),
     abort: () => Effect.succeed(response("abort")),
     getState: () =>
-      Effect.succeed({
+      Effect.sync(() => ({
         isStreaming: false,
         isCompacting: false,
         sessionId: "session-1",
-      }),
+        ...state(),
+      })),
     getModels: () => Effect.succeed({ models: [] }),
     getCommands: () => Effect.succeed({ commands: [] }),
     setModel: () => Effect.succeed(response("set_model")),
@@ -68,14 +73,17 @@ const makeClient = (events: Queue.Queue<OmpRpcNotification, Cause.Done>) =>
     close: () => Effect.void,
   }) satisfies OmpRpcClient;
 
-const runtimeHarness = Effect.fn("ompRuntimeHarness")(function* (target: OmpTarget = ompTarget) {
+const runtimeHarness = Effect.fn("ompRuntimeHarness")(function* (
+  target: OmpTarget = ompTarget,
+  state?: () => Partial<OmpRpcState>,
+) {
   const events = yield* Queue.unbounded<OmpRpcNotification, Cause.Done>();
   const updates = yield* Queue.unbounded<OmpSessionUpdate>();
   const scope = yield* Scope.make("sequential");
   const runtime = yield* makeOmpSessionRuntime({
     target,
     continuationIdPrefix: "test-continuation",
-    client: makeClient(events),
+    client: makeClient(events, state),
     scope,
     onUpdate: (update) => Queue.offer(updates, update).pipe(Effect.asVoid),
   });
@@ -321,18 +329,17 @@ describe("Oh My Pi session runtime", () => {
     }),
   );
 
-  it.effect("stays quiet about loop and dictation frames the event filter cannot drop", () =>
+  it.effect("passes loop frames on and stays quiet about dictation levels", () =>
     Effect.gen(function* () {
       const harness = yield* runtimeHarness();
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "loop_updated", raw: { type: "loop_updated", loop: null } },
-      });
+      const loop = { type: "loop_updated", raw: { type: "loop_updated", loop: null } };
+      yield* Queue.offer(harness.events, { _tag: "Event", event: loop });
       yield* Queue.offer(harness.events, {
         _tag: "Event",
         event: { type: "dictation_levels", raw: { type: "dictation_levels", level: 0.2 } },
       });
-      // The unknown event after them is the first update, so neither produced one.
+      expect(yield* takeUpdate(harness.updates)).toEqual({ type: "observation", event: loop });
+      // The unknown event is the next update, so the dictation frame produced none.
       yield* Queue.offer(harness.events, {
         _tag: "Event",
         event: { type: "future_event", raw: { value: 1 } },
@@ -342,6 +349,61 @@ describe("Oh My Pi session runtime", () => {
         message: expect.stringContaining("future_event"),
       });
       yield* Scope.close(harness.scope, Exit.void);
+    }),
+  );
+
+  it.effect("keeps one turn open across a running loop's idle gaps", () =>
+    Effect.gen(function* () {
+      // Between repeats the agent is idle and unsettled: its stop command may still be running.
+      let settled = false;
+      const h = yield* runtimeHarness(scientAgentTarget, () => ({ isSettled: settled }));
+      const send = (...events: ReadonlyArray<OmpRpcEvent>) =>
+        Queue.offerAll(
+          h.events,
+          events.map((event) => ({ _tag: "Event" as const, event })),
+        );
+      const loop = (state: { readonly state: string } | null): OmpRpcEvent => ({
+        type: "loop_updated",
+        raw: { type: "loop_updated", loop: state },
+      });
+      const reply = (text: string): ReadonlyArray<OmpRpcEvent> => [
+        { type: "agent_start" },
+        { type: "message_start", message: { role: "assistant", content: text } },
+        { type: "agent_end", messages: [], isTerminal: true, yielded: true },
+      ];
+      /** Updates up to the first one of `type`, that one included. */
+      const through = Effect.fnUntraced(function* (
+        type: OmpSessionUpdate["type"],
+        includes?: string,
+      ) {
+        const seen: Array<OmpSessionUpdate> = [];
+        for (;;) {
+          const update = yield* takeUpdate(h.updates);
+          seen.push(update);
+          if (update.type !== type) continue;
+          if (includes === undefined || JSON.stringify(update).includes(includes)) return seen;
+        }
+      });
+      yield* h.runtime.begin("loop");
+      yield* h.runtime.accepted("prompt-loop", true);
+      yield* send(loop({ state: "running" }), ...reply("one"), {
+        type: "prompt_result",
+        id: "prompt-loop",
+        agentInvoked: true,
+        status: "completed",
+        sessionSettled: false,
+      });
+      // The unknown frame is consumed last; the runtime then reads the idle state and decides.
+      yield* send({ type: "after_first_reply", raw: {} });
+      yield* through("warning", "after_first_reply");
+      yield* send(...reply("two"), loop(null));
+      settled = true;
+      yield* send({ type: "session_settled" });
+      const rest = yield* through("turn-outcome");
+      // The loop's second reply is part of the same turn, which ends only after the loop.
+      expect(rest.some((update) => JSON.stringify(update).includes("two"))).toBe(true);
+      expect(rest.at(-1)).toMatchObject({ type: "turn-outcome", outcome: "completed" });
+      yield* Scope.close(h.scope, Exit.void);
     }),
   );
 

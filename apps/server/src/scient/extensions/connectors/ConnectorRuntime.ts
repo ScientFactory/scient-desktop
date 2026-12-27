@@ -3717,7 +3717,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
 
   /**
    * Replaces a hosted connector's extra headers; one sent without a value keeps its saved one.
-   * Says whether what is sent changed.
+   * Returns the record as saved: calls use it while the old values are still being put away.
    */
   const setHeaders = Effect.fn("ConnectorRuntime.setHeaders")(function* (
     connectorId: ConnectorId,
@@ -3736,23 +3736,26 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             `${record.displayName} takes no extra headers.`,
           );
         // Saved values that can't be read can still be replaced, each by a typed one.
-        const keeps = input.some((entry) => entry.value === undefined);
-        const saved = yield* extraHeadersOf(record).pipe(
-          Effect.catch((error) => (keeps ? Effect.fail(error) : Effect.undefined)),
-        );
+        const saved = input.some((entry) => entry.value === undefined)
+          ? yield* extraHeadersOf(record)
+          : [];
         const next = yield* checkExtraHeaders(
           input,
           record.auth.type === "credential" ? record.auth.headerName?.toLowerCase() : undefined,
-          saved ?? [],
+          saved,
         );
         const headers = yield* storeHeaders(record, next);
-        yield* updateRecord(connectorId, ({ headers: _previous, ...latest }, updatedAt) => ({
-          ...latest,
-          ...(headers === undefined ? {} : { headers }),
-          authRevision: latest.authRevision + 1,
-          lastError: undefined,
-          updatedAt,
-        })).pipe(
+        let committed = record;
+        yield* updateRecord(connectorId, ({ headers: _previous, ...latest }, updatedAt) => {
+          committed = {
+            ...latest,
+            ...(headers === undefined ? {} : { headers }),
+            authRevision: latest.authRevision + 1,
+            lastError: undefined,
+            updatedAt,
+          };
+          return committed;
+        }).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               sessions.dropConnector(connectorId);
@@ -3767,18 +3770,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         );
         if (record.headers !== undefined)
           yield* credentials.remove(record.headers.ref).pipe(Effect.ignore);
-        return (
-          saved?.length !== next.length ||
-          next.some(
-            (header) =>
-              !saved.some(
-                (kept) =>
-                  kept.name === header.name &&
-                  kept.value === header.value &&
-                  kept.secret === header.secret,
-              ),
-          )
-        );
+        return committed;
       }),
     );
   });
@@ -4078,13 +4070,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
    * New headers may be all a refused connector lacked, so it is checked once with them: a key
    * connector as Test does, and one that never signed in by its handshake, which they may open.
    * A check that could not be made is the connector's error, as the save cleared the last one.
+   * Only the record the save committed: a refusal or other change since has its own answer.
    */
   const recheckWithHeaders = Effect.fn("ConnectorRuntime.recheckWithHeaders")(function* (
-    connectorId: ConnectorId,
-    /** Whether the save changed what is sent. */
-    changed: boolean,
+    record: ConnectorRecord,
   ) {
-    const record = yield* requireRecord(connectorId);
+    const { connectorId } = record;
+    if ((yield* requireRecord(connectorId)).authRevision !== record.authRevision) return;
     const failed = (message: string | undefined) =>
       updateRecord(connectorId, (current, updatedAt) =>
         message === undefined ||
@@ -4104,9 +4096,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       record.auth.credentialRef !== undefined
     )
       return;
-    // A request it refused showed that its open handshake proves nothing. The same headers give
-    // no reason to deliver it again; other headers do, and the next call says if they were it.
-    if (record.auth.challenge !== undefined && !changed) return;
+    // A request it refused showed that its open handshake proves nothing, whatever a save changes.
+    if (record.auth.challenge !== undefined) return;
     const extra = yield* extraHeadersOf(record);
     const probe = yield* Effect.promise((signal) =>
       probeConnector({
@@ -5018,9 +5009,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             "invalid-input",
             "Save request headers separately from other changes.",
           );
-        const changed = yield* setHeaders(input.connectorId, input.headers);
+        const saved = yield* setHeaders(input.connectorId, input.headers);
         // The headers are saved whatever the service says of them now.
-        return yield* recheckWithHeaders(input.connectorId, changed).pipe(Effect.ignore);
+        return yield* recheckWithHeaders(saved).pipe(Effect.ignore);
       }
       if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {
