@@ -151,6 +151,19 @@ export function approvedTargetKeys(provider: ManagedRuntimeCatalogProvider): Rea
         .filter((key) => !retiredTargetKeys[provider]?.has(key));
 }
 
+/** A release without its retired targets, whose downloads the publisher may have deleted. */
+export function withoutRetiredTargets(
+  provider: ManagedRuntimeCatalogProvider,
+  release: ManagedRuntimeCatalogProviderData,
+): ManagedRuntimeCatalogProviderData {
+  return {
+    ...release,
+    artifacts: Object.fromEntries(
+      Object.entries(release.artifacts).filter(([key]) => !retiredTargetKeys[provider]?.has(key)),
+    ),
+  };
+}
+
 function hasCompleteApprovedTargetSet(
   provider: ManagedRuntimeCatalogProvider,
   artifacts: ManagedRuntimeCatalogProviderData["artifacts"],
