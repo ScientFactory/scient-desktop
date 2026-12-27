@@ -36,6 +36,7 @@ it.each<[string, { panel?: string; caption?: string }, string | null]>([
   ["a caption without its reference", { caption: "Wrong" }, null],
   ["another reference target", { caption: lead.replace("one", "two") }, null],
   ["a loosened tie", { caption: lead.replace("~", " ") }, null],
+  ["a blank line in a panel's caption", { panel: "Two\n\nparts." }, null],
   ["a file read into the caption", { caption: "\\input{bad}" + lead }, null],
 ])("keeps the drawings verbatim while editing %s, or refuses", (_name, edit, expected) => {
   const projection = projectLatexVisualDocument(source);

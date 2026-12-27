@@ -44,6 +44,25 @@ export function latexRepeatsLabel(before: string, after: string): boolean {
   return false;
 }
 
+/**
+ * Whether a reference in the document names this label. A command whose name ends in `ref`
+ * (`\zcref`, a document's own) counts too, though a rename does not write in it.
+ */
+export function latexLabelReferenced(source: string, label: string): boolean {
+  const { commands, uses } = latexLabelFacts(source);
+  if (uses.has(label)) return true;
+  return commands.some((command) => {
+    if (!command.name.endsWith("ref")) return false;
+    const at = command.to + (source[command.to] === "*" ? 1 : 0);
+    const keys = arg(source, arg(source, at, "[", "]")?.end ?? at)?.value;
+    return keys !== undefined && keys.split(",").some((key) => key.trim() === label);
+  });
+}
+
+/** Whether the document refers to this label and no longer defines it. */
+export const latexLosesReferencedLabel = (after: string, label: string): boolean =>
+  !latexLabelFacts(after).definitions.has(label) && latexLabelReferenced(after, label);
+
 const REFERENCES = new Set(
   "ref eqref pageref autoref nameref cref Cref subref cpageref Cpageref labelcref namecref nameCref lcnamecref vref Vref vpageref fullref".split(
     " ",

@@ -47,6 +47,7 @@ import {
   latexCommentRanges as sourceCommentRanges,
   latexVerbatimArgumentEnd,
   latexSpacesEnd,
+  latexGainsBlankLine,
 } from "./latexSourceSyntax";
 import {
   applyDocumentSourcePatches,
@@ -145,7 +146,7 @@ import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSourc
 import { latexNoteSource } from "./latexNoteSource";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
 import { latexItemOpener, type LatexItemProof } from "./latexItemOwners";
-import { latexRepeatsLabel } from "./latexLabelAuthoring";
+import { latexLosesReferencedLabel, latexRepeatsLabel } from "./latexLabelAuthoring";
 import { latexFrontMatterText, latexMathGlyphs } from "./latexFrontMatter";
 import {
   latexFieldPiecesEdit,
@@ -1164,8 +1165,22 @@ export function closingBrace(source: string, opening: number): number | null {
   return null;
 }
 
+/** The line end of the file being written: what a fragment of it without one takes. */
+let fileLineEnding = "\n";
+
 function sourceLineEnding(source: string) {
-  return source.includes("\r\n") ? "\r\n" : "\n";
+  return source.includes("\r\n") ? "\r\n" : source.includes("\n") ? "\n" : fileLineEnding;
+}
+
+/** Runs `write`, which may write fragments of `source`, with the line end of `source` for them. */
+function withFileLineEnding<T>(source: string, write: () => T): T {
+  const outer = fileLineEnding;
+  fileLineEnding = sourceLineEnding(source);
+  try {
+    return write();
+  } finally {
+    fileLineEnding = outer;
+  }
 }
 
 type FieldPatch = LatexSourceRange & { value: string };
@@ -2890,6 +2905,9 @@ export function parseLatexVisualMathSource(
   });
 }
 
+/** The labels equations lose with their number in the change being written. */
+let unnumberedLabels: Set<string> | null = null;
+
 function serializeNumberedMath(
   attributes: LatexVisualMathAttributes,
   source: string,
@@ -2921,6 +2939,8 @@ function serializeNumberedMath(
     const plain = attributes.numbering ? null : withMathReferenceLabel(source, "");
     const switched = withMathNumbering(plain ?? source, attributes.environment === "equation");
     if (switched === null) return null;
+    const label = plain === null ? null : singleMathReferenceLabel(source);
+    if (label) unnumberedLabels?.add(label);
     const parsed = parseLatexVisualMathSource(switched, true);
     if (
       !parsed ||
@@ -6265,7 +6285,11 @@ function serializeFigureLayout(node: JSONContent): string | null {
     } else if (panel.path === null) {
       if (!patch(panel.textRange, item.body)) return null;
     } else if (!patch(panel.textRange, item.path, "path")) return null;
-    if (!patch(panel.captionRange, item.caption) || !patch(panel.labelRange, item.label, "label"))
+    if (
+      latexGainsBlankLine(item.caption, panel.captionRange?.original) ||
+      !patch(panel.captionRange, item.caption) ||
+      !patch(panel.labelRange, item.label, "label")
+    )
       return null;
   }
   if (meta.captionLocked && meta.captionRange?.original !== node.attrs?.caption) {
@@ -7154,6 +7178,7 @@ function patchPageLayoutStructure(
       const caption = String(next.attrs?.caption ?? "");
       const label = safeLatexLabel(next.attrs?.label ?? "");
       if (label === null || (!range.caption && caption) || (!range.label && label)) return null;
+      if (latexGainsBlankLine(caption, range.caption?.value)) return null;
       if (range.caption && caption !== metadataText(range.caption.value))
         patches.push(replaceField(range.caption, escapeText(caption)));
       if (range.label && label !== range.label.value)
@@ -11086,6 +11111,9 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
   const attrs = node.attrs;
   const raw = String(attrs?.raw ?? "");
   if (attrs?.editable !== true) return raw;
+  // A blank line ends \caption's argument in the build.
+  if (latexGainsBlankLine(String(attrs.caption ?? ""), attrs.sourceMeta?.captionRange?.original))
+    return null;
   switch (attrs.kind) {
     case "part": {
       const label = safeLatexLabel(attrs.label ?? "");
@@ -15163,14 +15191,19 @@ export function applyLatexVisualDocumentChange(
         setup.math.packages.preamble,
         literalSettingsBody(source, declarations ?? source),
         () => {
-          const change = planLatexVisualDocumentChange(
-            source,
-            projection,
-            nextContent,
-            boundary,
-            context,
+          const outer = unnumberedLabels;
+          const unnumbered = (unnumberedLabels = new Set<string>());
+          const change = withFileLineEnding(source, () =>
+            planLatexVisualDocumentChange(source, projection, nextContent, boundary, context),
           );
+          unnumberedLabels = outer;
           if (!change) return null;
+          // An equation the text refers to keeps its number. A list item's body is a change of
+          // its own: the document around it holds the references.
+          for (const label of unnumbered) {
+            outer?.add(label);
+            if (latexLosesReferencedLabel(change.source, label)) return null;
+          }
           const patches =
             change.edit.source === projection.source
               ? splitAroundLockedCaptions(projection, change.edit.patches)

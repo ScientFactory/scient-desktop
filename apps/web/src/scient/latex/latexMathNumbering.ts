@@ -27,6 +27,10 @@ function argumentEnd(source: string, from: number): number | null {
   return null;
 }
 
+/** Whether text put right after a control word would read as part of its name. */
+const joinsCommand = (before: string, after: string) =>
+  /\\[A-Za-z]+$/u.test(before) && /^[\p{L}\p{M}]/u.test(after);
+
 /** Separate outer equation rows without splitting rows in matrices or braced arguments. */
 function mathRows(body: string): MathRow[] | null {
   const rows: MathRow[] = [];
@@ -47,7 +51,7 @@ function mathRows(body: string): MathRow[] | null {
         commandIndex++;
         // A hidden command must not join a control word to the letter after it; the
         // drawing-only space maps to the command, so an edit touching it is refused.
-        if (/\\[A-Za-z]+$/u.test(visible) && /^[\p{L}\p{M}]/u.test(source.slice(at))) {
+        if (joinsCommand(visible, source.slice(at))) {
           positions.push(command.from);
           visible += " ";
         }
@@ -349,11 +353,26 @@ export function withMathReferenceLabel(source: string, label: string): string | 
     (label && !/^[^{}\\%\s]+$/u.test(label))
   )
     return null;
+  const body = equation.row.source;
   const command = label ? `\\label{${label}}` : "";
-  const body = equation.label
-    ? equation.row.source.slice(0, equation.label.from) +
-      command +
-      equation.row.source.slice(equation.label.to)
-    : equation.row.source + (command ? `\n${command}\n` : "");
-  return equation.head + body + equation.tail;
+  const patch = (from: number, to: number, value: string) =>
+    equation.head + body.slice(0, from) + value + body.slice(to) + equation.tail;
+  if (!equation.label) {
+    if (!command) return source;
+    // Its own line, above the end's: a blank line would not build.
+    const eol = /\r?\n/u.exec(body)?.[0] ?? "\n";
+    const indent = /\n([\t ]*)$/u.exec(body)?.[1];
+    return patch(
+      body.length,
+      body.length,
+      indent === undefined ? eol + command + eol : command + eol + indent,
+    );
+  }
+  const { from, to } = equation.label;
+  if (command) return patch(from, to, command);
+  // A label alone on its line takes the line with it.
+  const before = /(?<=\n)[\t ]*$/u.exec(body.slice(0, from));
+  const after = /^[\t ]*\r?\n/u.exec(body.slice(to));
+  if (before && after) return patch(before.index, to + after[0].length, "");
+  return patch(from, to, joinsCommand(body.slice(0, from), body.slice(to)) ? " " : "");
 }

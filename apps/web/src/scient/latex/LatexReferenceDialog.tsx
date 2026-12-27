@@ -23,6 +23,7 @@ import {
   inlineBibliographyChoices,
   type LatexReferenceChoice,
 } from "./latexAuthoringModel";
+import { latexRepeatedLabels } from "./latexLabelAuthoring";
 import {
   LIBRARY_BIBLIOGRAPHY_HINT,
   libraryLatexCitationChoices,
@@ -252,7 +253,9 @@ export function LatexReferenceDialogView(
     mode === "citation" &&
     !paths.includes("references.bib") &&
     selected.some((key) => libraryChoices.some((entry) => entry.key === key));
-  const counts = new Map<string, number>();
+  // The editor's targets leave out a label the document repeats: it is ambiguous, not missing.
+  const repeated = props.open && mode === "reference" ? latexRepeatedLabels(props.source) : [];
+  const counts = new Map(repeated.map((key) => [key, 2]));
   for (const entry of candidates) counts.set(entry.key, (counts.get(entry.key) ?? 0) + 1);
   const identityOf = (entry: LatexReferenceChoice) =>
     JSON.stringify([
