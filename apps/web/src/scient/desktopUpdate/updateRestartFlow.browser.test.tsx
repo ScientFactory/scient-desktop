@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { render as _fixtureRender, stubGlobal, type Screen } from "../../../test/render";
 import "../../index.css";
 
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateActionResult, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import type { UpdateEverythingRun } from "../../components/sidebar/updateEverything.logic";
 
@@ -77,6 +78,7 @@ vi.mock("../../components/sidebar/updateEverythingRun", async (importOriginal) =
   clearSavedUpdateEverythingResult: vi.fn(),
 }));
 
+import { SidebarOtherUpdates } from "./SidebarOtherUpdates";
 import { SidebarUpdatePill } from "../../components/sidebar/SidebarUpdatePill";
 import { AnchoredToastProvider, ToastProvider } from "../../components/ui/toast";
 
@@ -235,6 +237,35 @@ describe("SidebarChromeFooter at the narrowest sidebar", () => {
       }
     },
   );
+});
+
+it("explains a refused server update even when nothing else is available", async () => {
+  await using screen = await _fixtureRender(
+    <SidebarOtherUpdates
+      servers={[]}
+      current={[]}
+      report={{
+        hasRefusedServer: true,
+        rows: [
+          {
+            environmentId: EnvironmentId.make("lab"),
+            label: "Lab",
+            app: null,
+            skipped: "Old launcher",
+            providers: [],
+          },
+        ],
+        uncheckedProvidersNote: "Could not check Desktop",
+      }}
+      updateAll={vi.fn()}
+    />,
+  );
+  await screen.getByRole("button", { name: "Other update failed" }).click();
+  await expect.element(page.getByText("Old launcher", { exact: false })).toBeVisible();
+  await expect.element(page.getByText("Could not check Desktop")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /^(Update all|Retry)$/ }))
+    .not.toBeInTheDocument();
 });
 
 describe("update restart flow", () => {

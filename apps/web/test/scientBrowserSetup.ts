@@ -65,6 +65,8 @@ vi.useFakeTimers = ((config) => {
   return useFakeTimersUnowned.call(vi, config);
 }) as typeof vi.useFakeTimers;
 
+// A test can remove Promise.withResolvers to simulate older Safari while assertions still poll.
+const withResolvers = Promise.withResolvers.bind(Promise);
 const realTimers = {
   setTimeout: globalThis.setTimeout.bind(globalThis),
   clearTimeout: globalThis.clearTimeout.bind(globalThis),
@@ -299,8 +301,8 @@ expect.poll = ((
             }
           }
           const expiry = new AbortController();
-          const expired = Promise.withResolvers<{ ok: "expired" }>();
-          const gone = Promise.withResolvers<never>();
+          const expired = withResolvers<{ ok: "expired" }>();
+          const gone = withResolvers<never>();
           const stop = () => gone.reject(signal.reason);
           gone.promise.catch(() => {});
           const timeoutId = realTimers.setTimeout(() => {

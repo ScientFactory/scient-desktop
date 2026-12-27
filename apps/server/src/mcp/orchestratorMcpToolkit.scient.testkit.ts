@@ -945,6 +945,7 @@ const makeLayerTest = (state: FixtureState) => {
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(layerOrchestration),
+    Layer.provide(SqlitePersistence.layerMemory),
     Layer.provideMerge(credentialRegistryLayer),
     Layer.provide(state.layerRegistry),
     Layer.provide(layerProviderRegistry),

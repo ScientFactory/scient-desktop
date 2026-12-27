@@ -212,7 +212,7 @@ beforeEach(() => {
 
 describe("thread menu permissions", () => {
   it.each(["delete", "move-workspace"] as const)(
-    "%s rechecks after the native menu closes",
+    "%s rechecks after the menu closes",
     async (action) => {
       state.granted.add("secondary");
       const choice = deferred<ThreadActionMenuId | null>();

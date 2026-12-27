@@ -83,6 +83,9 @@ If your company manages Copilot, its policies apply in every mode. They can bloc
 - If you continued the conversation in Copilot CLI, close it there before sending in Scient.
 - Copilot's own skills appear in the composer's `$` menu, and `/review`, `/security-review`,
   `/research`, `/rubber-duck` and `/init` work as they do in the Copilot CLI.
+- Run `/init suppress` to stop suggestions in the current folder without sending a prompt.
+  If you stop the command before it replies, run it again to confirm the change.
+
 - Copilot loads the MCP servers from its own configuration, beside the connectors you set up in
   Scient. If one needs you to sign in, Scient shows a link.
 - Copilot can also write thread titles, commit messages and pull request descriptions. Each one

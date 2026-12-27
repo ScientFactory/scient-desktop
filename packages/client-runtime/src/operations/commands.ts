@@ -15,6 +15,7 @@ import {
   type ThreadId,
   type GuestMessageId,
   type TurnItemId,
+  type GuestShareId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -41,7 +42,10 @@ import type {
 } from "@t3tools/contracts/providerPolicy";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
-import type { ThreadRoomOwnerAction } from "@t3tools/contracts/scient/threadRoom";
+import {
+  roomShareParticipant,
+  type ThreadRoomOwnerAction,
+} from "@t3tools/contracts/scient/threadRoom";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -645,13 +649,7 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
 });
 
 function simpleThreadCommand(
-  type:
-    | "thread.archive"
-    | "thread.unarchive"
-    | "thread.settle"
-    | "thread.pin"
-    | "thread.unpin"
-    | "thread.guest-share.close",
+  type: "thread.archive" | "thread.unarchive" | "thread.settle" | "thread.pin" | "thread.unpin",
   input: ThreadCommandInput,
 ) {
   return allocateCommandId(input).pipe(
@@ -670,11 +668,23 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
   });
 });
 
-export type CloseGuestShareInput = ThreadCommandInput;
+export interface CloseGuestShareInput extends ThreadCommandInput {
+  readonly shareId: GuestShareId;
+}
 export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(function* (
   input: CloseGuestShareInput,
 ) {
-  return yield* simpleThreadCommand("thread.guest-share.close", input);
+  // SCIENT-FORK:START — revoke just the listed invite through the existing owner command.
+  const participantId = roomShareParticipant(input.shareId);
+  if (participantId !== null)
+    return yield* runThreadRoomAction({ ...input, action: { type: "remove", participantId } });
+  // SCIENT-FORK:END
+  return yield* dispatch({
+    type: "thread.guest-share.close",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    shareId: input.shareId,
+  });
 });
 
 export interface ResolveGuestMessageInput extends ThreadCommandInput {

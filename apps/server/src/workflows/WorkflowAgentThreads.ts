@@ -13,6 +13,7 @@ import {
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { replaceUnavailableDefault } from "@t3tools/shared/model"; // SCIENT-FORK
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -206,19 +207,22 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
-      const listed = yield* providers.getProviders;
+      const models = { settings: defaults, providers: yield* providers.getProviders };
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
-              // SCIENT-FORK: a step skips a default known not to run.
+              // SCIENT-FORK: a step also skips a default known not to run.
               defaultSelection: replaceUnavailableDefault(
-                defaults.defaultModelSelection,
-                listed,
+                replaceHiddenModel(models, projectId, defaults.defaultModelSelection),
+                models.providers,
                 defaults,
               ),
-              fallbackSelection: defaults.fallbackModelSelection,
-              providers: listed,
-              settings: defaults,
+              fallbackSelection: replaceHiddenModel(
+                models,
+                projectId,
+                defaults.fallbackModelSelection,
+              ),
+              ...models,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
             }).selection ?? undefined)
@@ -377,7 +381,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(
             `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
           ),
-          reason: "Its workflow run was cancelled",
+          reason: options?.reason ?? "Its workflow run was cancelled",
           ...(target.turnId === undefined
             ? {}
             : { runId: target.turnId as RunId, followRestart: true }),

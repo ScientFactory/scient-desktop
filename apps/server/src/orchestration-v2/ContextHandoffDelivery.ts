@@ -32,6 +32,10 @@ export const isSlashCommandMessage = (message: {
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
 
+/** `git/hello` for `/git/hello WORLD`. A path has the same shape, so check the name against the provider's commands. */
+export const groupedCommandName = (text: string): string | undefined =>
+  /^\s*\/([^\s/]+\/\S+)/u.exec(text)?.[1];
+
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
@@ -148,26 +152,50 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     )
       coverage +=
         "\nThis is a partial snapshot of unfinished work. The source may still be running in this same folder; inspect current files before changing them.";
-    const eagerMessages = () => {
+    const selectStored = (coverage: string) => {
       const seen = new Set(input.alreadyDeliveredItemIds);
-      return (
-        pending
-          .flatMap((handoff) => handoff.history?.messages ?? [])
-          .filter((message) => {
-            if (seen.has(message.itemId)) return false;
-            seen.add(message.itemId);
-            return true;
-          })
-          // Quoting breaks the command match, so classify first. A record stored without the flag may
-          // have lost its attachments, so it keeps its place as an instruction.
-          .map((message) => ({
-            ...message,
-            ...(isCompactionCommandMessage(message)
-              ? { compactionCommand: message.compactionCommand === true }
-              : {}),
-            text: quoteSlashCommands(message.text),
-          }))
-      );
+      const stored = pending
+        .flatMap((handoff) => handoff.history?.messages ?? [])
+        .filter((message) => {
+          if (seen.has(message.itemId)) return false;
+          seen.add(message.itemId);
+          return true;
+        });
+      // Quoting breaks the command match, so classify first. A record stored without the flag may
+      // have lost its attachments, so it keeps its place as an instruction.
+      const messages = stored.map(({ attachedComments: _, attachedExcerpts: __, ...message }) => ({
+        ...message,
+        ...(isCompactionCommandMessage(message)
+          ? { compactionCommand: message.compactionCommand === true }
+          : {}),
+        text: quoteSlashCommands(message.text),
+      }));
+      const attached = (index: number) => {
+        const { attachedComments, attachedExcerpts } = stored[index]!;
+        return {
+          ...(attachedComments === undefined
+            ? {}
+            : { attachedComments: quoteSlashCommands(attachedComments) }),
+          ...(attachedExcerpts === undefined
+            ? {}
+            : { attachedExcerpts: quoteSlashCommands(attachedExcerpts) }),
+        };
+      };
+      return selectHistory({
+        messages,
+        ...(stored.some(
+          (message) => (message.attachedComments ?? message.attachedExcerpts) !== undefined,
+        )
+          ? { attached }
+          : {}),
+        coverage,
+        omittedItems: pending.reduce(
+          (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
+          0,
+        ),
+        omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
+        budget,
+      });
     };
     const oldContext = quoteSlashCommands(
       pending
@@ -181,16 +209,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         : coverage;
     const selected =
       input.resolveHistory === undefined
-        ? selectHistory({
-            messages: eagerMessages(),
-            coverage: fullCoverage,
-            omittedItems: pending.reduce(
-              (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
-              0,
-            ),
-            omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
-            budget,
-          })
+        ? selectStored(fullCoverage)
         : yield* input.resolveHistory({
             handoffs: pending,
             coverage: fullCoverage,

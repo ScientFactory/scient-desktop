@@ -5,8 +5,11 @@ import { flushSync } from "react-dom";
 import { Link } from "@tanstack/react-router";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
-import type { ServerUpdateTarget } from "~/components/ServerUpdateAction";
-import type { UpdateEverythingMachine } from "~/components/sidebar/updateEverything.logic";
+import { ServerUpdateErrorText, type ServerUpdateTarget } from "~/components/ServerUpdateAction";
+import type {
+  UpdateEverythingMachine,
+  UpdateEverythingRow,
+} from "~/components/sidebar/updateEverything.logic";
 import { useUpdateEverythingRun } from "~/components/sidebar/updateEverythingRun";
 import {
   Popover,
@@ -297,10 +300,16 @@ function OtherUpdateRowItem({
 export function SidebarOtherUpdates({
   servers,
   current,
+  report,
   updateAll,
   placement = "pill",
 }: {
   readonly servers: ReadonlyArray<OtherServerUpdate>;
+  readonly report: {
+    readonly hasRefusedServer: boolean;
+    readonly rows: readonly UpdateEverythingRow[];
+    readonly uncheckedProvidersNote: string | null;
+  };
   /** Every server as it is now, so a pass's failure restored after a relaunch offers Retry. */
   readonly current: ReadonlyArray<UpdateEverythingMachine>;
   /**
@@ -319,7 +328,9 @@ export function SidebarOtherUpdates({
   const [open, setOpen] = useState(false);
   /** The row key, or "all", whose action is asking before it stops running threads. */
   const [asking, setAsking] = useState<string | null>(null);
-  const { rows, circle, forget, stoppedThreads, busy } = updates;
+  const { rows, forget, stoppedThreads, busy } = updates;
+  // A server that refused this release has no Update button. Keep its reason reachable.
+  const circle = updates.circle ?? (report.hasRefusedServer ? "failed" : null);
   const doneKeys = rows.flatMap(({ item, state }) => (state.status === "done" ? [item.key] : []));
   const finishedKey = circle === "done" && !open ? doneKeys.join("\n") : null;
 
@@ -441,6 +452,16 @@ export function SidebarOtherUpdates({
               />
             ))}
           </ul>
+          {report.rows.map((row) =>
+            row.skipped === null ? null : (
+              <p key={row.environmentId} className="wrap-anywhere text-muted-foreground">
+                <bdi>{row.label}</bdi>: <ServerUpdateErrorText message={row.skipped} />
+              </p>
+            ),
+          )}
+          {report.uncheckedProvidersNote === null ? null : (
+            <p className="wrap-anywhere text-muted-foreground">{report.uncheckedProvidersNote}</p>
+          )}
           {canUpdateAll ? (
             <div className="flex justify-end">
               <AskingAction
