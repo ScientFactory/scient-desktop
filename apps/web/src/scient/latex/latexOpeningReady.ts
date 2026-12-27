@@ -32,10 +32,50 @@ export function openingMathPending(root: HTMLElement) {
   };
 }
 
-/** One reveal per physical editor. Later edits and zoom changes stay local. */
+/** Whether a formula on the screen being opened is not drawn yet. */
+function screenMathPending(root: HTMLElement, paper: Element) {
+  const box = paper.getBoundingClientRect();
+  for (const preview of root.getElementsByClassName("scient-latex-math-preview")) {
+    const place = preview.getBoundingClientRect();
+    if (place.top >= box.bottom) return false;
+    if (place.bottom > box.top && !mathReadingPreviewReady(preview)) return true;
+  }
+  return false;
+}
+
+/**
+ * One reveal per physical editor, once its first screen can be read. The rest loads and is paged
+ * behind it, and takes input meanwhile; `ready` follows when the whole paper has settled.
+ */
 export function useStableLatexOpening(editor: Editor | null, loading: boolean, enabled: boolean) {
+  const [readable, setReadable] = useState(false);
   const [settled, setSettled] = useState(false);
+  const covered = enabled && !readable;
   const ready = !enabled || settled;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe the pane and its previews until the first screen can be shown
+  useLayoutEffect(() => {
+    if (!covered || !editor || editor.isDestroyed) return;
+    const root = editor.view.dom;
+    let resume: (() => void) | undefined;
+    let frame = 0;
+    const check = () => {
+      if (editor.isDestroyed || editor.view.isDestroyed) return;
+      const paper = root.closest(".scient-latex-visual-scroll");
+      if (!paper?.clientWidth) {
+        resume = observeResize(paper ?? root, () => {
+          if (!(paper ?? root).clientWidth) return;
+          resume?.();
+          frame = requestAnimationFrame(check);
+        });
+      } else if (screenMathPending(root, paper)) frame = requestAnimationFrame(check);
+      else setReadable(true);
+    };
+    frame = requestAnimationFrame(check);
+    return () => {
+      resume?.();
+      cancelAnimationFrame(frame);
+    };
+  }, [editor, covered]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe the browser font, page and preview lifecycles before exposing the editor
   useLayoutEffect(() => {
     if (ready || loading || !editor || editor.isDestroyed) return;
@@ -76,12 +116,7 @@ export function useStableLatexOpening(editor: Editor | null, loading: boolean, e
       ) {
         stable = 0;
       } else {
-        const signature = [
-          layout.revision,
-          paper.clientWidth,
-          paper.scrollHeight,
-          paper.scrollTop,
-        ].join("/");
+        const signature = [layout.revision, paper.clientWidth, paper.scrollHeight].join("/");
         if (prior !== signature) stable = 0;
         prior = signature;
         // Leave two full paints for resize and font callbacks to invalidate the plan.
@@ -100,5 +135,5 @@ export function useStableLatexOpening(editor: Editor | null, loading: boolean, e
       cancelAnimationFrame(frame);
     };
   }, [editor, loading, ready]);
-  return { preparing: !ready, ready };
+  return { covered, ready };
 }

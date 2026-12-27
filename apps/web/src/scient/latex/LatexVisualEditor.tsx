@@ -12378,7 +12378,7 @@ function LatexVisualEditorReady(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture the final reading position while the scroll host is still attached
   useLayoutEffect(() => {
     const scroll = visualScroll.current;
-    if (!scroll || !editor || loading || opening.preparing) return;
+    if (!scroll || !editor || loading || opening.covered) return;
     const task = createEditorBackgroundTask(100, 500);
     let pending = false;
     const remember = () => {
@@ -12399,7 +12399,7 @@ function LatexVisualEditorReady(
       scroll.removeEventListener("scrollend", remember);
       remember();
     };
-  }, [editor, loading, opening.preparing, readingKey]);
+  }, [editor, loading, opening.covered, readingKey]);
 
   // Page position follows the live editor independently of PDF builds.
   const pageCount =
@@ -12415,7 +12415,7 @@ function LatexVisualEditorReady(
     const scroll = visualScroll.current;
     // The concealed paper cannot be scrolled by the reader. In particular,
     // avoid a synchronous layout after every provisional page count.
-    if (!scroll || !editor || opening.preparing || pageCount === 0) return;
+    if (!scroll || !editor || opening.covered || pageCount === 0) return;
     let frame = 0;
     let pageBuild = latexPagedKey.getState(editor.state)?.revision ?? null;
     const update = () => {
@@ -12463,7 +12463,7 @@ function LatexVisualEditorReady(
       editor.off("transaction", rebuilt);
       cancelAnimationFrame(frame);
     };
-  }, [editor, pageCount, livePage, opening.preparing]);
+  }, [editor, pageCount, livePage, opening.covered]);
 
   // The same character styles, in the same order, as the Markdown Formatting card. Bold, italic
   // and code also act inside math; the others apply to prose only.
@@ -12731,7 +12731,7 @@ function LatexVisualEditorReady(
     // activation). An earlier caret or drawing must not redirect that action.
     const localTarget =
       forced !== undefined ? null : target === undefined ? localObject.read() : target;
-    if (!editor || editor.isDestroyed || opening.preparing) return null;
+    if (!editor || editor.isDestroyed || opening.covered) return null;
     const { doc, selection } = editor.state;
     const anchor = localTarget && editor.view.dom.contains(localTarget) ? localTarget : null;
     if (localTarget && !anchor && forced === undefined) return null;
@@ -13639,7 +13639,7 @@ function LatexVisualEditorReady(
     const scroll = visualScroll.current;
     // The concealed paper cannot be scrolled by the reader. In particular,
     // avoid a synchronous layout after every provisional page count.
-    if (!scroll || !editor || opening.preparing || pageCount === 0) return;
+    if (!scroll || !editor || opening.covered || pageCount === 0) return;
     readingNavigation();
     const requestedPage = clampPdfPage(requested, pageCount);
     const planned = latexPagedKey.getState(editor.state)?.plan;
@@ -13988,7 +13988,7 @@ function LatexVisualEditorReady(
                             }
                             style={props.stableOpening ? undefined : { display: "contents" }}
                           >
-                            {opening.preparing && (
+                            {opening.covered && (
                               <LatexDocumentPreparation
                                 key={loading ? "blocks" : "layout"}
                                 detail={
@@ -14007,8 +14007,8 @@ function LatexVisualEditorReady(
                             )}
                             <div
                               ref={workspaceRef}
-                              inert={opening.preparing}
-                              data-latex-staging={opening.preparing || undefined}
+                              inert={opening.covered}
+                              data-latex-staging={opening.covered || undefined}
                               id={selectionActionOwnerId}
                               data-latex-selection-actions-owner=""
                               className="scient-latex-visual-workspace"

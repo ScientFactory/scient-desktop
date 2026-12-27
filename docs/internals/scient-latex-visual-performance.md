@@ -44,13 +44,15 @@ and background throttling disabled. A median idle frame interval above
 It excludes the file panel, actual chat, disk persistence and app startup.
 Memory sampling needs Chromium. Available scenarios include the following.
 
-- **open** uses the same staged reveal as standard Visual. The clock starts
-  when the harness supplies the source. `editorReadyMs` records the editor's
-  first successful opening callback. `formulasReadyMs` is when the harness
-  first confirms the revealed paper is editable, pagination has settled and
-  all equation previews report completion. The separate `settledMs` includes
-  three seconds of observation without a long frame. A timeout or a changed
-  source prevents the interaction scenarios from starting.
+- **open** uses the same staged reveal as standard Visual: the page shows once
+  its first screen can be read, and the rest loads and is paged behind it. The
+  clock starts when the harness supplies the source. `editorReadyMs` records the
+  editor's first successful opening callback, when the whole paper has settled.
+  `formulasReadyMs` is when the harness first confirms the revealed paper is
+  editable, pagination has settled and all equation previews report completion.
+  The separate `settledMs` includes three seconds of observation without a long
+  frame. A timeout or a changed source prevents the interaction scenarios from
+  starting.
 - **equation** is opt-in with `--scenarios open,equation`. It opens a fresh
   in-memory copy with two identical fractions at the start of the document
   body. It clicks after the denominator of the second fraction and sends 7
