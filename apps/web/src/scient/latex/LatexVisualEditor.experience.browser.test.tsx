@@ -150,57 +150,59 @@ it("copies a selected source box with its source as the HTML part's text too", a
   expect(html.body.textContent).toBe("\\mystery{*} % all");
 });
 
-it.each([300, 540])(
-  "Fit width preserves the paper, margins and line breaks from a %i px panel to a wide pane",
+it.each([1200, 540, 300])(
+  "Fit width opens with body text of at least 12 px in a %i px panel, the page no wider than it",
   async (width) => {
     const words = "Words that wrap across the line of a narrow page. ".repeat(12);
-    const source = doc(words + "\n\n" + words);
-    await using visual = await mount(source, width);
+    await using visual = await mount(doc(`${words}\n\n${words}`), width);
     const { editor, container } = visual;
     const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
     const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
     const paragraph = editor.view.dom.querySelector("p")!;
-    await document.fonts.ready;
-    const geometry = () => [
-      paper.offsetWidth,
-      paragraph.offsetWidth,
-      paragraph.offsetHeight,
-      getComputedStyle(editor.view.dom).paddingLeft,
-      getComputedStyle(editor.view.dom).paddingRight,
-    ];
     await vi.waitFor(() => {
+      const scale = paper.getBoundingClientRect().width / paper.offsetWidth;
+      expect(
+        Number.parseFloat(getComputedStyle(paragraph).fontSize) * scale,
+      ).toBeGreaterThanOrEqual(11.99);
       expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
+      expect(paragraph.getBoundingClientRect().right).toBeLessThanOrEqual(
+        paper.getBoundingClientRect().right,
+      );
     });
-    const narrow = paper.getBoundingClientRect().width;
-    const before = geometry();
-    container.style.width = "1200px";
-    await vi.waitFor(() => {
-      expect(paper.getBoundingClientRect().width).toBeGreaterThan(narrow);
-      expect(geometry()).toEqual(before);
-    });
-    expect(visual.source).toBe(source);
+    // The text reflows inside the page; nothing was written.
+    expect(visual.source).toBe(doc(`${words}\n\n${words}`));
   },
 );
 
-it("keeps a landscape sheet rotated when fitting a narrow pane", async () => {
-  const source = doc(
-    "Portrait.\n\n\\begin{landscape}\nWide page.\n\\end{landscape}",
-    "\\usepackage{pdflscape}\n",
-  );
-  await using visual = await mount(source, 520);
-  const { editor, container } = visual;
-  const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
-  const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
-  const [portrait, wide] = [...editor.view.dom.querySelectorAll("p")];
-  await vi.waitFor(() => {
-    expect(wide!.offsetWidth).toBeGreaterThan(portrait!.offsetWidth);
-    expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
-    expect(wide!.getBoundingClientRect().right).toBeLessThanOrEqual(
-      scroll.getBoundingClientRect().right,
+it.each([520, 1200])(
+  "Fit width keeps 12 px portrait text in a %i px panel beside a landscape page, which fits too",
+  async (width) => {
+    const words = "Words that wrap across the line of a narrow page. ".repeat(6);
+    const source = doc(
+      `${words}\n\n\\begin{landscape}\nWide page.\n\\end{landscape}`,
+      "\\usepackage{pdflscape}\n",
     );
-  });
-  expect(visual.source).toBe(source);
-});
+    await using visual = await mount(source, width);
+    const { editor, container } = visual;
+    const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
+    const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
+    const [portrait, wide] = [...editor.view.dom.querySelectorAll("p")];
+    await vi.waitFor(() => {
+      const scale = paper.getBoundingClientRect().width / paper.offsetWidth;
+      for (const paragraph of [portrait!, wide!]) {
+        expect(
+          Number.parseFloat(getComputedStyle(paragraph).fontSize) * scale,
+        ).toBeGreaterThanOrEqual(11.99);
+        expect(paragraph.getBoundingClientRect().right).toBeLessThanOrEqual(
+          scroll.getBoundingClientRect().right,
+        );
+      }
+      expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
+    });
+    expect(wide!.textContent).toBe("Wide page.");
+    expect(visual.source).toBe(source);
+  },
+);
 
 it("shows one footer return after a reference jump and dismisses it on the next click", async () => {
   const source = doc("See \\eqref{eq:x}.\n\n\\begin{equation}x=1\\label{eq:x}\\end{equation}");

@@ -134,7 +134,12 @@ import {
 import { anchorLatexReadingLine, LatexReadingAnchor } from "./latexReadingAnchor";
 import { latexDocumentBoundaryKey, moveToLatexDocumentBoundary } from "./latexDocumentBoundary";
 import { LatexColumnBreaks } from "./latexColumnBreaks";
-import { LatexPagedPresentation, latexPagedKey, visualPageAt } from "./latexPagedPresentation";
+import {
+  LatexPagedPresentation,
+  latexPagedKey,
+  visualPageAt,
+  type LatexScreenPage,
+} from "./latexPagedPresentation";
 import { latexBlockNeighbours } from "./latexBlockNeighbours";
 import { LatexFootnotes } from "./latexFootnotes";
 import { latexLayoutLength } from "./latexPageLayouts";
@@ -8081,6 +8086,8 @@ function LatexVisualEditorReady(
   const [livePage] = useState(() => readerValue(1));
   const [zoomMode, setZoomMode] = useState<"fit" | number>("fit");
   const [fitZoom, setFitZoom] = useState(1);
+  const shownPage = useRef<LatexScreenPage>(null);
+  const readScreenPage = useStableCallback(() => shownPage.current);
   const visualScroll = useRef<HTMLDivElement | null>(null);
   const paperStage = useRef<HTMLDivElement | null>(null);
   // The zoom frame's height, brought up to date before the reading anchor reads layout.
@@ -9131,7 +9138,7 @@ function LatexVisualEditorReady(
     LatexInputPriority,
     LatexFocusNow,
     LatexPageMarkers,
-    LatexPagedPresentation.configure({ source: readSetupSource }),
+    LatexPagedPresentation.configure({ source: readSetupSource, screenPage: readScreenPage }),
     Extension.create({
       name: "latexBlockNeighbours",
       addProseMirrorPlugins: () => [latexBlockNeighbours()],
@@ -11984,14 +11991,38 @@ function LatexVisualEditorReady(
     return contains(initial.content);
   })();
   const canvasWidth = landscapePages ? Math.max(paperWidth, pageHeight) : paperWidth;
-  // The pane scales the finished page. Only the manuscript determines line and page breaks.
+  // Fit width never shows body text under 12 px. A narrower panel gets a page of its own
+  // width: the side margins shrink first, to 1 em, and then the text column.
+  const bodyPixels = (layout.fontSizePt * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH;
+  const readableZoom = 12 / bodyPixels;
+  // A rotated sheet stays only where it fits readably; otherwise portrait pages keep
+  // the floor and a landscape region takes its own page at their width.
+  const rotate = landscapePages && fitZoom >= readableZoom;
+  const portraitZoom = rotate ? fitZoom : (fitZoom * canvasWidth) / paperWidth;
+  const screenPage: LatexScreenPage = (() => {
+    if (zoomMode !== "fit" || rotate || (!landscapePages && fitZoom >= readableZoom)) return null;
+    const { paperWidthIn, marginLeftIn, marginRightIn } = layout;
+    if (portraitZoom >= readableZoom) return { paperWidthIn, marginLeftIn, marginRightIn };
+    const width = (portraitZoom * paperWidth) / readableZoom;
+    const margins = (layout.marginLeftIn + layout.marginRightIn) * CSS_PIXELS_PER_INCH;
+    const kept = Math.min(margins, Math.max(2 * bodyPixels, width - (paperWidth - margins)));
+    const left = margins > 0 ? (layout.marginLeftIn * CSS_PIXELS_PER_INCH) / margins : 0.5;
+    return {
+      paperWidthIn: width / CSS_PIXELS_PER_INCH,
+      marginLeftIn: (kept * left) / CSS_PIXELS_PER_INCH,
+      marginRightIn: (kept * (1 - left)) / CSS_PIXELS_PER_INCH,
+    };
+  })();
+  const shownWidth = screenPage ? screenPage.paperWidthIn * CSS_PIXELS_PER_INCH : canvasWidth;
   const notifyLayoutConfig = useEffectEvent((..._changes: readonly unknown[]) => {
+    shownPage.current = screenPage;
     editor?.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
   });
+  const screenPageKey = JSON.stringify(screenPage);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the layout configuration into the editor plugin state
   useLayoutEffect(() => {
-    notifyLayoutConfig(editor, layout);
-  }, [editor, layout]);
+    notifyLayoutConfig(editor, layout, screenPageKey);
+  }, [editor, layout, screenPageKey]);
   const texPixels = (points: number) => `${(points * CSS_PIXELS_PER_INCH) / TEX_POINTS_PER_INCH}px`;
   const paperColors = Object.fromEntries(
     Object.entries(latexDocumentColors(mathSetupSource)).map(([name, value]) => [
@@ -12038,14 +12069,15 @@ function LatexVisualEditorReady(
         [`--scient-latex-${kind}-nested-leftmargin`, `${(list.nested ?? list).leftMarginEm}em`],
       ]),
     ),
-    "--scient-latex-paper-width": `${paperWidth}px`,
-    "--scient-latex-canvas-width": `${canvasWidth}px`,
+    "--scient-latex-paper-width": `${screenPage ? shownWidth : paperWidth}px`,
+    "--scient-latex-canvas-width": `${shownWidth}px`,
+    ...(screenPage ? { "--scient-latex-landscape-width": "auto" } : {}),
     "--scient-latex-paper-height": `${pageHeight}px`,
     "--scient-latex-text-height": `calc(${pageHeight}px - ${layout.marginTopIn + layout.marginBottomIn}in)`,
     "--scient-latex-margin-top": `${layout.marginTopIn}in`,
-    "--scient-latex-margin-right": `${layout.marginRightIn}in`,
+    "--scient-latex-margin-right": `${screenPage?.marginRightIn ?? layout.marginRightIn}in`,
     "--scient-latex-margin-bottom": `${layout.marginBottomIn}in`,
-    "--scient-latex-margin-left": `${layout.marginLeftIn}in`,
+    "--scient-latex-margin-left": `${screenPage?.marginLeftIn ?? layout.marginLeftIn}in`,
     "--scient-latex-font-size": texPixels(layout.fontSizePt),
     "--scient-latex-normal-ex": texPixels(layout.fontSizePt * 0.43056),
     "--scient-latex-font-family": layout.fontFamily,
@@ -12112,7 +12144,8 @@ function LatexVisualEditorReady(
     });
   }, [canvasWidth, fitting]);
 
-  const zoom = zoomMode === "fit" ? fitZoom : zoomMode;
+  const zoom =
+    zoomMode === "fit" ? (screenPage ? Math.max(readableZoom, portraitZoom) : fitZoom) : zoomMode;
   const readingNavigation = useStableCallback(() => {
     if (editor && !editor.isDestroyed) cancelLatexReadingPosition(editor.view);
   });
@@ -14369,7 +14402,7 @@ function LatexVisualEditorReady(
                                   tabIndex={-1}
                                   style={
                                     {
-                                      "--scient-zoomed-page": `${canvasWidth * zoom}px`,
+                                      "--scient-zoomed-page": `${shownWidth * zoom}px`,
                                       "--scient-reader-page-inset": `${PDF_FIT_WIDTH_PADDING / 2}px`,
                                     } as CSSProperties
                                   }
@@ -14377,7 +14410,7 @@ function LatexVisualEditorReady(
                                   <div
                                     ref={zoomFrame}
                                     className="scient-latex-page-zoom-frame"
-                                    style={{ width: canvasWidth * zoom }}
+                                    style={{ width: shownWidth * zoom }}
                                   >
                                     <div
                                       ref={paperStage}
@@ -14385,7 +14418,7 @@ function LatexVisualEditorReady(
                                       style={
                                         {
                                           ...paperStyle,
-                                          width: canvasWidth,
+                                          width: shownWidth,
                                           transform: `scale(${zoom})`,
                                         } as CSSProperties
                                       }
