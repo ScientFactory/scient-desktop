@@ -30,6 +30,9 @@ starts.
 - Only current extensions (Manifest V3) can be added. Themes cannot.
 - An extension's keyboard shortcuts do not work.
 - Extensions that need a desktop app's helper, such as some password managers, cannot reach it.
+- Recording extensions cannot use the camera or microphone from their background page.
+- A feature that needs a part of Chrome Scient does not have, such as signing in with your Google
+  account in Chrome or tab groups, does not work; the rest of the extension does.
 - Settings do not sync between computers.
 - In a profile with an extension on, Scient asks you whether a new password was accepted instead of
   checking by itself.

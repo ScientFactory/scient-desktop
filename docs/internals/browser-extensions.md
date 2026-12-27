@@ -18,6 +18,7 @@ supplies those, and Scient answers for the browser's own state.
 | A session's requests                     | `preview/sessionWebRequest.ts`: Scient's listeners, or its extensions. See below.             |
 | Packages                                 | `crx.ts`, `store.ts`, `package.ts`: fetched from the store, checked, unpacked.                |
 | What an extension may have               | `permissions.ts`: what its manifest names, as needed or as optional. Nothing else is granted. |
+| What the library answers it              | `access.ts`: Chrome's rules for cookies, tabs and events, by its manifest. See below.         |
 | The library                              | `chromeApi.ts`, the only file that names it or its private parts.                             |
 | The store's page                         | `storePage.ts` in the page, `storePageAnswers.ts` in the app.                                 |
 
@@ -56,8 +57,31 @@ what it does as `declarativeNetRequest` rules (`preview/sessionRequestRules.ts`)
   last one unloads, the listeners return.
 - What only a listener can do is refused there: Accounts' check that a new password was accepted
   (`watchBeforeRequest`) answers "unclear", and the person says whether it worked.
-- If the rules can't be set, the listeners come back and the session's extensions lose requests.
-  The app logs it.
+- The listeners stay until the rules in force are the ones of that moment, so nothing is
+  unanswered while they change hands.
+- If the rules can't be set, the listeners come back, Scient's extension unloads and the session's
+  extensions lose requests. The app logs it, and tries again when the next extension loads there.
+
+## What an extension can reach
+
+The library checks no permission: it answers whichever page calls a handler by name, and tells
+every listener every event. Before these checks an extension with no permissions read and set any
+site's cookies and saw every tab's address. `chromeApi.ts` stands in front of it, with Chrome's
+rules by the manifest (`access.ts`):
+
+- A call must come from a page or worker of the extension it names.
+- Cookies need the `cookies` permission and the site. A list holds only its sites' cookies, and it
+  hears only their changes.
+- A tab's address, title and icon show with `tabs`, with the site, or with `activeTab` after the
+  person pressed the extension's button or menu item on that tab, until the tab leaves that site.
+  Without one of them a tab comes without those fields, and can't be found by address or title.
+- `webNavigation`, `contextMenus` and `notifications` need their permission, for calls and events.
+
+Electron gives an extension the optional permissions and sites of its manifest from the moment it
+loads, so "has" means named in the manifest, as needed or as optional.
+
+Electron's own APIs (`scripting`, `tabs.sendMessage`, `declarativeNetRequest`, storage) check for
+themselves.
 
 ## Packages
 
@@ -82,15 +106,34 @@ preload of Scient's runs:
 
 The store's own manifest is kept in `<version>.json` beside the copy.
 
-In extension pages and workers the preload also makes `browser` the completed `chrome`.
+The page script also keeps an offscreen document from cameras and microphones. Electron answers
+such a page through a check written for Chrome apps, and stops the whole browser when it asks which
+devices there are. There the list is empty and the request is refused; the extension's other pages
+ask the person as a web page does.
+
+In extension pages and workers the preload also:
+
+- makes `browser` the completed `chrome`;
+- leaves `chrome` open, as Chrome does; the library would freeze it, and extensions that add to it
+  or wrap it fail as they start;
+- gives an API the manifest requires and Electron lacks (`identity`, `tabGroups`) an object whose
+  events never fire and whose calls fail, so a worker that listens to it as it starts still runs.
+
+A package is refused when it is not the version the store named, when it holds one file name twice
+as a disk without case sees it, or when it is larger than 200 MB packed or 256 MB and 20,000 files
+unpacked. Downloads are counted as they arrive and must come from Google's hosts.
 
 A copy that is missing or damaged is downloaded again by itself, once per app run. If that fails, the
 menu shows **Did not start**, pages open as usual, and choosing the extension tries again.
 
 **Updates.** Two minutes after the app starts, then every six hours, Scient asks the store for
 newer versions of what people have. A newer one unpacks beside the running copy and is used from
-the next time the extension starts; the old copy is deleted then. Settings stay, because the id
-does.
+the next time the extension starts. The older copies are deleted once a copy runs and no other
+profile holds one. A newer copy that Electron won't load leaves the older to run, and is not
+fetched again while the app runs. Settings stay, because the id does.
+
+Removing an extension that ran since the app started clears its storage in the copy that ran, never
+in a newer one that has not run yet.
 
 **Recommended.** `recommended.ts` is a short list of names and ids the menu offers before anything
 is added. It grants nothing and pins nothing.
@@ -109,7 +152,9 @@ removes stops updating and keeps running.
 | ------------------------------------------------------ | ----------------------------------------------------------------------- |
 | Manifest V2 extensions                                 | Refused.                                                                |
 | Keyboard shortcuts of an extension (`chrome.commands`) | Never fire.                                                             |
-| Native messaging (password managers' desktop apps)     | Not available.                                                          |
+| Native messaging (password managers' desktop apps)     | Not available: the library's version leaves desktop apps running.       |
+| Camera and microphone in an offscreen document         | Refused; recorders that list devices there see none.                    |
+| An API Electron lacks that the manifest requires       | Exists and fails when called.                                           |
 | `webRequest.onHeadersReceived`                         | Never fires for extensions.                                             |
 | An extension's page shown inside a web page            | Has Electron's own APIs and storage, not the library's (tabs, windows). |
 | `storage.onChanged` for `sync`                         | Reports the area as `local`.                                            |
