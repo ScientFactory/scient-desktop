@@ -290,7 +290,10 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
     });
     yield* authorizeRequest(tag, input);
     const observer = yield* EnvironmentRpcRequestObserver;
-    const methods: UnaryRpcMethods = session.client;
+    // SCIENT-FORK:START — Scient's group is large: checking this as an assignment runs out of
+    // instantiation depth in programs that also check the server. The cast is not checked.
+    const methods = session.client as unknown as UnaryRpcMethods;
+    // SCIENT-FORK:END
     const method = methods[tag];
     const completeObservation = yield* observer.observe({
       environmentId: supervisor.target.environmentId,
