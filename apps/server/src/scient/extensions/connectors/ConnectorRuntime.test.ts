@@ -638,7 +638,13 @@ const handleVendor = async (
       });
     }
     case "/as/token":
-    case "/as2/token": {
+    case "/as2/token":
+    // Where a code is exchanged when no metadata says where, by a server that issues secrets.
+    case "/token": {
+      if (url.pathname === "/token" && !vendor.clientSecrets) {
+        response.writeHead(404);
+        return response.end();
+      }
       const form = Object.fromEntries(new URLSearchParams(await readBody(request)));
       vendor.tokenRequests.push(form);
       if (form.grant_type === "authorization_code") {
@@ -1456,8 +1462,8 @@ describe("connector OAuth sign-in", () => {
       expect(yield* client).toEqual(["client-1", "client-secret-1"]);
       // With no metadata at all no server names itself, and the endpoints are only guessed.
       vendor.discovery = "none";
-      const guessed = yield* harness.authorize(connectorId);
-      expect(guessed.authorizationUrl.searchParams.get("client_id")).toBe("client-3");
+      expect(yield* client).toEqual(["client-3", "client-secret-3"]);
+      // Nor is a client that was registered where one was guessed kept for the server itself.
       delete vendor.discovery;
       expect(yield* client).toEqual(["client-1", "client-secret-1"]);
     }).pipe(Effect.provide(testLayer)),
@@ -1780,10 +1786,14 @@ describe("connector extra headers", () => {
   it.live("replaces headers whose saved values can't be read, unless one is kept", () =>
     Effect.gen(function* () {
       let unreadable = false;
+      const reads: string[] = [];
       const harness = yield* makeHarness({
         wrapCredentials: (store) => ({
           ...store,
-          readOwned: (...input) => (unreadable ? Effect.succeedNone : store.readOwned(...input)),
+          readOwned: (ref, owner) => {
+            reads.push(ref);
+            return unreadable ? Effect.succeedNone : store.readOwned(ref, owner);
+          },
         }),
       });
       const connectorId = yield* tenant(harness);
@@ -1792,6 +1802,8 @@ describe("connector extra headers", () => {
         harness.runtime.update({ connectorId, headers: toOrg("globex") }),
       );
       expect(kept.message).toBe("Scient couldn't read its headers.");
+      // Replacing every value asks for none of the saved ones: a failed read is not swallowed.
+      const asked = reads.length;
       yield* harness.runtime.update({
         connectorId,
         headers: [
@@ -1799,6 +1811,7 @@ describe("connector extra headers", () => {
           { name: "X-Tenant-Key", value: "tenant-secret-value", secret: true },
         ],
       });
+      expect(reads.slice(asked)).toEqual([]);
       unreadable = false;
       expect(
         echoTenant(yield* readText(yield* harness.proxy(connectorId, toolCall(1, "echo-tenant")))),
