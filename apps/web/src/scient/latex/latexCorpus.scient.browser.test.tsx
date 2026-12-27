@@ -16,7 +16,8 @@ import {
 } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import { pastePlainCellRange } from "./latexPastedTables";
-import { batch, click, press, typing } from "./latexCdpInput.testkit";
+import { position } from "./latexVisualBrowser.testkit";
+import { batch, click, drag, press, typing } from "./latexCdpInput.testkit";
 import { clearTypingDraft } from "./visualTyping";
 
 const KEY = "corpus-preview";
@@ -184,7 +185,7 @@ it.each([2, 3])("places a caret after %i nearby independent single clicks", asyn
 
 it("replaces a double-clicked word without deleting the following space", async () => {
   const source =
-    "\\documentclass{article}\n\\begin{document}\nChange a word in this paragraph.\n\\end{document}";
+    "\\documentclass{article}\n\\begin{document}\nChange a word in this $x+1$ whole paragraph.\n\\end{document}";
   await withDocument(source, async (editor, container, read) => {
     const p = container.querySelector<HTMLElement>(".tiptap p")!;
     const range = document.createRange();
@@ -200,6 +201,32 @@ it("replaces a double-clicked word without deleting the following space", async 
     expect(editor.state.doc.textBetween(from, to)).toBe("word");
     await userEvent.keyboard("term");
     await expect.poll(read).toBe(source.replace("word", "term"));
+
+    const selected = () => {
+      const { from, to } = editor.state.selection;
+      return editor.state.doc.textBetween(from, to, "", "|");
+    };
+    const over = (text: string) => {
+      const { left, top, bottom } = editor.view.coordsAtPos(position(editor, text) - 1);
+      return [left, (top + bottom) / 2] as const;
+    };
+    // Each repeated press keeps its selection at the release, also over one already there.
+    const [x, y] = over("term");
+    // The click elsewhere ends the double click above, however recent.
+    await batch([
+      ...click(...over("whole")),
+      ...[1, 2, 3, 1, 2, 3].flatMap((count) => click(x, y, count)),
+    ]);
+    expect(document.getSelection()!.isCollapsed).toBe(false);
+    await expect.poll(selected).toBe("Change a term in this | whole paragraph.");
+    // A drag from the second press takes whole words, over a formula too.
+    const formula = container.querySelector(".node-latexInlineMath")!.getBoundingClientRect();
+    const inFormula = [formula.x + formula.width / 2, y] as const;
+    await batch([
+      ...click(x, y),
+      ...drag([[x, y], over("this"), inFormula, over("whole"), over("paragraph")], 2),
+    ]);
+    await expect.poll(selected).toBe("term in this | whole paragraph");
   });
 });
 
