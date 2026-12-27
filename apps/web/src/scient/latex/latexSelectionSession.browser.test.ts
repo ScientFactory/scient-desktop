@@ -189,25 +189,25 @@ describe("LaTeX document object selection", () => {
     return selection;
   }
 
-  it("does not reuse a stale native anchor on a stationary click across an object", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    mount(_fixture, "latexRawBlock");
-    const { view } = _fixture;
-    view.focus();
-    const end = view.dom.lastElementChild!;
-    const doc = view.state.doc;
-    pointer(end, "pointerdown", end);
-    pointer(window, "pointerup", end);
-    expect(view.state.selection.empty).toBe(true);
-    expect(view.state.doc).toBe(doc);
-  });
-
-  it("ignores a slight wobble but keeps a deliberate drag after reversing direction", async () => {
+  it("keeps a still click clear of a stale native anchor, and a deliberate drag after reversing", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
     const { element, position } = mount(_fixture, "latexRawBlock");
     const { view } = _fixture;
+    const doc = view.state.doc;
+    const end = view.dom.lastElementChild!;
+    view.focus();
+    const caret = doc.content.size - 4;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, caret)));
+    // The browser still reports the caret from before the object.
+    const native = document.getSelection()!;
+    native.collapse(view.dom.firstElementChild!.firstChild!, 3);
+    expect(view.posAtDOM(native.anchorNode!, native.anchorOffset)).toBe(4);
+    pointer(end, "pointerdown", end);
+    pointer(window, "pointermove", end);
+    pointer(window, "pointerup", end);
+    expect(view.state.selection.toJSON()).toEqual({ type: "text", anchor: caret, head: caret });
+    expect(view.state.doc).toBe(doc);
     const box = element.getBoundingClientRect();
     const press = {
       pointerId: 7,
