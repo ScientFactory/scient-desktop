@@ -163,23 +163,21 @@ export function ConnectorDetail({
   const problem = (section: string) => (error?.at === section ? error.message : undefined);
   const send = (patch: Omit<ConnectorUpdateInput, "connectorId">) =>
     change(extensions.update, { environmentId, input: { connectorId, ...patch } });
-  const updateSettings = async (
-    patch: Omit<ConnectorUpdateInput, "connectorId">,
-    section: string,
-  ) => {
-    const response = await run(
-      patch.credentialValue ? "key" : "update",
-      () => send(patch),
-      section,
-    );
-    return response?.connectors.find((item) => item.connectorId === connectorId);
-  };
+  const updateSettings = (patch: Omit<ConnectorUpdateInput, "connectorId">, section: string) =>
+    run("update", () => send(patch), section);
   const saveKey = async (value: string) => {
     const credentialValue = value.trim();
-    if (locked || !credentialValue) return;
-    setKey("");
-    setSavedRevision(undefined);
-    const saved = await updateSettings({ credentialValue }, "key");
+    if (!credentialValue) return;
+    const response = await run("key", () => {
+      const sent = send({ credentialValue });
+      // Cleared once it is on its way: a refused key stays in the field.
+      if (sent) {
+        setKey("");
+        setSavedRevision(undefined);
+      }
+      return sent;
+    });
+    const saved = response?.connectors.find((item) => item.connectorId === connectorId);
     if (!saved) return;
     // Older servers can ignore unknown update fields. Only a new generation confirms a change.
     if (saved.authRevision > authRevision) setSavedRevision(saved.authRevision);
