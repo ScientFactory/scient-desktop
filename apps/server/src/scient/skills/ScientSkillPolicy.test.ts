@@ -190,7 +190,8 @@ describe("Scient skill policy", () => {
       const owner = "o".repeat(2_000);
       yield* withPolicy((policy) =>
         policy.settlePluginChoices({
-          owners: new Map([["lab", { owner, adopts: true }]]),
+          installed: new Map([["lab", { owner, adopts: true }]]),
+          uninstalled: [],
           complete: true,
         }),
       );
@@ -231,6 +232,16 @@ describe("Scient skill policy", () => {
         },
         snapshotIsComplete: true,
       });
+      // What it held is not lost.
+      const kept = yield* Effect.promise(async () => {
+        const names = await NodeFSP.readdir(config.stateDir);
+        return Promise.all(
+          names
+            .filter((name) => name.startsWith("scient-skills.json.unreadable-"))
+            .map((name) => NodeFSP.readFile(NodePath.join(config.stateDir, name), "utf8")),
+        );
+      });
+      expect(kept).toEqual(["not-json\n"]);
     }),
   );
 

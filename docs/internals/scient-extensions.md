@@ -1640,33 +1640,41 @@ beside it with a `-<8 hex>` suffix, because a hook can run any file it finds the
   delivered: its connector is turned off, the page says so, and it comes back with the
   file. A server added there, or a hosted one with a new address, needs the package
   added again. A changed `plugin.json` withholds the whole copy until it is repaired.
-- **Same name.** A package is an update only when something shows that it is the same
-  plugin (`isSamePackage`): the same repository, the same author where a repository is
-  missing, identical content, or, when at most one of the two names its maker, the
-  same `source`. The record's `source` is the folder it was installed from
-  (`folder:<real path>`) or the agent that has it (`agent:<instance>:<plugin id>`).
-  Two makers that differ are two plugins wherever they come from, and nothing known is
-  not a match. A record from before `source` was kept has none, so an anonymous
-  package changed since then asks once. The author is the stated name, or the email
-  when the name is blank. Repositories, and only they, compare without scheme, `git+`,
-  `.git`, a trailing slash or case. A value too long to keep is shortened with the
-  SHA-256 of the whole, so two never match by their beginning. An earlier-format
-  bundle never updates an Agent Plugins package. Any other package of the name needs
-  confirmation to replace the installed one. The refusal carries `sameNamePlugin`.
-  After confirmation, the client sends its `revision` back as `replace`. The registry
-  checks that the same installation and incoming package are still present under
-  the write permit. A mismatch stops the install. A match installs the new package
-  with its own data folder and connectors before removing the old ones. If the
-  install fails, the old plugin keeps working.
+- **Same name.** An installation has an established maker (`maker`): each author and
+  repository that any of its versions named, whatever the latest one says. A package
+  updates it without a question only if it has the same maker, has identical content,
+  or neither ever named a maker and both come from the same `source`
+  (`isSamePackage`). Two makers are the same by repository, or by author where one of
+  them names no repository. An author and a repository can't be compared, so a package
+  that names only one is not the same as one that names only the other. A maker that
+  disappears is not the same either: the same folder or agent never outweighs a maker.
+  `source` is the folder it was installed from (`folder:<real path>`) or the agent that
+  has it (`agent:<instance>:<plugin id>`). A record from before `source` was kept has
+  none, so an anonymous package that changed since then asks once.
+- **How makers compare.** The author is the stated name, or the email when the name is
+  blank. Repositories, and only they, compare without scheme, `git+`, `.git`, a
+  trailing slash or case. A value too long to keep as text is kept as a SHA-256 in a
+  field of its own (`authorSha256`, `repositorySha256`), which no stated text can
+  equal. One that an earlier version cut short equals nothing. An earlier-format bundle
+  never updates an Agent Plugins package.
+- **Replace.** Any other package of the name needs confirmation. The refusal carries
+  `sameNamePlugin`. After confirmation, the client sends its `revision` back as
+  `replace`. The registry checks that the same installation and incoming package are
+  still present under the write permit. A mismatch stops the install. A match commits
+  the new package with its own installation, data folder and connector ids in one
+  write, and that write lists what the old one still has to give up (`retired`).
 - **Skill choices.** The skill policy finds a package's choices by plugin id, which two
   plugins can share. Each installation has a random `owner` id, kept by updates and by
   adding the same plugin again after Remove. `pluginOwners` in `scient-skills.json`
-  says once per plugin name whose the choices are. At start and after every commit,
-  `settlePluginChoices` keeps only those of the installation that has the name now, in
-  memory at once. If the file cannot be written, a diagnostic says so and Scient
-  retries; until then the file still names the other owner, so a restart comes to the
+  says once per plugin name whose the choices in use are. Those of a removed
+  installation are parked beside them, each with its owner (`parkedPluginSkills`). At
+  start and after every commit, `settlePluginChoices` puts in use those of the
+  installation that has the name now, parks those of a removed one, and drops the rest,
+  in memory at once. If the file cannot be written, a diagnostic says so and Scient
+  retries. Until then the file still names the other owner, so a restart comes to the
   same answer. The policy checks its size before it writes: the reader refuses a file
-  over 1 MiB.
+  over 1 MiB. A file that can't be read is replaced only when a choice is saved, and is
+  then kept beside the new one as `scient-skills.json.unreadable-<id>`.
 
 Files keep their execute bit (written `0700`, other files `0600`). `PLUGIN_DATA` is
 `<stateDir>/scient-plugin-data/<name>/` (`<name>@<8 hex>` for a replacement or when a
@@ -1701,19 +1709,34 @@ sign-in; this also carries a hosted connector across the move from a
 `scient.plugin.json` bundle to an Agent Plugins package of the same id. A server
 that moved, to another launch or address, or from one kind to the other, keeps its
 connector by name: the id, on/off state, agents, projects, each project's choice of
-account and the name agents know stay. `followPlugin` gives it the new place after
-the commit, in one write that reads the record as it is then, so a change the person
-makes meanwhile counts. A sign-in, key or secret header was given for the old address
-and is deleted, never sent to the new one. A connector the person had given an address
-of their own stays there. `matchServers` does the matching: each connector and each
-server once, live connectors before removed ones, by address and then by name.
-The connectors an update drops keep their server names until they are removed, so
-a name never says two connectors if that removal fails. Only a
-plugin replaced by a different one passes its connectors as `replacing`, which frees
-their names. While an unreadable record pauses cleanup (Reconciliation), dropped
-connectors stay, turned off.
+account, plain headers and the name agents know stay. `followPlugin` gives it the new
+place after the commit, in one write that reads the record as it is then, so a change
+the person makes meanwhile counts. A sign-in, key or secret header was given for the
+old address and is deleted, never sent to the new one. Until a connector is where the
+installed version declares it, `PluginConnectorEligibility` withholds it, unless the
+person gave it that address. `matchServers` does the matching: each connector and each
+server once, live connectors before others, by address and then by name.
 
 #### What the person chose
+
+Every server of an installation has one connector id for good (`OwnedConnector`), also
+while its connector is gone. What the person chose is in the connector store under that
+id, in exactly one form: a live connector, a `removed` one that Undo can bring back, or
+a `kept` one with no sign-in or key. `scient-plugins.json` holds no copy of a choice.
+
+The registry only says which server each id is for. It commits its own record first and
+`reconcile` then brings the connectors in line, at every change and every start:
+
+- One that no installed plugin has now moves to `kept` (`releaseFromPlugin`). That one
+  write of the connector store copies the record as it is at that moment. A change that
+  was saved before it is in the copy, whatever the registry was doing, so no lock spans
+  the two files.
+- One that is back takes up what is kept under its id (`addFromPlugin`). Projects that
+  chose it still do, because the id is the same.
+- Only `forgetFromPlugin` deletes choices. It runs for a plugin that another maker's
+  replaced after a confirmation, and for ids that no record names.
+- While the connector store can't be read, nothing is cleaned up. The connectors are
+  not delivered, a diagnostic says so, and the rest follows once it can be read.
 
 A connector's `enabled`, `availability` and `agents` are the person's; no step of a
 plugin writes them. `suspended` is the plugin's: off, unverified, or without the server.
@@ -1721,15 +1744,24 @@ Both must allow it for a connector to be used. Records from before `suspended` h
 switch for both; the registry's `held`, or the plugin being off, tells them apart once,
 in the write that adds `suspended`.
 
-Choices outlive the connector they were made for:
+A server the person removed stays removed through updates and through Remove and adding
+the plugin again. Installing the version they have once more asks for it back
+(`pending.despite`).
 
-- one the person removed keeps them in its plugin's record when Undo ends;
-- a server a version lacks, or one that could not be added, leaves them in `unconnected`;
-- Remove leaves them in `uninstalled`, with no sign-in or key, for the same plugin
-  (`isSamePackage`) only. The oldest entries go first when the file is full.
+Vault entries that a change drops are listed in that same write
+(`credentialsToDelete`). One that can't be deleted stays listed and is tried again at
+the next change and start.
 
-A server that comes back gets a new connector that starts with them (`addFromPlugin`'s
-`choice`), and projects that had chosen the old connection choose the new one.
+An earlier version could note one connector for two servers. It stays with the server it
+is at. A connector of that plugin that no server is known to own is `doubtful`: kept,
+never delivered and named in a diagnostic, until the person removes it or the plugin.
+
+`uninstalled` lists removed plugins with their maker, source and connector ids. The
+oldest entries go first when the file would pass 1 MiB, and their choices with them.
+
+`PluginInstallation.sequences.test.ts` checks these rules after every step of generated
+sequences of plugin changes, settings changes and failed writes. A failure prints the
+shortest sequence that breaks a rule. Its header says how to run more of them.
 
 There is no limit on the number of connectors. All of them share one saved state of
 4 MiB; a server that no longer fits is left out with a note, and the rest of the

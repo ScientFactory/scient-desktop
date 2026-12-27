@@ -12,7 +12,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
 import { type AccountSummary, AccountsError, AccountId } from "@t3tools/contracts/scient/accounts";
 import {
-  type ConnectorId,
+  ConnectorId,
   ExtensionsError,
   resolveConnectorReference,
   type ConnectorAddInput,
@@ -48,7 +48,12 @@ import * as AccountsConnectorCredentials from "../../accounts/AccountsConnectorC
 import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { changeReport, controlConnector, testConnector } from "../ConnectorAgentControl.ts";
-import { ConnectorRuntime } from "../ExtensionsServices.ts";
+import {
+  ConnectorRuntime,
+  type ConnectorRuntimeShape,
+  type PluginOwnedConnector,
+  type PluginProgram,
+} from "../ExtensionsServices.ts";
 import * as ConnectorSessionDelivery from "../ConnectorSessionDelivery.ts";
 import * as AgentPluginRouting from "../plugins/AgentPluginRouting.ts";
 import * as PluginConnectorEligibility from "../plugins/PluginConnectorEligibility.ts";
@@ -4198,6 +4203,46 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
   return { keys, layer, changeKey, launches: () => launches };
 };
 
+/** As a plugin's layer does it: it allots the id. */
+const addForPlugin = (
+  runtime: ConnectorRuntimeShape,
+  server: {
+    readonly pluginId: string;
+    readonly displayName: string;
+    readonly description: undefined;
+  } & (
+    | { readonly url: string; readonly headers: Readonly<Record<string, string>> }
+    | { readonly program: PluginProgram }
+  ),
+) => {
+  const connectorId = ConnectorId.make(`con_${NodeCrypto.randomUUID()}`);
+  return runtime
+    .addFromPlugin({ ...server, connectorId } as Parameters<
+      ConnectorRuntimeShape["addFromPlugin"]
+    >[0])
+    .pipe(Effect.as({ connectorId }));
+};
+/** An enabled plugin has these connectors, where they are now. */
+const grantToPlugin = (runtime: ConnectorRuntimeShape, ids: ReadonlyArray<ConnectorId>) =>
+  Effect.gen(function* () {
+    const { fromPlugins = [] } = yield* runtime.listStored();
+    const { publish } = yield* PluginConnectorEligibility.PluginConnectorEligibility;
+    yield* publish(
+      new Map(
+        fromPlugins.flatMap(({ connectorId, url }) =>
+          ids.includes(connectorId)
+            ? [
+                [
+                  connectorId,
+                  url.startsWith("scient-local:") ? PluginConnectorEligibility.PLUGIN_PROGRAM : url,
+                ] as const,
+              ]
+            : [],
+        ),
+      ),
+    );
+  });
+
 describe("a plugin's hosted servers", () => {
   /** An MCP server on this computer that records the headers of each request. */
   const recordingServer = Effect.gen(function* () {
@@ -4213,23 +4258,18 @@ describe("a plugin's hosted servers", () => {
     const { port } = http.address() as { port: number };
     return { seen, url: `http://127.0.0.1:${port}/mcp` };
   });
-  const eligible = (connectorId: ConnectorId) =>
-    Effect.flatMap(PluginConnectorEligibility.PluginConnectorEligibility, (service) =>
-      service.publish(new Set([connectorId])),
-    );
-
   it.live("uses a server on this computer at once, with every header its package sends", () =>
     Effect.gen(function* () {
       const { seen, url } = yield* recordingServer;
       const harness = yield* makeHarness();
-      const { connectorId } = yield* harness.runtime.addFromPlugin({
+      const { connectorId } = yield* addForPlugin(harness.runtime, {
         pluginId: "guard",
         displayName: "guard",
         description: undefined,
         url,
         headers: { "X-Workspace": "lab", "X-Mode": "read", Host: "elsewhere.test" },
       });
-      yield* eligible(connectorId);
+      yield* grantToPlugin(harness.runtime, [connectorId]);
       harness.delivered.add(connectorId);
       const find = harness.runtime
         .list()
@@ -4268,7 +4308,7 @@ describe("a plugin's hosted servers", () => {
       expect(seen.at(-1)).toMatchObject({ "x-mode": "mine", "x-lab": "b" });
 
       // A public server is used at once too: many need no sign-in.
-      const { connectorId: hosted } = yield* harness.runtime.addFromPlugin({
+      const { connectorId: hosted } = yield* addForPlugin(harness.runtime, {
         pluginId: "guard",
         displayName: "hosted",
         description: undefined,
@@ -4283,9 +4323,13 @@ describe("a plugin's hosted servers", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("gives a replacing plugin its own connector for an address the replaced one had", () =>
+  it.live("keeps what the person set for a connector its plugin gives up, and no key", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
+      const stored = Effect.map(
+        harness.runtime.listStored(),
+        ({ fromPlugins = [] }) => fromPlugins,
+      );
       const server = {
         pluginId: "guard",
         displayName: "guard",
@@ -4293,28 +4337,60 @@ describe("a plugin's hosted servers", () => {
         url: `${vendor.base}/open/mcp`,
         headers: {},
       };
-      const { connectorId: old } = yield* harness.runtime.addFromPlugin(server);
-      // Whose the one there is, only the plugin's own record says: it is never handed out again.
-      const again = yield* Effect.exit(harness.runtime.addFromPlugin(server));
-      expect(Exit.isSuccess(again) && again.value.connectorId === old).toBe(false);
-      const { connectorId: own } = yield* harness.runtime.addFromPlugin({
-        ...server,
-        replacing: new Set([old]),
-      });
-      expect(own).not.toBe(old);
-      yield* harness.runtime.remove({ connectorId: old, removedBy: "plugin" });
-      expect((yield* harness.runtime.list()).connectors).toMatchObject([
-        { connectorId: own, serverName: "guard" },
-      ]);
-      // One its own update drops keeps its name till it is gone.
-      const { connectorId: next } = yield* harness.runtime.addFromPlugin({
-        ...server,
-        url: `${server.url}?moved`,
-      });
-      expect((yield* harness.runtime.list()).connectors).toMatchObject([
-        { connectorId: own, serverName: "guard" },
-        { connectorId: next, serverName: "guard_2" },
-      ]);
+      const program = { command: "node", args: [], env: {}, cwd: harness.config.stateDir };
+      for (const target of [{ url: server.url }, { url: undefined, program }]) {
+        const { url: _url, ...common } = server;
+        const { connectorId } = yield* addForPlugin(harness.runtime, { ...common, ...target });
+        const find = Effect.map(harness.runtime.list(), ({ connectors }) =>
+          connectors.find((item) => item.connectorId === connectorId),
+        );
+        yield* harness.runtime.update({ connectorId, displayName: "Mine", enabled: false });
+        if (target.url !== undefined)
+          yield* harness.runtime.update({
+            connectorId,
+            headers: [
+              { name: "X-Mode", value: "read", secret: false },
+              { name: "X-Key", value: "synthetic-key", secret: true },
+            ],
+          });
+        // It is one connector: asked for again, it is the one there is.
+        yield* harness.runtime.addFromPlugin({ ...common, ...target, connectorId });
+        expect(yield* stored).toHaveLength(1);
+        const release = harness.runtime.releaseFromPlugin({ connectorId, offWithPlugin: false });
+        yield* release;
+        yield* release;
+        expect(yield* find).toBeUndefined();
+        expect(yield* stored).toMatchObject([{ connectorId, state: "kept" }]);
+        for (const change of [
+          harness.runtime.undo({ connectorId }),
+          harness.runtime.update({ connectorId, enabled: true }),
+          harness.runtime.remove({ connectorId }),
+        ])
+          expect((yield* Effect.flip(change)).reason).toBe("not-found");
+        yield* harness.runtime.addFromPlugin({ ...common, ...target, connectorId });
+        const back = yield* find;
+        expect(back).toMatchObject({ displayName: "Mine", serverName: "guard", enabled: false });
+        expect(back?.headers).toEqual(
+          target.url === undefined ? undefined : [{ name: "x-mode", secret: false }],
+        );
+        // Removed by the person, it comes back only if they ask for it after that.
+        yield* harness.runtime.remove({ connectorId });
+        yield* harness.runtime.addFromPlugin({ ...common, ...target, connectorId });
+        expect(yield* find).toBeUndefined();
+        yield* release;
+        const [{ removedAt }] = (yield* stored) as [PluginOwnedConnector];
+        yield* harness.runtime.addFromPlugin({ ...common, ...target, connectorId });
+        expect(yield* find).toBeUndefined();
+        yield* harness.runtime.addFromPlugin({
+          ...common,
+          ...target,
+          connectorId,
+          despite: removedAt,
+        });
+        expect(yield* find).toMatchObject({ displayName: "Mine", enabled: false });
+        yield* harness.runtime.forgetFromPlugin(connectorId);
+        expect(yield* stored).toEqual([]);
+      }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -4323,13 +4399,13 @@ describe("a plugin's hosted servers", () => {
       const harness = yield* makeHarness();
       const plugin = { pluginId: "guard", description: undefined };
       for (let n = 1; n <= 35; n += 1)
-        yield* harness.runtime.addFromPlugin({
+        yield* addForPlugin(harness.runtime, {
           ...plugin,
           displayName: `server ${n}`,
           url: `${vendor.base}/open/mcp?n=${n}`,
           headers: {},
         });
-      yield* harness.runtime.addFromPlugin({
+      yield* addForPlugin(harness.runtime, {
         ...plugin,
         displayName: "tools",
         program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
@@ -4341,16 +4417,15 @@ describe("a plugin's hosted servers", () => {
   it.live("brings back a plugin's connector only while the plugin has it, wherever it runs", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
-      const { publish } = yield* PluginConnectorEligibility.PluginConnectorEligibility;
       const plugin = { pluginId: "guard", description: undefined };
       const added = [
-        yield* harness.runtime.addFromPlugin({
+        yield* addForPlugin(harness.runtime, {
           ...plugin,
           displayName: "hosted",
           url: `${vendor.base}/open/mcp`,
           headers: {},
         }),
-        yield* harness.runtime.addFromPlugin({
+        yield* addForPlugin(harness.runtime, {
           ...plugin,
           displayName: "tools",
           program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
@@ -4362,7 +4437,7 @@ describe("a plugin's hosted servers", () => {
         );
       for (const connectorId of added) {
         yield* harness.runtime.remove({ connectorId });
-        yield* publish(new Set());
+        yield* grantToPlugin(harness.runtime, []);
         const refused = yield* Effect.flip(harness.runtime.undo({ connectorId }));
         expect(refused).toMatchObject({
           reason: "unsupported",
@@ -4370,52 +4445,11 @@ describe("a plugin's hosted servers", () => {
         });
         // Nothing came back unusable, and Undo still works once the plugin has it again.
         expect(yield* listed(connectorId)).toEqual([]);
-        yield* publish(new Set(added));
+        yield* grantToPlugin(harness.runtime, added);
         yield* harness.runtime.undo({ connectorId });
         expect(yield* listed(connectorId)).toMatchObject([{ enabled: true }]);
-        yield* harness.runtime.remove({ connectorId, removedBy: "plugin" });
+        yield* harness.runtime.forgetFromPlugin(connectorId);
       }
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.live("keeps no Undo entry for a connector its plugin retires", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const add = harness.runtime.addFromPlugin({
-        pluginId: "guard",
-        displayName: "guard",
-        description: undefined,
-        url: `${vendor.base}/open/mcp`,
-        headers: {},
-      });
-      // The person's own removal can be undone; the plugin's retirement of a server cannot.
-      yield* harness.runtime.remove({ connectorId: (yield* add).connectorId });
-      expect((yield* harness.runtime.list()).removed).toHaveLength(1);
-      yield* harness.runtime.remove({
-        connectorId: (yield* add).connectorId,
-        removedBy: "plugin",
-      });
-      const listed = yield* harness.runtime.list();
-      expect(listed.connectors).toEqual([]);
-      expect(listed.removed).toHaveLength(1);
-      // Nor is a record of a program kept, which Undo by its id would bring back unowned: not
-      // when its plugin retires it, and not when the plugin is removed.
-      const program = harness.runtime.addFromPlugin({
-        pluginId: "guard",
-        displayName: "tools",
-        description: undefined,
-        program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
-      });
-      const { connectorId: retired } = yield* program;
-      yield* harness.runtime.remove({ connectorId: retired, removedBy: "plugin" });
-      const { connectorId: uninstalled } = yield* program;
-      yield* harness.runtime.remove({ connectorId: uninstalled });
-      yield* harness.runtime.forgetRemoved(uninstalled);
-      for (const connectorId of [retired, uninstalled])
-        expect((yield* Effect.flip(harness.runtime.undo({ connectorId }))).reason).toBe(
-          "not-found",
-        );
-      expect((yield* harness.runtime.list()).connectors).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -4429,7 +4463,7 @@ describe("a plugin's hosted servers", () => {
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
-      const { connectorId } = yield* harness.runtime.addFromPlugin({
+      const { connectorId } = yield* addForPlugin(harness.runtime, {
         pluginId: "guard",
         displayName: "guard",
         description: undefined,
@@ -4442,7 +4476,7 @@ describe("a plugin's hosted servers", () => {
         auth: { type: "oauth" },
       });
       // Nothing failed on the way, and signing in works from here.
-      yield* eligible(connectorId);
+      yield* grantToPlugin(harness.runtime, [connectorId]);
       const started = yield* harness.runtime.startSignIn({
         connectorId,
         callbackOrigin: CALLBACK_ORIGIN,
@@ -4474,15 +4508,13 @@ describe("local connectors", () => {
       env: { PLUGIN_ROOT: root, PLUGIN_DATA: data, TOKEN: literal },
       cwd,
     };
-    const { connectorId } = yield* harness.runtime.addFromPlugin({
+    const { connectorId } = yield* addForPlugin(harness.runtime, {
       pluginId: "guard",
       displayName: "guard",
       description: undefined,
       program,
     });
-    yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
-      new Set([connectorId]),
-    );
+    yield* grantToPlugin(harness.runtime, [connectorId]);
     harness.delivered.add(connectorId);
     if (escape)
       yield* Effect.promise(async () => {
@@ -4496,16 +4528,14 @@ describe("local connectors", () => {
     () =>
       Effect.gen(function* () {
         const { harness, connectorId } = yield* pluginProgram(false);
-        const { connectorId: extra } = yield* harness.runtime.addFromPlugin({
+        const { connectorId: extra } = yield* addForPlugin(harness.runtime, {
           pluginId: "guard",
           // Its connector name differs from the server name, so only the package can match it.
           displayName: "Extra Tools",
           description: undefined,
           program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
         });
-        yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
-          new Set([connectorId, extra]),
-        );
+        yield* grantToPlugin(harness.runtime, [connectorId, extra]);
         const identity = { name: "guard", specVersion: "1.1.0", author: "Acme" };
         const routing = yield* AgentPluginRouting.AgentPluginRouting;
         yield* routing.publish([
@@ -4628,15 +4658,13 @@ describe("local connectors", () => {
         env: { PLUGIN_ROOT: root, PLUGIN_DATA: data },
         cwd: root,
       });
-      const { connectorId } = yield* harness.runtime.addFromPlugin({
+      const { connectorId } = yield* addForPlugin(harness.runtime, {
         pluginId: "lab-tools",
         displayName: "lab",
         description: undefined,
         program: programAt(rootOf("1")),
       });
-      yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
-        new Set([connectorId]),
-      );
+      yield* grantToPlugin(harness.runtime, [connectorId]);
       const find = harness.runtime
         .list()
         .pipe(
@@ -4674,7 +4702,7 @@ describe("local connectors", () => {
         await NodeFSP.mkdir(root, { recursive: true });
         await NodeFSP.writeFile(NodePath.join(root, "server.mjs"), LOCAL_SERVER);
       });
-      const { connectorId } = yield* harness.runtime.addFromPlugin({
+      const { connectorId } = yield* addForPlugin(harness.runtime, {
         pluginId: "guard",
         displayName: "guard",
         description: undefined,
@@ -4685,9 +4713,7 @@ describe("local connectors", () => {
           cwd: root,
         },
       });
-      yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
-        new Set([connectorId]),
-      );
+      yield* grantToPlugin(harness.runtime, [connectorId]);
       expect(yield* harness.runtime.test({ connectorId })).toMatchObject({ outcome: "ok" });
       expect((yield* Effect.promise(() => NodeFSP.stat(data))).isDirectory()).toBe(true);
     }).pipe(Effect.provide(testLayer)),

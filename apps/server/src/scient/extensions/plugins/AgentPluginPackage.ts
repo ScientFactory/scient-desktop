@@ -10,9 +10,9 @@ import * as NodeCrypto from "node:crypto";
 import {
   AGENT_PLUGIN_AUTHOR_LENGTH,
   AGENT_PLUGIN_REPOSITORY_LENGTH,
+  comparableAgentPluginAuthor,
   comparableAgentPluginRepository,
   ExtensionsError,
-  shortenedAgentPluginValue,
   type AgentPluginIdentity,
   type AgentPluginNote,
 } from "@t3tools/contracts/scient/extensions";
@@ -432,36 +432,32 @@ const readSkillDirectories = (files: ReadonlyArray<BundleFile>, problems: AgentP
   return [...directories].sort();
 };
 
-/** `text`, or what fits of it with a hash of all it is compared by: a cut-off one matches others. */
-const recorded = (text: string, limit: number, compared: string) =>
-  text.length <= limit
-    ? text
-    : shortenedAgentPluginValue(
-        text,
-        limit,
-        NodeCrypto.createHash("sha256").update(compared).digest("hex"),
-      );
+const shortened = (text: string, limit: number, comparable: (text: string) => string) =>
+  text.length < limit
+    ? { text, sha256: undefined }
+    : {
+        text: text.slice(0, limit).trimEnd(),
+        sha256: NodeCrypto.createHash("sha256").update(comparable(text)).digest("hex"),
+      };
 
 /** What tells this package from another with its name. */
 export const packageIdentityOf = (manifest: AgentPluginManifest): AgentPluginIdentity => {
   // A blank name says nothing about the author, so the email speaks for it.
-  const author = manifest.author?.name?.trim() || manifest.author?.email?.trim();
-  const repository = manifest.repository?.trim();
+  const statedAuthor = manifest.author?.name?.trim() || manifest.author?.email?.trim();
+  const statedRepository = manifest.repository?.trim();
+  const author =
+    statedAuthor &&
+    shortened(statedAuthor, AGENT_PLUGIN_AUTHOR_LENGTH, comparableAgentPluginAuthor);
+  const repository =
+    statedRepository &&
+    shortened(statedRepository, AGENT_PLUGIN_REPOSITORY_LENGTH, comparableAgentPluginRepository);
   return {
     name: manifest.name,
     specVersion: manifest.specVersion,
-    ...(author
-      ? { author: recorded(author, AGENT_PLUGIN_AUTHOR_LENGTH, author.toLowerCase()) }
-      : {}),
-    ...(repository
-      ? {
-          repository: recorded(
-            repository,
-            AGENT_PLUGIN_REPOSITORY_LENGTH,
-            comparableAgentPluginRepository(repository),
-          ),
-        }
-      : {}),
+    ...(author ? { author: author.text } : {}),
+    ...(author && author.sha256 ? { authorSha256: author.sha256 } : {}),
+    ...(repository ? { repository: repository.text } : {}),
+    ...(repository && repository.sha256 ? { repositorySha256: repository.sha256 } : {}),
   };
 };
 

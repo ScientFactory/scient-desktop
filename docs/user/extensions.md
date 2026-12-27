@@ -371,15 +371,17 @@ Use the plugin switch to turn the Scient copy off or on. **Remove** also
 deletes the data shared by its local servers and hooks. Its installed files, and
 those of a version you updated, go when Scient next starts, because an open
 conversation may still use them. Updates keep that data and what you
-set for each connector: on or off, its agents and its projects. They keep its sign-in too,
-unless the plugin moves the service to another address: then you sign in again. One you
-removed stays removed when you update the plugin. To get it back, use **Undo**, or install
-the version you have again. If you remove a plugin and later add the same one, your
-connector and skill settings come back, but not the sign-ins.
+set for each connector: on or off, its agents, its projects and headers that are not
+secret. They keep its sign-in and keys too, unless the plugin moves the service to
+another address: then you sign in again. One you removed stays removed when you update
+the plugin, and when you remove the plugin and add it again. To get it back, use
+**Undo**, or install the version you have once more. If you remove a plugin and later add
+the same one, your connector and skill settings come back, but not the sign-ins and keys.
 
 If you add a different plugin with the same name, Scient asks whether to replace the first
-one. It also asks when it cannot tell that it is the same plugin, for example when neither
-names an author or repository and you add the second from another folder. Replacing removes
+one. It also asks when it cannot tell that it is the same plugin: when the new version no
+longer names the author or repository that an earlier one named, or when neither ever
+named one and you add it from another folder. Replacing removes
 the first plugin's saved data, sign-ins, and connector and skill settings. If either plugin
 changes while you decide, Scient stops the installation so you can review the change and try
 again.

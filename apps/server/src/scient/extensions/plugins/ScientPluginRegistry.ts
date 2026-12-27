@@ -24,6 +24,8 @@ import {
   ScientPluginId,
   AgentPluginIdentity,
   AgentPluginLinkNote,
+  AgentPluginMaker,
+  agentPluginMakerOf,
   type AgentPluginNote,
   type ExtensionComponent,
   type ExtensionsDiagnostic,
@@ -48,7 +50,6 @@ import {
   ConnectorRuntime,
   ScientPluginRegistry,
   type ConnectorRuntimeShape,
-  type PluginOwnedConnector,
   type PluginProgram,
   type ScientPluginRegistryShape,
 } from "../ExtensionsServices.ts";
@@ -80,7 +81,7 @@ import {
   type BundleSnapshot,
 } from "./BundleSnapshot.ts";
 import {
-  isDefaultChoice,
+  establishedMaker,
   isSamePackage,
   matchServers,
   OwnedConnector,
@@ -90,7 +91,7 @@ import {
   UninstalledPlugin,
   type PackageEvidence,
 } from "./PluginInstallation.ts";
-import { PluginConnectorEligibility } from "./PluginConnectorEligibility.ts";
+import { PLUGIN_PROGRAM, PluginConnectorEligibility } from "./PluginConnectorEligibility.ts";
 import { parseScientPluginManifest, SCIENT_PLUGIN_MANIFEST_FILE } from "./ScientPluginManifest.ts";
 
 const isBundleRejected = Schema.is(BundleRejected);
@@ -103,12 +104,10 @@ export const SCIENT_PLUGIN_DATA_DIRECTORY = "scient-plugin-data";
 /** One budget for writing and reading `scient-plugins.json`. */
 export const MAX_STATE_BYTES = 1024 * 1024;
 const STAGING_PREFIX = ".staging-";
-/** The longest id `ConnectorId` admits; sizes connectors not yet created. */
-const LONGEST_CONNECTOR_ID = ConnectorId.make(`con_${"0".repeat(64)}`);
 
 type ConnectorInventory = Effect.Success<ReturnType<ConnectorRuntimeShape["listStored"]>>;
 
-const InstalledPluginRecord = Schema.Struct({
+const installedPluginFields = {
   pluginId: ScientPluginId,
   /** Absent for a package that is not versioned (Agent Plugins `version` is optional). */
   version: Schema.optional(TrimmedNonEmptyString),
@@ -118,17 +117,12 @@ const InstalledPluginRecord = Schema.Struct({
   /** A repair must still check ownership when the installed manifest is missing. */
   identity: Schema.optional(AgentPluginIdentity),
   /**
-   * Where it was installed from (`PackageEvidence.source`): the only sign that a package naming no
-   * maker is the same one. Absent for one installed before this was noted.
+   * Where it was installed from (`PackageEvidence.source`): the only sign that a package is the
+   * same one when none of its versions named a maker. Absent for one from before this was noted.
    */
   source: Schema.optional(TrimmedNonEmptyString),
-  /**
-   * This installation, kept by updates and by adding the same plugin again after removal. Saved
-   * skill choices name it, so another plugin of this name never has them.
-   */
-  owner: Schema.optional(TrimmedNonEmptyString),
-  /** Skill choices that name no owner are not its own: some could not be cleared before it came. */
-  disownsUnmarkedChoices: Schema.optional(Schema.Literal(true)),
+  /** It was installed by an earlier version: saved skill choices that name no owner are its own. */
+  adoptsUnmarkedChoices: Schema.optional(Schema.Literal(true)),
   /**
    * SHA-256 of an installed package's `plugin.json`. Servers and hooks write into their own folder
    * (`__pycache__`, `.venv`), so loading checks which package it is, not every file.
@@ -166,16 +160,26 @@ const InstalledPluginRecord = Schema.Struct({
   enabled: Schema.Boolean,
   installedAt: TrimmedNonEmptyString,
   /**
-   * Connectors this installation created, one for each server; any other plugin-sourced connector
-   * is an orphan. One the user removed stays listed: Undo can bring it back, and an update does
-   * not add it again.
+   * One for each server, with the id its connector has for good; any other plugin-sourced
+   * connector is an orphan. One the user removed stays listed: Undo can bring it back, and an
+   * update does not add it again.
    */
   connectors: Schema.Array(OwnedConnector),
-  /**
-   * Servers the person had turned off, limited or removed that no longer have a connector: this
-   * version lacks them, or adding theirs failed. One that is back starts as it was left.
-   */
+  /** Of servers this version lacks. One that is back has what the person chose for it. */
   unconnected: Schema.optional(Schema.Array(OwnedConnector)),
+};
+const InstalledPluginRecord = Schema.Struct({
+  ...installedPluginFields,
+  /**
+   * This installation, kept by updates and by adding the same plugin again after removal. Saved
+   * skill choices name it, so another plugin of this name never has them.
+   */
+  owner: TrimmedNonEmptyString,
+  /**
+   * Its established maker: what any of its versions said, whatever the latest says. Only a
+   * confirmed replacement, which is another installation, has another.
+   */
+  maker: AgentPluginMaker,
 });
 type InstalledPluginRecord = typeof InstalledPluginRecord.Type;
 
@@ -196,7 +200,13 @@ const PersistedPluginsState = Schema.Struct({
 const PersistedPluginsStateJson = Schema.fromJsonString(PersistedPluginsState);
 const decodePersistedPluginsState = Schema.decodeUnknownExit(PersistedPluginsStateJson);
 const encodePersistedPluginsState = Schema.encodeEffect(PersistedPluginsStateJson);
-const decodeInstalledPluginRecord = Schema.decodeUnknownExit(InstalledPluginRecord);
+/** Earlier versions noted neither its installation nor its maker. */
+const StoredPluginRecord = Schema.Struct({
+  ...installedPluginFields,
+  owner: Schema.optional(InstalledPluginRecord.fields.owner),
+  maker: Schema.optional(InstalledPluginRecord.fields.maker),
+});
+const decodeInstalledPluginRecord = Schema.decodeUnknownExit(StoredPluginRecord);
 const decodeUninstalledPlugin = Schema.decodeUnknownExit(UninstalledPlugin);
 const encodeInstalledPluginRecord = Schema.encodeEffect(InstalledPluginRecord);
 
@@ -222,18 +232,17 @@ const namesOwnFolders = (record: {
     (folder) => folder === record.pluginId || folder.startsWith(`${record.pluginId}@`),
   );
 
-/** What shows which plugin an installed one is. Its record alone may predate how a maker is read. */
-const evidenceOf = ({ record, bundle }: InstalledPlugin): PackageEvidence => ({
-  identity: bundle?.agentPlugin?.identity ??
-    record.identity ?? {
-      name: record.pluginId,
-      specVersion: "unknown",
+/** Who made an installed plugin, read from what an earlier version kept of it. */
+const makerOfRecord = (
+  record: Pick<InstalledPluginRecord, "identity" | "format" | "publisher">,
+  bundle: LoadedBundle | undefined,
+) =>
+  agentPluginMakerOf(
+    bundle?.agentPlugin?.identity ??
+      record.identity ??
       // An earlier bundle always states its publisher.
-      ...(record.format === "agent-plugins" ? {} : { author: record.publisher }),
-    },
-  digest: record.digest,
-  source: record.source,
-});
+      (record.format === "agent-plugins" ? {} : { author: record.publisher }),
+  );
 
 /** What an unreadable record must still say for Scient to take its word on whose it is. */
 const decodeOwnershipEvidence = Schema.decodeUnknownExit(
@@ -456,12 +465,71 @@ const stdioKey = (server: Extract<AgentPluginServer, { type: "stdio" }>) =>
     JSON.stringify([server.command, server.args, Object.entries(server.env).sort(), server.cwd]),
   )}`;
 
+const serverOf = (plugin: Pick<InstalledPlugin, "bundle">, entry: OwnedConnector) =>
+  plugin.bundle?.servers.find((server) => server.key === serverKey(entry.url));
+
 /**
  * Whether the installed copy still has the server a connector was made from. Editing the copy's
  * `mcp.json` can take it out, and then the connector is not delivered either.
  */
 const serves = (plugin: Pick<InstalledPlugin, "bundle">, entry: OwnedConnector) =>
-  plugin.bundle?.servers.some((server) => server.key === serverKey(entry.url)) === true;
+  serverOf(plugin, entry) !== undefined;
+
+/** What `settleFromPlugin` and `releaseFromPlugin` need to read a record from an earlier version. */
+const declaredUrl = (entry: OwnedConnector) =>
+  stdioName(entry.url) === undefined ? { url: entry.url } : {};
+
+type StoredConnectors = Pick<InstalledPluginRecord, "pluginId" | "connectors" | "unconnected">;
+
+/**
+ * An earlier version could note one connector for two servers. It is the server's it is at, and
+ * the other server's own connector, which no record names, may be any of the plugin's that nobody
+ * has: all are kept as `doubtful`, since their settings and sign-ins may be the person's only ones.
+ */
+const withOwnConnectors = <Record extends StoredConnectors>(
+  records: ReadonlyArray<Record>,
+  { fromPlugins: made = [] }: ConnectorInventory,
+  /** Ids noted elsewhere: of removed plugins, and of what is still to be cleaned up. */
+  noted: ReadonlyArray<ConnectorId>,
+): ReadonlyArray<Record> => {
+  const taken = new Set([
+    ...noted,
+    ...records.flatMap(({ unconnected = [] }) => unconnected.map((entry) => entry.connectorId)),
+  ]);
+  const found = new Map(made.map((item) => [item.connectorId, item]));
+  const holders = new Map<ConnectorId, OwnedConnector>();
+  for (const { pluginId, connectors } of records)
+    for (const entry of connectors) {
+      const item = found.get(entry.connectorId);
+      if (item !== undefined && item.pluginId !== pluginId) continue;
+      const holder = holders.get(entry.connectorId);
+      const isAt = (one: OwnedConnector) =>
+        item !== undefined && serverKey(one.url) === serverKey(item.url);
+      if (holder === undefined || (!isAt(holder) && isAt(entry)))
+        holders.set(entry.connectorId, entry);
+    }
+  const own = new Set(holders.values());
+  return records.map((record) => {
+    const shared = record.connectors.filter((entry) => !own.has(entry));
+    if (shared.length === 0) return record;
+    const unclaimed = made.filter(
+      ({ pluginId, connectorId }) =>
+        pluginId === record.pluginId && !holders.has(connectorId) && !taken.has(connectorId),
+    );
+    const doubtful = unclaimed.map((item): OwnedConnector => {
+      const at = shared.findIndex(
+        (entry) =>
+          serverKey(entry.url) === serverKey(item.url) || stdioName(entry.url) === item.displayName,
+      );
+      const [entry] = shared.splice(at === -1 ? 0 : at, 1);
+      return { ...(entry ?? { url: item.url }), connectorId: item.connectorId, doubtful: true };
+    });
+    return {
+      ...record,
+      connectors: [...record.connectors.filter((entry) => own.has(entry)), ...doubtful],
+    };
+  });
+};
 
 /** A stdio server edited in the installed copy keeps its connector, which then runs the new one. */
 const withEditedPrograms = (plugin: InstalledPlugin): InstalledPlugin => {
@@ -716,7 +784,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     try: async (): Promise<
       | { readonly status: "absent" }
       | { readonly status: "unreadable" }
-      | { readonly status: "read"; readonly file: typeof PersistedPluginsState.Type }
+      | {
+          readonly status: "read";
+          readonly file: typeof PersistedPluginsState.Type;
+          readonly text: string;
+        }
     > => {
       let stat;
       try {
@@ -728,9 +800,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_STATE_BYTES) {
         return { status: "unreadable" };
       }
-      const decoded = decodePersistedPluginsState(await NodeFSP.readFile(statePath, "utf8"));
+      const text = await NodeFSP.readFile(statePath, "utf8");
+      const decoded = decodePersistedPluginsState(text);
       return Exit.isSuccess(decoded)
-        ? { status: "read", file: decoded.value }
+        ? { status: "read", file: decoded.value, text }
         : { status: "unreadable" };
     },
     catch: () => undefined,
@@ -784,46 +857,48 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const newOwner = Effect.sync(() => NodeCrypto.randomUUID());
   const initialPlugins: InstalledPlugin[] = [];
   const preserved: unknown[] = [];
+  const uninstalled =
+    persisted.status === "read"
+      ? (persisted.file.uninstalled ?? []).flatMap((entry) => {
+          const decoded = decodeUninstalledPlugin(entry);
+          return Exit.isSuccess(decoded) ? [decoded.value] : [];
+        })
+      : [];
+  const retired = persisted.status === "read" ? persisted.file.retired : undefined;
   if (persisted.status === "read") {
     const stored = yield* connectors.listStored();
-    const claimed = new Set<ConnectorId>();
-    /** An earlier version could note one connector for two servers. It is the one's it is at. */
-    const ownConnectors = ({ pluginId, connectors: noted }: InstalledPluginRecord) =>
-      noted.filter((entry) => {
-        const { connectorId } = entry;
-        const twins = noted.filter((other) => other.connectorId === connectorId);
-        const url = stored.connectors.find((item) => item.connectorId === connectorId)?.url;
-        const own =
-          url === undefined
-            ? undefined
-            : twins.find((item) => serverKey(item.url) === serverKey(url));
-        const maker = stored.fromPlugins?.find((item) => item.connectorId === connectorId);
-        if (
-          entry !== (own ?? twins[0]) ||
-          claimed.has(connectorId) ||
-          (maker !== undefined && maker.pluginId !== pluginId)
-        )
-          return false;
-        claimed.add(connectorId);
-        return true;
-      });
+    const known = new Set<string>();
+    const records: Array<typeof StoredPluginRecord.Type> = [];
     for (const entry of persisted.file.plugins) {
       const decoded = decodeInstalledPluginRecord(withStatedPublisher(entry));
       // A record that names another plugin's folders has a damaged id: it is read as neither's.
-      if (Exit.isFailure(decoded) || !namesOwnFolders(decoded.value)) {
+      if (
+        Exit.isFailure(decoded) ||
+        !namesOwnFolders(decoded.value) ||
+        known.has(decoded.value.pluginId)
+      ) {
         preserved.push(entry);
         continue;
       }
-      if (initialPlugins.some((plugin) => plugin.record.pluginId === decoded.value.pluginId)) {
-        preserved.push(entry);
-        continue;
-      }
-      const record = {
-        ...decoded.value,
-        owner: decoded.value.owner ?? noted[decoded.value.pluginId] ?? (yield* newOwner),
-        connectors: ownConnectors(decoded.value),
-      };
-      initialPlugins.push(withEditedPrograms(yield* verifyInstalled(record)));
+      known.add(decoded.value.pluginId);
+      records.push(decoded.value);
+    }
+    for (const { owner, maker, ...record } of withOwnConnectors(records, stored, [
+      ...uninstalled.flatMap(({ servers }) => servers.map((entry) => entry.connectorId)),
+      ...(retired?.connectors ?? []),
+    ])) {
+      const plugin = yield* verifyInstalled({
+        ...record,
+        owner: owner ?? noted.get(record.pluginId) ?? (yield* newOwner),
+        ...(owner === undefined ? { adoptsUnmarkedChoices: true as const } : {}),
+        maker: maker ?? {},
+      });
+      initialPlugins.push(
+        withEditedPrograms({
+          ...plugin,
+          record: { ...plugin.record, maker: maker ?? makerOfRecord(record, plugin.bundle) },
+        }),
+      );
     }
   }
   if (persisted.status === "unreadable") {
@@ -834,16 +909,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       compareStrings(left.record.pluginId, right.record.pluginId),
     ),
     preserved,
-    uninstalled:
-      persisted.status === "read"
-        ? (persisted.file.uninstalled ?? []).flatMap((entry) => {
-            const decoded = decodeUninstalledPlugin(entry);
-            return Exit.isSuccess(decoded) ? [decoded.value] : [];
-          })
-        : [],
+    uninstalled,
     retired: {
-      connectors: new Set(persisted.status === "read" ? persisted.file.retired?.connectors : []),
-      folders: new Set(persisted.status === "read" ? persisted.file.retired?.folders : []),
+      connectors: new Set(retired?.connectors),
+      folders: new Set(retired?.folders),
     },
     unreadable: persisted.status === "unreadable",
     cleanupProblems: [],
@@ -864,11 +933,19 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     yield* eligibility.publish(
       current.unreadable
         ? undefined
-        : new Set(
+        : new Map(
             active.flatMap((plugin) =>
-              plugin.record.connectors
-                .filter((entry) => serves(plugin, entry))
-                .map((entry) => entry.connectorId),
+              plugin.record.connectors.flatMap((entry) => {
+                const server = entry.doubtful ? undefined : serverOf(plugin, entry);
+                return server === undefined
+                  ? []
+                  : [
+                      [
+                        entry.connectorId,
+                        server.program === undefined ? server.key : PLUGIN_PROGRAM,
+                      ] as const,
+                    ];
+              }),
             ),
           ),
     );
@@ -888,11 +965,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         active.flatMap(({ record, bundle }): ReadonlyArray<ActiveAgentPlugin> => {
           const agentPlugin = bundle.agentPlugin;
           if (agentPlugin === undefined) return [];
-          const byKey = new Map(
-            record.connectors.map((entry) => [serverKey(entry.url), entry.connectorId]),
-          );
+          const owned = record.connectors.filter((entry) => entry.doubtful !== true);
+          const byKey = new Map(owned.map((entry) => [serverKey(entry.url), entry.connectorId]));
           const connectorByServer = new Map<string, ConnectorId>();
-          for (const entry of record.connectors) {
+          for (const entry of owned) {
             if (!serves({ bundle }, entry)) continue;
             for (const name of entry.serverNames ?? [])
               connectorByServer.set(name, entry.connectorId);
@@ -918,6 +994,8 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     }
   });
 
+  /** What the file says now, as far as this process knows. */
+  let saved = persisted.status === "read" ? persisted.text : undefined;
   const writeState = (contents: string) =>
     Effect.tryPromise({
       try: async () => {
@@ -930,6 +1008,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             mode: 0o600,
           });
           await NodeFSP.rename(temporaryPath, statePath);
+          saved = contents;
         } finally {
           await NodeFSP.rm(temporaryPath, { force: true });
         }
@@ -984,7 +1063,8 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             }),
         ),
       );
-      if (Buffer.byteLength(contents, "utf8") <= MAX_STATE_BYTES) return contents;
+      if (Buffer.byteLength(contents, "utf8") <= MAX_STATE_BYTES)
+        return { contents, uninstalled: kept };
       if (kept.length > 0) continue;
       return yield* new ExtensionsError({
         reason: "limit-reached",
@@ -993,32 +1073,23 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     }
   });
 
-  /** The file has the skill choices memory has, so none of a stranger's waits there. */
-  let choicesSaved = false;
   /** Whose the saved skill choices are, after this state: every way in and out of it goes here. */
   const settleSkillChoices = Effect.gen(function* () {
     const { plugins, preserved, uninstalled, unreadable } = yield* Ref.get(state);
+    const choicesOf = (record: Pick<InstalledPluginRecord, "owner" | "adoptsUnmarkedChoices">) => ({
+      owner: record.owner,
+      adopts: record.adoptsUnmarkedChoices === true,
+    });
     yield* skillPolicy
       .settlePluginChoices({
-        owners: new Map([
-          ...uninstalled.map(({ pluginId, owner }) => [pluginId, { owner, adopts: true }] as const),
-          ...plugins.map(
-            ({ record }) =>
-              [
-                record.pluginId,
-                { owner: record.owner!, adopts: record.disownsUnmarkedChoices !== true },
-              ] as const,
-          ),
-        ]),
+        installed: new Map(plugins.map(({ record }) => [record.pluginId, choicesOf(record)])),
+        uninstalled: uninstalled.map((plugin) => ({
+          ...choicesOf(plugin),
+          plugin: plugin.pluginId,
+        })),
         complete: !unreadable && preserved.length === 0,
       })
       .pipe(
-        Effect.onExit((exit) =>
-          Effect.map(skillPolicy.snapshotIsComplete, (complete) => {
-            // A file that could not be read may hold anyone's.
-            choicesSaved = complete && Exit.isSuccess(exit);
-          }),
-        ),
         Effect.mapError(
           ({ message }) => new ExtensionsError({ reason: "state-unavailable", message }),
         ),
@@ -1095,48 +1166,43 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       ? undefined
       : new Set(inventory.connectors.map((connector) => connector.connectorId));
 
-  /**
-   * Keep what the person chose for a removed connector: its own record goes when Undo's time is
-   * up, or with a server the package dropped.
-   */
-  const noteChoices = Effect.fn("ScientPluginRegistry.noteChoices")(function* (
-    made: ReadonlyArray<PluginOwnedConnector>,
-  ) {
-    const current = yield* Ref.get(state);
-    let changed = false;
-    const noted =
-      (onlyRemoved: boolean) =>
-      (entry: OwnedConnector): OwnedConnector => {
-        const found = made.find((item) => item.connectorId === entry.connectorId);
-        if (
-          found === undefined ||
-          (onlyRemoved && !found.removed) ||
-          JSON.stringify(found.choice) === JSON.stringify(entry.choice)
-        )
-          return entry;
-        changed = true;
-        return { ...entry, choice: found.choice };
+  const storeIsUnreadable = (inventory: ConnectorInventory) =>
+    inventory.diagnostics.some((diagnostic) => diagnostic.code === "state-unreadable");
+
+  /** Notes in the state what clean-up finished, so that it is not looked at again. */
+  const noteDone = (
+    done: ReadonlyMap<ConnectorId, (entry: OwnedConnector) => OwnedConnector>,
+    retired: RetiredParts,
+  ) =>
+    Ref.update(state, (previous) => {
+      const noted = (entry: OwnedConnector) => done.get(entry.connectorId)?.(entry) ?? entry;
+      return {
+        ...previous,
+        retired,
+        plugins: previous.plugins.map((plugin) => ({
+          ...plugin,
+          record: {
+            ...plugin.record,
+            connectors: plugin.record.connectors.map(noted),
+            ...(plugin.record.unconnected === undefined
+              ? {}
+              : { unconnected: plugin.record.unconnected.map(noted) }),
+          },
+        })),
+        uninstalled: previous.uninstalled.map((plugin) => ({
+          ...plugin,
+          servers: plugin.servers.map(noted),
+        })),
       };
-    const next = {
-      ...current,
-      plugins: current.plugins.map((plugin) => ({
-        ...plugin,
-        record: {
-          ...plugin.record,
-          connectors: plugin.record.connectors.map(noted(true)),
-          ...(plugin.record.unconnected === undefined
-            ? {}
-            : { unconnected: plugin.record.unconnected.map(noted(false)) }),
-        },
-      })),
-      uninstalled: current.uninstalled.map((plugin) => ({
-        ...plugin,
-        servers: plugin.servers.map(noted(false)),
-      })),
-    };
-    if (!changed) return;
-    yield* writeState(yield* encodeWithinBudget(next));
-    yield* Ref.set(state, next);
+    });
+
+  const saveState = Effect.gen(function* () {
+    const current = yield* Ref.get(state);
+    if (current.unreadable) return;
+    const { contents } = yield* encodeWithinBudget(current);
+    const empty =
+      current.plugins.length + current.uninstalled.length + current.preserved.length === 0;
+    if (contents !== saved && !(saved === undefined && empty)) yield* writeState(contents);
   });
 
   /**
@@ -1173,61 +1239,110 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       ? undefined
       : pluginsOfPreserved(current.preserved, inventory.connectors);
     const made = inventory.fromPlugins ?? [];
-    yield* attempt(
-      noteChoices(made),
-      SCIENT_PLUGINS_STATE_FILE,
-      "What you chose for a removed connector could not be saved.",
-    );
     const retired = {
       connectors: new Set(current.retired.connectors),
       folders: new Set(current.retired.folders),
     };
-    settled = new Set(made.flatMap((item) => (item.removed ? [] : [item.connectorId])));
-    /** Connectors whose own record now says what `held` did. */
-    const told = new Set<ConnectorId>();
     const behind = new Set<string>();
-    for (const { connectorId, pluginId, displayName, removed } of made) {
-      const plugin = current.plugins.find((item) => item.record.pluginId === pluginId);
-      const entry = plugin?.record.connectors.find((item) => item.connectorId === connectorId);
-      if (
-        entry === undefined &&
-        (retired.connectors.has(connectorId) || retiresConnectorsOf(unknown, pluginId))
-      ) {
-        // Not the person's removal: nothing is kept for an Undo the plugin could not honour.
+    const done = new Map<ConnectorId, (entry: OwnedConnector) => OwnedConnector>();
+    const drop = (connectorId: ConnectorId, ...fields: ReadonlyArray<"held" | "pending">) => {
+      const before = done.get(connectorId);
+      done.set(connectorId, (entry) => {
+        const next: { -readonly [Key in keyof OwnedConnector]: OwnedConnector[Key] } = {
+          ...(before?.(entry) ?? entry),
+        };
+        for (const field of fields) delete next[field];
+        return next;
+      });
+    };
+
+    // First what no installed plugin has any more: it gives up its name and address.
+    const formerly = new Map(
+      [
+        ...current.plugins.flatMap(({ record }) =>
+          (record.unconnected ?? []).map((entry) => ({ entry, installed: true })),
+        ),
+        ...current.uninstalled.flatMap(({ servers }) =>
+          servers.map((entry) => ({ entry, installed: false })),
+        ),
+      ].map((item) => [item.entry.connectorId, item]),
+    );
+    const installed = new Set(
+      current.plugins.flatMap(({ record }) => record.connectors.map((item) => item.connectorId)),
+    );
+    /** One that is still to go has a name or an address that another may need. */
+    let occupied = false;
+    for (const { connectorId, pluginId, displayName, state: form, settled: told } of made) {
+      if (installed.has(connectorId)) continue;
+      const former = formerly.get(connectorId);
+      const suspend = connectors.settleFromPlugin({
+        connectorId,
+        suspended: true,
+        offWithPlugin: former?.entry.held === true,
+        ...(former === undefined ? {} : declaredUrl(former.entry)),
+      });
+      if (former !== undefined) {
+        if (form === "kept" ? told : form === "removed" && former.installed) continue;
+        const released = yield* attempt(
+          form === "kept"
+            ? suspend
+            : connectors.releaseFromPlugin({
+                connectorId,
+                offWithPlugin: former.entry.held === true,
+                ...declaredUrl(former.entry),
+              }),
+          pluginId,
+          `Connector '${displayName}' no longer belongs to an installed plugin and could not be removed.`,
+        );
+        if (released) drop(connectorId, "held");
+        // Nobody is granted it, and until it is gone it does not look as if they were.
+        else if (form === "live") {
+          occupied = true;
+          yield* suspend.pipe(Effect.ignore);
+        }
+      } else if (retired.connectors.has(connectorId) || retiresConnectorsOf(unknown, pluginId)) {
         const gone = yield* attempt(
-          removed
-            ? connectors.forgetRemoved(connectorId)
-            : connectors.remove({ connectorId, removedBy: "plugin" }),
+          connectors.forgetFromPlugin(connectorId),
           pluginId,
           `Connector '${displayName}' no longer belongs to an installed plugin and could not be removed.`,
         );
         if (gone) retired.connectors.delete(connectorId);
-        // Nobody is granted it, and until it is gone it does not look as if they were.
-        else if (!removed)
-          yield* connectors
-            .settleFromPlugin({ connectorId, suspended: true, offWithPlugin: false })
-            .pipe(Effect.ignore);
-        continue;
-      }
-      const eligible =
-        entry !== undefined && plugin?.record.enabled === true && serves(plugin, entry);
-      const settledNow = yield* attempt(
+        else if (form === "live") {
+          occupied = true;
+          yield* suspend.pipe(Effect.ignore);
+        }
+      } else if (form === "live")
+        yield* attempt(
+          suspend,
+          pluginId,
+          `Connector '${displayName}' of a disabled or unverified plugin could not be disabled.`,
+        );
+    }
+
+    /** Brings one the plugin has to where and how the installed version declares it. */
+    const follow = Effect.fn(function* (
+      plugin: InstalledPlugin,
+      entry: OwnedConnector,
+      displayName: string,
+    ) {
+      const { connectorId } = entry;
+      const { pluginId } = plugin.record;
+      const server = entry.doubtful ? undefined : serverOf(plugin, entry);
+      const eligible = plugin.record.enabled && server !== undefined;
+      const told = yield* attempt(
         connectors.settleFromPlugin({
           connectorId,
           suspended: !eligible,
-          offWithPlugin: entry?.held === true || (!removed && plugin?.record.enabled === false),
-          ...(entry === undefined || stdioName(entry.url) !== undefined ? {} : { url: entry.url }),
+          offWithPlugin: entry.held === true || !plugin.record.enabled,
+          ...declaredUrl(entry),
         }),
         pluginId,
         eligible
           ? `Connector '${displayName}' could not be re-enabled; enable it in Settings.`
           : `Connector '${displayName}' of a disabled or unverified plugin could not be disabled.`,
       );
-      if (settledNow) told.add(connectorId);
-      if (removed || entry === undefined || plugin?.bundle === undefined) continue;
-      // An update keeps a connector whose server it still has; it moves to the installed version.
-      const server = plugin.bundle.servers.find((item) => item.key === serverKey(entry.url));
-      if (server === undefined) continue;
+      if (told) drop(connectorId, "held");
+      if (server === undefined) return;
       const moved = yield* attempt(
         connectors.followPlugin({
           connectorId,
@@ -1239,20 +1354,111 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         `Connector '${displayName}' still uses the previous version.`,
       );
       if (!moved) behind.add(pluginId);
+    });
+
+    const pending: Array<{ readonly plugin: InstalledPlugin; readonly entry: OwnedConnector }> = [];
+    for (const plugin of current.plugins)
+      for (const entry of plugin.record.connectors) {
+        const { connectorId } = entry;
+        const item = made.find((other) => other.connectorId === connectorId);
+        if (item?.state === "live") {
+          yield* follow(plugin, entry, item.displayName);
+          drop(connectorId, "pending");
+          if (entry.doubtful)
+            problems.push({
+              code: "plugin-invalid",
+              subject: plugin.record.pluginId,
+              message: `Connector '${item.displayName}' is kept but not used, because an earlier version mixed it up with another one. To use it again with your settings, remove the plugin and add it again.`,
+            });
+          continue;
+        }
+        if (item !== undefined && !item.settled) {
+          const told = yield* attempt(
+            connectors.settleFromPlugin({
+              connectorId,
+              suspended: true,
+              offWithPlugin: entry.held === true,
+              ...declaredUrl(entry),
+            }),
+            plugin.record.pluginId,
+            `What you chose for connector '${item.displayName}' could not be saved.`,
+          );
+          if (told) drop(connectorId, "held");
+        }
+        if (entry.pending !== undefined) pending.push({ plugin, entry });
+      }
+
+    // Last what a plugin still lacks: the names and addresses given up above are free.
+    for (const { plugin, entry } of storeIsUnreadable(inventory) ? [] : pending) {
+      const { connectorId } = entry;
+      const { pluginId, enabled } = plugin.record;
+      const server = serverOf(plugin, entry);
+      if (server === undefined) continue;
+      const removedAt = made.find((other) => other.connectorId === connectorId)?.removedAt;
+      if (removedAt !== undefined && removedAt !== entry.pending?.despite) {
+        drop(connectorId, "pending");
+        continue;
+      }
+      const common = {
+        connectorId,
+        pluginId,
+        displayName: server.displayName,
+        description: server.description,
+        suspended: !enabled,
+        ...(removedAt === undefined ? {} : { despite: removedAt }),
+      };
+      const add = connectors.addFromPlugin(
+        server.program === undefined
+          ? { ...common, url: server.url ?? server.key, headers: server.headers ?? {} }
+          : { ...common, program: server.program({ ...pathsOf(plugin.record), platform }) },
+      );
+      const outcome = yield* (
+        removedAt === undefined
+          ? Effect.as(add, "added" as const)
+          : connectors.restoreFromPlugin(connectorId, removedAt).pipe(
+              Effect.filterOrElse(
+                (back) => back !== "gone",
+                () => Effect.as(add, "added" as const),
+              ),
+            )
+      ).pipe(Effect.result);
+      if (outcome._tag === "Success") {
+        drop(connectorId, "pending", "held");
+        if (outcome.success === "restored") yield* follow(plugin, entry, server.displayName);
+        continue;
+      }
+      problems.push(
+        cleanupProblem(
+          pluginId,
+          removedAt === undefined
+            ? `Server '${server.displayName}' was not added as a connector.`
+            : `Server '${server.displayName}' could not be connected again.`,
+          outcome.failure,
+        ),
+      );
+      // Storage may work again soon. Anything else waits until the plugin is installed again.
+      if (occupied || outcome.failure.reason === "state-unavailable") continue;
+      drop(connectorId, "pending");
+      if (removedAt === undefined) {
+        const noted = done.get(connectorId)!;
+        done.set(connectorId, (item) => ({ ...noted(item), refused: true }));
+      }
     }
-    if (current.plugins.some(({ record }) => record.connectors.some((item) => item.held)))
-      yield* Ref.update(state, (previous) => ({
-        ...previous,
-        plugins: previous.plugins.map((plugin) => ({
-          ...plugin,
-          record: {
-            ...plugin.record,
-            connectors: plugin.record.connectors.map(({ held, ...entry }) =>
-              held === undefined || told.has(entry.connectorId) ? entry : { ...entry, held },
-            ),
-          },
-        })),
-      }));
+    if (
+      storeIsUnreadable(inventory) &&
+      (pending.length > 0 || retired.connectors.size > 0 || formerly.size > 0)
+    )
+      problems.push({
+        code: "plugin-invalid",
+        subject: SCIENT_PLUGINS_STATE_FILE,
+        message:
+          "Connector storage could not be read. Connectors of removed plugins are not used, and are deleted, with their sign-ins, once it can be.",
+      });
+    yield* attempt(
+      connectors.deleteUnusedCredentials(),
+      SCIENT_PLUGINS_STATE_FILE,
+      "It is not used, and Scient tries again.",
+    );
     const left = yield* Effect.promise(() =>
       removeLeftovers(current.plugins, startup, behind, unknown, retired.folders),
     );
@@ -1267,8 +1473,18 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       for (const connectorId of retired.connectors)
         if (!made.some((item) => item.connectorId === connectorId))
           retired.connectors.delete(connectorId);
-    // What is done leaves the file with the next change: doing it again would do nothing.
-    yield* Ref.update(state, (previous) => ({ ...previous, retired, cleanupProblems: problems }));
+    yield* noteDone(done, retired);
+    yield* attempt(
+      saveState,
+      SCIENT_PLUGINS_STATE_FILE,
+      "What was finished could not be noted, so Scient looks at it again.",
+    );
+    settled = new Set(
+      ((yield* connectors.listStored()).fromPlugins ?? []).flatMap((item) =>
+        item.state === "live" ? [item.connectorId] : [],
+      ),
+    );
+    yield* Ref.update(state, (previous) => ({ ...previous, cleanupProblems: problems }));
   });
   const reconcile = reconcileWith(false);
 
@@ -1283,39 +1499,30 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
 
   /**
    * Persist, then publish in memory; run uninterruptibly. It writes nothing if the state would
-   * exceed its budget, or if a connector is not one installation's alone, which had it before or
-   * `created` it in this change.
+   * exceed its budget, or if a connector would be more than one server's.
    */
   const commit = Effect.fn("ScientPluginRegistry.commit")(function* (
-    change: Pick<RegistryState, "plugins"> &
-      Partial<Pick<RegistryState, "uninstalled" | "retired">>,
-    created: ReadonlySet<ConnectorId> = new Set(),
+    change: Partial<Pick<RegistryState, "plugins" | "uninstalled" | "retired">>,
   ) {
-    const current = yield* Ref.get(state);
-    const seen = new Set<ConnectorId>();
-    for (const { record } of change.plugins) {
-      const before = current.plugins.find(
-        (plugin) =>
-          plugin.record.pluginId === record.pluginId && plugin.record.owner === record.owner,
-      );
-      for (const { connectorId } of record.connectors) {
-        const own =
-          created.has(connectorId) ||
-          [...(before?.record.connectors ?? []), ...(before?.record.unconnected ?? [])].some(
-            (entry) => entry.connectorId === connectorId,
-          );
-        if (!own || seen.has(connectorId))
-          return yield* new ExtensionsError({
-            reason: "state-unavailable",
-            message: `A connector of plugin '${record.pluginId}' already belongs elsewhere, so nothing was changed.`,
-          });
-        seen.add(connectorId);
-      }
-    }
-    const next = { ...current, ...change };
-    const contents = yield* encodeWithinBudget(next);
+    const next = { ...(yield* Ref.get(state)), ...change };
+    const owned = [
+      ...next.plugins.flatMap(({ record }) => [
+        ...record.connectors,
+        ...(record.unconnected ?? []),
+      ]),
+      ...next.uninstalled.flatMap(({ servers }) => servers),
+    ].map(({ connectorId }) => connectorId);
+    if (
+      new Set([...owned, ...next.retired.connectors]).size !==
+      owned.length + next.retired.connectors.size
+    )
+      return yield* new ExtensionsError({
+        reason: "state-unavailable",
+        message: "A connector would belong to two servers, so nothing was changed.",
+      });
+    const { contents, uninstalled } = yield* encodeWithinBudget(next);
     yield* writeState(contents);
-    yield* Ref.update(state, (previous) => ({ ...previous, ...change }));
+    yield* Ref.update(state, (previous) => ({ ...previous, ...change, uninstalled }));
     yield* settleSkillChoices.pipe(Effect.ignore);
     yield* publishState;
   });
@@ -1335,15 +1542,16 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
    * its own, so `reconcile` cleans it up even while an unreadable record pauses the rest, reports
    * what is left and tries again, also after a restart. That never fails the change itself.
    */
-  const retiredWith = (current: RegistryState, { record }: InstalledPlugin): RetiredParts => {
+  const retiredWith = (
+    current: RegistryState,
+    { record }: InstalledPlugin,
+    connectorIds: ReadonlyArray<ConnectorId>,
+  ): RetiredParts => {
     const { root, data } = pathsOf(record);
     const folder = (path: string) =>
       NodePath.relative(config.stateDir, path).split(NodePath.sep).join("/");
     return {
-      connectors: new Set([
-        ...current.retired.connectors,
-        ...record.connectors.map(({ connectorId }) => connectorId),
-      ]),
+      connectors: new Set([...current.retired.connectors, ...connectorIds]),
       folders: new Set([
         ...current.retired.folders,
         ...(isLegacyDirectory(record.directory) ? [folder(root)] : []),
@@ -1421,6 +1629,19 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         }),
     });
 
+  const newConnectorId = () =>
+    ConnectorId.make(`con_${NodeCrypto.randomBytes(12).toString("base64url")}`);
+
+  /** The entry of a server its plugin gives up; none if it never had a connector. */
+  const givenUp =
+    (made: ReadonlyMap<ConnectorId, unknown> | undefined) =>
+    ({ doubtful: _doubtful, ...entry }: OwnedConnector): ReadonlyArray<OwnedConnector> =>
+      made !== undefined &&
+      !made.has(entry.connectorId) &&
+      (entry.pending !== undefined || entry.refused === true)
+        ? []
+        : [entry];
+
   /** An unknown record can pause general cleanup. A new install never takes over a leftover. */
   const dataFolderTaken = (pluginId: string) =>
     Effect.promise(() =>
@@ -1496,24 +1717,15 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     );
 
   // Undo brings a connector back as it was, with the folder, headers and address of the version it
-  // was removed from. A removal is noted, with what the person had chosen.
+  // was removed from.
   const settleChanged = writePermit.withPermits(1)(
     Effect.uninterruptible(
       Effect.gen(function* () {
-        const entries = new Map(
-          (yield* Ref.get(state)).plugins.flatMap(({ record }) =>
-            record.connectors.map((entry) => [entry.connectorId, entry] as const),
-          ),
-        );
         const { fromPlugins = [] } = yield* connectors.listStored();
-        const unsettled = fromPlugins.some(({ connectorId, removed, choice }) => {
-          const entry = entries.get(connectorId);
-          if (entry === undefined) return false;
-          return removed
-            ? JSON.stringify(entry.choice) !== JSON.stringify(choice)
-            : !settled.has(connectorId);
-        });
-        if (!unsettled) return;
+        const back = fromPlugins.some(
+          (item) => item.state === "live" && !settled.has(item.connectorId),
+        );
+        if (!back) return;
         yield* reconcile;
         yield* PubSub.publish(changes, undefined);
       }),
@@ -1529,6 +1741,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       if (!NodePath.isAbsolute(input.path)) {
         return yield* invalidInput("The plugin path must be an absolute path on the server host.");
       }
+      const askedAt = DateTime.formatIso(yield* DateTime.now);
       yield* requireWritable;
       // Reading and validating are side-effect free and stay interruptible.
       const asPackage = yield* snapshot(input.path, true);
@@ -1561,19 +1774,14 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           // Names are not unique: an update may not replace, or take over the data and sign-ins of,
           // another plugin that happens to share the name.
           const offered: PackageEvidence = {
-            identity: loaded.agentPlugin?.identity ?? {
-              name: pluginId,
-              specVersion: "unknown",
-              author: loaded.publisher,
-            },
+            maker: agentPluginMakerOf(loaded.agentPlugin?.identity ?? { author: loaded.publisher }),
             digest: loaded.digest,
             source,
           };
+          const isSame = (known: PackageEvidence & Pick<InstalledPluginRecord, "format">) =>
+            !(legacy && known.format === "agent-plugins") && isSamePackage(known, offered);
           // An earlier-format bundle never updates a package: that format only leads out of itself.
-          const different =
-            installed !== undefined &&
-            ((legacy && installed.record.format === "agent-plugins") ||
-              !isSamePackage(evidenceOf(installed), offered));
+          const different = installed !== undefined && !isSame(installed.record);
           // A folder can change while the dialog is open. Another client can also update or
           // remove the installed copy. Check the pair under the write permit before any writes.
           const sameNamePlugin = different
@@ -1607,24 +1815,13 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const previous = different ? undefined : installed;
           // The same plugin, added again after it was removed, has the choices made for it.
           const former =
-            installed === undefined
-              ? current.uninstalled.find(
-                  (plugin) =>
-                    plugin.pluginId === pluginId &&
-                    isSamePackage(
-                      {
-                        ...plugin,
-                        identity: plugin.identity ?? { name: pluginId, specVersion: "unknown" },
-                      },
-                      offered,
-                    ),
+            previous === undefined
+              ? current.uninstalled.findLast(
+                  (plugin) => plugin.pluginId === pluginId && isSame(plugin),
                 )
               : undefined;
-          const owner = previous?.record.owner ?? former?.owner ?? (yield* newOwner);
-          const disownsUnmarkedChoices =
-            previous === undefined
-              ? former === undefined && !choicesSaved
-              : previous.record.disownsUnmarkedChoices === true;
+          const known = previous?.record ?? former;
+          const owner = known?.owner ?? (yield* newOwner);
           const updating = previous?.record.format === "agent-plugins";
           const dataDirectory =
             !legacy && !updating && (different || (yield* dataFolderTaken(pluginId)))
@@ -1666,7 +1863,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               }));
             }),
           ];
-          const yieldedSkills: Record<string, string> = {};
+          const yieldedSkills = new Map<string, string>();
           for (const release of loaded.releases) {
             const name = release.name.toLowerCase();
             const since = previous && yieldedSince(previous.record, name);
@@ -1689,52 +1886,46 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               return yield* invalidInput(
                 `Skill '${release.name}' conflicts with the already registered skill '${clash.name}' (${clash.origin}).`,
               );
-            if (since !== undefined || !had) yieldedSkills[name] = since ?? installedAt;
+            if (since !== undefined || !had) yieldedSkills.set(name, since ?? installedAt);
           }
 
           const enabled = previous?.record.enabled ?? true;
-          const candidateState = (
+          const record = (
             directory: string,
-            otherPlugins: ReadonlyArray<InstalledPlugin>,
-            pluginConnectors: ReadonlyArray<OwnedConnector>,
+            entries: ReadonlyArray<OwnedConnector>,
             unconnected: ReadonlyArray<OwnedConnector>,
-          ) =>
-            [
-              ...otherPlugins,
-              {
-                record: {
-                  pluginId,
-                  ...(loaded.version === undefined ? {} : { version: loaded.version }),
-                  digest: loaded.digest,
-                  ...(source === undefined ? {} : { source }),
-                  owner,
-                  ...(disownsUnmarkedChoices ? { disownsUnmarkedChoices: true as const } : {}),
-                  ...(manifestDigest === undefined
-                    ? {}
-                    : {
-                        format: "agent-plugins" as const,
-                        identity: loaded.agentPlugin?.identity,
-                        manifestDigest,
-                        skillFiles: loaded.skillFiles ?? [],
-                        leftOutLinks: loaded.leftOutLinks ?? [],
-                        yieldedSkills,
-                      }),
-                  directory,
-                  ...(dataDirectory === undefined ? {} : { dataDirectory }),
-                  displayName: loaded.displayName,
-                  description: loaded.description,
-                  publisher: loaded.publisher,
-                  enabled,
-                  installedAt,
-                  connectors: pluginConnectors,
-                  ...(unconnected.length === 0 ? {} : { unconnected }),
-                },
-                bundle: loaded,
-                problem: undefined,
-              } satisfies InstalledPlugin,
-            ].sort((left, right) => compareStrings(left.record.pluginId, right.record.pluginId));
+          ): InstalledPluginRecord => ({
+            pluginId,
+            ...(loaded.version === undefined ? {} : { version: loaded.version }),
+            digest: loaded.digest,
+            ...(source === undefined ? {} : { source }),
+            owner,
+            maker:
+              known === undefined ? offered.maker : establishedMaker(known.maker, offered.maker),
+            ...(known?.adoptsUnmarkedChoices === true ? { adoptsUnmarkedChoices: true } : {}),
+            ...(manifestDigest === undefined
+              ? {}
+              : {
+                  format: "agent-plugins" as const,
+                  identity: loaded.agentPlugin?.identity,
+                  manifestDigest,
+                  skillFiles: loaded.skillFiles ?? [],
+                  leftOutLinks: loaded.leftOutLinks ?? [],
+                  yieldedSkills: Object.fromEntries(yieldedSkills),
+                }),
+            directory,
+            ...(dataDirectory === undefined ? {} : { dataDirectory }),
+            displayName: loaded.displayName,
+            description: loaded.description,
+            publisher: loaded.publisher,
+            enabled,
+            installedAt,
+            connectors: entries,
+            ...(unconnected.length === 0 ? {} : { unconnected }),
+          });
 
           const listed = previous?.record.connectors ?? [];
+          const formerServers = previous?.record.unconnected ?? former?.servers ?? [];
           const wanted = loaded.servers;
           // Reconcile against a complete connector inventory before committing removals. A degraded
           // listing can make a retained connector appear dropped and erase its ownership/sign-in.
@@ -1742,7 +1933,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const inventory = yield* connectors.listStored();
           if (
             authoritativeIds(inventory) === undefined &&
-            (listed.length > 0 || wanted.length > 0)
+            (listed.length + formerServers.length > 0 || wanted.length > 0)
           ) {
             return yield* new ExtensionsError({
               reason: "state-unavailable",
@@ -1750,13 +1941,29 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 "Connector storage could not be read completely, so this plugin's connectors cannot be changed now.",
             });
           }
-          const live = new Map(
-            ownedIn(inventory, listed).map(({ connectorId, url }) => [connectorId, url] as const),
+          const made = new Map(
+            (inventory.fromPlugins ?? []).map((item) => [item.connectorId, item]),
           );
-          const { matched, left, unconnected } = matchServers({
+          // Its record can't yet tell the person's choices and address from the plugin's.
+          if (
+            [...listed, ...formerServers].some(
+              ({ connectorId }) => made.get(connectorId)?.settled === false,
+            )
+          )
+            return yield* new ExtensionsError({
+              reason: "state-unavailable",
+              message:
+                "What you chose for this plugin's connectors could not be saved, so nothing was changed. Try again.",
+            });
+          const live = new Map(
+            [...made.values()].flatMap(({ connectorId, url, state: form }) =>
+              form === "live" ? [[connectorId, url] as const] : [],
+            ),
+          );
+          const { matched, left } = matchServers({
             servers: wanted,
             owned: listed,
-            unconnected: previous?.record.unconnected ?? former?.servers ?? [],
+            former: formerServers,
             live,
             namesOf: (entry) => {
               const name =
@@ -1786,62 +1993,61 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           // they already have asks for them again.
           const askedAgain =
             previous?.bundle !== undefined && previous.record.digest === loaded.digest;
-          // Connectors no installation has after this change give up their names at once: a replaced
-          // plugin's, and one whose removal failed. Those an update drops keep theirs until cleanup
-          // removes them, so that a name never says two connectors.
-          const known = pluginsOfPreserved(current.preserved, inventory.connectors);
-          const superseded = new Set(
-            (inventory.fromPlugins ?? []).flatMap(({ connectorId, pluginId: of }) => {
-              const holder = current.plugins.find(({ record }) =>
-                record.connectors.some((entry) => entry.connectorId === connectorId),
-              );
-              return holder === undefined
-                ? current.retired.connectors.has(connectorId) || retiresConnectorsOf(known, of)
-                  ? [connectorId]
-                  : []
-                : different && holder === installed
-                  ? [connectorId]
-                  : [];
-            }),
-          );
-          /** What the person chose for a connector that goes, as it is at this moment. */
-          const leaving = Effect.map(connectors.listStored(), ({ fromPlugins = [] }) =>
-            left.flatMap((entry): ReadonlyArray<OwnedConnector> => {
-              const choice =
-                fromPlugins.find((item) => item.connectorId === entry.connectorId)?.choice ??
-                entry.choice;
-              if (!live.has(entry.connectorId))
-                return [{ ...entry, ...(choice && { choice }), removed: true }];
-              return choice === undefined || isDefaultChoice(choice) ? [] : [{ ...entry, choice }];
-            }),
-          );
-
-          // Size the full candidate before creating/retiring anything. Count longest-ID
-          // placeholders because they are not live yet.
-          const candidate = (
-            directory: string,
-            entries: ReadonlyArray<OwnedConnector>,
-            without: ReadonlyArray<OwnedConnector>,
-          ) => ({
-            plugins: candidateState(directory, others, entries, without),
-            uninstalled: current.uninstalled.filter((plugin) => plugin.pluginId !== pluginId),
-            retired: different ? retiredWith(current, installed) : current.retired,
+          /** Mixed up by an earlier version and then removed: its sign-in is not brought back. */
+          const abandoned: ConnectorId[] = [];
+          const newEntry = (server: PluginServerEntry): OwnedConnector => ({
+            connectorId: newConnectorId(),
+            url: server.key,
+            pending: {},
           });
-          yield* encodeWithinBudget(
-            candidate(
-              `${baseDirectory}-00000000`,
-              wanted.map((server) => {
-                const entry = matched.get(server);
-                return serving(
-                  entry && listed.includes(entry)
-                    ? entry
-                    : { ...entry, connectorId: LONGEST_CONNECTOR_ID, url: server.key },
-                  server,
-                );
-              }),
-              [...unconnected, ...(yield* leaving)],
-            ),
-          );
+          const entryFor = (server: PluginServerEntry): OwnedConnector => {
+            const entry = matched.get(server);
+            if (entry === undefined || live.has(entry.connectorId))
+              return entry ?? newEntry(server);
+            const { refused, pending, ...rest } = entry;
+            const item = made.get(entry.connectorId);
+            const removedByPerson =
+              item === undefined
+                ? refused !== true && pending === undefined
+                : item.removedAt !== undefined;
+            if (!removedByPerson) return { ...rest, pending: {} };
+            // One removed since they asked for the plugin is the later choice.
+            if (!askedAgain || (item?.removedAt ?? "") > askedAt) return entry;
+            if (entry.doubtful) {
+              abandoned.push(entry.connectorId);
+              return { ...newEntry(server), serverNames: entry.serverNames };
+            }
+            return {
+              ...rest,
+              pending: item?.removedAt === undefined ? {} : { despite: item.removedAt },
+            };
+          };
+          const entries = wanted.map((server) => serving(entryFor(server), server));
+          const candidate = (directory: string) => ({
+            plugins: [
+              ...others,
+              {
+                record: record(directory, entries, left.flatMap(givenUp(made))),
+                bundle: loaded,
+                problem: undefined,
+              } satisfies InstalledPlugin,
+            ].sort((one, two) => compareStrings(one.record.pluginId, two.record.pluginId)),
+            uninstalled: current.uninstalled.filter((plugin) => plugin !== former),
+            retired: different
+              ? retiredWith(
+                  current,
+                  installed,
+                  [...installed.record.connectors, ...(installed.record.unconnected ?? [])].map(
+                    ({ connectorId }) => connectorId,
+                  ),
+                )
+              : {
+                  ...current.retired,
+                  connectors: new Set([...current.retired.connectors, ...abandoned]),
+                },
+          });
+          // Sized before anything is written.
+          yield* encodeWithinBudget({ ...current, ...candidate(`${baseDirectory}-00000000`) });
 
           const data = dataDirectoryOf({ pluginId, dataDirectory });
           if (!legacy) yield* ensureDataDirectory(data, updating);
@@ -1850,112 +2056,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const copy = yield* writeInstalledCopy(baseDirectory, bundle, legacy).pipe(
             Effect.onError(() => discardNewData),
           );
-          const place = {
-            ...pathsOf({ pluginId, directory: copy.directory, dataDirectory }),
-            platform,
-          };
-          const entries: OwnedConnector[] = [];
-          const without = [...unconnected];
-          /** What this install changed among connectors, to undo if it does not commit. */
-          const created: ConnectorId[] = [];
-          const broughtBack: ConnectorId[] = [];
-          // Anything left behind by a failed rollback is an orphan, which the
-          // next reconciliation removes.
-          const rollback = Effect.suspend(() =>
-            Effect.forEach(
-              [
-                ...created.map((connectorId) => ({ connectorId, removedBy: "plugin" as const })),
-                ...broughtBack.map((connectorId) => ({ connectorId })),
-              ],
-              (input) => connectors.remove(input).pipe(Effect.ignore),
-              { discard: true },
-            ),
-          ).pipe(Effect.andThen(copy.restore), Effect.andThen(discardNewData));
-
-          const notes: ExtensionsDiagnostic[] = [];
-          const note = (message: string) => (error: ExtensionsError) =>
-            Effect.sync(() => {
-              notes.push(cleanupProblem(pluginId, message, error));
-              return undefined;
-            });
-          yield* Effect.gen(function* () {
-            for (const server of wanted) {
-              const entry = matched.get(server);
-              const owned = entry !== undefined && listed.includes(entry);
-              if (owned && live.has(entry.connectorId)) {
-                entries.push(serving(entry, server));
-                continue;
-              }
-              if (entry !== undefined && (owned || entry.removed === true)) {
-                const { removed: _removed, ...kept } = entry;
-                // With its sign-in and settings, while it still can be. A refusal is for now, so
-                // it stays the removed connector it is; only one that is gone is made anew.
-                const back = !askedAgain
-                  ? undefined
-                  : yield* connectors
-                      .restoreFromPlugin(entry.connectorId)
-                      .pipe(
-                        Effect.catch(
-                          note(`Server '${server.displayName}' could not be connected again.`),
-                        ),
-                      );
-                if (back === "restored") broughtBack.push(entry.connectorId);
-                if (back !== "gone") {
-                  entries.push(serving(kept, server));
-                  continue;
-                }
-              }
-              const common = {
-                pluginId,
-                displayName: server.displayName,
-                description: server.description,
-                ...(superseded.size === 0 ? {} : { replacing: superseded }),
-                ...(entry?.choice === undefined
-                  ? {}
-                  : { choice: { ...entry.choice, from: entry.connectorId } }),
-                ...(enabled ? {} : { suspended: true }),
-              };
-              const connected = yield* connectors
-                .addFromPlugin(
-                  server.program === undefined
-                    ? { ...common, url: server.url ?? server.key, headers: server.headers ?? {} }
-                    : { ...common, program: server.program(place) },
-                )
-                .pipe(
-                  // One server Scient cannot carry leaves the rest of the plugin working.
-                  Effect.catch(
-                    note(`Server '${server.displayName}' was not added as a connector.`),
-                  ),
-                );
-              if (connected !== undefined) {
-                created.push(connected.connectorId);
-                entries.push(
-                  serving(
-                    {
-                      connectorId: connected.connectorId,
-                      url: server.key,
-                      ...(entry?.serverNames === undefined
-                        ? {}
-                        : { serverNames: entry.serverNames }),
-                    },
-                    server,
-                  ),
-                );
-              } else if (owned) entries.push(serving(entry, server));
-              else if (entry !== undefined) without.push(entry);
-            }
-            yield* commit(
-              candidate(copy.directory, entries, [...without, ...(yield* leaving)]),
-              new Set(created),
-            );
-          }).pipe(Effect.onError(() => rollback));
-          // Only now are dropped connectors retired, retained ones moved to this version, and ones
-          // suspended for an unverified copy used again. A failed state write changes none.
+          // Connectors follow what is committed. A failed state write changes none.
+          yield* commit(candidate(copy.directory)).pipe(
+            Effect.onError(() => Effect.andThen(copy.restore, discardNewData)),
+          );
           yield* reconcile;
-          yield* Ref.update(state, (previous) => ({
-            ...previous,
-            cleanupProblems: [...previous.cleanupProblems, ...notes],
-          }));
         }),
       );
     },
@@ -1967,31 +2072,33 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         const current = yield* requireWritable;
         const plugin = yield* findPlugin(current, input.pluginId);
         const { record } = plugin;
-        const { fromPlugins = [] } = yield* connectors.listStored();
-        // Its connectors and sign-ins go; what the person chose for them waits for the same plugin.
-        const servers = [...record.connectors, ...(record.unconnected ?? [])].flatMap(
-          ({ removed: _removed, held: _held, ...entry }): ReadonlyArray<OwnedConnector> => {
-            const choice =
-              fromPlugins.find((item) => item.connectorId === entry.connectorId)?.choice ??
-              entry.choice;
-            return choice === undefined || isDefaultChoice(choice) ? [] : [{ ...entry, choice }];
-          },
-        );
-        const { identity } = evidenceOf(plugin);
+        const inventory = yield* connectors.listStored();
+        const made = new Map((inventory.fromPlugins ?? []).map((item) => [item.connectorId, item]));
+        const incomplete = authoritativeIds(inventory) === undefined;
         yield* commit({
           plugins: current.plugins.filter((entry) => entry !== plugin),
+          // Its connectors and sign-ins go; what the person chose waits for the same plugin.
           uninstalled: [
             ...current.uninstalled,
             {
               pluginId: record.pluginId,
-              owner: record.owner!,
+              owner: record.owner,
+              ...(record.adoptsUnmarkedChoices === true ? { adoptsUnmarkedChoices: true } : {}),
               digest: record.digest,
-              identity,
+              ...(record.format === undefined ? {} : { format: record.format }),
+              maker: record.maker,
               ...(record.source === undefined ? {} : { source: record.source }),
-              servers,
+              servers: [...record.connectors, ...(record.unconnected ?? [])]
+                .flatMap(givenUp(incomplete ? undefined : made))
+                .map((entry) =>
+                  // Read by an earlier version's records only, and those may not be settled yet.
+                  record.enabled || made.get(entry.connectorId)?.settled === true
+                    ? entry
+                    : { ...entry, held: true as const },
+                ),
             },
           ],
-          retired: retiredWith(current, plugin),
+          retired: retiredWith(current, plugin, []),
         });
         yield* reconcile;
       }),
@@ -2018,7 +2125,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           yield* Effect.forEach(
             ((yield* connectors.listStored()).fromPlugins ?? []).filter(
               (item) =>
-                !item.removed &&
+                item.state === "live" &&
                 plugin.record.connectors.some((entry) => entry.connectorId === item.connectorId),
             ),
             ({ connectorId }) =>

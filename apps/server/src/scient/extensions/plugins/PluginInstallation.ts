@@ -1,19 +1,20 @@
 // What makes a package an installed plugin's update (`isSamePackage`), and a connector one of its
 // servers' (`matchServers`). Neither is ever taken from a shared name or address alone.
 import {
-  AgentPluginIdentity,
-  compareAgentPlugins,
-  ConnectorAgents,
+  AgentPluginMaker,
+  compareAgentPluginMakers,
   ConnectorId,
+  statesNoAgentPluginMaker,
 } from "@t3tools/contracts/scient/extensions";
 import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import { GrantScope } from "@t3tools/contracts/scient/secrets";
 import * as Schema from "effect/Schema";
-
-import type { ConnectorChoice } from "../ExtensionsServices.ts";
 
 export const Sha256Digest = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u));
 
+/**
+ * A server of an installation and the id its connector has for good. What the person chose is in
+ * the connector store under that id, and nowhere else.
+ */
 export const OwnedConnector = Schema.Struct({
   connectorId: ConnectorId,
   /**
@@ -28,16 +29,18 @@ export const OwnedConnector = Schema.Struct({
    * one was on before. Read once, when the connector's record tells the two apart, then dropped.
    */
   held: Schema.optional(Schema.Literal(true)),
-  /** What the person chose for it, noted once it is no longer connected. */
-  choice: Schema.optional(
-    Schema.Struct({
-      enabled: Schema.Boolean,
-      availability: GrantScope,
-      agents: Schema.optional(ConnectorAgents),
-    }),
-  ),
-  /** The person had removed it when its server left the package. */
-  removed: Schema.optional(Schema.Literal(true)),
+  /**
+   * Its connector is still to be made or brought back. `despite` is when the person removed it, if
+   * they asked for it again since: any other removal is a later one, and wins.
+   */
+  pending: Schema.optional(Schema.Struct({ despite: Schema.optional(Schema.String) })),
+  /** Scient could not make its connector. The next install or update tries again. */
+  refused: Schema.optional(Schema.Literal(true)),
+  /**
+   * An earlier version noted one connector for two servers. This one may be this server's: it is
+   * kept, and never used, until the person removes it or the plugin.
+   */
+  doubtful: Schema.optional(Schema.Literal(true)),
 });
 export type OwnedConnector = typeof OwnedConnector.Type;
 
@@ -46,17 +49,20 @@ export const UninstalledPlugin = Schema.Struct({
   pluginId: Schema.String,
   /** Its installation, which its saved skill choices name. */
   owner: TrimmedNonEmptyString,
+  adoptsUnmarkedChoices: Schema.optional(Schema.Literal(true)),
   digest: Sha256Digest,
-  identity: Schema.optional(AgentPluginIdentity),
+  /** As on an installed one: absent for a `scient.plugin.json` bundle. */
+  format: Schema.optional(Schema.Literal("agent-plugins")),
+  maker: AgentPluginMaker,
   source: Schema.optional(TrimmedNonEmptyString),
-  /** Servers the person had turned off or limited. Their connectors and sign-ins are gone. */
   servers: Schema.Array(OwnedConnector),
 });
 export type UninstalledPlugin = typeof UninstalledPlugin.Type;
 
 /** What tells one package of a name from another. */
 export interface PackageEvidence {
-  readonly identity: AgentPluginIdentity;
+  /** For an installation: its established maker, whatever its latest version says. */
+  readonly maker: AgentPluginMaker;
   readonly digest: string;
   /** Where it was installed from: a folder, or an agent and its plugin id. */
   readonly source?: string | undefined;
@@ -64,15 +70,30 @@ export interface PackageEvidence {
 
 /**
  * Whether two packages of one name are the same plugin, in any version: the same maker, the same
- * content, or the same place when at most one of them names its maker.
+ * content, or the same place when neither names a maker. A place never speaks against a maker.
  */
-export const isSamePackage = (known: PackageEvidence, offered: PackageEvidence): boolean => {
-  if (known.digest === offered.digest) return true;
-  const makers = compareAgentPlugins(known.identity, offered.identity);
-  return (
-    makers === "same" ||
-    (makers === "unknown" && known.source !== undefined && known.source === offered.source)
-  );
+export const isSamePackage = (known: PackageEvidence, offered: PackageEvidence): boolean =>
+  known.digest === offered.digest ||
+  compareAgentPluginMakers(known.maker, offered.maker) === "same" ||
+  (statesNoAgentPluginMaker(known.maker) &&
+    statesNoAgentPluginMaker(offered.maker) &&
+    known.source !== undefined &&
+    known.source === offered.source);
+
+/** An installation's maker once it has `offered` too: what is known stays, what was not is added. */
+export const establishedMaker = (
+  known: AgentPluginMaker,
+  offered: AgentPluginMaker,
+): AgentPluginMaker => {
+  const both = (field: keyof AgentPluginMaker) => {
+    const value = known[field];
+    return value === undefined || "cut" in value ? (offered[field] ?? value) : value;
+  };
+  const [author, repository] = [both("author"), both("repository")];
+  return {
+    ...(author === undefined ? {} : { author }),
+    ...(repository === undefined ? {} : { repository }),
+  };
 };
 
 /** An address as it compares; Scient's own keys as they are. */
@@ -87,9 +108,6 @@ export const serverKey = (stored: string) => {
 export const stdioName = (key: string) =>
   key.startsWith("stdio:") ? key.slice("stdio:".length, -":".length - 64) : undefined;
 
-export const isDefaultChoice = (choice: ConnectorChoice) =>
-  choice.enabled && choice.availability.type === "all-projects" && choice.agents === undefined;
-
 interface DeclaredServer {
   readonly key: string;
   readonly displayName: string;
@@ -97,14 +115,14 @@ interface DeclaredServer {
 
 /**
  * Which of an installation's connectors serves each server the package declares now: one to one,
- * live connectors before removed ones. The address it really has counts first, since the person may
+ * live connectors before others. The address it really has counts first, since the person may
  * have changed it, then what it was made for, then the server's name.
  */
 export const matchServers = <Server extends DeclaredServer>(input: {
   readonly servers: ReadonlyArray<Server>;
   readonly owned: ReadonlyArray<OwnedConnector>;
-  /** Servers of this installation that have no connector now (`OwnedConnector.choice`). */
-  readonly unconnected: ReadonlyArray<OwnedConnector>;
+  /** Of servers an earlier version had. */
+  readonly former: ReadonlyArray<OwnedConnector>;
   /** Where each live connector really is. */
   readonly live: ReadonlyMap<ConnectorId, string>;
   readonly namesOf: (entry: OwnedConnector) => ReadonlyArray<string>;
@@ -134,19 +152,16 @@ export const matchServers = <Server extends DeclaredServer>(input: {
   claim(connected, at);
   claim(connected, byKey);
   claim(connected, byName);
-  const removed = input.owned.filter((entry) => !live.has(entry.connectorId));
-  for (const entries of [removed, input.unconnected]) {
+  for (const entries of [
+    input.owned.filter((entry) => !live.has(entry.connectorId)),
+    input.former,
+  ]) {
     claim(entries, byKey);
     claim(entries, byName);
   }
   return {
     matched,
-    /** Connectors whose server the package no longer has. */
-    left: input.owned.filter(
-      (entry, index) =>
-        !used.has(entry.connectorId) &&
-        input.owned.findIndex((other) => other.connectorId === entry.connectorId) === index,
-    ),
-    unconnected: input.unconnected.filter((entry) => !used.has(entry.connectorId)),
+    /** Those whose server the package does not have. */
+    left: [...input.owned, ...input.former].filter((entry) => !used.has(entry.connectorId)),
   };
 };
