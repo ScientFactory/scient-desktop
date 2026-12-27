@@ -45,7 +45,7 @@ it("exposes missing targets, refuses a duplicate label and takes one not written
     <LatexReferenceDialog
       open
       mode="reference"
-      source="body"
+      source={String.raw`One\label{twice} and two\label{twice}`}
       onOpenChange={() => undefined}
       onInsert={onInsert}
       targets={[label, label]}
@@ -57,9 +57,13 @@ it("exposes missing targets, refuses a duplicate label and takes one not written
   await expect.element(page.getByRole("button", { name: /Figure 1/ }).first()).toBeDisabled();
   const manual = page.getByRole("button", { name: "Insert", exact: true });
   const field = document.querySelector<HTMLInputElement>(".scient-writing-reference-key input")!;
-  await userEvent.fill(field, "lost");
-  await expect.element(manual).toBeDisabled();
-  await userEvent.keyboard("{Enter}");
+  // The document's own repeated label is no target, and is not one still to be written.
+  for (const repeated of ["lost", "twice"]) {
+    await userEvent.fill(field, repeated);
+    await expect.element(manual).toBeDisabled();
+    await expect.element(page.getByText("Check for missing or duplicate keys.")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+  }
   expect(onVisit).not.toHaveBeenCalled();
   expect(onInsert).not.toHaveBeenCalled();
   // Keys LaTeX accepts are taken as typed.
