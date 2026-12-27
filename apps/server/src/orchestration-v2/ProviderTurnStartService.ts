@@ -4174,6 +4174,16 @@ export const layer: Layer.Layer<
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
+          // SCIENT-FORK:START — Without pending context, the adapter reads command arguments
+          // from the prompt. Omit only the automatic catalog for a known grouped command.
+          const commandText = usesRuntimeInstruction
+            ? preparedUserText
+            : (preparedSkills.textWithoutCatalogMarker ?? preparedUserText);
+          if (!prompted && !turnInput.resume && !compact && commandText !== preparedUserText) {
+            const name = groupedCommandName(commandText);
+            if (name !== undefined && (yield* isCachedCommand(name))) dropCatalog(commandText);
+          }
+          // SCIENT-FORK:END
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && preparedUserText === ""
@@ -4181,26 +4191,19 @@ export const layer: Layer.Layer<
               : preparedUserText;
           const text = slashCommand ? preparedUserText : withInlineContext(context, requestText);
           let ranBareCommand = false;
-          // SCIENT-FORK:START — A native command must not receive the automatic catalog as
-          // arguments. Keep selected skills in the comparison and the full prompt for a miss.
-          const commandText = usesRuntimeInstruction
-            ? preparedUserText
-            : (preparedSkills.textWithoutCatalogMarker ?? preparedUserText);
-          // SCIENT-FORK:END
           // A command may ignore its arguments, so anything added to the user's words (a file, a
           // joined steer, context) needs the full prompt.
           const commandName =
-            (prompted || commandText !== preparedUserText) &&
+            prompted &&
             !turnInput.resume &&
             !compact &&
             turnInput.message.attachments.length === 0 &&
             commandText === providerMessage.text
               ? groupedCommandName(commandText)
               : undefined;
-          // SCIENT-FORK: With only a trailing catalog, the adapter already sees a leading slash
-          // and can run a live command even when it has not reached the cached list yet.
+          // The cached list only spares a path the adapter's live lookup, which has the final say.
           const bareCommand =
-            commandName !== undefined && (!prompted || (yield* isCachedCommand(commandName)))
+            commandName !== undefined && (yield* isCachedCommand(commandName))
               ? {
                   text: commandText,
                   onSend: Effect.sync(() => {

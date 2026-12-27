@@ -16,6 +16,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -96,7 +97,7 @@ type PreparationChange = "stop-requested" | "run-interrupted" | "attempt-superse
  */
 const makeStartFixture = Effect.fnUntraced(function* (
   steer?: "unchanged" | "edit" | "cancel",
-  command?: { text: string; context: boolean; live: boolean; selected?: boolean },
+  command?: { text: string; context: boolean; live: boolean; selected?: boolean; image?: boolean },
 ) {
   const now = DateTime.makeUnsafe("2026-11-18T12:00:00Z");
   const threadId = ThreadId.make("thread:skill-start");
@@ -216,7 +217,17 @@ const makeStartFixture = Effect.fnUntraced(function* (
         nodeId: rootNodeId,
         role: "user",
         text: command?.text ?? `Continue $${release.name}`,
-        attachments: [],
+        attachments: command?.image
+          ? [
+              ChatImageAttachment.make({
+                id: ChatAttachmentId.make("file-image"),
+                type: "image",
+                name: "diagram.png",
+                mimeType: "image/png",
+                sizeBytes: 456,
+              }),
+            ]
+          : [],
         selectedScientSkillNames: command && !command.selected ? [] : [release.name],
         streaming: false,
         createdBy: "user",
@@ -286,13 +297,24 @@ const makeStartFixture = Effect.fnUntraced(function* (
       ...current,
       runs: [...current.runs, queued],
       messages: [
-        { ...current.messages[0]!, text: "Continue", selectedScientSkillNames: [] },
-        { ...current.messages[0]!, id: steerId, runId: queued.id, text: "Do this too" },
+        {
+          ...current.messages[0]!,
+          text: command?.text ?? "Continue",
+          selectedScientSkillNames: [],
+        },
+        {
+          ...current.messages[0]!,
+          id: steerId,
+          runId: queued.id,
+          text: "Do this too",
+          attachments: [],
+        },
       ],
     }));
   }
   const catalogDelivery: string[] = [];
   const commands: string[] = [];
+  const files: string[] = [];
   const offeredText = yield* Ref.make<string | undefined>(undefined);
   const plannedChange = yield* Ref.make<PreparationChange | undefined>(undefined);
   const stopRequested = yield* Ref.make(false);
@@ -348,6 +370,7 @@ const makeStartFixture = Effect.fnUntraced(function* (
     startTurn: ({ message, bareCommand }) =>
       publishedScope.pipe(
         Effect.tap(() => {
+          files.push(...message.attachments.map((attachment) => attachment.name));
           if (!bareCommand) return Effect.void;
           commands.push(bareCommand.text);
           return command?.live ? bareCommand.onSend : Effect.void;
@@ -466,7 +489,7 @@ const makeStartFixture = Effect.fnUntraced(function* (
               checkedAt: "2026-01-01T00:00:00Z",
               models: [],
               skills: [],
-              slashCommands: command?.context ? [{ name: "git/hello" }] : [],
+              slashCommands: [{ name: "git/hello" }],
             },
           ]),
         }),
@@ -553,6 +576,7 @@ const makeStartFixture = Effect.fnUntraced(function* (
       yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
     }).pipe(Effect.provide(layer)),
     commands,
+    files,
     catalogDelivery,
     plannedChange,
     publishedScope,
@@ -610,23 +634,48 @@ it.effect.each(["unchanged", "edit", "cancel"] as const)(
     }).pipe(provideFixture),
 );
 
-it.effect.each([false, true])(
-  "offers OpenCode a grouped command without the catalog, cached with pending history: %s",
-  (context) =>
+it.effect("defers history and the skill catalog when OpenCode runs a grouped command", () =>
+  Effect.gen(function* () {
+    const text = "/git/hello WORLD";
+    const fixture = yield* makeStartFixture(undefined, { text, context: true, live: true });
+    yield* fixture.start;
+    assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
+    assert.deepEqual(fixture.commands, [text]);
+    assert.deepEqual(fixture.catalogDelivery, []);
+  }).pipe(provideFixture),
+);
+
+it.effect.each(["plain", "selected", "steer", "image"] as const)(
+  "without pending history a cached grouped command loses only the catalog: %s",
+  (kind) =>
     Effect.gen(function* () {
       const text = "/git/hello WORLD";
-      const fixture = yield* makeStartFixture(undefined, { text, context, live: true });
+      const fixture = yield* makeStartFixture(kind === "steer" ? "unchanged" : undefined, {
+        text,
+        context: false,
+        live: true,
+        selected: kind === "selected",
+        image: kind === "image",
+      });
       yield* fixture.start;
       assert.isTrue(Exit.isSuccess((yield* fixture.deliveryExit)!));
-      assert.deepEqual(fixture.commands, [text]);
-      assert.deepEqual(fixture.catalogDelivery, []);
+      assert.deepEqual(fixture.commands, []);
+      assert.deepEqual(fixture.catalogDelivery, ["dropped"]);
+      const offered = (yield* fixture.offeredText)!;
+      assert.notInclude(offered, "[Scient skills for this turn");
+      assert.include(offered, text);
+      if (kind === "selected") assert.include(offered, "selected by the user");
+      if (kind === "steer") assert.include(offered, "Do this too");
+      if (kind === "image") assert.deepEqual(fixture.files, ["diagram.png"]);
+      if (kind === "plain") assert.equal(offered, text);
     }).pipe(provideFixture),
 );
 
 it.effect.each([
   { text: "/git/hello WORLD", selected: false, context: true, candidate: true },
   { text: "/tmp/report.pdf", selected: false, context: true, candidate: false },
-  { text: "/tmp/report.pdf", selected: false, context: false, candidate: true },
+  { text: "/tmp/report.pdf", selected: false, context: false, candidate: false },
+  { text: "/git/fresh WORLD", selected: false, context: false, candidate: false },
   { text: "/git/hello WORLD", selected: true, context: true, candidate: false },
 ])(
   "keeps the prompt for $text with context=$context and selection=$selected",
