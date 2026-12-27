@@ -7748,13 +7748,13 @@ function LatexVisualEditorReady(
   const checkpointSource = useStableCallback(
     (snapshot: LatexEditorSourceSnapshot, previousSource: string) => {
       projectCheckpoint.current = props.projectRecovery
-        ? props.projectRecovery.checkpoint(snapshot, previousSource)
+        ? props.projectRecovery.checkpoint(snapshot)
         : checkpointVisualDraft(
             draftKeyRef.current,
             snapshot.source,
             sourceRevision.current,
             undefined,
-            previousSource,
+            { source: previousSource },
           );
     },
   );
@@ -9472,6 +9472,11 @@ function LatexVisualEditorReady(
         props.draftKey,
         currentSource.current,
         projectCheckpoint.current,
+        {
+          source: props.source,
+          matchesProject: props.projectRecovery?.matches,
+          projectPaths: props.projectRecovery?.paths,
+        },
       );
       if (checkpoint && checkpoint.source !== props.source)
         setRecovery(

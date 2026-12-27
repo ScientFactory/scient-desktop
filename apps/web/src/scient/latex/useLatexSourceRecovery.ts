@@ -55,7 +55,7 @@ export function useLatexSourceRecovery(
         ownDraft.source,
         ownDraft.baseRevision,
         undefined,
-        snapshot.conflict ? undefined : previousSource,
+        snapshot.conflict ? undefined : { source: previousSource },
       );
     };
     checkpoint(previous.draftSource);

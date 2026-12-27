@@ -3,6 +3,7 @@ import {
   adoptPersistedVisualDraft,
   checkpointVisualDraft,
   flushVisualDraft,
+  flushVisualDraftForSource,
   holdPersistedVisualDraft,
   isProjectDraft,
   type ProjectDraft,
@@ -12,6 +13,8 @@ import {
   releasePersistedVisualDraft,
   removePersistedVisualDraft,
   storeVisualDraftInFreeSlot,
+  visualDraftMatchesSource,
+  visualDraftProjectPaths,
 } from "./visualDrafts";
 import {
   discardTypingDraft,
@@ -46,10 +49,8 @@ export interface LatexVisualRecovery {
 }
 
 export interface ProjectRecovery {
-  readonly checkpoint: (
-    snapshot: { id: string; source: string },
-    previousSource?: string,
-  ) => VisualCheckpoint | null;
+  readonly checkpoint: (snapshot: { id: string; source: string }) => VisualCheckpoint | null;
+  readonly paths?: readonly string[];
   /** Match the open files themselves, even when an include hides a change. */
   readonly matches: (draft: ProjectDraft) => boolean;
   readonly compare: (draft: ProjectDraft) => string | null;
@@ -197,18 +198,6 @@ const serialize = (entry: ParkedEntry) =>
     project: entry.project,
   });
 
-// Whole-source records (including older versions) use the same revision
-// vector as compact ones. A book can reopen with just its root remaining.
-function assembledRevision(revision: string | null): boolean {
-  if (!revision?.startsWith("[[")) return false;
-  try {
-    const files: unknown = JSON.parse(revision);
-    return Array.isArray(files) && files.length > 1 && files.every(Array.isArray);
-  } catch {
-    return false;
-  }
-}
-
 function offered(
   entry: ParkedEntry,
   identity: string,
@@ -236,7 +225,9 @@ function offered(
     baseRevision: entry.baseRevision,
     parked,
     identity,
-    ...(entry.project || assembledRevision(entry.baseRevision) ? { project: true } : {}),
+    ...(entry.project || visualDraftProjectPaths(entry.baseRevision).length > 1
+      ? { project: true }
+      : {}),
   };
 }
 
@@ -392,9 +383,13 @@ export function readStartupRecovery(
       else unparkedTyping = offered(entry, LIVE_TYPING + identity, false);
     }
   }
-  const draft = readStartupVisualDraft(key, current.source, current.project?.matches);
-  const accepted =
-    draft?.source === null ? current.project?.matches(draft) : draft?.source === current.source;
+  const incoming = {
+    source: current.source,
+    matchesProject: current.project?.matches,
+    projectPaths: current.project?.paths,
+  };
+  const draft = readStartupVisualDraft(key, incoming);
+  const accepted = draft && visualDraftMatchesSource(draft, incoming);
   if (draft && accepted) adoptPersistedVisualDraft(key, current.source, draft);
   if (draft && !accepted) {
     const entry: ParkedEntry = {
@@ -405,8 +400,9 @@ export function readStartupRecovery(
       baseRevision: draft.baseRevision,
       snapshot: null,
     };
-    if (park(key, entry)) removePersistedVisualDraft(key, draft);
-    else {
+    if (park(key, entry)) {
+      if (removePersistedVisualDraft(key, draft)) flushVisualDraftForSource(key, incoming);
+    } else {
       // Offered from its slot, which this window's checkpoints must not replace.
       holdPersistedVisualDraft(key, draft);
       unparkedSource = offered(entry, LIVE_SOURCE + JSON.stringify(draft), false, current.project);

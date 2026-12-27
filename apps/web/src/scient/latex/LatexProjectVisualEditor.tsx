@@ -651,12 +651,17 @@ export function LatexProjectVisualEditor(props: Props) {
       !document.missing.length &&
       !paths.some((path) => states.get(path)?.unsaved())
     )
-      confirmVisualDraft(draftKey, document.source, (path, source) => {
-        if (!paths.includes(path)) return false;
-        const lease = fileLease(path, states);
-        const saved = lease?.getSnapshot();
-        return !!saved && !saved.pending && saved.baselineSource === source;
-      });
+      confirmVisualDraft(
+        draftKey,
+        document.source,
+        (path, source) => {
+          if (!paths.includes(path)) return false;
+          const lease = fileLease(path, states);
+          const saved = lease?.getSnapshot();
+          return !!saved && !saved.pending && saved.baselineSource === source;
+        },
+        paths,
+      );
   }, [document, draftKey, saversReady, isPending, error, paths, states, fileLease]);
   const snapshot = useRef<{
     root: string | null;
@@ -667,6 +672,12 @@ export function LatexProjectVisualEditor(props: Props) {
     states: ReadonlyMap<string, FileState>;
     selectedSnapshot: LatexEditorSourceSnapshot;
     editorSnapshot: LatexEditorSourceSnapshot;
+  } | null>(null);
+  const acceptedEdit = useRef<{
+    snapshotId: string;
+    source: string;
+    paths: readonly string[];
+    files: ReadonlyMap<string, VisualProjectFile>;
   } | null>(null);
   // Kept while the projection is unchanged; an accepted edit records its own.
   const keepsSnapshot = keepsEditorSnapshot(editorProjection, root, document, files, props.source);
@@ -734,18 +745,35 @@ export function LatexProjectVisualEditor(props: Props) {
     editorSnapshot,
   ]);
   const projectRecovery: ProjectRecovery = {
-    checkpoint: ({ id, source }, previousSource) => {
+    paths,
+    checkpoint: ({ id, source }) => {
       // A new include can change the file list before the React echo.
       // Stamp both encodings with the accepted graph, even if a lease
       // cannot be verified and only the assembled source is available.
       const current = snapshot.current;
       if (!current?.document || current.editorSnapshot.id !== id)
-        return checkpointVisualDraft(draftKey, source, fileRevision, undefined, previousSource);
-      const revision = projectRevision(current.document.paths, current.files);
-      if (current.document.paths.length < 2)
-        return checkpointVisualDraft(draftKey, source, revision, undefined, previousSource);
+        return checkpointVisualDraft(draftKey, source, fileRevision);
+      const paths = current.document.paths;
+      const revision = projectRevision(paths, current.files);
+      const before = acceptedEdit.current;
+      const previous =
+        before?.snapshotId === id
+          ? {
+              source: before.source,
+              projectPaths: before.paths,
+              matchesProject: (draft: ProjectDraft) =>
+                draft.files.every(
+                  (file) =>
+                    before.paths.includes(file.path) &&
+                    before.files.get(file.path)?.contents === file.source,
+                ),
+              retainsFile: (path: string) => paths.includes(path),
+            }
+          : undefined;
+      if (paths.length < 2)
+        return checkpointVisualDraft(draftKey, source, revision, undefined, previous);
       const changed: ProjectDraft["files"][number][] = [];
-      for (const path of current.document.paths) {
+      for (const path of paths) {
         const file = current.files.get(path);
         if (!file?.owner) continue;
         const lease = fileLease(path, current.states);
@@ -756,7 +784,7 @@ export function LatexProjectVisualEditor(props: Props) {
           live.editVersion !== file.owner.editVersion ||
           live.draftSource !== file.contents
         )
-          return checkpointVisualDraft(draftKey, source, revision, undefined, previousSource);
+          return checkpointVisualDraft(draftKey, source, revision, undefined, previous);
         if (live.pending || live.baselineSource !== file.contents)
           changed.push({ path, source: file.contents, baseRevision: live.baselineRevision });
       }
@@ -766,7 +794,7 @@ export function LatexProjectVisualEditor(props: Props) {
         source,
         revision,
         first ? [first, ...others] : undefined,
-        previousSource,
+        previous,
       );
     },
     matches: (draft) =>
@@ -930,7 +958,7 @@ export function LatexProjectVisualEditor(props: Props) {
           live.contents,
           file.revision,
           undefined,
-          file.contents,
+          { source: file.contents },
         );
     }
     const nextAbsent = absentPaths(nextStates);
@@ -946,6 +974,12 @@ export function LatexProjectVisualEditor(props: Props) {
       nextFiles.get(root)?.contents,
       nextContext.setupSource,
     );
+    acceptedEdit.current = {
+      snapshotId: nextSnapshot.id,
+      source: current.editorSnapshot.source,
+      paths: current.document.paths,
+      files: current.files,
+    };
     snapshot.current = {
       root,
       document: nextDocument,

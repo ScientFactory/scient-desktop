@@ -1,4 +1,4 @@
-import { render as _fixtureRender } from "../../../test/render";
+import { act, render as _fixtureRender } from "../../../test/render";
 import { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -18,7 +18,13 @@ import { createVisualTypingJournal } from "./visualTypingJournal";
 import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
-import { checkpointVisualDraft, clearVisualDraft, flushVisualDraft } from "./visualDrafts";
+import {
+  checkpointVisualDraft,
+  clearVisualDraft,
+  flushVisualDraft,
+  readPersistedVisualDraft,
+} from "./visualDrafts";
+import { readStoredRecovery } from "./visualRecovery";
 import "../../index.css";
 import "./scient-latex.css";
 
@@ -36,13 +42,13 @@ Alpha \todo{check this} beta.`);
 let latest = SOURCE;
 let changeOutside: (source: string) => void = () => {};
 
-function Harness({ opens = SOURCE }: { opens?: string }) {
+function Harness({ opens = SOURCE, twins = false }: { opens?: string; twins?: boolean }) {
   const [source, setSource] = useState(opens);
   useEffect(() => {
     changeOutside = setSource;
   });
   const owner = useLatexVisualTestOwner(source);
-  return (
+  const pane = (
     <LatexVisualEditor
       sourceSnapshot={owner.snapshot}
       draftKey={KEY}
@@ -63,6 +69,14 @@ function Harness({ opens = SOURCE }: { opens?: string }) {
         return result;
       }}
     />
+  );
+  return twins ? (
+    <>
+      <div data-recovery-pane>{pane}</div>
+      <div data-recovery-pane>{pane}</div>
+    </>
+  ) : (
+    pane
   );
 }
 
@@ -120,6 +134,51 @@ const fullStorage = () =>
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new DOMException("Full", "QuotaExceededError");
   });
+
+it.each(["available", "full"])(
+  "adopts a peer's accepted checkpoint with %s storage",
+  async (storage) => {
+    await using stack = new AsyncDisposableStack();
+    localStorage.clear();
+    clearVisualDraft(KEY);
+    stack.defer(() => {
+      clearVisualDraft(KEY);
+      localStorage.clear();
+    });
+    mocks.readScientSources.mockReset().mockResolvedValue({
+      projectState: "initialized",
+      issues: [],
+      recordDiagnostics: [],
+      activeOperation: null,
+      records: [],
+    });
+    const first = document_("First draft.");
+    const latest = document_("Latest draft.");
+    const open = stack.use(
+      await _fixtureRender(<Harness opens={first} twins />, { router: false }),
+    );
+    const editorText = () =>
+      [...open.container.querySelectorAll<HTMLElement>("[data-recovery-pane]")].map(
+        (pane) => readMountedLatexVisualTestEditor(pane)?.state.doc.textContent,
+      );
+    await expect.poll(editorText).toEqual(["First draft.", "First draft."]);
+    checkpointVisualDraft(KEY, first, "r1");
+    expect(flushVisualDraft(KEY)).toBe(true);
+    const unavailable = storage === "full" ? fullStorage() : null;
+    try {
+      await act(() => {
+        checkpointVisualDraft(KEY, latest, "r1", undefined, { source: first });
+        changeOutside(latest);
+      });
+      await expect.poll(editorText).toEqual(["Latest draft.", "Latest draft."]);
+      expect(message(open.container)).toBeUndefined();
+      expect(readStoredRecovery(KEY)).toBeNull();
+      expect(readPersistedVisualDraft(KEY)?.source).toBe(storage === "full" ? first : latest);
+    } finally {
+      unavailable?.mockRestore();
+    }
+  },
+);
 
 /** Opens the editor over a two-paragraph, formatted journal the full synchronous store cannot take. */
 async function openRetained(stack: AsyncDisposableStack, earlierSave = false) {
