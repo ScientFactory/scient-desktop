@@ -209,8 +209,8 @@ const makeConnectorRuntime = () => {
     remove?: ((connectorId: ConnectorId) => boolean) | undefined;
     removeByPlugin?: boolean | undefined;
     beforeAdd?: Effect.Effect<void> | undefined;
-    /** The runtime's limit on connectors; those a new one replaces or retires do not count. */
-    capacity?: number | undefined;
+    /** There is no room to save another connector. */
+    full?: boolean | undefined;
     /** Behave like an unreadable connector store: empty inventory plus a diagnostic. */
     unreadableStore?: boolean | undefined;
   } = {};
@@ -238,11 +238,7 @@ const makeConnectorRuntime = () => {
       (faults.beforeAdd ?? Effect.void).pipe(
         Effect.andThen(
           Effect.suspend(() =>
-            faults.capacity !== undefined &&
-            connectors.filter(
-              ({ connectorId }) =>
-                !input.replacing?.has(connectorId) && !input.retiring?.has(connectorId),
-            ).length >= faults.capacity
+            faults.full === true
               ? Effect.fail(new ExtensionsError({ reason: "limit-reached", message: "Full." }))
               : Effect.void,
           ),
@@ -1772,8 +1768,7 @@ describe("Scient plugin registry", () => {
         });
         const [before] = runtime.connectors();
         yield* registry.install({ path: second });
-        // The same connector: off, for that agent, under the name agents know. Nothing was added,
-        // so the limit on connectors cannot refuse it.
+        // The same connector: off, for that agent, under the name agents know. Nothing was added.
         expect(runtime.connectors()).toEqual([before]);
         expect(runtime.addedInputs()).toHaveLength(1);
         expect(runtime.movedTo().at(-1)?.args).toEqual(["./stdio-server.mjs", "--pin=2"]);
@@ -1784,7 +1779,7 @@ describe("Scient plugin registry", () => {
     }),
   );
 
-  it.effect("an update gives the place of a connector it drops to the one it adds", () =>
+  it.effect("an update gives a server that moved to another address a new connector", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
       const runtime = makeConnectorRuntime();
@@ -1795,13 +1790,9 @@ describe("Scient plugin registry", () => {
         const registry = yield* ScientPluginRegistry;
         yield* registry.install({ path: first });
         const old = runtime.connectors()[0]!.connectorId;
-        // No connector can be added beside the ones there are.
-        runtime.faults.capacity = 1;
         yield* registry.install({ path: second });
-        expect(runtime.addedInputs().at(-1)).toMatchObject({
-          url: "https://mcp.acme.example/v2/mcp",
-          retiring: new Set([old]),
-        });
+        // The old one keeps its name until it is gone.
+        expect(runtime.addedInputs().at(-1)?.replacing).toBeUndefined();
         // Another address is another connector, with a new connector's defaults.
         expect(runtime.connectors()).toMatchObject([
           { displayName: "Acme", url: "https://mcp.acme.example/v2/mcp", enabled: true },
@@ -1812,7 +1803,7 @@ describe("Scient plugin registry", () => {
     }),
   );
 
-  it.effect("an update frees no place or name while cleanup cannot remove what it drops", () =>
+  it.effect("an update frees no name while cleanup cannot remove what it drops", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
       const runtime = makeConnectorRuntime();
@@ -1839,8 +1830,8 @@ describe("Scient plugin registry", () => {
         yield* registry.install({ path: first });
         const old = runtime.connectors()[0]!.connectorId;
         const named = (name: string) => matchConnector(runtime.connectors(), name, undefined);
-        // At the limit, the old connector still has its place: the new server is left out.
-        runtime.faults.capacity = 1;
+        // Without room to save another connector, the new server is left out and the rest installs.
+        runtime.faults.full = true;
         yield* registry.install({ path: second });
         expect(runtime.addedInputs().at(-1)?.url).toBe("https://mcp.acme.example/mcp");
         expect(runtime.connectors()).toMatchObject([{ connectorId: old, enabled: false }]);
@@ -1848,9 +1839,8 @@ describe("Scient plugin registry", () => {
           expect.stringContaining("Server 'Acme' was not added as a connector."),
         );
         // With room, it is added under a name of its own: each name still says which one.
-        runtime.faults.capacity = undefined;
+        runtime.faults.full = false;
         yield* registry.install({ path: second });
-        expect(runtime.addedInputs().at(-1)?.retiring).toBeUndefined();
         expect(named("acme")).toMatchObject({ summary: { connectorId: old, enabled: false } });
         expect(named("acme_2")).toMatchObject({
           summary: { url: "https://mcp.acme.example/v2/mcp", enabled: true },

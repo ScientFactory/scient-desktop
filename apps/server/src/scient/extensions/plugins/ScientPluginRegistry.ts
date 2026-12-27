@@ -1636,27 +1636,16 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             (entry) =>
               askedAgain && !live.some(({ connectorId }) => connectorId === entry.connectorId),
           );
-          // What the install drops is removed once it commits, and until then takes no place at
-          // the limit. An update's removal is cleanup's: while cleanup cannot tell whose
-          // connectors are, the dropped ones stay, turned off, and keep their places.
-          const dropped = different
-            ? installed.record.connectors
-            : retiresConnectorsOf(
-                  pluginsOfPreserved(current.preserved, inventory.connectors),
-                  pluginId,
-                )
-              ? owned.filter(
-                  (entry) => !retained.some((kept) => kept.connectorId === entry.connectorId),
-                )
-              : [];
-          const leaving = new Set(dropped.map((entry) => entry.connectorId));
-          // A connector whose removal failed is no longer anyone's, whoever has its name now.
+          // Connectors that give up their names at once: a replaced plugin's, and one whose removal
+          // failed, which is no longer anyone's. Those an update drops keep theirs until cleanup
+          // removes them, so that a name never says two connectors.
           const superseded = new Set(
             inventory.connectors
               .map(({ connectorId }) => connectorId)
               .filter(
                 (id) =>
-                  (different && leaving.has(id)) ||
+                  (different &&
+                    installed.record.connectors.some(({ connectorId }) => connectorId === id)) ||
                   (retired.connectors.has(id) && !owned.some((entry) => entry.connectorId === id)),
               ),
           );
@@ -1746,10 +1735,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 pluginId,
                 displayName: server.displayName,
                 description: server.description,
-                // An update's keep their names till they are gone: were the removal to fail, a
-                // name would say two connectors. A replaced plugin's give theirs up.
                 ...(superseded.size === 0 ? {} : { replacing: superseded }),
-                ...(leaving.size === 0 || different ? {} : { retiring: leaving }),
               };
               const connected = yield* connectors
                 .addFromPlugin(

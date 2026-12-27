@@ -4303,27 +4303,35 @@ describe("a plugin's hosted servers", () => {
       expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { connectorId: own, serverName: "guard" },
       ]);
-      // One its own update drops leaves its place at the limit, and keeps its name till it is gone.
-      for (let n = 1; n < 30; n += 1)
-        yield* harness.runtime.addFromPlugin({
-          ...server,
-          displayName: `other ${n}`,
-          url: `${server.url}?n=${n}`,
-        });
-      const moved = { ...server, url: `${server.url}?moved` };
-      expect((yield* Effect.flip(harness.runtime.addFromPlugin(moved))).reason).toBe(
-        "limit-reached",
-      );
+      // One its own update drops keeps its name till it is gone.
       const { connectorId: next } = yield* harness.runtime.addFromPlugin({
-        ...moved,
-        retiring: new Set([own]),
+        ...server,
+        url: `${server.url}?moved`,
       });
-      expect(
-        (yield* harness.runtime.list()).connectors.filter((item) => item.displayName === "guard"),
-      ).toMatchObject([
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
         { connectorId: own, serverName: "guard" },
         { connectorId: next, serverName: "guard_2" },
       ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("connects every server of a plugin, however many connectors there are", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const plugin = { pluginId: "guard", description: undefined };
+      for (let n = 1; n <= 35; n += 1)
+        yield* harness.runtime.addFromPlugin({
+          ...plugin,
+          displayName: `server ${n}`,
+          url: `${vendor.base}/open/mcp?n=${n}`,
+          headers: {},
+        });
+      yield* harness.runtime.addFromPlugin({
+        ...plugin,
+        displayName: "tools",
+        program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
+      });
+      expect((yield* harness.runtime.list()).connectors).toHaveLength(36);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

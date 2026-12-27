@@ -221,7 +221,6 @@ import { hostedAccessOf } from "./LocalConnectorImport.ts";
 import { makeLocalConnectors } from "./LocalConnectors.ts";
 import { makeRunTool, type RunTool } from "./PackageSource.ts";
 
-const MAX_CONNECTORS = 30;
 /** Refresh this long before the access token expires. */
 const TOKEN_REFRESH_LEEWAY_MS = 60_000;
 /** After startup settles, then daily; a token expiring before the next sweep is refreshed now. */
@@ -2295,8 +2294,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly chooseIn?: ProjectId;
       /** Connectors the new one takes the place of; the caller removes them. */
       readonly replacing?: ReadonlySet<ConnectorId> | undefined;
-      /** Connectors the caller removes: they leave their places, and keep their names till then. */
-      readonly retiring?: ReadonlySet<ConnectorId> | undefined;
       /** `record.serverName` as it is, or not at all. */
       readonly exactName?: boolean;
     } = {},
@@ -2304,15 +2301,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const others = current.connectors.filter(
       (existing) => options.replacing?.has(existing.connectorId) !== true,
     );
-    const staying = others.filter(
-      (existing) => options.retiring?.has(existing.connectorId) !== true,
-    );
-    if (staying.length >= MAX_CONNECTORS) {
-      return yield* extensionsError(
-        "limit-reached",
-        `Scient supports at most ${MAX_CONNECTORS} connected services.`,
-      );
-    }
     const duplicate = duplicateConnection(others, record, options.mode ?? "add");
     if (duplicate) {
       return yield* extensionsError(
@@ -2364,13 +2352,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     {
       chooseIn,
       replacing,
-      retiring,
       exactName = false,
       move,
     }: {
       readonly chooseIn?: ProjectId | undefined;
       readonly replacing?: ReadonlySet<ConnectorId> | undefined;
-      readonly retiring?: ReadonlySet<ConnectorId> | undefined;
       readonly exactName?: boolean;
       readonly move?: SettingsMove | undefined;
     } = {},
@@ -2392,7 +2378,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           {
             ...(chooseIn === undefined ? {} : { chooseIn }),
             replacing,
-            retiring,
             exactName,
           },
         );
@@ -2585,12 +2570,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     availability: GrantScope,
     move?: SettingsMove,
   ) {
-    if ((yield* store.read).connectors.length >= MAX_CONNECTORS) {
-      return yield* extensionsError(
-        "limit-reached",
-        `Scient supports at most ${MAX_CONNECTORS} connected services.`,
-      );
-    }
     const connectorId = yield* newConnectorId;
     const prepared = yield* localConnectors.prepare(
       connectorId,
@@ -2641,21 +2620,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly displayName: string;
       readonly description: string | undefined;
       readonly replacing?: ReadonlySet<ConnectorId>;
-      readonly retiring?: ReadonlySet<ConnectorId>;
     },
     program: PluginProgram,
   ) {
-    const others = (yield* store.read).connectors.filter(
-      (record) =>
-        input.replacing?.has(record.connectorId) !== true &&
-        input.retiring?.has(record.connectorId) !== true,
-    );
-    if (others.length >= MAX_CONNECTORS) {
-      return yield* extensionsError(
-        "limit-reached",
-        `Scient supports at most ${MAX_CONNECTORS} connected services.`,
-      );
-    }
     const connectorId = yield* newConnectorId;
     const prepared = yield* localConnectors.prepare(
       connectorId,
@@ -2686,7 +2653,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         updatedAt: createdAt,
         local: { ...prepared.local, changedBy: "you" },
       },
-      { replacing: input.replacing, retiring: input.retiring },
+      { replacing: input.replacing },
     ).pipe(Effect.tapError(() => prepared.cleanup));
     yield* publishChange;
     return connectorId;
@@ -2776,13 +2743,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     }
     if (input.oauthClient?.clientSecret === "") return yield* emptySecret("client secret");
-    const snapshot = yield* store.read;
-    if (snapshot.connectors.length >= MAX_CONNECTORS) {
-      return yield* extensionsError(
-        "limit-reached",
-        `Scient supports at most ${MAX_CONNECTORS} connected services.`,
-      );
-    }
     // A curated endpoint keeps its curated name and description even when the
     // client added it by URL ("DeepWiki", not "mcp.deepwiki.com").
     const curated = curatedServerForUrl(url);
@@ -5070,7 +5030,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           createdAt,
           updatedAt: createdAt,
         },
-        { replacing: input.replacing, retiring: input.retiring },
+        { replacing: input.replacing },
       );
       yield* publishChange;
       // Not awaited: an install must not wait for, or fail on, a server that is slow or offline.

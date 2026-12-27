@@ -1696,15 +1696,16 @@ its other settings are a new connector's (for every agent and project), and
 a project's choice of account for the old address does not cover the new one.
 Carrying those over exactly needs one write in `ConnectorRuntime.addFromPlugin`
 that reads the old record, applies `choicesAfterMove` and makes the new one.
-The connectors an update drops are passed as `retiring`: they do not count
-against the connector limit while the new ones are made, and keep their server
-names until they are removed, so a name never says two connectors if that removal
-fails. The new connector of a server that moved under the label `Acme` is
-therefore `acme_2`, and stays so. Only a plugin replaced by a different one
-passes its connectors as `replacing`, which frees their names as well. `retiring`
-holds only when the dropped connectors are sure to be removed: while an unreadable
-record pauses cleanup (Reconciliation) they stay, turned off, so nothing is
-passed and they keep their places too.
+The connectors an update drops keep their server names until they are removed, so
+a name never says two connectors if that removal fails. The new connector of a
+server that moved under the label `Acme` is therefore `acme_2`, and stays so. Only a
+plugin replaced by a different one passes its connectors as `replacing`, which frees
+their names. While an unreadable record pauses cleanup (Reconciliation), dropped
+connectors stay, turned off.
+
+There is no limit on the number of connectors. All of them share one saved state of
+4 MiB; a server that no longer fits is left out with a note, and the rest of the
+package installs.
 
 ### Earlier `scient.plugin.json` bundles
 
