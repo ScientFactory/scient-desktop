@@ -866,7 +866,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         operation: "frameCapture.setBackgroundThrottling",
         webContentsId: wc.id,
       },
-      () => wc.setBackgroundThrottling(enabled),
+      // SCIENT-FORK: Scient Browser — a new tab's first page holds the same switch.
+      () => holdBackgroundThrottlingOff(wc, "frame-capture", !enabled),
     );
   });
   const restoreFrameCaptureWebContentsBackgroundThrottling = Effect.fnUntraced(function* (

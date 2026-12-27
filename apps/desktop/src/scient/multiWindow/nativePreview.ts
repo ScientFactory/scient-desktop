@@ -3,6 +3,7 @@ import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 import { PREVIEW_SURFACE_CHANNEL } from "../../ipc/channels.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
+import { holdBackgroundThrottlingOff } from "../../window/backgroundThrottling.ts";
 import {
   activePreviewWindow,
   consumeAgentFocusReturn,
@@ -94,6 +95,31 @@ export function disposePreviewSurface(tabId: string) {
   if (!current.view.webContents.isDestroyed()) current.view.webContents.close();
 }
 
+/** A guest whose first page never comes stops running as a shown page after this. */
+const FIRST_PAGE_MS = 15_000;
+
+/**
+ * A new tab's host and guest are hidden until the guest has attached, and on Windows Chromium
+ * runs a hidden page's process at idle priority. On a busy computer the tab then misses the
+ * server's attach limit. The guest runs as a shown page does until its first page is there.
+ */
+function startUnthrottled(guest: Electron.WebContents) {
+  const end = () => {
+    clearTimeout(timer);
+    if (guest.isDestroyed()) return;
+    guest.off("dom-ready", ready);
+    holdBackgroundThrottlingOff(guest, "first-page", false);
+  };
+  // The guest passes through about:blank, whose process is not its page's.
+  const ready = () => {
+    if (guest.getURL() !== "about:blank") end();
+  };
+  const timer = setTimeout(end, FIRST_PAGE_MS);
+  holdBackgroundThrottlingOff(guest, "first-page", true);
+  guest.on("dom-ready", ready);
+  guest.once("destroyed", end);
+}
+
 // Electron destroys a <webview> with its embedding document. Move the sandboxed document
 // between native windows so the guest, its debugger and its navigation stack stay alive.
 function createSurface(
@@ -139,6 +165,9 @@ function createSurface(
   owner.once("closed", closed);
   owner.contentView.addChildView(view);
   previewOwners.set(frame, owner);
+  // The preference above does not outlast the host's first load, so the hidden host would
+  // start at idle priority too (see startUnthrottled). It is static and stays unthrottled.
+  frame.once("did-start-navigation", () => frame.setBackgroundThrottling(false));
   frame.setWindowOpenHandler(() => ({ action: "deny" }));
   frame.on("will-navigate", (event) => event.preventDefault());
   // A click on a parked view's one pixel reaches no page (its host ignores pointers), and
@@ -158,6 +187,7 @@ function createSurface(
   });
   frame.once("did-attach-webview", (event, guest) => {
     current.guest = guest;
+    startUnthrottled(guest);
     showPreviewTab({ tabId, guest, window: current.owner });
     choosePreviewTab(tabId, layout?.selected === true);
     guest.on("input-event", (_event, input) => {
