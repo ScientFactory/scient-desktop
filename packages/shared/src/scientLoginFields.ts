@@ -64,22 +64,6 @@ interface PageCheckbox extends PageInput {
   readonly checked: boolean;
 }
 
-interface PageNode {
-  readonly textContent: string | null;
-  readonly childNodes: ArrayLike<PageNode>;
-}
-
-interface PageButton extends PageElement, PageNode {
-  readonly type: string;
-  readonly value: string;
-  getAttribute(name: string): string | null;
-}
-
-interface PageForm {
-  getAttribute(name: string): string | null;
-  querySelectorAll(selectors: string): ArrayLike<PageButton>;
-}
-
 function loginElementVisible(element: PageElement) {
   const style = (
     globalThis as unknown as {
@@ -244,61 +228,6 @@ export function loginValueFits(box: LoginBox, value: string, exact = false) {
   }
 }
 
-function saysSignUp(said: string) {
-  return /sign[\s_-]*up|regist(er|ration)(?![a-z])|subscri(be|ption)(?![a-z])|newsletter|create[\s_-]*((an?|your|my|new|free)[\s_-]*)*account/i.test(
-    said,
-  );
-}
-
-function saysSignIn(said: string) {
-  return /sign[\s_-]?in|log[\s_-]?in/i.test(said);
-}
-
-/**
- * What an address is for, without its host: "login.example.com/signup" signs up. The last part
- * that says what for decides, as in "/sessions/signup" and "/login-or-register/identifier".
- */
-function addressPurpose(address: string) {
-  return (
-    address
-      .replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i, "")
-      .split(/[?#]/)[0]!
-      .split("/")
-      .findLast((part) => saysSignUp(part) || saysSignIn(part) || /session/i.test(part)) ?? ""
-  );
-}
-
-/**
- * Whether a form with a password box may be signing up: one of its buttons, its name, its address
- * or its page says so, even beside a button that signs in. `buttons` are those the form owns,
- * wherever they stand.
- */
-function formMaySignUp(
-  form: PageForm,
-  buttons: ReadonlyArray<PageButton>,
-  page: { readonly path: string; readonly title: string },
-) {
-  // "Register" and "now" in two elements read "Registernow" together.
-  const words = (node: PageNode): string =>
-    node.childNodes.length > 0
-      ? Array.from(node.childNodes, words).join(" ")
-      : (node.textContent ?? "");
-  return [
-    ...buttons.flatMap((button) => [
-      button.textContent ?? "",
-      words(button),
-      button.value,
-      button.getAttribute("aria-label") ?? "",
-      button.getAttribute("alt") ?? "",
-      addressPurpose(button.getAttribute("formaction") ?? ""),
-    ]),
-    form.getAttribute("aria-label") ?? "",
-    addressPurpose(form.getAttribute("action") ?? ""),
-    addressPurpose(page.path),
-    page.title,
-  ].some(saysSignUp);
-}
-
 /** The login fields among a page's or a form's inputs, as indexes into `inputs`. */
 export function collectLoginFields<Input extends PageInput>(
   inputs: ReadonlyArray<Input>,
@@ -323,22 +252,43 @@ export function collectLoginFields<Input extends PageInput>(
   // as a username does, and with a password box on show the form is read as before: some sites sign
   // in and up through one form.
   const joins = (input: Input) => {
-    const form = input.closest("form") as PageForm | null;
+    const form = input.closest("form") as {
+      getAttribute(name: string): string | null;
+      querySelectorAll(selectors: string): ArrayLike<
+        PageElement & {
+          readonly textContent: string | null;
+          readonly value: string;
+          getAttribute(name: string): string | null;
+        }
+      >;
+    } | null;
     if (!form || input.autocomplete.toLowerCase().split(/\s+/).includes("username")) return false;
     const shown = (selectors: string) =>
       Array.from(form.querySelectorAll(selectors)).filter(loginElementVisible);
     if (shown('input[type="password"]').length > 0) return false;
-    const step = addressPurpose(form.getAttribute("action") ?? "");
+    const signsUp = (said: string) =>
+      /sign[\s_-]?up|regist(er|ration)(?![a-z])|subscri(be|ption)(?![a-z])|newsletter|create[\s_-]?(an[\s_-]?)?account/i.test(
+        said,
+      );
+    const signsIn = (said: string) => /sign[\s_-]?in|log[\s_-]?in/i.test(said);
+    // Where the form goes, without its host: "login.example.com/signup" signs up. The last part
+    // that says what for decides, as in "/sessions/signup" and "/login-or-register/identifier".
+    const step =
+      (form.getAttribute("action") ?? "")
+        .replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i, "")
+        .split(/[?#]/)[0]!
+        .split("/")
+        .findLast((part) => signsUp(part) || signsIn(part) || /session/i.test(part)) ?? "";
     const name = form.getAttribute("aria-label") ?? "";
     const submits = shown('button:not([type]), button[type="submit"], input[type="submit"]').map(
       (button) => [button.textContent, button.value, button.getAttribute("aria-label")].join(" "),
     );
-    if ([step, name, ...submits].some(saysSignIn)) return false;
+    if ([step, name, ...submits].some(signsIn)) return false;
     // "Session" alone is a weak word: what the form calls itself comes first.
     return (
-      saysSignUp(name) ||
-      (submits.length > 0 && submits.every(saysSignUp)) ||
-      (saysSignUp(step) && !/session/i.test(step))
+      signsUp(name) ||
+      (submits.length > 0 && submits.every(signsUp)) ||
+      (signsUp(step) && !/session/i.test(step))
     );
   };
   const open = (input: Input) =>
@@ -548,7 +498,6 @@ function findRecoveryCodes() {
 export const loginFieldsKit = {
   visible: loginElementVisible,
   collect: collectLoginFields,
-  maySignUp: formMaySignUp,
   rememberBox: findRememberBox,
   box: loginBox,
   fits: loginValueFits,
@@ -559,4 +508,4 @@ export const loginFieldsKit = {
 export type LoginFieldsKit = typeof loginFieldsKit;
 
 /** `loginFieldsKit` as a page-script expression; `.name` keeps any bundler rename. */
-export const loginFieldsKitSource = `(() => { ${loginElementVisible.toString()} ${detectLoginFields.toString()} ${saysSignUp.toString()} ${saysSignIn.toString()} ${addressPurpose.toString()} ${formMaySignUp.toString()} ${collectLoginFields.toString()} ${findRememberBox.toString()} ${loginBox.toString()} ${loginValueFits.toString()} ${findNewPasswordBoxes.toString()} ${readNewPasswordWords.toString()} ${findRecoveryCodes.toString()} return { visible: ${loginElementVisible.name}, collect: ${collectLoginFields.name}, maySignUp: ${formMaySignUp.name}, rememberBox: ${findRememberBox.name}, box: ${loginBox.name}, fits: ${loginValueFits.name}, newPasswordBoxes: ${findNewPasswordBoxes.name}, newPasswordWords: ${readNewPasswordWords.name}, recoveryCodes: ${findRecoveryCodes.name} }; })()`;
+export const loginFieldsKitSource = `(() => { ${loginElementVisible.toString()} ${detectLoginFields.toString()} ${collectLoginFields.toString()} ${findRememberBox.toString()} ${loginBox.toString()} ${loginValueFits.toString()} ${findNewPasswordBoxes.toString()} ${readNewPasswordWords.toString()} ${findRecoveryCodes.toString()} return { visible: ${loginElementVisible.name}, collect: ${collectLoginFields.name}, rememberBox: ${findRememberBox.name}, box: ${loginBox.name}, fits: ${loginValueFits.name}, newPasswordBoxes: ${findNewPasswordBoxes.name}, newPasswordWords: ${readNewPasswordWords.name}, recoveryCodes: ${findRecoveryCodes.name} }; })()`;

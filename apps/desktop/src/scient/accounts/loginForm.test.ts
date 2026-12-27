@@ -182,6 +182,12 @@ it("takes a page's own username only from one plain sign-in form, when reported 
       (other) =>
         `<form action="/register"><input name="username" value="${ada}"><button ${other}</button><input type="password"><button>Register</button></form>`,
     ),
+    `<form><input type="email" value="${ada}"><input type="password"><button name="action" value="account">Create</button></form>`,
+    // Any part of an address says it, not only the last.
+    ...['action="/register/session"><button', '><button formaction="/register/session"'].map(
+      (address) =>
+        `<form ${address}>Continue</button><input type="email" value="${ada}"><input type="password"></form>`,
+    ),
     // Markup breaks a label's words over lines and elements, and sites word it their own way.
     ...[
       "Sign\n  up",
@@ -191,6 +197,7 @@ it("takes a page's own username only from one plain sign-in form, when reported 
       "Register and sign\n in",
       "<span>Register</span><span>now</span>",
       "Register<b>now</b>",
+      "<span>Reg</span>ister<br>now",
     ].map(
       (label) =>
         `<form><input type="email" value="${ada}"><input type="password"><button>${label}</button></form>`,
@@ -209,7 +216,7 @@ it("takes a page's own username only from one plain sign-in form, when reported 
     const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
     const before = location.href;
     using _url = { [Symbol.dispose]: () => happy.setURL(before) };
-    happy.setURL(new URL("/register", before).href);
+    happy.setURL(new URL("/register/session", before).href);
     for (const html of [signIn, signIn.replace("Sign in", "Continue").replace("/login", "/next")]) {
       using tab = show(html);
       expect([tab.named(), tab.fill(), tab.holdsSecret()]).toEqual([undefined, false, false]);

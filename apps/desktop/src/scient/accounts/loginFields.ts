@@ -36,7 +36,34 @@ function prefilledSignIn(login: LoginFieldsKit) {
       "button, input[type=submit], input[type=image], input[type=button]",
     ),
   ).filter((button) => button.form === form && login.visible(button));
-  if (login.maySignUp(form, buttons, { path: location.pathname, title: document.title }))
+  // A sign-up form can look the same. Any English word of it, anywhere the form or its page would
+  // say so, leaves the password to the person, even beside "Sign in".
+  const path = (address: string | null) =>
+    (address ?? "").replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i, "").split(/[?#]/)[0];
+  const words = (node: Node): string =>
+    node.childNodes.length > 0
+      ? Array.from(node.childNodes, words).join(" ")
+      : (node.textContent ?? "");
+  const said = [
+    document.title,
+    location.pathname,
+    form.getAttribute("aria-label"),
+    path(form.getAttribute("action")),
+    ...buttons.flatMap((button) => [
+      // Together and apart: a label can break inside a word or between two.
+      button.textContent,
+      words(button),
+      button.value,
+      button.getAttribute("aria-label"),
+      button.getAttribute("alt"),
+      path(button.getAttribute("formaction")),
+    ]),
+  ].join(" ");
+  if (
+    /sign[\s_-]*(me[\s_-]*)?up|regist(er|ration)|subscri(be|ption)|newsletter|create[\s_/-]*((an?|your|my|new|free)[\s_/-]*)*account|accounts?\/create/i.test(
+      said,
+    )
+  )
     return null;
   const own = inputs.filter((input) => input.form === form);
   const fields = login.collect(own);
