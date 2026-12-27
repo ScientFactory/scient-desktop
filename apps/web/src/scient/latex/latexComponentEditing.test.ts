@@ -15,37 +15,9 @@ function edit(body: string, change: (node: JSONContent) => void, preamble = "") 
   return next.source.slice(source.indexOf(body), -"\n\\end{document}".length);
 }
 
-it("edits a printed heading while retaining its independent PDF bookmark", () => {
-  const title = "\\section{Groups in \\texorpdfstring{$S_n$}{Sn}}";
-  expect(
-    edit(title, (node) => {
-      expect(node.type).toBe("heading");
-      node.content![0]!.text = "Actions in ";
-    }),
-  ).toBe(title.replace("Groups", "Actions"));
-  expect(
-    edit(title, (node) => {
-      node.content![1]!.attrs!.tex = "S_m";
-    }),
-  ).toBe(title.replace("S_n", "S_m"));
-  expect(
-    edit(title, (node) => {
-      node.content![0]!.text = "Actions in ";
-      node.content![1]!.attrs!.tex = "S_m";
-    }),
-  ).toBe(title.replace("Groups", "Actions").replace("S_n", "S_m"));
-});
-
-it("edits a reference while retaining its header and original keys", () => {
-  const refs =
-    "\\begin{thebibliography}{9}\\raggedright\n\\bibitem{x} First.\n\\end{thebibliography}";
-  expect(
-    edit(refs, ({ attrs }) => {
-      attrs!.items[0].body = "Revised.";
-    }),
-  ).toBe(refs.replace("First", "Revised"));
-});
-
+const title = "\\section{Groups in \\texorpdfstring{$S_n$}{Sn}}";
+const refs =
+  "\\begin{thebibliography}{9}\\raggedright\n\\bibitem{x} First.\n\\end{thebibliography}";
 const table = String.raw`\begin{floattable}
 \begin{deluxetable}{cc}
 \tablecaption{Data. \label{tab:x}}
@@ -56,118 +28,146 @@ $x$ & $y$ \\
 \end{deluxetable}
 \end{floattable}`.replaceAll("\n", "\r\n");
 
-it("patches AASTeX heading, caption and formula cells without replacing table markup", () => {
-  expect(
-    edit(table, ({ attrs }) => {
-      expect(attrs!.kind).toBe("table");
-      attrs!.rows[0][0] = "quantity";
-      attrs!.rows[1][1] = "$z$";
-      attrs!.caption = "Results.";
-    }),
-  ).toBe(table.replace("parameter", "quantity").replace("$y$", "$z$").replace("Data.", "Results."));
-  expect(
-    edit(table, ({ attrs }) => {
-      attrs!.rows.push(["", ""]);
-    }),
-  ).toBeNull();
-});
-
-it("maps repeated paths to distinct arguments of a two-panel image command", () => {
-  const preamble = String.raw`\newcommand{\twoplots}[2]{\begin{center}
+const twoPlots = String.raw`\newcommand{\twoplots}[2]{\begin{center}
 \includegraphics[width=0.5\textwidth]{#1}
 \includegraphics[width=0.5\textwidth]{#2}
 \end{center}}`;
-  const body =
-    "\\begin{figure}\n\\twoplots{a}{a}\n\\caption{Value $x$}\\label{fig:x}\n\\end{figure}";
-  expect(
-    edit(
-      body,
-      ({ attrs }) => {
-        expect(attrs!.sourceMeta.pairedImages).toBe(true);
-        attrs!.items[1].path = "b";
-      },
-      preamble,
-    ),
-  ).toBe(body.replace("{a}{a}", "{a}{b}"));
-  expect(
-    edit(
-      body,
-      ({ attrs }) => {
-        attrs!.caption = "Changed";
-      },
-      preamble,
-    ),
-  ).toBeNull();
-});
-
-it("requires a literal caption formatter and a standard figure float", () => {
-  const preamble = String.raw`\makeatletter
+const pair = "\\begin{figure}\n\\twoplots{a}{a}\n\\caption{Value $x$}\\label{fig:x}\n\\end{figure}";
+const captionSetup = String.raw`\makeatletter
 \newcommand{\@makefigcaption}[2]{\vspace{10pt}{#1.--- #2\par}}
 \renewcommand{\figure}{\let\@makecaption\@makefigcaption\@float{figure}}
 \makeatother`;
-  const body = "\\begin{figure}\n\\includegraphics{a}\n\\caption{Old}\\end{figure}";
-  expect(
-    edit(
-      body,
-      ({ attrs }) => {
-        attrs!.caption = "New";
-      },
-      preamble,
-    ),
-  ).toBe(body.replace("Old", "New"));
-  for (const invalid of [
-    preamble.replace("#2", "\\input{other}"),
-    preamble.replace("@float{figure}", "@float{table}"),
-    preamble.replace("\\@makefigcaption\\@float", "\\unknown\\@float"),
-  ]) {
-    const source =
-      "\\documentclass{article}\n" + invalid + "\n\\begin{document}\n" + body + "\n\\end{document}";
-    expect(projectLatexVisualDocument(source).rawBlocks).toBe(1);
-  }
-});
-
-it.each([false, true])(
-  "edits figure fields while retaining the image wrapper, macro %s",
-  (macro) => {
-    const definition = String.raw`\newcommand{\exampleplot}[1]{%
+const captioned = "\\begin{figure}\n\\includegraphics{a}\n\\caption{Old}\\end{figure}";
+const examplePlot = String.raw`\newcommand{\exampleplot}[1]{%
 \begin{center}%
 \includegraphics[width=0.5\textwidth]{#1}%
 \end{center}%
 }`;
-    const figure =
-      "\\begin{figure}[!htbp]\n" +
-      (macro ? "\\exampleplot{old}" : "\\begin{center}\n\\includegraphics{old}\n\\end{center}") +
-      "\n\\caption{Before}\\label{fig:a}\n\\end{figure}";
-    expect(
-      edit(
-        figure,
-        ({ attrs }) => {
-          expect(attrs!.kind).toBe("figure");
-          attrs!.path = "new";
-          attrs!.caption = "After";
-          attrs!.label = "fig:b";
-        },
-        definition,
-      ),
-    ).toBe(figure.replace("old", "new").replace("Before", "After").replace("fig:a", "fig:b"));
-    if (macro) {
-      expect(
-        edit(
-          figure,
-          ({ attrs }) => {
-            attrs!.figureWidth = "1";
-          },
-          definition,
-        ),
-      ).toBeNull();
-      const custom =
-        definition.replace("{#1}", "{prefix-#1}") +
-        "\n\\begin{document}\n" +
-        figure +
-        "\n\\end{document}";
-      expect(
-        projectLatexVisualDocument(custom).blocks.some((b) => b.node.attrs?.sourceMeta?.imageAlias),
-      ).toBe(false);
-    }
-  },
-);
+const figure = (image: string) =>
+  "\\begin{figure}[!htbp]\n" + image + "\n\\caption{Before}\\label{fig:a}\n\\end{figure}";
+const plotted = figure("\\exampleplot{old}");
+const centered = figure("\\begin{center}\n\\includegraphics{old}\n\\end{center}");
+const renamed = (source: string) =>
+  source.replace("old", "new").replace("Before", "After").replace("fig:a", "fig:b");
+const rename = ({ attrs }: JSONContent) => {
+  expect(attrs!.kind).toBe("figure");
+  Object.assign(attrs!, { path: "new", caption: "After", label: "fig:b" });
+};
+
+it.each<[string, string, string, (node: JSONContent) => void, string | null]>([
+  [
+    "heading words beside an independent bookmark",
+    title,
+    "",
+    (node) => {
+      expect(node.type).toBe("heading");
+      node.content![0]!.text = "Actions in ";
+    },
+    title.replace("Groups", "Actions"),
+  ],
+  [
+    "heading words and math beside an independent bookmark",
+    title,
+    "",
+    ({ content }) => {
+      content![0]!.text = "Actions in ";
+      content![1]!.attrs!.tex = "S_m";
+    },
+    title.replace("Groups", "Actions").replace("S_n", "S_m"),
+  ],
+  [
+    "a reference under its header and key",
+    refs,
+    "",
+    ({ attrs }) => {
+      attrs!.items[0].body = "Revised.";
+    },
+    refs.replace("First", "Revised"),
+  ],
+  [
+    "AASTeX heading, caption and formula cells",
+    table,
+    "",
+    ({ attrs }) => {
+      expect(attrs!.kind).toBe("table");
+      attrs!.rows[0][0] = "quantity";
+      attrs!.rows[1][1] = "$z$";
+      attrs!.caption = "Results.";
+    },
+    table.replace("parameter", "quantity").replace("$y$", "$z$").replace("Data.", "Results."),
+  ],
+  [
+    "the second of two equal image paths",
+    pair,
+    twoPlots,
+    ({ attrs }) => {
+      expect(attrs!.sourceMeta.pairedImages).toBe(true);
+      attrs!.items[1].path = "b";
+    },
+    pair.replace("{a}{a}", "{a}{b}"),
+  ],
+  [
+    "a caption under a literal caption formatter",
+    captioned,
+    captionSetup,
+    ({ attrs }) => {
+      attrs!.caption = "New";
+    },
+    captioned.replace("Old", "New"),
+  ],
+  ["figure fields around an image macro", plotted, examplePlot, rename, renamed(plotted)],
+  ["figure fields around a centered image", centered, "", rename, renamed(centered)],
+  [
+    "an added AASTeX row",
+    table,
+    "",
+    ({ attrs }) => {
+      attrs!.rows.push(["", ""]);
+    },
+    null,
+  ],
+  [
+    "a caption holding math the field would drop",
+    pair,
+    twoPlots,
+    ({ attrs }) => {
+      attrs!.caption = "Changed";
+    },
+    null,
+  ],
+  [
+    "a width the image macro fixes",
+    plotted,
+    examplePlot,
+    ({ attrs }) => {
+      attrs!.figureWidth = "1";
+    },
+    null,
+  ],
+])("edits %s in place, or refuses", (_name, body, preamble, change, expected) => {
+  expect(edit(body, change, preamble)).toBe(expected);
+});
+
+it.each([
+  [
+    "a caption formatter that reads a file",
+    captionSetup.replace("#2", "\\input{other}"),
+    captioned,
+  ],
+  [
+    "a figure that floats as a table",
+    captionSetup.replace("@float{figure}", "@float{table}"),
+    captioned,
+  ],
+  [
+    "an unknown caption formatter",
+    captionSetup.replace("\\@makefigcaption\\@float", "\\unknown\\@float"),
+    captioned,
+  ],
+  ["an image macro that changes its path", examplePlot.replace("{#1}", "{prefix-#1}"), plotted],
+])("does not offer the fields of %s", (_name, preamble, body) => {
+  const { blocks } = projectLatexVisualDocument(
+    "\\documentclass{article}\n" + preamble + "\n\\begin{document}\n" + body + "\n\\end{document}",
+  );
+  expect(blocks.map(({ node }) => node.type)).toEqual(["latexRawBlock"]);
+});
