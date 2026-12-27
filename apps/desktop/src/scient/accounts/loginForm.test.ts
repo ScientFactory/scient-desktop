@@ -167,6 +167,9 @@ it("takes a page's own username only from one plain sign-in form, when reported 
     `<form><input name="username" value="${ada}"><input type="password" autocomplete="current-password"><input type="password" autocomplete="new-password"></form>`,
     `<form action="/signup"><input type="email" value="${ada}"><input type="password"><button>Create account</button></form>`,
     `<form aria-label="Register"><input type="email" value="${ada}"><input type="password"><button>Continue</button></form>`,
+    `<form id="entry"><input type="email" value="${ada}"><input type="password"></form><button form="entry">Create account</button>`,
+    `<form action="/login"><input type="email" value="${ada}"><input type="password"><button formaction="/register">Continue</button></form>`,
+    `<form><input type="email" value="${ada}"><input type="password"><button type="button">Show</button><button type="button">Sign up</button></form>`,
   ]) {
     using tab = show(html);
     expect([html, tab.named(), tab.fill(), tab.holdsSecret()]).toEqual([
@@ -186,6 +189,16 @@ it("takes a page's own username only from one plain sign-in form, when reported 
     expect([plain.named(), plain.fill(), plain.holdsSecret()]).toEqual([undefined, false, false]);
     using signsIn = show(signIn);
     expect(signsIn.named()).toBe(ada);
+  }
+  // Only its own form's "Remember me" is ticked.
+  {
+    const remember = '<label><input type="checkbox">Remember me</label>';
+    using tab = show(
+      `<form>${remember}</form>${signIn.replace("<button>", `${remember}<button>`)}`,
+    );
+    expect(tab.fill()).toBe(true);
+    const boxes = [...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    expect(boxes.map((box) => box.checked)).toEqual([false, true]);
   }
   // A form that signs in and up is a sign-in.
   {

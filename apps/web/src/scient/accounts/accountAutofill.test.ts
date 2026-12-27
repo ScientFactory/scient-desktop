@@ -476,6 +476,10 @@ it("fills the password beside the page's own username, only for that login, for 
     server.username = "bob@example.com";
     const edited = shopTab();
     await edited.shows(step("doc-2b", "ada@example.com"));
+    // Nor without a password: it was removed meanwhile.
+    server.username = "ada@example.com";
+    server.passwords = [];
+    await edited.shows(step("doc-2c", "ada@example.com"));
     expect(edited.fills).toEqual([]);
     // Another person's username, a login with no password, one the person typed, or a page an
     // older desktop reports without its username: no value is even read.
@@ -486,6 +490,7 @@ it("fills the password beside the page's own username, only for that login, for 
     server.sent = [];
     const none = shopTab();
     await none.shows(step("doc-3", "bob@example.com"));
+    await none.shows(step("doc-3b", " ada@example.com "));
     await none.shows(step("doc-4", "linus@example.com"));
     await none.shows({ ...step("doc-5", "ada@example.com"), userEdited: true });
     await none.shows(step("doc-6"));

@@ -461,7 +461,7 @@ export function watchAccountAutofill(
             (match.details.kind === "website" &&
               match.details.username !== undefined &&
               match.secrets.password !== undefined &&
-              loginUserKey(match.details.username) === loginUserKey(prefilledUsername.trim()))) &&
+              loginUserKey(match.details.username) === loginUserKey(prefilledUsername))) &&
           (!agentControlsTab(tab.threadId, { automationOwner }) ||
             (agentMayUse(match.controls, accounts.agentAccess, projectId) &&
               match.signIn?.state !== "password-rejected" &&
@@ -511,7 +511,7 @@ export function watchAccountAutofill(
     // The login may have been given another username since the snapshot chose it.
     if (
       prefilledUsername !== undefined &&
-      (password === undefined || loginUserKey(username) !== loginUserKey(prefilledUsername.trim()))
+      (password === undefined || loginUserKey(username) !== loginUserKey(prefilledUsername))
     )
       return;
     const submit = mayTry && values.value.submit === true && attempt !== undefined;

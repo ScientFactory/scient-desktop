@@ -28,10 +28,15 @@ function prefilledSignIn(login: LoginFieldsKit) {
     passwords.length > 1 ||
     password.value ||
     state.filled.has(password) ||
-    login.newPasswordBoxes(inputs).length > 0 ||
-    login.onlySignsUp(form, location.pathname)
+    login.newPasswordBoxes(inputs).length > 0
   )
     return null;
+  const buttons = Array.from(
+    document.querySelectorAll<HTMLButtonElement | HTMLInputElement>(
+      "button, input[type=submit], input[type=image], input[type=button]",
+    ),
+  ).filter((button) => button.form === form && login.visible(button));
+  if (login.maySignUp(form, buttons, location.pathname)) return null;
   const own = inputs.filter((input) => input.form === form);
   const fields = login.collect(own);
   const username = fields.inputs[fields.username];
@@ -50,7 +55,7 @@ function prefilledSignIn(login: LoginFieldsKit) {
     )
   )
     return null;
-  return { username, password };
+  return { form, username, password };
 }
 
 function fillLoginForm(
@@ -180,10 +185,12 @@ function fillLoginForm(
     if (codeBox && values.hujiCode !== undefined) put(codeBox, values.hujiCode);
     return true;
   }
-  const rememberSignIn = () =>
+  const rememberSignIn = (within?: HTMLFormElement) =>
     login
       .rememberBox(
-        Array.from(document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")),
+        Array.from(document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")).filter(
+          (box) => within === undefined || box.form === within,
+        ),
         new RegExp(labels.remember, "i"),
         new RegExp(labels.forget, "i"),
         false,
@@ -199,7 +206,7 @@ function fillLoginForm(
     step.password.dispatchEvent(new Event("input", { bubbles: true }));
     step.password.dispatchEvent(new Event("change", { bubbles: true }));
     state?.filled.add(step.password);
-    rememberSignIn();
+    rememberSignIn(step.form);
     return true;
   }
   const fresh = values.newPassword;
