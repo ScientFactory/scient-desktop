@@ -41,6 +41,18 @@ if (process.type === "service-worker" || location.href.startsWith("chrome-extens
         hasListener: () => false,
         hasListeners: () => false,
       };
+      // A call whose answer is the same on any computer gets it. Dark Reader's popup waits for
+      // its font list for good otherwise: with the API there, it no longer uses its own.
+      const answers: Record<string, unknown> = {
+        "fontSettings.getFontList": [
+          "serif",
+          "sans-serif",
+          "monospace",
+          "cursive",
+          "fantasy",
+          "system-ui",
+        ].map((fontId) => ({ fontId, displayName: fontId })),
+      };
       // Permissions that name no API of their own.
       const none =
         /^(activeTab|background|clipboard|declarativeNetRequest|favicon|geolocation|nativeMessaging|unlimitedStorage|webRequest)/;
@@ -51,10 +63,14 @@ if (process.type === "service-worker" || location.href.startsWith("chrome-extens
           (key: string) =>
           (...given: unknown[]) => {
             const last = given.at(-1);
-            if (typeof last === "function") return void queueMicrotask(last as () => void);
-            return Promise.reject(
-              new Error(`chrome.${name}.${key} is not available in this browser`),
-            );
+            const answer = answers[`${name}.${key}`];
+            if (typeof last === "function") {
+              const done = last as (answer?: unknown) => void;
+              return void queueMicrotask(() => (answer === undefined ? done() : done(answer)));
+            }
+            return answer === undefined
+              ? Promise.reject(new Error(`chrome.${name}.${key} is not available in this browser`))
+              : Promise.resolve(answer);
           };
         const api = new Proxy(
           {},

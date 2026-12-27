@@ -181,6 +181,7 @@ removes stops updating and keeps running.
 | Native messaging (password managers' desktop apps)     | Not available: the library's version leaves desktop apps running.       |
 | Camera and microphone in an offscreen document         | Refused; recorders that list devices there see none.                    |
 | An API Electron lacks that the manifest requires       | Exists and fails when called; with a callback, the callback runs empty. |
+| `fontSettings.getFontList`                             | Answers the six font families every page has.                           |
 | An extension's items in the page's right-click menu    | Not shown.                                                              |
 | `webRequest.onHeadersReceived`                         | Never fires for extensions.                                             |
 | An extension's page shown inside a web page            | Has Electron's own APIs and storage, not the library's (tabs, windows). |
