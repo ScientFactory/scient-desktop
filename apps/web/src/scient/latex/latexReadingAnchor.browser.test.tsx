@@ -34,7 +34,8 @@ vi.mock("./mathReadingPreview", async (importOriginal) => {
 
 import { mountVisual, article } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
-import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
+import { latexPagedKey, pagedLayoutSettled, visualPageAt } from "./latexPagedGeometry";
+import { holdLatexReadingFonts } from "./latexVisualTestOwner";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 
 // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- these tests measure each painted frame; no event says that nothing moved.
@@ -231,6 +232,27 @@ describe("the line being written", () => {
     expect((await moved.stop()).writing).toBeLessThanOrEqual(0.51);
     // Drawing the formula moved the text above the written line.
     expect(Math.abs(glue())).toBeGreaterThan(2);
+  });
+
+  it("stays still when the first page plan moves it to another page", async () => {
+    using fonts = holdLatexReadingFonts();
+    const unplanned = async (editor: Editor) =>
+      expect(latexPagedKey.getState(editor.state)?.plan ?? null).toBeNull();
+    await using visual = await mount(undefined, unplanned);
+    const { view } = visual.editor;
+    const { end } = paragraph(visual.editor, 22);
+    const area = visual.scroll.getBoundingClientRect().top;
+    visual.scroll.scrollTop += view.coordsAtPos(end).top - area - 400;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)));
+    view.focus();
+    await frame();
+    await type("q");
+    const caret = () => view.coordsAtPos(view.state.selection.head).top;
+    const moved = track({ writing: caret });
+    fonts.release();
+    await settled(visual.editor);
+    expect((await moved.stop()).writing).toBeLessThanOrEqual(0.51);
+    expect(visualPageAt(view.state, end)).toBeGreaterThan(1);
   });
 
   it("leaves an earlier page in view still", async () => {

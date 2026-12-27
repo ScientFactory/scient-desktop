@@ -552,6 +552,15 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               type === "insertFromDrop"
             )
               return;
+            // The first page plan can set this line on another page or column.
+            if (!latexPagedKey.getState(view.state)?.plan) {
+              const { head } = view.state.selection;
+              const box = scroller()?.getBoundingClientRect();
+              const top = view.coordsAtPos(head).top;
+              if (box && top >= box.top && top < box.bottom)
+                anchorLatexReadingLine(view, head, top);
+              return;
+            }
             const line = writingLine(view.state);
             if (!line) return;
             const same = (other: typeof declined) =>

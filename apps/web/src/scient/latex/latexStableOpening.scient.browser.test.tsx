@@ -5,7 +5,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import {
+  holdLatexReadingFonts,
+  readMountedLatexVisualTestEditor,
+  useLatexVisualTestOwner,
+} from "./latexVisualTestOwner";
 import { pagedLayoutSettled, latexPagedKey } from "./latexPagedGeometry";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 import { openingMathPending } from "./latexOpeningReady";
@@ -121,7 +125,7 @@ it("opens a mid-sized document locally if its projection worker cannot start", a
   }
 });
 
-it("opens once after a second concealed measurement, keeps focus outside until clicked and stays open through edits", async () => {
+it("shows its first screen before any page is laid out, measures twice, keeps focus outside until clicked and stays open through edits", async () => {
   const pages = 8;
   const source =
     "\\documentclass{article}\n\\begin{document}\nLead paragraph. " +
@@ -168,9 +172,9 @@ it("opens once after a second concealed measurement, keeps focus outside until c
       .getState(readMountedLatexVisualTestEditor(host)!.state)
       ?.geometry?.map(({ from, to, page }) => [from, to, page]);
   let first: ReturnType<typeof ranges>;
+  const ready = vi.fn();
   host.addEventListener("scient-latex-layout", (event) => {
-    if (!(event.target instanceof HTMLElement) || !event.target.closest("[data-latex-staging]"))
-      return;
+    if (!(event.target instanceof HTMLElement) || ready.mock.calls.length > 0) return;
     // A provisional pass can precede the inline formulas. Compare the same
     // rendered content on both sides of the configuration invalidation.
     const editor = readMountedLatexVisualTestEditor(host);
@@ -182,7 +186,6 @@ it("opens once after a second concealed measurement, keeps focus outside until c
     copies.observe(document.body, { childList: true, subtree: true });
     event.target.dispatchEvent(new CustomEvent("scient-latex-layout-config"));
   });
-  const ready = vi.fn();
   function Harness() {
     const [value, setValue] = useState(source);
     const owner = useLatexVisualTestOwner(value);
@@ -212,8 +215,13 @@ it("opens once after a second concealed measurement, keeps focus outside until c
     );
   }
   try {
+    using fonts = holdLatexReadingFonts();
     await using _screen = await render(<Harness />, { container: host, router: false });
     await expect.poll(() => states.at(-1), { timeout: 20000 }).toBe(false);
+    const planned = latexPagedKey.getState(readMountedLatexVisualTestEditor(host)!.state)?.plan;
+    expect(planned ?? null).toBeNull();
+    fonts[Symbol.dispose]();
+    await expect.poll(() => ready.mock.calls.length, { timeout: 20000 }).toBe(1);
     expect(states).toEqual([true, false]);
     const editor = readMountedLatexVisualTestEditor(host)!;
     expect(loadedInSlices).toBe(true);
