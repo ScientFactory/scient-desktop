@@ -318,7 +318,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
       }),
     );
 
-    it.live("refuses a paper that is still being written, and shows a growing log", () =>
+    it.effect("refuses a paper that is still being written, and shows a growing log", () =>
       Effect.gen(function* () {
         const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const cwd = yield* makeTempDir;
