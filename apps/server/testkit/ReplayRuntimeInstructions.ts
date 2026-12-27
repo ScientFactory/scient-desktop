@@ -4,12 +4,20 @@ import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { buildScientRuntimeInstructions } from "../src/provider/ScientRuntimeInstructions.ts";
 
 /** Historical wrapper spelling; preserve the recorded body and user request exactly. */
-const currentInstructionWrapper = (text: string) =>
-  text.startsWith("<t3_code_instructions>\n")
-    ? text
-        .replace("<t3_code_instructions>", "<scient_instructions>")
-        .replace("</t3_code_instructions>", "</scient_instructions>")
-    : text;
+function currentInstructionWrapper(text: string) {
+  // A request may itself quote a wrapper. Only rename the outer recording's tags.
+  const boundary = "\n</user_request>\n\n";
+  const requestEnd = text.startsWith("<user_request>\n") ? text.lastIndexOf(boundary) : -1;
+  const start = requestEnd < 0 ? 0 : requestEnd + boundary.length;
+  if (!text.startsWith("<t3_code_instructions>\n", start)) return text;
+  return (
+    text.slice(0, start) +
+    text
+      .slice(start)
+      .replace("<t3_code_instructions>", "<scient_instructions>")
+      .replace("</t3_code_instructions>", "</scient_instructions>")
+  );
+}
 
 export function materializeReplayTranscriptRuntimeInstructions(
   transcript: ProviderReplayTranscript,

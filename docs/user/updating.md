@@ -98,6 +98,9 @@ quitting can apply that update even if you postpone the restart or turn off
 automatic installation afterwards. Changing tracks or replacing an already-authorized native update waits
 until that operation ends or you restart Scient.
 
+If an older Mac version did not reopen after an update, open Scient from
+**Applications** and add it to the Dock again.
+
 If the app restarts on its old version, Scient tells you the update did not
 apply. It does not install that version again on its own, even when another
 device asks. Use the update control on that machine to retry.
@@ -138,6 +141,9 @@ desktop apps on connected machines, provider CLIs Scient can update in one step,
 and Scient-managed provider runtimes. Updates Scient can't run itself are
 listed in Settings instead. Hover, focus, or click the circle to open its card;
 a click keeps the card open.
+
+If Scient cannot check a machine, it retries and tells you which checks failed.
+A server that has already refused a version skips that update.
 
 Each row names the item, its machine when that is not this one, and the version
 change. Choose **Update** on a row, or **Update all**. Neither restarts this

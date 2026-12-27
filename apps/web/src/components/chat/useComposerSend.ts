@@ -1647,7 +1647,10 @@ export function useComposerSend(input: ComposerSendInput) {
         const unadmittedDraft: { restore: ((interrupted: boolean) => void) | null } = {
           restore: null,
         };
-        const messageSent = Promise.withResolvers<void>();
+        let markMessageSent!: () => void;
+        const messageSent = new Promise<void>((resolve) => {
+          markMessageSent = resolve;
+        });
         // SCIENT-FORK:START — the attempt runs as one settled unit: anything thrown fails it, and the
         // release below still runs, like the finally it replaces.
         const sendAttempt = await settlePromise(async () => {
@@ -1868,7 +1871,7 @@ export function useComposerSend(input: ComposerSendInput) {
             const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
             clearComposerDraftContent(composerDraftTarget, {
               sent: true,
-              keepSavedUntil: messageSent.promise,
+              keepSavedUntil: messageSent,
             });
             writeToEditor("");
             draftClearedForSend = true;
@@ -2144,7 +2147,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 ...(bootstrap ? { bootstrap } : {}),
                 createdAt: messageCreatedAt,
                 waitForSession: true,
-                onSent: messageSent.resolve,
+                onSent: markMessageSent,
               },
             };
             assertCurrentDraft();
@@ -2389,7 +2392,7 @@ export function useComposerSend(input: ComposerSendInput) {
           );
           if (!sendQueuesBehindSetup) resetLocalDispatch();
         }
-        messageSent.resolve();
+        markMessageSent();
         // Release only this settled attempt. Its durable identity handles an
         // ambiguous response; navigation does not manufacture another send.
         if (composerSendGenerationRef.current === sendGeneration) {

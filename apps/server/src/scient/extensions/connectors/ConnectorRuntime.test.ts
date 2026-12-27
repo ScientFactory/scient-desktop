@@ -4407,16 +4407,17 @@ describe("local connectors", () => {
       await NodeFSP.writeFile(file, LOCAL_SERVER);
     });
     const literal = "${HOME}/${__dirname}/${user_config.token}/${secret:token}";
+    const program = {
+      command: "node",
+      args: [file, literal],
+      env: { PLUGIN_ROOT: root, PLUGIN_DATA: data, TOKEN: literal },
+      cwd,
+    };
     const connectorId = yield* harness.runtime.addFromPlugin({
       pluginId: "guard",
       displayName: "guard",
       description: undefined,
-      program: {
-        command: "node",
-        args: [file, literal],
-        env: { PLUGIN_ROOT: root, PLUGIN_DATA: data, TOKEN: literal },
-        cwd,
-      },
+      program,
     });
     yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
       new Set([connectorId]),
@@ -4427,7 +4428,7 @@ describe("local connectors", () => {
         await NodeFSP.rmdir(cwd);
         await NodeFSP.symlink(harness.config.stateDir, cwd, "junction");
       });
-    return { harness, connectorId, literal };
+    return { harness, connectorId, literal, program };
   });
   it.live(
     "delivers a plugin server once, however each agent names its own copy of the same package",
@@ -4642,6 +4643,87 @@ describe("local connectors", () => {
         .content;
       expect([JSON.parse(first!.text).greeting, second!.text]).toEqual([literal, literal]);
     }).pipe(Effect.provide(testLayer)),
+  );
+  it.live("starts a plugin program with arguments edited in its installed package", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, program } = yield* pluginProgram(false);
+      // regression: an edit in place keeps both package folders, and was taken for no change.
+      yield* harness.runtime.followPlugin({
+        connectorId,
+        program: { ...program, args: [program.args[0]!, "edited in place"] },
+      });
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      const called = yield* readEvents(yield* harness.proxy(connectorId, toolCall(2), { session }));
+      const [first] = (called[0] as { result: { content: Array<{ text: string }> } }).result
+        .content;
+      expect(JSON.parse(first!.text).greeting).toBe("edited in place");
+    }).pipe(Effect.provide(testLayer)),
+  );
+  /** A plugin program kept running, with a session registry whose notices the test sends. */
+  const keptRunning = Effect.fnUntraced(function* (options?: Parameters<typeof makeHarness>[0]) {
+    const handlers: Array<(id: string, reason: "expired" | "revoked") => Effect.Effect<void>> = [];
+    const { harness, connectorId } = yield* pluginProgram(false, options).pipe(
+      Effect.provideService(McpSessionRegistry.McpSessionRegistry, {
+        onRevoke: (handler: (typeof handlers)[number]) =>
+          Effect.sync(() => void handlers.push(handler)),
+      } as unknown as McpSessionRegistry.McpSessionRegistryShape),
+    );
+    yield* harness.runtime.update({
+      connectorId,
+      localSetup: { settings: {}, keys: {}, startWithEveryChat: true },
+    });
+    return {
+      harness,
+      connectorId,
+      /** The agent's provider session, as the proxy's token names it. */
+      end: (reason: "expired" | "revoked") =>
+        Effect.forEach(handlers, (handler) => handler("provider-session-a", reason), {
+          discard: true,
+        }),
+      running: Effect.map(
+        harness.runtime.list(),
+        ({ connectors }) => connectors[0]!.local?.running,
+      ),
+    };
+  });
+  it.live("stops a local program when the provider session that opened it is revoked", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, end, running } = yield* keptRunning();
+      yield* readEvents(yield* harness.proxy(connectorId, initialize(1)));
+      // An idle session's credential can come back; the program it started stays.
+      yield* end("expired");
+      expect(yield* running).toBe(1);
+      // regression: nothing told the local host, so a program kept running ran on to app exit.
+      yield* end("revoked");
+      expect(yield* running).toBe(0);
+    }).pipe(Effect.provide(testLayer)),
+  );
+  it.live(
+    "starts no local program for a request whose provider session was revoked meanwhile",
+    () =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        const revoked = yield* Deferred.make<void>();
+        const { harness, connectorId, end, running } = yield* keptRunning({
+          // The proxy has accepted the token and is still reading the thread's records.
+          threadRecords: () =>
+            Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Deferred.await(revoked)),
+              Effect.as({ runs: [], messages: [] }),
+            ),
+        });
+        const opening = yield* harness.proxy(connectorId, initialize(1)).pipe(Effect.forkScoped);
+        yield* Deferred.await(reading);
+        yield* end("revoked");
+        yield* Deferred.succeed(revoked, undefined);
+        const opened = yield* Fiber.join(opening);
+        // regression: the revocation found nothing to stop, and the request then started a program
+        // that no later revocation or idle sweep would ever stop.
+        expect(opened.headers.get("mcp-session-id")).toBeNull();
+        expect(yield* running).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
   it.live("returns every local permit when the request ends during audit", () =>
     Effect.gen(function* () {
@@ -5650,6 +5732,28 @@ describe("connectors agents make and fix", () => {
       const after = (yield* harness.runtime.list()).connectors[0]!;
       // regression: setup went in during the save, whose settings from before then replaced it.
       expect(after.local?.setup.find((item) => item.field.key === "region")?.value).toBe("eu");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("clears a local setting sent empty and keeps one that is left out", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "agent-made");
+      yield* writeConnectorFolder(work, { version: "1.0.0", keyRequired: false, region: true });
+      const saved = yield* harness.runtime.saveFolder({ folder: work }, undefined);
+      const connectorId = saved.connector.connectorId;
+      const setRegion = (settings: Record<string, string>) =>
+        harness.runtime.update({ connectorId, localSetup: { settings, keys: {} } }).pipe(
+          Effect.andThen(harness.runtime.list()),
+          Effect.map(
+            ({ connectors }) =>
+              connectors[0]!.local?.setup.find((item) => item.field.key === "region")?.value,
+          ),
+        );
+      expect(yield* setRegion({ region: "eu" })).toBe("eu");
+      expect(yield* setRegion({})).toBe("eu");
+      // regression: the empty answer was skipped and the saved one merged back.
+      expect(yield* setRegion({ region: "" })).toBeUndefined();
     }).pipe(Effect.provide(testLayer)),
   );
 

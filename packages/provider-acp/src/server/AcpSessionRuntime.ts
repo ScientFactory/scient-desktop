@@ -70,7 +70,6 @@ import {
   parseSessionUpdateEvent,
   sessionUpdateCountsAsLoadReplayActivity,
   sessionUpdateIsReplay,
-  waitForSessionLoadReplayIdle,
   type SessionLoadGate,
   type AcpParsedSessionEvent,
   type AcpSessionModeState,
@@ -105,18 +104,10 @@ export type AcpSessionRuntimeEvent =
   | {
       readonly _tag: "ConnectionTerminated";
       readonly error: EffectAcpErrors.AcpError;
-    }
-  | {
-      // A session/load response that arrived after replay idle replaced the
-      // provisional setup; its config/mode events were emitted just before.
-      readonly _tag: "SessionSetupAdopted";
-      readonly result: AcpSessionRuntimeStartResult;
     };
 
-const defaultSessionLoadTimeout = Duration.seconds(90);
 // A live child that never answers the handshake would otherwise hold the start open forever.
 const startupRequestTimeout = Duration.seconds(90);
-const defaultSessionLoadReplayIdleGap = Duration.seconds(2);
 const defaultCancelTimeout = Duration.seconds(15);
 const maxStartupMetadataUpdates = 32;
 // Antigravity can emit an accepted 16 KiB Google authorization URL on stderr.
@@ -146,10 +137,6 @@ export interface AcpSessionRuntimeOptions {
   readonly cwd: string;
   readonly resumeSessionId?: string;
   readonly resumeMethod?: "load" | "resume";
-  readonly sessionLoadTimeout?: Duration.Input;
-  readonly sessionLoadReplayIdleGap?: Duration.Input;
-  // Treat replay going quiet as loaded, for agents whose session/load may never reply.
-  readonly sessionLoadReplayIdleReadiness?: boolean;
   readonly interruptPromptOnCancel?: boolean;
   readonly cancelMeta?: EffectAcpSchema.CancelNotification["_meta"];
   readonly initializeMeta?: EffectAcpSchema.InitializeRequest["_meta"];
@@ -1352,23 +1339,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   };
   const assistantUpdatesOpenRef = yield* Ref.make(true);
   const sessionLoadGateRef = yield* Ref.make<Option.Option<SessionLoadGate>>(Option.none());
-  // When replay idle makes a loaded session usable first, the agent's real
-  // session/load response is still pending; it is adopted once it arrives.
-  const lateSessionLoadRef = yield* Ref.make<
-    Option.Option<{
-      readonly payload: EffectAcpSchema.LoadSessionRequest;
-      readonly provisional: EffectAcpSchema.LoadSessionResponse;
-      readonly response: Fiber.Fiber<
-        Option.Option<EffectAcpSchema.LoadSessionResponse>,
-        EffectAcpErrors.AcpError
-      >;
-    }>
-  >(Option.none());
-  // Counts mode, config, and model writes sent to the agent and the mode and
-  // config notifications it sent back. A late session/load response predates
-  // all of them, even a write still pending or a notification that left the
-  // mode state unchanged.
-  const sessionChangeCountRef = yield* Ref.make(0);
 
   const ensureConnected = Effect.gen(function* () {
     const error = yield* Ref.get(terminationErrorRef);
@@ -1436,15 +1406,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const logRequest = (event: AcpSessionRequestLogEvent) =>
     options.requestLogger ? options.requestLogger(event) : Effect.void;
-
-  const runLoggedSessionWrite = <A>(
-    method: string,
-    payload: unknown,
-    effect: Effect.Effect<A, EffectAcpErrors.AcpError>,
-  ): Effect.Effect<A, EffectAcpErrors.AcpError> =>
-    Ref.update(sessionChangeCountRef, (count) => count + 1).pipe(
-      Effect.andThen(runLoggedRequest(method, payload, effect)),
-    );
 
   const withStartupTimeout = <A>(
     method: string,
@@ -1580,7 +1541,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         };
   const spawnEnvironment =
     linuxCgroupLease === undefined
-      ? options.spawn.env
+      ? scopedLaunch?.env === undefined
+        ? options.spawn.env
+        : { ...options.spawn.env, ...scopedLaunch.env }
       : {
           ...options.spawn.env,
           ELECTRON_RUN_AS_NODE: "1",
@@ -1870,12 +1833,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const configOptionUpdates = yield* Ref.make(0);
   const processSessionUpdate = (notification: EffectAcpSchema.SessionNotification) =>
     (notification.update.sessionUpdate === "config_option_update"
-      ? Ref.update(configOptionUpdates, (count) => count + 1).pipe(
-          Effect.andThen(Ref.update(sessionChangeCountRef, (count) => count + 1)),
-        )
-      : notification.update.sessionUpdate === "current_mode_update"
-        ? Ref.update(sessionChangeCountRef, (count) => count + 1)
-        : Effect.void
+      ? Ref.update(configOptionUpdates, (count) => count + 1)
+      : Effect.void
     ).pipe(
       Effect.andThen(
         handleSessionUpdate({
@@ -1905,20 +1864,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         // A different session can still have an in-flight prompt while this
         // load replays history, so quarantine only the loading session.
         const loadingThisSession =
-          Option.isSome(gate) &&
-          gate.value.active &&
-          notification.sessionId === gate.value.sessionId;
-        if (
-          loadingThisSession &&
-          sessionUpdateCountsAsLoadReplayActivity(notification, gate.value.sessionId)
-        ) {
-          const lastActivityAtMillis = yield* Clock.currentTimeMillis;
-          yield* Ref.set(
-            sessionLoadGateRef,
-            Option.some({
-              ...gate.value,
-              lastActivityAtMillis,
-            }),
+          Option.isSome(gate) && notification.sessionId === gate.value.sessionId;
+        if (loadingThisSession && sessionUpdateCountsAsLoadReplayActivity(notification)) {
+          const lastActivityAtNanos = yield* Clock.monotonicTimeNanos;
+          yield* Ref.update(sessionLoadGateRef, (current) =>
+            Option.isSome(current) && current.value.sessionId === notification.sessionId
+              ? Option.some({ ...current.value, lastActivityAtNanos })
+              : current,
           );
         }
         if (sessionUpdateIsReplay(notification)) {
@@ -2077,42 +2029,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     connectorServerNames: ReadonlySet<string>,
   ): Effect.fn.Return<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError> {
     const current = yield* getStartedState;
-    const meta = sessionSetupResult._meta;
-    const syntheticReplayIdle =
-      meta !== null &&
-      typeof meta === "object" &&
-      !Array.isArray(meta) &&
-      (meta as { readonly t3SessionLoadReady?: unknown }).t3SessionLoadReady === "replay_idle";
-    const extractedModelConfigId = extractModelConfigId(sessionSetupResult);
-    const nextModelConfigId =
-      extractedModelConfigId ?? (syntheticReplayIdle ? current.modelConfigId : undefined);
-    const nextModeState = parseSessionModeState(sessionSetupResult);
-    if (nextModeState !== undefined) {
-      yield* Ref.set(modeStateRef, nextModeState);
-    } else if (!syntheticReplayIdle) {
-      yield* Ref.set(modeStateRef, undefined);
-    }
-    // Synthetic replay-idle load responses only carry initialize model/mode
-    // meta; preserve live configOptions so setConfigOption still validates.
-    if (
-      sessionSetupResult.configOptions !== undefined &&
-      sessionSetupResult.configOptions !== null
-    ) {
-      yield* SubscriptionRef.set(
-        configOptionsRef,
-        sessionConfigOptionsFromSetup(sessionSetupResult),
-      );
-    } else if (!syntheticReplayIdle) {
-      yield* SubscriptionRef.set(
-        configOptionsRef,
-        sessionConfigOptionsFromSetup(sessionSetupResult),
-      );
-    }
+    yield* Ref.set(modeStateRef, parseSessionModeState(sessionSetupResult));
+    yield* SubscriptionRef.set(configOptionsRef, sessionConfigOptionsFromSetup(sessionSetupResult));
     const nextState = {
       sessionId,
       initializeResult: current.initializeResult,
       sessionSetupResult,
-      modelConfigId: nextModelConfigId,
+      modelConfigId: extractModelConfigId(sessionSetupResult),
       connectorServerNames,
       acceptsHttpMcpServers: acceptsHttpMcpServers(
         current.initializeResult,
@@ -2125,218 +2048,67 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     return nextState;
   });
 
-  const cancelLateSessionLoad = Ref.getAndSet(lateSessionLoadRef, Option.none()).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.void,
-        onSome: (late) => Fiber.interrupt(late.response),
-      }),
-    ),
-    Effect.asVoid,
-  );
-
-  // Adopts the agent's real session/load response after a replay-idle start.
-  // Anything that changed the session or its configuration in between is newer
-  // than this response, so the response is dropped instead of applied.
-  const followLateSessionLoad = Effect.fn("AcpSessionRuntime.followLateSessionLoad")(function* (
-    started: AcpStartedState,
-    // Notifications counted after this baseline are newer than the response.
-    provisionalChangeCount?: number,
-  ) {
-    const late = yield* Ref.get(lateSessionLoadRef);
-    if (Option.isNone(late) || late.value.provisional !== started.sessionSetupResult) {
-      return;
-    }
-    const { payload, response: lateFiber } = late.value;
-    const provisionalConfigOptions = yield* SubscriptionRef.get(configOptionsRef);
-    const provisionalModeState = yield* Ref.get(modeStateRef);
-    const baselineChangeCount = provisionalChangeCount ?? (yield* Ref.get(sessionChangeCountRef));
-    const adoptLateResponse = Effect.fn("AcpSessionRuntime.adoptLateSessionLoad")(function* (
-      response: EffectAcpSchema.LoadSessionResponse,
-    ) {
-      const current = yield* Ref.get(lateSessionLoadRef);
-      const startState = yield* Ref.get(startStateRef);
-      if (
-        Option.isNone(current) ||
-        current.value.response !== lateFiber ||
-        startState._tag !== "Started" ||
-        startState.result !== started ||
-        (yield* Ref.get(stoppingRef)) ||
-        (yield* SubscriptionRef.get(configOptionsRef)) !== provisionalConfigOptions ||
-        (yield* Ref.get(modeStateRef)) !== provisionalModeState ||
-        (yield* Ref.get(sessionChangeCountRef)) !== baselineChangeCount
-      ) {
-        return;
-      }
-      yield* Ref.set(lateSessionLoadRef, Option.none());
-      const result = {
-        ...started,
-        sessionSetupResult: response,
-        modelConfigId: extractModelConfigId(response) ?? started.modelConfigId,
-      };
-      yield* Ref.set(startStateRef, { _tag: "Started", result });
-      const modeState = parseSessionModeState(response);
-      if (modeState !== undefined) {
-        yield* Ref.set(modeStateRef, modeState);
-      }
-      if (response.configOptions != null) {
-        yield* processSessionUpdate({
-          sessionId: started.sessionId,
-          update: { sessionUpdate: "config_option_update", configOptions: response.configOptions },
-        });
-      } else if (modeState !== undefined) {
-        yield* processSessionUpdate({
-          sessionId: started.sessionId,
-          update: { sessionUpdate: "current_mode_update", currentModeId: modeState.currentModeId },
-        });
-      }
-      yield* Queue.offer(eventQueue, { _tag: "SessionSetupAdopted", result });
-    });
-    yield* Fiber.join(lateFiber).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () =>
-            Effect.fail(
-              new EffectAcpErrors.AcpTransportError({
-                operation: "call-rpc",
-                method: "session/load",
-                detail: "session/load timed out after replay idle",
-                cause: undefined,
-              }),
-            ),
-          onSome: (response) =>
-            notificationSemaphore.withPermit(adoptLateResponse(response)).pipe(
-              Effect.andThen(
-                logRequest({
-                  method: "session/load",
-                  payload,
-                  status: "succeeded",
-                  result: response,
-                }),
-              ),
-            ),
-        }),
-      ),
-      // Supersession and shutdown interrupt the request; only a real failure
-      // or timeout is worth a failed log.
-      Effect.onError((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.void
-          : logRequest({ method: "session/load", payload, status: "failed", cause }),
-      ),
-      Effect.ignore,
-      Effect.forkIn(runtimeScope),
-    );
-  });
-
-  const runLoadSessionWithReplayIdle = (
+  const runLoadSession = (
     loadPayload: EffectAcpSchema.LoadSessionRequest,
-    initializeResult: EffectAcpSchema.InitializeResponse,
   ): Effect.Effect<EffectAcpSchema.LoadSessionResponse, EffectAcpErrors.AcpError> =>
     sessionLoadSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const sessionLoadTimeout = Duration.fromInputUnsafe(
-          options.sessionLoadTimeout ?? defaultSessionLoadTimeout,
-        );
-        const sessionLoadReplayIdleGap = Duration.fromInputUnsafe(
-          options.sessionLoadReplayIdleGap ?? defaultSessionLoadReplayIdleGap,
-        );
-
         yield* Ref.set(
           sessionLoadGateRef,
           Option.some({
-            active: true,
             sessionId: loadPayload.sessionId,
-            lastActivityAtMillis: undefined,
-            idleGap: sessionLoadReplayIdleGap,
-            initializeResult,
+            lastActivityAtNanos: yield* Clock.monotonicTimeNanos,
           }),
         );
-
-        yield* cancelLateSessionLoad;
-        return yield* Effect.gen(function* () {
-          yield* logRequest({
-            method: "session/load",
-            payload: loadPayload,
-            status: "started",
-          });
-
-          // Forked so a replay-idle win leaves the request running; the timeout
-          // still bounds it and the runtime scope cancels it on shutdown.
-          const responseFiber = yield* acp.agent
-            .loadSession(loadPayload)
-            .pipe(Effect.timeoutOption(sessionLoadTimeout), Effect.forkIn(runtimeScope));
-          const awaitResponse = Fiber.join(responseFiber).pipe(
-            Effect.map(Option.map((response) => ({ response, provisional: false }))),
-          );
-          const loadOrReplayIdle =
-            options.sessionLoadReplayIdleReadiness === true
-              ? Effect.gen(function* () {
-                  const idleFiber = yield* waitForSessionLoadReplayIdle({
-                    gateRef: sessionLoadGateRef,
-                  }).pipe(Effect.forkIn(runtimeScope));
-                  return yield* Effect.raceFirst(
-                    awaitResponse,
-                    Fiber.join(idleFiber).pipe(
-                      Effect.map((response) => Option.some({ response, provisional: true })),
-                    ),
-                  ).pipe(Effect.ensuring(Fiber.interrupt(idleFiber).pipe(Effect.ignore)));
-                })
-              : awaitResponse;
-          const loaded = yield* loadOrReplayIdle.pipe(
-            Effect.timeoutOption(sessionLoadTimeout),
-            Effect.flatMap((result) =>
-              Effect.fromOption(
-                Option.flatten(result),
-                () =>
-                  new EffectAcpErrors.AcpTransportError({
-                    operation: "call-rpc",
-                    method: "session/load",
-                    detail: "session/load timed out waiting for RPC response or replay idle gap",
-                    cause: undefined,
-                  }),
+        yield* logRequest({ method: "session/load", payload: loadPayload, status: "started" });
+        // A long history can take longer than the deadline to replay, so the deadline counts from
+        // the last replayed update, not from the request.
+        const replayWentIdle = Effect.gen(function* () {
+          while (true) {
+            const gate = yield* Ref.get(sessionLoadGateRef);
+            if (Option.isNone(gate)) return yield* Effect.never;
+            const idleUntil =
+              gate.value.lastActivityAtNanos + Duration.toNanosUnsafe(startupRequestTimeout);
+            const now = yield* Clock.monotonicTimeNanos;
+            if (now >= idleUntil) return;
+            yield* Effect.sleep(Duration.nanos(idleUntil - now));
+          }
+        });
+        const response = yield* Effect.raceFirst(
+          acp.agent.loadSession(loadPayload),
+          replayWentIdle.pipe(
+            Effect.andThen(
+              Effect.fail(
+                new EffectAcpErrors.AcpTransportError({
+                  operation: "call-rpc",
+                  method: "session/load",
+                  detail: "session/load timed out waiting for RPC response or replay idle gap",
+                  cause: undefined,
+                }),
               ),
             ),
-            Effect.onExit((exit) =>
-              Exit.isSuccess(exit) && exit.value.provisional
-                ? Effect.void
-                : Fiber.interrupt(responseFiber).pipe(Effect.ignore),
-            ),
-            Effect.tap(({ response }) =>
-              logRequest({
-                method: "session/load",
-                payload: loadPayload,
-                status: "succeeded",
-                result: response,
-              }),
-            ),
-            Effect.onError((cause) =>
-              logRequest({
-                method: "session/load",
-                payload: loadPayload,
-                status: "failed",
-                cause,
-              }),
-            ),
-          );
-
-          const gate = yield* Ref.get(sessionLoadGateRef);
-          const candidateConfigOptions = Option.isSome(gate)
-            ? gate.value.candidateConfigOptions
-            : undefined;
-          const response =
-            loaded.response.configOptions == null && candidateConfigOptions !== undefined
-              ? { ...loaded.response, configOptions: candidateConfigOptions }
-              : loaded.response;
-          if (loaded.provisional) {
-            yield* Ref.set(
-              lateSessionLoadRef,
-              Option.some({ payload: loadPayload, provisional: response, response: responseFiber }),
-            );
-          }
-          return response;
-        }).pipe(Effect.ensuring(Ref.set(sessionLoadGateRef, Option.none())));
-      }),
+          ),
+        ).pipe(
+          Effect.tap((result) =>
+            logRequest({
+              method: "session/load",
+              payload: loadPayload,
+              status: "succeeded",
+              result,
+            }),
+          ),
+          Effect.onError((cause) =>
+            logRequest({ method: "session/load", payload: loadPayload, status: "failed", cause }),
+          ),
+        );
+        const gate = yield* Ref.get(sessionLoadGateRef);
+        const candidateConfigOptions = Option.isSome(gate)
+          ? gate.value.candidateConfigOptions
+          : undefined;
+        return response.configOptions == null && candidateConfigOptions !== undefined
+          ? { ...response, configOptions: candidateConfigOptions }
+          : response;
+      }).pipe(Effect.ensuring(Ref.set(sessionLoadGateRef, Option.none()))),
     );
 
   // SCIENT-FORK:START — confirmed config writes run through their owned module.
@@ -2381,8 +2153,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 ? options.configOptionTransport(configId)
                 : (options.configOptionTransport ?? "request");
             if (configOptionTransport === "request-confirmed") {
-              // A confirmed write is newer than a late session/load response too.
-              return runLoggedSessionWrite(
+              return runLoggedRequest(
                 "session/set_config_option",
                 requestPayload,
                 configWrites.confirm(requestPayload, configId, value),
@@ -2401,7 +2172,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             // handled before this fiber resumes. The result then stays out.
             return Ref.get(configOptionUpdates).pipe(
               Effect.flatMap((updatesBefore) =>
-                runLoggedSessionWrite(
+                runLoggedRequest(
                   "session/set_config_option",
                   requestPayload,
                   acp.agent.setSessionConfigOption(requestPayload),
@@ -2648,7 +2419,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...additionalDirectories,
             mcpServers,
           } satisfies EffectAcpSchema.LoadSessionRequest;
-          sessionSetupResult = yield* runLoadSessionWithReplayIdle(loadPayload, initializeResult);
+          sessionSetupResult = yield* runLoadSession(loadPayload);
         } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
           const resumePayload = {
             sessionId,
@@ -2744,14 +2515,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                       return yield* error.value;
                     }
                     yield* Ref.set(startStateRef, { _tag: "Started", result });
-                    const changeCountBeforeMetadata = yield* Ref.get(sessionChangeCountRef);
                     const metadata = yield* Ref.getAndSet(startupMetadataRef, []);
                     for (const notification of metadata) {
                       if (notification.sessionId === result.sessionId) {
                         yield* processSessionUpdate(notification);
                       }
                     }
-                    yield* followLateSessionLoad(result, changeCountBeforeMetadata);
                     yield* Deferred.succeed(deferred, result);
                   }),
                 ),
@@ -2983,7 +2752,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     // SCIENT-FORK:END
     newSession: (activationOptions) =>
       start.pipe(
-        Effect.tap(() => cancelLateSessionLoad),
         Effect.flatMap(
           Effect.fnUntraced(function* (started) {
             const mcpServers = yield* sessionMcpServers(
@@ -3022,10 +2790,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
               ...sessionSetupFields(started.initializeResult),
               mcpServers,
             } satisfies EffectAcpSchema.LoadSessionRequest;
-            const response = yield* runLoadSessionWithReplayIdle(
-              requestPayload,
-              started.initializeResult,
-            );
+            const response = yield* runLoadSession(requestPayload);
             return yield* adoptSession(
               sessionId,
               response,
@@ -3033,11 +2798,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             );
           }),
         ),
-        Effect.tap((started) => followLateSessionLoad(started)),
       ),
     resumeSession: (sessionId, activationOptions) =>
       start.pipe(
-        Effect.tap(() => cancelLateSessionLoad),
         Effect.flatMap(
           Effect.fnUntraced(function* (started) {
             const mcpServers = yield* sessionMcpServers(
@@ -3065,7 +2828,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     forkSession: (sessionId, activationOptions, meta) =>
       start.pipe(
-        Effect.tap(() => cancelLateSessionLoad),
         Effect.flatMap(
           Effect.fnUntraced(function* (started) {
             const mcpServers = yield* sessionMcpServers(
@@ -3352,11 +3114,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       if (modeConfigOption === undefined && modeState !== undefined) {
         const started = yield* getStartedState;
         const payload = { sessionId: started.sessionId, modeId };
-        yield* runLoggedSessionWrite(
-          "session/set_mode",
-          payload,
-          acp.agent.setSessionMode(payload),
-        );
+        yield* runLoggedRequest("session/set_mode", payload, acp.agent.setSessionMode(payload));
         yield* updateCurrentModeId(modeId);
         return {} satisfies EffectAcpSchema.SetSessionModeResponse;
       }
@@ -3377,11 +3135,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             modelId,
             ...(meta === undefined ? {} : { _meta: meta }),
           };
-          return runLoggedSessionWrite(
-            "session/set_model",
-            payload,
-            acp.agent.setSessionModel(payload),
-          );
+          return runLoggedRequest("session/set_model", payload, acp.agent.setSessionModel(payload));
         }),
       ),
     setConfigOption,

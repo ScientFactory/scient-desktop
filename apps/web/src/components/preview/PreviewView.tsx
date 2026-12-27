@@ -150,6 +150,7 @@ import { recordSiteVisit } from "~/scient/browser/browserShortcuts";
 import { useShowPreviewStartPage } from "~/scient/multiWindow/previewTabShown";
 import { parseUrl } from "@t3tools/shared/url";
 // SCIENT-FORK:END
+import { isEditableFocused } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useEnvironmentMachine } from "~/state/environments";
 import { isHiddenFromPanel } from "./agentOpenedPreviews";
@@ -439,7 +440,11 @@ export function PreviewView({
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START — Scient: answers with the profile the page opened in, or null if it didn't.
-  const navigateToResolvedUrl = async (resolvedUrl: string, profileId?: string) => {
+  const navigateToResolvedUrl = async (
+    resolvedUrl: string,
+    profileId?: string,
+    keepEditableFocus = false,
+  ) => {
     if (isServerTab && serverSurfaceRef.current) {
       if (serverInputDisabled) return null;
       serverSurfaceRef.current.navigate(resolvedUrl);
@@ -449,7 +454,9 @@ export function PreviewView({
     if (runtimeTabId && previewBridge) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
-      focusPreviewPage(runtimeTabId);
+      // A clicked card unmounts and focus recovery lands in the address field, so there a
+      // focused field does not mean the user is typing.
+      if (!keepEditableFocus || !isEditableFocused()) focusPreviewPage(runtimeTabId);
       return activeProfileId;
     }
     const openPanel = startPanelOpen();
@@ -485,7 +492,7 @@ export function PreviewView({
         /^[a-z][a-z\d+.-]*:\/\//i.test(next.trim()) ? null : { url: resolved, text: next.trim() },
       );
       // SCIENT-FORK:END
-      const openedIn = await navigateToResolvedUrl(resolved, profileId);
+      const openedIn = await navigateToResolvedUrl(resolved, profileId, true);
       if (openedIn) countSiteVisit(resolved, openedIn);
     } catch (error) {
       // SCIENT-FORK:START — Scient Browser: the tab's own page explains a site that didn't load.

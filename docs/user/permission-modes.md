@@ -129,6 +129,10 @@ providers cannot support every mode exactly and fall back to asking. The labels
 above describe the behavior Scient requests; a provider can still ask for an
 additional approval when its own safety rules require one.
 
+If Claude stops because a rule or its own review blocked an action, the thread shows
+**Needs you** until you open it. A delegated thread sends the reason to its parent.
+A refusal by your own hook or a file path rule appears as a failed tool call.
+
 Codex, for example, translates the mode into its approval policy and sandbox level.
 
 Kiro offers only **Supervised** and **Full access**. In **Supervised** Kiro also asks you to

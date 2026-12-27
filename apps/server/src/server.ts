@@ -1362,7 +1362,10 @@ export const layerMakeRoutes = Layer.mergeAll(
   // SCIENT-FORK: one provide for both keeps this pipe within its 20 typed steps.
   Layer.provide(
     Layer.mergeAll(
-      ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate)),
+      ServerSelfUpdate.layer.pipe(
+        Layer.provide(layerDesktopAppUpdate),
+        Layer.provideMerge(ServerSelfUpdate.layerRefusedUpdates),
+      ),
       ProviderMaintenanceRunner.layer,
     ),
   ),

@@ -170,7 +170,7 @@ export function ReadOnlyThreadTimeline(props: {
         </SideThreadsOpenContext>
         {/* SCIENT-FORK:START — Scient's reading end replaces the shared Scroll to end button. */}
         {follow.showScrollToBottom ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center">
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex select-none justify-center">
             <Button
               onPointerDown={(event) => event.preventDefault()}
               onClick={scrollToEnd}

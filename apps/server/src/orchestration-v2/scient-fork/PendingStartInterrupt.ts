@@ -28,6 +28,8 @@ export const PendingStartInterruptRequest = Schema.Struct({
   expectedAttemptId: RunAttemptId,
   providerSessionId: ProviderSessionId,
   providerThreadId: ProviderThreadId,
+  retainedTurnId: Schema.optional(ProviderTurnId),
+  keepDelegatedTasks: Schema.optional(Schema.Literal(true)),
 });
 
 type PendingStartInterruptOwner = Omit<typeof PendingStartInterruptRequest.Type, "type">;
@@ -121,7 +123,13 @@ const isProviderRunInterruptError = Schema.is(ProviderRunInterruptError);
 
 export type InterruptPendingStart = (
   input: PendingStartInterruptOwner & { readonly threadId: ThreadId },
-) => Effect.Effect<Option.Option<ProviderTurnId>, ProviderRunInterruptError>;
+) => Effect.Effect<
+  Option.Option<{
+    readonly kind: "retained" | "interrupted";
+    readonly providerTurnId: ProviderTurnId;
+  }>,
+  ProviderRunInterruptError
+>;
 
 interface ImmediateInterrupt {
   readonly turnId: ProviderTurnId;
@@ -173,7 +181,8 @@ export const makeInterruptPendingStart =
         "providerThreads",
         "providerTurns",
       ]);
-      if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) return;
+      // Archive commits this Stop before detaching the same session.
+      if (projection.thread.deletedAt !== null) return;
       const run = projection.runs.find((candidate) => candidate.id === input.runId);
       if (
         run === undefined ||
@@ -208,8 +217,7 @@ export const makeInterruptPendingStart =
         root.status !== run.status ||
         thread.appThreadId !== input.threadId ||
         thread.providerInstanceId !== run.providerInstanceId ||
-        thread.providerSessionId !== input.providerSessionId ||
-        (thread.lastRunOrdinal !== null && thread.lastRunOrdinal > run.ordinal)
+        thread.providerSessionId !== input.providerSessionId
       )
         return;
       const turn = projection.providerTurns.findLast(
@@ -219,7 +227,25 @@ export const makeInterruptPendingStart =
           candidate.providerThreadId === thread.id &&
           (attempt.providerTurnId === null || candidate.id === attempt.providerTurnId),
       );
-      // A declined start has no receipt. A settled run must match its native turn.
+      // A follow-up can claim the thread while its launch waits behind Stop. After
+      // a declined start, only a newer native receipt displaces the retained turn.
+      if (
+        input.retainedTurnId !== undefined &&
+        run.status === "interrupted" &&
+        attempt.status === "interrupted" &&
+        attempt.providerTurnId === null &&
+        root.providerTurnId === null &&
+        turn === undefined &&
+        !projection.providerTurns.some(
+          (candidate) => candidate.runAttemptId === attempt.id || candidate.nodeId === root.id,
+        )
+      ) {
+        const retained = projection.providerTurns.findLast(
+          (candidate) => candidate.providerThreadId === thread.id,
+        );
+        return retained?.id === input.retainedTurnId ? retained : undefined;
+      }
+      if (thread.lastRunOrdinal !== null && thread.lastRunOrdinal > run.ordinal) return;
       if (run.status !== "running") return turn?.status === attempt.status ? turn : undefined;
       if (turn === undefined)
         return yield* new ProviderRunInterruptError({
@@ -233,6 +259,9 @@ export const makeInterruptPendingStart =
       const turn = yield* ownedTurn;
       if (turn === undefined) return Option.none();
       const turnId = turn.id;
+      if (turn.runAttemptId !== input.expectedAttemptId)
+        return Option.some({ kind: "retained" as const, providerTurnId: turnId });
+      const interrupted = Option.some({ kind: "interrupted" as const, providerTurnId: turnId });
       const immediate = Option.getOrUndefined(
         yield* Cache.getOption(deps.immediate, input.expectedAttemptId),
       );
@@ -250,8 +279,7 @@ export const makeInterruptPendingStart =
         );
         const confirmed = yield* ownedTurn;
         if (confirmed?.id !== turnId) return Option.none();
-        if (confirmed.status !== "running" && Option.contains(stopped, true))
-          return Option.some(turnId);
+        if (confirmed.status !== "running" && Option.contains(stopped, true)) return interrupted;
       }
       // Like ordinary Stop, reach the adapter even for a settled turn if native
       // background cleanup failed, timed out, or has no recorded response.
@@ -271,7 +299,7 @@ export const makeInterruptPendingStart =
             }),
         ),
       );
-      return Option.some(turnId);
+      return interrupted;
     }).pipe(
       Effect.tap(() => Cache.invalidate(deps.immediate, input.expectedAttemptId)),
       Effect.mapError((cause) =>

@@ -50,6 +50,7 @@ export function CitationActionBar({
   /** Reads the reply aloud from the selection's start. */
   readonly onReadFromHere?: (() => void) | undefined;
   readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
+  readonly "data-assistant-selection-menu"?: string;
   /** The "Ask in chat" button, for a surface that forwards its shortcut. */
   readonly askInChatRef?: Ref<HTMLButtonElement> | undefined;
 } & Pick<ComponentPropsWithRef<"div">, "onBlur" | "onKeyUp" | "tabIndex">) {
@@ -79,6 +80,7 @@ export function CitationActionBar({
     <div
       ref={ref}
       role="group"
+      data-assistant-selection-menu={props["data-assistant-selection-menu"]}
       aria-label={gt`Ask about this selection`}
       data-writing-menu-owner={props.ownerId}
       data-pdf-ask-in-chat={props.pdf ? "" : undefined}

@@ -102,11 +102,15 @@ export function initialAnswers(
   return answers;
 }
 
-/** The input for `settings` and `keys`. Untouched keys are left as they are. */
+/**
+ * The input for `settings` and `keys`. Untouched keys are left as they are. An emptied answer
+ * to one of `saved` (a connector's settings that have a value) is sent empty, which clears it.
+ */
 export function setupInput(
   fields: ReadonlyArray<LocalBundleField>,
   answers: Readonly<Record<string, SetupAnswer>>,
   resolve: MessageResolver,
+  saved?: ReadonlySet<string>,
 ): { readonly settings: LocalBundleSettingsInput; readonly keys: LocalKeysInput } | string {
   const settings: Record<string, string | number | boolean | ReadonlyArray<string>> = {};
   const keys: Record<string, LocalKeysInput[string]> = {};
@@ -119,7 +123,10 @@ export function setupInput(
       continue;
     }
     const { value } = answer;
-    if (value === "") continue;
+    if (value === "") {
+      if (saved?.has(field.key)) settings[field.key] = "";
+      continue;
+    }
     if (typeof value === "boolean") settings[field.key] = value;
     else if (field.type === "number") {
       const number = Number(value);
@@ -291,7 +298,14 @@ export function LocalSetupDialog({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const save = async () => {
-    const input = setupInput(fields, answers, messages);
+    const input = setupInput(
+      fields,
+      answers,
+      messages,
+      new Set(
+        connector.local.setup.flatMap((item) => (item.value === undefined ? [] : [item.field.key])),
+      ),
+    );
     if (typeof input === "string") return setError(input);
     setSaving(true);
     const result = await update({

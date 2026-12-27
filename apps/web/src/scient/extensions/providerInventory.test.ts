@@ -60,6 +60,7 @@ describe("page-owned provider inventory", () => {
       publish: output.publish,
       read: async (input) => {
         expect(input.workspaceSnapshotsOnDemand).toBe(false);
+        expect(input.omitProviders).toBe(false);
         expect(input.fresh).toBeUndefined();
         expect(input.refreshModels).toBe(false);
         expect(input.refreshManagedRuntimeCatalog).toBe(false);
