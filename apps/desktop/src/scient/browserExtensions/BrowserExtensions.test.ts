@@ -7,9 +7,11 @@ import type * as Electron from "electron";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { makeBrowserExtensions } from "./BrowserExtensions.ts";
-import { DARK_READER, type CatalogExtension } from "./catalog.ts";
 import type { ChromeApi } from "./chromeApi.ts";
-import { checkedManifest, installPackage, removeFolder } from "./package.ts";
+import { openCrx } from "./crx.ts";
+import { installPackage, removeFolder } from "./package.ts";
+import { mayHave } from "./permissions.ts";
+import { compareVersions, storeVersions } from "./store.ts";
 
 /** A stored (uncompressed) zip, as small as one can be. */
 function zip(files: Record<string, string>) {
@@ -54,25 +56,57 @@ function zip(files: Record<string, string>) {
   return Buffer.concat([...local, directory, Buffer.from("PK\x05\x06"), end]);
 }
 
-const manifest = {
-  version: "1.0",
-  permissions: ["storage"],
-  host_permissions: ["*://*/*"],
+const sha256 = (data: Buffer) => NodeCrypto.createHash("sha256").update(data).digest();
+const makeKey = () => {
+  const pair = NodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  return { ...pair, der: pair.publicKey.export({ format: "der", type: "spki" }) };
 };
-const entry = (archive: Buffer): CatalogExtension => ({
-  ...DARK_READER,
+const key = makeKey();
+const idOf = (der: Buffer) =>
+  [...sha256(der).subarray(0, 16)]
+    .map((byte) => String.fromCharCode(97 + (byte >> 4), 97 + (byte & 15)))
+    .join("");
+const id = idOf(key.der);
+
+const varint = (value: number): number[] =>
+  value < 128 ? [value] : [(value % 128) + 128, ...varint(Math.floor(value / 128))];
+const part = (number: number, data: Buffer) =>
+  Buffer.concat([Buffer.from([...varint(number * 8 + 2), ...varint(data.length)]), data]);
+/** A package as the Chrome Web Store signs one: named after `named`, signed by `signer`. */
+function pack(archive: Buffer, { named = key.der, signer = key } = {}) {
+  const signedData = part(1, sha256(named).subarray(0, 16));
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(signedData.length);
+  const signature = NodeCrypto.sign(
+    "sha256",
+    Buffer.concat([Buffer.from("CRX3 SignedData\0"), size, signedData, archive]),
+    signer.privateKey,
+  );
+  const proof = part(2, Buffer.concat([part(1, signer.der), part(2, signature)]));
+  const header = Buffer.concat([proof, part(10_000, signedData)]);
+  const start = Buffer.alloc(12);
+  start.write("Cr24", "latin1");
+  start.writeUInt32LE(3, 4);
+  start.writeUInt32LE(header.length, 8);
+  return Buffer.concat([start, header, archive]);
+}
+
+const manifest = {
+  manifest_version: 3,
+  name: "__MSG_appName__",
+  default_locale: "en",
   version: "1.0",
-  permissions: ["storage"],
-  optionalPermissions: [],
-  package: {
-    url: "https://packages.test/one.zip",
-    bytes: archive.length,
-    sha256: NodeCrypto.createHash("sha256").update(archive).digest("hex"),
-  },
+  content_scripts: [
+    { matches: ["<all_urls>"], js: ["page.js"] },
+    { matches: ["<all_urls>"], js: ["main.js"], world: "MAIN" },
+  ],
+};
+const files = (version: string) => ({
+  "manifest.json": JSON.stringify({ ...manifest, version }),
+  "_locales/en/messages.json": JSON.stringify({ appname: { message: "One" } }),
+  "page.js": "1",
 });
-const good = zip({ "manifest.json": JSON.stringify(manifest), "ui/a.html": "<p>" });
-const extension = entry(good);
-const { id } = extension;
+const good = pack(zip(files("1.0")));
 
 let folder: string;
 beforeEach(async () => {
@@ -80,7 +114,6 @@ beforeEach(async () => {
 });
 afterEach(() => NodeFSP.rm(folder, { recursive: true, force: true }));
 
-const answer = (archive: Buffer) => async () => new Response(new Uint8Array(archive));
 let made = 0;
 const fakeSession = () =>
   ({
@@ -88,32 +121,53 @@ const fakeSession = () =>
     clearStorageData: vi.fn(async () => {}),
   }) as unknown as Electron.Session;
 
-function setUp(options: { load?: () => Promise<void>; archive?: Buffer } = {}) {
-  const loaded = new Map<Electron.Session, Set<string>>();
+/** The store's two answers: what it offers, and that version's package. */
+const store =
+  (offer: () => { version: string; file: Buffer } | undefined, count: () => void) =>
+  async (url: string) => {
+    const now = offer();
+    if (url.includes("response=updatecheck"))
+      return new Response(
+        `<gupdate><app appid="${"a".repeat(32)}" status="error-unknownApplication"/>` +
+          (now
+            ? `<app appid="${id}" status="ok"><updatecheck codebase="https://clients2.googleusercontent.com/crx/${now.version}.crx" status="ok" version="${now.version}"/></app>`
+            : "") +
+          "</gupdate>",
+      );
+    count();
+    return new Response(new Uint8Array(now?.file ?? Buffer.from("no")));
+  };
+
+function setUp(options: { load?: () => Promise<void>; file?: Buffer; version?: string } = {}) {
+  const loaded = new Map<Electron.Session, Map<string, string>>();
   const made: Electron.Session[] = [];
   const cleared: Electron.Session[] = [];
+  const offered: Electron.Session[] = [];
+  const offer = { version: options.version ?? "1.0", file: options.file ?? good };
   const counts = { downloads: 0 };
   const make = () =>
     makeBrowserExtensions({
       stateDir: folder,
       preloadPath: "",
-      catalog: [extension],
-      download: async () => {
-        counts.downloads++;
-        return await answer(options.archive ?? good)();
-      },
+      chromeVersion: "152.0.0.0",
+      recommended: [{ id, name: "Recommended" }],
+      offerStore: (session) => void offered.push(session),
+      download: store(
+        () => offer,
+        () => counts.downloads++,
+      ),
       openPage: () => {},
       onChange: () => {},
       warn: () => {},
       makeApi: async (session) => {
         made.push(session);
-        const here = new Set<string>();
+        const here = new Map<string, string>();
         loaded.set(session, here);
         return {
           load: async (each: string, from: string) => {
             await options.load?.();
-            JSON.parse(await NodeFSP.readFile(NodePath.join(from, "manifest.json"), "utf8"));
-            here.add(each);
+            const read = await NodeFSP.readFile(NodePath.join(from, "manifest.json"), "utf8");
+            here.set(each, (JSON.parse(read) as { version: string }).version);
           },
           unload: (each: string) => void here.delete(each),
           clearStorage: async () => void cleared.push(session),
@@ -127,7 +181,10 @@ function setUp(options: { load?: () => Promise<void>; archive?: Buffer } = {}) {
     make,
     made,
     cleared,
+    offered,
+    offer,
     on: (session: Electron.Session) => loaded.get(session)?.has(id),
+    version: (session: Electron.Session) => loaded.get(session)?.get(id),
     get downloads() {
       return counts.downloads;
     },
@@ -135,18 +192,29 @@ function setUp(options: { load?: () => Promise<void>; archive?: Buffer } = {}) {
 }
 const main = { environmentId: "here", profileId: "default" };
 const other = { environmentId: "here", profileId: "work" };
+const versions = () => NodePath.join(folder, "browser-extensions", id);
 
 it("leaves a profile with nothing on alone, and keeps each profile's own choice", async () => {
   const app = setUp();
   const extensions = app.make();
   const [mainSession, otherSession] = [fakeSession(), fakeSession()];
   await extensions.prepare(mainSession, main);
+  await extensions.prepare(mainSession, main);
   expect(app.made).toEqual([]);
+  expect(app.offered).toEqual([mainSession]);
+  expect(await extensions.list(mainSession, main, undefined)).toEqual([
+    { id, name: "Recommended", status: "absent" },
+  ]);
 
   expect(await extensions.set(mainSession, main, id, "on")).toBe(true);
   await extensions.prepare(otherSession, other);
   expect(app.made).toEqual([mainSession]);
   expect(app.on(mainSession)).toBe(true);
+  // Its own name, from its default language.
+  expect(await extensions.list(mainSession, main, undefined)).toMatchObject([
+    { name: "One", status: "on" },
+  ]);
+  expect(await extensions.added(main)).toEqual([{ id, name: "One", version: "1.0", on: true }]);
   expect(await extensions.list(otherSession, other, undefined)).toMatchObject([
     { status: "absent" },
   ]);
@@ -159,8 +227,10 @@ it("leaves a profile with nothing on alone, and keeps each profile's own choice"
   expect(await next.set(later, main, id, "off")).toBe(true);
   expect(app.on(later)).toBe(false);
   const last = fakeSession();
-  await app.make().prepare(last, main);
+  const again = app.make();
+  await again.prepare(last, main);
   expect(app.on(last)).toBeUndefined();
+  expect(await again.list(last, main, undefined)).toMatchObject([{ name: "One", status: "off" }]);
 });
 
 it("removes an extension that was off with its data, and its package once nobody has it", async () => {
@@ -170,16 +240,15 @@ it("removes an extension that was off with its data, and its package once nobody
   await extensions.set(session, main, id, "on");
   await extensions.set(fakeSession(), other, id, "on");
   await extensions.set(session, main, id, "off");
-  const unpacked = NodePath.join(folder, "browser-extensions", id);
 
   const restarted = app.make();
   const again = fakeSession();
   expect(await restarted.set(again, main, id, "absent")).toBe(true);
   expect(app.on(again)).toBeUndefined();
   expect(again.clearStorageData).toHaveBeenCalledWith({ origin: `chrome-extension://${id}` });
-  await NodeFSP.access(unpacked);
+  await NodeFSP.access(versions());
   await restarted.set(fakeSession(), other, id, "absent");
-  await expect(NodeFSP.access(unpacked)).rejects.toThrow();
+  await expect(NodeFSP.access(versions())).rejects.toThrow();
 });
 
 it("does not stay on when it can't start, and one that was on says so", async () => {
@@ -189,6 +258,10 @@ it("does not stay on when it can't start, and one that was on says so", async ()
   const extensions = app.make();
   expect(await extensions.set(session, main, id, "on")).toBe(false);
   expect(await extensions.list(session, main, undefined)).toMatchObject([{ status: "absent" }]);
+  await expect(NodeFSP.access(versions())).rejects.toThrow();
+  // Nor one the store doesn't have, or an id that isn't one.
+  expect(await extensions.set(session, main, "b".repeat(32), "on")).toBe(false);
+  expect(await extensions.set(session, main, "../x", "on")).toBe(false);
   broken = false;
   expect(await extensions.set(session, main, id, "on")).toBe(true);
   broken = true;
@@ -198,12 +271,11 @@ it("does not stay on when it can't start, and one that was on says so", async ()
   expect(await next.list(later, main, undefined)).toMatchObject([{ status: "on", failed: true }]);
 });
 
-it("fetches a damaged or newly pinned package by itself, once, and removes one offline", async () => {
+it("fetches a damaged package by itself, once, and removes one offline", async () => {
   await setUp().make().set(fakeSession(), main, id, "on");
-  const versions = NodePath.join(folder, "browser-extensions", id);
-  const file = NodePath.join(versions, "1.0", "manifest.json");
+  const file = NodePath.join(versions(), "1.0", "manifest.json");
   await NodeFSP.writeFile(file, "{ broken");
-  const offline = setUp({ archive: Buffer.from("no") });
+  const offline = setUp({ file: Buffer.from("no") });
   const session = fakeSession();
   const extensions = offline.make();
   await extensions.prepare(session, main);
@@ -211,12 +283,13 @@ it("fetches a damaged or newly pinned package by itself, once, and removes one o
   expect(offline.on(session)).toBe(false);
   expect(offline.downloads).toBe(1);
 
-  await NodeFSP.rename(NodePath.join(versions, "1.0"), NodePath.join(versions, "0.9"));
+  // What an interrupted unpacking left is no copy: the package is fetched, and the rest goes.
+  await NodeFSP.rename(NodePath.join(versions(), "1.0"), NodePath.join(versions(), "1.0.aB3"));
   const app = setUp();
   const later = fakeSession();
   await app.make().prepare(later, main);
   expect(app.on(later)).toBe(true);
-  expect(await NodeFSP.readdir(versions)).toEqual(["1.0"]);
+  expect(await NodeFSP.readdir(versions())).toEqual(["1.0", "1.0.json"]);
 
   // Removing needs no connection and starts nothing, whatever state the package is in.
   await NodeFSP.writeFile(file, "{ broken");
@@ -226,6 +299,30 @@ it("fetches a damaged or newly pinned package by itself, once, and removes one o
   expect(await offline.make().set(last, main, id, "absent")).toBe(true);
   expect(offline.on(last)).toBeUndefined();
   await expect(NodeFSP.access(settings)).rejects.toThrow();
+});
+
+it("fetches a newer version beside the one running, and uses it from the next start", async () => {
+  const app = setUp();
+  const session = fakeSession();
+  const extensions = app.make();
+  await extensions.set(session, main, id, "on");
+  await extensions.update();
+  expect(app.downloads).toBe(1);
+
+  Object.assign(app.offer, { version: "1.10", file: pack(zip(files("1.10"))) });
+  await extensions.update();
+  await extensions.update();
+  expect(app.downloads).toBe(2);
+  expect(app.version(session)).toBe("1.0");
+  expect((await NodeFSP.readdir(versions())).sort()).toEqual(
+    ["1.0", "1.0.json", "1.10", "1.10.json"].sort(),
+  );
+
+  const later = fakeSession();
+  await app.make().prepare(later, main);
+  expect(app.version(later)).toBe("1.10");
+  expect((await NodeFSP.readdir(versions())).sort()).toEqual(["1.10", "1.10.json"]);
+  expect([compareVersions("1.10", "1.9"), compareVersions("2", "2.0.0")]).toEqual([1, 0]);
 });
 
 it("holds for the data a Clear keeps for Undo too, and forgets a removed profile", async () => {
@@ -284,21 +381,60 @@ it("opens the page when an extension is slow, and an answer that comes after Off
   expect(slow.on(session)).toBe(false);
 });
 
-it("refuses a package that isn't the checked one, and leaves nothing behind", async () => {
-  const changed = zip({ "manifest.json": JSON.stringify({ ...manifest, permissions: ["tabs"] }) });
-  await expect(installPackage(folder, extension, answer(changed))).rejects.toThrow("checked");
-  await expect(installPackage(folder, entry(changed), answer(changed))).rejects.toThrow("checked");
-  const escaping = zip({ "manifest.json": JSON.stringify(manifest), "../out.js": "1" });
-  await expect(installPackage(folder, entry(escaping), answer(escaping))).rejects.toThrow();
+it("opens only a package signed by the key it is named after, and unpacks it for Electron", async () => {
+  const archive = zip(files("1.0"));
+  const stranger = makeKey();
+  expect(openCrx(good).id).toBe(id);
+  // Another key's signature under this name, a changed file, and something that is no package.
+  expect(() => openCrx(pack(archive, { signer: stranger }))).toThrow("named after");
+  const changed = Buffer.from(good);
+  changed[changed.length - 1]! ^= 1;
+  expect(() => openCrx(changed)).toThrow("does not hold");
+  expect(() => openCrx(archive)).toThrow("Not a Chrome extension package");
+
+  const escaping = zip({ ...files("1.0"), "../out.js": "1" });
+  await expect(installPackage(folder, id, openCrx(pack(escaping)))).rejects.toThrow();
+  const old = zip({ "manifest.json": JSON.stringify({ ...manifest, manifest_version: 2 }) });
+  await expect(installPackage(folder, id, openCrx(pack(old)))).rejects.toThrow("can run");
   expect(await NodeFSP.readdir(folder)).toEqual([]);
 
-  const unpacked = await installPackage(folder, extension, answer(good));
-  expect(JSON.parse(await NodeFSP.readFile(`${unpacked}/manifest.json`, "utf8")).key).toBe(
-    DARK_READER.key,
+  const unpacked = await installPackage(folder, id, openCrx(good));
+  expect(unpacked).toMatchObject({ version: "1.0", name: "One" });
+  const read = JSON.parse(await NodeFSP.readFile(`${unpacked.folder}/manifest.json`, "utf8"));
+  expect(read.key).toBe(key.der.toString("base64"));
+  // The storage script runs first where the extension's own scripts share its world.
+  expect(read.content_scripts.map((each: { js: string[] }) => each.js)).toEqual([
+    ["scient-storage.js", "page.js"],
+    ["main.js"],
+  ]);
+  await NodeFSP.access(`${unpacked.folder}/scient-storage.js`);
+});
+
+it("reads the store's offers by id, and grants only what a manifest names", async () => {
+  const offers = await storeVersions(
+    [id, "a".repeat(32), "not an id"],
+    "152.0.0.0",
+    store(
+      () => ({ version: "2.1", file: good }),
+      () => {},
+    ),
   );
-  expect(() => checkedManifest(extension, JSON.stringify({ ...manifest, version: "2.0" }))).toThrow(
-    "checked",
-  );
+  expect([...offers]).toEqual([
+    [id, { version: "2.1", url: "https://clients2.googleusercontent.com/crx/2.1.crx" }],
+  ]);
+
+  const asks = {
+    permissions: ["storage"],
+    optional_permissions: ["tabs"],
+    host_permissions: ["https://*.example.com/*"],
+    optional_host_permissions: ["*://*/*"],
+  };
+  expect(mayHave(asks, { permissions: ["tabs"], origins: ["https://a.test/*"] })).toBe(true);
+  expect(mayHave(asks, { permissions: ["history"] })).toBe(false);
+  expect(mayHave(asks, { origins: ["file:///*"] })).toBe(false);
+  const narrow = { host_permissions: ["https://*.example.com/*"] };
+  expect(mayHave(narrow, { origins: ["https://www.example.com/*"] })).toBe(true);
+  expect(mayHave(narrow, { origins: ["https://example.com.evil.test/*"] })).toBe(false);
 });
 
 it("finishes a removal that left settings before the extension starts again, or doesn't start", async () => {

@@ -1,14 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- A checked download unpacked into the state folder.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeStreamConsumers from "node:stream/consumers";
 import * as Yauzl from "yauzl";
 
-import type { CatalogExtension } from "./catalog.ts";
+import type { OpenedCrx } from "./crx.ts";
+import { compareVersions } from "./store.ts";
 
-const MAX_FILES = 2_000;
-const MAX_UNPACKED_BYTES = 64 * 1024 * 1024;
+/** Past any extension people use; a package that claims more is refused before it is unpacked. */
+const MAX_FILES = 20_000;
+const MAX_UNPACKED_BYTES = 256 * 1024 * 1024;
 
 /**
  * Windows refuses to move or delete what is open, as a scanner's file may be for a moment. Two
@@ -42,21 +43,52 @@ export async function removeFolder(folder: string) {
   if (found) await deleteFolder(aside);
 }
 
-const entry = (root: string, extension: CatalogExtension) =>
-  NodePath.join(root, extension.id, extension.version);
-
-/** Its folder once it is unpacked and checked, or undefined. */
-export async function installedPackage(root: string, extension: CatalogExtension) {
-  const folder = entry(root, extension);
-  const present = await NodeFSP.access(NodePath.join(folder, "manifest.json")).then(
-    () => true,
-    () => false,
-  );
-  return present ? folder : undefined;
+export interface InstalledPackage {
+  readonly folder: string;
+  readonly version: string;
+  /** Its name as its default language gives it. */
+  readonly name: string;
 }
 
-export const deletePackage = (root: string, extension: CatalogExtension) =>
-  removeFolder(NodePath.join(root, extension.id));
+const VERSION = /^\d+(?:\.\d+){0,3}$/;
+/** Beside each unpacked version, what Scient read from it once. */
+const about = (folder: string) => `${folder}.json`;
+
+/** The newest unpacked copy of an extension, or undefined. */
+export async function installedPackage(
+  root: string,
+  id: string,
+): Promise<InstalledPackage | undefined> {
+  const versions = await NodeFSP.readdir(NodePath.join(root, id)).catch(() => [] as string[]);
+  for (const version of versions
+    .filter((name) => VERSION.test(name))
+    .sort(compareVersions)
+    .reverse()) {
+    const folder = NodePath.join(root, id, version);
+    try {
+      await NodeFSP.access(NodePath.join(folder, "manifest.json"));
+      const { name } = JSON.parse(await NodeFSP.readFile(about(folder), "utf8")) as {
+        name: string;
+      };
+      return { folder, version, name };
+    } catch {
+      // Not a whole copy.
+    }
+  }
+  return undefined;
+}
+
+export const deletePackage = (root: string, id: string) => removeFolder(NodePath.join(root, id));
+
+/** Every copy but one version's: older ones, and what an interrupted unpacking left. */
+export async function deleteOtherVersions(root: string, id: string, keep: string) {
+  const names = await NodeFSP.readdir(NodePath.join(root, id)).catch(() => [] as string[]);
+  for (const name of names)
+    if (name !== keep && name !== `${keep}.json`)
+      await NodeFSP.rm(NodePath.join(root, id, name), { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+}
 
 /** Every file of a zip, refused whole if one would land outside its folder. */
 async function readZip(archive: Buffer) {
@@ -89,63 +121,102 @@ async function readZip(archive: Buffer) {
   return files;
 }
 
-const sameSet = (value: unknown, allowed: ReadonlyArray<string>) =>
-  JSON.stringify([...(Array.isArray(value) ? value : [])].sort()) ===
-  JSON.stringify([...allowed].sort());
+type Manifest = Record<string, unknown>;
 
-/** The package's manifest with its store identity, or a refusal if it isn't the one pinned. */
-export function checkedManifest(extension: CatalogExtension, raw: string): string {
-  const manifest = JSON.parse(raw) as Record<string, unknown>;
-  if (
-    manifest.version !== extension.version ||
-    !sameSet(manifest.permissions, extension.permissions) ||
-    !sameSet(manifest.optional_permissions, extension.optionalPermissions) ||
-    !sameSet(manifest.host_permissions, extension.hosts) ||
-    !sameSet(manifest.optional_host_permissions, [])
-  )
-    throw new Error("The package is not the one Scient checked");
-  return JSON.stringify({ ...manifest, key: extension.key }, null, 2);
+/** A name the manifest gives as `__MSG_key__` is in its default language's messages. */
+function packageName(manifest: Manifest, files: ReadonlyMap<string, Buffer>): string {
+  const name = typeof manifest.name === "string" ? manifest.name : "";
+  const key = /^__MSG_(.+)__$/.exec(name)?.[1]?.toLowerCase();
+  if (!key) return name;
+  try {
+    const locale = typeof manifest.default_locale === "string" ? manifest.default_locale : "en";
+    const text = files.get(`_locales/${locale}/messages.json`)?.toString("utf8") ?? "{}";
+    const messages = JSON.parse(text.replace(/^\uFEFF/, "")) as Record<
+      string,
+      { message?: string }
+    >;
+    const found = Object.entries(messages).find(([each]) => each.toLowerCase() === key)?.[1];
+    return found?.message ?? name;
+  } catch {
+    return name;
+  }
 }
 
-/** Downloads, checks and unpacks the pinned package, in place of any copy or version. */
+/**
+ * Electron has no `chrome.storage.sync` or `.managed`. In an extension's own pages and worker the
+ * library gives them the local area; this does the same in its scripts on web pages, which nothing
+ * else of Scient's reaches. It runs first in each of them.
+ */
+const STORAGE_SCRIPT = `(() => {
+  for (const api of [globalThis.chrome, globalThis.browser]) {
+    const storage = api && api.storage;
+    if (!storage || !storage.local) continue;
+    for (const area of ["sync", "managed"])
+      try {
+        Object.defineProperty(storage, area, { value: storage.local, configurable: true, enumerable: true });
+      } catch {}
+  }
+})();
+`;
+
+/**
+ * The manifest as Scient loads it: with the key that gives the unpacked copy its store id, and the
+ * storage script before the extension's own page scripts. Refuses what isn't a current extension.
+ */
+export function preparedManifest(manifest: Manifest, key: string, storageScript: string): Manifest {
+  if (manifest.manifest_version !== 3 || manifest.theme !== undefined || manifest.app !== undefined)
+    throw new Error("Not an extension this browser can run");
+  if (typeof manifest.version !== "string" || !VERSION.test(manifest.version))
+    throw new Error("The package has no version");
+  const scripts = Array.isArray(manifest.content_scripts) ? manifest.content_scripts : undefined;
+  return {
+    ...manifest,
+    key,
+    ...(scripts
+      ? {
+          content_scripts: scripts.map((entry: { js?: string[]; world?: string }) =>
+            entry.world === "MAIN" || !entry.js?.length
+              ? entry
+              : { ...entry, js: [storageScript, ...entry.js] },
+          ),
+        }
+      : {}),
+  };
+}
+
+/** Unpacks a checked store package beside any other version of it. */
 export async function installPackage(
   root: string,
-  extension: CatalogExtension,
-  download: (url: string) => Promise<Response>,
-): Promise<string> {
-  const response = await download(extension.package.url);
-  if (!response.ok) throw new Error(`The package answered ${response.status}`);
-  if (Number(response.headers.get("content-length") ?? 0) > extension.package.bytes)
-    throw new Error("The package is not the one Scient checked");
-  const archive = Buffer.from(await response.arrayBuffer());
-  const digest = NodeCrypto.createHash("sha256").update(archive).digest("hex");
-  if (digest !== extension.package.sha256)
-    throw new Error("The package is not the one Scient checked");
+  id: string,
+  { key, archive }: OpenedCrx,
+): Promise<InstalledPackage> {
   const files = await readZip(archive);
-  const manifest = files.get("manifest.json");
-  if (!manifest) throw new Error("The package has no manifest");
-  files.set("manifest.json", Buffer.from(checkedManifest(extension, manifest.toString("utf8"))));
+  const raw = files.get("manifest.json");
+  if (!raw) throw new Error("The package has no manifest");
+  const original = JSON.parse(raw.toString("utf8").replace(/^\uFEFF/, "")) as Manifest;
+  let storageScript = "scient-storage.js";
+  while (files.has(storageScript)) storageScript = `scient-${storageScript}`;
+  const manifest = preparedManifest(original, key, storageScript);
+  files.set("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2)));
+  files.set(storageScript, Buffer.from(STORAGE_SCRIPT));
+  const version = manifest.version as string;
+  const name = packageName(original, files) || id;
 
-  const folder = entry(root, extension);
+  const folder = NodePath.join(root, id, version);
   await NodeFSP.mkdir(NodePath.dirname(folder), { recursive: true });
   const staging = await NodeFSP.mkdtemp(`${folder}.`);
   try {
-    for (const [name, content] of files) {
-      const target = NodePath.join(staging, name);
+    for (const [file, content] of files) {
+      const target = NodePath.join(staging, file);
       await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
       await NodeFSP.writeFile(target, content);
     }
     await deleteFolder(folder);
     await moveFolder(staging, folder);
+    await NodeFSP.writeFile(about(folder), JSON.stringify({ name }));
   } catch (error) {
     await deleteFolder(staging).catch(() => undefined);
     throw error;
   }
-  const versions = NodePath.dirname(folder);
-  for (const name of await NodeFSP.readdir(versions))
-    if (name !== extension.version)
-      await NodeFSP.rm(NodePath.join(versions, name), { recursive: true, force: true }).catch(
-        () => undefined,
-      );
-  return folder;
+  return { folder, version, name };
 }

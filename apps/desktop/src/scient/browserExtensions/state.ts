@@ -51,6 +51,15 @@ export function makeExtensionState(stateDir: string) {
       const { [profileId]: _, ...others } = saved[environmentId];
       write({ ...saved, [environmentId]: others });
     },
+    /** The extensions the profile has, on or off. */
+    ids: ({ environmentId, profileId }: ExtensionProfile) =>
+      Object.keys(saved[environmentId]?.[profileId] ?? {}),
+    /** Every extension some profile has. */
+    everyId: () => [
+      ...new Set(
+        Object.values(saved).flatMap((profiles) => Object.values(profiles).flatMap(Object.keys)),
+      ),
+    ],
     /** Whether any profile still has the extension, on or off. */
     used: (id: string) =>
       Object.values(saved).some((profiles) => Object.values(profiles).some((byId) => id in byId)),

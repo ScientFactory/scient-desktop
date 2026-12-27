@@ -12,6 +12,9 @@ import {
   watchPreviewTabs,
   type PreviewTab,
 } from "../multiWindow/previewTabs.ts";
+import { answerWithRules } from "../../preview/sessionWebRequest.ts";
+import { mayHave } from "./permissions.ts";
+import { inExtensionPage, setRequestRules, writeRulesExtension } from "./requestRules.ts";
 import { matchesWindowQuery, splitWindowQuery, type WindowQuery } from "./tabQuery.ts";
 
 type Handler = (event: ExtensionEvent, ...args: never[]) => unknown;
@@ -81,7 +84,9 @@ interface ActionDetails {
 }
 
 export interface ChromeApiHost {
+  readonly stateDir: string;
   readonly preloadPath: string;
+  readonly warn: (message: string, cause: unknown) => void;
   /** Opens a web page as a tab of the same profile, from one of its tabs. */
   readonly openPage: (from: PreviewTab, url: string) => void;
   /** An extension's icon, badge or title changed, or another tab became current. */
@@ -211,8 +216,8 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
 
   const library = new ElectronChromeExtensions({
     session,
-    // Scient decides what an extension may do; nothing beyond its checked package yet.
-    requestPermissions: async () => false,
+    requestPermissions: async (extension: Electron.Extension, request: object) =>
+      mayHave(extension.manifest as Record<string, unknown>, request),
   });
   const { ctx, api } = library as unknown as Internals;
   const { router, store } = ctx;
@@ -363,6 +368,40 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   const dropPreloads = () => {
     for (const type of preloads) session.unregisterPreloadScript(`scient-extension-${type}`);
   };
+  /** Scient's own extension here, while the session's extensions answer its requests. */
+  let rules: { readonly id: string; readonly stop: () => void } | undefined;
+  const added = () => session.extensions.getAllExtensions().filter(({ id }) => id !== rules?.id);
+  const answerRequests = async () => {
+    if (rules) return;
+    const { id } = await session.extensions.loadExtension(await writeRulesExtension(host.stateDir));
+    try {
+      const stop = await answerWithRules(session, async (given) => {
+        await setRequestRules(session, id, given);
+      });
+      rules = { id, stop };
+    } catch (error) {
+      session.extensions.removeExtension(id);
+      throw error;
+    }
+  };
+  const stopAnsweringRequests = () => {
+    if (!rules) return;
+    rules.stop();
+    session.extensions.removeExtension(rules.id);
+    rules = undefined;
+  };
+  /** Before the first extension loads here, and after the last has gone. */
+  const begin = async () => {
+    usePreloads();
+    // Without it the extensions still run; only what they do with requests is lost.
+    await answerRequests().catch((error: unknown) =>
+      host.warn("Extensions can't answer this profile's requests", error),
+    );
+  };
+  const end = () => {
+    dropPreloads();
+    stopAnsweringRequests();
+  };
   const closeOwn = (id: string) => {
     api.browserAction.popup?.destroy();
     api.browserAction.popup = undefined;
@@ -373,14 +412,14 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     /** Loads an unpacked extension; its id must be the expected one. */
     async load(id: string, folder: string) {
       if (session.extensions.getExtension(id)) return;
-      if (session.extensions.getAllExtensions().length === 0) usePreloads();
+      if (added().length === 0) await begin();
       try {
         const loaded = await session.extensions.loadExtension(folder);
         if (loaded.id === id) return;
         session.extensions.removeExtension(loaded.id);
         throw new Error("The package has another identity");
       } catch (error) {
-        if (session.extensions.getAllExtensions().length === 0) dropPreloads();
+        if (added().length === 0) end();
         throw error;
       }
     },
@@ -388,24 +427,21 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       if (!session.extensions.getExtension(id)) return;
       closeOwn(id);
       session.extensions.removeExtension(id);
-      if (session.extensions.getAllExtensions().length === 0) dropPreloads();
+      if (added().length === 0) end();
     },
     /** Its session will not be used again. */
-    dispose: unwatch,
+    dispose() {
+      unwatch();
+      stopAnsweringRequests();
+    },
     /** Empties the storage a loaded extension keeps for itself, from a page of its own. */
     async clearStorage(id: string) {
-      const window = new Electron.BrowserWindow({
-        show: false,
-        webPreferences: { session, sandbox: true, contextIsolation: true },
-      });
-      try {
-        await window.loadURL(`chrome-extension://${id}/manifest.json`);
-        await window.webContents.executeJavaScript(
-          "Promise.all([chrome.storage?.local?.clear(), chrome.storage?.sync?.clear()]).then(() => true)",
-        );
-      } finally {
-        window.destroy();
-      }
+      await inExtensionPage(
+        session,
+        id,
+        "manifest.json",
+        "Promise.all([chrome.storage?.local?.clear(), chrome.storage?.sync?.clear()]).then(() => true)",
+      );
     },
     /** The toolbar button as a tab shows it. */
     async action(id: string, guest?: Electron.WebContents) {
