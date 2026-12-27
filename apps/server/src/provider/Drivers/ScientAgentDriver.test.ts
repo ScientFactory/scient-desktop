@@ -92,6 +92,8 @@ const installAgent = Effect.fn("installAgent")(function* (
   // Read at each launch: the tests share one installed agent.
   const modeFile = NodePath.join(baseDir, "agent-mode");
   NodeFS.writeFileSync(modeFile, mode);
+  // And one folder: a case reads only the launches it made itself.
+  NodeFS.rmSync(marker, { force: true });
   const artifact = {
     ...resolveScientAgentArtifactPolicy({ platform: "darwin", arch: "arm64" })!,
     version: "0.1.0",
