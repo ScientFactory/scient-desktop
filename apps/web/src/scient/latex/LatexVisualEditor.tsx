@@ -300,7 +300,11 @@ import {
   useLatexEditingPresentation,
 } from "./latexEditingTarget";
 import { LatexWritingKeys } from "./latexWritingKeys";
-import { LatexSourcePieceKeys, registerLatexSourcePieceApply } from "./latexSourcePieces";
+import {
+  LatexBlockJoin,
+  LatexSourcePieceKeys,
+  registerLatexSourcePieceApply,
+} from "./latexSourcePieces";
 import { withOccurrenceKeys } from "./latexOccurrenceKeys";
 import { coordinateSketch, drawingPreview, figureSummary } from "./LatexDrawingPreview";
 import { readProtectedBlock } from "./latexReadingBlock";
@@ -6564,6 +6568,7 @@ const baseExtensions = [
   }),
   LatexWritingKeys,
   LatexSourcePieceKeys,
+  LatexBlockJoin,
   StarterKit.configure({
     heading: { levels: [1, 2, 3, 4, 5, 6] },
     codeBlock: false,
