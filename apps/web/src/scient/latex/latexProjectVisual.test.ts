@@ -16,11 +16,14 @@ import {
 } from "./latexProjectVisual";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import { project as projectDocument, walk } from "./latexVisualDocument.testkit";
+import type { JSONContent } from "@tiptap/core";
+import { crlf, project as projectDocument, walk } from "./latexVisualDocument.testkit";
+import { LATEX_PASTE_MARKER, latexClipboardBlocks, latexExactPasteEdit } from "./latexClipboard";
 import {
   invertLatexSourcePatches,
   latexOwnedSourcePatch,
   type LatexOwnedSourcePatch,
+  type LatexSourceEdit,
 } from "./latexSourceEditPlan";
 import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
 import {
@@ -110,6 +113,45 @@ describe("owned physical LaTeX edits", () => {
       chapter.replace("original", "edited"),
     );
     expect(files.get("main.tex")!.contents).toBe(root);
+  });
+
+  it("writes an LF chapter of a CRLF paper with its own line ends", () => {
+    const setup = String.raw`\newcommand{\banner}[2]{{\textbf{#1}\par}{#2\par}}`;
+    const chapter = "\\banner{Title}{Echo}\n\nAlpha.\n";
+    const { assembled, files } = project(
+      crlf(document("\\input{chapter}").replace("\n", () => `\n${setup}\n`)),
+      [["chapter.tex", chapter]],
+    );
+    const { source } = assembled;
+    const write = (change: (blocks: JSONContent[]) => void) => {
+      const { projection, content } = projectDocument(source);
+      change(walk(content));
+      return applyLatexVisualDocumentChange(source, projection, content)!.edit;
+    };
+    const written = (edit: LatexSourceEdit) =>
+      applyDocumentSourcePatches(
+        chapter,
+        expectOnlyEdit(planVisualProjectEdit(assembled, edit, files, "main.tex"), "chapter.tex")
+          .patches,
+      );
+    const text = (value: string) => [{ type: "text", text: value }];
+    const paragraph = write((nodes) => {
+      const fields = nodes.filter((node) => node.attrs?.layout?.kind === "macroField");
+      fields[1]!.content!.push({ type: "paragraph", content: text("More") });
+    });
+    expect(written(paragraph)).toBe(chapter.replace("Echo", "Echo\n\nMore"));
+    // The editor pastes with the line end it reads in the assembled paper.
+    const pasted = "\\textit{kept} % comment\r\nB. ";
+    const typed = write((nodes) => {
+      nodes.find((node) => node.text === "Alpha.")!.text = LATEX_PASTE_MARKER + "Alpha.";
+    });
+    const blocks = latexClipboardBlocks(pasted, source);
+    if (!Array.isArray(blocks)) throw new Error("The pasted text has no blocks");
+    const paste = latexExactPasteEdit(pasted, source, typed, [
+      ...blocks[0]!.content!,
+      ...text(" "),
+    ]);
+    expect(written(paste!)).toBe(chapter.replace("Alpha.", "\\textit{kept} % comment\nB. Alpha."));
   });
 
   it("rejects a replacement crossing physical include owners without partial patches", () => {
