@@ -5,11 +5,22 @@ import { contextBridge, ipcRenderer } from "electron";
 
 import { makeStorePageApi, STORE_ORIGIN } from "./scient/browserExtensions/storePage.ts";
 
+/** A toolbar icon as pictures, sent the way the library sends one. Its name is checked there. */
+const sendIcon = (id: string, details: object) =>
+  ipcRenderer.invoke("crx-msg", id, "browserAction.setIcon", details).then(() => undefined);
+
 if (process.type === "service-worker" || location.href.startsWith("chrome-extension://"))
   contextBridge.executeInMainWorld({
-    func: () => {
+    args: [sendIcon],
+    func: (send: typeof sendIcon) => {
+      type Pixels = ImageData | Record<string, ImageData>;
+      type Icon = { imageData?: Pixels };
       type Api = Record<string, unknown> & {
-        runtime?: { getManifest?: () => { permissions?: unknown } };
+        runtime?: {
+          id?: string;
+          getManifest?: () => { permissions?: unknown; manifest_version?: number };
+        };
+        action?: { setIcon?: (icon: Icon, done?: () => void) => unknown };
       };
       const page = globalThis as unknown as { chrome?: Api; scientFreeze?: typeof Object.freeze };
       if (page.scientFreeze) Object.freeze = page.scientFreeze;
@@ -53,6 +64,39 @@ if (process.type === "service-worker" || location.href.startsWith("chrome-extens
           },
         );
         Object.defineProperty(chrome, name, { value: api, configurable: true, enumerable: true });
+      }
+      // The library drops an icon given as pixels, and the button would be blank. The pixels go as
+      // pictures instead, which it draws.
+      const { action } = chrome;
+      const id = chrome.runtime?.id;
+      const asGiven = action?.setIcon;
+      if (action && asGiven && id && chrome.runtime?.getManifest?.().manifest_version === 3) {
+        const picture = async (pixels: ImageData) => {
+          const canvas = new OffscreenCanvas(pixels.width, pixels.height);
+          canvas.getContext("2d")?.putImageData(pixels, 0, 0);
+          const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+          const text = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+          return `data:image/png;base64,${btoa(text)}`;
+        };
+        action.setIcon = (icon, done) => {
+          const pixels = icon?.imageData;
+          if (!pixels) return asGiven(icon, done);
+          const sent = (async () => {
+            const imageData =
+              pixels instanceof ImageData
+                ? await picture(pixels)
+                : Object.fromEntries(
+                    await Promise.all(
+                      Object.entries(pixels).map(
+                        async ([size, each]) => [size, await picture(each)] as const,
+                      ),
+                    ),
+                  );
+            await send(id, { ...icon, imageData });
+          })();
+          if (typeof done !== "function") return sent;
+          void sent.then(done, () => done());
+        };
       }
       // Each API stays the one it is now. When another extension loads, Chromium gives every open
       // page and worker its own again, which know nothing of Scient's tabs; it can't replace

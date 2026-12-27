@@ -636,9 +636,11 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       if (!details) return undefined;
       const { tabs: byTab, ...shared } = details;
       const { title, text, color } = { ...shared, ...(guest && byTab[guest.id]) };
-      const image = api.browserAction.handleCRXRequest({
-        url: `crx://extension-icon/${id}/32/2?tabId=${guest?.id ?? ""}`,
-      });
+      const drawn = (tab: number | "") =>
+        api.browserAction.handleCRXRequest({ url: `crx://extension-icon/${id}/32/2?tabId=${tab}` });
+      // A tab's own icon that can't be drawn leaves the one every tab has.
+      const own = drawn(guest?.id ?? "");
+      const image = own.ok ? own : drawn("");
       const icon = image.ok ? Buffer.from(await image.arrayBuffer()).toString("base64") : undefined;
       const badgeColor = cssColor(color);
       return {

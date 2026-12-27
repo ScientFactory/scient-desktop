@@ -38,6 +38,9 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
   a database that lost some of its files would break the extension when it is added again.
   What stayed is deleted when the extension is next added, before it starts; if it still can't be,
   adding it fails and says so.
+- A toolbar icon an extension draws itself (`action.setIcon` with `imageData`, as Adblock Plus does
+  on every tab) is sent to the library as pictures: the library drops the pixels, and the button
+  would be blank. A tab's own icon that still can't be drawn shows the one every tab has.
 - A page of an extension that Scient opens for its own work (clearing storage, setting rules) gets
   ten seconds. An extension whose process crashed never answers.
 
