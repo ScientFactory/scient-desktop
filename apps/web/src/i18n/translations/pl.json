@@ -17290,13 +17290,13 @@
   "e2f5a3551c85ac34": "Ty",
   "5ce56b21ae74f97b": "Odsetek użytkowników agentów, którzy już wtedy zaczęli",
   "e69a861076ada9c1": ["Trzymasz się: ", { "i": 1, "v": "v" }, "."],
-  "74a4e55c667b69a5": [{ "i": 1, "v": "v" }, " czy ", { "i": 2, "v": "v" }, "? Jedna zmiana."],
-  "880d12b753407ef3": [{ "i": 1, "v": "v" }, " czy ", { "i": 2, "v": "v" }, "? Dwie zmiany."],
-  "96bc9bdb9dfd7fc9": [
+  "83ac47228f39ddc4": [{ "i": 1, "v": "v" }, " czy ", { "i": 2, "v": "v" }, "? Najczęściej używany agent zmienił się raz."],
+  "a60e096ddee108fc": [{ "i": 1, "v": "v" }, " czy ", { "i": 2, "v": "v" }, "? Najczęściej używany agent zmienił się dwa razy."],
+  "af3a9849b898a6cf": [
     { "i": 1, "v": "v" },
     " czy ",
     { "i": 2, "v": "v" },
-    "? Zmiana ",
+    "? Najczęściej używany agent zmienił się ",
     { "t": "Plural", "i": 3, "d": { "b": { "one": { "t": "C4", "i": 4, "c": [{ "i": 5, "v": "n" }, " raz"] }, "few": [{ "i": 4, "v": "n" }, " razy"], "many": [{ "i": 4, "v": "n" }, " razy"], "other": [{ "i": 4, "v": "n" }, " raza"] }, "t": "p" } },
     "."
   ],

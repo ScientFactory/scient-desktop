@@ -935,15 +935,18 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
           </T>
         ) : switches.length === 1 ? (
           <T>
-            <Var>{name(leaders[0]!)}</Var> or <Var>{name(leaders[1]!)}</Var>? You switched once.
+            <Var>{name(leaders[0]!)}</Var> or <Var>{name(leaders[1]!)}</Var>? Your most-used agent
+            changed once.
           </T>
         ) : switches.length === 2 ? (
           <T>
-            <Var>{name(leaders[0]!)}</Var> or <Var>{name(leaders[1]!)}</Var>? You switched twice.
+            <Var>{name(leaders[0]!)}</Var> or <Var>{name(leaders[1]!)}</Var>? Your most-used agent
+            changed twice.
           </T>
         ) : (
           <T>
-            <Var>{name(leaders[0]!)}</Var> or <Var>{name(leaders[1]!)}</Var>? You switched{" "}
+            <Var>{name(leaders[0]!)}</Var> or <Var>{name(leaders[1]!)}</Var>? Your most-used agent
+            changed{" "}
             <Plural
               n={switches.length}
               one={
