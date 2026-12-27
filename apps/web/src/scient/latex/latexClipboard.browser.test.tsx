@@ -677,9 +677,10 @@ it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
   const equation = "\\begin{equation}\nz = 1\n\\end{equation}";
   let expected = fixture.source;
   for (const [line, keys, below, typed] of [
-    ["B.", "abc", "\n\nNext.", "\n\nabcNext."],
+    ["B.", "abc", "\n\nNext.", "\n\nabc\n\nNext."],
     ["Middle.", "def", `\n\n${table}`, `\n\ndef\n\n${table}`],
     ["End.", "ghi", "", "\n\nghi"],
+    ["Next.", "{Delete}jk", "\n\nMiddle.", "\n\njkMiddle."],
   ] as const) {
     editor.view.focus();
     paste(equation, after(editor, line));
