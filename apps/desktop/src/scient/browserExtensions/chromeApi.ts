@@ -331,7 +331,10 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
 
   /** The tabs each extension was used on, with the site each showed then. */
   const used = new Map<string, Map<number, string>>();
-  const use = (id: string, page: { readonly id: number; readonly url?: string } | undefined) => {
+  const use = (
+    id: string,
+    page: { readonly id: number; readonly url?: string | undefined } | undefined,
+  ) => {
     const site = siteOf(page?.url);
     if (!page || !site) return;
     used.set(id, (used.get(id) ?? new Map<number, string>()).set(page.id, site));
