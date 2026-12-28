@@ -598,6 +598,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] } }));
   else if (message.method === "tools/call")
     send({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: "echoed" }] } });
+  else if (message.method === "notifications/ask")
+    send({ jsonrpc: "2.0", id: "ask", method: "scient/read", params: {} });
+  else if (message.id === "ask")
+    send({ jsonrpc: "2.0", method: message.error ? "notifications/refused" : "notifications/told" });
 });
 `;
 
@@ -609,6 +613,8 @@ const gated = Effect.fn("gated")(function* (
     readonly environment?: Record<string, string>;
     readonly key?: string;
     readonly version?: string;
+    readonly beforeStart?: Effect.Effect<void>;
+    readonly onStopped?: Effect.Effect<void>;
   } = {},
 ) {
   const root = yield* scratch;
@@ -616,12 +622,23 @@ const gated = Effect.fn("gated")(function* (
   const failed = yield* Deferred.make<string>();
   const host = yield* makeLocalConnectorHost({
     onEvent: (event) =>
-      event.type === "failed" ? Deferred.succeed(failed, event.message) : Effect.void,
+      event.type === "failed"
+        ? Deferred.succeed(failed, event.message)
+        : event.type === "stopped" && options.onStopped
+          ? options.onStopped
+          : Effect.void,
     ...(options.startupMs === "default" ? {} : { startupMs: options.startupMs ?? 30_000 }),
     discoveryAnswerMs: options.discoveryAnswerMs ?? 50,
   });
-  const identity = { connectorId: "con_gated", displayName: "Gated" };
-  const start = Effect.succeed({
+  const identity = {
+    connectorId: "con_gated",
+    displayName: "Gated",
+    providerSessionId: "provider",
+  };
+  let launches = 0;
+  /** The run each of the program's own requests to Scient was answered as. */
+  const asked: Array<string | undefined> = [];
+  const start = Effect.sync(() => ({
     launch: {
       executable: process.execPath,
       args: [NodePath.join(root, "gated.mjs")],
@@ -634,8 +651,20 @@ const gated = Effect.fn("gated")(function* (
       },
     },
     credentials: credentialSet(options.key === undefined ? [] : [options.key]),
+    launches: ++launches,
+  }));
+  const signInFor = (runsAs: string | undefined): LocalSignInHandler => ({
+    runsAs,
+    expired: () => Effect.succeed({ retry: false, message: "unused" } as const),
+    stillExpired: Effect.succeed("still"),
+    hostRequest: () => Effect.sync(() => void asked.push(runsAs)).pipe(Effect.as({})),
   });
-  const exchange = (method: "GET" | "POST", sessionId: string | undefined, message?: unknown) =>
+  const exchange = (
+    method: "GET" | "POST",
+    sessionId: string | undefined,
+    message?: unknown,
+    runsAs?: string,
+  ) =>
     host.exchange(
       identity,
       {
@@ -644,7 +673,8 @@ const gated = Effect.fn("gated")(function* (
         body: message === undefined ? undefined : encode(message),
         signal: openSignal(),
       },
-      start,
+      options.beforeStart ? Effect.andThen(options.beforeStart, start) : start,
+      signInFor(runsAs),
     );
   const open = (gate: "init-open" | "list-open-1") =>
     Effect.promise(() => NodeFSP.writeFile(NodePath.join(root, gate), ""));
@@ -681,7 +711,17 @@ const gated = Effect.fn("gated")(function* (
         }),
       ),
     );
-  return { host, exchange, open, initialize, answers, listen, failed: Deferred.await(failed) };
+  return {
+    host,
+    exchange,
+    open,
+    initialize,
+    answers,
+    listen,
+    failed: Deferred.await(failed),
+    launched: () => launches,
+    asked,
+  };
 });
 
 const toolNames = (message: Record<string, unknown> | undefined) =>
@@ -1414,6 +1454,112 @@ describe("remembered tools", () => {
       later(31 * 60_000);
       yield* host.sweepIdle;
       expect(host.running("con_named")).toBe(1);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("a scheduled run's own program", () => {
+  it.live("a second run waiting on a start gets its own sign-in", () =>
+    Effect.gen(function* () {
+      const preparing = yield* Deferred.make<void>();
+      const ready = yield* Deferred.make<void>();
+      let hold = false;
+      const { host, exchange, open, initialize, answers, listen, launched, asked } = yield* gated(
+        "pi",
+        {
+          beforeStart: Effect.suspend(() =>
+            hold
+              ? Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Deferred.await(ready)))
+              : Effect.void,
+          ),
+        },
+      );
+      yield* open("init-open");
+      const opened = yield* initialize;
+      const id = opened.headers.get("mcp-session-id")!;
+      yield* answers(opened);
+      yield* host.stop("con_gated", "Restarting.");
+      hold = true;
+      const call = (n: number, run: string) =>
+        exchange(
+          "POST",
+          id,
+          { jsonrpc: "2.0", id: n, method: "tools/call", params: { name: "echo" } },
+          run,
+        ).pipe(Effect.flatMap(answers));
+      const first = yield* call(2, "first").pipe(Effect.forkChild);
+      yield* Deferred.await(preparing);
+      const second = yield* call(3, "second").pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(ready, undefined);
+      yield* Fiber.join(first);
+      expect(textOf((yield* Fiber.join(second)).find((m) => m.id === 3))).toBe("echoed");
+      expect(launched()).toBe(3);
+      const told = yield* listen(id);
+      yield* exchange("POST", id, { jsonrpc: "2.0", method: "notifications/ask" }, "second");
+      expect(yield* told).toMatchObject({ method: "notifications/told" });
+      expect(asked).toEqual(["second"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live(
+    "revocation while another run waits for the old copy to stop prevents a replacement",
+    () =>
+      Effect.gen(function* () {
+        const stopping = yield* Deferred.make<void>();
+        const stopped = yield* Deferred.make<void>();
+        const { host, exchange, open, initialize, answers, launched } = yield* gated("pi", {
+          onStopped: Deferred.succeed(stopping, undefined).pipe(
+            Effect.andThen(Deferred.await(stopped)),
+          ),
+        });
+        yield* open("init-open");
+        const opened = yield* initialize;
+        const id = opened.headers.get("mcp-session-id")!;
+        yield* answers(opened);
+        const call = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "echo" } };
+        const waiting = yield* exchange("POST", id, call, "other").pipe(
+          Effect.flatMap(answers),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(stopping);
+        yield* host.endProviderSession("provider");
+        yield* Deferred.succeed(stopped, undefined);
+        expect(yield* Fiber.join(waiting)).toMatchObject([
+          { error: { message: expect.stringContaining("was closed") } },
+        ]);
+        expect(launched()).toBe(1);
+        expect(host.running("con_gated")).toBe(0);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("a program started for another run never serves this one", () =>
+    Effect.gen(function* () {
+      // No time decides here: this agent's discovery is never answered for the program.
+      const { exchange, open, initialize, answers, listen, launched, asked } = yield* gated("pi");
+      const run = "a task's run";
+      const call = { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "echo" } };
+      yield* open("init-open");
+      yield* open("list-open-1");
+      const opened = yield* initialize;
+      const sessionId = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      // The run's notification is not the chat's program's to act on: it asks Scient nothing.
+      yield* exchange("POST", sessionId, { jsonrpc: "2.0", method: "notifications/ask" }, run);
+      const chat = yield* exchange("POST", sessionId, call).pipe(Effect.flatMap(answers));
+      expect(textOf(chat.find(({ id }) => id === 5))).toBe("echoed");
+      expect(asked).toEqual([]);
+      expect(launched()).toBe(1);
+      // regression: the run's call went to the chat's program, which holds the chat's session.
+      const ran = yield* exchange("POST", sessionId, { ...call, id: 6 }, run).pipe(
+        Effect.flatMap(answers),
+      );
+      expect(textOf(ran.find(({ id }) => id === 6))).toBe("echoed");
+      expect(launched()).toBe(2);
+      // What the run's own program asks for is read as the run.
+      const told = yield* listen(sessionId);
+      yield* exchange("POST", sessionId, { jsonrpc: "2.0", method: "notifications/ask" }, run);
+      expect(yield* told).toMatchObject({ method: "notifications/told" });
+      expect(asked).toEqual([run]);
     }).pipe(Effect.provide(layer)),
   );
 });

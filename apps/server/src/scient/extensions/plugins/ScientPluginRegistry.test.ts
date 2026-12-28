@@ -300,6 +300,7 @@ const makeConnectorRuntime = () => {
             ? { ...connector, enabled: input.enabled }
             : connector,
         );
+        return undefined;
       }),
     add: () => unused,
     startSignIn: () => unused,

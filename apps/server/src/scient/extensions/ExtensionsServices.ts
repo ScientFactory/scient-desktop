@@ -115,7 +115,11 @@ export interface ConnectorForwardRequest {
     readonly worktreePath: string | null;
     /** The scheduled task the calling run serves: its pin binds the connector's sign-in. */
     readonly scheduledTaskId?: string | undefined;
+    /** Who that task is set to run as, when it is: a running copy started for another starts again. */
+    readonly runsAs?: string | undefined;
   };
+  /** Why this run may not use the connector, asked of the very record the request goes out with. */
+  readonly refuses?: ((connector: ConnectorSummary) => string | undefined) | undefined;
 }
 
 export interface ConnectorForwardResponse {
@@ -155,6 +159,8 @@ export interface ConnectorRuntimeShape {
     readonly displayName: string;
     readonly url: string;
     readonly projectId: ProjectId | undefined;
+    /** The Accounts keys it sends, by setting: whose it is, as a stored connector's keys say. */
+    readonly usesAccounts?: ConnectorSummary["usesAccounts"];
     readonly authorize: (scope: McpInvocationScope | undefined) => Effect.Effect<
       {
         readonly headers: Readonly<Record<string, string>>;
@@ -255,8 +261,10 @@ export interface ConnectorRuntimeShape {
    * connected, or failed. One that already ended answers at once. Optional for stand-ins.
    */
   readonly signInEnded?: (state: string) => Effect.Effect<"connected" | "failed">;
-  /** `availability` project ids must exist; they are deduplicated before saving. */
-  readonly update: (input: ConnectorUpdateInput) => Effect.Effect<void, ExtensionsError>;
+  /** Deduplicates existing project ids in `availability`. Returns the version written for access changes. */
+  readonly update: (
+    input: ConnectorUpdateInput,
+  ) => Effect.Effect<string | undefined, ExtensionsError>;
   /**
    * Kept for Undo for 30 days, its credential and sign-in included (see `sweepRemoved`). Not
    * when its `plugin` retires it: that plugin no longer owns it, so an Undo could not bring it back.

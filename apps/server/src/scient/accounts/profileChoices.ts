@@ -52,28 +52,28 @@ export function withThreadChoice(
   } as BrowserProfileChoices;
 }
 
-/** A removed profile is forgotten everywhere it was chosen. */
-export function withoutProfile(choices: BrowserProfileChoices, profileId: string) {
+/** A removed profile is forgotten everywhere it was chosen; choices of other profiles stay. */
+export function withoutProfile(choices: BrowserProfileChoices, removed: string) {
   return {
     projects: Object.fromEntries(
-      Object.entries(choices.projects).filter(([, chosen]) => chosen !== profileId),
+      Object.entries(choices.projects).filter(([, chosen]) => chosen !== removed),
     ),
     threads: Object.fromEntries(
-      Object.entries(choices.threads).flatMap(([threadId, thread]) =>
-        thread.profileId === profileId
+      Object.entries(choices.threads).flatMap(([threadId, { profileId, sites }]) => {
+        const own = profileId === removed ? undefined : profileId;
+        const kept = Object.entries(sites).filter(([, site]) => site.profileId !== removed);
+        return own === undefined && kept.length === 0
           ? []
           : [
               [
                 threadId,
                 {
-                  ...thread,
-                  sites: Object.fromEntries(
-                    Object.entries(thread.sites).filter(([, site]) => site.profileId !== profileId),
-                  ),
+                  ...(own === undefined ? {} : { profileId: own }),
+                  sites: Object.fromEntries(kept),
                 },
               ],
-            ],
-      ),
+            ];
+      }),
     ),
   } as BrowserProfileChoices;
 }
