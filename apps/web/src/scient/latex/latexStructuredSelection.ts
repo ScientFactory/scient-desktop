@@ -394,8 +394,21 @@ export const LatexStructuredSelection = Extension.create<{
                 selection: () => {
                   const selection = bookmark?.resolve(view.state.doc);
                   const measured = new Set<Element>([view.dom]);
+                  // While the receiver owns a click, the node selection just
+                  // anchors the incoming caret. Real document ranges still paint.
+                  const mathNode =
+                    selection instanceof NodeSelection &&
+                    (selection.node.type.name === "latexInlineMath" ||
+                      selection.node.type.name === "latexDisplayMath")
+                      ? view.nodeDOM(selection.from)
+                      : null;
+                  const enteringMath =
+                    mathNode instanceof HTMLElement &&
+                    mathNode.matches(
+                      '[data-math-editor-admission="pending"], :focus-within:not([data-math-reading-view])',
+                    );
                   const rects =
-                    selection && !selection.empty
+                    selection && !selection.empty && !enteringMath
                       ? documentRangeRects(view, selection.from, selection.to, measured)
                       : [];
                   for (const [element, stop] of observed)
