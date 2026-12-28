@@ -783,6 +783,7 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
       const shared = NodePath.join(h.cwd, "..", "other", "shared.tex");
       // Saved before the build began: nothing it read is stale, and nor is its epoch.
       await other.save("shared.tex", "A");
+      await other.save("deeper/notes.tex", "A");
       const before = await other.epoch();
       const first = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
       await other.save("deeper/notes.tex", "unrelated");
@@ -791,6 +792,7 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
       // Saved during a build that had not read it before.
       const fresh = NodePath.join(h.root, "fresh");
       await NodeFSP.mkdir(fresh);
+      await h.run(h.methods.writeFile({ cwd: fresh, relativePath: "refs.bib", contents: "A" }));
       const second = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
       await h.run(h.methods.writeFile({ cwd: fresh, relativePath: "refs.bib", contents: "B" }));
       expect(await h.run(second.settle([NodePath.join(fresh, "refs.bib")]))).toBe(false);
@@ -821,6 +823,57 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
     }),
   );
 
+  // `\IfFileExists{../other/optional.tex}` leaves nothing in any record.
+  it.live("counts files added, moved or deleted anywhere for a build that may look for them", () =>
+    plain(async (h) => {
+      const other = await beside(h);
+      await other.save("kept.tex", "A");
+      const during = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+      await other.save("optional.tex", "A");
+      expect(await h.run(during.settle([]))).toBe(false);
+      const quiet = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+      await other.save("kept.tex", "B");
+      expect(await h.run(quiet.settle([]))).toBe(true);
+      // After the build: only new contents in a file that stays let its export through.
+      expect(await other.admits(() => other.save("kept.tex", "C"))).toBe(true);
+      expect(await other.admits(() => other.save("later.tex", "A"))).toBe(false);
+      expect(
+        await other.admits(() =>
+          h.run(
+            h.methods.renameFile({
+              cwd: other.cwd,
+              relativePath: "later.tex",
+              destinationRelativePath: "moved.tex",
+            }),
+          ),
+        ),
+      ).toBe(false);
+      expect(
+        await other.admits(() =>
+          h.run(
+            h.methods.deleteFile({
+              cwd: other.cwd,
+              relativePath: "moved.tex",
+              expectedRevision: revision("A"),
+            }),
+          ),
+        ),
+      ).toBe(false);
+      const expectedMutationEpoch = await other.epoch();
+      await other.save("last.tex", "A");
+      await expect(
+        h.run(
+          h.methods.writeBinaryFile({
+            cwd: h.cwd,
+            relativePath: "main.pdf",
+            bytes: Buffer.from("%PDF-1.7"),
+            expectedMutationEpoch,
+          }),
+        ),
+      ).rejects.toMatchObject({ _tag: "WorkspaceFileTargetChangedError" });
+    }),
+  );
+
   it.live("follows links and replaced folders to what a build read outside", () =>
     plain(async (h) => {
       const other = await beside(h);
@@ -837,6 +890,7 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
       // A branch switch puts a new folder at the same path.
       await NodeFSP.rm(NodePath.join(other.cwd, "sub"), { recursive: true });
       await NodeFSP.mkdir(NodePath.join(other.cwd, "sub"));
+      await NodeFSP.writeFile(NodePath.join(other.cwd, "sub", "shared.tex"), "switched");
       expect(await other.admits(() => other.save("sub/shared.tex", "C"))).toBe(false);
     }),
   );
@@ -844,6 +898,7 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
   it.live("counts every save for a build whose reads are unknown", () =>
     plain(async (h) => {
       const other = await beside(h);
+      await other.save("x.tex", "W");
       const quiet = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
       expect(await h.run(quiet.settle(null))).toBe(true);
       expect(await other.admits(() => other.save("x.tex", "X"))).toBe(false);

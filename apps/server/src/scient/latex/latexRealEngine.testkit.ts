@@ -212,8 +212,8 @@ export const compilesNestedRootFromFragment = (options: LatexRealEngineOptions =
   );
 
 /**
- * A paper that reads a source and a bibliography from another project. Only a real engine
- * shows how its records name them.
+ * A paper that reads a source and a bibliography from another project and looks for a file that
+ * isn't there. Only a real engine shows how its records name them.
  */
 export const followsInputsInAnotherProject = (options: LatexRealEngineOptions = {}) =>
   scenario({ "shared/local.tex": "Local text.\n" }, options, (workspaceRoot) =>
@@ -231,6 +231,7 @@ export const followsInputsInAnotherProject = (options: LatexRealEngineOptions = 
       const named = `../../${NodePath.basename(other)}`;
       yield* save(other, "shared.tex", "Shared text.\n");
       yield* save(other, "bib/refs.bib", reference("One"));
+      yield* save(other, "chapters/notes.tex", "Notes.\n");
       yield* save(
         workspaceRoot,
         "paper/main.tex",
@@ -238,6 +239,7 @@ export const followsInputsInAnotherProject = (options: LatexRealEngineOptions = 
           "\\documentclass{article}",
           "\\begin{document}",
           `\\input{../shared/local}\\input{${named}/shared}\\cite{k}`,
+          `\\IfFileExists{${named}/later/optional.tex}{Found.}{Missing.}`,
           // latexmk runs BibTeX in the output folder, where a relative path leads elsewhere.
           `\\bibliographystyle{plain}\\bibliography{${other.replaceAll("\\", "/")}/bib/refs}`,
           "\\end{document}",
@@ -262,6 +264,9 @@ export const followsInputsInAnotherProject = (options: LatexRealEngineOptions = 
       expect(yield* state).toBe("idle");
       yield* build;
       yield* save(other, "bib/refs.bib", reference("Two"));
+      expect(yield* state).toBe("idle");
+      yield* build;
+      yield* save(other, "later/optional.tex", "Optional.\n");
       expect(yield* state).toBe("idle");
     }),
   );

@@ -102,12 +102,24 @@ or compile. Unfinished, ambiguous, or unattributed journals retain their recover
 checks. Each fresh save still verifies the current binding and source revision.
 
 A paper can read files outside its workspace (`\input{../shared/macros}`), which are known
-only once the engine has run. The build then refuses if Scient saved into the folder of any
-of them since the engine started, and such saves make the finished PDF stale. The files come
-from the recorder plus latexmk's `.fdb_latexmk`, which alone names what BibTeX and Biber
-read. When the list is incomplete (no recorder or database, or any LuaLaTeX run, since Lua
-can read files unrecorded), every save in Scient counts for that workspace until restart. A
-file outside that a paper only looked for and did not find (`\IfFileExists`) isn't recorded.
+only once the engine has run. After the run, and for as long as the server process lives,
+these changes made through Scient's saves count for that workspace, including its other
+exports, which share the epoch. They refuse the build if they came after the engine started,
+and otherwise make its PDF stale and stop its export:
+
+| What the run left behind                                                                                                   | Changes outside the workspace that count                                                                                             |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| A complete record                                                                                                          | Any save into a folder it read from, and any file added, moved or deleted in any project. Edits to other existing files don't count. |
+| No recorder or no `.fdb_latexmk`, a record that doesn't name the root, a recorded folder that is gone, or any LuaLaTeX run | Every save in any project.                                                                                                           |
+
+- Added, moved and deleted files count everywhere because a paper can look for a file that
+  isn't there (`\IfFileExists`, or the extensions `\includegraphics` tries), and no engine
+  records that.
+- latexmk's `.fdb_latexmk` alone names what BibTeX and Biber read. Lua can read files
+  unrecorded.
+- A folder or fallback once learned stays for every document in the workspace, even when a
+  later build no longer needs it. A restart forgets all of it, and also leaves every earlier
+  PDF stale until it is rebuilt.
 
 **Logical document key.** Every build, status, and cancel call resolves to
 `latex:<sha256-of-normalized-workspace-root>:<root-relative-path>`, capped at 1,024

@@ -789,6 +789,8 @@ describe("LatexBuildService", () => {
     readonly fdb?: ((other: string) => string) | null;
     readonly during: string;
     readonly after?: string;
+    /** Files that are not there until the save; the others already exist. */
+    readonly missing?: ReadonlyArray<string>;
   }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -820,7 +822,8 @@ describe("LatexBuildService", () => {
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const save = (relativePath: string, contents: string) =>
           files.writeFile({ cwd: other, relativePath, contents });
-        yield* save(scenario.during, "before");
+        for (const file of new Set([scenario.during, scenario.after ?? scenario.during]))
+          if (!scenario.missing?.includes(file)) yield* save(file, "before");
         yield* service.requestBuild(harness.buildInput);
         yield* Queue.take(harness.started);
         yield* save(scenario.during, "during");
@@ -866,6 +869,26 @@ describe("LatexBuildService", () => {
       const { first, later } = yield* buildBeside(scenario);
       expect(first).toMatchObject({ state: "failed", failureSummary: CHANGED });
       // The rebuilt PDF goes stale with the next such save.
+      expect(later).toBe("idle");
+    }),
+  );
+
+  // A paper may have looked for them (`\IfFileExists`), and no record says so.
+  it.live("refuses a build during which another project gained a file", () =>
+    Effect.gen(function* () {
+      const { first } = yield* buildBeside({ during: "optional.tex", missing: ["optional.tex"] });
+      expect(first).toMatchObject({ state: "failed", failureSummary: CHANGED });
+    }),
+  );
+
+  it.live("makes a finished PDF stale when another project gains a file", () =>
+    Effect.gen(function* () {
+      const { first, later } = yield* buildBeside({
+        during: "notes.tex",
+        after: "optional.tex",
+        missing: ["optional.tex"],
+      });
+      expect(first.state).toBe("succeeded");
       expect(later).toBe("idle");
     }),
   );

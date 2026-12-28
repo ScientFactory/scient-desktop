@@ -53,7 +53,13 @@ leaves a build in another alone. A change reaches every workspace whose folder h
 file, matched by path and by folder identity. A write through a file with other hard links
 reaches every workspace, since those names can be anywhere. Everything that relies on the
 epoch must therefore read only inside its workspace, checked on the real path, or declare
-what it read outside with `watchOutsideReads`, as LaTeX builds do.
+what it read outside with `watchOutsideReads`, as LaTeX builds do. A workspace that has
+declared outside reads also follows every file Scient's save service adds, moves or deletes
+in any project, since a program can depend on a file it looked for and did not find.
+
+"Every" here means changes made through this service in this server process. Changes by
+other programs and by the Files panel's own move, folder and trash actions don't advance
+any epoch.
 
 Mutations, settled reads, epoch reads and publication fences own their workspace root
 in this process: work on overlapping roots runs one at a time, and a request cancelled

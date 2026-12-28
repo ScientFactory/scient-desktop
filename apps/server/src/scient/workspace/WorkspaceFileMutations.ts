@@ -229,10 +229,9 @@ export interface WorkspaceFileMutationMethods extends WorkspaceRetainedFileMetho
     readonly relativePaths?: ReadonlyArray<string>;
   }) => Effect.Effect<string, MutationError>;
   /**
-   * Called before a program that may read outside its workspace starts; saves out there don't
-   * otherwise reach this workspace's epoch. `settle` takes every file it read, or `null` when
-   * that isn't known, and answers whether all are still as they were at the start. From then on
-   * a save into the folder of any of them advances this workspace's epoch.
+   * Called before a program that may read outside its workspace starts. `settle` takes every file
+   * it read (`null`: unknown) and answers whether nothing it may depend on changed meanwhile: a
+   * file in those folders, or which files exist anywhere. Later such changes advance this epoch.
    */
   readonly watchOutsideReads: (input: { readonly cwd: string }) => Effect.Effect<
     {
@@ -292,6 +291,11 @@ const within = (root: string, target: string) => {
 /** Stands for every folder where what a build read outside its workspace is unknown. */
 const ANYWHERE = "*";
 /**
+ * Counts every publication that makes a file name appear or disappear, in any folder. A build
+ * can depend on a file it looked for and did not find, and no record names those.
+ */
+const NAMES = "names";
+/**
  * This process run's plain publication count, shared by every workspace file service
  * instance so their epochs agree. The nonce names the run. A workspace's epoch follows the
  * count at the last publication that could reach it, so other workspaces' saves leave it alone.
@@ -303,7 +307,7 @@ const plainRun = {
   folders: new Map<string, number>(),
   /** The count at the last write through a file with other names, which may be anywhere. */
   everywhere: 0,
-  /** Folders each root's builds read outside it, and the count when each was learned. */
+  /** What each root's builds depend on outside it, and the count when each was learned. */
   outside: new Map<string, Map<string, number>>(),
 };
 /**
@@ -1310,13 +1314,18 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
   // atomic native create support. Overleaf retention always requires native publication; ordinary
   // revision/identity checks and flushed temporary writes still apply.
   /**
-   * Prepares to publish at `targets`. The returned call goes right before the change, from
-   * where every earlier epoch of a workspace it reaches is stale, and right after it: a build
-   * elsewhere that started in between may have read the old bytes. `everywhere` is for a change
-   * that reaches folders nobody can name.
+   * The returned call goes right before the change, from where every earlier epoch of a workspace
+   * it reaches is stale, and right after it: a build elsewhere that started in between may have
+   * read the old bytes.
    */
-  const plainPublication = async (...targets: ReadonlyArray<string>) => {
+  const plainPublication = async (
+    targets: ReadonlyArray<string>,
+    /** `changesNames`: anything but new contents in a file that stays. */
+    { changesNames }: { readonly changesNames: boolean },
+  ) => {
     const keys = new Set((await Promise.all(targets.map(publicationKeys))).flat());
+    if (changesNames) keys.add(NAMES);
+    /** `everywhere`: the change reaches folders nobody can name. */
     return ({ everywhere = false } = {}) => {
       plainRun.generation += 1;
       for (const key of keys) plainRun.folders.set(key, plainRun.generation);
@@ -1349,7 +1358,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       };
       if (files === null) folders.add(ANYWHERE);
       else await Promise.all([...new Set(files)].map(locate));
-      const keys: string[] = [];
+      const keys = [NAMES];
       for (const folder of folders)
         if (folder === ANYWHERE) keys.push(ANYWHERE);
         else if (!within(root, folder)) keys.push(...(await folderKeys(folder)).map(directly));
@@ -1519,7 +1528,9 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     await folderUnchanged();
     const exclusive = intent.kind === "create" || intent.condition === "absent";
     const standing = snapshot ? await beforeChange(() => NodeFSP.stat(resolved.target)) : null;
-    const publication = await beforeChange(() => plainPublication(resolved.target));
+    const publication = await beforeChange(() =>
+      plainPublication([resolved.target], { changesNames: exclusive || !snapshot }),
+    );
     let publishing = false,
       everywhere = false;
     const advance = () => publication({ everywhere });
@@ -4487,7 +4498,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           if ((await fileRevision(target)) !== input.expectedRevision)
             return await settleUntouched();
           // The original itself moves in, so a program still holding it writes into the copy.
-          const advance = await plainPublication(target);
+          const advance = await plainPublication([target], { changesNames: true });
           advance();
           await replaceByRename(target, kept)
             .catch(async (cause: unknown) => {
@@ -4637,7 +4648,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
                 id,
               );
             const advance = await beforePublication(() =>
-              plainPublication(source.target, destination.target),
+              plainPublication([source.target, destination.target], { changesNames: true }),
             );
             /** Removes the new name only while it is still the link this move created. */
             const undoLink = async () => {
@@ -4773,7 +4784,9 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
             await beforePublication(() =>
               keepEarlierVersion(resolved.target, snapshot, 1024 * 1024, { always: true }),
             );
-            const advance = await beforePublication(() => plainPublication(resolved.target));
+            const advance = await beforePublication(() =>
+              plainPublication([resolved.target], { changesNames: true }),
+            );
             advance();
             try {
               await NodeFSP.unlink(resolved.target);
