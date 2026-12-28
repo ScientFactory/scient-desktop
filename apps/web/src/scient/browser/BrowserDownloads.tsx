@@ -165,7 +165,7 @@ export function BrowserDownloads({
           <PopoverPopup
             ref={popup}
             align="end"
-            width="md"
+            width="sm"
             padding="none"
             initialFocus={popup}
             finalFocus={arrow}
