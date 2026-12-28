@@ -64,7 +64,7 @@ async function startFakeDesktop(input: {
   readonly userId: number | undefined;
 }) {
   const target = resolveDesktopAppControlAddress({
-    stateDir: NodePath.join(input.baseDir, "userdata"),
+    stateDir: NodePath.join(input.baseDir, input.stateSubdirectory ?? "userdata"),
     platform: input.platform,
     tempDir: NodeOS.tmpdir(),
     userId: input.userId,
