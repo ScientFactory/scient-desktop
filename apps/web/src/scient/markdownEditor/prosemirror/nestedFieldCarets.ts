@@ -6,17 +6,24 @@ import type { EditorView } from "prosemirror-view";
 import {
   nestedFieldContaining,
   nestedFieldOf,
+  selectTextareaRange,
+  textareaSelection,
   type ScientNestedField,
   type ScientNestedFieldSelection,
+  type TextField,
 } from "../nodes/nestedField";
 import {
   alignFieldText,
   captionFieldSpan,
   fieldOffsetForSourceOffset,
   fieldText,
+  mapFieldSelection,
+  mapSourceSelection,
   mathFieldSpan,
   sourceOffsetForFieldOffset,
   type FieldSpan,
+  type SourcePatch,
+  type SourceSelection,
 } from "./nestedFieldSource";
 import { scientMarkdownTransactionOriginKey } from "./plugins";
 
@@ -33,41 +40,42 @@ interface NestedFieldSourceMap {
   ): { readonly anchor: number; readonly head: number } | null;
 }
 
-interface SourceSelection {
-  readonly anchor: number;
-  readonly head: number;
-}
-
-/** A replacement of `start`…`end` in the source before a change. */
-interface SourcePatch {
-  readonly start: number;
-  readonly end: number;
-  readonly replacement: string;
+/** Replaces a field's text, mapping a focused field's selection through the change. */
+export function replaceFieldText(field: TextField, next: string): void {
+  if (field.value === next) return;
+  const previous = field.value;
+  const selection = field === field.ownerDocument.activeElement ? textareaSelection(field) : null;
+  field.value = next;
+  if (selection) selectTextareaRange(field, mapFieldSelection(previous, next, selection));
 }
 
 /**
- * A source offset after non-overlapping patches; one at an insertion stays before it, one inside
- * a replaced range goes to its start.
+ * The node's text became `current` while an input method held the field, which still shows an
+ * edit of `base`: only the writer's own edit goes onto the new text, never the old text around it.
+ * It replaces what the writer typed over if that is still whole, else goes in where that began.
  */
-function mapSourceOffset(offset: number, patches: ReadonlyArray<SourcePatch>): number {
-  let shift = 0;
-  for (const patch of [...patches].sort((a, b) => a.start - b.start)) {
-    if (offset <= patch.start) break;
-    if (offset < patch.end) return patch.start + shift;
-    shift += patch.replacement.length - (patch.end - patch.start);
+export function rebaseFieldText(field: TextField, base: string, current: string): void {
+  const typed = field.value;
+  if (base === current || typed === current) return;
+  if (typed === base) {
+    replaceFieldText(field, current);
+    return;
   }
-  return offset + shift;
+  const { start, end, afterEnd } = sourceStringChange(base, typed);
+  const insert = typed.slice(start, afterEnd);
+  let over = mapFieldSelection(base, current, { anchor: start, head: end });
+  if (over.head - over.anchor < end - start)
+    over = mapFieldSelection(base, current, { anchor: start, head: start });
+  field.value = current.slice(0, over.anchor) + insert + current.slice(over.head);
+  const caret = over.anchor + insert.length;
+  field.setSelectionRange(caret, caret);
 }
 
-/** A field's selection after its text changed from `before` to `after`, placed as in the source. */
-export function mapFieldSelection(
-  before: string,
-  after: string,
-  { anchor, head }: ScientNestedFieldSelection,
-): ScientNestedFieldSelection {
-  const { start, end, afterEnd } = sourceStringChange(before, after);
-  const patches = [{ start, end, replacement: after.slice(start, afterEnd) }];
-  return { anchor: mapSourceOffset(anchor, patches), head: mapSourceOffset(head, patches) };
+/** A field being worked in: its text and selection, and the same selection in the source. */
+interface WorkingField {
+  readonly source: SourceSelection;
+  readonly text: string;
+  readonly selection: ScientNestedFieldSelection;
 }
 
 /** Where a node's field text is written, and the source selections that map into it. */
@@ -174,42 +182,48 @@ export class ScientNestedFieldCarets {
     return false;
   }
 
-  /** `capture`, while the field has focus. */
-  captureFocused(view: EditorView): SourceSelection | null {
-    const focused = nestedFieldContaining(view.root.activeElement, view.dom);
-    return focused !== null && focused === this.last ? this.capture(view) : null;
+  /** The field the writer is working in, while it has focus. */
+  captureFocused(view: EditorView): WorkingField | null {
+    const field = nestedFieldContaining(view.root.activeElement, view.dom);
+    const source = field !== null && field === this.last ? this.capture(view) : null;
+    const text = field?.text();
+    const selection = field?.selection();
+    return source && text != null && selection ? { source, text, selection } : null;
   }
 
   /**
-   * After an outside change: if it rebuilt, closed or deselected the field the writer was typing
-   * in, they go on in the field now holding their caret, mapped through the change, or in the
-   * editor there. Focus alone does not tell: a field kept in place stays focused when its block's
-   * new content dropped the selection, or when the change hid it.
+   * After an outside change of `text`, the writer goes on in the field now holding their caret, or
+   * in the editor there; a field kept in place can stay focused though its node is deselected or
+   * it is hidden. The patches may be a guess and lead to another field, so text stays selected only
+   * where they and the field's own texts agree.
    */
   keepWorking(
     view: EditorView,
-    before: SourceSelection,
+    text: string,
+    before: WorkingField,
     patches: ReadonlyArray<SourcePatch>,
   ): void {
-    if (this.captureFocused(view)) return;
-    const source = {
-      anchor: mapSourceOffset(before.anchor, patches),
-      head: mapSourceOffset(before.head, patches),
-    };
-    this.handoff = null;
-    if (this.place(view, source) && this.focusHandoff(view)) return;
-    const mapped = this.map.documentSelectionForSourceSelection(source.anchor, source.head);
+    const source = mapSourceSelection(text, before.source, patches);
+    this.forgetHandoff();
+    if (this.place(view, source)) {
+      const field = this.handoff;
+      const after = field?.text();
+      const placed = field?.selection();
+      if (field && after != null && placed) {
+        const own = mapFieldSelection(before.text, after, before.selection);
+        const agreed = own.anchor === placed.anchor && own.head === placed.head;
+        const caret = own.anchor === own.head ? own.head : placed.head;
+        if (!agreed) field.place({ anchor: caret, head: caret }, () => {});
+      }
+      if (this.focusHandoff(view)) return;
+    }
+    const mapped = this.map.documentSelectionForSourceSelection(source.head, source.head);
     if (mapped) {
-      const doc = view.state.doc;
-      const clamp = (position: number) => Math.max(0, Math.min(position, doc.content.size));
+      const { doc } = view.state;
+      const $caret = doc.resolve(Math.max(0, Math.min(mapped.head, doc.content.size)));
       view.dispatch(
         view.state.tr
-          .setSelection(
-            TextSelection.between(
-              doc.resolve(clamp(mapped.anchor)),
-              doc.resolve(clamp(mapped.head)),
-            ),
-          )
+          .setSelection(TextSelection.between($caret, $caret))
           .setMeta(scientMarkdownTransactionOriginKey, "system")
           .setMeta("addToHistory", false),
       );

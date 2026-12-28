@@ -81,6 +81,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import type { MessageResolver } from "~/i18n/messages";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { WritingShortcutsDialog } from "../../keyboard/WritingShortcutsDialog";
 import { WritingCommandIcon } from "../../writing/commandIcons";
@@ -1235,6 +1236,7 @@ function SelectionToolbar({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const ownerWindow = useOwnerWindow();
   const toolbarRef = useRef<HTMLDivElement>(null);
   const host = useSelectionOverlayHost();
   const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number } | null>(null);
@@ -1252,17 +1254,17 @@ function SelectionToolbar({
       setSelectingWithPointer(true);
     };
     const finishPointerSelection = () => setSelectingWithPointer(false);
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("pointerup", finishPointerSelection, true);
-    window.addEventListener("pointercancel", finishPointerSelection, true);
-    window.addEventListener("blur", finishPointerSelection);
+    ownerWindow.addEventListener("pointerdown", onPointerDown, true);
+    ownerWindow.addEventListener("pointerup", finishPointerSelection, true);
+    ownerWindow.addEventListener("pointercancel", finishPointerSelection, true);
+    ownerWindow.addEventListener("blur", finishPointerSelection);
     return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("pointerup", finishPointerSelection, true);
-      window.removeEventListener("pointercancel", finishPointerSelection, true);
-      window.removeEventListener("blur", finishPointerSelection);
+      ownerWindow.removeEventListener("pointerdown", onPointerDown, true);
+      ownerWindow.removeEventListener("pointerup", finishPointerSelection, true);
+      ownerWindow.removeEventListener("pointercancel", finishPointerSelection, true);
+      ownerWindow.removeEventListener("blur", finishPointerSelection);
     };
-  }, [controller]);
+  }, [controller, ownerWindow]);
 
   const measuredSelectionAnchor = useRef<ReturnType<typeof measureSelectionToolbarAnchor>>(null);
   const synchronizeSelectionAnchor = useEffectEvent((..._changes: readonly unknown[]) => {
@@ -1301,13 +1303,13 @@ function SelectionToolbar({
   useEffect(() => {
     if (!hasAnchor) return;
     const update = () => setAnchor(controller.selectionToolbarAnchor());
-    window.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
+    ownerWindow.addEventListener("scroll", update, true);
+    ownerWindow.addEventListener("resize", update);
     return () => {
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
+      ownerWindow.removeEventListener("scroll", update, true);
+      ownerWindow.removeEventListener("resize", update);
     };
-  }, [controller, hasAnchor]);
+  }, [controller, hasAnchor, ownerWindow]);
 
   // Clamp horizontally and flip below the selection when there is no room above.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps or flips its anchor against the viewport before paint
@@ -1317,7 +1319,10 @@ function SelectionToolbar({
     const rect = element.getBoundingClientRect();
     const margin = 8;
     const half = rect.width / 2;
-    const left = Math.min(Math.max(anchor.left, margin + half), window.innerWidth - margin - half);
+    const left = Math.min(
+      Math.max(anchor.left, margin + half),
+      ownerWindow.innerWidth - margin - half,
+    );
     const fitsAbove = anchor.top - rect.height - margin >= margin;
     const nextPlace = fitsAbove ? "above" : "below";
     if (left !== anchor.left || nextPlace !== place) {
@@ -1861,11 +1866,12 @@ function caretPopupRect(
   popup: HTMLElement | null,
   followed: () => DOMRect | null,
 ): DOMRect {
+  const { innerHeight, innerWidth } = controller.view?.dom.ownerDocument.defaultView ?? window;
   const box = area?.getBoundingClientRect();
   const top = Math.max(box?.top ?? 0, 0);
-  const bottom = Math.min(box?.bottom ?? window.innerHeight, window.innerHeight);
+  const bottom = Math.min(box?.bottom ?? innerHeight, innerHeight);
   const left = Math.max(box?.left ?? 0, 0);
-  const right = Math.min(box?.right ?? window.innerWidth, window.innerWidth);
+  const right = Math.min(box?.right ?? innerWidth, innerWidth);
   const target = followed() ?? controller.caretRect() ?? new DOMRect(left, top, 0, 0);
   const room =
     Math.min(popup?.getBoundingClientRect().height ?? 0, CARET_POPUP_MIN_HEIGHT) + CARET_POPUP_GAP;
