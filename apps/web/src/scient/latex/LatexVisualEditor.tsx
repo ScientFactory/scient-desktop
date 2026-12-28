@@ -10419,14 +10419,7 @@ function LatexVisualEditorReady(
           props.projectRecovery,
         ),
       );
-    else if (
-      !recorded &&
-      // Unsaved text that the file's owner merged with the outside change is in the new source.
-      !leasesNow()?.some((lease) => {
-        const { draftSource, baselineSource } = lease.getSnapshot();
-        return draftSource !== baselineSource;
-      })
-    ) {
+    else if (!recorded) {
       // Structural edits are admitted synchronously, but their checkpoint may
       // still be queued or waiting for a disk acknowledgement. Preserve that
       // buffer before installing an unrelated outside revision.

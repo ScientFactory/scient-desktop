@@ -332,7 +332,7 @@ describe("Source recovery without a Visual editor", () => {
     await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
     expect(lease.change(base, lease.getSnapshot().editVersion)).toBe(true);
     expect(lease.change(newer, lease.getSnapshot().editVersion)).toBe(true);
-    const outside = { source: "% external", revision: "r2" };
+    const outside = { source: base + "\r\n% external", revision: "r2" };
     disk = outside;
     gate.resolve();
     expect(await saving).toBe(false);
