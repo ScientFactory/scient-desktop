@@ -937,20 +937,45 @@ describe("the LaTeX surface on a document session", () => {
     expect(disk.source).toBe(typed("$278$"));
     expect(await heldKeys(key)).toEqual([]);
 
-    const detached = vi.fn();
-    const second = recordGesture(key, "second", warning, detached);
-    second.record("9");
-    await edit(lease, "$2789$");
-    expect(await second.accepted(lease, typed("$2789$"))).toBe(true);
-    await outside("Replacement.");
-    await act(async () => {
-      expect(await lease.resolveWithDisk(disk.revision)).toBe(true);
-    });
-    expect(warning).not.toHaveBeenCalled();
-    expect(detached).toHaveBeenCalledExactlyOnceWith(second.current());
-    await restoreHeldKeys(key, [lease]);
-    expect(readStoredRecovery(key)?.text).toBe("9");
-    expect(await discardHeldKey(key, readStoredRecovery(key)!)).toBe(true);
+    lease.closeHistoryGroup();
+    // Both Undo and choosing the reverted file return to the same bytes.
+    // Only Undo deliberately reverses the author's keystroke.
+    for (const choice of ["undo", "reverted", "replacement"]) {
+      const original = disk;
+      const detached = vi.fn();
+      const next = recordGesture(key, choice, warning, detached);
+      next.record("9");
+      await edit(lease, "$2789$");
+      expect(await next.accepted(lease, typed("$2789$"))).toBe(true);
+      if (choice === "undo") {
+        await act(async () => {
+          expect(lease.undo().applied).toBe(true);
+        });
+        expect(lease.getSnapshot().draftSource).toBe(original.source);
+        expect(await heldKeys(key)).toEqual([]);
+        expect(detached).not.toHaveBeenCalled();
+        continue;
+      }
+      const accepted = next.current();
+      await outside("Replacement.");
+      await act(async () => {
+        if (choice === "reverted") {
+          // Disk went back to the original bytes after the comparison opened.
+          const presented = disk.revision;
+          disk = original;
+          expect(await lease.resolveWithDisk(presented)).toBe(false);
+          expect(lease.getSnapshot().conflict?.externalRevision).toBe(original.revision);
+        }
+        expect(await lease.resolveWithDisk(disk.revision)).toBe(true);
+      });
+      expect(lease.getSnapshot().draftSource).toBe(disk.source);
+      expect(warning).not.toHaveBeenCalled();
+      expect(await heldKeys(key)).toEqual([accepted]);
+      expect(detached).toHaveBeenCalledExactlyOnceWith(accepted);
+      await restoreHeldKeys(key, [lease]);
+      expect(readStoredRecovery(key)?.text).toBe("9");
+      expect(await discardHeldKey(key, readStoredRecovery(key)!)).toBe(true);
+    }
   });
 
   it("offers Word export only for what is saved", async () => {

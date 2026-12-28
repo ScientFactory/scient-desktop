@@ -202,6 +202,9 @@ export function recordGesture(
         if (state.editVersion !== prior.editVersion) {
           if (
             state.editVersion !== prior.editVersion + 1 ||
+            // Adopting disk advances both versions even if the file reverted
+            // to the same baseline. A local edit (including Undo) advances one.
+            state.confirmedEditVersion === state.editVersion ||
             state.baselineRevision !== prior.baselineRevision ||
             prior.draftSource !== row.accepted.source
           ) {

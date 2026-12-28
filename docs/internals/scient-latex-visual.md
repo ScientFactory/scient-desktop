@@ -2531,8 +2531,13 @@ budgets remain in [performance](scient-latex-visual-performance.md).
   caret movements until the click sets the insertion point. The temporary
   receiver takes plain-text paste and completed composition text. It does not
   queue drops or interim composition. `equationCheckpoint` records text for
-  the gesture. If placement fails, Visual offers the held text for copying. Exercise both successful
-  delivery and interrupted placement in `mathReadingNodeView.browser.test.tsx`.
+  the gesture. If placement fails, Visual offers the held text for copying.
+  After placement, the checkpoint follows local edits until the file confirms
+  the draft or Undo returns it to the saved text. Choosing the disk version
+  advances both the edit and confirmation versions together. Even if the file
+  reverted to the same bytes, that choice leaves the held input recoverable.
+  Exercise placement in `mathReadingNodeView.browser.test.tsx` and both disk
+  choices in `ScientLatexSurface.session.browser.test.tsx`.
 - A soft pool of eight recent fields suspends only inactive collapsed acknowledged
   models. Drafts, composition, commands and retained selections pin fields. Captures
   are field/source/macro/display scoped; outside adoption cannot revive stale data.

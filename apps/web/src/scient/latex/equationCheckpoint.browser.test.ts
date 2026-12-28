@@ -34,61 +34,51 @@ it("keeps separate interactions, refuses stale discard and never replays held ke
   expect(warning).not.toHaveBeenCalled();
 });
 
-it.each(["undo", "later edit"])(
-  "retires accepted keys only at a confirmed successor after %s",
-  async (kind) => {
-    const key = randomUUID();
-    const writer = recordGesture(key, "chapter", vi.fn());
-    writer.record("7");
-    let notify = () => {};
-    let state = {
-      editVersion: 1,
-      pending: true,
-      currentMissing: false,
-      baselineRevision: "a",
-      draftSource: "27",
-      baselineSource: "2",
-    };
-    const owner = {
-      target: { relativePath: "chapter.tex" },
-      getSnapshot: () => state,
-      subscribe: (fn: () => void) => {
-        notify = fn;
-        return () => {
-          notify = () => {};
-        };
-      },
-    } as unknown as MarkdownPersistenceLease;
-    expect(await writer.accepted(owner, "27")).toBe(true);
-    expect((await heldKeys(key))[0]?.accepted).toEqual({ path: "chapter.tex", source: "27" });
-    state = {
-      ...state,
-      editVersion: 2,
-      draftSource: kind === "undo" ? "2" : "278",
-      pending: kind !== "undo",
-    };
-    notify();
-    if (kind !== "undo") {
-      state = { ...state, baselineRevision: "b", baselineSource: "27" };
-      notify();
-      expect((await heldKeys(key))[0]?.accepted?.source).toBe("278");
-      state = {
-        ...state,
-        baselineRevision: "c",
-        baselineSource: "278",
-        pending: false,
-        currentMissing: true,
+it("waits for a later edit to be confirmed even if the file goes missing", async () => {
+  const key = randomUUID();
+  const writer = recordGesture(key, "chapter", vi.fn());
+  writer.record("7");
+  let notify = () => {};
+  let state = {
+    editVersion: 1,
+    pending: true,
+    currentMissing: false,
+    baselineRevision: "a",
+    draftSource: "27",
+    baselineSource: "2",
+  };
+  const owner = {
+    target: { relativePath: "chapter.tex" },
+    getSnapshot: () => state,
+    subscribe: (fn: () => void) => {
+      notify = fn;
+      return () => {
+        notify = () => {};
       };
-      notify();
-      expect((await heldKeys(key))[0]?.accepted?.source).toBe("278");
-      state = { ...state, currentMissing: false };
-      notify();
-    }
-    expect(await heldKeys(key)).toEqual([]);
-    await restoreHeldKeys(key);
-    expect(readStoredRecovery(key)).toBeNull();
-  },
-);
+    },
+  } as unknown as MarkdownPersistenceLease;
+  expect(await writer.accepted(owner, "27")).toBe(true);
+  expect((await heldKeys(key))[0]?.accepted).toEqual({ path: "chapter.tex", source: "27" });
+  state = { ...state, editVersion: 2, draftSource: "278" };
+  notify();
+  state = { ...state, baselineRevision: "b", baselineSource: "27" };
+  notify();
+  expect((await heldKeys(key))[0]?.accepted?.source).toBe("278");
+  state = {
+    ...state,
+    baselineRevision: "c",
+    baselineSource: "278",
+    pending: false,
+    currentMissing: true,
+  };
+  notify();
+  expect((await heldKeys(key))[0]?.accepted?.source).toBe("278");
+  state = { ...state, currentMissing: false };
+  notify();
+  expect(await heldKeys(key)).toEqual([]);
+  await restoreHeldKeys(key);
+  expect(readStoredRecovery(key)).toBeNull();
+});
 
 it("submits the first key immediately and refuses duplicate gesture IDs across editors", async () => {
   const key = randomUUID();

@@ -112,12 +112,9 @@ it("protects the pending equation from typing, IME, paste and drop without chang
 
 // SCIENT-FORK:START — exercises the private admission fixture with real browser input
 async function denominator(f: _Fixture, digit: Element) {
-  // Sample a settled target and verify that the real pointer reached it.
-  // The key is still delivered in the same CDP batch as the click.
-  await vi.waitFor(async () => {
-    await advanceAdmissionClock();
-    expect(pagedLayoutSettled(editor(f).view)).toBe(true);
-  });
+  // A settled page can still have unpainted paragraphs above the digit.
+  // Wait before measuring, never between the click and the key.
+  await rendered(f);
   const rect = digit.getBoundingClientRect();
   let hit = false;
   f.host.addEventListener(
