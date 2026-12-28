@@ -34,6 +34,17 @@ async function readAt(file: NodeFSP.FileHandle, position: number, length: number
   return bytes;
 }
 
+// Extra fields are length-prefixed. A ZIP64 field can carry its own sizes and offsets,
+// which the classic header rewrites below would leave stale.
+function hasClassicExtras(bytes: Buffer) {
+  let at = 0;
+  while (at < bytes.length) {
+    if (at + 4 > bytes.length || bytes.readUInt16LE(at) === 0x0001) return false;
+    at += 4 + bytes.readUInt16LE(at + 2);
+  }
+  return at === bytes.length;
+}
+
 // Only handle the single-disk, classic ZIP layout produced by 7-Zip. Keep every original
 // record (including Unix attributes, symlinks, extra fields and timestamps) byte for byte
 // except the ASAR compressed sizes and offsets that move when its stream changes length.
@@ -67,7 +78,14 @@ async function readLayout(file: NodeFSP.FileHandle, member: Buffer) {
     const next = cursor + 46 + nameLength + extra + comment;
     const record = directory.subarray(cursor, next);
     // 7-Zip sets the high byte to 3 (Unix); the low byte is the required ZIP version.
-    if (next > length || record.readUInt8(6) >= 45 || record.readUInt32LE(42) >= start) return;
+    if (
+      next > length ||
+      record.readUInt8(6) >= 45 ||
+      record.readUInt16LE(34) !== 0 ||
+      record.readUInt32LE(42) >= start ||
+      (extra !== 0 && !hasClassicExtras(record.subarray(46 + nameLength, 46 + nameLength + extra)))
+    )
+      return;
     if (record.subarray(46, 46 + nameLength).equals(member)) {
       if (entry) return;
       entry = record;
@@ -90,13 +108,16 @@ async function readLayout(file: NodeFSP.FileHandle, member: Buffer) {
   )
     return;
   const local = await readAt(file, localOffset, 30 + member.length);
-  const data = localOffset + local.length + local.readUInt16LE(28);
+  const extraLength = local.readUInt16LE(28);
+  const data = localOffset + local.length + extraLength;
   if (
     local.readUInt32LE() !== 0x04034b50 ||
+    local.readUInt8(4) >= 45 ||
     !local.subarray(6, 26).equals(entry.subarray(8, 28)) ||
     local.readUInt16LE(26) !== member.length ||
     !local.subarray(30).equals(member) ||
-    data + packed > start
+    data + packed > start ||
+    (extraLength !== 0 && !hasClassicExtras(await readAt(file, data - extraLength, extraLength)))
   )
     return;
 
@@ -223,8 +244,9 @@ async function rewriteZip(source: string, member: Buffer, staged: string, asar: 
   return true;
 }
 
-// ArchiveTarget has finished the ZIP and external map, but PublishManager has not yet
-// consumed this event. Give it the new size and SHA-512 for both YAML representations.
+// Requires electron-builder --publish never: the original blockmap event has already fired.
+// Scient publishes from disk later. The ZIP event is still mutable, so PublishManager
+// will use its updated size and SHA-512 for both YAML representations.
 export default async function artifactBuildCompleted(event: MacArtifact): Promise<void> {
   if (
     !event.isWriteUpdateInfo ||
