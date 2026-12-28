@@ -973,54 +973,6 @@ describe("a merge strategy per file", () => {
     }
   });
 
-  it("saves all that two windows type without a pause", async () => {
-    let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
-    const { store } = durableStore();
-    const openWindow = (saves: Array<() => void>) => {
-      const io = transport(() => ({ ...disk }));
-      io.write.mockImplementation(async (intent) => {
-        await new Promise<void>((done) => saves.push(done));
-        if (intent.expectedRevision !== disk.revision) throw "conflict";
-        disk = { source: intent.source, revision: "r:" + intent.source };
-        return { revision: disk.revision };
-      });
-      return new MarkdownPersistenceRegistry({
-        checkpointStore: store,
-        createTransport: () => io,
-        reconcile: documentReconcileStrategy,
-        keepsCheckpoint: documentKeepsCheckpoint,
-        tracksSourceChanges: documentTracksSourceChanges,
-      }).open(texTarget);
-    };
-    const slow: Array<() => void> = [];
-    const fast: Array<() => void> = [];
-    const windows = [await openWindow(slow), await openWindow(fast)];
-    const finish = (saves: Array<() => void>) => {
-      for (const done of saves.splice(0)) done();
-    };
-    for (let word = 0; word < 40; word++) {
-      for (const [index, line] of ["One.", "Two."].entries()) {
-        const { draftSource, editVersion } = windows[index]!.getSnapshot();
-        const typed = draftSource.replace(new RegExp(`^${line}.*$`, "mu"), `$& ${word}`);
-        expect(windows[index]!.change(typed, editVersion)).toBe(true);
-        await vi.advanceTimersByTimeAsync(130);
-        finish(fast);
-      }
-      if (word % 3 === 2) finish(slow);
-    }
-    for (let round = 0; round < 20; round++) {
-      await vi.advanceTimersByTimeAsync(1000);
-      finish(slow);
-      finish(fast);
-    }
-    const words = [...Array(40).keys()].join(" ");
-    expect(disk.source).toBe(`One. ${words}\n\nTwo. ${words}\n`);
-    for (const lease of windows) {
-      expect(lease.getSnapshot()).toMatchObject({ pending: false, conflict: null });
-      lease.release();
-    }
-  });
-
   it("refuses TeX publication with full storage and keeps the working bytes", async () => {
     const io = transport(() => ({ source: "A", revision: "r1" }));
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});

@@ -196,10 +196,6 @@ export interface DocumentPersistenceOptions<
    * for `resumeExternalUpdates` instead of replacing the document under it.
    */
   readonly holdsUnpublishedInput?: () => boolean;
-  /** Whether a failed save was refused before it was sent, so none of it can be on disk. */
-  readonly neverSent?: (error: unknown) => boolean;
-  /** How often the draft is merged with newer files before one save of it succeeds (default 3). */
-  readonly mergesPerSave?: number;
   /**
    * Keep the change log, undo history and draft text index (default true).
    * Formats whose editors own their history turn this off: edits then pay for
@@ -1845,7 +1841,7 @@ export class DocumentPersistenceCoordinator<
     // tell their undo from someone else's change.
     const canReconcile =
       !this.publicationUncertain &&
-      this.reconciliationCount < (this.options.mergesPerSave ?? 3) &&
+      this.reconciliationCount < 3 &&
       !(this.attemptMayHaveLanded && attempted?.source !== current.draftSource);
     this.ambiguousIntent = null;
     this.verificationNeeded = false;
@@ -2035,7 +2031,7 @@ export class DocumentPersistenceCoordinator<
    */
   private handleFailure(error: unknown, kind: DocumentPersistenceFailureKind): void {
     this.clearDebounce();
-    if (!this.options.neverSent?.(error)) this.attemptMayHaveLanded = true;
+    this.attemptMayHaveLanded = true;
     if (this.conflictStops > 0) {
       // End preparation now. Keep the same publication intent in case the response
       // was lost, so a later ordinary save can still verify what reached disk.
