@@ -1,4 +1,4 @@
-import type { AccountPageOffer } from "@t3tools/contracts";
+import type { AccountPageOffer } from "@t3tools/contracts/scient/accounts";
 import {
   loginFieldsKit,
   loginFieldsKitSource,
@@ -11,9 +11,85 @@ import {
   SITE_LIMITED_TEXT,
 } from "@t3tools/shared/scientSignInPage";
 
+/**
+ * One plain sign-in form the page opened with its username in, as Microsoft's password step does.
+ * The report and the fill both ask here, so a page that changed between them gets nothing.
+ */
+function prefilledSignIn(login: LoginFieldsKit) {
+  const state = loginDocumentState();
+  const inputs = Array.from(document.querySelectorAll("input"));
+  const passwords = inputs.filter((input) => input.type === "password" && login.visible(input));
+  const [password] = passwords;
+  const form = password?.form;
+  if (
+    !state ||
+    !password ||
+    !form ||
+    passwords.length > 1 ||
+    password.value ||
+    state.filled.has(password) ||
+    login.newPasswordBoxes(inputs).length > 0
+  )
+    return null;
+  const buttons = Array.from(
+    document.querySelectorAll<HTMLButtonElement | HTMLInputElement>(
+      "button, input[type=submit], input[type=image], input[type=button]",
+    ),
+  ).filter((button) => button.form === form && login.visible(button));
+  // A sign-up form can look the same. Any English word of it, anywhere the form or its page would
+  // say so, leaves the password to the person, even beside "Sign in". Only letters count, so no
+  // markup, attribute or separator inside a phrase hides it.
+  const path = (address: string | null) =>
+    (address ?? "").replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i, "").split(/[?#]/)[0];
+  const said = [
+    document.title,
+    location.pathname,
+    form.getAttribute("aria-label"),
+    path(form.getAttribute("action")),
+    ...buttons.flatMap((button) => [
+      button.textContent,
+      // Hidden words can stand between the ones on show.
+      button.innerText,
+      button.value,
+      button.getAttribute("aria-label"),
+      button.getAttribute("alt"),
+      path(button.getAttribute("formaction")),
+    ]),
+  ]
+    .join("")
+    .replace(/[^a-z]/gi, "");
+  if (
+    /sign(me)?up|regist(er|ration)|subscri(be|ption)|newsletter|create(an?|your|my|new|free)*account|accounts?create/i.test(
+      said,
+    )
+  )
+    return null;
+  const own = inputs.filter((input) => input.form === form);
+  const fields = login.collect(own);
+  const username = fields.inputs[fields.username];
+  if (
+    !username?.value.trim() ||
+    fields.inputs[fields.password] !== password ||
+    fields.otp !== -1 ||
+    fields.hujiStep ||
+    state.edited.has(username) ||
+    state.edited.has(password) ||
+    own.some(
+      (input) =>
+        input !== username &&
+        ["text", "email", "tel", "number", "search", "url"].includes(input.type) &&
+        login.visible(input),
+    )
+  )
+    return null;
+  return { form, username, password };
+}
+
 function fillLoginForm(
   values: {
     username?: string | undefined;
+    /** In place of `username`: the page's own, left as it is; the password goes only beside it. */
+    usernameExpected?: string | undefined;
     /** Another saved username for the page's second box: an email beside an ID, or the reverse. */
     otherUsername?: string | undefined;
     password?: string | undefined;
@@ -134,6 +210,30 @@ function fillLoginForm(
     if (options.hujiStep === "sms" && emailBox?.form === form && values.hujiEmail !== undefined)
       put(emailBox, values.hujiEmail);
     if (codeBox && values.hujiCode !== undefined) put(codeBox, values.hujiCode);
+    return true;
+  }
+  const rememberSignIn = (within?: HTMLFormElement) =>
+    login
+      .rememberBox(
+        Array.from(document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")).filter(
+          (box) => within === undefined || box.form === within,
+        ),
+        new RegExp(labels.remember, "i"),
+        new RegExp(labels.forget, "i"),
+        false,
+      )
+      ?.click();
+  // The page's own username stays as it is; the password goes only beside that very one.
+  if (values.usernameExpected !== undefined) {
+    const step = prefilledSignIn(login);
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (!step || !setter || !values.password || step.username.value !== values.usernameExpected)
+      return false;
+    setter.call(step.password, values.password);
+    step.password.dispatchEvent(new Event("input", { bubbles: true }));
+    step.password.dispatchEvent(new Event("change", { bubbles: true }));
+    state?.filled.add(step.password);
+    rememberSignIn(step.form);
     return true;
   }
   const fresh = values.newPassword;
@@ -293,15 +393,7 @@ function fillLoginForm(
       if (options.automatic) state?.filled.add(input);
     }
     if (targets.length > 0) {
-      if (values.password !== undefined || values.otp !== undefined)
-        login
-          .rememberBox(
-            Array.from(document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")),
-            new RegExp(labels.remember, "i"),
-            new RegExp(labels.forget, "i"),
-            false,
-          )
-          ?.click();
+      if (values.password !== undefined || values.otp !== undefined) rememberSignIn();
       // Only a complete sign-in: a username step still needs the user's page to move on.
       const form = detected.inputs[detected.password]?.form;
       if (
@@ -366,6 +458,7 @@ export const staySignedInScript = (origin: string) =>
 export const loginFillScript = (
   values: {
     username?: string | undefined;
+    usernameExpected?: string | undefined;
     otherUsername?: string | undefined;
     password?: string | undefined;
     otp?: string | undefined;
@@ -385,7 +478,7 @@ export const loginFillScript = (
     hujiStep?: "sms" | "otp" | undefined;
   } = {},
 ) =>
-  `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return (${fillLoginForm.toString()})(${JSON.stringify(values)}, ${JSON.stringify(origin)}, ${JSON.stringify(options)}, ${JSON.stringify({ remember: REMEMBER_SIGN_IN_LABEL, forget: FORGET_SIGN_IN_LABEL })}, ${loginFieldsKitSource}); })()`;
+  `(() => { const loginDocumentState = ${loginDocumentState.toString()}; const prefilledSignIn = ${prefilledSignIn.toString()}; return (${fillLoginForm.toString()})(${JSON.stringify(values)}, ${JSON.stringify(origin)}, ${JSON.stringify(options)}, ${JSON.stringify({ remember: REMEMBER_SIGN_IN_LABEL, forget: FORGET_SIGN_IN_LABEL })}, ${loginFieldsKitSource}); })()`;
 
 export interface LoginDocumentState {
   readonly documentId: string;
@@ -507,6 +600,7 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
           ),
       )
     : named;
+  const prefilled = prefilledSignIn(login);
   return {
     url: location.origin,
     documentId: state.documentId,
@@ -519,6 +613,7 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
     userEdited: inputs.some((input) => state.edited.has(input)),
     hasPassword: fields.password !== -1,
     hasValues: inputs.some((input) => Boolean(input.value)),
+    ...(prefilled ? { prefilledUsername: prefilled.username.value } : {}),
     boxes: [fields.username, fields.other].flatMap((index) => {
       const input = fields.inputs[index];
       return input ? [login.box(input)] : [];
@@ -588,7 +683,7 @@ export const submitPageLookScript = `(() => { const loginDocumentState = ${login
  */
 export const signInPageReportScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return { state: ${signInPageStateScript}, failed: (performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0) >= 400, limited: new RegExp(${JSON.stringify(SITE_LIMITED_TEXT)}, "i").test(document.body?.innerText ?? ""), documentId: loginDocumentState()?.documentId ?? null }; })()`;
 
-export const loginFormReportScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return (${loginFormReport.toString()})(${loginFieldsKitSource}); })()`;
+export const loginFormReportScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; const prefilledSignIn = ${prefilledSignIn.toString()}; return (${loginFormReport.toString()})(${loginFieldsKitSource}); })()`;
 
 /**
  * What a 2FA setup or backup-code page shows, read only in the document the form report named:

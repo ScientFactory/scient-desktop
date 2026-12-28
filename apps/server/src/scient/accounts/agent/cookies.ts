@@ -1,5 +1,6 @@
 import { typedDigest } from "../AccountsService.ts";
-import { type AccountSummary, DEFAULT_BROWSER_PROFILE_ID, SessionCookie } from "@t3tools/contracts";
+import { type AccountSummary, SessionCookie } from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import * as Schema from "effect/Schema";
 
 export const AccountCookies = Schema.Array(SessionCookie);

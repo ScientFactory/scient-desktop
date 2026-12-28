@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { expect, it } from "@effect/vitest";
 import * as FileSystem from "effect/FileSystem";
 import * as Deferred from "effect/Deferred";

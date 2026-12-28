@@ -4,7 +4,7 @@ import type {
   ScientReferenceCheckTarget,
   ScientReferenceFinding,
 } from "@scientfactory/scient-sources";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";

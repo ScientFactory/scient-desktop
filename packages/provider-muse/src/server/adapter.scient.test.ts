@@ -1,11 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  McpServerName,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 

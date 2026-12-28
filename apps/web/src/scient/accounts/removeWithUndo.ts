@@ -4,8 +4,8 @@ import {
   type AccountId,
   type AccountSummary,
   type AccountsSnapshot,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { toastManager } from "~/components/ui/toast";
 import { randomUUID } from "~/lib/utils";
 import { accountsState } from "./accountsState";

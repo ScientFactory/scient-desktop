@@ -1,9 +1,6 @@
-import type {
-  DiscoveredLocalServer,
-  PreviewSessionSnapshot,
-  ProjectScript,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { DiscoveredLocalServer, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

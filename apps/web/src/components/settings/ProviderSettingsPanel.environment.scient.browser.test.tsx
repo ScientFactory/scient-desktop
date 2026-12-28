@@ -1,18 +1,16 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
-  // SCIENT-FORK:START
   DEFAULT_SERVER_SETTINGS,
-  type ProviderManagedRuntimeAction,
-  // SCIENT-FORK:END
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderAuthState,
-  type ServerProvider,
   type UnifiedSettings,
-} from "@t3tools/contracts";
-import { AsyncResult, type Atom } from "effect/reactivity";
+} from "@t3tools/contracts/settings";
+import type { ProviderManagedRuntimeAction } from "@t3tools/contracts/providerLifecycle";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -222,6 +220,8 @@ vi.mock("../../scient/providerConnection/ProviderSettingsLifecycleAction", () =>
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
+import { toastManager } from "../ui/toast";
+import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 
 const environmentId = EnvironmentId.make("remote-device");
 const codexId = ProviderInstanceId.make("codex");
@@ -266,9 +266,8 @@ function panel(options?: {
           environmentId={environmentId}
           environmentLabel="Remote device"
           {...(options?.readOnly === undefined ? {} : { readOnly: options.readOnly })}
-          {...(options?.targetInstanceId === undefined
-            ? {}
-            : { targetInstanceId: options.targetInstanceId })}
+          openInstanceId={options?.targetInstanceId}
+          onOpenInstance={() => undefined}
         />
       </div>
     </RegistryContext.Provider>
@@ -289,7 +288,7 @@ async function setup() {
   state.mutationEnvironmentIds = [];
   state.modelPreferenceEnvironmentIds = []; // SCIENT-FORK
   state.updateSettings.mockReset();
-  state.updateModelPreferences.mockReset();
+  state.updateModelPreferences.mockReset().mockResolvedValue(true);
   state.toggleFavorite.mockReset();
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.confirm.mockReset().mockResolvedValue(false);
@@ -301,6 +300,48 @@ async function setup() {
 }
 
 describe("Scient provider settings", () => {
+  it("offers to clear a saved native sign-in without announcing it as verified", async () => {
+    await setup();
+    using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
+    const instanceId = ProviderInstanceId.make("muse");
+    state.providerAuth = {
+      instanceId,
+      phase: "verifying",
+      accountVerified: false,
+      flowId: "native",
+      authorizationUrl: null,
+      expiresAt: null,
+      message: null,
+      methods: [],
+    };
+    const account = () => (
+      <ProviderAuthenticationSection
+        environmentId={environmentId}
+        environmentLabel="Remote device"
+        instanceId={instanceId}
+        provider={{
+          ...provider(),
+          driver: ProviderDriverKind.make("muse"),
+          instanceId,
+          auth: { status: "unknown", canLogout: true },
+          setup: { canAuthenticate: true, canInstall: false },
+        }}
+        readOnly={false}
+      />
+    );
+    await using screen = await render(account());
+    state.providerAuth = {
+      ...state.providerAuth,
+      phase: "succeeded",
+      message: "Muse saved your sign-in.",
+    };
+    await screen.rerender(account());
+    expect(screen.container.textContent).toContain("Muse saved your sign-in.");
+    expect(notify).not.toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
+    await userEvent.click(page.getByRole("button", { name: "Manage account" }));
+    await expect.element(page.getByRole("menuitem", { name: "Sign out" })).toBeEnabled();
+  });
+
   // regression: b96d7d6a43 fix(alignment): preserve catalog identity and refresh seam witnesses
   it("saves only the person's switches for curated pi models on their owning environment", async () => {
     await setup();

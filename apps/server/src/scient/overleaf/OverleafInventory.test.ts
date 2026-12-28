@@ -276,6 +276,8 @@ describe("captureOverleafInventory", () => {
       "drafts/.notes.md": "hidden name",
       "AGENTS.md": "agents",
       "PROJECT.md": "project",
+      "PROGRESS.md": "progress",
+      "Memory.md": "memory",
       "chapters/AGENTS.md": "not at the top",
     };
     const root = await folder(files);
@@ -298,6 +300,8 @@ describe("captureOverleafInventory", () => {
       [".env", "hidden"],
       [".latexmkrc", "hidden"],
       ["AGENTS.md", "scient-project-file"],
+      ["Memory.md", "scient-project-file"],
+      ["PROGRESS.md", "scient-project-file"],
       ["PROJECT.md", "scient-project-file"],
       ["drafts/.notes.md", "hidden"],
       ["main.aux", "build-output"],
@@ -306,6 +310,8 @@ describe("captureOverleafInventory", () => {
     const below = await captured(root, { defaultSelection: { except: [], lenient: false } });
     expect(below.selectedAdditions.map((addition) => addition.path)).toContain("AGENTS.md");
     expect(below.selectedAdditions.map((addition) => addition.path)).toContain("PROJECT.md");
+    expect(below.selectedAdditions.map((addition) => addition.path)).toContain("PROGRESS.md");
+    expect(below.selectedAdditions.map((addition) => addition.path)).toContain("Memory.md");
     // A default file named in `except` is left out, as an addition still checked by default.
     const kept = await captured(root, {
       defaultSelection: { except: ["main.tex"], lenient: false },

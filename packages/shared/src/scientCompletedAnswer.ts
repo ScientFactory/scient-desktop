@@ -1,5 +1,6 @@
-import type { OrchestrationV2ThreadProjection, ScientCompletedAnswer } from "@t3tools/contracts";
-import { TurnId } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { ScientCompletedAnswer } from "@t3tools/contracts/scientAnswerAttention";
+import { TurnId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 
 /**

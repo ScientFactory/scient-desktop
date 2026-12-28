@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import { GripIcon, MoreVerticalIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { type FormEvent, useId, useRef, useState } from "react";

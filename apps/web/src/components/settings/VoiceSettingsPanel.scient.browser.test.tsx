@@ -1,5 +1,6 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type EnvironmentSpeechModel } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";

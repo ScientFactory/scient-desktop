@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ComputeSessionId } from "@t3tools/contracts";
+import { ComputeSessionId } from "@t3tools/contracts/scient-compute";
 
 import { notebookFreshRunProblems } from "./NotebookFreshRunStatus";
 

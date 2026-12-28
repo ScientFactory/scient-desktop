@@ -1,4 +1,5 @@
-import { MAX_PODCAST_AUDIO_BYTES, PodcastNarrationError } from "@t3tools/contracts";
+import { MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts/project";
+import { PodcastNarrationError } from "@t3tools/contracts/scient/chatGptDictation";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

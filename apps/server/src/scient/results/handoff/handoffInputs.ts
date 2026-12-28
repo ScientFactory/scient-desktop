@@ -4,11 +4,11 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import type { ComputeResultRevision } from "@t3tools/contracts/scientComputeResults";
 import type {
-  ComputeResultRevision,
   ResultHandoffExportProgress,
   ResultHandoffInputFile,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientResultHandoff";
 
 import {
   copyPackageFile,

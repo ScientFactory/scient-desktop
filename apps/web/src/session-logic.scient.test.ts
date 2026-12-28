@@ -3,14 +3,16 @@ import {
   CheckpointRef,
   RunId,
   MessageId,
-  ProviderDriverKind,
-  RoomMessageId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { RoomMessageId } from "@t3tools/contracts/scient/threadRoom";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   findRevertCheckpoint,
   type ThreadCheckpointSummary,

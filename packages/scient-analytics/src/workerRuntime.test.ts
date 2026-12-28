@@ -20,6 +20,7 @@ type FetchStep = (init: RequestInit) => Promise<Response>;
 const EPOCH = "2026-11-15T00:00:00.000Z";
 const fixtures: string[] = [];
 const ports: NodeWorkerThreads.MessagePort[] = [];
+const closeWorkers: Array<() => Promise<number>> = [];
 
 const accepted = (init: RequestInit) =>
   new Response(
@@ -115,9 +116,12 @@ async function startWorker(steps: ReadonlyArray<FetchStep>, fallback: FetchStep 
   };
   const flush = () => command((requestId) => ({ type: "flush", requestId }));
   const pendingCount = () => command((requestId) => ({ type: "pending-count", requestId }));
+  let closing: Promise<number> | undefined;
+  const close = () => (closing ??= command((requestId) => ({ type: "close", requestId })));
 
   await waitFor((response): response is { type: "ready" } => response.type === "ready");
-  return { fetchMock, bodies, enqueue, flush, pendingCount, command, send };
+  closeWorkers.push(close);
+  return { fetchMock, bodies, enqueue, flush, pendingCount, close };
 }
 
 beforeEach(() => {
@@ -127,7 +131,9 @@ beforeEach(() => {
   vi.spyOn(Math, "random").mockReturnValue(0.5);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // The worker releases SQLite on close. Windows cannot delete the outbox while it is open.
+  await Promise.all(closeWorkers.splice(0).map((close) => close()));
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -181,7 +187,7 @@ describe("analytics worker delivery", () => {
     await interrupted.enqueue(Array.from({ length: 150 }, () => draft()));
     const flushed = interrupted.flush();
     await secondSend.promise;
-    await interrupted.command((requestId) => ({ type: "close", requestId }));
+    await interrupted.close();
     expect(await flushed).toBe(50);
     expect(interrupted.fetchMock).toHaveBeenCalledTimes(2);
   });

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  BrowserProfileId,
-  ProjectId,
-  ThreadId,
   BrowserSourceProfile,
   BrowserProfilesReportInput,
-} from "@t3tools/contracts";
-import { Effect, Schema } from "effect";
+} from "@t3tools/contracts/scient/accounts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { makeHarness, memoryStore } from "./Accounts.testkit.ts";
 import type { ProfileStore } from "./AccountsService.ts";
 

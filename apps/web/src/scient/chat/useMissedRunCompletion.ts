@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { requestThreadSnapshot } from "@t3tools/client-runtime/state/scient-thread-snapshot-requests";
-import type { EnvironmentId, OrchestrationV2Run, RunId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { useEffect, useRef } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";

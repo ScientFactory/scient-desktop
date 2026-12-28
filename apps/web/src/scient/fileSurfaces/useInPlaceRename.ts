@@ -1,5 +1,5 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useEffect, useRef, useState } from "react";
 
@@ -7,7 +7,7 @@ import {
   clearProjectFileQueryData,
   refreshProjectEntriesQuery,
 } from "~/components/files/projectFilesQueryState";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import type {

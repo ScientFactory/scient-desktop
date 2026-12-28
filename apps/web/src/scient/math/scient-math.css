@@ -1,6 +1,15 @@
 /* Scoped to rendered math. Selectors outrank KaTeX's own rules, which load
    from a later chunk; KaTeX retains ownership of each mathematical group. */
 
+/* When a search finds TeX that has no visible letters, show what was written beside the
+   selected formula. Generated content stays out of the searchable text and clipboard. */
+[data-scient-math-source][data-thread-find-match="active"]::after {
+  content: attr(data-scient-math-source);
+  font: 0.75rem var(--font-mono);
+  margin-inline-start: 0.5rem;
+  white-space: pre-wrap;
+}
+
 .scient-math-display {
   display: block;
   min-width: 0;

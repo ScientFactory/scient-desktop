@@ -12,7 +12,7 @@ import {
   FILL_PREVIEW_VIEWPORT,
   PreviewSessionLookupError,
   type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import {
   isPreviewUrlNormalizationError,
   newPreviewTabId,
@@ -30,7 +30,10 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 // SCIENT-FORK:START — Scient Accounts: private setup trials.
 import { isHujiTrial } from "../scient/accounts/hujiTrial.ts";
 // SCIENT-FORK:END
-import { PreviewControlRequiredError } from "@t3tools/contracts";
+// SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+import { SavedTabs } from "../scient/browser/SavedTabs.ts";
+// SCIENT-FORK:END
+import { PreviewControlRequiredError } from "@t3tools/contracts/preview";
 
 export class PreviewManager extends Context.Service<
   PreviewManager,
@@ -54,7 +57,10 @@ export class PreviewManager extends Context.Service<
     readonly markHeadless: (
       input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
-    /** Publishes the tab's unchanged snapshot again, for clients that dropped the tab. */
+    /**
+     * Publishes the tab's unchanged snapshot again, for clients that dropped the tab.
+     * SCIENT-FORK: a tab asleep since a restart wakes, so the desktop draws it.
+     */
     readonly announce: (
       input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
@@ -84,6 +90,10 @@ export class PreviewManager extends Context.Service<
       profileId: string,
     ) => Effect.Effect<ReadonlyArray<{ readonly threadId: string; readonly tabId: string }>>;
     // SCIENT-FORK:END
+    // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+    /** Every conversation's open tabs. */
+    readonly sessions: Effect.Effect<ReadonlyArray<PreviewSessionSnapshot>>;
+    // SCIENT-FORK:END
     readonly events: Stream.Stream<PreviewEvent>;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
   }
@@ -103,6 +113,11 @@ type PreviewEventDraft = PreviewEvent extends infer Event
   : never;
 
 const compositeKey = (threadId: string, tabId: string): string => `${threadId}\u0000${tabId}`;
+
+// SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+const awake = ({ asleep: _asleep, ...session }: PreviewSessionSnapshot): PreviewSessionSnapshot =>
+  session;
+// SCIENT-FORK:END
 
 const sessionsForThread = (
   state: ManagerState,
@@ -142,8 +157,26 @@ const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 export const make = Effect.gen(function* PreviewManagerMake() {
   const random = yield* SecureRandom.SecureRandom;
   const serverEpoch = yield* random.uuidV4();
-  const stateRef = yield* SynchronizedRef.make<ManagerState>(initialState);
+  // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+  const saved = yield* (yield* SavedTabs).load;
+  const stateRef = yield* SynchronizedRef.make<ManagerState>({
+    ...initialState,
+    sessions: new Map(saved.map((tab) => [compositeKey(tab.threadId, tab.tabId), tab])),
+  });
+  // SCIENT-FORK:END
   const eventsPubSub = yield* PubSub.unbounded<PreviewEvent>();
+  // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+  const allSessions = Effect.map(SynchronizedRef.get(stateRef), ({ sessions }) => [
+    ...sessions.values(),
+  ]);
+  /** A desktop tab's id is only a count from one, so a tab from before the restart may have it. */
+  const unusedTabId = Effect.map(allSessions, (sessions) => {
+    const used = new Set(sessions.map((session) => session.tabId));
+    let tabId = newPreviewTabId();
+    while (used.has(tabId)) tabId = newPreviewTabId();
+    return tabId;
+  });
+  // SCIENT-FORK:END
   const events: Stream.Stream<PreviewEvent> = Stream.fromPubSub(eventsPubSub);
   const beforeClose = new Set<
     (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>
@@ -195,7 +228,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     function* (input) {
       const runtime = input.runtime;
       // Persisted client surfaces must not bind to a different tab after a server restart.
-      const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
+      // SCIENT-FORK: unusedTabId, past the tabs kept from before the restart.
+      const tabId = `${yield* unusedTabId}${runtime === "server" ? `_${serverEpoch}` : ""}`;
       const updatedAt = yield* currentIsoTimestamp;
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
@@ -259,7 +293,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           return yield* new PreviewControlRequiredError({ tabId: input.tabId });
         const updatedAt = yield* currentIsoTimestamp;
         const snapshot: PreviewSessionSnapshot = {
-          ...session,
+          // SCIENT-FORK: its page is back.
+          ...awake(session),
           navStatus: input.navStatus,
           canGoBack: input.canGoBack,
           canGoForward: input.canGoForward,
@@ -333,14 +368,16 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         input.threadId,
         input.tabId,
         Effect.fn("PreviewManager.announceSession")(function* (session) {
+          // SCIENT-FORK
+          const snapshot = awake(session);
           return {
-            next: session,
+            next: snapshot,
             emit: {
               type: "resized",
               threadId: session.threadId,
               tabId: session.tabId,
               createdAt: yield* currentIsoTimestamp,
-              snapshot: session,
+              snapshot,
             },
             result: undefined,
           };
@@ -527,6 +564,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     // SCIENT-FORK:START — Scient Accounts: a profile's open tabs, before it is removed.
     profileTabs,
     // SCIENT-FORK:END
+    // SCIENT-FORK: Scient Browser: a restart keeps each conversation's tabs.
+    sessions: allSessions,
     events,
     subscribeEvents: PubSub.subscribe(eventsPubSub),
   });

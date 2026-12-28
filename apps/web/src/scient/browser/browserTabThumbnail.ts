@@ -3,7 +3,7 @@
  * one tab at one page key (address plus navigation epoch, composed by the
  * caller), so navigation invalidates it; nothing persists.
  */
-import { TAB_THUMBNAIL_DATA_URL_MAX_LENGTH } from "@t3tools/contracts";
+import { TAB_THUMBNAIL_DATA_URL_MAX_LENGTH } from "@t3tools/contracts/ipc";
 
 const BROWSER_TAB_THUMBNAIL_MAX_ENTRIES = 24;
 

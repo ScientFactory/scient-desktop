@@ -1,4 +1,5 @@
-import type { DesktopBridge, EnvironmentId } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 

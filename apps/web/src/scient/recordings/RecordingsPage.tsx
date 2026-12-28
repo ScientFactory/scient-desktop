@@ -27,10 +27,10 @@ import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type RecordingSession,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import type { RecordingSession } from "@t3tools/contracts/recordingSession";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { useGT, useLocale, select, part } from "gt-react";
 import {

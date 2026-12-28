@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { draftEnvironmentsSettledAtom } from "../drafts/draftEnvironmentsSettled";
-import { resolvePrimaryOperateAccess } from "../../components/settings/ProviderSettingsPanel.logic";
+import { resolvePrimaryOperateAccess } from "../../providerOperateAccess";
 import {
   useAllEnvironmentShellsBootstrapped,
   useProjects,

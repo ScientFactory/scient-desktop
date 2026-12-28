@@ -1,13 +1,10 @@
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  RoomMessageId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RoomMessageId } from "@t3tools/contracts/scient/threadRoom";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, useMessages } from "gt-react";
 import { useSyncExternalStore, type RefObject } from "react";
 

@@ -25,7 +25,7 @@ import {
   type ManagedRuntimeArtifactReceipt,
   type ManagedRuntimeCatalogProvider,
 } from "@scientfactory/provider-runtime";
-import type { ProviderRuntimeCatalogFreshness } from "@t3tools/contracts";
+import type { ProviderRuntimeCatalogFreshness } from "@t3tools/contracts/providerLifecycle";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as ByteSize from "effect/ByteSize";
@@ -42,13 +42,11 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import {
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpIncomingMessage,
-} from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { ServerConfig } from "../../config.ts";

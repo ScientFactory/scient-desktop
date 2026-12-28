@@ -7,13 +7,9 @@ import * as NodePath from "node:path";
 import { initializeScientProject } from "@scientfactory/project-init";
 import type { ScientSourceCandidate } from "@scientfactory/scient-sources";
 import { attachScientSourcePdf, importScientSource } from "@scientfactory/scient-sources/store";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type ScientAnnotationCommand,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScientAnnotationCommand } from "@t3tools/contracts/scientAnnotations";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

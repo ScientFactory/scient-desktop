@@ -7,7 +7,10 @@ import {
 } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import type { ComputeLanguageRuntimeInventory, ComputeToolkitId } from "@t3tools/contracts";
+import type {
+  ComputeLanguageRuntimeInventory,
+  ComputeToolkitId,
+} from "@t3tools/contracts/scient-compute";
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";

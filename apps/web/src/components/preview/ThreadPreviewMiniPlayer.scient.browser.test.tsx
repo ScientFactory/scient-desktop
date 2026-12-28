@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, type PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { page } from "vitest/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -16,8 +17,8 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { ThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayer";
 
 vi.mock("~/browser/BrowserSurfaceSlot", () => ({
-  BrowserSurfaceSlot: ({ className }: { className?: string }) => (
-    <div data-browser-surface className={className} />
+  BrowserSurfaceSlot: ({ className, visible }: { className?: string; visible: boolean }) => (
+    <div data-browser-surface data-shown={visible} className={className} />
   ),
 }));
 vi.mock("./previewBridge", () => ({ previewBridge: null }));
@@ -31,6 +32,7 @@ async function renderBrowserMiniPlayer(
   position?: { readonly x: number; readonly y: number },
   size?: { readonly width: number; readonly height: number },
   width = 1000,
+  asleep = false,
 ) {
   const previousBridge = bridge.desktopBridge;
   stack.defer(() => {
@@ -53,10 +55,11 @@ async function renderBrowserMiniPlayer(
         canGoBack: false,
         canGoForward: false,
         runtime: "desktop",
+        ...(asleep ? { asleep } : {}),
         updatedAt: "2026-12-18T00:00:00.000Z",
       } as unknown as PreviewSessionSnapshot,
     },
-    desktopByTabId: { tab: { hasWebContents: true } as never },
+    desktopByTabId: asleep ? {} : { tab: { hasWebContents: true } as never },
   });
   const previousMiniPlayer = usePreviewMiniPlayerStore.getState();
   stack.defer(() => usePreviewMiniPlayerStore.setState(previousMiniPlayer, true));
@@ -136,4 +139,18 @@ it("keeps the bubble on screen over a frame too tall for it on either side", asy
   // The page gives up only the strip the bubble still needs, and keeps the 6px gap.
   expect(slot.top - bubble.bottom).toBe(6);
   expect(slot.bottom).toBe(frame.bottom);
+});
+
+// regression: the page waited to be on show, and the slot waited for the page.
+it("shows the slot of a tab asleep since a restart, which its page waits for", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { surface } = await renderBrowserMiniPlayer(
+    stack,
+    nativeBridge,
+    undefined,
+    undefined,
+    1000,
+    true,
+  );
+  expect(surface.dataset.shown).toBe("true");
 });

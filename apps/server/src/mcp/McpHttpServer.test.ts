@@ -1,19 +1,13 @@
 import { expect, it } from "@effect/vitest";
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  DeviceId,
-  EnvironmentId,
-  EventId,
-  OrchestratorMcpFailure,
-  PreviewTabId,
-  ProjectId,
-  ProviderInstanceId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DeviceId } from "@t3tools/contracts/device";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -28,9 +22,16 @@ import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import { TestClock } from "effect/testing";
-import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -71,11 +72,14 @@ import { layerNoWorkspaceBindings } from "../scient/projectScope/WorkspaceBindin
 import { makeScientToolListLayer } from "./ScientMcpProtocol.ts";
 // SCIENT-FORK:END
 import * as McpClientInput from "./McpClientInput.ts";
+// SCIENT-FORK
+import { treeBudget } from "../scient/browser/SnapshotFocus.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as McpToolExposure from "./McpToolExposure.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -637,10 +641,12 @@ it.effect("checks each preview_act action against that action's own input", () =
         key: "Enter",
       });
       expect(click.isError).toBe(false);
-      expect(inputs[0]).toEqual({ locator: "text=Send" });
+      // SCIENT-FORK: Clicks and typing carry how long to wait for their target.
+      expect(inputs[0]).toEqual({ locator: "text=Send", targetWaitMs: 3_000 });
 
       yield* callTool("preview_act", { action: "type", selector: "#name", text: "Ada" });
-      expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada" });
+      // SCIENT-FORK
+      expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada", targetWaitMs: 3_000 });
     }),
   ).pipe(Effect.provide(layerTest)),
 );
@@ -687,6 +693,21 @@ it.effect("decodes a JSON-stringified delegate target as the same object", () =>
       },
     });
     expect(calls[1]).toEqual(calls[0]);
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
+it.effect.each([
+  { name: "object", encode: (target: unknown) => target },
+  { name: "JSON text", encode: (target: unknown) => JSON.stringify(target) },
+])("rejects unknown delegate target keys: $name", ({ encode }) => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const target = encode({ providerInstanceId: "antigravity", modelName: "claude-opus-5-5" });
+    const error = yield* Effect.flip(callTool("delegate_task", { task: "Inspect", target }));
+    expect(error).toBeInstanceOf(McpSchema.InvalidParams);
+    expect(error.message).toContain('Unknown argument "target.modelName"');
+    expect(error.message).toContain("target.model,");
+    expect(calls).toEqual([]);
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
@@ -772,6 +793,42 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
     }),
   ).pipe(Effect.provide(layerTest)),
 );
+
+// SCIENT-FORK:START
+it.effect("never cuts a tree that fills the room its reply has", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const page = {
+        url: `https://example.test/${"長".repeat(3_000)}`,
+        title: "見出し".repeat(1_000),
+        // The reply cuts this text inside the emoji.
+        visibleText: `${"本文\n".repeat(666)}a🧪${"本文\n".repeat(4_000)}`,
+      };
+      const { data, ...screenshot } = snapshotResult.screenshot;
+      const accessibilityTree = "x".repeat(
+        treeBudget({ ...snapshotResult, ...page, screenshot }) - 2,
+      );
+      yield* serveSnapshots("mcp-chosen-tree", {
+        ...snapshotResult,
+        ...page,
+        screenshot: { ...screenshot, data },
+        accessibilityTree,
+        consoleEntries: Array.from({ length: 100 }, () => ({
+          level: "log",
+          text: "entry ".repeat(80),
+          timestamp: "t",
+        })),
+      });
+      // The saved picture's path comes with the page, not instead of some of it.
+      const result = yield* callSnapshot({ includeImage: true, save: true });
+      expect(result.structuredContent).toMatchObject({
+        accessibilityTree,
+        screenshotPath: expect.stringContaining("browser-screenshot"),
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+// SCIENT-FORK:END
 
 it.effect("keeps the snapshot text under the agent's output ceiling", () =>
   Effect.scoped(
@@ -1936,6 +1993,48 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect("tool_search for pull_request finds the tools that create and merge one", () =>
+  Effect.gen(function* () {
+    // Registration order in PullRequestsToolkit.
+    const registered = [
+      "link_pull_request",
+      "link_pull_requests",
+      "unlink_pull_request",
+      "unlink_pull_requests",
+      "list_thread_pull_requests",
+      "watch_pull_request",
+      "unwatch_pull_request",
+      "write_pull_request_guides",
+      "read_pull_request_guide",
+      "pull_request_read",
+      "pull_request_list",
+      "pull_request_create",
+      "pull_request_update",
+      "pull_request_respond",
+      "pull_request_review",
+      "pull_request_merge",
+    ].map((name) => ({ name, description: name, inputSchema: { type: "object" } }));
+    const exposure = McpToolExposure.make(
+      () => registered,
+      () => Effect.void,
+    );
+    const found = yield* exposure.search("session", "pull_request", { mode: "deferred-proxy" });
+    expect(found.tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["pull_request_create", "pull_request_merge"]),
+    );
+    expect(found.notice).toContain("6 omitted");
+  }),
+);
+
+// regression: #64624 Qwen Code's own tool_search answers for T3's and only finds listed tools.
+it("lists scient_submit_output to a proxying client before any search", () => {
+  const exposure = McpToolExposure.make(
+    () => [],
+    () => Effect.void,
+  );
+  expect(exposure.isListed("session", "scient_submit_output", "deferred-proxy")).toBe(true);
+});
 
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
   Effect.scoped(

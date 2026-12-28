@@ -1,4 +1,4 @@
-import type { ComputeExecutionRecord } from "@t3tools/contracts";
+import type { ComputeExecutionRecord } from "@t3tools/contracts/scient-compute";
 import { create } from "zustand";
 
 import type { ThreadRightPanelState } from "~/rightPanelStore";

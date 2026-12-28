@@ -7,7 +7,7 @@ import {
   withPreviewAccounts,
   recordProfileUse,
 } from "../../../scient/accounts/agent/previewProfileAccess.ts";
-import type { AccountsError } from "@t3tools/contracts";
+import type { AccountsError } from "@t3tools/contracts/scient/accounts";
 import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/previewProfileAccess.ts";
 import { previewProfileFallback } from "../../../scient/accounts/agent/previewProfileFallback.ts";
 import { persistentOpen } from "../../../scient/accounts/agent/persistentOpen.ts";
@@ -21,7 +21,10 @@ import {
 import type {
   PreviewAutomationControlInterruptedError,
   PreviewAutomationExecutionError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { TARGET_WAIT_MS } from "../../../preview/ServerBrowserPage.ts";
+import { replyBytes } from "../../../scient/browser/SnapshotFocus.ts";
+import { monotonicMillis, observeAfterAction } from "./observation.ts";
 import * as Clock from "effect/Clock";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
@@ -35,18 +38,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
-  // SCIENT-FORK
   PREVIEW_EVALUATE_INLINE_MAX_BYTES,
   PreviewAutomationRecordingTransferError,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
-  OrchestratorMcpFailure,
-  type ToolActivityIcon,
-  type ThreadId,
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationRecordingStatus,
@@ -55,8 +54,11 @@ import {
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 
 import {
   parseAttachmentUuid,
@@ -101,9 +103,8 @@ const OPERATIONS_WITH_INPUT_TIMEOUT: ReadonlySet<PreviewAutomationOperation> = n
   "waitFor",
 ]);
 
-const monotonicMillis = Clock.clockWith((clock) =>
-  Effect.map(clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n)),
-);
+/** A result this long, such as copied text, is returned without the page it could not fit beside. */
+const LONG_RESULT_BYTES = 10_000;
 // SCIENT-FORK:END
 
 const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
@@ -116,8 +117,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   interrupted?: PreviewAutomationControlInterruptedError | PreviewAutomationExecutionError,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
-  | import("@t3tools/contracts").PreviewAutomationError
-  | import("@t3tools/contracts").OrchestratorMcpFailure
+  | import("@t3tools/contracts/previewAutomation").PreviewAutomationError
+  | import("@t3tools/contracts/orchestratorMcp").OrchestratorMcpFailure
   // SCIENT-FORK:START — Scient Accounts: existing-tab operations can deny revoked profiles.
   | AccountsError
   | PreviewAccountCheckTimeoutError,
@@ -233,10 +234,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       ? (result as { tabId?: PreviewTabId }).tabId
       : undefined) ?? targetTabId;
   const page = yield* broker
-    .invoke<PreviewAutomationStatus>({
+    .invoke<Pick<PreviewAutomationStatus, "url">>({
       scope,
       operation: "status",
-      input: {},
+      input: { urlOnly: true },
       timeoutMs: 500,
       updateCurrentTab: false,
       ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
@@ -273,6 +274,15 @@ const invokeTargeted = <A extends object>(
 };
 
 // SCIENT-FORK:START — Keep an interrupted tool alive through a short gesture.
+/** Why an action was not sent, if its target came to stand for something else. */
+const targetChangeReason = (
+  error: PreviewAutomationControlInterruptedError | PreviewAutomationExecutionError,
+) => {
+  if (error._tag !== "PreviewAutomationExecutionError") return undefined;
+  const detail = (error.cause as { readonly detail?: { readonly targetChanged?: unknown } | null })
+    ?.detail;
+  return detail?.targetChanged === true ? error.reason : undefined;
+};
 // Chrome wraps CDP failures as execution errors. Only a matching tab owner's
 // temporary state may replace either error with a fresh observation.
 const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
@@ -295,18 +305,20 @@ const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
               error.reason !== "interrupted")
           )
             return yield* error;
+          // The agent chooses again from the page as it is, in the same turn.
+          const changed = targetChangeReason(error);
           const { result } = yield* invoke<PreviewAutomationSnapshotMetadata>(
             "snapshot",
             { pixelsRequired: false },
             undefined,
             error.tabId,
             undefined,
-            error,
-          );
+            changed === undefined ? error : undefined,
+          ).pipe(Effect.mapError((failure) => (changed === undefined ? failure : error)));
           return {
             interrupted: true as const,
             tabId: error.tabId,
-            guidance: RESUME_GUIDANCE,
+            guidance: changed ?? RESUME_GUIDANCE,
             snapshot: {
               url: result.url,
               title: result.title,
@@ -486,6 +498,9 @@ const handlers = {
       return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,
         tabId: opened.tabId,
+        ...((input.open ?? input.show) === true
+          ? { [PreviewAutomationBroker.explicitReveal]: true }
+          : {}),
       });
     });
     return withPreviewAccounts(openThenTarget(input), (scope) =>
@@ -591,7 +606,8 @@ const handlers = {
       },
     );
   }),
-  preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
+  // SCIENT-FORK
+  preview_act: McpToolAccess.actsAsCaller(({ action, observe, ...input }) =>
     // The flat schema offers modifiers to every action; decoding would silently drop them.
     (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
       ? Effect.fail(
@@ -607,16 +623,46 @@ const handlers = {
           ),
         )
     ).pipe(
+      // SCIENT-FORK:START
       Effect.flatMap((decoded) =>
-        // SCIENT-FORK
-        resumeAfterGesture(
-          invokeTargeted<object>(
-            action,
-            decoded,
-            "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
-          ),
-        ),
+        Effect.gen(function* () {
+          const startedAt = yield* monotonicMillis;
+          const timeoutMs = "timeoutMs" in decoded ? decoded.timeoutMs : undefined;
+          const result = yield* resumeAfterGesture(
+            invokeTargeted<Pick<PreviewAutomationStatus, "dialog" | "download">>(
+              action,
+              // An agent that gives a timeout asked to wait that long.
+              timeoutMs === undefined && (action === "click" || action === "type")
+                ? { ...decoded, targetWaitMs: TARGET_WAIT_MS }
+                : decoded,
+              timeoutMs,
+            ),
+          );
+          if (!observe) return result;
+          // These already say what the action led to, and an open dialog blocks a read.
+          if ("interrupted" in result || result.dialog || result.download) return result;
+          const otherBytes = replyBytes(result);
+          if (otherBytes > LONG_RESULT_BYTES) return result;
+          const spent = (yield* monotonicMillis) - startedAt;
+          const observed = yield* observeAfterAction(
+            (fields, budgetMs) =>
+              invoke<PreviewAutomationSnapshotMetadata>(
+                "snapshot",
+                { ...fields, otherBytes },
+                budgetMs,
+                input.tabId,
+              ).pipe(Effect.map((read) => read.result)),
+            {
+              observe,
+              budgetMs:
+                (timeoutMs ?? PreviewAutomationBroker.PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS) -
+                spent,
+            },
+          );
+          return { ...result, ...observed };
+        }),
       ),
+      // SCIENT-FORK:END
     ),
   ),
   // SCIENT-FORK:START — The agent's limit is the browser's, and a large result comes as a file.

@@ -5,18 +5,21 @@
 
 import {
   PREFERRED_DEFAULT_ANTIGRAVITY_MODELS,
-  type AntigravitySettings,
   type ModelCapabilities,
-  type ServerProviderAuth,
-  type ServerProviderModel,
-  type ServerProviderState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/model";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
+import type {
+  ServerProviderAuth,
+  ServerProviderModel,
+  ServerProviderState,
+} from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";

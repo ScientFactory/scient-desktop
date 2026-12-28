@@ -1,6 +1,6 @@
 // Scient live voice: the provider-side contract for a spoken conversation with a running
 // session. Re-exported from ProviderAdapter.ts; only Scient Agent implements it.
-import type { LiveVoiceCallEvent } from "@t3tools/contracts";
+import type { LiveVoiceCallEvent } from "@t3tools/contracts/scient/liveVoice";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";

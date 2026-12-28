@@ -1,12 +1,11 @@
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PaperItem,
   PaperQueueSummary,
   PaperRequest,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import { useNavigate } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
 import { useState, useEffect } from "react";

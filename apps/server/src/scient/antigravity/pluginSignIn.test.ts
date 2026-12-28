@@ -1,4 +1,4 @@
-import { ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import { describe, expect, it } from "vite-plus/test";
 

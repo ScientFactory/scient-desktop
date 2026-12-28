@@ -1,4 +1,7 @@
-import { isScientRegionAnchor, type ScientPdfAnnotation } from "@t3tools/contracts";
+import {
+  isScientRegionAnchor,
+  type ScientPdfAnnotation,
+} from "@t3tools/contracts/scientAnnotations";
 
 export interface PageRange {
   readonly start: number;

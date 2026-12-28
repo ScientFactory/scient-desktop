@@ -1,3 +1,4 @@
+import "./git-fixture-env.cjs";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

@@ -3,7 +3,8 @@
 import * as NodeAssert from "node:assert/strict";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId, TextGenerationError } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { createModelSelection, MODEL_TOKEN_LIMIT_MESSAGE } from "@t3tools/shared/model";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

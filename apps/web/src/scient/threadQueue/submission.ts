@@ -1,5 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2";
-import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import { randomUUID } from "../../lib/utils";
 import * as Schema from "effect/Schema";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";

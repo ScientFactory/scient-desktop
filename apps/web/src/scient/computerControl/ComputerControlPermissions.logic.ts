@@ -1,4 +1,4 @@
-import type { ToolHostPermission } from "@t3tools/contracts";
+import type { ToolHostPermission } from "@t3tools/contracts/orchestrationV2";
 import { msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

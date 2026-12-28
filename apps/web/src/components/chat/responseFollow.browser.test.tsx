@@ -9,13 +9,11 @@ import { advanceTestClock } from "../../../test/testClock";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import "../../index.css";
-import {
-  EnvironmentId,
-  MessageId,
-  RunId,
-  type OrchestrationV2RunStatus,
-  type OrchestrationV2UserMessageInputIntent,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2RunStatus,
+  OrchestrationV2UserMessageInputIntent,
+} from "@t3tools/contracts/orchestrationV2";
 import type { LegendListRef } from "@legendapp/list/react";
 import { createRef, useLayoutEffect, useRef, useState } from "react";
 

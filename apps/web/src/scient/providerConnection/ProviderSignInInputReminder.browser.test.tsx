@@ -1,13 +1,10 @@
 import { useContext } from "react";
 import { OnboardingSignInContext, bindOnboardingSignIn } from "./onboardingSignIn";
 import { act, render } from "../../../test/render";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({

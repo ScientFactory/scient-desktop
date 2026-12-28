@@ -35,7 +35,9 @@
     "apps/server/scripts/qualify-compute-backend.ts",
     "apps/server/src/assets/ScientAssetAccess.ts",
     "apps/server/src/assets/ScientAssetClaims.ts",
+    "apps/server/src/telemetry/ComputeFailures.ts",
     "apps/server/src/telemetry/ComputeOutputAnalytics.ts",
+    "apps/server/src/telemetry/ComputeSessionAnalytics.ts",
     "apps/server/src/telemetry/FailureAttribution.ts",
     "apps/server/src/orchestration-v2/scient-fork/migrations/005_AnalysisRunIndex.ts",
     "apps/server/src/orchestration-v2/scient-fork/migrations/006_AnalysisRunProjectionState.ts",
@@ -329,8 +331,8 @@
       "purpose": "Add producer-neutral analysis artifact and compute output resource kinds."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scientCompute.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scientCompute.ts",
       "purpose": "Export additive Scient analysis and compute contracts from the inherited contract package."
     },
     {

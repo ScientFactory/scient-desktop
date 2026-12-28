@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
-import type { ScientAnnotationCommand } from "@t3tools/contracts";
+import type { ScientAnnotationCommand } from "@t3tools/contracts/scientAnnotations";
 
 import {
   applyAnnotationCommand,

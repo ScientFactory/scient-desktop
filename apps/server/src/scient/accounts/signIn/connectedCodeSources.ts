@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Candidate keys are keyed hashes; Node's crypto computes them synchronously inside a reader's pure parse.
 import * as NodeCrypto from "node:crypto";
-import type { AccountConnectedCodeSource } from "@t3tools/contracts";
+import type { AccountConnectedCodeSource } from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import type { CodeLook } from "./codeSourcesHelper.ts";
 import type { CodeCandidate } from "./messageCodes.ts";

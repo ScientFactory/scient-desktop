@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T } from "gt-react";
 import { ChevronRightIcon, MonitorIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";

@@ -1,9 +1,6 @@
-import {
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  GOOGLE_SITE,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { GOOGLE_SITE } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { accountsState } from "./accountsState";
 import { forgetGoogleCopy } from "./googleCopyObservation";

@@ -1,6 +1,6 @@
 import { T } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ShareIcon } from "lucide-react";
 
 import { canShareWithGuestAtom } from "~/components/chat/guestShareAvailability";

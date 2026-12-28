@@ -5,13 +5,11 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type DesktopFillMainResult,
-  type SessionCookie,
-} from "@t3tools/contracts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import type { DesktopFillMainResult } from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 import type * as Electron from "electron";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import { PreviewManager } from "../../preview/Manager.ts";

@@ -12,11 +12,9 @@ import * as ModelManifest from "./ModelManifest.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
-import {
-  ProviderDriverKind,
-  type ProviderInstallState,
-  type ServerProviderCompatibilityAdvisory,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProviderCompatibilityAdvisory } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -32,7 +30,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
+
 import * as Schedule from "effect/Schedule";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -40,7 +38,10 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeCrypto from "node:crypto";
@@ -77,6 +78,7 @@ import {
   localBinaryFingerprint,
   makeLocalBinaryProbeCache,
 } from "./localBinaryProbe.ts";
+import type * as PlatformError from "effect/PlatformError";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const DOWNLOAD_TIMEOUT = "45 minutes";
@@ -363,7 +365,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   // Windows briefly keeps handles on fresh runtime files after taskkill or an antivirus scan; retry for up to 10 seconds.
   const retryWhileWindowsHoldsHandles = <
     A,
-    E extends PlatformError | AntigravityInstallationError,
+    E extends PlatformError.PlatformError | AntigravityInstallationError,
     R,
   >(
     effect: Effect.Effect<A, E, R>,
@@ -383,7 +385,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const refreshLock = yield* Semaphore.make(1);
   const leases = new Map<string, number>();
   // Only the detached root falls outside future removals. Never sweep another server's trees.
-  let pendingRootRemoval: Effect.Effect<void, PlatformError> | undefined;
+  let pendingRootRemoval: Effect.Effect<void, PlatformError.PlatformError> | undefined;
   let running:
     | {
         readonly operationId: string;
@@ -426,7 +428,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     // SCIENT-FORK:START — see AnnounceUnchangedState.
     const announceUnchanged = yield* AnnounceUnchangedState;
     const updateState = (
-      update: (current: ProviderInstallState) => Effect.Effect<ProviderInstallState, PlatformError>,
+      update: (
+        current: ProviderInstallState,
+      ) => Effect.Effect<ProviderInstallState, PlatformError.PlatformError>,
     ) =>
       SubscriptionRef.updateSomeEffect(state, (current) =>
         Effect.map(update(current), (next) =>

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { type ReactNode, useState, useSyncExternalStore } from "react";

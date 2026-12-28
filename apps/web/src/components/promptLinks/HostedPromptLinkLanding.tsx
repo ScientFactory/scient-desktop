@@ -26,11 +26,33 @@ import { useRawLocationHref } from "./useRawLocationSearch";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
+import { useRouter } from "@tanstack/react-router";
 
 const OPENER_STORAGE_KEY = "scient-next:prompt-link-opener";
 const Opener = Schema.NullOr(Schema.Literals(["app", "browser"]));
 const DOWNLOAD_URL = `https://github.com/${SCIENT_DESKTOP_RELEASE_REPOSITORY}/releases`;
 type Opener = typeof Opener.Type;
+
+// A reload, a tab the browser discarded, and Back all return to the same history entry, while
+// following the link again creates a new one. Only the new visit should launch the app.
+const launchedStorageKey = (historyEntryKey: string) =>
+  `t3code:prompt-link-launched:${historyEntryKey}`;
+
+function wasLaunched(historyEntryKey: string | undefined): boolean {
+  if (!historyEntryKey) return false;
+  try {
+    return sessionStorage.getItem(launchedStorageKey(historyEntryKey)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function markLaunched(historyEntryKey: string | undefined) {
+  if (!historyEntryKey) return;
+  try {
+    sessionStorage.setItem(launchedStorageKey(historyEntryKey), "1");
+  } catch {}
+}
 
 interface LinkSummary {
   readonly title: string;
@@ -156,8 +178,9 @@ function HostedPromptLinkLanding({
   const m = useMessages();
   const locale = useFormattingLocale();
   const summary = summarize(appPath, m, locale);
+  const historyEntryKey = useRouter().history.location.state.__TSR_key;
   // Only a choice remembered before this page opened launches the app; remembering it here must not.
-  const [openOnLoad] = useState(opener === "app");
+  const [openOnLoad] = useState(() => opener === "app" && !wasLaunched(historyEntryKey));
   const [lastChoice, setLastChoice] = useState(opener);
   const [rememberNextChoice, setRememberNextChoice] = useState(false);
   const remember = opener !== null || rememberNextChoice;
@@ -169,11 +192,13 @@ function HostedPromptLinkLanding({
   useEffect(() => {
     if (!openOnLoad || !summary.ok || autoOpenedRef.current) return;
     autoOpenedRef.current = true;
+    markLaunched(historyEntryKey);
     window.location.href = deepLink;
-  }, [deepLink, openOnLoad, summary.ok]);
+  }, [deepLink, historyEntryKey, openOnLoad, summary.ok]);
 
   const choose = (choice: "app" | "browser") => {
     setLastChoice(choice);
+    if (choice === "app") markLaunched(historyEntryKey);
     if (remember) onOpenerChange(choice);
   };
 

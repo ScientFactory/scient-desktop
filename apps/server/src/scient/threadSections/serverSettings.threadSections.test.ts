@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ServerSettingsPatch, ThreadSectionId } from "@t3tools/contracts";
+import { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

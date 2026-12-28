@@ -1,5 +1,6 @@
-import { EnvironmentId, type DesktopCapturedSignIn } from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopCapturedSignIn } from "@t3tools/contracts/scient/desktopAccountsBridge";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import { watchSignInKeeps } from "./signInKeeps";

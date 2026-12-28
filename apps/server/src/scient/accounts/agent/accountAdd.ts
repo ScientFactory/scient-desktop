@@ -9,12 +9,12 @@ import {
 import * as NodeCrypto from "node:crypto";
 import {
   AccountsError,
-  DEFAULT_BROWSER_PROFILE_ID,
   type AccountId,
   type AccountSaveResult,
   type AccountSummary,
-} from "@t3tools/contracts";
-import { FetchHttpClient } from "effect/http";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";

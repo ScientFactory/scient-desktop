@@ -2,7 +2,7 @@ import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { pandocToolView } from "./pandocToolModel";
-import type { ScientPandocToolStatus } from "@t3tools/contracts";
+import type { ScientPandocToolStatus } from "@t3tools/contracts/scientPandoc";
 
 function status(overrides: Partial<ScientPandocToolStatus> = {}): ScientPandocToolStatus {
   return {

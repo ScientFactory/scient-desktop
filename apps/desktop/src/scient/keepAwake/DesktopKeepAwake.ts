@@ -3,7 +3,7 @@ import {
   KeepAwakeChoice,
   KeepAwakeState,
   KeepAwakeWork,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientKeepAwake";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -51,13 +51,14 @@ export const layer = Layer.effect(
     const readWork = Effect.gen(function* () {
       const config = yield* (yield* pool.primary).currentConfig;
       if (Option.isNone(config)) return null;
+      const token = yield* auth.getBearerToken;
       const response = yield* http.execute(
         HttpClientRequest.get(new URL(KEEP_AWAKE_WORK_PATH, config.value.httpBaseUrl)).pipe(
-          HttpClientRequest.bearerToken(yield* auth.getBearerToken),
+          HttpClientRequest.bearerToken(token),
         ),
       );
       if (response.status === 401) {
-        yield* auth.forgetBearerToken;
+        yield* auth.forgetBearerToken(token);
         return null;
       }
       return yield* HttpClientResponse.schemaBodyJson(KeepAwakeWork)(response);

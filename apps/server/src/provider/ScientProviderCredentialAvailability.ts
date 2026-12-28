@@ -1,4 +1,4 @@
-import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
+import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerInstance";
 import * as Predicate from "effect/Predicate";
 import { providerSettingsSecretFields, SECRET_REDACTED } from "../settingsSecrets.ts";
 import { readSecretFieldValues } from "../sourceControl/sourceControlHostSecrets.ts";

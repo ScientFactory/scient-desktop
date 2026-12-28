@@ -1,7 +1,7 @@
 import type {
   ScientSystematicReviewCombineReport,
   ScientSystematicReviewConflictsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 

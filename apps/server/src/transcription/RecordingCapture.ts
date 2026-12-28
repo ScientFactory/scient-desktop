@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Recording chunks are committed alongside the project transcript ledger.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { RecordingSessionType } from "@t3tools/contracts";
+import { RecordingSessionType } from "@t3tools/contracts/recordingSession";
 import * as Schema from "effect/Schema";
 import { atomicWrite } from "./ledger.ts";
 

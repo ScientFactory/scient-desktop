@@ -3,7 +3,7 @@ import "~/index.css";
 // SCIENT-FORK:START — tab drag right to left.
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 // SCIENT-FORK:END
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";

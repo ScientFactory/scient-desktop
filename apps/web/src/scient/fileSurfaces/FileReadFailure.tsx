@@ -1,4 +1,4 @@
-import type { ProjectFileErrorReason, ProjectFileFailure } from "@t3tools/contracts";
+import type { ProjectFileErrorReason, ProjectFileFailure } from "@t3tools/contracts/project";
 import { T, useMessages } from "gt-react";
 
 import { FileSurfaceFailure } from "~/components/files/fileSurfaceChrome";

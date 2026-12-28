@@ -1,4 +1,4 @@
-import { WhatsAppToolError, type WhatsAppMessage } from "@t3tools/contracts";
+import { WhatsAppToolError, type WhatsAppMessage } from "@t3tools/contracts/scient/whatsapp";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

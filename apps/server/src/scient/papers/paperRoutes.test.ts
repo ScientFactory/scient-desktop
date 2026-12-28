@@ -1,4 +1,4 @@
-import type { AccountSummary } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { institutionLink, openAthensLink } from "@t3tools/shared/scientPaperLinks";
 import { expect, it } from "@effect/vitest";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";

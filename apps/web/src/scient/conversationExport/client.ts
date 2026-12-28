@@ -4,7 +4,8 @@ import {
   prepareEnvironmentConversationWordDiagrams,
 } from "@t3tools/client-runtime/state/scient-conversation-export";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import type { EnvironmentId, ScientConversationExportRequest, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientConversationExportRequest } from "@t3tools/contracts/scientConversationExport";
 
 import { runtime } from "../../lib/runtime";
 import { readPreparedConnection } from "../../state/session";

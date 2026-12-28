@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 import * as Schema from "effect/Schema";
 import { PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
@@ -16,6 +16,12 @@ it("returns every field of each page action's result", () => {
     { scrolled: { x: 0, y: 120 } },
     { dialog: { type: "alert", message: "Done", defaultValue: "" } },
     { selected: ["one"] },
+    { observationWarning: "The page could not be read." },
+    {
+      selected: ["one"],
+      observation: { url: "https://example.test/", title: "Form", accessibilityTree: "- main" },
+      observationWarning: "The page was still working when it was read.",
+    },
   ]) {
     expect(encode(result)).toEqual(result);
   }

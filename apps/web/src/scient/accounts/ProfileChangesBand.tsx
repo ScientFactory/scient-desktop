@@ -1,4 +1,5 @@
-import type { AccountsSnapshot, EnvironmentId } from "@t3tools/contracts";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";

@@ -1,6 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useThreadShell } from "~/state/entities";
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
 import { T, useGT, Var } from "gt-react";
 import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
@@ -206,6 +209,8 @@ export function AssistantCitationCommentEditor({
             <SharedTooltipTrigger
               disabled={commentTooLong}
               label={gt`Save to composer (${{ shortcut: saveShortcut }})`}
+              // Above, it would cover the comment: Save can open under the pointer that clicked Cite.
+              side="bottom"
               render={
                 <Button
                   size="xs"
@@ -232,6 +237,7 @@ export function AssistantCitationCommentEditor({
             {canSend ? (
               <SharedTooltipTrigger
                 label={gt`Save and send (${{ shortcut: sendShortcut }})`}
+                side="bottom"
                 render={
                   <Button
                     variant="outline"

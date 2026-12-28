@@ -1,13 +1,13 @@
 import { useAtomMount, useAtomSet } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  type ControlledHtmlPdfRenderResult,
-  type EnvironmentId,
-  type ScientDocumentHostOperation,
-  type ScientDocumentHostRequest,
-} from "@t3tools/contracts";
+import type { ControlledHtmlPdfRenderResult } from "@t3tools/contracts/htmlPdfBuild";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientDocumentHostOperation,
+  ScientDocumentHostRequest,
+} from "@t3tools/contracts/scientDocumentHost";
 import * as Base64Url from "effect/encoding/Base64Url";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useState } from "react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";

@@ -6,7 +6,9 @@ import {
   ShareRecord,
   type ShareAccess,
 } from "@scientfactory/scient-cloud/api";
-import { MessageId, type ScientCloudShareBuild, type ScopedThreadRef } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScientCloudShareBuild } from "@t3tools/contracts/scientCloud";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon } from "lucide-react";

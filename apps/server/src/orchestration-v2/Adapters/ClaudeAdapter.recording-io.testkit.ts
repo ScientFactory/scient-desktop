@@ -8,7 +8,8 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { ProviderReplayEntry, type ProviderApprovalDecision } from "@t3tools/contracts";
+import { ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import {

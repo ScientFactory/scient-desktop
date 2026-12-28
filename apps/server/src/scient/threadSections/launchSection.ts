@@ -2,8 +2,8 @@ import {
   isListedThreadLineage,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadReference,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 /**

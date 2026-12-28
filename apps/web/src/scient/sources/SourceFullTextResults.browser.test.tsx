@@ -1,4 +1,5 @@
-import type { EnvironmentId, ScientSourcesFullTextSearchResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourcesFullTextSearchResult } from "@t3tools/contracts/scientSources";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

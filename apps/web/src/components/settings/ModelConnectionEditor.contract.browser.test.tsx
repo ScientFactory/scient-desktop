@@ -2,12 +2,8 @@ import { act, render } from "../../../test/render";
 
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type CustomModelConnection,
-  type CustomModelSaveInput,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { CustomModelConnection, CustomModelSaveInput } from "@t3tools/contracts/customModels";
 import * as Redacted from "effect/Redacted";
 import { ModelConnectionEditor } from "./ModelConnectionEditor";
 

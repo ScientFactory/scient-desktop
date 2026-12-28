@@ -1,4 +1,4 @@
-import type { PreviewEvent, PreviewSessionSnapshot } from "@t3tools/contracts";
+import type { PreviewEvent, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
 import { describe, expect, it } from "vite-plus/test";
 

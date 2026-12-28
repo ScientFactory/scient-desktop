@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourceJournalIconResult,
   ScientSourcesOverviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import type { ScientSourceType } from "@scientfactory/scient-sources";
 import {
   journalCoverDoiParts,

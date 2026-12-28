@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type ScientDocumentPdfPublished } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientDocumentPdfPublished } from "@t3tools/contracts/scientDocumentExport";
 import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

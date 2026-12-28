@@ -1,4 +1,6 @@
-import { type ModelSelection, ProviderSetupError, TextGenerationError } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -39,7 +41,6 @@ type AntigravityTextRuntime = Pick<
   | "setMode"
   | "getConfigOptions"
   | "getEvents"
-  | "setModel"
   | "setConfigOption"
   | "prompt"
   | "cancel"

@@ -1,4 +1,5 @@
-import { ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -140,9 +141,6 @@ export const makeKiroDriver = (
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
-      // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-      mcpSessionInjection: true,
-      // SCIENT-FORK:END
       getCapabilities: () => Effect.succeed(KiroProviderCapabilities),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
       loadModule: () => import("./adapter.ts"),

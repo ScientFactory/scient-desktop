@@ -2,10 +2,10 @@ import { it } from "@effect/vitest";
 import {
   AccountId,
   AccountsError,
-  ProjectId,
   defaultAccountControls,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { expect } from "vite-plus/test";
 

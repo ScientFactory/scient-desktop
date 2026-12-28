@@ -1,4 +1,5 @@
-import type { EnvironmentId, ScientProjectCitationStyle } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientProjectCitationStyle } from "@t3tools/contracts/scientBibliography";
 import { useEffect } from "react";
 import { create } from "zustand";
 

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { BookOpenIcon, EllipsisIcon, MessageCircleIcon } from "lucide-react";
 import { T, useGT } from "gt-react";

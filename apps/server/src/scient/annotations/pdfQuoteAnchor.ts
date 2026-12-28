@@ -6,7 +6,7 @@ import {
   PDF_TEXT_PROFILE,
   type PdfTextPageSelector,
 } from "@scientfactory/document-artifacts";
-import type { ScientPdfTextAnchor } from "@t3tools/contracts";
+import type { ScientPdfTextAnchor } from "@t3tools/contracts/scientAnnotations";
 
 /** One page's text in the reader's target profile, with its geometry. */
 export interface PdfPageText {

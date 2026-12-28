@@ -6,15 +6,13 @@
  */
 import {
   ChatAttachmentId,
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type ChatAttachment,
-  type MessageId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
+import type { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

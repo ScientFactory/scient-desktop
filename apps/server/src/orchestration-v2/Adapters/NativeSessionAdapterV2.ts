@@ -11,14 +11,15 @@ import {
   nativeQuestionSettled,
 } from "../scient-provider/NativeQuestionPublication.ts";
 // SCIENT-FORK:END
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ModelSelection,
   type OrchestrationV2PlanStep,
   type OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2ProviderGoal,
+  // SCIENT-FORK: the loop the thread shows.
+  OrchestrationV2ProviderLoop,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
-  type ThreadTokenUsageSnapshot,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderCapabilities,
@@ -29,14 +30,16 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ToolActivityIcon,
-  type ToolActivitySource,
-  type ToolActivitySurface,
   type ToolHostPermission,
   isDelegatedAppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ThreadTokenUsageSnapshot,
+  ToolActivityIcon,
+  ToolActivitySource,
+  ToolActivitySurface,
+} from "@t3tools/contracts/providerRuntime";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mergeSubagentPresentation } from "./SubagentPresentation.ts";
 import { MODEL_TOKEN_LIMIT_MESSAGE } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
@@ -124,6 +127,8 @@ export type NativeToolRow = NativeToolRowItem extends infer Item
   : never;
 
 const providerGoalsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderGoal));
+// SCIENT-FORK: the loop the thread shows.
+const providerLoopsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderLoop));
 
 /** Background work a native agent waits on: its end starts the agent's next turn. */
 export interface NativeBackgroundJob {
@@ -253,7 +258,14 @@ export type NativeSessionUpdate =
   | { readonly type: "goal"; readonly goal: OrchestrationV2ProviderGoal | null }
   /** SCIENT-FORK: the native agent turned plan mode on or off. */
   | { readonly type: "plan-mode"; readonly enabled: boolean }
+  /** SCIENT-FORK: the loop the native agent runs changed; null when it runs none. */
+  | { readonly type: "loop"; readonly loop: OrchestrationV2ProviderLoop | null }
   | { readonly type: "continuation-started" }
+  /**
+   * SCIENT-FORK: a Stop kept the running turn's message from the agent. Work that joined the turn can
+   * still end it, which then ends as stopped with its message unsent.
+   */
+  | { readonly type: "prompt-withdrawn" }
   /** SCIENT-FORK: a model account's sign-in no longer works; the composer offers Reconnect for it. */
   | { readonly type: "account-signed-out"; readonly account: string; readonly message: string }
   /** SCIENT-FORK: a turn on a model account succeeded, so a Reconnect it showed is no longer needed. */
@@ -296,6 +308,15 @@ export const nativeSessionFailure = (cause: unknown): NativeSessionOperationErro
         detail: cause instanceof Error ? cause.message : "The native provider operation failed.",
         cause,
       });
+
+/** A failed offer writes nothing to the native provider, so its session stays reusable. */
+export const offerNativePrompt = (input: ProviderAdapter.ProviderAdapterTurnInput) =>
+  (input.onPromptOffer ?? Effect.void).pipe(
+    Effect.mapError(
+      (cause) =>
+        new NativeSessionOperationError({ detail: cause.message, cause, breaksSession: false }),
+    ),
+  );
 
 export interface NativeSession {
   /** Join an observed process-loss receipt before owner release can cancel the active turn. */
@@ -342,6 +363,7 @@ export interface NativeSession {
   // SCIENT-FORK:START — see ProviderAdapterSessionRuntime.
   readonly replacementRequested?: Deferred.Deferred<void>;
   readonly checkReplacement?: Effect.Effect<void>;
+  readonly pluginHooksChanged?: Effect.Effect<boolean>;
   // SCIENT-FORK:END
   // SCIENT-FORK:START — bounded graceful Stop can still require destructive fallback.
   /** Finish Stop and its receipts even if the requesting caller is cancelled. */
@@ -426,6 +448,8 @@ export function makeNativeSessionAdapterV2(
               turn: OrchestrationV2ProviderTurn;
               nextOrdinal: number;
               interrupted: boolean;
+              // SCIENT-FORK: a Stop kept this turn's message from the agent.
+              promptWithdrawn?: true;
               // SCIENT-FORK: model requests reported during this turn.
               usage?: NativeTurnUsage;
               usedSubagents?: boolean;
@@ -782,7 +806,10 @@ export function makeNativeSessionAdapterV2(
           lastTurn = running;
           active = undefined;
           const completedAt = yield* DateTime.now;
-          const status = running.interrupted ? "interrupted" : update.status;
+          const status =
+            running.interrupted || (running.promptWithdrawn && !update.broken)
+              ? "interrupted"
+              : update.status;
           if (update.broken)
             yield* stopBackgroundTasks(status === "completed" ? "failed" : status, completedAt);
           for (const pending of requests.values()) {
@@ -858,7 +885,10 @@ export function makeNativeSessionAdapterV2(
               },
             });
           }
-          const dropped = update.promptDropped === true ? { promptDropped: true as const } : {};
+          const dropped =
+            update.promptDropped === true || running.promptWithdrawn
+              ? { promptDropped: true as const }
+              : {};
           yield* publishTurn(emit, running, {
             status,
             completedAt,
@@ -992,6 +1022,8 @@ export function makeNativeSessionAdapterV2(
                 update.type === "native-thread" ||
                 update.type === "goal" ||
                 update.type === "plan-mode" ||
+                update.type === "loop" ||
+                update.type === "prompt-withdrawn" ||
                 (update.type === "model" &&
                   active !== undefined &&
                   active.turn.acceptedAt === undefined) ||
@@ -1079,9 +1111,20 @@ export function makeNativeSessionAdapterV2(
                   return;
                 }
                 // SCIENT-FORK: the thread shows whether the agent is planning.
+                if (update.type === "prompt-withdrawn") {
+                  if (active) active.promptWithdrawn = true;
+                  return;
+                }
                 if (update.type === "plan-mode") {
                   if (!thread || (thread.planMode ?? false) === update.enabled) return;
                   thread = { ...thread, planMode: update.enabled, updatedAt: yield* DateTime.now };
+                  yield* emit({ type: "provider_thread.updated", driver, providerThread: thread });
+                  return;
+                }
+                // SCIENT-FORK: the thread shows the loop the agent runs.
+                if (update.type === "loop") {
+                  if (!thread || providerLoopsEqual(thread.loop ?? null, update.loop)) return;
+                  thread = { ...thread, loop: update.loop, updatedAt: yield* DateTime.now };
                   yield* emit({ type: "provider_thread.updated", driver, providerThread: thread });
                   return;
                 }
@@ -2151,6 +2194,9 @@ export function makeNativeSessionAdapterV2(
           ...(native.checkReplacement === undefined
             ? {}
             : { checkReplacement: native.checkReplacement }),
+          ...(native.pluginHooksChanged === undefined
+            ? {}
+            : { pluginHooksChanged: native.pluginHooksChanged }),
           // SCIENT-FORK: live voice passes straight through to the session owner.
           ...(native.liveVoice === undefined ? {} : { liveVoice: native.liveVoice }),
           ...(options.eventQueueStorage ? { eventConsumer: events.consumer } : {}),

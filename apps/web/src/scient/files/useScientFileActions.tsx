@@ -13,17 +13,16 @@ import {
   createEnvironmentRpcCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { type ContextMenuItem, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectDirectoryEntry } from "@t3tools/contracts/project";
 import {
-  type ContextMenuItem,
-  type EnvironmentId,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type ProjectDirectoryEntry,
   type WorkspaceEntryChange,
   type WorkspaceEntryChangeOutcome,
   type WorkspaceEntryCollision,
   WorkspaceEntryChangeError,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/workspaceEntryChanges";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, select, part, plural } from "gt-react";

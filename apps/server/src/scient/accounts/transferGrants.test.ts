@@ -1,12 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type AccountsSnapshot,
-} from "@t3tools/contracts";
-import { Effect, Fiber, Stream } from "effect";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import { makeHarness, website } from "./Accounts.testkit.ts";
 import type { ProfileStore } from "./AccountsService.ts";
 

@@ -4,7 +4,7 @@ import {
   filterVisibleThreadListThreads,
   type VisibleThreadListThread,
 } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 
 /**

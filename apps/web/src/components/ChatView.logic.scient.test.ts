@@ -2,14 +2,13 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  OrchestrationV2ProviderThread,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -227,7 +226,14 @@ describe("presentThreadShellFromProjection", () => {
       thread: { ...base.thread, activeProviderThreadId: latest.id },
       providerThreads,
     };
-    const live = { updatedAt: base.updatedAt, lastVisitedAt: null };
+    const live = {
+      updatedAt: base.updatedAt,
+      lastVisitedAt: null,
+      latestRun: null,
+      runtime: null,
+      itemCount: projection.turnItems.length,
+      visibleItemCount: projection.visibleTurnItems.length,
+    };
     const shell = presentThreadShellFromProjection(environmentId, base.thread.id, projection, live);
     expect(shell.providerInstanceHistory).toEqual([
       "first-instance",

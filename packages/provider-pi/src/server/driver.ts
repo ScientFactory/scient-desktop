@@ -3,8 +3,9 @@
  * enter through the optional resolver; protocol, probing and sessions remain
  * provider-package code.
  */
-import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -225,9 +226,6 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
       const orchestrationAdapter = yield* makeLazyProviderAdapter({
         instanceId: input.instanceId,
         driver: DRIVER_KIND,
-        // SCIENT-FORK:START — the adapter accepts the host MCP session before it loads.
-        mcpSessionInjection: true,
-        // SCIENT-FORK:END
         getCapabilities: () => Effect.succeed(PiProviderCapabilities),
         planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
         loadModule: () => import("./adapter.ts"),

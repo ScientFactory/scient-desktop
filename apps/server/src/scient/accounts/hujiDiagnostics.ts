@@ -1,4 +1,4 @@
-import type { AccountsError, HujiTrialStop } from "@t3tools/contracts";
+import type { AccountsError, HujiTrialStop } from "@t3tools/contracts/scient/accounts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

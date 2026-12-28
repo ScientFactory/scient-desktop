@@ -1,10 +1,6 @@
-import type {
-  EnvironmentId,
-  OrchestrationForkLineage,
-  OrchestrationV2ThreadShell,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationForkLineage } from "@t3tools/contracts/scientConversationOrigin";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { deriveForkTitle } from "@t3tools/shared/scientForkTitle";
 import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
 import { SplitIcon } from "lucide-react";

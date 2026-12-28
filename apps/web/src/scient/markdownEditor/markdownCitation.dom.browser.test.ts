@@ -2,7 +2,7 @@ import { mSource } from "gt-react";
 import { act } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 import { captureMarkdownCitation, markdownCitationDomRange } from "./markdownCitation";
 import { ScientMarkdownEditorView } from "./prosemirror/view";

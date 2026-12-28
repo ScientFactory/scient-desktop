@@ -2,7 +2,7 @@ import {
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   PREVIEW_ZOOM_LEVELS,
   type PreviewZoomFactor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 
 /**
  * The zoom step a key press moves to from `current`, which a pinch can leave between steps:

@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- A detached native view lives across IPC requests until reclaimed or expired.
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 import { PREVIEW_SURFACE_CHANNEL } from "../../ipc/channels.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";

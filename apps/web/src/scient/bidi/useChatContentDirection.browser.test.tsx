@@ -1,5 +1,5 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { MessageId } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { useLayoutEffect } from "react";
 
 import { expect, it, vi } from "vite-plus/test";

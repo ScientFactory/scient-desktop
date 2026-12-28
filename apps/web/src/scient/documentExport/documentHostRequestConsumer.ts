@@ -1,10 +1,11 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientDocumentHostRequest,
   ScientDocumentHostResponse,
   ScientDocumentHostStreamEvent,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/scientDocumentHost";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 /** Expected public document-host failures; arbitrary renderer causes are never serialized. */

@@ -1,16 +1,14 @@
 import { recordingEngineForLanguage } from "../recordings/recordingEngineForLanguage";
 import { toastManager } from "../../components/ui/toast";
-import type { RecordingEngineSelection } from "@t3tools/contracts";
+import type { RecordingEngineSelection } from "@t3tools/contracts/settings";
 import { useCloudRecordingChoices } from "./cloudDictation";
 import { useChatGptDictation } from "./chatGptDictation";
 import { TranscriptionSelect } from "./TranscriptionSelect";
 import { VoiceLanguagePicker } from "./VoiceLanguagePicker";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import {
-  AuthSettingsWriteScope,
-  DEFAULT_RECORDING_DEFAULTS,
-  VOICE_TRANSCRIPTION_LANGUAGE_CODES,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { DEFAULT_RECORDING_DEFAULTS } from "@t3tools/contracts/settings";
+import { VOICE_TRANSCRIPTION_LANGUAGE_CODES } from "@t3tools/contracts/voice";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

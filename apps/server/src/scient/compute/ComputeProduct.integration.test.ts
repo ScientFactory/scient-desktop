@@ -5,12 +5,12 @@ import {
   ComputeExecutionId,
   ComputeLanguageId,
   ComputeSessionId,
-  DEFAULT_SERVER_SETTINGS,
   INITIAL_COMPUTE_SESSION_GENERATION,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   projectComputeOutputs,
   type ComputeOutput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

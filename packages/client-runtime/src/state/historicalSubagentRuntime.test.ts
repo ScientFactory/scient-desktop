@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { OrchestrationV2TurnItemJson } from "@t3tools/contracts";
+import { OrchestrationV2TurnItemJson } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 import { historicalSubagentsToRuntime } from "./historicalSubagentRuntime.ts";
 import { deriveAgentPanelModel } from "./subagentRuntime.ts";

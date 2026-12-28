@@ -1,4 +1,5 @@
-import { AccountId, BrowserProfileId, type AccountSummary } from "@t3tools/contracts";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import * as Redacted from "effect/Redacted";
 import { singleAuthenticatorEntry } from "@t3tools/shared/scientAuthenticatorExport";
 import { URI } from "otpauth";

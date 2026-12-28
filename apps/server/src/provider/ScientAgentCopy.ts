@@ -19,17 +19,13 @@ const SCIENT_AGENT_COPY_DIFFERENCES: ReadonlyArray<readonly [string, string]> = 
   ["Switch browsers only if", "Leave preview only if"],
   // Scient offers no T3 Connect tunnel; a webhook needs the environment's own public URL.
   [
-    "(creation only, with T3 Connect and run permission; else in Settings)",
-    "(creation only, given run permission and a public URL for this environment, such as through Tailscale or the user's own HTTPS proxy; else in Settings)",
-  ],
-  [
     "Creation may omit it without T3 Connect remote access or run permission.",
     "Creation may omit it without run permission or a public URL for this environment.",
   ],
   // API keys and tokens go into Scient Accounts; request_secret stays for codes used once.
   [
     "only the user can give: call `request_secret`, not a chat ask or a handoff.",
-    "only the user can give: use its account from `scient_accounts_list`; if none, `scient_account_add` for a key or token, `request_secret` for a one-time code, not a chat ask or a handoff.",
+    "only the user can give: use the account in `scient_accounts_list`; if none, `scient_account_add` for a key or token, `request_secret` for a one-time code, not a chat ask or a handoff.",
   ],
   ["Asked how: call now.", "Asked how: ask now; API keys: `scient_account_add`."],
   // Services go through Scient connectors; settings MCP servers are only for explicit settings edits.

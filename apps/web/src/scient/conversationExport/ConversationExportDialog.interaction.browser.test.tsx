@@ -5,13 +5,11 @@ import {
   act,
 } from "../../../test/render";
 
-import {
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  type ConversationExportFormat,
-  type ScientConversationExportPreparation,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ConversationExportFormat,
+  ScientConversationExportPreparation,
+} from "@t3tools/contracts/scientConversationExport";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 

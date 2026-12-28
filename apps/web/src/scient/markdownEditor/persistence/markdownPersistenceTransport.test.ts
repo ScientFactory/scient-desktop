@@ -2,11 +2,12 @@ import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import { EnvironmentId, ProjectWriteFileError } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-import { RpcClientError } from "effect/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 

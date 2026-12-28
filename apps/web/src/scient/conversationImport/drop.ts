@@ -1,4 +1,4 @@
-import { SCIC_FILE_EXTENSION, SCIC_MEDIA_TYPE } from "@t3tools/contracts";
+import { SCIC_FILE_EXTENSION, SCIC_MEDIA_TYPE } from "@t3tools/contracts/scientConversationImport";
 
 import { dropConversationImportFile } from "./requests";
 

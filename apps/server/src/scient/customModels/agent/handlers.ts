@@ -5,12 +5,12 @@ import {
   type CustomModelConnection,
   type CustomModelsSettings,
   type ModelConnectionReadiness,
-  OrchestratorMcpFailure,
-  PROVIDER_DISPLAY_NAMES,
-  type SecretRef,
-  type ServerProvider,
   supportsModelConnections,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { SecretRef } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

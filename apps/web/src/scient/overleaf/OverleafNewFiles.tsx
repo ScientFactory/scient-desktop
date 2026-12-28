@@ -1,7 +1,7 @@
 // SCIENT-OWNED: the Overleaf tab's per-file decisions. New files send by default; one can be
 // kept only here, and a skipped, local-only or conflict-marked file can be sent anyway. A
 // decision waits for the tab's next Sync, which carries it.
-import type { ScientOverleafReview } from "@t3tools/contracts";
+import type { ScientOverleafReview } from "@t3tools/contracts/scientOverleaf";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { ReactNode } from "react";
 

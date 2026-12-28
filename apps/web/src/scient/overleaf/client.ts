@@ -17,7 +17,7 @@ import {
   undoEnvironmentOverleafSend,
   listEnvironmentOverleafUndoableSends,
 } from "@t3tools/client-runtime/state/scient-overleaf";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type * as Effect from "effect/Effect";
 import type * as ManagedRuntime from "effect/ManagedRuntime";
 

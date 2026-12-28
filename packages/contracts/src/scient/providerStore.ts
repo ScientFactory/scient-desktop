@@ -73,6 +73,8 @@ export const ProviderStorePage = Schema.Struct({
   /** The agent's own home has Claude Code's official marketplace configured. */
   officialStoreConfigured: Schema.optional(Schema.Boolean),
   message: Schema.optional(Schema.String),
+  /** What puts the first entries first: unique installs, the store's own choice, or Scient's. */
+  order: Schema.optional(Schema.Literals(["installs", "featured", "suggested"])),
 });
 export type ProviderStorePage = typeof ProviderStorePage.Type;
 

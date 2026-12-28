@@ -1,11 +1,11 @@
 import { act, render, stubGlobal } from "../../../test/render";
 import "../../index.css";
 
-import {
-  EnvironmentId,
-  type ScientSourceJournalIconResult,
-  type ScientSourcesOverviewResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientSourceJournalIconResult,
+  ScientSourcesOverviewResult,
+} from "@t3tools/contracts/scientSources";
 import { expect, it, vi } from "vite-plus/test";
 
 import { SourceJournalCover } from "./SourceJournalIcon";

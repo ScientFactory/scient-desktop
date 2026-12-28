@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, select } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import type { AssetImageDimensions, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetImageDimensions } from "@t3tools/contracts/assets";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useWorkspaceImageRefresh } from "./useWorkspaceImageRefresh";

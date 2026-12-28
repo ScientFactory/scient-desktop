@@ -2,7 +2,8 @@
  * A fork's own setup state (workspace, checkpoint, retained files, provisioning status), kept in
  * Scient's table rather than on T3's thread record, so copies of a thread never carry it.
  */
-import { ScientConversationFork, type ThreadId } from "@t3tools/contracts";
+import { ScientConversationFork } from "@t3tools/contracts/scientConversationFork";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";

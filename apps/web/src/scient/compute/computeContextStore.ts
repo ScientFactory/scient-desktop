@@ -2,12 +2,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   ComputeSessionGeneration,
-  AnalysisRunId,
   ComputeSessionId,
-  EnvironmentId,
   TERMINAL_COMPUTE_SESSION_STATUSES,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { AnalysisRunId } from "@t3tools/contracts/scientAnalysis";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 

@@ -5,7 +5,7 @@ import type {
   ScientCloudRedaction,
   ScientCloudRedactionField,
   ScientCloudRedactionKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientCloud";
 
 /**
  * Finds what must not leave the computer in a share: saved secret values (exact match, with

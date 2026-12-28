@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg, T, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { useRef, useState } from "react";

@@ -3,7 +3,7 @@ import {
   ManagedClaudeRuntime,
   resolveReviewedClaudeArtifact,
 } from "@scientfactory/provider-runtime";
-import type { ClaudeSettings } from "@t3tools/contracts";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
 
 import { makeNativeManagedRuntimeResolution } from "./ManagedProviderRuntimeActions.ts";
 

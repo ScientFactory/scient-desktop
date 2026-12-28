@@ -1,4 +1,4 @@
-import type { ProviderConnectionOperation } from "@t3tools/contracts";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
 import { msg } from "gt-react";
 import { useContext, useSyncExternalStore } from "react";
 

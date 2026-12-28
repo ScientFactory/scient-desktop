@@ -1,10 +1,12 @@
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   defaultInstanceIdForDriver,
-  PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
-  type ServerProvider,
-} from "@t3tools/contracts";
+  type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { graphemeCutIndex } from "@t3tools/shared/String";
+import { hasUsableModel } from "@t3tools/shared/model"; // SCIENT-FORK
 
 function humanizeSlug(slug: string): string {
   return slug
@@ -189,6 +191,62 @@ export function shouldShowInstanceBadge(
   return false;
 }
 
+export interface ProviderInstanceBadge {
+  readonly displayName: string;
+  readonly accentColor?: string;
+  readonly showBadge: boolean;
+  readonly initials: string;
+}
+
+/** Looks up the badge a model picker or composer draws on one of the server's instances. */
+export function createProviderInstanceBadgeResolver(
+  config: Pick<ServerConfig, "providers" | "settings"> | null | undefined,
+): (instanceId: ProviderInstanceId) => ProviderInstanceBadge | undefined {
+  const registryAgentId = (instanceId: ProviderInstanceId) => {
+    const configValue = config?.settings?.providerInstances[instanceId]?.config;
+    if (configValue === null || typeof configValue !== "object") return undefined;
+    const agentId = "agentId" in configValue ? configValue.agentId : undefined;
+    return "source" in configValue && configValue.source === "local"
+      ? undefined
+      : typeof agentId === "string"
+        ? agentId.trim() || undefined
+        : undefined;
+  };
+  const badgeEntries = (config?.providers ?? []).map((provider) => ({
+    instanceId: provider.instanceId,
+    displayName: resolveProviderInstanceDisplayName(provider),
+    driverKind: provider.driver,
+    enabled: provider.enabled,
+    acpRegistryAgentId: registryAgentId(provider.instanceId),
+  }));
+  return (instanceId) => {
+    const snapshot = config?.providers.find((provider) => provider.instanceId === instanceId);
+    const instance = config?.settings?.providerInstances[instanceId];
+    const driver = snapshot?.driver ?? instance?.driver;
+    if (!driver) return undefined;
+    const accentColor = normalizeProviderAccentColor(
+      snapshot?.accentColor ?? instance?.accentColor,
+    );
+    const entry = {
+      instanceId,
+      displayName: resolveProviderInstanceDisplayName({
+        instanceId,
+        driver,
+        displayName: snapshot?.displayName ?? instance?.displayName,
+      }),
+      driverKind: driver,
+      acpRegistryAgentId: registryAgentId(instanceId),
+      enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+    };
+    return {
+      displayName: entry.displayName,
+      ...(accentColor ? { accentColor } : {}),
+      showBadge: shouldShowInstanceBadge({ ...entry, accentColor }, badgeEntries),
+      initials: resolveProviderInstanceInitials(entry, badgeEntries),
+    };
+  };
+}
+
 type ProviderReadinessSnapshot = Pick<
   ServerProvider,
   "status" | "installed" | "auth" | "models" | "subProviders" | "modelsRetained"
@@ -226,7 +284,8 @@ export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): 
 export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapshot): boolean {
   if (isProviderSnapshotHealthy(snapshot)) return true;
   if (snapshot.subProviders !== undefined) return false;
-  if (snapshot.modelsRetained === true) return true;
+  // SCIENT-FORK: an older server also marks a list with nothing usable left as retained.
+  if (snapshot.modelsRetained === true) return hasUsableModel(snapshot.models);
   // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
   return (
     snapshot.status === "warning" &&

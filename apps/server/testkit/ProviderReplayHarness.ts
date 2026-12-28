@@ -5,13 +5,10 @@ import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type {
-  ProviderInstanceId,
-  ResponseStreamingMode,
-  ManagedPolicyDocument,
-  ProviderDriverKind,
-  ProviderReplayTranscript,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -19,8 +16,6 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { MigrationError } from "effect/sql/Migrator";
-import type { SqlError } from "effect/sql/SqlError";
 
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 // SCIENT-FORK:START — Scient's options, services and replay workspaces.
@@ -62,6 +57,7 @@ import * as ProviderContinuationService from "../src/orchestration-v2/ProviderCo
 import * as ProviderEventIngestor from "../src/orchestration-v2/ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
+import * as AgentPullRequestEnds from "../src/orchestration-v2/AgentPullRequestEnds.ts";
 import * as ProviderRuntimeRecoveryService from "../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
 import type * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts"; // SCIENT-FORK
@@ -93,6 +89,8 @@ import {
   makeProviderReplayGate,
   type ProviderReplayGate,
 } from "@t3tools/provider-testing/replayGate";
+import type * as SqlError from "effect/sql/SqlError";
+import type * as Migrator from "effect/sql/Migrator";
 
 export function makeReplayServerConfig(
   scenario: string,
@@ -224,7 +222,10 @@ export const enabledInstanceSettings = (variant: {
 export interface ProviderReplayLayerOptions {
   readonly databaseLayer?: Layer.Layer<
     SqlClient.SqlClient,
-    MigrationError | PlatformError.PlatformError | SqlError | ScientReplay.ScientReplayErrors
+    | Migrator.MigrationError
+    | PlatformError.PlatformError
+    | SqlError.SqlError
+    | ScientReplay.ScientReplayErrors
   >;
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
@@ -272,9 +273,9 @@ export function runOrchestratorV2ProviderReplayScenario<
   | Orchestrator.OrchestratorV2Error
   | OrchestratorV2ScenarioStepError
   | Error
-  | MigrationError
+  | Migrator.MigrationError
   | PlatformError.PlatformError
-  | SqlError
+  | SqlError.SqlError
   | ScientReplay.ScientReplayErrors,
   never
 > {
@@ -313,7 +314,11 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   | ThreadTitleRegenerationService.ThreadTitleRegenerationService
   | WorktreeSetupTracker.WorktreeSetupTracker
   | ScientReplay.ScientReplayServices,
-  Error | MigrationError | PlatformError.PlatformError | SqlError | ScientReplay.ScientReplayErrors
+  | Error
+  | Migrator.MigrationError
+  | PlatformError.PlatformError
+  | SqlError.SqlError
+  | ScientReplay.ScientReplayErrors
 > {
   const layerRegistry = harness.makeProviderAdapterRegistryLayer(
     scenario.transcript,
@@ -346,7 +351,11 @@ export function layerWithRegistry<Error>(
   | ThreadTitleRegenerationService.ThreadTitleRegenerationService
   | WorktreeSetupTracker.WorktreeSetupTracker
   | ScientReplay.ScientReplayServices,
-  Error | MigrationError | PlatformError.PlatformError | SqlError | ScientReplay.ScientReplayErrors
+  | Error
+  | Migrator.MigrationError
+  | PlatformError.PlatformError
+  | SqlError.SqlError
+  | ScientReplay.ScientReplayErrors
 > {
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
@@ -523,6 +532,7 @@ export function layerWithRegistry<Error>(
     ),
   );
   const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
+    Layer.provide(layerServerConfig),
     Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
   );
   const layerPersistence = Layer.mergeAll(
@@ -545,6 +555,7 @@ export function layerWithRegistry<Error>(
   }).pipe(
     Layer.provide(
       Layer.mergeAll(
+        AgentPullRequestEnds.layer,
         layerCommandOutputHubProvided,
         layerProvidedRegistry,
         layerEventSinkProvided,
@@ -738,6 +749,7 @@ export function layerWithRegistry<Error>(
     ProviderRuntimeRecoveryService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          layerDatabase,
           layerDelegateLaunches,
           layerStores,
           layerEventSinkProvided,
@@ -793,7 +805,10 @@ export function layerWithRegistry<Error>(
   // Build recovery before runtime so it commits before the effect worker claims work.
   const layerStartupRecovery: Layer.Layer<
     never,
-    MigrationError | PlatformError.PlatformError | SqlError | ScientReplay.ScientReplayErrors
+    | Migrator.MigrationError
+    | PlatformError.PlatformError
+    | SqlError.SqlError
+    | ScientReplay.ScientReplayErrors
   > =
     options.recoverOnStartup === true
       ? Layer.effectDiscard(
@@ -804,6 +819,7 @@ export function layerWithRegistry<Error>(
           Layer.provide(ProviderRuntimeRecoveryService.layer),
           Layer.provide(
             Layer.mergeAll(
+              layerDatabase,
               layerDelegateLaunches,
               layerStores,
               layerEventSinkProvided,

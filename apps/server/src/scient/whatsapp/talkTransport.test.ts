@@ -1,7 +1,7 @@
 import { invitationText } from "./signInMessage.ts";
 import { readMessages } from "./wacliJson.ts";
 import { describe, expect, it } from "@effect/vitest";
-import { WhatsAppToolError } from "@t3tools/contracts";
+import { WhatsAppToolError } from "@t3tools/contracts/scient/whatsapp";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,19 +1,17 @@
 import {
   AccountsError,
   AccountId,
-  EnvironmentId,
-  RunId,
-  ThreadId,
   type AccountSummary,
   type AccountTarget,
   type PaperItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient } from "effect/http";
-import { TestClock } from "effect/testing";
+import * as HttpClient from "effect/http/HttpClient";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";

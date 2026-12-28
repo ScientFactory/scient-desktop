@@ -3,7 +3,10 @@
  * says how its apply ended, so a replan that wrote nothing is never shown as
  * restored. The replan comes from the real engine, with a late writer.
  */
-import { ScientOverleafRefusal, ScientOverleafRestoreResult } from "@t3tools/contracts";
+import {
+  ScientOverleafRefusal,
+  ScientOverleafRestoreResult,
+} from "@t3tools/contracts/scientOverleaf";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

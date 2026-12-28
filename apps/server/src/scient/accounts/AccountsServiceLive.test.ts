@@ -5,25 +5,22 @@ import {
   AccountId,
   AccountsError,
   AccountsSnapshot,
-  BrowserProfileId,
-  ProjectId,
   SAVED_KEY_CODE_ID,
-  ThreadId,
   defaultAccountControls,
-} from "@t3tools/contracts";
-import {
-  Clock,
-  DateTime,
-  Deferred,
-  Effect,
-  Fiber,
-  Option,
-  Queue,
-  Redacted,
-  Schema,
-  Stream,
-} from "effect";
-import { TestClock } from "effect/testing";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { TOTP } from "otpauth";
 import { universityPeer } from "@t3tools/shared/scientLoginIdentity";
 import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";

@@ -1,4 +1,4 @@
-import { MessageId, RunId, TurnId } from "@t3tools/contracts";
+import { MessageId, RunId, TurnId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { completedAnswerTimestamp, hasUnreadCompletedAnswer } from "./scientCompletedAnswer.ts";
 

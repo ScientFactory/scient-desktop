@@ -4,7 +4,7 @@ import {
   scientAnnotationQuote,
   type ScientAnnotationCommand,
   type ScientPdfAnnotation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

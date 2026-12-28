@@ -1,9 +1,7 @@
-import type {
-  DesktopAssetCopyResult,
-  EnvironmentId,
-  ScientConversationExportFile,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { DesktopAssetCopyResult } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientConversationExportFile } from "@t3tools/contracts/scientConversationExport";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { getMessages, msg } from "gt-react";
 

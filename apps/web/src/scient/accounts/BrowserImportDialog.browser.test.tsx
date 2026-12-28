@@ -2,12 +2,10 @@ import "~/index.css";
 import "./accounts.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import {
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  EnvironmentId,
-  type AccountsSnapshot,
-  type BrowserImportSource,
-} from "@t3tools/contracts";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { BrowserImportSource } from "@t3tools/contracts/browserImport";
 import { render, stubGlobal } from "../../../test/render";
 import { BrowserImportDialog } from "./BrowserProfiles";
 

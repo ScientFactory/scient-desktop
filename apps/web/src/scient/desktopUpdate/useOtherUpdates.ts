@@ -1,17 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId, type ServerProvider } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { getProviderUpdateRunToastView } from "@t3tools/client-runtime/provider-update-all";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import * as Equal from "effect/Equal";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
 import { useEffect } from "react";
 
-import { getProviderUpdateRunToastView } from "~/components/ProviderUpdateLaunchNotification.logic";
 import { type ServerUpdateTarget, useServerUpdate } from "~/components/ServerUpdateAction";
 import type { UpdateEverythingMachine } from "~/components/sidebar/updateEverything.logic";
 import {

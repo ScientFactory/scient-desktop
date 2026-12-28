@@ -1,5 +1,6 @@
 import { msg, useMessages } from "gt-react";
-import { AccountId, type AccountSummary, type EnvironmentId } from "@t3tools/contracts";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { toastManager } from "~/components/ui/toast";
 import { accountEditorLink } from "./accountsLink";

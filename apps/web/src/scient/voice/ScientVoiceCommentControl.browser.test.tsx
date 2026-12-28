@@ -1,6 +1,7 @@
 import type { VoiceSetupSnapshot } from "./voiceClient";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 

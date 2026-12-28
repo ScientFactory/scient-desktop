@@ -12,12 +12,12 @@ import {
   resolveReviewedCodexArtifact,
   type ManagedRuntimeArtifact,
 } from "@scientfactory/provider-runtime";
-import {
-  ProviderDriverKind,
-  type CodexSettings,
-  type ProviderManagedRuntimeAction,
-  type ProviderRuntimeSummary,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { CodexSettings } from "@t3tools/contracts/settings";
+import type {
+  ProviderManagedRuntimeAction,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilitiesResolver,

@@ -1,5 +1,5 @@
 // SCIENT-FORK:START — the held credential entry point validates selectors but never opens IPC.
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Protocol from "../provider/CodexManagedTokenProtocol.ts";

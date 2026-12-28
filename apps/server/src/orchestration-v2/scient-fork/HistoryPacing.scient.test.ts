@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import type { BackgroundPolicySnapshot } from "@t3tools/contracts";
+import type { BackgroundPolicySnapshot } from "@t3tools/contracts/background";
 import { HistoryPacing, historySpeed } from "./HistoryPacing.ts";
 
 const updatedAt = DateTime.makeUnsafe(0);

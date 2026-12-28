@@ -1,4 +1,6 @@
-import { PreviewTabId, ThreadId, type AccountHandoffAccess } from "@t3tools/contracts";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AccountHandoffAccess } from "@t3tools/contracts/scient/accounts";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { reviewSignIn, type SignInView } from "./finishSignInSession";
 

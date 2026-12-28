@@ -1,4 +1,5 @@
-import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { T, useGT, Var } from "gt-react";
 import { cloneElement, useState, type ReactElement } from "react";
 
@@ -7,7 +8,7 @@ import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { useExtensionsEnvironment } from "./ExtensionsPage";
-import { connectorsReach, providerAvailable, worksWithOptions } from "./extensionsView";
+import { connectorsReach, worksWithOptions } from "./extensionsView";
 
 export interface ConnectorAgent {
   readonly instanceId: ProviderInstanceId;
@@ -16,14 +17,15 @@ export interface ConnectorAgent {
 }
 
 /**
- * The agents this person has that can take Scient connectors: installed, turned on and ready,
- * in the order the environment lists them. Agents Scient merely knows about are left out.
+ * The agents this person has that can take Scient connectors: installed and turned on, in the
+ * order the environment lists them. One that is signed out or failing right now is still theirs,
+ * so a choice of agents never leaves it out unseen. Agents Scient merely knows about are left out.
  */
 export function useConnectorAgents(): ReadonlyArray<ConnectorAgent> {
   const { inventory, providers } = useExtensionsEnvironment();
   return worksWithOptions(inventory?.providerSupport ?? [], providers).flatMap((option) => {
     const provider = providers.find((candidate) => candidate.instanceId === option.instanceId);
-    return provider && providerAvailable(provider) && connectorsReach(option)
+    return provider?.enabled && provider.installed && connectorsReach(option)
       ? [{ instanceId: option.instanceId, label: option.label, provider }]
       : [];
   });
@@ -51,7 +53,7 @@ function AgentIcon({ agent }: { readonly agent: ConnectorAgent }) {
 }
 
 /**
- * The add button of something Scient gives to agents. With more than one agent that takes it, it
+ * The Connect button of something Scient gives to agents. With more than one agent that takes it, it
  * opens a small card to choose which ones, every agent ticked to start; with one, it adds at once.
  */
 export function AddForAgents({
@@ -95,13 +97,13 @@ export function AddForAgents({
         align="end"
         sideOffset={6}
         padding="comfortable"
-        aria-label={gt`Add ${{ name }} for`}
+        aria-label={gt`Connect ${{ name }} for`}
         className="w-64"
       >
         <div className="grid gap-3">
           <p className="text-sm font-medium text-foreground">
             <T>
-              Add <Var>{name}</Var> for
+              Connect <Var>{name}</Var> for
             </T>
           </p>
           <ul className="grid gap-1">
@@ -131,7 +133,7 @@ export function AddForAgents({
           >
             {chosen.size === 0
               ? gt`Choose an agent`
-              : gt({ context: "verb, adds an extension" })`Add`}
+              : gt({ context: "verb, connects a service" })`Connect`}
           </Button>
         </div>
       </PopoverPopup>

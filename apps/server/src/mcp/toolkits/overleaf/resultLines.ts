@@ -3,7 +3,7 @@
  * same views the app reads. Never Git's text, a commit or the token: only
  * counts, manuscript paths and fixed categories.
  */
-import { overleafFilesystemRefusalText } from "@t3tools/contracts";
+import { overleafFilesystemRefusalText } from "@t3tools/contracts/scientOverleaf";
 
 import type {
   ScientOverleafChange,
@@ -17,7 +17,7 @@ import type {
   ScientOverleafUndoableSends,
   ScientOverleafUndoResult,
   ScientOverleafWarning,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 
 /** Paths named in one sentence; the structured fields carry the rest. */
 const NAMED_PATHS = 12;

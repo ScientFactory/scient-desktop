@@ -32,6 +32,7 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/menu";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { PanelTabNewWindowItem } from "../multiWindow/PanelTabNewWindowItem";
@@ -80,6 +81,7 @@ export interface ReaderSearch {
   /** The active result, counted from 1; 0 when there is none. */
   readonly current: number;
   readonly total: number;
+  readonly pending?: boolean;
   readonly notFound: boolean;
   /** Why nothing can be found, shown in a small card when Enter finds nothing. */
   readonly notFoundNote?: string | undefined;
@@ -163,7 +165,16 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
           <>
             <span className="scient-reader-search-navigation">
               <span className="scient-reader-search-count" aria-live="polite">
-                {props.total > 0 ? `${props.current}/${props.total}` : props.notFound ? "0/0" : ""}
+                {props.pending ? (
+                  <>
+                    <Spinner size="xs" aria-hidden="true" />
+                    <span className="sr-only">{gt`Searching…`}</span>
+                  </>
+                ) : props.total > 0 ? (
+                  `${props.current}/${props.total}`
+                ) : props.notFound ? (
+                  "0/0"
+                ) : null}
               </span>
               <button
                 type="button"

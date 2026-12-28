@@ -3,7 +3,7 @@ import {
   BROWSER_PDF_EXPORT_MAX_BYTES,
   BrowserPdfExportError,
   type BrowserPdfExportInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserPdfExport";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";

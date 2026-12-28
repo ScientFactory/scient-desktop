@@ -3,7 +3,8 @@
  * appear in logs, errors, or RPC results; see the Secrets contract in
  * docs/internals/scient-extensions.md.
  */
-import { ExtensionsError, VaultSecretRef } from "@t3tools/contracts";
+import { ExtensionsError } from "@t3tools/contracts/scient/extensions";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

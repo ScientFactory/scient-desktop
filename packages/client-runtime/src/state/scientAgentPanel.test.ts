@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  NodeId,
-  classifyTaskAgentKind,
-  type OrchestrationThreadActivity,
-  type OrchestrationV2Subagent,
-} from "@t3tools/contracts";
+import { NodeId } from "@t3tools/contracts/baseSchemas";
+import { classifyTaskAgentKind } from "@t3tools/contracts/providerRuntime";
+import type { OrchestrationThreadActivity } from "@t3tools/contracts/scientConversationView";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import { deriveAgentPanelModel, foldSubagentActivities } from "./scientAgentPanel.ts";

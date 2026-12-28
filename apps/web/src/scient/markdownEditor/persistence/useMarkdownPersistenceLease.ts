@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import type { ProjectReadFileError, ProjectReadFileResult } from "@t3tools/contracts";
+import type { ProjectReadFileError, ProjectReadFileResult } from "@t3tools/contracts/project";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import {
   markdownPersistenceRegistry,

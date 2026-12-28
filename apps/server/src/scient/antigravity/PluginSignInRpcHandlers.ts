@@ -5,9 +5,8 @@
 import {
   type PluginSignInOpenInput,
   PluginSignInError,
-  WS_METHODS,
-  type WsWorkspaceRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/pluginSignIn";
+import { WS_METHODS, type WsWorkspaceRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";

@@ -2,8 +2,8 @@ import {
   ComputeExecutionId,
   ComputeSessionId,
   type ComputeExecutionRecord,
-  type NotebookCellView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { NotebookCellView } from "@t3tools/contracts/scientNotebook";
 import { describe, expect, it } from "vite-plus/test";
 
 import { notebookBatchFailureSummary, notebookNeedsSetup } from "./notebookRunSummary";

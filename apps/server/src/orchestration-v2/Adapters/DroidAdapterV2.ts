@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type DroidSettings } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { DroidSettings } from "@t3tools/contracts/settings";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";

@@ -1,20 +1,22 @@
 import {
   AccountId,
-  DEFAULT_BROWSER_PROFILE_ID,
   type AccountsError,
-  EnvironmentId,
   type AccountsCheckInput,
   type AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
   type PreviewAutomationStatus,
   PreviewAutomationExecutionError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import { it } from "@effect/vitest";
 import { describe, expect, it as plain } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AccountsService } from "./AccountsService.ts";

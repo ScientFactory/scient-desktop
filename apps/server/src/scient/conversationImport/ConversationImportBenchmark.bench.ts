@@ -9,7 +9,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { expect, it } from "vite-plus/test";
-import type { ConversationImportId } from "@t3tools/contracts";
+import type { ConversationImportId } from "@t3tools/contracts/scientConversationImport";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 

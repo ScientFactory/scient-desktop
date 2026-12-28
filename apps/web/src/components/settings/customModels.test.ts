@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ProviderInstanceId,
-  type ModelConnectionReadiness,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelConnectionReadiness } from "@t3tools/contracts/customModels";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   connectionKeyMissing,
   defaultModelAgents,

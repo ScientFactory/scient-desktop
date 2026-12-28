@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   ComputeSessionGeneration,
   ComputeSessionId,
-  EnvironmentId,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { scientComputeSurface } from "../rightPanel/surfaces";
 import { findEmptyComputeConsole, useComputeConsoleStore } from "./computeConsoleStore";

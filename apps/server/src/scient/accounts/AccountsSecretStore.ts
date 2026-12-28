@@ -1,6 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Random material is generated at the encrypted storage boundary.
 import * as NodeCrypto from "node:crypto";
-import { Context, Effect, Layer, Option, Redacted, Semaphore } from "effect";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Semaphore from "effect/Semaphore";
 import {
   ServerSecretStore,
   SecretStoreDecodeError,

@@ -3,9 +3,9 @@ import type {
   AnalysisArtifactRepresentation,
   AnalysisRunSnapshot,
   AnalysisRunSummary,
-  AssetResource,
-  PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 
 type AnalysisRun = AnalysisRunSnapshot | AnalysisRunSummary;
 

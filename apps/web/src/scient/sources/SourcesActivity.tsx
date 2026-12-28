@@ -1,7 +1,7 @@
 import { msg, T, useGT, Var } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import type { ScientSourceImportOperation } from "@t3tools/contracts";
+import type { ScientSourceImportOperation } from "@t3tools/contracts/scientSources";
 import {
   Activity as ActivityIcon,
   CircleAlert,

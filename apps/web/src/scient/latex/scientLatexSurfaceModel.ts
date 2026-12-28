@@ -5,7 +5,7 @@ import type {
   ScientLatexManagedInstallState,
   ScientLatexToolchainReport,
   ScientLatexToolchainStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 
 import { clampScientSplitFraction } from "~/scient/layout/scientSplitFraction";
 

@@ -1,4 +1,7 @@
-import type { ProviderReplayEntry, ProviderReplayTranscript } from "@t3tools/contracts";
+import type {
+  ProviderReplayEntry,
+  ProviderReplayTranscript,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Predicate from "effect/Predicate";
 
 const THREAD_OPENS = new Set(["thread/start", "thread/fork", "thread/resume"]);

@@ -1,8 +1,6 @@
-import {
-  EnvironmentAuthorizationError,
-  ExtensionsError,
-  ServerSettingsError,
-} from "@t3tools/contracts";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { ExtensionsError } from "@t3tools/contracts/scient/extensions";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -57,6 +55,13 @@ export function commandFailureMove(result: AtomCommandResult<unknown, unknown>):
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
   const error = squashAtomCommandFailure(result);
   return isExtensionsError(error) ? (error.movedTo ?? null) : null;
+}
+
+/** The installed plugin and the revision to return if the person agrees to replace it. */
+export function commandFailureSameName(result: AtomCommandResult<unknown, unknown>) {
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
+  const error = squashAtomCommandFailure(result);
+  return isExtensionsError(error) ? (error.sameNamePlugin ?? null) : null;
 }
 
 export function ActionError({ message }: { readonly message: string | null }) {

@@ -2,7 +2,7 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { type ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { ScientLatexToolchainReport } from "@t3tools/contracts";
+import type { ScientLatexToolchainReport } from "@t3tools/contracts/scientLatex";
 
 const mocks = vi.hoisted(() => ({
   report: null as ScientLatexToolchainReport | null,

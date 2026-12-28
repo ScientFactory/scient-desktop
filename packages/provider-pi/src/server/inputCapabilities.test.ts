@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 
 import { piHasImageAttachments } from "./inputCapabilities.ts";
 

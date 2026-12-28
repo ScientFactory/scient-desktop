@@ -4,9 +4,9 @@ import type {
   ComputeExecutionRecord,
   ComputeOutput,
   ComputeSessionRecord,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
 

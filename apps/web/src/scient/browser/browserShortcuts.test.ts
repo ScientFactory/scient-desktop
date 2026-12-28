@@ -1,4 +1,4 @@
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {

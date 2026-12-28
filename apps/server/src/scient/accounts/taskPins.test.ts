@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { AccountSummary, ProjectId } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import { AWAITS_PERSON, lookClass, pinCheckFields, pinFor, pinVerdict } from "./taskPins.ts";
 

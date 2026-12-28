@@ -1,4 +1,4 @@
-import type { DataTableColumn } from "@t3tools/contracts";
+import type { DataTableColumn } from "@t3tools/contracts/scientData";
 import { useMessages } from "gt-react";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";

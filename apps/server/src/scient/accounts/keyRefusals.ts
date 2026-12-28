@@ -1,4 +1,4 @@
-import type { AccountId, AccountKeyUse } from "@t3tools/contracts";
+import type { AccountId, AccountKeyUse } from "@t3tools/contracts/scient/accounts";
 
 /** A use that a provider refused, for one stored version of the key. */
 export interface KeyRefusal {

@@ -1,4 +1,4 @@
-import type { ScientSourceDetailResult } from "@t3tools/contracts";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 import { T, useGT, useMessages } from "gt-react";
 import { Check, Copy } from "lucide-react";
 

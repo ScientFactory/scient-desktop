@@ -6,7 +6,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
-import { ExtensionsError, type LocalBundleDownload } from "@t3tools/contracts";
+import { ExtensionsError, type LocalBundleDownload } from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 
 import {

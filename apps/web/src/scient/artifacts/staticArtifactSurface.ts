@@ -3,7 +3,7 @@ import type {
   AnalysisArtifactRepresentation,
   AnalysisRunSnapshot,
   AnalysisRunSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
 
 import type { PreviewStaticImageSurfaceDescriptor } from "~/previewStaticImageSurface";
 import { analysisArtifactResource } from "~/scient/analysis/analysisArtifactPresentation";

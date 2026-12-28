@@ -1,4 +1,4 @@
-import type { DesktopAssetCopyRequest, DesktopAssetCopyResult } from "@t3tools/contracts";
+import type { DesktopAssetCopyRequest, DesktopAssetCopyResult } from "@t3tools/contracts/ipc";
 
 export async function saveAssetCopyInBrowser(
   request: DesktopAssetCopyRequest,

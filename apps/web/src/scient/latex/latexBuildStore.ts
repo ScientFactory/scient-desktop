@@ -3,7 +3,8 @@
  * checks after success so agent/external edits cannot leave an open stale PDF labeled current
  * indefinitely.
  */
-import type { EnvironmentId, ScientLatexBuildSnapshot } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientLatexBuildSnapshot } from "@t3tools/contracts/scientLatex";
 import { create } from "zustand";
 
 import {

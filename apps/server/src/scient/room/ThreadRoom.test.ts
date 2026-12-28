@@ -1,17 +1,13 @@
 import { assert, it } from "@effect/vitest";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  CommandId,
-  MessageId,
-  type OrchestrationV2TurnItem,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RoomMessageId,
   RoomParticipantId,
-  ThreadId,
   ThreadRoomId,
   type RoomRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -639,5 +635,32 @@ it.effect("leaves a room message with its own thread when a fork that shows it a
     assert.equal(kept.threadId, threadId);
     assert.equal(kept.text, "For people");
     assert.isUndefined(kept.deliveries);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("lists each live invite and keeps the other guest when one link is removed", () =>
+  Effect.gen(function* () {
+    const room = yield* setup;
+    yield* room.invite("dana", "discuss");
+    yield* room.invite("alex", "discuss");
+    yield* room.join("alex", "Alex");
+    const shares = yield* room.orchestrator.listGuestShares();
+    assert.sameDeepMembers(
+      shares.map(({ shareId, guestName }) => [shareId, guestName]),
+      [
+        ["room:dana", null],
+        ["room:alex", "Alex"],
+      ],
+    );
+    yield* room.orchestrator.dispatch({
+      type: "thread.room",
+      commandId: nextCommandId("remove"),
+      threadId,
+      action: { type: "remove", participantId: RoomParticipantId.make("dana") },
+    });
+    assert.deepEqual(
+      (yield* room.orchestrator.listGuestShares()).map((row) => row.guestName),
+      ["Alex"],
+    );
   }).pipe(Effect.provide(layerTest)),
 );

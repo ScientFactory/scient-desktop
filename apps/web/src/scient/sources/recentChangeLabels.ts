@@ -1,4 +1,4 @@
-import type { ScientSourcesRecentChange } from "@t3tools/contracts";
+import type { ScientSourcesRecentChange } from "@t3tools/contracts/scientSources";
 import { msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

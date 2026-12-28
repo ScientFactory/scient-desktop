@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { PROJECT_FOLDER_COPY_CHUNK_BYTES } from "@t3tools/contracts";
+import { PROJECT_FOLDER_COPY_CHUNK_BYTES } from "@t3tools/contracts/projectFolderCopy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

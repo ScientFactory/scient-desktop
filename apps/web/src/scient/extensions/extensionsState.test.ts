@@ -8,20 +8,18 @@ import {
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import {
-  AuthSettingsWriteScope,
-  type AuthSessionState,
-  ConnectorId,
-  EnvironmentId,
-  ProviderInstanceId,
-  type ProviderPluginActionInput,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { ConnectorId, type ProviderPluginActionInput } from "@t3tools/contracts/scient/extensions";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 

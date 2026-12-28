@@ -3,7 +3,7 @@
  * session. A disabled instance must settle with a nonretryable error; rollback, connection, and
  * shutdown opens remain ungated.
  */
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

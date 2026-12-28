@@ -1,7 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Opaque credential references use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
-import { ExtensionsError, VaultSecretRef } from "@t3tools/contracts";
-import { Effect, Layer, Option, Redacted, Schema, Semaphore } from "effect";
+import { ExtensionsError } from "@t3tools/contracts/scient/extensions";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import {
   ConnectorCredentialStore,

@@ -1,13 +1,13 @@
 import {
   ACCOUNT_CONNECTION_THREAD,
-  DEFAULT_BROWSER_PROFILE_ID,
   type AccountSummary,
   type BrowserProfileRecord,
-  type EnvironmentId,
-  type PreviewAutomationStatus,
   type UniversitySignOutInput,
   type UniversitySignOutTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import { inSignOutTarget } from "@t3tools/shared/scientSiteMatch";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";

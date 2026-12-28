@@ -1,11 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  ThreadId,
-  type AccountId,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";
 import { usePreviewSession } from "~/components/preview/usePreviewSession";

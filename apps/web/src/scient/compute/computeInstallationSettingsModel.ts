@@ -1,16 +1,20 @@
 import {
   COMPUTE_LANGUAGE_CATALOG,
+  type ComputeCatalogLanguage,
+} from "@t3tools/contracts/scient/computeLanguages";
+import {
   computeLanguageAbsent,
   computeScientPart,
   managedFailureNeedsRepair,
-  type ComputeCatalogLanguage,
   type ComputeCurrentRuntimeSummary,
-  type ComputeLanguageRuntimeInventory,
-  type ComputeManagedRuntimeAction,
-  type ComputeManagedRuntimeStatus,
   type ComputeSettingsInstallation,
-  type ScientificComputingLanguageSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/computeLanguageStatus";
+import type {
+  ComputeLanguageRuntimeInventory,
+  ComputeManagedRuntimeAction,
+  ComputeManagedRuntimeStatus,
+} from "@t3tools/contracts/scient-compute";
+import type { ScientificComputingLanguageSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -28,7 +32,7 @@ export {
   type ComputeCurrentRuntimeSummary,
   type ComputeScientPart,
   type ComputeSettingsInstallation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/computeLanguageStatus";
 
 export interface ComputeLanguageEntry extends ComputeCatalogLanguage {
   /** What this computer reports. Nothing, for a language no kernel here has named. */

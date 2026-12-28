@@ -1,4 +1,5 @@
-import { ProviderInstanceId, ProviderThreadId, ProviderSessionId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderThreadId, ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import { notificationChildThreadId } from "./threadExecution.ts";

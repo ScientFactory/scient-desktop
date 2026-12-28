@@ -1,9 +1,9 @@
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
-  type AccountsError,
   type BrowserProfileId,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { AccountsError } from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { siteIdentities } from "@t3tools/shared/scientBrowserProfileChoice";

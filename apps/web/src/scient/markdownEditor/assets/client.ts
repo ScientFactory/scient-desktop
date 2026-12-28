@@ -1,5 +1,6 @@
 import { uploadEnvironmentMarkdownImage } from "@t3tools/client-runtime/state/scient-markdown";
-import type { EnvironmentId, ScientMarkdownImageUploadResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientMarkdownImageUploadResult } from "@t3tools/contracts/scientMarkdown";
 
 import { runtime } from "~/lib/runtime";
 import { readPreparedConnection } from "~/state/session";

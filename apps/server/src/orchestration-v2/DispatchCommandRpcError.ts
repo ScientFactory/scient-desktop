@@ -1,10 +1,11 @@
-import { OrchestrationV2DispatchCommandError, type CommandId } from "@t3tools/contracts";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import {
   OrchestratorCommandRejectedError,
   OrchestratorCommandPreviouslyRejectedError,
 } from "./Orchestrator.ts";
-import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import { dispatchErrorCode, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 
 const isRejected = Schema.is(OrchestratorCommandRejectedError);
 const isPreviouslyRejected = Schema.is(OrchestratorCommandPreviouslyRejectedError);
@@ -15,6 +16,7 @@ export function dispatchCommandRpcError(
   cause: unknown,
 ) {
   const detail = userFacingDispatchErrorMessage(cause);
+  const code = dispatchErrorCode(detail);
   const rejected =
     (isRejected(cause) || isPreviouslyRejected(cause)) &&
     cause.commandId === command.commandId &&
@@ -24,6 +26,7 @@ export function dispatchCommandRpcError(
     commandType: command.type,
     message: detail ?? "Failed to dispatch orchestration V2 command",
     ...(detail === undefined ? {} : { detail }),
+    ...(code === undefined ? {} : { code }),
     ...(rejected ? { commandDisposition: "rejected" as const } : {}),
     cause,
   });

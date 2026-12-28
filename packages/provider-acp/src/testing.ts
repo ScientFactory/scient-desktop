@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ProviderReplayEntry } from "@t3tools/contracts";
+import type { ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -347,11 +348,7 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
       return activeSessionId;
     },
     attachedInput: () => attachment,
-    emit: (event) =>
-      (event._tag === "SessionSetupAdopted" && event.result.sessionSetupResult.configOptions != null
-        ? SubscriptionRef.set(configOptionsRef, event.result.sessionSetupResult.configOptions)
-        : Effect.void
-      ).pipe(Effect.andThen(Queue.offer(eventsQueue, event)), Effect.asVoid),
+    emit: (event) => Queue.offer(eventsQueue, event).pipe(Effect.asVoid),
     emitSessionUpdate: Effect.fn("AcpTesting.emitSessionUpdate")(function* (
       update: EffectAcpSchema.SessionUpdate,
       targetSessionId?: string,

@@ -1,4 +1,4 @@
-import type { ProjectDirectoryView } from "@t3tools/contracts";
+import type { ProjectDirectoryView } from "@t3tools/contracts/project";
 
 export type WorkspaceEntryVisibility = "ordinary" | "internal";
 

@@ -4,7 +4,7 @@ import {
   toSkillReleaseSummary,
   type SkillRelease,
 } from "@scientfactory/scient-skills";
-import type { ScientSkillManagementError } from "@t3tools/contracts";
+import type { ScientSkillManagementError } from "@t3tools/contracts/scientSkills";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

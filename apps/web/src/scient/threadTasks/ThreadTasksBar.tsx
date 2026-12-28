@@ -93,7 +93,11 @@ function TaskRow({ step }: { readonly step: TaskStep }) {
 }
 
 /** The thread's unfinished tasks, held on the composer so they stay in view while the thread moves. */
-export function ThreadTasksBar({ projection }: { readonly projection: ThreadStructure | null }) {
+export function ThreadTasksBar({
+  projection,
+}: {
+  readonly projection: Pick<ThreadStructure, "plans" | "runs"> | null;
+}) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const [dismissedLists, setDismissedLists] = useLocalStorage(

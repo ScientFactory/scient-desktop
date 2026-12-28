@@ -1,9 +1,9 @@
 import {
   ACCOUNTS_PROTOCOL_2,
   AccountId,
-  ThreadId,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import { accountRequestsIn, needSignIn, repairableKey } from "./accountRequests";

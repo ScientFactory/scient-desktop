@@ -3,12 +3,11 @@
  * to the conversation as the user's message; this follows the conversation's events, finds the
  * run that message started, and passes on its progress and its answer for the voice to speak.
  */
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type {
-  MessageId,
   OrchestrationV2DomainEvent,
   OrchestrationV2RunStatus,
-  RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import { isTerminalRunStatus } from "../../orchestration-v2/ThreadManagementService.ts";

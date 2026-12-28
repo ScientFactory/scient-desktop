@@ -2,7 +2,9 @@ import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.t
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EventId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { CommandId, EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -11,7 +13,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { ChildProcessSpawner } from "effect/process";
 import { makeLinkedWorktreeCleanupFixture } from "./testUtils/linkedWorktreeCleanupFixture.ts";
 import { threadCreated, THREAD_ID } from "../benchmarks/TransferBudgetV2Fixture.integration.ts";
 import { ServerConfig } from "./config.ts";
@@ -154,6 +155,7 @@ describe("V2 deleted-worktree cleanup lifecycle", () => {
         ),
       );
       const cleanupLayer = StorageCleanup.layer.pipe(
+        Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
         Layer.provide(PendingSettleScripts.layer),
         Layer.provide(
           Layer.mergeAll(
@@ -202,57 +204,18 @@ describe("V2 deleted-worktree cleanup lifecycle", () => {
                 })),
               execute: (input) =>
                 Effect.gen(function* () {
-                  const gitPaths = [
-                    "index",
-                    "rebase-merge",
-                    "rebase-apply",
-                    "MERGE_HEAD",
-                    "MERGE_AUTOSTASH",
-                    "BISECT_LOG",
-                  ];
-                  if (input.operation === "StorageCleanup.branchChanged") {
-                    assert.deepEqual(
-                      input.args,
-                      input.args[0] === "symbolic-ref"
-                        ? ["symbolic-ref", "--quiet", "HEAD"]
-                        : input.args[1] === "--verify"
-                          ? ["rev-parse", "--verify", "--quiet", "refs/heads/feature"]
-                          : ["rev-parse", ...gitPaths.flatMap((file) => ["--git-path", file])],
-                    );
+                  const result = yield* executeWorktreeGit(input);
+                  if (input.operation === "StorageCleanup.localChanges" && protection === "dirty") {
+                    return { ...result, stdout: " M tracked.txt\0" };
                   }
                   if (
-                    input.operation === "StorageCleanup.cleanupGit" ||
-                    input.operation === "StorageCleanup.worktreeAdminDir" ||
-                    input.operation === "StorageCleanup.worktreeRepository"
+                    input.operation === "StorageCleanup.ignoredFiles" &&
+                    protection === "ignored"
                   ) {
-                    return yield* executeWorktreeGit(input);
+                    if (input.progress?.onStdoutLine) yield* input.progress.onStdoutLine(".env");
+                    return { ...result, stdout: ".env\n" };
                   }
-                  const ignored =
-                    input.operation === "StorageCleanup.ignoredFiles" && protection === "ignored";
-                  if (ignored && input.progress?.onStdoutLine) {
-                    yield* input.progress.onStdoutLine(".env");
-                  }
-                  return {
-                    exitCode: ChildProcessSpawner.ExitCode(0),
-                    stdout:
-                      input.operation === "StorageCleanup.branchChanged"
-                        ? input.args[0] === "rev-parse"
-                          ? input.args[1] === "--verify"
-                            ? `${"a".repeat(40)}\n`
-                            : gitPaths
-                                .map((file) => path.join(config.baseDir, `fixture-${file}`))
-                                .join("\n")
-                          : "refs/heads/feature\n"
-                        : input.operation === "StorageCleanup.localChanges" &&
-                            protection === "dirty"
-                          ? " M tracked.txt\0"
-                          : ignored
-                            ? ".env\n"
-                            : "",
-                    stderr: "",
-                    stdoutTruncated: false,
-                    stderrTruncated: false,
-                  };
+                  return result;
                 }).pipe(Effect.orDie),
             }),
           ),

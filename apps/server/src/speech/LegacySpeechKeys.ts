@@ -1,11 +1,13 @@
-import {
-  AccountId,
-  type CloudSpeechProvider,
-  type SecretReference,
-  type ServerSettings,
-} from "@t3tools/contracts";
-import { Context, Effect, Layer, Redacted, Semaphore } from "effect";
-import { CloudSpeechError } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { CloudSpeechProvider } from "@t3tools/contracts/speech";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Semaphore from "effect/Semaphore";
+import { CloudSpeechError } from "@t3tools/contracts/speech";
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 

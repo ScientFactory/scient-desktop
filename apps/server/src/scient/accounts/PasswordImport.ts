@@ -1,4 +1,4 @@
-import { AccountsError, type PasswordImportFormat } from "@t3tools/contracts";
+import { AccountsError, type PasswordImportFormat } from "@t3tools/contracts/scient/accounts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { getDomain } from "tldts";

@@ -1,11 +1,13 @@
 import { useListState, useRememberListPage } from "./extensionHistory";
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
-  McpServerConfig,
-  ProviderInstanceId,
   RemovedConnectorSummary,
   ScientPluginSummary,
-  ServerProviderMcpServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProviderMcpServer } from "@t3tools/contracts/server";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { useEnvironmentScope } from "../../state/session";
 import { T, useGT, useMessages } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import { RefreshCwIcon } from "lucide-react";
@@ -20,6 +22,7 @@ import { openAuthorizationPage } from "./openAuthorizationPage";
 import { Button } from "../../components/ui/button";
 import { NativeSelect } from "../../components/ui/select";
 import { useEnvironment } from "../../state/environments";
+import { MoveSettingsServerDialog } from "./MoveSettingsServerDialog";
 import { EditSettingsServerDialog, SettingsServerItem } from "./SettingsServerItem";
 import { AddYourOwn } from "./AddYourOwn";
 import {
@@ -172,8 +175,13 @@ function YoursTable({
     readonly name: string;
     readonly server: McpServerConfig;
   } | null>(null);
+  const [moved, setMoved] = useState<{
+    readonly name: string;
+    readonly server: McpServerConfig;
+  } | null>(null);
   const { environmentId, canWrite, inventory, inventoryError, providers, providerInventory } =
     useExtensionsEnvironment();
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const { status: whatsApp } = useWhatsAppStatus(canWrite ? environmentId : null);
   const scientServices = ACCOUNT_SERVICES.filter(
     (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
@@ -184,7 +192,6 @@ function YoursTable({
   // settings and environment values.
   const serverDialog = useMcpServerDialog({
     environmentId,
-    names: new Set(Object.keys(settingsServers)),
     refusesStaleChanges: true,
   });
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
@@ -238,6 +245,11 @@ function YoursTable({
             canEditSettingsServer(server)
               ? setEdited({ name, server })
               : serverDialog.edit(name, server)
+          }
+          onMove={
+            canWrite && canManageProviders && inventory?.movesSettingsServers === true
+              ? () => setMoved({ name, server })
+              : undefined
           }
         />
       )),
@@ -329,6 +341,9 @@ function YoursTable({
           <EditSettingsServerDialog {...edited} onClose={() => setEdited(null)} />
         ) : null}
         {serverDialog.dialog}
+        {moved !== null ? (
+          <MoveSettingsServerDialog {...moved} onClose={() => setMoved(null)} />
+        ) : null}
         {chatGptApps || claudeConnectors ? (
           <div className="flex flex-wrap gap-2">
             {chatGptApps ? (

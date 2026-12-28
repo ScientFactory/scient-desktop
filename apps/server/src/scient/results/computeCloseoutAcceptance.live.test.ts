@@ -7,11 +7,11 @@ import {
   ComputeExecutionId,
   ComputeLanguageId,
   ComputeSessionId,
-  DEFAULT_SERVER_SETTINGS,
-  ProviderInstanceId,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

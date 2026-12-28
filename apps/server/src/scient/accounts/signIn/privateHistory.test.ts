@@ -1,13 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import {
-  AccountId,
-  EnvironmentId,
-  PreviewAutomationUnavailableError,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Effect, Layer } from "effect";
-import { TestClock } from "effect/testing";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewAutomationUnavailableError } from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import {
   PreviewAutomationBroker,
   type PreviewAutomationInvokeInput,
