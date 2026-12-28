@@ -145,6 +145,8 @@ import { useGoogleSignInBlocked } from "~/scient/accounts/googleSignInBlocked";
 // SCIENT-FORK:START — Scient: Google, apps and shortcuts on an empty tab.
 import { BrowserHome } from "~/scient/browser/BrowserHome";
 import { BrowserHistoryDialog } from "~/scient/browser/BrowserHistoryDialog";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { BrowserDownloads } from "~/scient/browser/BrowserDownloads";
 import { requestBrowserDownloads } from "~/scient/browser/browserDownloadsState";
 import { MenuItem } from "~/components/ui/menu";
@@ -415,6 +417,24 @@ export function PreviewView({
   // A streamed tab's files are on the computer that runs it, not this one.
   const listsDownloads =
     window.desktopBridge?.browserDownloads !== undefined && previewBridge !== null && !isServerTab;
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const previewDownload = async (path: string) => {
+    const open = startPanelOpen();
+    const desktop = window.desktopBridge;
+    const wsl = desktop
+      ?.getLocalEnvironmentBootstraps?.()
+      .find(
+        (entry) =>
+          entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID && typeof entry.runningDistro === "string",
+      );
+    const localPath = wsl
+      ? await desktop?.toLocalBackendPath(wsl.id, path).catch(() => null)
+      : path;
+    if (!localPath) return false;
+    setDownloadsOpen(false);
+    open(() => useRightPanelStore.getState().openFile(threadRef, localPath));
+    return true;
+  };
   const openDownloads = () => {
     void requestBrowserDownloads({
       environmentId: threadRef.environmentId,
@@ -1329,6 +1349,9 @@ export function PreviewView({
               incognito={incognito}
               open={downloadsOpen}
               onOpenChange={setDownloadsOpen}
+              onPreview={
+                threadRef.environmentId === localEnvironmentId ? previewDownload : undefined
+              }
             />
           ) : null
         }

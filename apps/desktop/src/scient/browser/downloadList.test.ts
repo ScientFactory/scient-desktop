@@ -8,7 +8,7 @@ import type { BrowserDownload } from "@t3tools/contracts/scient/browserDownloads
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { DownloadList, ownerKeyProfile, type DownloadListOptions } from "./downloadList.ts";
-import { opensFromDownloads } from "./downloadOpenPolicy.ts";
+import { opensFromDownloads, previewsFromDownloads } from "./downloadOpenPolicy.ts";
 
 const main = { key: "env", persistent: true };
 const work = { key: '["env","work"]', persistent: true };
@@ -20,6 +20,9 @@ let clock: number;
 const opened = vi.fn(async (_path: string) => "");
 const shown = vi.fn((_path: string) => undefined);
 const problems = vi.fn();
+const copyPath = vi.fn(async () => {});
+const openWith = vi.fn(async () => {});
+const offered = { apps: [{ name: "Reader", id: "reader", isDefault: true }], chooser: false };
 
 const saveToDownloads = async (stagedPath: string, name: string) => {
   const target = NodePath.join(root, "Downloads", name);
@@ -36,6 +39,9 @@ const makeList = (options: Partial<DownloadListOptions> = {}) =>
     },
     save: saveToDownloads,
     openPath: opened,
+    copyPath,
+    openWith,
+    listApps: async () => offered,
     showInFolder: shown,
     openDownloadsFolder: async () => "",
     onProblem: problems,
@@ -224,7 +230,25 @@ describe("a saved file", () => {
     expect((await list.request(main, { action: "open", id: pdf.id })).done).toBe(true);
     expect(opened).toHaveBeenCalledExactlyOnceWith(pdf.path);
 
+    expect((await list.request(main, { action: "preview", id: pdf.id })).previewPath).toBe(
+      pdf.path,
+    );
+    expect(
+      (await list.request(work, { action: "preview", id: pdf.id })).previewPath,
+    ).toBeUndefined();
+    await list.request(main, { action: "copyPath", id: pdf.id });
+    expect(copyPath).toHaveBeenCalledWith(pdf.path);
+    const app = { _tag: "app", id: "reader" } as const;
+    expect((await list.request(main, { action: "apps", id: pdf.id })).offered).toEqual(offered);
+    await list.request(main, { action: "openWith", id: pdf.id, app });
+    expect(openWith).toHaveBeenCalledExactlyOnceWith(pdf.path, app);
     const program = await savedRow(list, "setup.command");
+    expect(
+      (await list.request(main, { action: "preview", id: program.id })).previewPath,
+    ).toBeUndefined();
+    expect((await list.request(main, { action: "openWith", id: program.id, app })).done).toBe(
+      false,
+    );
     await list.request(main, { action: "open", id: program.id });
     expect(opened).toHaveBeenCalledOnce();
     expect(shown).toHaveBeenLastCalledWith(program.path);
@@ -232,6 +256,11 @@ describe("a saved file", () => {
     // A new file beside the old one, so the file system cannot reuse the old one's number.
     NodeFS.writeFileSync(`${pdf.path}.new`, "another file");
     NodeFS.renameSync(`${pdf.path}.new`, pdf.path);
+    expect(
+      (await list.request(main, { action: "preview", id: pdf.id })).previewPath,
+    ).toBeUndefined();
+    await list.request(main, { action: "openWith", id: pdf.id, app });
+    expect(openWith).toHaveBeenCalledOnce();
     const changed = await list.request(main, { action: "open", id: pdf.id });
     expect(changed.downloads.find((row) => row.id === pdf.id)?.file).toBe("changed");
     expect(opened).toHaveBeenCalledOnce();
@@ -373,6 +402,20 @@ describe("what opens", () => {
     for (const name of ["a.pdf", "A.PDF", "b.tar.gz", "דוח.docx", "clip.mp4"])
       expect(opensFromDownloads(name), name).toBe(true);
   });
+  it("previews known file types and leaves unsupported formats to the system", () => {
+    for (const name of [
+      "notes.PDF",
+      "דוח.docx",
+      "sheet.xlsx",
+      "image.png",
+      "data.csv",
+      "readme.txt",
+      "notes.md",
+    ])
+      expect(previewsFromDownloads(name), name).toBe(true);
+    expect(previewsFromDownloads("report.pages")).toBe(false);
+    expect(opensFromDownloads("report.pages")).toBe(true);
+  });
   it("is never a program, a page, macros or an unknown type", () => {
     for (const name of [
       "a.exe",
@@ -390,7 +433,9 @@ describe("what opens", () => {
       "a.pdf.",
       "a.pdf ",
       "",
-    ])
+    ]) {
       expect(opensFromDownloads(name), name).toBe(false);
+      expect(previewsFromDownloads(name), name).toBe(false);
+    }
   });
 });

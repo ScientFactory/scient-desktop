@@ -7,12 +7,18 @@ If a Save dialog opens, the file goes where you choose.
 An arrow joins the browser's toolbar with your first download and shows how far it has come. Press
 it for the list, newest first. **Downloads** under **⋯** opens the same list at any time.
 
-- **Open a file** by pressing its name. Scient opens documents, data, images, audio, video and
-  archives in your usual app for them. Anything else, such as an installer or a script, is shown in
-  its folder, where you can decide.
-- **Show it in its folder** with the folder button on its row.
+- **Click a filename** to open a supported file, such as a PDF, image or spreadsheet, in a new
+  Scient tab beside the browser. You can do this without a project. If Scient can't preview that
+  file type or your project runs on another computer, the file opens in your usual app when allowed.
+  Scient shows installers, scripts and unknown file types in their folder.
+- **Show a file in its folder** with the folder button on its row.
+- **Choose another app** from **⋯ → Open with** on the file's row. On macOS, choose from the
+  apps Finder offers. On Windows, choose **Other App…** for the system picker. On Linux, you can
+  open the file in your default app.
+- **Copy path** and **Remove from list** are also in the file's **⋯** menu.
 - **Pause, resume or cancel** while a file is arriving. A cancelled download leaves no partial file.
-- **Remove from list**, or **Clear finished** for all of them. Your files stay where they are.
+- **Open Downloads folder** or **Clear finished** from **⋯** beside the Downloads heading.
+  Removing entries leaves your files where they are.
 
 A download goes on when you close its tab, but not when you quit Scient. The list then says it
 stopped, and you can start it again from the site. If the connection drops, press **Resume** when

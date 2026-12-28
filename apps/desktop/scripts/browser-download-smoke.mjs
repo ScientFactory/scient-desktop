@@ -90,6 +90,7 @@ async function run() {
   const Layer = await import("effect/Layer");
   const NodeServices = await import("@effect/platform-node/NodeServices");
   const { DesktopEnvironment } = await import("../src/app/DesktopEnvironment.ts");
+  const HostProcess = await import("@t3tools/shared/HostProcess");
   const BrowserHost = await import("../src/preview/DesktopBrowserHost.ts");
   const Downloads = await import("../src/scient/browser/BrowserDownloads.ts");
 
@@ -99,6 +100,7 @@ async function run() {
   let phase = "starting";
 
   const checks = Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
     const host = yield* BrowserHost.DesktopBrowserHost;
     const { list, follow } = yield* Downloads.BrowserDownloads;
     follow(partition, owner, host);
@@ -183,6 +185,13 @@ async function run() {
         NodeFS.readFileSync(NodePath.join(tab.expected, handedOver)).equals(BODY),
         "the agent's side did not get the file",
       );
+
+      phase = "previewing the numbered copy";
+      NodeAssert.equal(saved.canPreview, true);
+      const preview = await list.request(owner, { action: "preview", id: saved.id });
+      NodeAssert.equal(preview.previewPath, NodePath.join(downloads, "report (1).csv"));
+      const apps = await list.request(owner, { action: "apps", id: saved.id });
+      NodeAssert.equal(apps.offered?.chooser, platform === "win32");
 
       phase = "a cancelled file";
       await tab.click("/held/cancelled.zip");

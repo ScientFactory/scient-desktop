@@ -1,3 +1,5 @@
+import { filePreviewKind } from "@t3tools/shared/filePreview";
+
 /**
  * What Scient opens from the downloads list. Electron sets no quarantine mark on a download, so
  * macOS would run a program without asking; anything that could be one, or that Scient does not
@@ -16,3 +18,14 @@ const OPENED = new Set(
 
 export const opensFromDownloads = (path: string): boolean =>
   OPENED.has(/\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "");
+
+/** The viewer treats unknown extensions as possible source text. Only send known text types. */
+export function previewsFromDownloads(name: string): boolean {
+  if (
+    /\.(txt|csv|tsv|json|yaml|yml|tex|bib|ris|nbib|enw|parquet|sqlite|sqlite3|ipynb)$/i.test(name)
+  )
+    return true;
+  if (!opensFromDownloads(name)) return false;
+  const kind = filePreviewKind({ name });
+  return kind !== "text" && kind !== "unsupported" && kind !== "html";
+}

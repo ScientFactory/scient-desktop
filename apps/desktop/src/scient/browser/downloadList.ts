@@ -12,7 +12,7 @@ import type { DownloadItem } from "electron";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { opensFromDownloads } from "./downloadOpenPolicy.ts";
+import { opensFromDownloads, previewsFromDownloads } from "./downloadOpenPolicy.ts";
 
 const MAX_FINISHED = 100;
 const PROGRESS_INTERVAL_MS = 250;
@@ -68,6 +68,8 @@ type Item = Pick<
   | "resume"
 >;
 
+type FileAction = "preview" | "apps" | "openWith" | "copyPath" | "open" | "reveal";
+
 interface Row {
   readonly id: string;
   readonly startedAt: number;
@@ -107,6 +109,12 @@ export interface DownloadListOptions {
   /** Puts an arrived file in the Downloads folder and resolves with where it went. */
   readonly save: (stagedPath: string, fileName: string) => Promise<string>;
   readonly openPath: (path: string) => Promise<string>;
+  readonly listApps: (path: string) => Promise<NonNullable<BrowserDownloadsReply["offered"]>>;
+  readonly openWith: (
+    path: string,
+    app: NonNullable<BrowserDownloadsRequest["app"]>,
+  ) => Promise<void>;
+  readonly copyPath: (path: string) => Promise<void>;
   readonly showInFolder: (path: string) => void;
   readonly openDownloadsFolder: () => Promise<string>;
   /** Told without names or paths, which belong to the person. */
@@ -258,13 +266,13 @@ export class DownloadList {
   /** Answers a window about one profile. Unknown or outdated rows do nothing. */
   async request(
     owner: DownloadOwner,
-    { action, id }: Pick<BrowserDownloadsRequest, "action" | "id">,
+    { action, id, app }: Pick<BrowserDownloadsRequest, "action" | "id" | "app">,
   ): Promise<BrowserDownloadsReply> {
     const row = id === undefined ? undefined : this.#rows(owner).find((entry) => entry.id === id);
-    const done = await this.#act(owner, action, row);
+    const result = await this.#act(owner, action, row, app);
     const rows = this.#rows(owner);
     return {
-      done,
+      ...result,
       downloads: [...rows.filter(isActive), ...rows.filter((entry) => !isActive(entry))].map(view),
     };
   }
@@ -292,61 +300,81 @@ export class DownloadList {
     owner: DownloadOwner,
     action: BrowserDownloadsRequest["action"],
     row: Row | undefined,
-  ): Promise<boolean> {
+    app: BrowserDownloadsRequest["app"],
+  ): Promise<Omit<BrowserDownloadsReply, "downloads">> {
     switch (action) {
       case "list":
-        return true;
+        return { done: true };
       case "view":
         await this.#look(owner);
-        return true;
+        return { done: true };
       case "clear":
         this.#replace(owner, this.#rows(owner).filter(isActive));
-        return true;
+        return { done: true };
       case "openFolder":
-        return (await this.#options.openDownloadsFolder()) === "";
+        return { done: (await this.#options.openDownloadsFolder()) === "" };
       case "forget":
         // Reaches every generation of the profile, so the caller matches keys with forget().
-        return false;
+        return { done: false };
       case "remove":
-        if (!row || isActive(row)) return false;
+        if (!row || isActive(row)) return { done: false };
         this.#replace(
           owner,
           this.#rows(owner).filter((entry) => entry !== row),
         );
-        return true;
-      case "open":
-      case "reveal":
-        return row ? this.#show(row, action) : false;
+        return { done: true };
       case "cancel":
-        if (!row?.item) return false;
+        if (!row?.item) return { done: false };
         row.cancelled = true;
         row.item.cancel();
-        return true;
+        return { done: true };
       case "pause":
-        if (!row?.item || row.state !== "downloading") return false;
+        if (!row?.item || row.state !== "downloading") return { done: false };
         row.item.pause();
         row.state = "paused";
         this.#notify();
-        return true;
+        return { done: true };
       case "resume":
-        if (!row?.item?.canResume()) return false;
+        if (!row?.item?.canResume()) return { done: false };
         row.item.resume();
         row.state = "downloading";
         this.#notify();
-        return true;
+        return { done: true };
+      default:
+        return this.#fileAction(row, action, app);
     }
   }
 
-  async #show(row: Row, action: "open" | "reveal"): Promise<boolean> {
-    if (row.state !== "saved" || !row.path) return false;
+  async #fileAction(
+    row: Row | undefined,
+    action: FileAction,
+    app: BrowserDownloadsRequest["app"],
+  ): Promise<Omit<BrowserDownloadsReply, "downloads">> {
+    if (row?.state !== "saved" || !row.path) return { done: false };
     await this.#check(row);
-    if (row.file === "missing") return false;
-    // The person downloaded another file than the one now there, so they see it before it opens.
-    if (action === "reveal" || row.file !== "present" || !opensFromDownloads(row.path)) {
-      this.#options.showInFolder(row.path);
-      return true;
+    if (row.file === "missing") return { done: false };
+    const path = row.path;
+    const original = row.file === "present";
+    const external = original && opensFromDownloads(path);
+    if (action === "preview" && original && previewsFromDownloads(path))
+      return { done: true, previewPath: path };
+    if (action === "copyPath") {
+      await this.#options.copyPath(path);
+      return { done: true };
     }
-    return (await this.#options.openPath(row.path)) === "";
+    if (action === "apps")
+      return external
+        ? { done: true, offered: await this.#options.listApps(path) }
+        : { done: false };
+    if (action === "openWith") {
+      if (!external || !app) return { done: false };
+      await this.#options.openWith(path, app);
+      return { done: true };
+    }
+    if (action === "open" && external) return { done: (await this.#options.openPath(path)) === "" };
+    // Reveal a file that changed between rendering its row and clicking it.
+    this.#options.showInFolder(path);
+    return { done: true };
   }
 
   async #look(owner: DownloadOwner): Promise<void> {
@@ -524,6 +552,7 @@ const view = (row: Row): BrowserDownload => ({
   endedAt: row.endedAt,
   canResume:
     (row.state === "paused" || row.state === "interrupted") && (row.item?.canResume() ?? false),
+  canPreview: row.path !== null && previewsFromDownloads(row.path),
   canOpen: row.path !== null && opensFromDownloads(row.path),
   file: row.file,
   problem: row.problem,

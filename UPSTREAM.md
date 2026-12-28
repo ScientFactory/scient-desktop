@@ -2964,6 +2964,9 @@ rows, the saving and the history; marked blocks in upstream files connect it:
   so a cleared profile starts an empty list and undoing that brings the old one back.
 - `DownloadCopy.ts` shortens names a disk would refuse and creates a missing Downloads folder.
 - `PreviewChromeRow.tsx` and `PreviewView.tsx` place the arrow and the **Downloads** item in More.
+- `BrowserDownloads.tsx` asks for a verified local path only on an explicit preview. `PreviewView`
+  opens a kept file tab for the local environment. A remote project never receives a local path.
+  Files and Downloads share the native app lookup and launcher in `packages/shared/src/hostOpenWith.ts`.
 - The desktop opens only the file types in `downloadOpenPolicy.ts`, whatever the window asks for.
   Electron 44 sets no quarantine mark on macOS, so a downloaded program would run without
   Gatekeeper asking.

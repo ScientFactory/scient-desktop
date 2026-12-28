@@ -2,21 +2,33 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   BrowserDownload,
+  BrowserDownloadsReply,
   BrowserDownloadsRequest,
 } from "@t3tools/contracts/scient/browserDownloads";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { ArrowDownToLine, FolderOpen, Pause, Play, X } from "lucide-react";
-import { type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { ArrowDownToLine, Ellipsis, FolderOpen, Pause, Play, X } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { revealInFileExplorerLabel } from "~/components/preview/fileExplorerLabel";
 import { RelativeTime } from "~/components/RelativeTime";
 import { Button } from "~/components/ui/button";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { MiddleTruncate } from "~/components/ui/middle-truncate";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
 import { formatBytes } from "~/lib/formatBytes";
+import { openWithChoice, withOpenWithApps } from "~/scient/files/fileOpenWith";
 import { cn } from "~/lib/utils";
 
 import {
@@ -29,7 +41,10 @@ import {
 type Request = (
   action: BrowserDownloadsRequest["action"],
   id?: string,
+  app?: BrowserDownloadsRequest["app"],
 ) => ReturnType<typeof requestBrowserDownloads>;
+
+type Preview = ((path: string) => Promise<boolean>) | undefined;
 
 const NOT_FINISHED: ReadonlySet<BrowserDownload["state"]> = new Set([
   "failed",
@@ -59,21 +74,24 @@ export function BrowserDownloads({
   incognito,
   open,
   onOpenChange,
+  onPreview,
 }: {
   environmentId: EnvironmentId;
   profileId: string;
   incognito: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onPreview?: Preview;
 }) {
   const gt = useGT();
   const key = browserDownloadsKey(environmentId, profileId);
   const downloads = useAtomValue(browserDownloadsAtom(key));
-  const request: Request = (action, id) =>
+  const request: Request = (action, id, app) =>
     requestBrowserDownloads({
       environmentId,
       profileId,
       action,
+      ...(app ? { app } : {}),
       ...(id === undefined ? {} : { id }),
     });
   // Focus returns to the arrow when the list closes, so an arrow used once stays.
@@ -142,7 +160,7 @@ export function BrowserDownloads({
           <PopoverPopup
             ref={popup}
             align="end"
-            width="lg"
+            width="md"
             padding="none"
             initialFocus={popup}
             finalFocus={arrow}
@@ -151,40 +169,54 @@ export function BrowserDownloads({
               <PopoverTitle size="compact">
                 <T>Downloads</T>
               </PopoverTitle>
-              <RowAction
-                label={gt`Open Downloads folder`}
-                icon={<FolderOpen />}
-                onClick={() => void request("openFolder")}
-              />
-            </div>
-            {downloads.length > 0 ? (
-              <>
-                <ul className="max-h-[min(50vh,22rem)] overflow-y-auto border-y border-border/60 p-1">
-                  {downloads.map((download) => (
-                    <DownloadRow key={download.id} download={download} request={request} />
-                  ))}
-                </ul>
-                <div className="flex justify-end p-1.5">
-                  <Button
-                    variant="ghost"
-                    size="compact"
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      data-download-header=""
+                      aria-label={gt`More options`}
+                    />
+                  }
+                >
+                  <Ellipsis />
+                </MenuTrigger>
+                <MenuPopup align="end" width="content">
+                  <MenuItem
+                    onClick={() => void request("openFolder")}
+                  >{gt`Open Downloads folder`}</MenuItem>
+                  <MenuItem
                     disabled={downloads.every(isArriving)}
                     onClick={() => void request("clear")}
                   >
                     <T>Clear finished</T>
-                  </Button>
-                </div>
-              </>
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            </div>
+            {incognito ? (
+              <p className="px-3 pb-2 text-xs text-muted-foreground">
+                <T>Incognito keeps this list until you quit Scient. The files stay.</T>
+              </p>
+            ) : null}
+            {downloads.length > 0 ? (
+              <ul className="max-h-[min(50vh,22rem)] overflow-y-auto border-t border-border/60 p-1">
+                {downloads.map((download) => (
+                  <DownloadRow
+                    key={download.id}
+                    download={download}
+                    request={request}
+                    preview={onPreview}
+                  />
+                ))}
+              </ul>
             ) : (
               <p className="border-t border-border/60 px-6 py-8 text-center text-sm text-balance text-muted-foreground">
                 <T>Files you download go to your Downloads folder and are listed here.</T>
               </p>
             )}
-            {incognito ? (
-              <p className="border-t border-border/60 px-3 py-2 text-xs text-muted-foreground">
-                <T>Incognito keeps this list until you quit Scient. The files stay.</T>
-              </p>
-            ) : null}
           </PopoverPopup>
         </Popover>
       ) : null}
@@ -228,16 +260,14 @@ function Bar({
 function RowAction({
   label,
   description = label,
-  removesEntry,
   icon,
   onClick,
 }: {
   label: string;
   /** Names the file too, for someone who reaches the button without seeing its row. */
   description?: string;
-  removesEntry?: boolean;
   icon: ReactNode;
-  onClick: (event: MouseEvent<HTMLElement>) => void;
+  onClick: () => void;
 }) {
   return (
     <SharedTooltipTrigger
@@ -247,7 +277,6 @@ function RowAction({
           size="icon-xs"
           type="button"
           aria-label={description}
-          data-download-remove={removesEntry || undefined}
           onClick={onClick}
         />
       }
@@ -258,7 +287,15 @@ function RowAction({
   );
 }
 
-function DownloadRow({ download, request }: { download: BrowserDownload; request: Request }) {
+function DownloadRow({
+  download,
+  request,
+  preview,
+}: {
+  download: BrowserDownload;
+  request: Request;
+  preview: Preview;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const { id, name, state, file, canOpen, canResume } = download;
@@ -267,20 +304,35 @@ function DownloadRow({ download, request }: { download: BrowserDownload; request
   const opens = canOpen && file === "present";
   const reveal = revealInFileExplorerLabel(navigator.platform, messages);
 
-  const show = async (action: "open" | "reveal") => {
-    const reply = await request(action, id);
-    // A file that is gone says so in its row.
-    const now = reply?.downloads.find((entry) => entry.id === id);
-    if (reply?.done || now?.file === "missing") return;
-    toastManager.add({ type: "error", title: gt`Could not open ${{ name }}` });
+  const previews = download.canPreview && file === "present" && preview !== undefined;
+  const row = useRef<HTMLLIElement>(null);
+  const focusAfterRemoval = useRef<HTMLElement | null>(null);
+  const [offered, setOffered] = useState<BrowserDownloadsReply["offered"]>();
+  const apps = withOpenWithApps([], offered ?? null, messages)[0];
+  const show = async (
+    action: "open" | "reveal" | "preview" | "openWith" | "copyPath",
+    app?: BrowserDownloadsRequest["app"],
+  ) => {
+    const reply = await request(action, id, app);
+    if (reply?.previewPath) {
+      if (await preview?.(reply.previewPath)) return;
+    } else if (reply?.done || reply?.downloads.find((entry) => entry.id === id)?.file === "missing")
+      return;
+    toastManager.add({
+      type: "error",
+      title: action === "copyPath" ? gt`Could not copy path` : gt`Could not open ${{ name }}`,
+    });
   };
 
-  const remove = (event: MouseEvent<HTMLElement>) => {
-    const row = event.currentTarget.closest("li");
-    const next = row?.nextElementSibling ?? row?.previousElementSibling;
-    // Repeating Enter may remove another result, but must never cancel a live transfer.
-    const target = next?.querySelector<HTMLElement>("[data-download-remove]");
-    (target ?? row?.closest<HTMLElement>('[role="dialog"]'))?.focus();
+  const remove = () => {
+    const current = row.current;
+    const next = current?.nextElementSibling ?? current?.previousElementSibling;
+    // Repeating Enter must never cancel a live transfer.
+    const target = next?.querySelector<HTMLElement>("[data-download-menu]");
+    focusAfterRemoval.current =
+      target ??
+      current?.closest('[role="dialog"]')?.querySelector<HTMLElement>("[data-download-header]") ??
+      null;
     void request("remove", id);
   };
 
@@ -302,15 +354,15 @@ function DownloadRow({ download, request }: { download: BrowserDownload; request
   );
 
   return (
-    <li className="flex min-w-0 items-center gap-0.5 pe-0.5">
+    <li ref={row} className="flex min-w-0 items-center gap-0.5 pe-0.5">
       {there ? (
         <Button
           variant="ghost"
           size="row"
           type="button"
           className="min-w-0 flex-1 shrink"
-          aria-label={opens ? gt`Open ${{ name }}` : gt`Show ${{ name }} in its folder`}
-          onClick={() => void show(opens ? "open" : "reveal")}
+          aria-label={previews || opens ? gt`Open ${{ name }}` : gt`Show ${{ name }} in its folder`}
+          onClick={() => void show(previews ? "preview" : opens ? "open" : "reveal")}
         >
           {details}
         </Button>
@@ -342,14 +394,71 @@ function DownloadRow({ download, request }: { download: BrowserDownload; request
           onClick={() => void show("reveal")}
         />
       ) : null}
-      {state === "saving" ? null : (
+      {state === "saving" ? null : arriving ? (
         <RowAction
-          label={arriving ? gt`Cancel download` : gt`Remove from list`}
-          removesEntry={!arriving}
-          description={arriving ? gt`Cancel ${{ name }}` : gt`Remove ${{ name }} from the list`}
+          label={gt`Cancel download`}
+          description={gt`Cancel ${{ name }}`}
           icon={<X />}
-          onClick={arriving ? () => void request("cancel", id) : remove}
+          onClick={() => void request("cancel", id)}
         />
+      ) : (
+        <Menu
+          onOpenChange={(open) => {
+            if (open && opens) void request("apps", id).then((reply) => setOffered(reply?.offered));
+          }}
+        >
+          <MenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                type="button"
+                data-download-menu=""
+                aria-label={gt`More actions for ${{ name }}`}
+              />
+            }
+          >
+            <Ellipsis />
+          </MenuTrigger>
+          <MenuPopup
+            align="end"
+            width="content"
+            finalFocus={() => focusAfterRemoval.current ?? true}
+          >
+            {previews ? (
+              <MenuItem onClick={() => void show("preview")}>{gt`Open in Scient`}</MenuItem>
+            ) : null}
+            {opens ? (
+              <MenuSub>
+                <MenuSubTrigger>{gt`Open with`}</MenuSubTrigger>
+                <MenuSubPopup width="content">
+                  {!offered?.apps.some((app) => app.isDefault) ? (
+                    <MenuItem onClick={() => void show("open")}>{gt`Default app`}</MenuItem>
+                  ) : null}
+                  {apps?.children?.map((item) => (
+                    <MenuItem
+                      key={item.id}
+                      onClick={() => {
+                        const app = openWithChoice(item.id, offered ?? null, new Set());
+                        if (app) void show("openWith", app);
+                      }}
+                    >
+                      {item.label}
+                    </MenuItem>
+                  ))}
+                </MenuSubPopup>
+              </MenuSub>
+            ) : null}
+            {there ? (
+              <>
+                <MenuItem onClick={() => void show("reveal")}>{reveal}</MenuItem>
+                <MenuItem onClick={() => void show("copyPath")}>{gt`Copy path`}</MenuItem>
+                <MenuSeparator />
+              </>
+            ) : null}
+            <MenuItem onClick={remove}>{gt`Remove from list`}</MenuItem>
+          </MenuPopup>
+        </Menu>
       )}
     </li>
   );

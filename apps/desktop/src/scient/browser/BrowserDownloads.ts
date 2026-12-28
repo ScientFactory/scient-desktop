@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- History is read when the first window asks, inside a synchronous Electron event.
 import * as NodeFS from "node:fs";
-import { app, shell, type DownloadItem, type Session, type WebContents } from "electron";
+import { listFileApps, openFileWith } from "@t3tools/shared/hostOpenWith";
+import { app, clipboard, shell, type DownloadItem, type Session, type WebContents } from "electron";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -44,6 +45,11 @@ const make = Effect.gen(function* () {
       runPromise(writeFileStringAtomically({ filePath: historyFile, contents })),
     save: (stagedPath, fileName) =>
       runPromise(copyDownloadToDirectory(stagedPath, fileName, downloadsFolder())),
+    listApps: (path) => runPromise(listFileApps(path)),
+    openWith: async (path, app) => {
+      await runPromise(openFileWith(path, app));
+    },
+    copyPath: (path) => clipboard.writeText(path),
     openPath: (path) => shell.openPath(path),
     showInFolder: (path) => shell.showItemInFolder(path),
     openDownloadsFolder: () => shell.openPath(downloadsFolder()),

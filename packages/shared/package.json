@@ -193,6 +193,7 @@
     "./AgentScope": "./src/AgentScope.ts",
     "./managedPolicyFile": "./src/managedPolicyFile.ts",
     "./FeatureFlags": "./src/FeatureFlags.ts",
+    "./hostOpenWith": "./src/hostOpenWith.ts",
     "./HostProcess": "./src/HostProcess.ts",
     "./testing/gitRepositoryEnv": "./src/testing/gitRepositoryEnv.ts",
     "./testing/longTempDir": "./src/testing/longTempDir.ts",

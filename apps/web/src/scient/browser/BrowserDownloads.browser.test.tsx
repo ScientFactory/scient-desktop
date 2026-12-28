@@ -23,6 +23,7 @@ const file = (name: string, fields: Partial<BrowserDownload> = {}): BrowserDownl
   endedAt: 1_800_000_001_000,
   canResume: false,
   canOpen: true,
+  canPreview: false,
   file: "present",
   problem: null,
   seen: true,
@@ -32,13 +33,16 @@ const file = (name: string, fields: Partial<BrowserDownload> = {}): BrowserDownl
 /** A desktop whose list the test sets. Each profile needs its own name: lists are kept by it. */
 async function show(profileId: string, downloads: BrowserDownload[]) {
   let rows = downloads;
+  const preview = vi.fn(async () => true);
   let changed = () => {};
-  const request = vi.fn(
-    async (_request: BrowserDownloadsRequest): Promise<BrowserDownloadsReply> => ({
-      done: true,
-      downloads: rows,
-    }),
-  );
+  const request = vi.fn(async (input: BrowserDownloadsRequest): Promise<BrowserDownloadsReply> => ({
+    done: true,
+    ...(input.action === "preview" ? { previewPath: "/downloads/notes.pdf" } : {}),
+    ...(input.action === "apps"
+      ? { offered: { apps: [{ name: "Reader", id: "reader", isDefault: true }], chooser: false } }
+      : {}),
+    downloads: rows,
+  }));
   const bridge = stubGlobal("desktopBridge", {
     browserDownloads: {
       request,
@@ -56,6 +60,7 @@ async function show(profileId: string, downloads: BrowserDownload[]) {
         profileId={profileId}
         incognito={false}
         open={open}
+        onPreview={preview}
         onOpenChange={setOpen}
       />
     );
@@ -65,6 +70,7 @@ async function show(profileId: string, downloads: BrowserDownload[]) {
     page.getByRole("button", typeof name === "string" ? { name, exact: true } : { name });
   return {
     request,
+    preview,
     button,
     become: (next: BrowserDownload[]) => {
       rows = next;
@@ -120,11 +126,36 @@ it("opens a known file, and only shows one that changed or could be a program", 
   await expect.element(list.button(/gone\.pdf in its folder/)).not.toBeInTheDocument();
 });
 
+it("opens in Scient and offers the apps for this download, copy and clear through menus", async () => {
+  await using list = await show("preview", [file("notes.pdf", { canPreview: true })]);
+  const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  await list.button("Downloads").click();
+  await list.button("Open notes.pdf").click();
+  await expect.poll(() => list.preview.mock.calls).toEqual([["/downloads/notes.pdf"]]);
+  await expect.element(page.getByText("Clear finished")).not.toBeInTheDocument();
+  await list.button("More actions for notes.pdf").click();
+  await expect.element(item("Open in Scient")).toBeVisible();
+  await item("Open with").click();
+  await item("Reader (default)").click();
+  expect(list.request.mock.lastCall?.[0]).toMatchObject({
+    action: "openWith",
+    id: "notes.pdf",
+    app: { _tag: "app", id: "reader" },
+  });
+  await list.button("More actions for notes.pdf").click();
+  await item("Copy path").click();
+  expect(list.request.mock.lastCall?.[0]).toMatchObject({ action: "copyPath", id: "notes.pdf" });
+  await list.button("More options").click();
+  await item("Clear finished").click();
+  expect(list.request.mock.lastCall?.[0]).toMatchObject({ action: "clear" });
+});
+
 it("keeps keyboard focus in the list when a row is removed", async () => {
   await using list = await show("focus", [file("first.pdf"), file("second.pdf")]);
   await list.button("Downloads").click();
-  await list.button("Remove first.pdf from the list").click();
-  await expect.element(list.button("Remove second.pdf from the list")).toHaveFocus();
+  await list.button("More actions for first.pdf").click();
+  await page.getByRole("menuitem", { name: "Remove from list" }).click();
+  await expect.element(list.button("More actions for second.pdf")).toHaveFocus();
   expect(list.request.mock.lastCall?.[0]).toMatchObject({ action: "remove", id: "first.pdf" });
   list.become([
     file("still.zip", { state: "paused", endedAt: null, file: null, canResume: true }),
@@ -132,7 +163,8 @@ it("keeps keyboard focus in the list when a row is removed", async () => {
   ]);
   await expect.element(list.button("Resume still.zip")).toBeVisible();
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("dialog", { name: "Downloads" })).toHaveFocus();
+  await page.getByRole("menuitem", { name: "Remove from list" }).click();
+  await expect.element(list.button("More options")).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(list.request.mock.lastCall?.[0]).toMatchObject({ action: "remove", id: "second.pdf" });
 });
