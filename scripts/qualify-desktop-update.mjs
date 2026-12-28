@@ -686,13 +686,13 @@ function quitOwnedUpdatedProcess(pid, executable, platform) {
     "Refusing to stop a PID not owned by the installed qualification app",
   );
   if (platform === "win32") {
-    // Hold a handle across the non-force WM_CLOSE request. A vanished PID alone could be a crash.
+    // Close only the visible main window. taskkill also targets Electron's hidden windows;
+    // its zero exit code did not establish that the app ran its Quit handlers.
     const exit = powershell(`
       $ErrorActionPreference = 'Stop'
       $app = [System.Diagnostics.Process]::GetProcessById(${pid})
       $null = $app.Handle
-      taskkill.exe /PID ${pid} | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw 'Could not close the updated window' }
+      if (-not $app.CloseMainWindow()) { throw 'Could not close the updated main window' }
       if (-not $app.WaitForExit(55000)) { throw 'Updated app did not quit' }
       $app.ExitCode
     `);
