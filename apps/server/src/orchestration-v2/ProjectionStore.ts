@@ -74,6 +74,12 @@ import {
 } from "./scient-fork/ScientThreadShell.ts";
 import { COMPLETED_ANSWER_TRIM_CHARACTERS } from "@t3tools/shared/scientCompletedAnswer";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — provider maintenance reads only live work.
+import {
+  readProviderActivityCandidates,
+  type ProviderActivityCandidates,
+} from "./scient-fork/ProviderActivityCandidates.ts";
+// SCIENT-FORK:END
 import {
   anchorsModelSwitch,
   isModelSwitchCandidate,
@@ -1552,6 +1558,12 @@ export interface ProjectionStoreV2Shape {
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
+  // SCIENT-FORK:START — provider maintenance reads only live work.
+  readonly getProviderActivityCandidates: () => Effect.Effect<
+    ProviderActivityCandidates,
+    ProjectionStoreV2Error
+  >;
+  // SCIENT-FORK:END
   readonly getRecoveryThreadIds: (
     kind: ProjectionRecoveryKind,
     projects?: {
@@ -16590,6 +16602,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      // SCIENT-FORK:START — provider maintenance reads only live work.
+      getProviderActivityCandidates: readOnReader(() =>
+        readProviderActivityCandidates(sql, recoveryRuns, pendingProviderThreads).pipe(
+          Effect.mapError(controlReadError(ThreadId.make("thread:provider-activity"))),
+        ),
+      ),
+      // SCIENT-FORK:END
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       endDeletedThreadProviderWork,
       // SCIENT-FORK:START — legacy validation populates durable indexes and shape metadata.
