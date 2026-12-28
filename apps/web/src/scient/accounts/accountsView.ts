@@ -644,12 +644,15 @@ export function profilePresentation({
   };
 }
 
-/** A login form Scient may fill on its own: a fresh, untouched HTTPS form outside incognito. */
+/**
+ * A login form Scient may fill on its own: a fresh, untouched HTTPS form outside incognito, empty
+ * but for a username the page itself put there.
+ */
 export function automaticSignIn(form: DesktopLoginForm) {
   return (
     form.profileId !== INCOGNITO_BROWSER_PROFILE_ID &&
     !form.userEdited &&
-    !form.hasValues &&
+    (!form.hasValues || form.prefilledUsername !== undefined) &&
     form.url.startsWith("https://")
   );
 }

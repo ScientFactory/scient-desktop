@@ -13,6 +13,9 @@ import {
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { previewEnvironment } from "../state/preview";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 
 /** Drops a draft's content now, with no undo; staged uploads were already started, so release them. */
@@ -56,6 +59,12 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   }
 
   const releaseDiscardedDraft = () => {
+    // SCIENT-FORK: its browser tabs outlive a restart, and nothing else would ever close them.
+    if (discardsSession && session)
+      void runAtomCommand(appAtomRegistry, previewEnvironment.close, {
+        environmentId: session.environmentId,
+        input: { threadId: session.threadId },
+      });
     if (!draft) return;
     releaseDraftAttachments([...draft.images, ...draft.files]);
     // Draft-session removal already revoked these previews.

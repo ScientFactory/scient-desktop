@@ -1,15 +1,4 @@
 {
   "schemaVersion": 1,
-  "rows": [
-    {
-      "id": "web-latex-late-formula",
-      "job": "Test Web *",
-      "step": "Test",
-      "test": "browser (chromium) src/scient/latex/latexReadingAnchor.browser.test.tsx > the line being written > stays still while a formula above it on its page is drawn late",
-      "signature": "AssertionError: expected 0.739501953125 to be less than or equal to 0.51",
-      "owner": "Daily CI care",
-      "quarantined": "2026-12-27",
-      "expires": "2027-01-03"
-    }
-  ]
+  "rows": []
 }
