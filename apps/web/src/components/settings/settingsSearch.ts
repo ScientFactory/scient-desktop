@@ -2214,6 +2214,8 @@ const SETTINGS_SUBSECTIONS = {
       "notifications-only-when-needed",
       "in-app-notifications",
       "host-request-notifications",
+      // SCIENT-FORK
+      "app-icon-badge",
     ],
   },
   sidebar: {
@@ -2353,6 +2355,8 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Interface"),
     rows: [
       "setting-appearance-contrast",
+      // SCIENT-FORK
+      "conversation-text-direction",
       "setting-glass-opacity",
       "shared-panel-width",
       "chat-width",
@@ -2404,6 +2408,8 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Beta"),
     rows: [
       "boring-sidebar",
+      // SCIENT-FORK
+      "sidebar-nav-rail",
       "boring-sidebar-multiline",
       "thread-groups",
       "thread-group-tint",
@@ -2425,6 +2431,7 @@ const SETTINGS_SUBSECTIONS = {
       "update-track",
       // SCIENT-FORK
       "desktop-update-track",
+      "automatic-updates",
       "cli-command",
       "mobile-app",
     ],

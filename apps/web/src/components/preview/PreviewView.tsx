@@ -531,6 +531,8 @@ export function PreviewView({
   };
 
   const handleRefresh = () => {
+    // SCIENT-FORK: keyboard commands follow the toolbar while control attaches.
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.reload();
     else if (previewBridge && runtimeTabId) void previewBridge.refresh(runtimeTabId);
   };
@@ -641,11 +643,15 @@ export function PreviewView({
   };
 
   const handleBack = () => {
+    // SCIENT-FORK: keyboard commands follow the toolbar while control attaches.
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.history(-1);
     else if (previewBridge && runtimeTabId) void previewBridge.goBack(runtimeTabId);
   };
 
   const handleForward = () => {
+    // SCIENT-FORK: keyboard commands follow the toolbar while control attaches.
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.history(1);
     else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
   };

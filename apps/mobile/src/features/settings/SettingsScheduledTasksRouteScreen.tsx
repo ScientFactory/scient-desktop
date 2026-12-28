@@ -125,7 +125,7 @@ import {
   isScheduledTaskChangedElsewhere,
   scheduledTaskChangedSince,
   scheduledTaskEditRevision,
-} from "./scientScheduledTaskEdits";
+} from "@t3tools/client-runtime/scient-scheduled-task-edits";
 // SCIENT-FORK:END
 import {
   formatNextScheduledTaskRun,
