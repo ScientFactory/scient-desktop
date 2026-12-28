@@ -112,11 +112,12 @@ it("requires a new comparison before choosing after an outside revision", async 
   await button("Compare").click();
   await screen.rerender(render("second"));
   await expect.element(button("Use recovered")).toBeDisabled();
-  expect(
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .filter((b) => b.textContent === "Discard")
-      .every((b) => b.disabled),
-  ).toBe(true);
+  // Both the wide and compact actions must reject the stale comparison.
+  const discardButtons = [...container.querySelectorAll("button")].filter(
+    (control) => control.textContent === "Discard",
+  );
+  expect(discardButtons).toHaveLength(2);
+  for (const control of discardButtons) expect(control.disabled).toBe(true);
   expect(apply).not.toHaveBeenCalled();
   expect(discard).not.toHaveBeenCalled();
   await button("Hide").click();

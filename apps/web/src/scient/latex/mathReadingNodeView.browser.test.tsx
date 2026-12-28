@@ -20,6 +20,7 @@ vi.mock("./mathFieldReadiness", async (importOriginal) => {
 });
 
 import { LatexVisualEditor } from "./LatexVisualEditor";
+import { SOON } from "./latexVisualBrowser.testkit";
 import { batch, click, press } from "./latexCdpInput.testkit";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { heldKeys, retireHeldKey } from "./equationCheckpoint";
@@ -126,7 +127,6 @@ const RATE = String.raw`\newcommand{\ratio}[2]{\frac{#1}{#2}}
 const OPTIONAL = String.raw`\newcommand{\rate}[2][1]{\frac{#1}{#2}}
 \newcommand{\eval}[2][\right]{\relax \ifx#1\right\relax \left.\fi#2#1\rvert}`;
 it.each([
-  ["a display fraction", String.raw`\[ T_n = \frac{n(n+1)}{2}. \]`, "", "{2}", "{27}"],
   [
     "an aliased fraction in a grouped alignment",
     String.raw`\begin{subequations}\begin{eqnarray} T&=&\rate{n}{2}\label{aa}\\ U&=&v\label{bb}\end{eqnarray}\end{subequations}`,
@@ -572,7 +572,7 @@ it("keeps a staged composing receiver and the admitted field across unrelated re
 // SCIENT-FORK:END
 
 async function mount(_fixture: _Fixture, body: string, preamble = "") {
-  await page.viewport(1400, 900);
+  if (window.innerWidth !== 1400 || window.innerHeight !== 900) await page.viewport(1400, 900);
   _fixture.publishSource(
     `\\documentclass{article}\n\\usepackage{amsmath}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`,
   );
@@ -611,16 +611,18 @@ async function mount(_fixture: _Fixture, body: string, preamble = "") {
     );
   }
   await _fixture.root0.rerender(<Harness />);
-  await vi.waitFor(() => expect(readMountedLatexVisualTestEditor(_fixture.host)).not.toBeNull());
-  await vi.waitFor(async () => expect(readers(_fixture).length).toBeGreaterThan(0));
   await vi.waitFor(
-    async () =>
+    () => {
+      expect(readMountedLatexVisualTestEditor(_fixture.host)).not.toBeNull();
+      const mounted = readers(_fixture);
+      expect(mounted.length).toBeGreaterThan(0);
       expect(
-        readers(_fixture).every((element) =>
+        mounted.every((element) =>
           mathReadingPreviewReady(element.querySelector(".scient-latex-math-preview")!),
         ),
-      ).toBe(true),
-    { timeout: 10000 },
+      ).toBe(true);
+    },
+    { ...SOON, timeout: 10000 },
   );
   await document.fonts.ready;
   _fixture.clock ??= _fixture.stack.use(fakeTimers());

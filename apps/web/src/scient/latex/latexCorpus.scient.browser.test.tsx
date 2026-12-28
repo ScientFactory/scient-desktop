@@ -1,94 +1,29 @@
 import "../../index.css";
 import "./scient-latex.css";
-import { useState } from "react";
 import type { Editor } from "@tiptap/core";
 import { expect, it } from "vite-plus/test";
-import { cdp, page, userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
-import { act, render } from "../../../test/render";
-import { LatexVisualEditor } from "./LatexVisualEditor";
+import { act } from "../../../test/render";
 import { pagedLayoutSettled } from "./latexPagedGeometry";
-import {
-  readMountedLatexVisualTestEditor,
-  stubLatexReadingFonts,
-  useLatexVisualTestOwner,
-} from "./latexVisualTestOwner";
-import { clearVisualDraft } from "./visualDrafts";
-import { position } from "./latexVisualBrowser.testkit";
+import { stubLatexReadingFonts } from "./latexVisualTestOwner";
+import { caretAfter, mountVisual, position, SOON } from "./latexVisualBrowser.testkit";
 import { batch, click, drag, press, typing } from "./latexCdpInput.testkit";
-import { clearTypingDraft } from "./visualTyping";
-
-const KEY = "corpus-preview";
-const SOURCE =
-  "\\documentclass{article}\n\\usepackage{tikz}\n\\definecolor{ink}{HTML}{18405A}\n\\newcommand{\\station}[1]{\\textsf{\\textcolor{ink}{#1}}}\n\\newcommand{\\mesh}[1]{\\begin{tikzpicture}\\draw #1;\\end{tikzpicture}}\n\\newtheorem{conjecture}{Conjecture}\n\\begin{document}\nVisit \\station{B}.\n\n\\begin{conjecture}[A~\\cite{Key}]\nBefore.\n\\end{conjecture}\n\n\\[\\mesh{(1,1)}\\]\n\\end{document}";
-/** Places the caret after `anchor` in the document's text and types `keys`. */
-async function typeAfter(editor: Editor, anchor: string, keys: string) {
-  let caret = -1;
-  editor.state.doc.descendants((node, position) => {
-    if (caret < 0 && node.isText && node.text!.includes(anchor))
-      caret = position + node.text!.indexOf(anchor) + anchor.length;
-    return caret < 0;
-  });
-  expect(caret).toBeGreaterThan(0);
-  await act(() => {
-    editor.commands.setTextSelection(caret);
-    editor.view.focus();
-  });
-  await userEvent.keyboard(keys);
-}
 
 async function withDocument(
   source: string,
   run: (editor: Editor, container: HTMLElement, read: () => string) => Promise<void>,
 ) {
   using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-  const shown = { source };
-  function Harness() {
-    const [value, setValue] = useState(source);
-    const owner = useLatexVisualTestOwner(value);
-    return (
-      <LatexVisualEditor
-        draftKey={KEY}
-        fileRevision="r1"
-        source={value}
-        sourceSnapshot={owner.snapshot}
-        disabled={false}
-        onEditingChange={() => {}}
-        onOpenSource={() => {}}
-        onEdit={(request) => {
-          const outcome = owner.edit(request);
-          if (outcome.accepted) {
-            shown.source = outcome.snapshot.source;
-            setValue(outcome.snapshot.source);
-          }
-          return outcome;
-        }}
-      />
-    );
-  }
-  const container = document.createElement("div");
-  container.style.cssText = "display:flex;flex-direction:column;width:1000px;height:800px";
-  document.body.append(container);
-  await using screen = await render(<Harness />, { container, router: false });
-  using _drafts = {
-    [Symbol.dispose]: () => {
-      clearVisualDraft(KEY);
-      clearTypingDraft(KEY);
-    },
-  };
-  let editor: Editor | null = null;
-  await expect
-    .poll(() => (editor = readMountedLatexVisualTestEditor(screen.container)))
-    .not.toBeNull();
-
-  await run(editor!, container, () => shown.source);
+  await using paper = await mountVisual("corpus-preview", source, { readiness: "typing" });
+  await run(paper.editor, paper.container, () => paper.source);
 }
 
 it("keeps code examples protected and whole, and opens the entire unmodified environment", async () => {
   const lines = "  [Top [Left] [Right]]\n".repeat(90).trimEnd();
   const code = `\\begin{forestexample}\n${lines}\n\\end{forestexample}`;
   const unknown = `\\mystery{${"Very long content ".repeat(300)}}`;
-  const source = SOURCE.replace("\\[\\mesh{(1,1)}\\]", `${code}\n\n${unknown}\n\nAfter.`);
+  const source = `\\documentclass{article}\n\\begin{document}\nBefore.\n\n${code}\n\n${unknown}\n\nAfter.\n\\end{document}`;
   await withDocument(source, async (editor, container, read) => {
     const pre = container.querySelector<HTMLElement>('[data-reading-layout="code"] pre')!;
     expect(pre?.textContent).toBe(lines);
@@ -119,8 +54,9 @@ it("keeps code examples protected and whole, and opens the entire unmodified env
       )
       .toBe(code);
     await userEvent.keyboard("{Escape}");
-    await typeAfter(editor, "Before", "K");
-    await expect.poll(read).toBe(source.replace("Before.", "BeforeK."));
+    await act(() => caretAfter(editor, "Before"));
+    await userEvent.keyboard("K");
+    await expect.poll(read, SOON).toBe(source.replace("Before.", "BeforeK."));
   });
 });
 
@@ -143,18 +79,10 @@ it.each([
     await withDocument(source, async (editor, container, read) => {
       container.querySelector<HTMLElement>(".tiptap p")!.scrollIntoView({ block: "center" });
       const caret = editor.view.coordsAtPos(at + 1);
-      const pressAt = click(caret.left + 1, (caret.top + caret.bottom) / 2);
-      await batch([
-        ...counts.flatMap((clickCount) =>
-          pressAt.map((input) =>
-            input.method === "Input.dispatchMouseEvent"
-              ? { ...input, event: { ...input.event, clickCount } }
-              : input,
-          ),
-        ),
-        ...typing(keys),
-      ]);
-      await expect.poll(read).toBe(source.replace(text, next));
+      const x = caret.left + 1;
+      const y = (caret.top + caret.bottom) / 2;
+      await batch([...counts.flatMap((count) => click(x, y, count)), ...typing(keys)]);
+      await expect.poll(read, SOON).toBe(source.replace(text, next));
       expect(editor.state.selection.from).toBe(end);
       expect(editor.state.selection.empty).toBe(true);
     });
@@ -181,7 +109,7 @@ it("keeps what a repeated click selected, and drags by words across a formula", 
       ...[1, 2, 3, 1, 2, 3].flatMap((count) => click(x, y, count)),
     ]);
     expect(document.getSelection()!.isCollapsed).toBe(false);
-    await expect.poll(selected).toBe("Change a term in this | whole paragraph.");
+    await expect.poll(selected, SOON).toBe("Change a term in this | whole paragraph.");
     // A drag from the second press takes whole words, over a formula too.
     const formula = container.querySelector(".node-latexInlineMath")!.getBoundingClientRect();
     const inFormula = [formula.x + formula.width / 2, y] as const;
@@ -189,7 +117,7 @@ it("keeps what a repeated click selected, and drags by words across a formula", 
       ...click(x, y),
       ...drag([[x, y], over("this"), inFormula, over("whole"), over("paragraph")], 2),
     ]);
-    await expect.poll(selected).toBe("term in this | whole paragraph");
+    await expect.poll(selected, SOON).toBe("term in this | whole paragraph");
   });
 });
 
@@ -208,13 +136,13 @@ it("exits display math onto a table without adding a phantom undo step", async (
     const field = container.querySelector<HTMLElement>("math-field")!;
     field.focus();
     await userEvent.keyboard("{End}7");
-    await expect.poll(read).toContain("\\[27\\]");
+    await expect.poll(read, SOON).toContain("\\[27\\]");
     await userEvent.keyboard("{Escape}");
     await expect
       .poll(() => editor.state.selection.$from.nodeAfter?.type.name)
       .toBe("latexRichPreview");
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-    await expect.poll(read).toBe(source);
+    await expect.poll(read, SOON).toBe(source);
   });
 });
 
@@ -244,7 +172,7 @@ it("keeps Ctrl+End and the immediate next key in a table cell", async () => {
     expect(document.activeElement === cell).toBe(true);
     expect(cell.textContent).toBe("Ax");
     await userEvent.keyboard("{Tab}");
-    await expect.poll(read).toBe(source.replace("A & B", "Ax & B"));
+    await expect.poll(read, SOON).toBe(source.replace("A & B", "Ax & B"));
   });
 });
 
@@ -264,26 +192,16 @@ it.each([
       )!;
       formula.scrollIntoView({ block: "center" });
       await expect.poll(() => formula.getBoundingClientRect().width).toBeGreaterThan(8);
-      await expect.poll(() => pagedLayoutSettled(editor.view)).toBe(true);
+      await expect.poll(() => pagedLayoutSettled(editor.view), SOON).toBe(true);
       if (direction === "from active math") {
         await userEvent.click(formula.querySelector<HTMLElement>(".scient-latex-math-preview")!);
         await expect.poll(() => formula.querySelector("math-field:focus-within")).toBeTruthy();
       }
       const rect = formula.getBoundingClientRect();
       const before = editor.view.coordsAtPos(2);
-      const frame = window.frameElement!.getBoundingClientRect();
-      const ink = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-      const prose = { x: before.left + 1, y: (before.top + before.bottom) / 2 };
-      const [start, end] = direction === "to math" ? [prose, ink] : [ink, prose];
-      await batch([click(start.x, start.y)[0]!]);
-      await cdp().send("Input.dispatchMouseEvent", {
-        type: "mouseMoved",
-        x: frame.left + end.x,
-        y: frame.top + end.y,
-        button: "left",
-        buttons: 1,
-      });
-      await batch([click(end.x, end.y)[1]!]);
+      const ink = [rect.left + rect.width / 2, rect.top + rect.height / 2] as const;
+      const prose = [before.left + 1, (before.top + before.bottom) / 2] as const;
+      await batch(drag(direction === "to math" ? [prose, ink] : [ink, prose]));
       await expect
         .poll(() => editor.view.serializeForClipboard(editor.state.selection.content()).text)
         .toBe(copied);
@@ -320,7 +238,7 @@ it.each([
     editor.view.dom.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
     );
-    await expect.poll(read).toBe(source.replace("AB", () => pasted));
+    await expect.poll(read, SOON).toBe(source.replace("AB", () => pasted));
   });
 });
 
@@ -378,7 +296,7 @@ it.each([
     editor.view.dom.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
     );
-    await expect.poll(read).toBe(source.replace("AB\n", () => pasted + "\n"));
+    await expect.poll(read, SOON).toBe(source.replace("AB\n", () => pasted + "\n"));
     const displays = container.querySelectorAll<HTMLElement>(".tiptap > .node-latexDisplayMath");
     expect(displays).toHaveLength(existing ? 2 : 1);
     const display = displays[displays.length - 1]!;
@@ -390,6 +308,6 @@ it.each([
       display.nextElementSibling!.getBoundingClientRect().top + 1,
     );
     editor.commands.undo();
-    await expect.poll(read).toBe(source);
+    await expect.poll(read, SOON).toBe(source);
   });
 });

@@ -127,17 +127,17 @@ it("opens a mid-sized document locally if its projection worker cannot start", a
 });
 
 it("shows its first screen before any page is laid out, measures twice, keeps focus outside until clicked and stays open through edits", async () => {
-  const pages = 8;
+  const pages = 6;
   const source =
     "\\documentclass{article}\n\\begin{document}\nLead paragraph. " +
-    // Long enough to load in slices after the first one.
+    // Cross the 8,000-character opening budget, with each paragraph on a single page.
     Array.from(
       { length: pages },
       (_, i) =>
         "Value $\\frac{1}{" +
         (i + 2) +
         "}$ follows. " +
-        "An observer updates the estimate. ".repeat(40) +
+        "An observer updates the estimate. ".repeat(44) +
         "\n\n\\newpage\n\n",
     ).join("") +
     "\\begin{tabular}{cc}\nAlpha & Beta \\\\\nGamma & Delta\n\\end{tabular}\n\\end{document}\n";

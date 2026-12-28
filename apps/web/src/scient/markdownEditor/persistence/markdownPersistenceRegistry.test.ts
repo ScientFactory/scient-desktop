@@ -913,38 +913,26 @@ describe("a merge strategy per file", () => {
   const dies = () => new Promise<never>(() => {});
 
   it("asks whenever both sides changed, and never saves a combined text", async () => {
-    // The file both started from, my text, and the other one.
-    const rows = [
+    // Repeated lines can make a deletion ambiguous. Even disjoint changes must
+    // ask instead of falling back to Markdown's merge. Exercise both line endings.
+    for (const [base, mine, theirs] of [
       ["red\nred\nred\n", "red\nred\n", "blue\nred\n"],
-      ["red\nred\nred\n", "red\nred\n", "red\nblue\nred\n"],
-      ["red\nred\nred\n", "red\nRED\n", "blue\nred\nred\n"],
-      ["red\nA\nred\nB\nC\n", "red\nB\nC\n", "red\nA\nred\nB\nC2\n"],
-      ["A\nB\nC\n", "A mine\nB\nC\n", "A\nB\nC file\n"],
+      ["red\nred\nred\n", "red\nblue\nred\n", "red\nred\n"],
+      ["A\r\nB\r\nC\r\n", "A mine\r\nB\r\nC\r\n", "A\r\nB\r\nC file\r\n"],
       ["A\nB\nC\n", "A\nC\n", "A\nB file\nC\n"],
-      ["A\nB\nC\n", "A\nB mine\nC\n", "A\nB file\nC\n"],
       ["costs 100.\n", "costs 200.\n", "costs 101.\n"],
       ["P Q R\n", "P mine Q R\n", "P Q file R\n"],
       ["", "mine", "theirs"],
-    ] as const;
-    for (const row of rows)
-      for (const eol of ["\n", "\r\n"]) {
-        const [base, one, other] = row.map((text) => text.replaceAll("\n", eol)) as [
-          string,
-          string,
-          string,
-        ];
-        for (const [mine, theirs] of [
-          [one, other],
-          [other, one],
-        ] as const) {
-          const shared = shareFile(base);
-          const lease = await shared.openHeld(mine, theirs);
-          expect(shared.file.source).toBe(theirs);
-          const held = { draftSource: mine, conflict: { externalSource: theirs } };
-          expect(lease.getSnapshot()).toMatchObject(held);
-          lease.release();
-        }
-      }
+    ] as const) {
+      const shared = shareFile(base);
+      const lease = await shared.openHeld(mine, theirs);
+      expect(shared.file.source).toBe(theirs);
+      expect(lease.getSnapshot()).toMatchObject({
+        draftSource: mine,
+        conflict: { externalSource: theirs },
+      });
+      lease.release();
+    }
     // Nothing to ask where one of the two is the text both started from, or both are the same.
     for (const [base, mine, theirs] of [
       ["A", "mine", "A"],

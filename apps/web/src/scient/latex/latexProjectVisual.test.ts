@@ -683,8 +683,16 @@ describe("PDF page anchors in a multi-file document", () => {
     // Saved back to the compiled text, the same build places its pages.
     const saved = book();
     expect(placeBuildPageAnchors(pages, saved.assembled, saved.files)?.anchors).toHaveLength(1);
-    // SCIENT-FORK:START — the cached build must recheck every included file
-    expect(placeBuildPageAnchors(pages, unsaved.assembled, unsaved.files)).toBeNull();
+    // SCIENT-FORK:START — a cached placement must still check the live files,
+    // even if the editor has not yet rebuilt the assembled document.
+    const cached = () => placeBuildPageAnchors(pages, saved.assembled, saved.files);
+    const last = saved.files.get("appendix.tex")!;
+    saved.files.set("appendix.tex", { ...last, contents: "Changed." });
+    expect(cached()).toBeNull();
+    saved.files.set("appendix.tex", { ...last, truncated: true });
+    expect(cached()).toBeNull();
+    saved.files.delete("appendix.tex");
+    expect(cached()).toBeNull();
     // SCIENT-FORK:END
   });
 });

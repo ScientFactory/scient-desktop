@@ -1137,7 +1137,7 @@ function contentRevisions(contents: string) {
  * hashes per contents and placement per build; stale pages cannot describe an edited assembled
  * document.
  */
-export function matchesVisualBuild(
+function matchesVisualBuild(
   revisions: LatexBuildPageAnchors["sourceRevisions"],
   paths: readonly string[],
   files: ReadonlyMap<string, VisualProjectFile>,

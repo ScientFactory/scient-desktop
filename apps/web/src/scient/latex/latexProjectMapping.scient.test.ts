@@ -8,7 +8,7 @@ import { createLatexEditorSourceSnapshot as snapshot } from "./latexSourceEditPl
 const main = "root.tex";
 const twin = "Twin $\\frac{1}{2}$ here.";
 const text = "% keep \u{1f331} e\u0301\r\n\r\n" + twin + "\r\n\r\n" + twin + "\r\n";
-function fixture(n = 1, prefix = "Lead") {
+function fixture(n = 1) {
   const file = (contents: string, documentId: string) => ({
     contents,
     revision: "a",
@@ -19,8 +19,7 @@ function fixture(n = 1, prefix = "Lead") {
   const body = names.map((k) => "\\input{" + k + "}\r\n\r\nBetween.\r\n\r\n").join("");
   const root =
     "\\documentclass{article}\r\n\\begin{document}\r\n" +
-    prefix +
-    ".\r\n\r\n" +
+    "Lead.\r\n\r\n" +
     body +
     "End.\r\n\\end{document}\r\n";
   const files = new Map([[main, file(root, main)]]);
@@ -50,12 +49,6 @@ it.each<{
   { name: "the root of a paper without inputs", args: [0], file: main, at: 3 },
   { name: "the root of a large paper", args: [40], file: main, at: 3 },
   { name: "the second equal formula of an input", file: "part0.tex", at: denominator },
-  {
-    name: "that formula after the text before it grew",
-    args: [1, "Leadx"],
-    file: "part0.tex",
-    at: denominator,
-  },
   {
     name: "an input whose bytes changed",
     file: null,

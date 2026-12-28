@@ -1097,14 +1097,14 @@ describe("the LaTeX surface on a document session", () => {
     const textbox = page.getByRole("textbox").last();
     await expect.element(textbox).toHaveAttribute("contenteditable", "true");
     await userEvent.click(textbox, { position: { x: 300, y: 5 } });
-    await userEvent.keyboard("% one");
-    expect(draft()).toBe(BASE.replace("{article}", "{article}% one"));
+    await userEvent.keyboard("%a");
+    expect(draft()).toBe(BASE.replace("{article}", "{article}%a"));
 
     await userEvent.keyboard("{Control>}z{/Control}");
     expect(draft()).toBe(BASE);
     expect(screen.container.ownerDocument.activeElement?.tagName).toBe("DIFFS-CONTAINER");
-    await userEvent.keyboard("% two");
-    expect(draft()).toBe(BASE.replace("{article}", "{article}% two"));
+    await userEvent.keyboard("%b");
+    expect(draft()).toBe(BASE.replace("{article}", "{article}%b"));
 
     // Ctrl+Z on a Hebrew keyboard, which the editor would take for its own Undo.
     const hebrew = { key: "ז", code: "KeyZ", ctrlKey: true, bubbles: true, composed: true };

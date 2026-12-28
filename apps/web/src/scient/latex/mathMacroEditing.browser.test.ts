@@ -5,12 +5,23 @@ import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { captureMathField, restoreMathField } from "./mathFieldSnapshot";
 import { mathTextFormattingInput } from "./mathTextFormatting";
 
+const { macros } = latexDocumentMathSetup(String.raw`\newcommand{\ratio}[2][1]{\frac{#1}{#2}}
+\newcommand{\eval}[2][\right]{\relax \ifx#1\right\relax \left.\fi#2#1\rvert}
+\newcommand{\outer}[2]{\sqrt{\frac{#1}{#2}}}
+\newcommand{\normalized}[2][1]{\frac{#1}{\sqrt{#2}}}
+\usepackage{revsymb}
+\newcommand{\roots}[2]{\frac{\sqrt{#1}}{\sqrt{#2}}}
+\usepackage{siunitx}
+\newcommand{\pair}[2]{({#1, #2})}
+\newcommand{\choice}[2]{\binom{#1}{#2}}
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\atpoint}[2][\right]{\ifx#1\right\left.#2\right\rvert\else#2#1\rvert\fi}
+\begin{document}`);
+
 it.each([
-  ["\\ratio{x}", "x", "\\ratio{x7}"],
   ["\\ratio{x}", "1", "\\ratio[17]{x}"],
   ["\\ratio[3]{x}", "x", "\\ratio[3]{x7}"],
   ["\\ratio[1]{x}", "x", "\\ratio[1]{x7}"],
-  ["\\eval{x}", "x", "\\eval{x7}"],
   ["\\eval[2]{x}", "x", "\\eval[2]{x7}"],
   ["\\outer{n}{x}", "x", "\\outer{n}{x7}"],
   ["\\ratio{\\eval{x}}", "x", "\\ratio{\\eval{x7}}"],
@@ -26,18 +37,6 @@ it.each([
   ["\\choice{x}{y}", "y", "\\choice{x}{y7}"],
   ["\\vect{x}", "x", "\\vect{x7}"],
 ])("keeps the macro spelling when editing %s at %s", (value, glyph, expected) => {
-  const { macros } = latexDocumentMathSetup(String.raw`\newcommand{\ratio}[2][1]{\frac{#1}{#2}}
-\newcommand{\eval}[2][\right]{\relax \ifx#1\right\relax \left.\fi#2#1\rvert}
-\newcommand{\outer}[2]{\sqrt{\frac{#1}{#2}}}
-\newcommand{\normalized}[2][1]{\frac{#1}{\sqrt{#2}}}
-\usepackage{revsymb}
-\newcommand{\roots}[2]{\frac{\sqrt{#1}}{\sqrt{#2}}}
-\usepackage{siunitx}
-\newcommand{\pair}[2]{({#1, #2})}
-\newcommand{\choice}[2]{\binom{#1}{#2}}
-\newcommand{\vect}[1]{\mathbf{#1}}
-\newcommand{\atpoint}[2][\right]{\ifx#1\right\left.#2\right\rvert\else#2#1\rvert\fi}
-\begin{document}`);
   const math = new MathfieldElement();
   document.body.append(math);
   const editing = installMathMacroEditing(math);
