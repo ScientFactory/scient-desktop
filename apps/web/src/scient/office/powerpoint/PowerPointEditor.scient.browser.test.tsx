@@ -1,3 +1,4 @@
+import { observeResize } from "~/lib/observeResize";
 import { addObject } from "./slides";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
 import type { saveOfficeFile } from "../saveOfficeFile";
@@ -633,4 +634,77 @@ it("remembers an outside change discovered on recovery even without new typing",
   await using _second = await render(editor(path, source, saved), { router: false });
   await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "local");
   await expect.element(button("Save")).toBeDisabled();
+});
+
+it("keeps the visible slide content or active text in place as the panel resizes", async () => {
+  const parts = await openParts(await example("Heading"));
+  const box = addObject(parts, part, { x: 400000, y: 2500000, width: 6000000, height: 600000 });
+  const source = await pack(box.parts);
+  await using _screen = await render(editor("Resize.pptx", source, saved), { router: false });
+  const edit = button("Edit Text box " + box.id);
+  await expect.element(edit).toBeEnabled();
+  const slide = edit.element().parentElement!;
+  const viewport = slide.parentElement!;
+  const panel = slide.closest("[data-office-editor]")!.parentElement!;
+  panel.style.height = "210px";
+  const top = () => viewport.getBoundingClientRect().top;
+  const readingPosition = () => {
+    const rect = slide.getBoundingClientRect();
+    return (top() - rect.top) / rect.height;
+  };
+
+  using observers = new DisposableStack();
+  let measured = 0;
+  observers.defer(
+    observeResize(slide, () => {
+      measured = slide.clientWidth;
+    }),
+  );
+  async function resize(width: number) {
+    panel.style.width = width + "px";
+    await vi.waitFor(() => expect(measured).toBe(slide.clientWidth));
+  }
+
+  viewport.scrollTop = 70;
+  const position = readingPosition();
+  await resize(900);
+  expect(readingPosition()).toBeCloseTo(position, 2);
+  await resize(700);
+  expect(viewport.scrollTop).toBeCloseTo(70, 0);
+
+  await edit.click();
+  const text = page.getByRole("textbox");
+  await expect.element(text).toHaveFocus();
+  const editPosition = () => text.element().getBoundingClientRect().top - top();
+  const at = editPosition();
+  await resize(900);
+  expect(Math.abs(editPosition() - at)).toBeLessThan(5);
+  await expect.element(text).toHaveFocus();
+
+  // A focused text box that the user scrolled away from must not pull them back.
+  viewport.scrollTop = 32;
+  const away = readingPosition();
+  await resize(700);
+  expect(readingPosition()).toBeCloseTo(away, 2);
+  viewport.scrollTop = 0;
+  await resize(900);
+  expect(slide.clientWidth).toBe(800);
+  expect(viewport.scrollTop).toBe(0);
+
+  // The browser clamps scrollTop before notifying resize observers.
+  const scrolled = new Promise((resolve) =>
+    viewport.addEventListener("scroll", resolve, { once: true }),
+  );
+  viewport.scrollTop = viewport.scrollHeight;
+  await scrolled;
+  await resize(700);
+  expect(viewport.scrollTop).toBe(viewport.scrollHeight - viewport.clientHeight);
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(edit).toHaveAttribute("aria-pressed", "true");
+  const edge = () =>
+    viewport.getBoundingClientRect().bottom - edit.element().getBoundingClientRect().top;
+  viewport.scrollTop += 12 - edge();
+  await resize(900);
+  expect(edge()).toBeGreaterThan(0);
 });

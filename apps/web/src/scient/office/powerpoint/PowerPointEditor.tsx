@@ -57,6 +57,7 @@ import {
 } from "./slides";
 import { Handles, position } from "./Handles";
 import { preview } from "./preview";
+import { anchorSlide } from "./anchorSlide";
 import { useEditorFonts } from "./editorFonts";
 import { paragraphAlignment, type TextLayout } from "./textLayout";
 
@@ -980,7 +981,7 @@ function Editor({
           />
         ) : null}
         <div
-          className="min-w-0 flex-1 scrollbar-gutter-both overflow-auto bg-muted/60 p-4"
+          className="min-w-0 flex-1 scrollbar-gutter-both overflow-auto bg-muted/60 p-4 [overflow-anchor:none]"
           onPointerDown={(e) => {
             if (e.target === e.currentTarget) {
               finish();
@@ -990,6 +991,7 @@ function Editor({
         >
           {slide ? (
             <div
+              ref={anchorSlide}
               className="relative mx-auto w-full bg-white shadow-sm"
               dir="ltr"
               style={{
