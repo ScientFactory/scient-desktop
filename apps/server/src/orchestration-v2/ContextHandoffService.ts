@@ -10,6 +10,10 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+import type {
+  ElementContextDetails,
+  KnownComposerContextRecord,
+} from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
@@ -27,6 +31,7 @@ import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
   handoffByteCap,
   handoffCoverage,
+  type HistoricalAttachedContext,
   limitCommandOutput,
   renderHistory,
   selectHistory,
@@ -38,7 +43,10 @@ import {
   type ContextHandoffItem,
 } from "./scient-fork/ContextHistoryCandidates.ts";
 // SCIENT-FORK:END
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  formatComposerContextProviderPayload,
+} from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { contextBoundaryOrdinal, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
@@ -713,6 +721,97 @@ export function withContextSources(
   return text === item.text ? item : { ...item, text };
 }
 
+const ATTACHED_KINDS = {
+  "review-comment": "Review comment",
+  "preview-annotation": "Preview annotation",
+  element: "Element",
+  terminal: "Terminal",
+} as const;
+
+const withoutCapture = <Element extends ElementContextDetails>(element: Element): Element => ({
+  ...element,
+  htmlPreview: "",
+  styles: "",
+});
+
+/**
+ * What the user attached to a message and referenced in it: their comments and what they point at,
+ * and apart from those the captured diffs, terminal text, HTML and styles, which share
+ * `excerptChars` so one message cannot fill the history with them.
+ */
+export function attachedContext(
+  item: OrchestrationV2TurnItem,
+  excerptChars: number,
+): HistoricalAttachedContext | undefined {
+  if (item.type !== "user_message" || !item.context) return undefined;
+  const referenced = new Set(
+    collectComposerContextReferences(item.text).map((ref) => ref.contextId),
+  );
+  const comments: Array<string> = [];
+  const excerpts: Array<string> = [];
+  let room = excerptChars;
+  for (const record of item.context.records) {
+    if ("payload" in record || !(record.kind in ATTACHED_KINDS)) continue;
+    if (!referenced.delete(record.contextId)) continue;
+    const name = `${ATTACHED_KINDS[record.kind as keyof typeof ATTACHED_KINDS]} ${record.contextId}`;
+    const comment = (stripped: KnownComposerContextRecord) =>
+      comments.push(`[${name}]\n${formatComposerContextProviderPayload(stripped)}`);
+    const excerpt = (label: string, text: string) => {
+      if (room <= 0 || text.trim() === "") return;
+      const kept =
+        text.length <= room
+          ? text
+          : `${text.slice(0, room).replace(/[\uD800-\uDBFF]$/u, "")}\n[truncated]`;
+      room -= kept.length;
+      excerpts.push(`[${name} ${label}]\n${kept}`);
+    };
+    switch (record.kind) {
+      case "review-comment":
+        comment({ ...record, diff: "" });
+        excerpt(record.fenceLanguage ?? "diff", record.diff);
+        break;
+      case "preview-annotation":
+        comment({ ...record, elements: (record.elements ?? []).map(withoutCapture) });
+        for (const [index, element] of (record.elements ?? []).entries()) {
+          excerpt(`element ${index + 1} html`, element.htmlPreview);
+          excerpt(`element ${index + 1} styles`, element.styles);
+        }
+        break;
+      case "element":
+        comment(withoutCapture(record));
+        excerpt("html", record.htmlPreview);
+        excerpt("styles", record.styles);
+        break;
+      case "terminal":
+        excerpt(`${record.terminalLabel} lines ${record.lineStart}-${record.lineEnd}`, record.text);
+        break;
+    }
+  }
+  if (comments.length === 0 && excerpts.length === 0) return undefined;
+  return {
+    ...(comments.length === 0 ? {} : { attachedComments: comments.join("\n") }),
+    ...(excerpts.length === 0 ? {} : { attachedExcerpts: excerpts.join("\n") }),
+  };
+}
+
+const hasAttachedContext = (item: OrchestrationV2TurnItem) =>
+  item.type === "user_message" &&
+  item.context?.records.some((record) => record.kind in ATTACHED_KINDS) === true;
+
+/** History without attached context passes nothing, so selecting it does what it always did. */
+const attachedFrom = (
+  commented: ReadonlyMap<string, OrchestrationV2TurnItem>,
+  excerptChars: number,
+): Pick<Parameters<typeof selectHistory>[0], "attached"> =>
+  commented.size === 0
+    ? {}
+    : {
+        attached: (_, message) => {
+          const item = commented.get(message.itemId);
+          return item === undefined ? undefined : attachedContext(item, excerptChars);
+        },
+      };
+
 export function pastedTextSources(
   item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
   attachmentsDir: string,
@@ -737,30 +836,31 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     const observe = yield* HistoryReads.HistoryReads;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const historyBudget = handoffByteCap((yield* genericContextHandoffPolicy).tokenCap);
+    const excerptChars = Math.floor(historyBudget / 8);
     const forceBytePolicy = (yield* ContextHandoffPolicyOverride) === "byte";
     // SCIENT-FORK:START — defer Scient selection by immutable source membership.
     const selectForcedHistory = (
       items: ReadonlyArray<ContextHandoffItem>,
       coverage: string,
       replySources = false,
-    ) =>
-      !forceBytePolicy
-        ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
-        : selectHistory({
-            messages: items.flatMap((item) => {
-              const message =
-                "sourceOnly" in item || "unread" in item
-                  ? null
-                  : historicalMessage(
-                      limitCommandOutput(
-                        replySources ? withContextSources(item, attachmentsDir) : item,
-                      ),
-                    );
-              return message === null ? [] : [message];
-            }),
-            coverage,
-            budget: historyBudget,
-          });
+    ) => {
+      if (!forceBytePolicy)
+        return { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage };
+      const commented = new Map<string, OrchestrationV2TurnItem>();
+      return selectHistory({
+        messages: items.flatMap((item) => {
+          if ("sourceOnly" in item || "unread" in item) return [];
+          const message = historicalMessage(
+            limitCommandOutput(replySources ? withContextSources(item, attachmentsDir) : item),
+          );
+          if (hasAttachedContext(item)) commented.set(item.id, item);
+          return message === null ? [] : [message];
+        }),
+        ...attachedFrom(commented, excerptChars),
+        coverage,
+        budget: historyBudget,
+      });
+    };
     // A deferred candidate's body is not read here, so history-read diagnostics count it skipped.
     const observedRows = (items: ReadonlyArray<ContextHandoffItem>) =>
       items.map((item) => ("sourceOnly" in item ? { skipped: true as const } : item));
@@ -971,6 +1071,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       if (input.purpose === undefined || forceBytePolicy)
         yield* requireHistoryBodies(input.items, input);
       // SCIENT-FORK:START — defer Scient history bodies; retain finite generic preparation.
+      const commented = new Map<string, OrchestrationV2TurnItem>();
       const selected =
         input.purpose !== undefined && !forceBytePolicy
           ? {
@@ -986,6 +1087,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                   limitCommandOutput(withContextSources(item, attachmentsDir)),
                 );
                 if (message === null) return [];
+                if (hasAttachedContext(item)) commented.set(item.id, item);
                 const run = item.runId === null ? undefined : runsById.get(item.runId);
                 if (!run) return [message];
                 const usageLimitResume =
@@ -1000,6 +1102,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                   },
                 ];
               }),
+              ...attachedFrom(commented, excerptChars),
               coverage,
               omittedItems: unread.length,
               budget: historyBudget,

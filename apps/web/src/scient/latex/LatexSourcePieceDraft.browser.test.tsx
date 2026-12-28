@@ -7,9 +7,23 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
 import { isMacPlatform } from "~/lib/utils";
+import type * as AfterEditorPaint from "./afterEditorPaint";
 
 const mocks = vi.hoisted(() => ({ readScientSources: vi.fn() }));
+/** Work the editor queued for after its next paint, while a test holds that paint back. */
+const paint = vi.hoisted(() => ({ held: null as Set<() => void> | null }));
 
+vi.mock("./afterEditorPaint", async (importOriginal) => {
+  const original = await importOriginal<typeof AfterEditorPaint>();
+  return {
+    afterEditorPaint: (callback: () => void) => {
+      const { held } = paint;
+      if (!held) return original.afterEditorPaint(callback);
+      held.add(callback);
+      return () => held.delete(callback);
+    },
+  };
+});
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
@@ -130,6 +144,31 @@ it("never applies a draft over a chip that changed after it was opened", async (
   await applyKeys();
   expect(latest).toBe(SOURCE);
   await expect.element(field).toHaveValue("draft");
+});
+
+it("keeps the reason Apply was refused when the draft is reported late", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { editor } = await renderHarness(stack);
+  const field = await openChip(editor);
+  const held = new Set<() => void>();
+  paint.held = held;
+  stack.defer(() => {
+    paint.held = null;
+  });
+  await userEvent.fill(field, "draft");
+  deliver(OUTSIDE);
+  await expect.element(page.getByText(/^The source changed elsewhere\./)).toBeVisible();
+  await applyKeys();
+  const refusal = page.getByText("This LaTeX changed. Copy your draft, then open it again.");
+  await expect.element(refusal).toBeVisible();
+  // The paint arrives, and with it the report that a draft is open.
+  await expect.element(page.getByText(/Editing draft/)).not.toBeInTheDocument();
+  paint.held = null;
+  for (const callback of held) callback();
+  await expect.element(page.getByText(/Editing draft/)).toBeInTheDocument();
+  await expect.element(refusal).toBeVisible();
+  await expect.element(field).toHaveValue("draft");
+  expect(latest).toBe(OUTSIDE);
 });
 
 it("opens a chip with its current source, also after an outside change and Undo", async () => {

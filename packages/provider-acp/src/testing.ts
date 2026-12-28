@@ -348,11 +348,7 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
       return activeSessionId;
     },
     attachedInput: () => attachment,
-    emit: (event) =>
-      (event._tag === "SessionSetupAdopted" && event.result.sessionSetupResult.configOptions != null
-        ? SubscriptionRef.set(configOptionsRef, event.result.sessionSetupResult.configOptions)
-        : Effect.void
-      ).pipe(Effect.andThen(Queue.offer(eventsQueue, event)), Effect.asVoid),
+    emit: (event) => Queue.offer(eventsQueue, event).pipe(Effect.asVoid),
     emitSessionUpdate: Effect.fn("AcpTesting.emitSessionUpdate")(function* (
       update: EffectAcpSchema.SessionUpdate,
       targetSessionId?: string,

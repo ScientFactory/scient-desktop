@@ -1,16 +1,21 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 
-import { APP_VERSION } from "../../branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-// SCIENT-FORK: dev builds show their stage; the copied value stays the plain version.
-export function AboutVersionTitle({ label = APP_VERSION }: { label?: string }) {
+// SCIENT-FORK:START — show the dev stage beside the running app's version.
+import { APP_STAGE_LABEL } from "../../branding";
+import { formatAboutVersionLabel } from "./SettingsPanels.logic";
+// SCIENT-FORK:END
+
+export function AboutVersionTitle() {
   const gt = useGT();
   const messages = useMessages();
+  const version = useRunningAppVersion();
   const { copyToClipboard } = useCopyToClipboard<void>({
     target: {
       target: "version",
@@ -38,10 +43,12 @@ export function AboutVersionTitle({ label = APP_VERSION }: { label?: string }) {
           render={
             <InlineButton
               tone="muted"
-              aria-label={gt`Copy version ${{ version: APP_VERSION }}`}
-              onClick={() => copyToClipboard(APP_VERSION, undefined)}
+              aria-label={gt`Copy version ${{ version }}`}
+              onClick={() => copyToClipboard(version, undefined)}
             >
-              {label}
+              {/* SCIENT-FORK:START — copy the version without its stage. */}
+              {formatAboutVersionLabel(version, APP_STAGE_LABEL)}
+              {/* SCIENT-FORK:END */}
             </InlineButton>
           }
           label={

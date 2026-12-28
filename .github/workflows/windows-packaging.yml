@@ -420,7 +420,13 @@ jobs:
           if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir }
           $process = Start-Process (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer failed with exit $($process.ExitCode)" }
+          node scripts/qualify-windows-install-timing.mjs written 0.6.22
+          if ($LASTEXITCODE -ne 0) { throw 'The installer left no times the app can read' }
           node scripts/qualify-windows-packaged-runtime.mjs "$installDir" --launch-smoke
+          if ($LASTEXITCODE -ne 0) { throw 'The installed app failed its launch smoke' }
+          # The app deletes that file only once its workspace is usable, which the smoke, watching
+          # the processes and their output, does not show.
+          node scripts/qualify-windows-install-timing.mjs consumed "$installDir"
       - name: Require the fresh install to accept its server bytecode
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check 'C:\scient-install-fresh' Scient.exe

@@ -459,7 +459,7 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
             accountKey,
             records: [],
             missing: false,
-            error: "Cursor account usage could not be read.",
+            error: "Grok Build account usage could not be read.", // SCIENT-FORK: Scient's name for this provider.
           }) satisfies CursorAccountUsageReadResult,
       ),
     );

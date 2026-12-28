@@ -14,7 +14,13 @@ import * as Effect from "effect/Effect";
 import { resolveSpawnCommand } from "./shell.ts";
 
 /** Agents that take every settings server natively. */
-const NATIVE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "cursor", "opencode"]);
+const NATIVE_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "codex",
+  "cursor",
+  "githubCopilot",
+  "opencode",
+]);
 /** ACP agents: stdio always, HTTP only when the agent negotiates it. */
 const ACP_DRIVERS: ReadonlySet<string> = new Set([
   "acpRegistry",

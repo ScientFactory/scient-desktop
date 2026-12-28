@@ -1,8 +1,13 @@
 {
   "schemaVersion": 2,
   "owner": "ScientFactory",
-  "ownedRoots": ["apps/server/src/scient/extensions", "apps/web/src/scient/extensions"],
+  "ownedRoots": [
+    "apps/mobile/src/features/settings/extensions",
+    "apps/server/src/scient/extensions",
+    "apps/web/src/scient/extensions"
+  ],
   "ownedFiles": [
+    "packages/client-runtime/src/scientExtensions.ts",
     "apps/server/scripts/connector-skills-pilot.ts",
     "apps/server/src/scient/skills/BuiltInDocumentLabSkillSources.ts",
     "apps/web/src/scient/skills/skillCategoryCopy.ts",
@@ -86,6 +91,21 @@
     }
   ],
   "upstreamMounts": [
+    {
+      "path": "apps/mobile/src/Stack.tsx",
+      "anchor": "screen: SettingsExtensionsRouteScreen,",
+      "purpose": "Register connector list and detail pages for a saved environment."
+    },
+    {
+      "path": "apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx",
+      "anchor": "navigation.navigate(\"SettingsExtensions\"",
+      "purpose": "Open Extensions for this environment."
+    },
+    {
+      "path": "packages/client-runtime/package.json",
+      "anchor": "./scient-extensions",
+      "purpose": "Share connector status and agent eligibility with mobile."
+    },
     {
       "path": "apps/web/src/components/ChatView.tsx",
       "anchor": "useHookSwitchBannerItem",
@@ -280,6 +300,11 @@
       "path": "packages/provider-cursor/src/server/adapter.ts",
       "anchor": "session.connectors",
       "purpose": "Deliver connectors to Cursor as additional mcpServers entries."
+    },
+    {
+      "path": "packages/provider-copilot/src/server/adapter.ts",
+      "anchor": "mcp?.connectors, // SCIENT-FORK",
+      "purpose": "Deliver connectors to GitHub Copilot as additional MCP servers."
     },
     {
       "path": "packages/provider-muse/src/server/adapter.ts",
@@ -557,6 +582,11 @@
       "path": "apps/server/src/scient/accounts/AccountsConnectorCredentials.ts",
       "anchor": "AccountsConnectorCredentials.readOwned",
       "purpose": "Keep the Extensions credential port on the Accounts encrypted-envelope implementation."
+    },
+    {
+      "path": "apps/server/src/scient/sources/linkPreview.ts",
+      "anchor": "from \"../extensions/connectors/ConnectorOutbound.ts\"",
+      "purpose": "Link previews reuse the Extensions public-address check for page and thumbnail requests."
     },
     {
       "path": "apps/server/src/scient/accounts/agent/request.ts",

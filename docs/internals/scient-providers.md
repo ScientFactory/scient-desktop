@@ -857,8 +857,18 @@ the agent's cancellation closes expired dialogs. Plain confirms offer Yes/No onl
   alone does not cancel detached work. Late output from a stopped session cannot reopen a turn.
   Native compact reports a compacted
   thread only when OMP confirms success. Only explicitly qualified commands are exposed; discovered
-  session, export, sharing, model, configuration, and extension commands are rejected. Loop mode,
-  guided goals and neuron doses, which Oh My Pi 19.8.14 offers to hosts, answer as unavailable. The
+  session, export, sharing, model, configuration, and extension commands are rejected. Guided
+  goals and neuron doses, which Oh My Pi 19.8.14 offers to hosts, answer as unavailable.
+  Loop mode (`/loop [count|time] [--while|--until '<command>'] <prompt>`, `OmpLoop.ts`) runs for an
+  agent that offers it. The agent sends itself the prompt again after each reply without reporting
+  the session as settled, so a whole loop is one turn: the thread's provider thread carries `loop`
+  (what is left, the end time, the gating command), the composer shows it as a chip while the
+  thread works, and each repeat adds a notice. A typed message steers one reply and the loop goes
+  on. The agent also keeps a loop that has no prompt, one a bare `/loop` turned on or one that
+  Stop or a failed request paused, and gives it the next message of any kind as its prompt. Scient
+  sends messages of its own, so it ends such a loop with `/loop off`: Stop ends a loop, and a
+  `/loop` without a prompt says so. A command sent while a loop runs waits for the turn, as any
+  command does. The
   v18.2.8 runtime exposes context usage through `get_state`, not a standalone event, so OMP does not
   invent a native context-window capacity when none is reported. V2 provider-turn usage and
   shared session-runtime estimates remain separately attributed.
@@ -1050,13 +1060,11 @@ adapters; the lifecycle extension does not route conversation work through a V1 
 
 ### Settings presentation seam
 
-The provider editor's initial presentation is a small Scient-owned policy over that host state.
-Shipped drivers open on **Models** when the tab exists; unknown/custom drivers stay on their only
-**Configuration** tab. Provider-reported authenticated email is shown initially so multiple account
-instances can be distinguished, while the same reusable sensitive-text component remains redacted
-by default for other uses and lets the user hide or reveal the email. These defaults live in
-`apps/web/src/components/settings/ProviderInstanceCard.tsx`; `RedactedSensitiveText.test.tsx`
-covers the component's redacted default.
+The provider list and the selected provider's controls share one page.
+`apps/web/src/components/settings/ProviderInstanceDetail.tsx` shows the signed-in
+email so users can distinguish accounts. They can hide it and reveal it again.
+`ProviderInstanceDetail.scient.browser.test.tsx` covers this behavior.
+`RedactedSensitiveText.test.tsx` covers the redacted default elsewhere.
 
 ## External runtime maintenance
 
@@ -1246,8 +1254,9 @@ not project unowned frames or treat the notification text as instructions for an
 An accepted `run.interrupt` commits intent; it does not prove the external process ended.
 The outbox captures the exact run attempt, provider session, thread and turn. V2
 `ProviderTurnControlService` loads that recorded context and calls the owning live session's
-interrupt operation. A pre-acceptance start uses `interruptPendingStart` and durable native
-acceptance evidence; absence of a turn receipt is not permission to target a replacement session.
+interrupt operation. When a start is pending, `resolvePendingStartInterrupt` checks the recorded
+receipt and any immediate Stop response. A missing receipt never authorizes interrupting a replacement
+session.
 Restart waits for terminal provider/attempt state before replacement when a live session exists.
 Natural terminal events and persisted attempt identity remain authoritative.
 

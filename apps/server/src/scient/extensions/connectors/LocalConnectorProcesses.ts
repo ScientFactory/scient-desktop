@@ -68,6 +68,8 @@ export interface LocalConnectorIdentity {
   readonly displayName: string;
   readonly projectId?: string | undefined;
   readonly providerInstanceId?: string | undefined;
+  /** The Scient provider session whose agent opened it; none for Scient's own checks. */
+  readonly providerSessionId?: string | undefined;
   readonly test?: boolean;
 }
 
@@ -402,6 +404,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   const now = () => clock.currentTimeMillisUnsafe();
   const copies = new Map<string, Session>();
   const agents = new Map<string, AgentSession>();
+  /** Provider sessions that ended, oldest first: a request of one still on its way opens nothing. */
+  const ended = new Set<string>();
   const hostScope = yield* Effect.scope;
   const admission = Semaphore.makeUnsafe(1);
   let sequence = 0;
@@ -518,11 +522,19 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     else agent.changed = true;
   };
 
+  /**
+   * Forgets what was remembered of a connector. `failed`: its program stopped or could not start,
+   * which says nothing about its tools. Chats answered from memory are not told then: an agent
+   * told so lists again, and that would start a copy for every such chat at once. They get no
+   * more answers from memory and stay on record, so a later change or Restart still reaches them.
+   */
   const invalidate = Effect.fn("LocalConnectorHost.invalidate")(function* (
     connectorId: string,
     keep?: string,
+    failed = false,
   ) {
     if (!catalogs || connectorId.startsWith("check_")) return;
+    if (failed) return yield* catalogs.expire(connectorId);
     yield* catalogs.clear(connectorId, keep);
     for (const agent of agents.values()) {
       if (
@@ -586,8 +598,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     const key = idKey(message.id);
     const request = session.inFlight.get(key);
     if (request?.method === "initialize" || session.internal.has(key)) {
-      if (startError(session, message) === undefined && isMessage(message.result))
-        session.handshake = message.result;
+      // A refused handshake is a failed start, not an answer: it says nothing about what the
+      // program offers, and what was remembered stays for the next start to be compared with.
+      if (startError(session, message) !== undefined) return false;
+      if (isMessage(message.result)) session.handshake = message.result;
       if (!toolsOnly(session.handshake)) {
         session.eager = true;
         if (session.entry?.saved && session.handshake) yield* changed(session.agent);
@@ -707,7 +721,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       ? `${session.identity.displayName} stopped${reason}.`
       : `${session.identity.displayName} could not start${reason}.`;
     if (!session.identity.test && !session.agent.opening)
-      yield* invalidate(session.identity.connectorId);
+      yield* invalidate(session.identity.connectorId, undefined, true);
     // Recorded first, so the failure is visible by the time a waiting agent hears of it.
     yield* options.onEvent({ type: "failed", connectorId: session.identity.connectorId, message });
     if (session.process === process) yield* stopProcess(session, message);
@@ -740,7 +754,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     message: string,
   ) {
     if (session.stopping || session.process !== process || session.initialized) return;
-    if (!session.identity.test) yield* invalidate(session.identity.connectorId);
+    if (!session.identity.test) yield* invalidate(session.identity.connectorId, undefined, true);
     if (session.stopping || session.process !== process || session.initialized) return;
     yield* options.onEvent({ type: "failed", connectorId: session.identity.connectorId, message });
     if (session.process === process) yield* stopProcess(session, message);
@@ -1307,17 +1321,20 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     signIn: LocalSignInHandler | undefined,
     single: boolean,
   ) {
-    // A program started for another run holds that run's session. It ends, with what it still
-    // had running, and this run starts its own as a stopped program's agent does.
+    // Both starting and stopping can outlive the agent. Recheck ownership after either wait
+    // before using a copy or preparing a replacement with this run's sign-in.
     for (;;) {
-      const awaited = agent.opening;
-      const current = awaited ? yield* Deferred.await(awaited) : copies.get(agent.id);
-      if (current === undefined) {
-        if (awaited) return undefined;
-        break;
+      const provider = agent.identity.providerSessionId;
+      if (agents.get(agent.id) !== agent || (provider !== undefined && ended.has(provider)))
+        return yield* Effect.fail({ message: `${agent.identity.displayName} was closed.` });
+      if (agent.opening) {
+        if ((yield* Deferred.await(agent.opening)) === undefined) return undefined;
+        continue;
       }
-      if (current.signIn?.runsAs === signIn?.runsAs) return current;
-      yield* stopProcess(current, `${agent.identity.displayName} was closed for another run.`);
+      const running = copies.get(agent.id);
+      if (!running) break;
+      if (running.signIn?.runsAs === signIn?.runsAs) return running;
+      yield* stopProcess(running, `${agent.identity.displayName} was closed for another run.`);
     }
     const opening = Deferred.makeUnsafe<Session | undefined, StartFailure>();
     agent.opening = opening;
@@ -1362,7 +1379,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       Effect.tapError(({ message }) =>
         Effect.gen(function* () {
           if (agent.opening !== opening) return;
-          if (!agent.identity.test) yield* invalidate(agent.identity.connectorId);
+          if (!agent.identity.test) yield* invalidate(agent.identity.connectorId, undefined, true);
           if (agent.opening !== opening) return;
           const current = copies.get(agent.id);
           if (current) yield* stopProcess(current, message);
@@ -1404,6 +1421,9 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       if (initialize === undefined) {
         return jsonResponse(400, { error: "Start a session with initialize first." });
       }
+      // Its credential was accepted before the revocation, which could not stop what starts now.
+      if (identity.providerSessionId !== undefined && ended.has(identity.providerSessionId))
+        return jsonResponse(404, { error: "Session not found." });
       const client = (
         initialize.params as { clientInfo?: { name?: unknown; version?: unknown } } | undefined
       )?.clientInfo;
@@ -1697,6 +1717,27 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     if (!matches) yield* invalidate(connectorId);
   });
 
+  /**
+   * The provider session is gone, so nothing can reach the programs its agent opened: they stop,
+   * also one asked to keep running, which the idle sweep leaves alone.
+   */
+  const endProviderSession = Effect.fn("LocalConnectorHost.endProviderSession")(function* (
+    providerSessionId: string,
+  ) {
+    ended.add(providerSessionId);
+    // Bounded like the sessions themselves; a request is on its way for moments, not this long.
+    const oldest = ended.values().next().value;
+    if (ended.size > MAX_BINDINGS && oldest !== undefined) ended.delete(oldest);
+    // Together: whoever revoked the session waits for the slowest program, not for each in turn.
+    yield* Effect.forEach(
+      [...agents.values()].filter(
+        (agent) => agent.identity.providerSessionId === providerSessionId,
+      ),
+      (agent) => stopAgent(agent, `${agent.identity.displayName} was closed.`, true),
+      { concurrency: MAX_LOCAL_PROCESSES, discard: true },
+    );
+  });
+
   /** Stops processes with no request in flight and no traffic for the idle period. */
   const sweepIdle = Effect.gen(function* () {
     const cutoff = now() - LOCAL_SESSION_IDLE_MS;
@@ -1720,7 +1761,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     ),
   );
 
-  return { exchange, stop, close, sweepIdle, running: countFor };
+  return { exchange, stop, close, endProviderSession, sweepIdle, running: countFor };
 });
 
 export type LocalConnectorHost = Effect.Success<ReturnType<typeof makeLocalConnectorHost>>;

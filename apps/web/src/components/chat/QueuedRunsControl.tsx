@@ -14,7 +14,7 @@ import {
   composerCitationsToPlainText,
 } from "@t3tools/shared/composerCitations";
 // SCIENT-FORK:END
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import { collectModelMentionsOutsideCodeBlocks } from "@t3tools/client-runtime/composer-model-mentions";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -622,7 +622,7 @@ function QueuedMessageText(props: {
     });
   }
   // SCIENT-FORK:END
-  for (const mention of collectComposerModelMentions(text)) {
+  for (const mention of collectModelMentionsOutsideCodeBlocks(text)) {
     chips.push({
       start: mention.start,
       end: mention.end,

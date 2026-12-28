@@ -478,6 +478,15 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
                   target.startsWith(worktreePath) ? checkedOut : pendingSetupMarkers.has(target),
                 ),
               realPath: (target: string) => Effect.succeed(normalize(target)),
+              readLink: (target: string) =>
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readLink",
+                    pathOrDescriptor: target,
+                  }),
+                ),
               readFileString: (target: string) =>
                 Effect.fail(
                   PlatformError.systemError({
@@ -1802,7 +1811,7 @@ function makeLocalCommandHarness(input: {
                       }),
                     ),
           // SCIENT-FORK: Scient measures native history from byte estimates, not stored items.
-          getNativeHistoryEstimates: () => Effect.succeed([]),
+          sumNativeHistoryEstimates: () => Effect.succeed(0),
           getContextHistoryCandidates,
           getForkHistoryItems: (_threadId, items) => Effect.succeed(items ?? []),
           resolveContextHistory: ({ coverage }) =>

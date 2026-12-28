@@ -240,6 +240,7 @@ it.effect.each(
                 codexThreadRuntimeParams({
                   backgroundCompaction: false,
                   lateBackgroundCompaction: false,
+                  mcpToolRefresh: false,
                   threadId: null,
                   mcpSession:
                     opening.configureMcp === false

@@ -1298,6 +1298,7 @@ export function ServerBrowserSurface(props: {
                     onClick={() =>
                       send({
                         type: "dialog",
+                        dialogId: control.dialog?.dialogId,
                         accept: false,
                         authChallengeId: control.dialog?.authChallengeId,
                       })
@@ -1310,6 +1311,7 @@ export function ServerBrowserSurface(props: {
                     onClick={() =>
                       send({
                         type: "dialog",
+                        dialogId: control.dialog?.dialogId,
                         accept: true,
                         ...(control.dialog?.type === "prompt" ? { promptText } : {}),
                         ...(control.dialog?.type === "auth"

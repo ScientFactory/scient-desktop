@@ -746,6 +746,7 @@ const READINESS_PROVIDERS = [
   "cursor",
   "droid",
   "fx",
+  "githubCopilot",
   "grok",
   "kiro",
   "muse",

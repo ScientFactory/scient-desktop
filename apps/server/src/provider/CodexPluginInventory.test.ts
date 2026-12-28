@@ -464,10 +464,41 @@ it.effect("finds plugin folders in Codex's cache by its own names, never outside
     yield* Effect.promise(async () => {
       await NodeFSP.mkdir(cached, { recursive: true });
       await NodeFSP.mkdir(NodePath.join(home, "outside"), { recursive: true });
+      // A link inside the cache: one plugin's version led to another plugin's folder.
+      await NodeFSP.mkdir(NodePath.join(cache, "remote-store", "borrowed"), { recursive: true });
+      await NodeFSP.symlink(
+        cached,
+        NodePath.join(cache, "remote-store", "borrowed", "1.0.0"),
+        "junction",
+      );
+      // And one plugin's whole folder led to another's.
+      await NodeFSP.symlink(
+        NodePath.join(cache, "remote-store", "keyed"),
+        NodePath.join(cache, "remote-store", "linked"),
+        "junction",
+      );
     });
+    // A disk that ignores case finds a folder under the listing's spelling of its names.
+    const ignoresCase = yield* Effect.promise(() =>
+      NodeFSP.stat(NodePath.join(cache, "REMOTE-STORE")).then(
+        () => true,
+        () => false,
+      ),
+    );
     const roots = yield* codexInstalledPluginRoots(
       {
         marketplaces: [
+          {
+            name: "Remote-Store",
+            plugins: [
+              summary({
+                id: "cased@remote",
+                name: "Keyed",
+                version: "1.0.0",
+                source: { type: "remote" },
+              }),
+            ],
+          },
           {
             name: "remote-store",
             plugins: [
@@ -489,6 +520,18 @@ it.effect("finds plugin folders in Codex's cache by its own names, never outside
                 version: "outside",
                 source: { type: "remote" },
               }),
+              summary({
+                id: "borrowed@remote",
+                name: "borrowed",
+                version: "1.0.0",
+                source: { type: "remote" },
+              }),
+              summary({
+                id: "linked@remote",
+                name: "linked",
+                version: "1.0.0",
+                source: { type: "remote" },
+              }),
             ],
           },
         ],
@@ -499,9 +542,12 @@ it.effect("finds plugin folders in Codex's cache by its own names, never outside
     assert.deepStrictEqual(
       roots.map((plugin) => [plugin.id, plugin.root]),
       [
+        ["cased@remote", ignoresCase ? real : undefined],
         ["keyed@remote", real],
         ["absent@remote", undefined],
         ["escape@remote", undefined],
+        ["borrowed@remote", undefined],
+        ["linked@remote", undefined],
       ],
     );
   }).pipe(Effect.scoped),

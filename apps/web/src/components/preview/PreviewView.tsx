@@ -63,7 +63,7 @@ import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "~/keybindings";
 import { randomUUID } from "~/lib/utils";
@@ -150,6 +150,7 @@ import { recordSiteVisit } from "~/scient/browser/browserShortcuts";
 import { useShowPreviewStartPage } from "~/scient/multiWindow/previewTabShown";
 import { parseUrl } from "@t3tools/shared/url";
 // SCIENT-FORK:END
+import { isEditableFocused } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useEnvironmentMachine } from "~/state/environments";
 import { isHiddenFromPanel } from "./agentOpenedPreviews";
@@ -439,7 +440,11 @@ export function PreviewView({
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START — Scient: answers with the profile the page opened in, or null if it didn't.
-  const navigateToResolvedUrl = async (resolvedUrl: string, profileId?: string) => {
+  const navigateToResolvedUrl = async (
+    resolvedUrl: string,
+    profileId?: string,
+    keepEditableFocus = false,
+  ) => {
     if (isServerTab && serverSurfaceRef.current) {
       if (serverInputDisabled) return null;
       serverSurfaceRef.current.navigate(resolvedUrl);
@@ -449,9 +454,12 @@ export function PreviewView({
     if (runtimeTabId && previewBridge) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
-      focusPreviewPage(runtimeTabId);
+      // A clicked card unmounts and focus recovery lands in the address field, so there a
+      // focused field does not mean the user is typing.
+      if (!keepEditableFocus || !isEditableFocused()) focusPreviewPage(runtimeTabId);
       return activeProfileId;
     }
+    const openPanel = startPanelOpen();
     const result = await openPreviewSession({
       openPreview: open,
       threadRef,
@@ -459,7 +467,7 @@ export function PreviewView({
       ...(profileId ? { profileId } : {}),
     });
     if (result._tag === "Success") {
-      useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+      openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId));
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       if (isBrowserSettingsReadError(error)) {
@@ -484,7 +492,7 @@ export function PreviewView({
         /^[a-z][a-z\d+.-]*:\/\//i.test(next.trim()) ? null : { url: resolved, text: next.trim() },
       );
       // SCIENT-FORK:END
-      const openedIn = await navigateToResolvedUrl(resolved, profileId);
+      const openedIn = await navigateToResolvedUrl(resolved, profileId, true);
       if (openedIn) countSiteVisit(resolved, openedIn);
     } catch (error) {
       // SCIENT-FORK:START — Scient Browser: the tab's own page explains a site that didn't load.
@@ -664,6 +672,7 @@ export function PreviewView({
       : gt`Open on this computer`;
   const handleMoveTab = async () => {
     if (!moveTarget || !tabId || !snapshot) return;
+    const openPanel = startPanelOpen();
     const result = await openPreviewSession({
       openPreview: open,
       threadRef,
@@ -689,7 +698,7 @@ export function PreviewView({
       });
       return;
     }
-    useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+    openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId));
     await closePreviewSession({ closePreview, snapshot, tabId, threadRef });
   };
 

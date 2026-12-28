@@ -184,8 +184,8 @@ Grok, Pi, Oh My Pi, Scient Agent, and Muse. The release-family runs are intentio
    not the repository's multi-project entrypoint. Their filtered dependency installation
    need not link unrelated desktop, mobile, or web workspaces.
    Antigravity runs both the generic CLI lifecycle checks and the app's ACP installer on
-   x64 and ARM64 macOS, Windows and Linux. The Linux jobs also run both checks inside
-   a pinned Alpine container on each architecture to cover musl. The ACP check uses the
+   x64 and ARM64 macOS, Windows and Linux. Google stopped publishing its musl CLI after
+   1.6.1, so new releases carry no musl build and none is qualified. The ACP check uses the
    candidate directly, initializes the agent without signing in, checks the selected
    executable, repairs it, verifies activation in a fresh service and removes it.
    A missing CLI artifact fails qualification even when the app has a bundled fallback.
@@ -241,6 +241,7 @@ one the branch fell back to since, because a step down is a withdrawal; either m
 have been published before that point. If the selected release has a valid subset of today's
 approved targets, the snapshot reports which targets are missing and keeps that provider's
 entire bundled entry until a complete release qualifies. Other providers can still advance.
+Retired targets are left out, because their publisher may already have deleted the downloads.
 The bundle is the rollback floor, so it never moves
 back, and a provider it does not carry (Scient Agent) stays unbundled. A feed withdrawal
 cannot reach below a release once an app bundles it: that app keeps offering the bundled

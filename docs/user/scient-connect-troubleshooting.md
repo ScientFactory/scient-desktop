@@ -72,6 +72,10 @@ and look for it in the log on that computer.
 
 ## The Scient Connect address does not resolve or answer
 
+If the address is missing from public DNS, leave the host running. After five minutes
+the host asks Scient Connect to publish the address again. Allow up to 30 more minutes
+for it to appear everywhere.
+
 The computer's Scient Connect address did not resolve, refused the connection, failed the secure
 (TLS) connection, or did not answer in time.
 

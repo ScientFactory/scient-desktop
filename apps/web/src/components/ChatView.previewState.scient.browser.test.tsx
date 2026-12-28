@@ -248,6 +248,7 @@ it("recovers again when a retry reuses the run and its ending is missed too", as
   using _resume = resumeThreadsFromCursor();
   using _keepAlive = { [Symbol.dispose]: appAtomRegistry.mount(runningThreadKeepAliveAtom) };
   await using _app = await openReplyThread(thread);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const stop = () => document.querySelector('[aria-label="Stop generation"]');
   await vi.waitFor(() => expect(stop()).toBeTruthy());
   for (const status of ["failed", "completed"] as const) {
@@ -277,6 +278,7 @@ it("recovers a run whose missed ending shows only once a later run has ended", a
   using _resume = resumeThreadsFromCursor();
   using _keepAlive = { [Symbol.dispose]: appAtomRegistry.mount(runningThreadKeepAliveAtom) };
   await using _app = await openReplyThread(thread);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const stop = () => document.querySelector('[aria-label="Stop generation"]');
   await vi.waitFor(() => expect(stop()).toBeTruthy());
   publishThreadShells([done]);
@@ -302,6 +304,7 @@ it("recovers when a held message ran after the run whose ending was missed", asy
   using _resume = resumeThreadsFromCursor();
   using _keepAlive = { [Symbol.dispose]: appAtomRegistry.mount(runningThreadKeepAliveAtom) };
   await using _app = await openReplyThread(thread);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const stop = () => document.querySelector('[aria-label="Stop generation"]');
   await vi.waitFor(() => expect(stop()).toBeTruthy());
   publishThreadShells([ended]);

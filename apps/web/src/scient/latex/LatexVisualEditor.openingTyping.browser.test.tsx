@@ -148,9 +148,11 @@ async function mountLoading(context: TestContext) {
 
 /**
  * Reopens a long document where it was read, 60 % down, and scrolls to the top
- * of the loaded slice while the blocks above it are still missing.
+ * of the loaded slice while the blocks above it are still missing. `drawn` waits
+ * for the browser to draw the pointed line and those above it, as a person does:
+ * until then their heights are estimates, and the line moves from under the point.
  */
-async function reopenMidway(context: TestContext) {
+async function reopenMidway(context: TestContext, { drawn = false } = {}) {
   {
     // Loaded, not laid out: the remembered block is what matters, not its formulas' previews.
     await using first = await mountVisual(LINES, context, REOPENED, false);
@@ -172,6 +174,18 @@ async function reopenMidway(context: TestContext) {
   // The reader scrolls up, which ends the reopened position's restore.
   view.dom.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -800 }));
   view.dom.closest<HTMLElement>(".scient-latex-visual-scroll")!.scrollTop = 0;
+  if (drawn)
+    await expect
+      .poll(
+        () =>
+          [...view.dom.querySelectorAll(":scope > p")]
+            .slice(0, 4)
+            .every((line) =>
+              line.firstElementChild!.checkVisibility({ contentVisibilityAuto: true }),
+            ),
+        within(context),
+      )
+      .toBe(true);
   // The first word after the line's name, where the person points.
   const range = document.createRange();
   range.setStart(first.firstChild!, "Line0000 ".length);
@@ -329,9 +343,26 @@ describe("typing while a long document loads", () => {
     expect(Math.abs((await settledTop(mounted, context)) - mounted.top)).toBeLessThan(2);
   });
 
+  it("places the caret where a click points in a line the browser has not drawn yet", async (context) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await reopenMidway(context, { drawn: true });
+    // The browser skips blocks it has yet to draw. Hold these in that state.
+    const undrawn = document.createElement("style");
+    undrawn.textContent =
+      ".scient-latex-visual-document > p:not([data-latex-measure]) { content-visibility: hidden; }";
+    document.head.append(undrawn);
+    using _undrawn = { [Symbol.dispose]: () => undrawn.remove() };
+    const line = document.elementFromPoint(mounted.point.x, mounted.point.y)!;
+    expect(line.textContent).toMatch(new RegExp(`^${mounted.line}`));
+    await batch(click(mounted.point.x, mounted.point.y));
+    const caret = document.getSelection()!;
+    expect(line.contains(caret.anchorNode)).toBe(true);
+    expect(caret.anchorOffset).toBe("Line0000 ".length);
+  });
+
   it("types where a click placed the caret, though blocks load above it", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-    await using mounted = await reopenMidway(context);
+    await using mounted = await reopenMidway(context, { drawn: true });
     using input = loadingAtInput(mounted.editor.view);
     await batch([...click(mounted.point.x, mounted.point.y), ...typing("XYZ")]);
 

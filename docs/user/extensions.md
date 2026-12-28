@@ -27,8 +27,10 @@ extensions.
   what you have added first, then your agents' stores, then a few servers from the public MCP
   Registry, where anyone can publish. In each part, an extension with the name you typed leads.
   Select a store's or the registry's title to see all its matches.
-- **Installed** lists what this environment already has, grouped by who manages
-  it.
+- **Installed** lists what this environment already has. **Yours** is one table of
+  what you added and what your agents have themselves; **Type** and **Works with**
+  say what each row is and who can use it. **Built into Scient** lists Scient's own
+  features.
 
 Select a service, plugin or app to open its page. Use the back link to return to
 the same place in the list, with your search, filters and expanded results intact.
@@ -67,7 +69,10 @@ sign-in, **Advanced** lets you use an OAuth client that you registered with the
 service yourself. If the service needs anything else with each request, such as an
 organization ID, choose **Add header**. Tick **Key** on a header that holds a key: Scient
 hides it wherever the service repeats it. To change headers later, open the service's page and
-use **Edit** beside **Request headers**, or **⋯ → Request headers…** when it has none.
+use **Edit** beside **Request headers**, or **⋯ → Request headers…** when it has none. Saving
+them checks the service again, so one that was refused for a wrong header is connected once it
+answers. A typed key leaves the form when it is sent. If the save fails, the field asks for the
+key again, and **Save** waits until you type it.
 
 With **API key**, choose **Use an existing account** in the key picker when a
 matching API-key account is saved in **Settings → Accounts & secrets**, or paste a key, which
@@ -151,13 +156,19 @@ what it still needs, or the program's own error.
 
 ### How it runs
 
-- Each chat gets its own copy of the program. The first time, Scient starts it
-  to learn its tools. Later chats can show those tools at once and start the
-  program when the agent first uses it. Some programs need to run from the start.
+- Each chat gets its own copy of the program. Scient starts it once to read its
+  tools and remembers them for up to four hours. Later chats show the tools at
+  once and start the program when the agent first uses it. Agents that connect
+  to it in the same way share what is remembered. An agent that connects
+  differently starts it once more to read the tools, and so does a chat in
+  another project when the program runs in the project folder. Some programs
+  start with every chat, such as one that offers more than tools. If startup
+  fails, the next chat retries.
 - For a program that watches files, listens for events or waits for another app
   to connect to it (such as a browser extension), choose **Edit setup**
   and turn on **Start with every chat**. This also keeps it running during long
-  pauses. Otherwise Scient can stop an idle copy after 30 minutes.
+  pauses, until the chat's agent session ends. Otherwise Scient can stop an idle
+  copy after 30 minutes.
 - If the tools change outside Scient, choose **Restart** to refresh the list.
   If a running copy stops, the agent gets a warning about lost state on its
   next tool result.
@@ -178,10 +189,15 @@ start yourself. Add only programs you trust.
 A service's page has three cards.
 
 **Connection** shows whether the service is ready, needs sign-in, or is missing
-its key. **Sign in** or **Reconnect** appears when signing in is possible; use
-**Reconnect** to switch accounts or after the service revoked access. A service with a key has a
-**Key** row: choose another saved key or **Add new…** there when the key is gone or refused. The
-**⋯** menu offers **Test**, which checks that the service answers. A service that loses its sign-in
+its key. **Sign in** appears when the service needs it. To switch accounts on a
+service you are signed in to, open **⋯** and choose **Sign in again**. A service with a key has a
+**Key** row: choose another saved key or **Add new…** there when the key is gone or refused. If
+the service refuses the key you choose, the row says why and the service keeps the key it had. The
+**⋯** menu offers **Test**, which checks that the service answers and connects a service with a
+refused key again when it does. Some services answer without sign-in and then refuse a tool:
+**Sign in** opens the sign-in that the tool asked for. If the service should work without one,
+for example after you corrected a header, choose **⋯ → Try without sign-in**. A service that
+loses its sign-in
 or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in
 Accounts & secrets, with **Sign in** or **Manage**, until it works again.
 
@@ -191,8 +207,9 @@ to restart before it can use the service. **Manage** opens that service's settin
 
 - **Use with agents** turns the service on or off for every agent.
 - **Agents** chooses **All agents** or **Selected agents**. With selected
-  agents, turn each agent on or off in the list below. An agent you add later
-  gets the service only while **All agents** is set.
+  agents, turn each agent on or off in the list below. It lists every agent that
+  is installed and turned on, including one that is signed out or not working
+  right now. An agent you add later gets the service only while **All agents** is set.
 - **Projects** chooses **All projects** or **Selected projects**. With
   selected projects, turn each project on or off in the list below.
 
@@ -210,6 +227,35 @@ the service. Agents stop getting it from your next message. Agents can remove a
 service too. For 30 days a removed service is listed under **Recently removed**
 in **Installed**, where **Undo** brings it back with its sign-in or key. After
 that its stored sign-in or key is deleted. A key from Accounts stays in Accounts.
+
+## Manage connectors on your phone
+
+Open **Settings → Environments**, choose a computer, then tap **Extensions**.
+Connectors that need you appear first. Tap one to see its last error, test it,
+replace a key, or turn it on or off. For a service with a key, Scient checks
+the new key before replacing the old one. If **Test** finds that the service
+moved to another path on the same site, tap **Save new address**. A local
+connector whose program is missing says what to install on the computer.
+
+- Turn off **All projects** and select the projects that can use the connector.
+  **Account by project** lets a project use just this account for the service.
+- Turn off **All agents** to choose individual agents. Keep at least one
+  selected, or turn off **Use with agents** to pause the connector.
+- Tap **Remove** to stop sharing the connector. Tap **Undo removal** on its
+  page or under **Recently removed** within 30 days. If the computer doesn't
+  support Undo, update Scient there first.
+
+**Sign in** and **Reconnect** open your phone's browser on a direct HTTPS
+connection or through a Scient Connect HTTPS tunnel. Finish within 10 minutes,
+then return to Scient. If the connection uses plain HTTP or SSH, a connector
+that needs a sign-in says **Sign in on the computer**.
+
+Use the computer to add connectors, set up local programs, sign in to GitHub
+and edit request headers.
+
+A read-only connection shows the extensions without letting you change them.
+Scient plugins, agents' own plugins and servers from settings are listed for
+reference. Turn a plugin on or off on the computer.
 
 ## Works with
 
@@ -250,9 +296,9 @@ A skill is guidance an agent follows for one kind of work: how your lab writes
 methods, how to review a draft, how to run a protocol. Skills you add are yours:
 they work in every project and with every agent.
 
-**Add a skill.** Choose **Add your own** (on the **Skills** tab it also lists
-skills you already have in Claude Code, Codex, Cursor or other agents, one click
-each). Give it any of these:
+**Add a skill.** Choose **Add** at the top of **Extensions**. On the **Skills** tab
+its **From your other agents** list has the skills you already have in Claude Code,
+Codex, Cursor or other agents, one click each. Give it any of these:
 
 - a skill folder, a `.zip` or `.skill` file, or a folder or archive with several
   skills;
@@ -280,16 +326,21 @@ offers **Fix with an agent**.
 
 ## Scient plugins and agents' own items
 
-**Scient plugins** on **Installed** lists the features built into Scient, such
-as Library and Documents, and any plugins you have installed. A built-in
-plugin's page lists the skills and tools it gives your agents and links to
-its settings.
+**Built into Scient** on **Installed** lists the features built into Scient, such
+as Library and Documents. A built-in plugin's page lists the skills and tools it
+gives your agents and links to its settings when it has a settings page. A plugin
+you installed is in **Yours**, with **Plugin** under **Type**.
 
-Choose **Add your own** and select a plugin folder on the computer running
+Choose **Add** at the top of **Extensions**, then **Add from a file, folder or
+link** if a menu opens, and select a plugin folder on the computer running
 the environment, or paste its path. Scient accepts [Agent Plugins](https://agent-plugins.org)
 folders with a root `plugin.json`. You can also install and update older
-`scient.plugin.json` bundles. To copy a standard package from an agent, open
-its page under **From Claude** or another agent and choose **Add to Scient**.
+`scient.plugin.json` bundles. To copy a standard package from an agent, such as
+Claude or Codex, open the agent's plugin from **Yours** and choose **Add to
+Scient**. The button appears when the agent keeps the package in a folder on the
+computer and Scient does not have that plugin yet. When Scient has it, the page
+shows **Scient copy** instead, and **Update in Scient** only if the agent's
+version is newer.
 
 Scient makes each supported skill and connector available to your agents.
 Standard package skills start on. Change them under **Extensions → Discover →
@@ -325,17 +376,28 @@ name, Scient asks whether to replace the first one. Replacing removes its saved 
 and sign-ins. If either plugin changes while you decide, Scient stops the
 installation so you can review the change and try again.
 
-Sections named **From Codex**, **From Claude**, and so on show plugins and MCP
-servers that each agent manages in its own configuration. Scient lists them so
+**Yours** also shows the plugins, apps and MCP servers that each agent manages in
+its own configuration. **Works with** names the agent. Scient lists them so
 you can see everything in one place, but the agent remains in charge. Project-scoped
 items include all known projects in the selected environment, even projects you have
 not opened recently. The list reports when inventory is still being checked or could
-not be fully read. If an agent shows **Unavailable** on a service page, choose
-**Check again** to refresh its status.
+not be fully read. If an agent shows **Unavailable** on a service page or in a
+**Connect** card, Scient could not read what that agent has; choose
+**Check again** to refresh its status. For a service the agent reaches through its
+ChatGPT or Claude account, **Manage in ChatGPT** or **Manage on claude.ai** beside
+it opens that account's own page, where you can see and connect it.
 **Uninstall** and **Sign in** appear only where that agent allows Scient to do
 them. When a plugin needs you to sign in, look for **Sign in** beside its server
 on the plugin page or in **Installed**.
 If the agent leaves out which plugin owns a server, use the server row in **Installed**.
+
+An MCP server saved in this environment's settings is in **Yours** too, as an
+**MCP server**. Its **⋯** menu has **Move to connectors…**, which makes it a
+connector and leaves the original in settings, turned off. More agents may be
+able to use the connector; Scient first says whether the same agents get it or
+names the ones that would gain access. Tool names can change, so an agent may ask
+for approval again. Scient keeps the server in settings when it cannot move it
+unchanged. See [MCP servers and skills](./tools.md).
 
 If a service and its Codex plugin share a row, open the service and choose
 **Manage plugin** under Codex to see its skills and settings.
@@ -381,7 +443,7 @@ disabled-source settings still apply.
 
 ## Codex apps and Claude connectors
 
-**From the Codex store** needs a Codex instance signed in with ChatGPT.
+**Codex Store** needs a Codex instance signed in with ChatGPT.
 Discover highlights apps you can add. Search also finds installed Codex plugins
 and marks them **Added**. Select the store heading to browse the full store. Apps that duplicate Scient's curated
 services appear through the wider Scient version in Discover.
@@ -415,7 +477,7 @@ A Scient Agent build that cannot read the list leaves them **Codex only**.
 once in Discover, whichever way each agent reaches them: Gmail, Google Calendar,
 Google Drive, Outlook Email, Outlook Calendar, Microsoft Teams, SharePoint, Zoom,
 Figma and Readwise through each agent's ChatGPT or Claude account, and iMessage,
-Telegram, Capture and Boltz through a plugin from each agent's store. Any other app your ChatGPT or Claude account
+Capture and Boltz through a plugin from each agent's store. Any other app your ChatGPT or Claude account
 has is a service too, and appears in Installed as an **App** when any agent has
 it. The store shelves leave out plugins these services list. Scient never holds
 those sign-ins.
@@ -431,14 +493,14 @@ state and action, so one page connects every agent:
   (Outlook, Teams and SharePoint are part of Microsoft 365), the button uses
   that name. An app claude.ai does not have shows no Claude row.
 - **Connect** for a service an agent has no account app for, such as iMessage (Anthropic's iMessage plugin for Claude and
-  Scient Agent, OpenAI's Messages plugin for Codex) and Telegram (Anthropic's
-  Telegram plugin). It installs the plugin from that agent's store right there.
+  Scient Agent, OpenAI's Messages plugin for Codex). It installs the plugin from
+  that agent's store right there.
   One Claude Code plugin serves Claude and Scient Agent. The row then says
-  **Added**, not Connected: any setup the plugin needs, such as a Telegram bot
-  token, happens in chat.
+  **Added**, not Connected: any setup the plugin needs happens in chat.
 
 **Connect** on a service's or a store plugin's row opens the same list in a small card, so you
-choose the agent before anything opens or installs. Once an agent has the service,
+choose the agent before anything opens or installs. For Telegram and WhatsApp it opens the
+service's page, where setup starts. Once an agent has the service,
 the same button shows where each agent stands. Under each agent's action is the account it
 uses, so you can tell two Claude agents apart. Return to Scient after a provider page and the rows update. Under the Installed table,
 **Add apps on ChatGPT** and **Add connectors on claude.ai** open each account's
@@ -446,10 +508,10 @@ own page. Scient does not add Google's official MCP servers itself.
 
 ## Antigravity plugins
 
-**From the Antigravity Marketplace** lists Google's own Antigravity plugins and
+**Antigravity Marketplace** lists Google's own Antigravity plugins and
 partner plugins from other developers. It needs an Antigravity agent that uses
 the agy command-line runtime; otherwise the store explains what to change.
-Category pages show these plugins in **From Antigravity's store**.
+Category pages show these plugins under the same heading.
 
 Choose **Connect**, then **Connect** for Antigravity. A partner plugin first says which developer makes
 it; add it only if you trust them. The plugin goes into Antigravity's plugins
@@ -495,9 +557,15 @@ Choose **All available accounts** to use each connection’s project settings ag
 
 ## Other ways to connect
 
-- On Telegram’s page, use the Claude Code plugin to chat with Claude. Under
-  **More options**, the GhostPaw bot lets agents work with Telegram messages.
-  Open **Set up a bot** for instructions.
+- Telegram’s page offers two ways, and both use a bot you make first: open **Set
+  up a bot** for the steps. **Let agents post to Telegram** opens the GhostPaw
+  connector, which your agents can use to send, edit and pin messages where your
+  bot has permission. It does not fetch incoming messages or chat history. Enter
+  the bot's token in the connector's setup. **Text Claude from Telegram** adds
+  Anthropic’s plugin to Claude Code. The plugin forwards your messages to Claude
+  Code only while you run it in a terminal with `--channels` enabled, and you
+  give it the token there with `/telegram:configure`. Installing the plugin in
+  Scient alone does not receive messages.
 - On Figma’s page, **More options** links to the Claude Code plugin when an
   agent can use it. The Figma connection through your Claude account stays separate.
 - Open an installed Antigravity skill and choose **… → Add to my skills…** to
@@ -508,17 +576,17 @@ Choose **All available accounts** to use each connection’s project settings ag
 ## Remote environments
 
 When **Tools on** names a remote environment, services are added to and used
-from that environment. Signing in still happens in the browser on your
-computer, and the sign-in page returns to that environment when you finish.
+from that environment. The sign-in page returns to that environment when you finish in your browser.
 
 ## Current limits
 
 - Registry entries that run locally as anything other than an npm or PyPI
   package (for example a Docker image), need command-line arguments, or need
   extra configuration are listed with the reason and cannot be added yet.
-- Double-clicking a `.mcpb` file does not open Scient yet; use **Add your own**.
-- Scient plugin bundles cannot contain code, local servers, or interface
-  panels; add local servers with **Add your own** instead.
+- Double-clicking a `.mcpb` file does not open Scient yet; use **Add**.
+- A plugin you install cannot add interface panels to Scient, and its servers
+  that use SSE are left out. Older `scient.plugin.json` bundles hold only skills
+  and online services.
 - Signing in with Scient for GitHub does not let `git clone` reach private
   repositories; cloning still uses your git credential helper, such as
   `gh auth setup-git`.

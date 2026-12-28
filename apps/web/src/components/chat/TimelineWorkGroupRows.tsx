@@ -467,6 +467,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         ) : (
           <>
             {" "}
+            {/* SCIENT-FORK:START — show the activity dot and sweep only the current label. */}
             <LiveActivityDot />
             <span
               ref={headerSweeps ? observeLiveActivitySweep : undefined}
@@ -512,6 +513,7 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
       </PopoverTrigger>
       <PopoverPopup side="bottom" align="end" width="lg" padding="compact">
         <WorktreeSetupCard
+          environmentId={ctx.activeThreadEnvironmentId}
           snapshot={snapshot}
           embedded
           onCancel={null}

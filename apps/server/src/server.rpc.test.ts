@@ -780,7 +780,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                         Effect.as(
                           "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n" +
                             "Pages free: 10.\nPages inactive: 20.\nPages speculative: 5.\n" +
-                            "Pages purgeable: 999.\n",
+                            "Pages purgeable: 4.\nFile-backed pages: 12.\n",
                         ),
                       )
                     : Effect.succeed(""),
@@ -794,7 +794,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const [first, second] = yield* Effect.all([hostResources.read, hostResources.read], {
           concurrency: "unbounded",
         });
-        assert.equal(first.availableMemoryBytes, 35 * 16384);
+        assert.equal(first.availableMemoryBytes, 26 * 16384);
         assert.deepEqual(first, second);
         assert.deepEqual(yield* hostResources.read, first);
         assert.equal(yield* Ref.get(commandCalls), 1);
@@ -820,7 +820,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                     }
                     return (
                       "Mach Virtual Memory Statistics: (page size of 4096 bytes)\n" +
-                      "Pages free: 10.\nPages inactive: 20.\nPages speculative: 5.\n"
+                      "Pages free: 10.\nPages purgeable: 3.\nFile-backed pages: 15.\n"
                     );
                   }),
               }),
@@ -833,7 +833,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         yield* Deferred.await(started);
         yield* Fiber.interrupt(firstRead);
         const recovered = yield* hostResources.read;
-        assert.equal(recovered.availableMemoryBytes, 35 * 4096);
+        assert.equal(recovered.availableMemoryBytes, 28 * 4096);
         assert.equal(yield* Ref.get(commandCalls), 2);
       }).pipe(TestClock.withLive),
     );

@@ -1,31 +1,11 @@
-import { getProviderSummary as sharedSummary } from "@t3tools/client-runtime/provider-status";
+import { getProviderInstanceSummary as sharedSummary } from "@t3tools/client-runtime/provider-status";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { providerStatusMessageText } from "../../scient/providerConnection/providerStatusMessageCopy";
-import type { ProviderStatusKey } from "@t3tools/client-runtime/provider-status";
-
-export const PROVIDER_STATUS_STYLES = {
-  disabled: {
-    dot: "bg-muted-foreground/50",
-  },
-  error: {
-    dot: "bg-destructive",
-  },
-  neutral: {
-    dot: "bg-muted-foreground",
-  },
-  ready: {
-    dot: "bg-success",
-  },
-  warning: {
-    dot: "bg-warning",
-  },
-} as const satisfies Record<ProviderStatusKey, { readonly dot: string }>;
-
 // SCIENT-FORK:START — a custom endpoint names its server and where it was set, whatever else
 // the card shows for the account.
-function providerEndpointText(
+export function providerEndpointText(
   auth: Pick<ServerProvider["auth"], "type" | "endpoint" | "endpointSource">,
   resolve: MessageResolver,
 ): string | null {
@@ -46,18 +26,15 @@ function providerEndpointText(
 // SCIENT-FORK:START — keep installation diagnostics out of the row and show custom endpoints.
 export function getProviderSummary(
   provider: ServerProvider | undefined,
+  enabled = provider?.enabled ?? true,
   resolve: MessageResolver = mSource,
 ) {
-  const summary = sharedSummary(provider, resolve);
-  if (!provider?.enabled || provider.status === "disabled") return summary;
+  const summary = sharedSummary(provider, enabled, resolve);
+  if (!enabled || !provider?.enabled || provider.status === "disabled") return summary;
+  if (provider.availability === "unavailable") return summary;
   if (!provider.installed) return { ...summary, detail: null };
   if (provider.status === "warning" && provider.message) {
     return { ...summary, detail: providerStatusMessageText(provider.message, resolve) };
-  }
-  if (provider.status === "ready" && provider.auth.status === "authenticated") {
-    const endpoint = providerEndpointText(provider.auth, resolve);
-    if (endpoint)
-      return { ...summary, detail: [summary.detail, endpoint].filter(Boolean).join(" ") };
   }
   return summary;
 }

@@ -814,6 +814,36 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`e997bff3967abd43c18c7dc85274932c00d932f2` is recorded in
+[the 2026-12-28 e997bff3967 receipt](docs/internals/t3-upstream-sync-20261228-e997bff3967.md), Scient PR #1695.
+Literal merge `7e63bb38ac62bc5e48f93c13335d3113fdaffd0d` retains the 236 official commits after
+`f803310c407` from owned base `48f87c53c3eda37dbf1f8942ec82f18bf7519358`.
+T3 migrations 189 and 190 use Scient slots 200 and 201. The PDF changes run in
+Scient's reader. The external MCP gateway stays off under Decision A.
+
+The previous committed alignment through
+`f803310c407e20ef08ce90a3bec1f71f7edeadb9` is recorded in
+[the 2026-12-27 f803310c407 receipt](docs/internals/t3-upstream-sync-20261227-f803310c407.md), Scient PR #1677.
+Literal merge `5d204ce460960d24996cf54a6236d4dfaef853d8` retains the 258 official commits after
+`89559876e06` from owned base `e3e291058c090945365a2b11b844172cb3170f2d`.
+T3's migrations 186–188 are 196–198 here. Migration 199 indexes rooms with guest
+invitations. The MCP gateway stays off under Decision A.
+
+The previous committed alignment through
+`89559876e06f3337036d60095b4a1de5dc2775e9` is recorded in
+[the 2026-12-26 89559876e06 receipt](docs/internals/t3-upstream-sync-20261226-89559876e06.md), Scient PR #1668.
+Literal merge `7b6d448eca72843d5f5bb4507e902f0edfff52a5` retains the 287 official commits after
+`fac3d473ed6` from owned base `e773d41617d47249e8ebfa5d76f2ad4a1a239b56`.
+T3's migrations 183–185 are 193–195 here. The MCP gateway stays off under Decision A.
+
+The previous committed alignment through
+`fac3d473ed6b5ae6ec8ae4960838fdfbffe8cdbc` is recorded in
+[the 2026-12-25 fac3d473ed6 receipt](docs/internals/t3-upstream-sync-20261225-fac3d473ed6.md), Scient PR #1658.
+Literal merge `8bd5db4fb1bc7cbd7e08bd9c1d649c7d0f7cf1db` retains the 205 official commits after
+`07972e48198` from owned base `70717f682bee79bc4ea0ce7c055cef51522152ee`.
+T3's migration 182 is 192 here. The MCP gateway stays off under Decision A.
+
+The previous committed alignment through
 `07972e481983581b43f4036485981a8e95c46e80` is recorded in
 [the 2026-12-24 07972e48198 receipt](docs/internals/t3-upstream-sync-20261224-07972e48198.md), Scient PR #1634.
 Literal merge `7733362bcaf620a977ec7fdf4c2ac1a68e325eae` retains the 285 official commits after
@@ -2159,9 +2189,10 @@ in `docs/internals/scient-product-analytics.md`.
 onboarding, skills, analysis and LaTeX seams in the upstream-provenance workflow.
 Keep this RPC client separate from Pi's RPC client.
 
-Single-child Stop eligibility is shared by the lineage UI and server admission in
-`packages/contracts/src/scient/nativeSubagentControl.ts`. Claude, Oh My Pi and Scient Agent
-support this operation; Claude workflow stopping remains separate. The native adapter validates
+Single-child Stop eligibility is T3's `canStopNativeSubagent` in
+`packages/contracts/src/orchestrationV2.ts`, shared by the lineage UI and server admission.
+Scient adds Oh My Pi and Scient Agent to its `NATIVE_SUBAGENT_STOP_DRIVERS`; Claude workflow
+stopping remains separate. The native adapter validates
 the owning session and sends Oh My Pi's `cancel_subagent` with the task's protocol ID, leaving
 the parent turn intact. Native lifecycle events own the resulting child state.
 
@@ -2341,9 +2372,8 @@ imported in its existing marked block of `contracts/src/rpc.ts`; its group entry
 are each one marked line beside the existing provider-connection entries. Those existing
 provider-connection entries in the three files are earlier unmarked Scient additions, to be marked in a follow-up.
 The web defines its command in `scient/providerConnection/providerSignInCommands.ts`.
-`components/settings/ProviderInstanceCard.tsx` carries three marked blocks: its lifecycle
-presentation comes from a Scient hook (its import and its call), so a sign-in started here reads
-as starting from the click, and a failed sign-in or setup takes the error status dot. See
+`components/settings/ProviderInstanceDetail.tsx` uses Scient's lifecycle hook to show
+sign-in progress from the click and keep a failed setup visible after a healthy probe. See
 [provider lifecycle](docs/internals/provider-lifecycle.md#opening-sign-in-pages).
 
 One marked seam in `packages/provider-acp/src/server/AcpSessionRuntime.ts` keeps an agent that owns
@@ -2494,17 +2524,12 @@ a separately qualified activation explicitly replaces them. Shared policy lives 
 `packages/shared/src/scientCodexPolicy.ts`; backend guards live in
 `apps/server/src/scient/providerLifecycle/codexSubscriptionSharingPolicy.ts`.
 
-In the shared provider settings editor, Scient displays the authenticated account's
-subscription label on its own line above the email/visibility control. Preserve
-this hierarchy rather than joining both with an inline separator. Providers without
-a label retain the account row without an empty subscription row. The shared
-`ProviderInstanceCard.test.ts` covers the layout independently of provider kind.
+The shared provider detail view shows the signed-in email by default and lets the user
+hide or reveal it. `ProviderInstanceDetail.scient.browser.test.tsx` covers the toggle
+and connection setup for supported drivers. Keep T3's version label and launch settings
+with Scient's managed runtime and assisted sign-in controls.
 
-The same card carries two more narrow divergences, each marked `Scient:` in place.
-Its version label renders through the Scient-owned `ProviderVersionLabel`, which
-fades a clipped version and shows the full text on hover or keyboard focus instead
-of truncating it. A Scient-managed runtime renders as a `row` of the card's Runtime
-section rather than inside an extra padded wrapper. Pi's mark is Pi's own colour
+Pi's mark is Pi's own colour
 mark in both web `Icons.tsx` (`PiIcon`) and mobile `ProviderIcon.tsx`, replacing
 T3's monochrome glyph. When T3 changes these spots, keep its surrounding layout and
 reapply only the marked lines.
@@ -3284,7 +3309,7 @@ T3's #43948 reads an agent's usage history and sign-in only after the user allow
 on the Usage page until they answer. Scient treats an unanswered `usageAccess` as allowed; only
 `"denied"` stops the reads. The SCIENT-FORK lines are in `ProviderInstanceRegistry.ts` (the driver
 gate), `UsageService.ts` (`grantOf`, so `accessRequests` stays empty and no client asks),
-`ProviderInstanceCard.tsx` (the switch shows on) and `WelcomePage.tsx` (an unchecked usage box
+`ProviderInstanceDetail.tsx` (the switch shows on) and `WelcomePage.tsx` (an unchecked usage box
 saves `"denied"`). T3's question UI stays in place and unused. When T3 changes the grant, keep
 unanswered as allowed. Tests: the usage-access cases in `UsageService.test.ts` and
 `ProviderInstanceRegistry.test.ts`.
@@ -3395,6 +3420,12 @@ servers on first use. It lacks Scient's address egress policy, per-agent grants,
 empty-server fallback, and support for Muse, Pi, and Scient Agent. Pure
 upstream trust helpers may be reused; never instantiate a second token store or OAuth broker.
 `ConnectorOAuth` checks the callback's RFC 9207 `iss`, which upstream does not.
+
+The Settings notice "N MCP servers need attention" counts servers, where T3 counts a server once
+for each project whose thread reported it. An agent's own server counts once per agent, a project's
+once per project, and a settings server once. The rule is `mcpFailureServerCount` in
+`apps/web/src/scient/settings/`; `SettingsSidebarNav.tsx` only calls it. The Tools page keeps
+T3's rows, one per project, because each has its own sign-in.
 
 ## Agent device access on by default
 
@@ -3525,3 +3556,24 @@ out, and Scient's sessions still apply such a choice after the reply; it waits f
 session-owned model in #1516. Not ported: #58094, because a view switch keeps the shared
 session in Scient rather than flushing it, and an explicit flush there includes edits typed while
 it runs.
+
+## Wrapped
+
+T3's Wrapped ranks the reader on T3 Code's published percentile table
+(`packages/shared/src/wrappedEveryone.ts`, kept identical to upstream). Scient keeps the table,
+because its own users are too few to rank against, and names no product: the comparison sentences
+in `apps/web/src/components/wrapped/slides.tsx` say "agent users" where T3 says "t3.codes users".
+The agents slide says "Your most-used agent changed N times" where T3 says "You switched N times",
+because it counts changes of the month's leader. Take T3's new sentences with the same two changes,
+then regenerate the catalogs and the phone bundle (`scripts/generate-mobile-wrapped.ts`).
+
+Scient forks have stored copies of the conversation they were made from (all history imported
+from v1, and history without runs since), so T3's prompt query returns such a prompt once per fork.
+T3's query also knows only its own imports by thread id. Three more reach ordinary threads: a
+session the legacy importer brought (message ids starting `import:`), a native session's history
+(`importedHistory.ts`: run-less, message id = thread id, `:`, six digits; T3's own code, which its
+query misses) and the history a conversation import brings (never later than its thread, and equal
+to it when the sender's clock ran ahead). `apps/server/src/wrapped/scientSentPrompts.ts` keeps one row per
+prompt (same instant, length and first character), in the oldest thread, then drops imported ones;
+`WrappedService.ts` selects the three extra columns and mounts it in three marked places. Test:
+`scientSentPrompts.test.ts`.

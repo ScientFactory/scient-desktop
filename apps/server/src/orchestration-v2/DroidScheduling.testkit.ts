@@ -1,4 +1,5 @@
 /** Actual Droid ACP writes through V2 command, restart and queue ownership. */
+import { stripT3PromptInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -564,7 +565,7 @@ export const promptTexts = (
   log
     .filter((row) => row.method === "session/prompt")
     .map((row) => (row.params?.prompt as ReadonlyArray<{ text?: string }> | undefined)?.[0]?.text)
-    .map((text) => text?.match(/<user_request>\n([\s\S]*)\n<\/user_request>$/u)?.[1] ?? text);
+    .map((text) => (text === undefined ? undefined : stripT3PromptInstructions(text)));
 export const waiting = `const pending = [];
-function onPrompt(message) { if ((message.params.prompt[0].text === "first" || message.params.prompt[0].text.endsWith("\\nfirst\\n</user_request>"))) { pending.push(message); update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "owned-first" } }); } else reply(message, { stopReason: "end_turn" }); }
+function onPrompt(message) { if ((message.params.prompt[0].text === "first" || message.params.prompt[0].text.startsWith("<user_request>\\nfirst\\n</user_request>"))) { pending.push(message); update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "owned-first" } }); } else reply(message, { stopReason: "end_turn" }); }
 onCancel = () => { for (const message of pending.splice(0)) reply(message, { stopReason: "cancelled" }); };`;

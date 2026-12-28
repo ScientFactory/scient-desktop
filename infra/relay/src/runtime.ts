@@ -100,7 +100,7 @@ const layerRelayApi = Layer.mergeAll(
  * Full relay domain runtime composed from only its external boundaries
  * (`RelayDb`, `RelayConfiguration`, `IdentityProvider`, `HttpClient`,
  * `ManagedEndpointTunnelClient`, `ManagedEndpointDnsClient`, `HookInbox`,
- * `AccountEmails`, `ApnsDeliveryQueueSender`, `FcmDeliveryQueueSender`).
+ * `AccountEmails`, `ApnsDeliveryQueueSender`, `FcmDeliveryQueueSender`, `SharedCache`).
  */
 // SCIENT-FORK:START account-deletion — heads the runtime chain, which is at pipe's arity limit.
 const layerScientAccountDeletion = ScientAccountDeletion.layer.pipe(
