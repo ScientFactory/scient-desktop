@@ -1601,24 +1601,6 @@ function LatexSurface(
   const focusProse = useRef<(() => void) | null>(null);
   const lastEditor = useRef<"visual" | "source" | null>(null);
   const sourceEditor = useRef<FileEditor | null>(null);
-  // Pierre retains native history across mode switches. Visual can finish
-  // loading while the Source pane that owns those steps is unmounted.
-  const retainedNative = useRef<SourceSessionHistory | undefined>(undefined);
-  const onSourceEditorChange = (editor: FileEditor | null) => {
-    const previous = sourceEditor.current;
-    if (!editor && previous) {
-      retainedNative.current = previous.canUndo || previous.canRedo ? sourceSession : undefined;
-    }
-    sourceEditor.current = editor;
-  };
-  const registerHistory: SourceSessionHistory["registerHistory"] = (route) => {
-    const editor = sourceEditor.current;
-    sourceSession?.registerHistory(
-      route,
-      editor ? editor.canUndo || editor.canRedo : retainedNative.current === sourceSession,
-    );
-  };
-
   // Once the root has participated in Visual history, a temporarily missing
   // projection must not resurrect an older native branch. Linked edits
   // participate only with a verified single-owner physical receipt.
@@ -1627,6 +1609,20 @@ function LatexSurface(
     sharedSource?.historyState(),
   );
   const nativeHistoryGeneration = historyState?.generation ?? 0;
+
+  const onSourceEditorChange = (editor: FileEditor | null) => {
+    const previous = sourceEditor.current;
+    sourceSession?.retainNative(
+      linkedSourceReveal?.path ?? props.relativePath,
+      nativeHistoryGeneration,
+      !editor && !!previous && (previous.canUndo || previous.canRedo),
+    );
+    sourceEditor.current = editor;
+  };
+  const registerHistory: SourceSessionHistory["registerHistory"] = (route) => {
+    const editor = sourceEditor.current;
+    sourceSession?.registerHistory(route, !!editor && (editor.canUndo || editor.canRedo));
+  };
 
   const saveVisualProject = useRef<(() => Promise<boolean>) | null>(null);
   const registerSaveVisualProject = useStableCallback((save: (() => Promise<boolean>) | null) => {

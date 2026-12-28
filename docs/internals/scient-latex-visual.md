@@ -77,9 +77,12 @@ Source uses its native Undo and Redo until a Visual history owner registers for
 that session. If Source already holds undo or redo steps when Visual finishes
 loading, Source keeps them until the first accepted Visual edit. This includes
 Split and steps retained while Source is unmounted during a visit to Visual.
-The first accepted Visual edit starts shared history. Chapters, repeated includes and roots with extra declaration
-files can stay on native history. Once shared history has been claimed,
-temporary loss of the handler blocks replay to prevent stale native undo.
+The root and each chapter have separate native histories. Opening a chapter
+preserves the root's Undo steps. The first accepted Visual edit starts shared
+history and retires the native stacks. Chapters, repeated includes and roots
+with extra declaration files can stay on native history. Once shared history
+has been claimed, losing the handler temporarily blocks replay to prevent
+stale native undo.
 If a resolved project gains a repeated include or a local declaration file,
 Source starts a fresh native history. Its new key survives mode switches.
 

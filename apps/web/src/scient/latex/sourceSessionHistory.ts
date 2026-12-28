@@ -43,8 +43,18 @@ export class SourceSessionHistory {
   };
   readonly historyState = () => this.ownership;
 
+  // Each file has its own Pierre undo stack. Only remember stacks while
+  // detached, and never carry them over to a fresh native generation.
+  private readonly retainedNative = new Set<string>();
+  retainNative(path: string, generation: number, hasSteps: boolean) {
+    if (this.ownership.shared || generation !== this.ownership.generation) return;
+    if (hasSteps) this.retainedNative.add(path);
+    else this.retainedNative.delete(path);
+  }
+
   private changeOwner(shared: boolean) {
     if (this.ownership.shared === shared) return;
+    this.retainedNative.clear();
     this.ownership = { shared, generation: this.ownership.generation + (shared ? 0 : 1) };
     for (const notify of this.listeners) notify();
   }
@@ -66,7 +76,7 @@ export class SourceSessionHistory {
     this.route = route;
     // An edit made while Visual loaded exists only in Source. Do not
     // replace that undo stack with an empty one just because loading ended.
-    if (route && !hasNativeSteps) this.changeOwner(true);
+    if (route && !hasNativeSteps && this.retainedNative.size === 0) this.changeOwner(true);
   };
 
   visualEdited() {

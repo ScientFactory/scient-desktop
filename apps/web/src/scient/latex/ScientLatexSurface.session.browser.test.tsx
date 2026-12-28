@@ -461,7 +461,7 @@ describe("the LaTeX surface on a document session", () => {
   let lease: MarkdownPersistenceLease;
   const draftKey = `${environmentId}\0${cwd}\0${relativePath}`;
 
-  async function setup(unavailable?: Error) {
+  async function setup(unavailable?: Error, scenario?: string) {
     await using stack = resources();
     notifyLatexBindingChange.mockReset();
     build.snapshot = null;
@@ -479,23 +479,26 @@ describe("the LaTeX surface on a document session", () => {
     visual.props = null;
     visual.hosts = false;
     disk = { source: BASE, revision: revisionOf(BASE) };
+    const chapter = { source: "A chapter.", revision: revisionOf("A chapter.") };
     const registry = new MarkdownPersistenceRegistry({
       checkpointStore: createTestCheckpointStore(),
       debounceMs: 250,
       reconcile: documentReconcileStrategy,
-      createTransport: () => ({
+      createTransport: (target) => ({
         write: async (intent: MarkdownSaveIntent) => {
           if (intent.expectedRevision !== disk.revision) throw "conflict";
           disk = { source: intent.source, revision: revisionOf(intent.source) };
           return { revision: disk.revision };
         },
-        read: async () => disk,
+        read: async () => (target.relativePath === "chapter.tex" ? chapter : disk),
         classifyFailure: (error) => (error === "conflict" ? "conflict" : "terminal"),
         subscribe: () => () => {},
         project: () => {},
       }),
     });
-    lease = acquire(stack, cwd, relativePath, disk.source, registry);
+    const root = scenario ? `${cwd}-${scenario}` : cwd;
+    lease = acquire(stack, root, relativePath, disk.source, registry);
+    if (scenario === "chapter") acquire(stack, root, "chapter.tex", chapter.source, registry);
     if (sourcePane.real) {
       // Split opens the same file through the registry instead of taking the panel lease.
       vi.spyOn(markdownPersistenceRegistry, "has").mockImplementation(registry.has.bind(registry));
@@ -1177,7 +1180,7 @@ describe("the LaTeX surface on a document session", () => {
     },
   );
 
-  it.each(["source", "split", "remount"] as const)(
+  it.each(["source", "split", "remount", "chapter"] as const)(
     "keeps native Undo for Source input before Visual takes over in %s",
     async (mode) => {
       sourcePane.real = true;
@@ -1186,10 +1189,10 @@ describe("the LaTeX surface on a document session", () => {
           sourcePane.real = false;
         },
       };
-      await using screen = await setup();
+      await using screen = await setup(undefined, mode);
       vi.useRealTimers();
       await mount(screen, "visual");
-      await mount(screen, mode === "split" ? "split" : "source");
+      await mount(screen, mode === "split" || mode === "chapter" ? "split" : "source");
       const textbox = page.getByRole("textbox").last();
       await expect.element(textbox).toHaveAttribute("contenteditable", "true");
       await userEvent.click(textbox, { position: { x: 72, y: 5 } });
@@ -1198,8 +1201,33 @@ describe("the LaTeX surface on a document session", () => {
       const typed = BASE.replace("{article}", "{article}q");
       expect(lease.getSnapshot().draftSource).toBe(typed);
       const replay = vi.fn(() => false);
+      const reveal = async (path: string, source: string) => {
+        await act(() =>
+          visual.props!.onRevealSource!({
+            path,
+            source,
+            baselineSource: source,
+            rootRelativePath: relativePath,
+            from: 0,
+            to: 0,
+          }),
+        );
+        await expect.element(textbox).toHaveAttribute("aria-label", path);
+        await expect.element(textbox).toHaveTextContent(source.replaceAll("\n", ""));
+      };
+      if (mode === "chapter") {
+        await save();
+        await reveal("chapter.tex", "A chapter.");
+        await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+        await userEvent.click(textbox, { position: { x: 72, y: 5 } });
+      }
       if (mode === "remount") await mount(screen, "visual");
       await act(() => visual.props!.liveHistory!(replay));
+      expect(visual.props!.sourceSession!.ownsHistory).toBe(false);
+      if (mode === "chapter") {
+        await reveal(relativePath, typed);
+        await userEvent.click(textbox, { position: { x: 72, y: 5 } });
+      }
       if (mode === "remount") {
         await mount(screen, "source");
         await userEvent.click(textbox, { position: { x: 300, y: 5 } });
@@ -1214,6 +1242,7 @@ describe("the LaTeX surface on a document session", () => {
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
       expect(replay).toHaveBeenCalledOnce();
       expect(lease.getSnapshot().draftSource).toBe(typed);
+      await save();
     },
   );
 

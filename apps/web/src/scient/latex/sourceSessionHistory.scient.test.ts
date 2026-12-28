@@ -186,7 +186,10 @@ it("retires a shared route only on settled ineligibility and isolates fresh nati
   const { history } = fixture();
   const changes: number[] = [];
   const stop = history.subscribeHistory(() => changes.push(history.historyState().generation));
+  history.retainNative(base.path, 0, true);
   history.registerHistory(() => true);
+  expect(history.ownsHistory).toBe(false);
+  history.visualEdited();
   history.resumeNative();
   expect(history.ownsHistory).toBe(true);
   history.registerHistory(null);
@@ -194,7 +197,10 @@ it("retires a shared route only on settled ineligibility and isolates fresh nati
   history.resumeNative();
   expect(history.historyState()).toEqual({ shared: false, generation: 1 });
   history.resumeNative();
+  // A late detach from the retired stack must not block the new owner.
+  history.retainNative(base.path, 0, true);
   history.registerHistory(() => false);
+  expect(history.ownsHistory).toBe(true);
   history.registerHistory(null);
   history.resumeNative();
   stop();
