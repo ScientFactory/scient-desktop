@@ -799,6 +799,7 @@ export class MarkdownDraftCheckpointWriter {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private writing: Promise<void> | undefined;
   private disabled = false;
+  private readonly waitsForOwner: boolean;
   private retired = false;
   /** A stored copy that could not be read: nothing is written until it is accounted for. */
   private blocked: RecoveryCopyFailure | undefined;
@@ -824,8 +825,11 @@ export class MarkdownDraftCheckpointWriter {
     options: {
       readonly unreadable?: RecoveryCopyFailure | undefined;
       readonly onStatus?: (status: RecoveryCopyFailureKind | null) => void;
+      /** The copy only journals saves, and a merge keeps both texts: being second is no refusal. */
+      readonly waitsForOwner?: boolean;
     } = {},
   ) {
+    this.waitsForOwner = options.waitsForOwner === true;
     this.blocked = options.unreadable;
     this.onStatus = options.onStatus;
     this.status = options.unreadable?.kind ?? null;
@@ -1165,6 +1169,11 @@ export class MarkdownDraftCheckpointWriter {
     const write = Promise.resolve().then(async () => {
       if (this.token !== undefined || next !== undefined) {
         if (!(await this.store.replace(this.key, this.token, next))) {
+          if (this.waitsForOwner) {
+            // Another window's save is under way: this one's goes after it.
+            this.token = undefined;
+            throw recoveryCopyFailure("owned");
+          }
           this.disabled = true;
           this.report("owned");
           throw recoveryCopyFailure("owned");
