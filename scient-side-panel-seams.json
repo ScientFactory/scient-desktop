@@ -44,6 +44,11 @@
   ],
   "upstreamMounts": [
     {
+      "path": "scripts/metrics/web/client-metrics.ts",
+      "anchor": "[data-scient-launcher]",
+      "purpose": "Measure panel switches through the same New tab buttons and More menu that users open."
+    },
+    {
       "path": "apps/web/src/components/ChatView.tsx",
       "anchor": "usePanelTabShortcuts",
       "purpose": "Tab shortcuts, duplicating a tab, the file list beside a tab, tab history and the browser history link."
