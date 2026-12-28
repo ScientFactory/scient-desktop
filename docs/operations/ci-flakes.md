@@ -79,9 +79,7 @@ merge.
 
 ## Quarantined rows
 
-| Row                      | Job › step › test                                                                                                                                         | Signature                                                                  | Owner         | Quarantined → expires   | Occurrences (running count)                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `web-latex-late-formula` | Test Web (any shard) › Test › `browser (chromium)` `latexReadingAnchor.browser.test.tsx` › stays still while a formula above it on its page is drawn late | `AssertionError: expected 0.739501953125 to be less than or equal to 0.51` | Daily CI care | 2026-12-27 → 2027-01-03 | 12-26 [PR](https://github.com/ScientFactory/scient-desktop/actions/runs/52022510753/job/160849990831) (1), passed on the same head on attempt 2; 12-27 [queue](https://github.com/ScientFactory/scient-desktop/actions/runs/52060062499/job/160970980848) (2), removed #1684. Next: whether two corrections of at most 0.5 px each, which `latexReadingAnchor.ts` skips, add up |
+None.
 
 ## Listed, not quarantined
 
@@ -163,6 +161,20 @@ Seven distinct runs with the pack error, nine with the object. The object is the
 the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not establish corruption.
 
 ## Fixed
+
+### December 28, 2026
+
+- Test Web 3 › Test › `latexReadingAnchor.browser.test.tsx` › stays still while a formula above it on its page is drawn late.
+  The written line moved 0.74 to 1.07 px where the test allows 0.51. Seven runs from 2026-12-26 to 12-27: two in the queue
+  ([1](https://github.com/ScientFactory/scient-desktop/actions/runs/52060062499/job/160970980848), [2](https://github.com/ScientFactory/scient-desktop/actions/runs/52072495229/job/161010455488)) and five on pull requests
+  ([1](https://github.com/ScientFactory/scient-desktop/actions/runs/52022510753/job/160849990831), [2](https://github.com/ScientFactory/scient-desktop/actions/runs/52072178371/job/161009469660),
+  [3](https://github.com/ScientFactory/scient-desktop/actions/runs/52074496034/job/161016892732), [4](https://github.com/ScientFactory/scient-desktop/actions/runs/52149723957/job/161258434311),
+  [5](https://github.com/ScientFactory/scient-desktop/actions/runs/52171091386/job/161326269011)).
+  The fault was in the test. It measured from before the key, but only the key makes the editor hold the written line.
+  A layout pass still due at that point moved the line by 0.3 px first. In [40 traced shard runs](https://github.com/ScientFactory/scient-desktop/actions/runs/52230662267)
+  five failed this way, and each held the line within 0.46 px of its place at the key.
+  The three tests that watch the written line now measure from the key, with the same limit. A forced move before the key
+  failed the old tests 5 of 12 times and the new ones none of 12. Removing the hold still fails all three.
 
 ### December 26, 2026
 
