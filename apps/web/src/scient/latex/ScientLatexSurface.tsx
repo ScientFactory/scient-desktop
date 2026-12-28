@@ -30,7 +30,16 @@ import type {
 } from "@t3tools/contracts/scientLatex";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { FileCitation } from "@t3tools/contracts/fileCitations";
-import { CircleAlert, Ellipsis, LoaderCircle, RotateCw, TriangleAlert, X } from "lucide-react";
+import {
+  CircleAlert,
+  Ellipsis,
+  FileSymlink,
+  LoaderCircle,
+  RotateCw,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import { Spinner } from "~/components/ui/spinner";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -135,13 +144,14 @@ import {
   LATEX_SPLIT_PREVIEWS,
   LATEX_SPLIT_KEYBOARD_STEP,
   LATEX_SPLIT_RATIO_STORAGE_KEY,
-  LATEX_TOOLCHAIN_MISSING_HINT,
   MIN_LATEX_SPLIT_FRACTION,
   formatLatexDiagnosticLocation,
   latexCompiledFromPath,
   latexDiagnosticRows,
+  latexHeaderMessages,
   latexStatusStripModel,
   normalizeLatexSplitFraction,
+  type LatexHeaderMessages,
   type LatexViewerState,
   type ScientLatexPreviewMode,
   type ScientLatexSplitPreview,
@@ -355,7 +365,7 @@ const VisualBarContent = createContext<ReaderBarHost | null>(null);
 function VisualBarItem({
   name,
 }: {
-  name: "leading" | "afterSearch" | "afterPage" | "trailing" | "moreActions" | "documentActions";
+  name: "leading" | "trailing" | "moreActions" | "documentActions";
 }) {
   return useContext(VisualBarContent)?.[name] ?? null;
 }
@@ -411,19 +421,19 @@ function LatexPendingViewer(props: { readonly label: string }) {
 }
 
 const VIEW_SWITCH = ".scient-latex-modes:not(.scient-latex-split-modes)";
-/** What the header row gives up, in order, when it runs out of room. */
+/** What the header row gives up, in order, when it runs out of room; past them it wraps. */
 const HEADER_FIT_STEPS = [
+  "messages",
+  "status",
   "zoom",
   "page",
   "sidebar",
-  "status",
   "search-short",
   "split",
   "search-icon",
   "separators",
   "percent",
   "page-number",
-  "wrap",
 ] as const;
 const SPLIT_SWITCH = ".scient-latex-split-modes";
 
@@ -1673,6 +1683,12 @@ function LatexSurface(
     !status.offline &&
     selectedCompiler !== null &&
     isLatexCompilerUnavailable(compilerState.report, selectedCompiler);
+  // The toolchain card says a missing toolchain and its install; the row does not repeat it.
+  const toolchainCardShown =
+    status.toolchainMissing ||
+    compilerUnavailable ||
+    build.installRequesting ||
+    isActiveLatexInstall(build.managedInstall);
   const buildBlocked = props.truncated || sourceNeedsAttention || visualProjectState.error !== null;
   const [changingCompiler, setChangingCompiler] = useState(false);
   const compilerEditBlocked =
@@ -1966,31 +1982,33 @@ function LatexSurface(
 
   // Every mode with a right-hand pane: PDF, Visual, and Split's PDF or Visual.
   const mergesReaderBar = showRightPane;
-  const splitPreviewSwitch =
-    mode === "split" ? (
-      <div
-        className="scient-latex-modes scient-latex-split-modes"
-        role="group"
-        aria-label={gt`Split right pane view`}
-      >
-        {LATEX_SPLIT_PREVIEWS.map((candidate) => (
-          <button
-            key={candidate}
-            type="button"
-            className="scient-latex-mode-button"
-            aria-pressed={splitPreview === candidate}
-            onClick={(event) => {
-              // The switch is drawn with the pane it replaces; keep the place.
-              switchKeepsFocus.current =
-                event.currentTarget === document.activeElement ? SPLIT_SWITCH : null;
-              selectSplitPreview(candidate);
-            }}
-          >
-            {messages(LATEX_PREVIEW_MODE_LABELS[candidate])}
-          </button>
-        ))}
-      </div>
-    ) : null;
+  // Visual and PDF keep the switch's room, empty and out of reach, so going to or
+  // from Split moves nothing else in the row and the row gives way at the same widths.
+  const splitPreviewSwitch = showRightPane ? (
+    <div
+      className="scient-latex-modes scient-latex-split-modes"
+      {...(mode === "split"
+        ? { role: "group", "aria-label": gt`Split right pane view` }
+        : { "data-placeholder": true, "aria-hidden": true, inert: true })}
+    >
+      {LATEX_SPLIT_PREVIEWS.map((candidate) => (
+        <button
+          key={candidate}
+          type="button"
+          className="scient-latex-mode-button"
+          aria-pressed={splitPreview === candidate}
+          onClick={(event) => {
+            // The switch is drawn with the pane it replaces; keep the place.
+            switchKeepsFocus.current =
+              event.currentTarget === document.activeElement ? SPLIT_SWITCH : null;
+            selectSplitPreview(candidate);
+          }}
+        >
+          {messages(LATEX_PREVIEW_MODE_LABELS[candidate])}
+        </button>
+      ))}
+    </div>
+  ) : null;
   const readerHosted = mergesReaderBar && hostedReaders > 0;
   // The header row hides controls only when it runs out of room, one at a
   // time in this order, and shows them again as soon as they fit.
@@ -2015,7 +2033,44 @@ function LatexSurface(
     () => restoreSwitchFocus(mode, splitPreview, readerHosted, hostedReaders, readerSlot),
     [mode, splitPreview, readerHosted, hostedReaders, readerSlot],
   );
-  const buildButton = (
+  // The PDF on screen predates the source: Rebuild is what the reader is asked for.
+  const pdfOutdated =
+    descriptor?._tag === "generated-pdf" &&
+    (status.stale ||
+      sourcePending ||
+      visualProjectState.pending ||
+      compiledRevision === undefined ||
+      (sourceIdentity !== null && sourceIdentity.revision !== compiledRevision));
+  const pdfOutdatedReason =
+    status.staleReason ?? gt`Save and rebuild to update the PDF from the current source.`;
+  // Rebuild cannot start: no document, no build allowed, or a problem in the band blocks it.
+  const rebuildBlocked =
+    target === null || !status.canRebuild || buildBlocked || compilerUnavailable;
+  const documentCandidates =
+    resolution.result?._tag === "ambiguous" || resolution.result?._tag === "unresolved"
+      ? resolution.result.candidates
+      : [];
+  const headerMessages = (draft: boolean) =>
+    latexHeaderMessages({
+      status,
+      document:
+        target !== null
+          ? "found"
+          : documentCandidates.length > 0
+            ? "choose"
+            : resolution.pending && resolution.result === null && resolution.error === null
+              ? "finding"
+              : { none: resolution.error },
+      toolchainCardShown,
+      pdfOutdated: pdfOutdated || (draft && descriptor?._tag === "generated-pdf"),
+      rebuildBlocked,
+      checkingSource: descriptor?._tag === "generated-pdf" && sourceIdentity === null,
+      overleafConflicts,
+      saveError: visualProjectState.error,
+      navigationNotice: syncNotice,
+    });
+  const { problems } = headerMessages(false);
+  const buildButton = (progress: LatexHeaderMessages["progress"]) => (
     <ScientTooltip
       content={
         status.canCancel
@@ -2024,32 +2079,39 @@ function LatexSurface(
             ? status.label
             : status.state === "failed"
               ? gt`Build failed. Rebuild PDF or open the log.`
-              : gt`Save and rebuild the PDF`
+              : progress === "rebuild-required"
+                ? pdfOutdatedReason
+                : gt`Save and rebuild the PDF`
       }
     >
       <button
         type="button"
         className="scient-latex-action scient-latex-build-action"
-        aria-label={status.canCancel ? gt`Cancel PDF build` : gt`Rebuild PDF`}
-        disabled={
-          target === null ||
-          (!status.canCancel && (!status.canRebuild || buildBlocked || compilerUnavailable))
-        }
+        // Read by the header's CSS: Rebuild turns during a build, shows Cancel where the pointer
+        // or focus is, and, once the build messages have given way, a dot when the PDF is out of
+        // date.
+        data-busy={(status.busy && !toolchainCardShown) || undefined}
+        data-cancel={status.canCancel || undefined}
+        data-outdated={progress === "rebuild-required" || undefined}
+        // During a build the name starts with the word on screen, then says what a click does.
+        aria-label={status.canCancel ? `${gt`Rebuild`}: ${gt`Cancel PDF build`}` : gt`Rebuild PDF`}
+        disabled={target === null || (!status.canCancel && rebuildBlocked)}
         onClick={() => {
           if (status.canCancel && target) cancelLatexBuild(target);
           else void saveAndBuild(true);
         }}
       >
+        {/* After a failure too: the build messages show the failure. */}
+        <RotateCw className="scient-latex-build-icon size-3.5" aria-hidden="true" />
+        {status.busy ? <Spinner data-build-spinner="" size="sm" aria-hidden="true" /> : null}
+        <span className="scient-latex-build-label">{gt`Rebuild`}</span>
+        {/* During a build, what a click does shows where the pointer or focus is. */}
         {status.canCancel ? (
-          <X className="size-3.5" aria-hidden="true" />
-        ) : status.busy ? (
-          <LoaderCircle className="size-3.5" aria-hidden="true" />
-        ) : status.state === "failed" ? (
-          <CircleAlert className="size-3.5" aria-hidden="true" />
-        ) : (
-          <RotateCw className="size-3.5" aria-hidden="true" />
-        )}
-        <span>{status.canCancel ? gt`Cancel` : status.busy ? gt`Building…` : gt`Rebuild`}</span>
+          <>
+            <X className="scient-latex-build-cancel-icon size-3.5" aria-hidden="true" />
+            <span className="scient-latex-build-cancel-label">{gt`Cancel`}</span>
+          </>
+        ) : null}
       </button>
     </ScientTooltip>
   );
@@ -2209,9 +2271,11 @@ function LatexSurface(
     </VisualDraft.Consumer>
   );
   const exportItems = exportMenu(false);
-  const documentMenuItems = (withDocumentCommands = true) => (
+  // The same in every view, Visual included, so More is never empty and keeps
+  // its place; Visual's Document menu offers these commands too.
+  const documentMenuItems = (
     <>
-      {withDocumentCommands ? <LatexCompilerMenu {...compilerControlProps} /> : null}
+      <LatexCompilerMenu {...compilerControlProps} />
       {mode === "split" ? (
         // Here only while the row has no room for its PDF/Visual switch.
         <IfRowHidden selector=".scient-latex-split-modes">
@@ -2230,18 +2294,16 @@ function LatexSurface(
           </DockCommandItem>
         </IfRowHidden>
       ) : null}
-      {withDocumentCommands ? exportItems : null}
-      {withDocumentCommands ? (
-        <DockCommandItem onClick={() => setReferenceCheckOpen(true)}>
-          <T>Check references</T>
-        </DockCommandItem>
-      ) : null}
-      {withDocumentCommands ? <TemplateItem name="templateActions" /> : null}
-      {withDocumentCommands ? <PanelTabNewWindowItem separated /> : null}
+      {exportItems}
+      <DockCommandItem onClick={() => setReferenceCheckOpen(true)}>
+        <T>Check references</T>
+      </DockCommandItem>
+      <TemplateItem name="templateActions" />
+      <PanelTabNewWindowItem separated />
     </>
   );
-  // The view switch and the build status. With reader controls in the row they
-  // follow the zoom, so the sidebar, page and zoom controls start the row.
+  // First in the row in every view, so neither the length of the build status
+  // nor the reader's controls can move it. Split's PDF/Visual switch follows it.
   const viewSwitch = (
     <div className="scient-latex-modes" role="group" aria-label={gt`Document view`}>
       {LATEX_PREVIEW_MODES.map((candidate) => (
@@ -2275,195 +2337,104 @@ function LatexSurface(
       <span className="scient-latex-chip-text">{label}</span>
     </button>
   );
-  const statusStrip = (
-    <div className="scient-latex-status">
-      {target === null ? (
-        <>
-          <span className="scient-latex-status-label">
-            {resolution.pending
-              ? gt`Finding document`
-              : resolution.result?._tag === "ambiguous" ||
-                  (resolution.result?._tag === "unresolved" &&
-                    resolution.result.candidates.length > 0)
-                ? gt`Choose the document to compile`
-                : (resolution.error ?? gt`No compiling document found`)}
+  const statusStrip = (progress: LatexHeaderMessages["progress"]) => {
+    const progressLabel =
+      progress === "finding-document"
+        ? gt`Finding document`
+        : progress === "building"
+          ? descriptor !== null
+            ? gt`${{ status: status.label }} · Previous PDF`
+            : status.label
+          : progress === "rebuild-required"
+            ? gt`Rebuild required`
+            : progress === "checking-source"
+              ? gt`Checking PDF source`
+              : null;
+    return (
+      <div className="scient-latex-status">
+        {progressLabel === null ? null : progress === "rebuild-required" ? (
+          <ScientTooltip content={pdfOutdatedReason}>
+            <span className="scient-latex-status-label" role="status" data-build-message="">
+              {progressLabel}
+            </span>
+          </ScientTooltip>
+        ) : (
+          <span className="scient-latex-status-label" role="status" data-build-message="">
+            {progressLabel}
           </span>
-          {resolution.error && !resolution.pending ? (
-            <button type="button" className="scient-latex-action" onClick={resolution.retry}>
+        )}
+        {status.state === "failed" && status.errorCount === 0 ? (
+          // An error count says it already and opens the same card.
+          <ScientTooltip
+            content={
+              status.firstDiagnosticLine ?? build.snapshot?.failureSummary ?? gt`Open the build log`
+            }
+          >
+            <button
+              type="button"
+              className="scient-latex-action"
+              data-diagnostics-toggle=""
+              aria-label={gt`Build failed · View details`}
+              onClick={() => setDiagnosticsOpen((open) => !open)}
+            >
+              <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
               <span className="scient-latex-chip-text">
-                <T>Retry</T>
+                <T>Build failed · View details</T>
               </span>
             </button>
-          ) : null}
-        </>
-      ) : status.toolchainMissing ? (
-        <ScientTooltip content={messages(LATEX_TOOLCHAIN_MISSING_HINT)}>
-          <span
-            className={cn(
-              "scient-latex-status-label",
-              status.state === "failed" ? "text-destructive" : undefined,
-            )}
+          </ScientTooltip>
+        ) : null}
+        {compiledFrom === null ? null : (
+          <ScientTooltip
+            content={gt`This file is part of ${{ root: compiledFrom }}, which is what Scient compiles.`}
           >
-            {status.label}
-          </span>
-        </ScientTooltip>
-      ) : status.offline ? (
-        <span className="scient-latex-status-label">
-          <T>Build status unavailable</T>
-        </span>
-      ) : status.busy ? (
-        <span className="scient-latex-status-label" role="status">
-          {descriptor !== null ? gt`${{ status: status.label }} · Previous PDF` : status.label}
-        </span>
-      ) : overleafConflicts > 0 ? (
-        <span
-          className="scient-latex-status-label text-warning-foreground"
-          role="status"
-          data-overleaf-conflicts={overleafConflicts}
-        >
-          {gt`${plural({ count: overleafConflicts }, { "=1": "This file has 1 Overleaf conflict to settle", other: part`This file has ${{ count: overleafConflicts }} Overleaf conflicts to settle` })}`}
-        </span>
-      ) : status.state === "failed" ? (
-        <ScientTooltip
-          content={
-            status.firstDiagnosticLine ?? build.snapshot?.failureSummary ?? gt`Open the build log`
-          }
-        >
-          <button
-            type="button"
-            className="scient-latex-action"
-            data-diagnostics-toggle=""
-            aria-label={gt`Build failed · View details`}
-            onClick={() => setDiagnosticsOpen((open) => !open)}
-          >
-            <CircleAlert className="scient-latex-chip-icon" aria-hidden="true" />
-            <span className="scient-latex-chip-text">
-              <T>Build failed · View details</T>
-            </span>
-          </button>
-        </ScientTooltip>
-      ) : descriptor?._tag === "generated-pdf" ? (
-        <VisualDraft.Consumer>
-          {(draft) =>
-            status.stale ||
-            sourcePending ||
-            visualProjectState.pending ||
-            draft ||
-            compiledRevision === undefined ||
-            (sourceIdentity !== null && sourceIdentity.revision !== compiledRevision) ? (
-              <ScientTooltip
-                content={
-                  status.staleReason ??
-                  gt`Save and rebuild to update the PDF from the current source.`
-                }
-              >
-                <span className="scient-latex-status-label" role="status">
-                  <T>Rebuild required</T>
-                </span>
-              </ScientTooltip>
-            ) : sourceIdentity === null ? (
-              <span className="scient-latex-status-label" role="status">
-                <T>Checking PDF source</T>
+            {/* Focusable, so its tooltip also reaches the keyboard once only the icon is left. */}
+            <span className="scient-latex-chip" tabIndex={0}>
+              <FileSymlink className="scient-latex-chip-icon" aria-hidden="true" />
+              <span className="scient-latex-chip-text">
+                <T>
+                  Compiled from <Var>{compiledFrom}</Var>
+                </T>
               </span>
-            ) : null
+            </span>
+          </ScientTooltip>
+        )}
+        <LatexResultsStatus
+          key={resultFileScope}
+          environmentId={props.environmentId}
+          cwd={props.cwd}
+          rootPath={resultsRootPath}
+          onDigests={receiveResultFileDigests}
+          build={
+            build.snapshot?.finishedAtEpochMs == null
+              ? null
+              : {
+                  finishedAtEpochMs: build.snapshot.finishedAtEpochMs,
+                  digests: build.snapshot.visualSourceRevisions,
+                }
           }
-        </VisualDraft.Consumer>
-      ) : null}
-      {target === null &&
-      (resolution.result?._tag === "ambiguous" || resolution.result?._tag === "unresolved") &&
-      resolution.result.candidates.length > 0 ? (
-        <LatexSelect
-          aria-label={gt`Choose LaTeX document to compile`}
-          value=""
-          onValueChange={(value) => {
-            if (value !== "") {
-              setManualRootSelection({
-                environmentId: props.environmentId,
-                workspaceRoot: props.cwd,
-                sourceRelativePath: props.relativePath,
-                carriedRootRelativePath: props.latexRootRelativePath,
-                selectedRootRelativePath: value,
-              });
-            }
-          }}
-          size="compact"
-          options={[
-            { value: "", label: gt`Choose document…`, disabled: true },
-            ...resolution.result.candidates.map((candidate) => ({
-              value: candidate.rootRelativePath,
-              label: candidate.rootRelativePath,
-            })),
-          ]}
         />
-      ) : null}
-      {compiledFrom === null ? null : (
-        <ScientTooltip
-          content={gt`This file is part of ${{ root: compiledFrom }}, which is what Scient compiles.`}
-        >
-          <span className="scient-latex-chip">
-            <T>
-              Compiled from <Var>{compiledFrom}</Var>
-            </T>
-          </span>
-        </ScientTooltip>
-      )}
-      <LatexResultsStatus
-        key={resultFileScope}
-        environmentId={props.environmentId}
-        cwd={props.cwd}
-        rootPath={resultsRootPath}
-        onDigests={receiveResultFileDigests}
-        build={
-          build.snapshot?.finishedAtEpochMs == null
-            ? null
-            : {
-                finishedAtEpochMs: build.snapshot.finishedAtEpochMs,
-                digests: build.snapshot.visualSourceRevisions,
-              }
-        }
-      />
-      {status.errorCount > 0
-        ? diagnosticChip(
-            "scient-latex-chip-error",
-            CircleAlert,
-            gt`${plural({ count: status.errorCount }, { one: part`${{ count: status.errorCount }} error`, other: part`${{ count: status.errorCount }} errors` })}`,
-          )
-        : null}
-      {status.warningCount > 0
-        ? diagnosticChip(
-            "scient-latex-chip-warning",
-            TriangleAlert,
-            gt`${plural({ count: status.warningCount }, { one: part`${{ count: status.warningCount }} warning`, other: part`${{ count: status.warningCount }} warnings` })}`,
-          )
-        : null}
-      {visualProjectState.error === null ? null : (
-        <ScientTooltip content={visualProjectState.error}>
-          <span className="scient-latex-chip scient-latex-chip-error">
-            <T>Save failed</T>
-          </span>
-        </ScientTooltip>
-      )}
-      {syncNotice === null ? null : (
-        <ScientTooltip content={syncNotice.message}>
-          <span
-            className="scient-latex-chip scient-latex-chip-error"
-            role="status"
-            aria-live="polite"
-            aria-label={gt`${{ label: syncNotice.label }}: ${{ message: syncNotice.message }}`}
-          >
-            {syncNotice.label}
-          </span>
-        </ScientTooltip>
-      )}
-    </div>
-  );
+        {status.errorCount > 0
+          ? diagnosticChip(
+              "scient-latex-chip-error",
+              CircleAlert,
+              gt`${plural({ count: status.errorCount }, { one: part`${{ count: status.errorCount }} error`, other: part`${{ count: status.errorCount }} errors` })}`,
+            )
+          : null}
+        {status.warningCount > 0
+          ? diagnosticChip(
+              "scient-latex-chip-warning",
+              TriangleAlert,
+              gt`${plural({ count: status.warningCount }, { one: part`${{ count: status.warningCount }} warning`, other: part`${{ count: status.warningCount }} warnings` })}`,
+            )
+          : null}
+      </div>
+    );
+  };
   const visualSlot = showVisual ? readerSlot : null;
   const visualHost: ReaderBarHost = {
     slot: visualSlot,
     leading: <VisualBarItem name="leading" />,
-    afterSearch: <VisualBarItem name="afterSearch" />,
-    afterPage: <VisualBarItem name="afterPage" />,
-    afterZoom: <div className="scient-latex-before-build" aria-hidden="true" />,
     trailing: <VisualBarItem name="trailing" />,
     moreActions: <VisualBarItem name="moreActions" />,
     documentActions: <VisualBarItem name="documentActions" />,
@@ -2509,17 +2480,115 @@ function LatexSurface(
       );
   });
 
-  // The Visual editor has a Document menu of its own; Export goes there.
+  // Problems that block the build or ask for an action, and a first build's wait of minutes,
+  // said once, under the row: rare, so the document below moves only when one appears or is
+  // settled, never at a save.
+  const problemBand =
+    problems.length === 0 ? null : (
+      <div className="scient-latex-problems" role="status" aria-live="polite">
+        {problems.map((problem) => (
+          <div key={problem.kind} className="scient-latex-problem" data-problem={problem.kind}>
+            {/* Sits on the first line's baseline, so the icon stays level with the text whatever
+                else that line holds. */}
+            <span className="scient-latex-problem-mark">
+              {problem.kind === "first-build-install" ? (
+                // A wait, not a problem: it turns, as the toolchain card's install does.
+                <Spinner
+                  size="sm"
+                  tone="muted"
+                  role={undefined}
+                  aria-label={undefined}
+                  aria-hidden="true"
+                />
+              ) : (
+                <TriangleAlert className="scient-latex-problem-icon" aria-hidden="true" />
+              )}
+            </span>
+            <div className="scient-latex-problem-body">
+              {problem.kind === "choose-document" ? (
+                <>
+                  <span>
+                    <T>Choose the document to compile</T>
+                  </span>
+                  <LatexSelect
+                    aria-label={gt`Choose LaTeX document to compile`}
+                    value=""
+                    onValueChange={(value) => {
+                      if (value !== "") {
+                        setManualRootSelection({
+                          environmentId: props.environmentId,
+                          workspaceRoot: props.cwd,
+                          sourceRelativePath: props.relativePath,
+                          carriedRootRelativePath: props.latexRootRelativePath,
+                          selectedRootRelativePath: value,
+                        });
+                      }
+                    }}
+                    size="compact"
+                    options={[
+                      { value: "", label: gt`Choose document…`, disabled: true },
+                      ...documentCandidates.map((candidate) => ({
+                        value: candidate.rootRelativePath,
+                        label: candidate.rootRelativePath,
+                      })),
+                    ]}
+                  />
+                </>
+              ) : (
+                <span>
+                  {problem.kind === "no-document"
+                    ? (problem.message ?? gt`No compiling document found`)
+                    : problem.kind === "status-unavailable"
+                      ? gt`Build status unavailable`
+                      : problem.kind === "overleaf-conflicts"
+                        ? gt`${plural({ count: problem.count }, { "=1": "This file has 1 Overleaf conflict to settle", other: part`This file has ${{ count: problem.count }} Overleaf conflicts to settle` })}`
+                        : null}
+                  {problem.kind === "first-build-install" ? problem.message : null}
+                  {problem.kind === "save-failed" || problem.kind === "navigation" ? (
+                    <>
+                      <strong>
+                        {problem.kind === "save-failed" ? <T>Save failed</T> : problem.label}
+                      </strong>{" "}
+                      {problem.message}
+                    </>
+                  ) : null}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  // The same two groups start and end the row with or without reader controls,
+  // so they keep their place when the view changes.
+  const viewSwitches = (
+    <div className="scient-latex-view-switches">
+      {viewSwitch}
+      {splitPreviewSwitch}
+    </div>
+  );
+  // Build messages sit by Rebuild, at the end, so their length moves nothing else.
+  const buildGroup = (
+    <VisualDraft.Consumer>
+      {(draft) => {
+        const { progress } = headerMessages(draft);
+        return (
+          <div className="scient-latex-build-group">
+            {statusStrip(progress)}
+            {buildButton(progress)}
+          </div>
+        );
+      }}
+    </VisualDraft.Consumer>
+  );
+  // The Visual editor also lists the document commands in its Document menu.
   const readerBarHost = (slot: HTMLElement | null, editor = false): ReaderBarHost => ({
     slot,
-    // Status, search and the view switch first; page controls at the end.
-    leading: statusStrip,
-    afterSearch: viewSwitch,
-    afterPage: splitPreviewSwitch,
-    // Room between the zoom and Rebuild, which keeps its place at the end.
-    afterZoom: <div className="scient-latex-before-build" aria-hidden="true" />,
-    trailing: buildButton,
-    moreActions: documentMenuItems(!editor),
+    // The view switches first, then the reader's controls; the build group ends
+    // the row, as it does without reader controls.
+    leading: viewSwitches,
+    trailing: buildGroup,
+    moreActions: documentMenuItems,
     ...(editor
       ? {
           documentActions: (
@@ -2589,20 +2658,12 @@ function LatexSurface(
         ref={setHeaderRow}
         className="scient-latex-toolbar"
         data-reader-hosted={readerHosted ? "" : undefined}
-        // Visual's More holds only what the row has no room for.
-        data-more-when-full={readerHosted && showVisual ? "" : undefined}
       >
-        {readerHosted ? null : statusStrip}
-        {readerHosted ? null : (
-          // Source has no search field; its room is kept so the view switch
-          // stays where it is in every view.
-          <div className="scient-reader-search scient-latex-search-room" aria-hidden="true" />
-        )}
-        {readerHosted ? null : viewSwitch}
-        <div ref={setReaderSlot} className="scient-latex-reader-slot" hidden={!mergesReaderBar} />
+        {readerHosted ? null : viewSwitches}
+        {/* Shown once a reader draws its controls in it, so an empty slot takes no room. */}
+        <div ref={setReaderSlot} className="scient-latex-reader-slot" hidden={!readerHosted} />
         <div className="scient-latex-actions">
-          {readerHosted ? null : splitPreviewSwitch}
-          {readerHosted ? null : buildButton}
+          {readerHosted ? null : buildGroup}
           {readerHosted ? null : (
             // The same button and menu the reader controls use, so Rebuild and
             // More do not shift when the mode changes.
@@ -2611,16 +2672,14 @@ function LatexSurface(
                 <Ellipsis />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <ReaderRowContext value={headerRow}>{documentMenuItems()}</ReaderRowContext>
+                <ReaderRowContext value={headerRow}>{documentMenuItems}</ReaderRowContext>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
         </div>
       </div>
-      {status.toolchainMissing ||
-      compilerUnavailable ||
-      build.installRequesting ||
-      isActiveLatexInstall(build.managedInstall) ? (
+      {problemBand}
+      {toolchainCardShown ? (
         <LatexToolchainSetupCard
           canInstallManaged={build.canInstallManaged}
           managedInstall={build.managedInstall}

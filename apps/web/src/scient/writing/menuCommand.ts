@@ -43,16 +43,18 @@ export const selectingField = (
   },
 });
 
+// By shape: a field in a thread pop-out is not an instance of this window's HTMLElement.
+const targetElement = (target: FocusTarget) => ("dom" in target ? target.dom : target);
+
 const isFocusedTarget = (target: FocusTarget) => {
-  const element = target instanceof HTMLElement ? target : target.dom;
-  const active = element.ownerDocument.activeElement;
+  const element = targetElement(target);
   // A cell or note is inside the outer editor, but owns a separate selection.
-  return active === element;
+  return element.ownerDocument.activeElement === element;
 };
 
 const focusTarget = (target: FocusTarget, options?: FocusOptions) => {
-  if (target instanceof HTMLElement) target.focus(options);
-  else target.focus();
+  if ("dom" in target) target.focus();
+  else target.focus(options);
 };
 
 /** Commit the command's focus before the next input event. Tiptap renders new
@@ -69,8 +71,7 @@ export function moveFocus(
   const { afterRender = false, orElse, ...focusOptions } = options;
   const first = afterRender ? null : find();
   if (first) focusTarget(first, focusOptions);
-  const before = first ?? null;
-  const owner = (before instanceof HTMLElement ? before : before?.dom)?.ownerDocument ?? document;
+  const owner = first ? targetElement(first).ownerDocument : document;
   const left = owner.activeElement;
   let tries = 0;
   const settle = () => {
@@ -85,10 +86,7 @@ export function moveFocus(
     const active = owner.activeElement;
     if (active !== left && active && active !== owner.body && !isFocusedTarget(target)) return;
     // A deferred target can also carry a new selection in an already focused field.
-    if (
-      !isFocusedTarget(target) ||
-      (afterRender && active === left && !(target instanceof HTMLElement))
-    )
+    if (!isFocusedTarget(target) || (afterRender && active === left && "dom" in target))
       focusTarget(target, focusOptions);
   };
   queueMicrotask(settle);
@@ -110,12 +108,12 @@ export function openFieldNow(
 
 /** Whether `element` takes typed text itself. */
 export function isTextTarget(element: Element | null): boolean {
+  if (element === null) return false;
   return (
-    element instanceof HTMLElement &&
-    (element.isContentEditable ||
-      element instanceof HTMLTextAreaElement ||
-      (element instanceof HTMLInputElement &&
-        /^(?:text|search|url|email|number|)$/u.test(element.type)))
+    (element as HTMLElement).isContentEditable ||
+    element.localName === "textarea" ||
+    (element.localName === "input" &&
+      /^(?:text|search|url|email|number|)$/u.test((element as HTMLInputElement).type))
   );
 }
 

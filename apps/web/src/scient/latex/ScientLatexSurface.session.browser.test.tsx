@@ -1,3 +1,4 @@
+import "~/index.css";
 import { render, type Screen, fakeTimers, act } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
@@ -11,10 +12,10 @@ import type {
 import type { ScientLatexBuildSnapshot } from "@t3tools/contracts/scientLatex";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vitest/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import type { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
 
@@ -26,6 +27,7 @@ vi.mock("~/scient/analytics/client", () => ({
 }));
 
 const {
+  cancelLatexBuild,
   notifyLatexBindingChange,
   requestLatexRebuild,
   requestManagedLatexInstall,
@@ -46,6 +48,7 @@ const {
     listeners: new Set<() => void>(),
     refresh: () => {},
   },
+  cancelLatexBuild: vi.fn(),
   notifyLatexBindingChange: vi.fn(),
   requestLatexRebuild: vi.fn(),
   requestManagedLatexInstall: vi.fn(),
@@ -64,6 +67,8 @@ const {
   visual: {
     props: null as null | React.ComponentProps<typeof LatexProjectVisualEditor>,
     real: false,
+    // Whether the editor draws its reader controls into the header row.
+    hosts: false,
   },
   build: {
     snapshot: null as unknown,
@@ -201,11 +206,48 @@ vi.mock("./LatexProjectVisualEditor", async (importOriginal) => {
     default: (await importOriginal<typeof import("./LatexProjectVisualEditor")>())
       .LatexProjectVisualEditor,
   }));
+  const { DocumentReaderControls } = await import("../writing/DocumentReaderControls");
   return {
+    // When asked to, draws its reader controls into the header row, as the real editor does.
     LatexProjectVisualEditor: (props: NonNullable<typeof visual.props>) => {
       visual.props = props;
+      const pane = useRef<HTMLDivElement>(null);
       if (visual.real) return <RealVisual {...props} />;
-      return <div data-testid="visual-editor" />;
+      return (
+        <div ref={pane} data-testid="visual-editor">
+          {visual.hosts ? (
+            <DocumentReaderControls
+              label="Visual"
+              ready
+              page={1}
+              pageCount={1}
+              scale={1}
+              sidebarPane={pane}
+              sidebarOpen={false}
+              searchOpen={false}
+              onPage={() => {}}
+              focusDocument={() => {}}
+              onZoom={() => {}}
+              onActualSize={() => {}}
+              onFitWidth={() => {}}
+              onToggleSidebar={() => {}}
+              onToggleSearch={() => {}}
+              onShowSearch={() => {}}
+              shortcutLabel={() => ""}
+              search={{
+                query: "",
+                current: 0,
+                total: 0,
+                notFound: false,
+                focusRequest: 0,
+                onQuery: () => {},
+                onNavigate: () => {},
+                onClear: () => {},
+              }}
+            />
+          ) : null}
+        </div>
+      );
     },
   };
 });
@@ -226,11 +268,17 @@ vi.mock("~/scient/wordExport/WordFileExportDialog", () => ({
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
+const rootCheck = vi.hoisted(() => ({ ambiguous: false, pending: false }));
 vi.mock("./useLatexDocumentResolution", () => ({
   useLatexDocumentResolution: () => ({
-    pending: false,
+    pending: rootCheck.pending,
     error: null,
-    result: { _tag: "resolved", rootRelativePath: "paper.tex" },
+    result: rootCheck.ambiguous
+      ? {
+          _tag: "ambiguous",
+          candidates: [{ rootRelativePath: "one.tex" }, { rootRelativePath: "two.tex" }],
+        }
+      : { _tag: "resolved", rootRelativePath: "paper.tex" },
   }),
 }));
 vi.mock("./latexBuildStore", () => ({
@@ -258,7 +306,7 @@ vi.mock("./latexBuildStore", () => ({
   requestLatexRebuild,
   startWatchingLatexBuild: () => () => {},
   notifyLatexBindingChange,
-  cancelLatexBuild: () => {},
+  cancelLatexBuild,
   requestManagedLatexInstall,
 }));
 
@@ -470,10 +518,12 @@ describe("the LaTeX surface on a document session", () => {
     build.installRequesting = false;
     requestManagedLatexInstall.mockReset();
     requestLatexRebuild.mockReset();
+    cancelLatexBuild.mockReset();
     sourcePane.props = null;
     exportDialog.savedRevision = null;
     exportMenu.props = null;
     visual.props = null;
+    visual.hosts = false;
     disk = { source: BASE, revision: revisionOf(BASE) };
     const registry = new MarkdownPersistenceRegistry({
       checkpointStore: createTestCheckpointStore(),
@@ -543,6 +593,155 @@ describe("the LaTeX surface on a document session", () => {
     editor.tabIndex = 0;
     await pressSave(editor);
   }
+  it("says a TinyTeX install once, in the toolchain card under the row", async () => {
+    await using screen = await setup();
+    build.toolchain = { kind: null, executable: null, version: null, probedAtEpochMs: 1 };
+    build.canInstallManaged = true;
+    build.installRequesting = true;
+    await mount(screen, "source");
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(screen.container.querySelector(".scient-latex-tools-notice")!.textContent).toContain(
+      "Installing TinyTeX",
+    );
+    expect(row.textContent).not.toContain("Installing TinyTeX");
+    expect(row.textContent).not.toContain("No LaTeX toolchain found");
+    expect(row.querySelector(".scient-latex-build-action")!.hasAttribute("data-busy")).toBe(false);
+    // A wait turns, as the app's other waits do.
+    const wait = screen.container.querySelector(".scient-latex-tools-notice svg")!;
+    expect(getComputedStyle(wait).animationName).toBe("spin");
+  });
+
+  // A first build may fetch packages for minutes: the band says so at any width, the row
+  // shows the build turning.
+  it("says a first build's package install in the band under the row", async () => {
+    await using screen = await setup();
+    screen.container.style.width = "400px";
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    build.snapshot = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "running",
+      diagnostics: [],
+      descriptor: null,
+      failureSummary: null,
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      installingPackages: ["amsmath", "geometry"],
+      visualSourceRevisions: {},
+    };
+    await mount(screen, "source");
+    const band = screen.container.querySelector<HTMLElement>(".scient-latex-problems")!;
+    expect(band.textContent).toContain("First build: installing LaTeX packages");
+    expect(band.textContent).toContain("amsmath, geometry");
+    // A wait turns, as the app's other waits do.
+    expect(getComputedStyle(band.querySelector("svg")!).animationName).toBe("spin");
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(row.textContent).not.toContain("installing");
+    expect(row.querySelector(".scient-latex-build-action")!.hasAttribute("data-busy")).toBe(true);
+  });
+
+  it("keeps the document picker mounted while a save refreshes an ambiguous root", async () => {
+    await using screen = await setup();
+    rootCheck.ambiguous = true;
+    try {
+      await mount(screen, "source");
+      const picker = () =>
+        screen.container.querySelector('[aria-label="Choose LaTeX document to compile"]');
+      const before = picker();
+      expect(before).not.toBeNull();
+      rootCheck.pending = true;
+      await mount(screen, "source");
+      expect(picker()).toBe(before);
+    } finally {
+      rootCheck.pending = false;
+      rootCheck.ambiguous = false;
+    }
+  });
+
+  // More holds the document's commands in every view, so it is always shown.
+  it("shows More with the document's commands in Visual when every control fits", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    screen.container.style.width = "1000px";
+    await mount(screen, "visual");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(row.dataset.fit).toBe("");
+    const more = row.querySelector<HTMLElement>(".scient-pdf-action-more")!;
+    expect(more.getBoundingClientRect().width).toBeGreaterThan(0);
+    // The menu is kept mounted in these tests, so its items can be read closed.
+    expect(document.body.textContent).toContain("Check references");
+  });
+
+  // During a build, Rebuild shows what a click does where the pointer is: the cross alone, with
+  // the word while the labels show. Its resting icons give way even when the build turns
+  // nowhere, as while the toolchain card speaks for the build.
+  it("shows Cancel under the pointer during a build, and cancels on click", async () => {
+    await using screen = await setup();
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    build.snapshot = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "running",
+      diagnostics: [],
+      descriptor: null,
+      failureSummary: null,
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      visualSourceRevisions: {},
+    };
+    const shown = (element: Element | null) =>
+      element !== null && element.getBoundingClientRect().width > 1;
+    for (const [view, width, labels] of [
+      ["source", 1000, true],
+      ["visual", 300, false],
+    ] as const) {
+      screen.container.style.width = `${width}px`;
+      await mount(screen, view);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      expect(row.dataset.fit!.split(" ").includes("status")).toBe(!labels);
+      const rebuild = row.querySelector<HTMLElement>(".scient-latex-build-action")!;
+      // Its name starts with the word on screen, so a voice command that says it finds it.
+      expect(rebuild.getAttribute("aria-label")).toBe("Rebuild: Cancel PDF build");
+      for (const busy of [true, false]) {
+        if (!busy) delete rebuild.dataset.busy;
+        await userEvent.hover(rebuild);
+        expect(shown(rebuild.querySelector(".scient-latex-build-cancel-icon"))).toBe(true);
+        expect(shown(rebuild.querySelector(".scient-latex-build-cancel-label"))).toBe(labels);
+        for (const resting of [
+          ".scient-latex-build-icon",
+          "[data-build-spinner]",
+          ".scient-latex-build-label",
+        ])
+          expect(shown(rebuild.querySelector(resting)), `${width} ${busy} ${resting}`).toBe(false);
+        await userEvent.unhover(rebuild);
+      }
+    }
+    const rebuild = screen.container.querySelector<HTMLElement>(".scient-latex-build-action")!;
+    await act(async () => rebuild.click());
+    expect(cancelLatexBuild).toHaveBeenCalledTimes(1);
+    expect(requestLatexRebuild).not.toHaveBeenCalled();
+  });
+
   it.each(["source", "visual"] as const)(
     "owns Save in %s even when the composer's global listener mounted first",
     async (mode) => {
@@ -621,6 +820,34 @@ describe("the LaTeX surface on a document session", () => {
     expect(disk.source).toBe(next);
     expect(status()).toContain("Rebuild required");
     expect(exportMenu.props!.pdfDisabled).toBe(true);
+
+    // Short of room, the sentence gives way first, to a dot on Rebuild, the button it asks for.
+    const fitted = async (width: number, text: string) => {
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      screen.container.style.width = `${width}px`;
+      // The row is fitted on the frame after its resize is observed.
+      await vi.waitFor(async () => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20);
+        });
+        expect(row.dataset.fit!.split(" ").includes("messages")).toBe(width < 500);
+      });
+      const label = [
+        ...screen.container.querySelectorAll<HTMLElement>(".scient-latex-status-label"),
+      ].find((element) => element.textContent === text)!;
+      const rebuild = screen.container.querySelector(".scient-latex-build-action")!;
+      return {
+        labelWidth: label.getBoundingClientRect().width,
+        marked: getComputedStyle(rebuild, "::after").content !== "none",
+      };
+    };
+    const wide = await fitted(1000, "Rebuild required");
+    expect(wide.labelWidth).toBeGreaterThan(1);
+    expect(wide.marked).toBe(false);
+    const narrow = await fitted(300, "Rebuild required");
+    expect(narrow.labelWidth).toBeLessThanOrEqual(1);
+    expect(narrow.marked).toBe(true);
+    screen.container.style.width = "";
 
     const currentSnapshot = {
       ...snapshot,
