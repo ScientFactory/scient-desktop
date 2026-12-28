@@ -938,6 +938,41 @@ describe("a merge strategy per file", () => {
     },
   );
 
+  it("still asks about a held draft that the file has room for once it is reopened", async () => {
+    for (const relativePath of ["refs.bib", "paper.tex"]) {
+      let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
+      const { store } = durableStore();
+      const io = transport(() => ({ ...disk }));
+      const open = () =>
+        new MarkdownPersistenceRegistry({
+          checkpointStore: store,
+          createTransport: () => io,
+          reconcile: documentReconcileStrategy,
+          keepsCheckpoint: documentKeepsCheckpoint,
+          tracksSourceChanges: documentTracksSourceChanges,
+        }).open({ ...texTarget, relativePath });
+      const lease = await open();
+      const mine = "One. MINE\n\nTwo.\n";
+      disk = { source: "One. THEIRS\n\nTwo.\n", revision: "r2" };
+      expect(lease.change(mine, 0)).toBe(true);
+      expect(await lease.flushNow()).toBe(false);
+      expect(lease.getSnapshot().conflict).not.toBeNull();
+      lease.release();
+      await vi.advanceTimersByTimeAsync(500);
+      io.write.mockClear();
+      // While it is closed, the contested text goes back and another paragraph changes.
+      disk = { source: "One.\n\nTwo. OTHER\n", revision: "r3" };
+      const reopened = await open();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(io.write, relativePath).not.toHaveBeenCalled();
+      expect(reopened.getSnapshot(), relativePath).toMatchObject({
+        draftSource: mine,
+        conflict: { externalSource: disk.source, externalRevision: "r3" },
+      });
+      reopened.release();
+    }
+  });
+
   it("does not take the other window's save for its own that was never sent", async () => {
     let disk = { source: "One.\n", revision: "r1" };
     const { store } = durableStore();
