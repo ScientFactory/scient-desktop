@@ -225,6 +225,8 @@ import * as GuestShareService from "./guest/GuestShareService.ts";
 // SCIENT-FORK: thread rooms.
 import * as ThreadRoomService from "./scient/room/ThreadRoomService.ts";
 import { RoomInviteError } from "@t3tools/contracts/scient/threadRoom";
+// SCIENT-FORK: archived thread relationships.
+import { archiveShellOptions } from "./scient/orchestration/ArchivedThreadRelationships.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
   applyShellStreamWireOptions,
@@ -2688,6 +2690,7 @@ export const layerServerConfigWsRpc = (options: {
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
+          archivedThreadRelationships: true, // SCIENT-FORK
           shellOlderSettled: true,
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
@@ -4163,8 +4166,13 @@ export const layerWsRpc = (
           function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
-              readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
-              listProjects: projectStore.listShells(),
+              // SCIENT-FORK:START — find the relationship IDs inside the shell read transaction.
+              readThreads: archiveShellOptions(sql, input).pipe(
+                Effect.flatMap(threadManagement.readShellSnapshot),
+              ),
+              listProjects:
+                input.relationships === undefined ? projectStore.listShells() : Effect.succeed([]),
+              // SCIENT-FORK:END
               latestSequence: applicationEvents.latestApplicationSequence,
             });
             const enriched = yield* enrichProjectShells(projects);

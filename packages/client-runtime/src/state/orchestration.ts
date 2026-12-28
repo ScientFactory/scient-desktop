@@ -46,6 +46,8 @@ import {
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+// SCIENT-FORK: scoped archive refreshes.
+import { archivedRelationshipRefreshSignal } from "./archivedThreads.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 
 const loadThreadLinkMetadata = Effect.fn("orchestration.loadThreadLinkMetadata")(function* (
@@ -305,11 +307,16 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         }),
       // The shell reports archiving a thread, and deleting or changing an archived one, as a removal,
       // and replaces `removedAt` on each one.
-      refreshTrigger: ({ environmentId }) => {
+      // SCIENT-FORK:START — retain the normal removal trigger and local archive invalidations.
+      refreshTrigger: ({ environmentId, input }) => {
         if (shellState === undefined) return undefined;
         const state = shellState(environmentId);
-        return Atom.make((get) => get(state).removedAt);
+        const removals = Atom.make((get) => get(state).removedAt);
+        return input.relationships === undefined
+          ? removals
+          : archivedRelationshipRefreshSignal(environmentId, removals);
       },
+      // SCIENT-FORK:END
     }),
     threadFamily: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-family-for-delete",

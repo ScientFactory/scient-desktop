@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import {
   type ArchivedSnapshotEntry,
+  archivedRelationshipRevision, // SCIENT-FORK
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
@@ -37,6 +38,8 @@ const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
 
 export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
+  // SCIENT-FORK: don't enumerate or load inactive relationship queries.
+  appAtomRegistry.update(archivedRelationshipRevision(environmentId), (revision) => revision + 1);
 }
 
 function readArchivedSnapshot(environmentId: EnvironmentId) {
