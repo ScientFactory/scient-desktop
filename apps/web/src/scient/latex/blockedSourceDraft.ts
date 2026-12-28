@@ -69,8 +69,12 @@ export async function readBlockedDrafts(
         const source = localStorage.getItem(key);
         return source === null ? null : { key, source };
       };
+      // Concurrent reopens (including StrictMode remounts) must only skip a live
+      // writer. An exclusive reader would hide the copy from the next lookup.
       const found = locks
-        ? await locks.request(key, { ifAvailable: true }, (lock) => (lock ? read() : null))
+        ? await locks.request(key, { mode: "shared", ifAvailable: true }, (lock) =>
+            lock ? read() : null,
+          )
         : read();
       if (found) copies.push(found);
     }

@@ -337,6 +337,12 @@ it.each(["paper.tex", "refs.bib"])(
       } finally {
         await writer.release();
       }
+      // A remount can drop the first lookup while the second is already in flight.
+      const recovered = [{ key, source: saved }];
+      expect(await Promise.all([readBlockedDrafts(target), readBlockedDrafts(target)])).toEqual([
+        recovered,
+        recovered,
+      ]);
       lease.change("Current text", lease.getSnapshot().editVersion);
       expect(await lease.flushNow()).toBe(true);
       const controller = createWorkspaceFocusController(document);
