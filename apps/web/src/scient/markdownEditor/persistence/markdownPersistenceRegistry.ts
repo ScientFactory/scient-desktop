@@ -676,18 +676,19 @@ export class MarkdownPersistenceRegistry {
             !checkpointAttention &&
             checkpoint.draftSource !== initial.contents
           ) {
+            // The same strategy that will own the file once it is open.
+            const reconcile = this.strategyFor(target);
             const combined =
-              checkpoint.baselineSource === initial.contents ||
-              checkpoint.publicationSource === initial.contents
-                ? checkpoint.draftSource
-                : checkpoint.baselineSource === checkpoint.draftSource
-                  ? undefined
-                  : // The same strategy that will own the file once it is open.
-                    this.strategyFor(target)(
-                      checkpoint.baselineSource,
-                      checkpoint.draftSource,
-                      initial.contents,
-                    )?.source;
+              // A draft that waited for a choice still does, whatever the file says now.
+              checkpoint.conflict && reconcile !== reconcileMarkdownDocument
+                ? undefined
+                : checkpoint.baselineSource === initial.contents ||
+                    checkpoint.publicationSource === initial.contents
+                  ? checkpoint.draftSource
+                  : checkpoint.baselineSource === checkpoint.draftSource
+                    ? undefined
+                    : reconcile(checkpoint.baselineSource, checkpoint.draftSource, initial.contents)
+                        ?.source;
             if (combined !== undefined) draft = combined;
             else {
               baseline = {
