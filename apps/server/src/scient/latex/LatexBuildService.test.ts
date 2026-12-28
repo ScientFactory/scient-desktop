@@ -862,6 +862,14 @@ describe("LatexBuildService", () => {
       inputs: (other: string) => [`${other}/shared.tex`],
       during: "shared.tex",
     },
+    // A missing input checked by \IfFileExists leaves no record. Create a
+    // different file after the retry so both saves are creations.
+    {
+      reason: "a new file",
+      during: "optional.tex",
+      after: "another.tex",
+      missing: ["optional.tex", "another.tex"],
+    },
     {
       reason: "a bibliography only BibTeX reads",
       fdb: (other: string) =>
@@ -894,14 +902,6 @@ describe("LatexBuildService", () => {
       expect(first).toMatchObject({ state: "failed", failureSummary: CHANGED });
       // The rebuilt PDF goes stale with the next such save.
       expect(later).toBe("idle");
-    }),
-  );
-
-  // A paper may have looked for them (`\IfFileExists`), and no record says so.
-  it.live("refuses a build during which another project gained a file", () =>
-    Effect.gen(function* () {
-      const { first } = yield* buildBeside({ during: "optional.tex", missing: ["optional.tex"] });
-      expect(first).toMatchObject({ state: "failed", failureSummary: CHANGED });
     }),
   );
 
