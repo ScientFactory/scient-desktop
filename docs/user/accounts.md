@@ -584,9 +584,9 @@ When an address first appears to be signed out, Scient checks that profile again
 after a minute before reporting the sign-out.
 
 If an address stops working, go to **Settings → Accounts & secrets → Browser profiles**
-and choose **Check Google sign-in**. Scient checks the affected addresses in that profile.
+and choose **Check Google sign-in**. Scient shows which addresses still work in that profile.
 If Google doesn’t answer, choose **Check again**. If another Google account is still active,
-use a separate profile to keep that account signed in.
+choose **New profile** if available to keep that account signed in.
 
 - To use the original Chrome session, choose **Connect Chrome** if available. Share the profile
   you want and ask your agent to use that profile. You can also use a profile you already shared.

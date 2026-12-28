@@ -19,6 +19,7 @@ interface Props {
   addresses: readonly string[];
   onChecked: (sessions: GoogleAnswer) => Promise<boolean>;
   disabled: boolean;
+  newProfile?: (() => void) | undefined;
   connectChrome?: (() => void) | undefined;
   signIn?: (() => void) | undefined;
   copy?: { label: string; run: () => void } | undefined;
@@ -31,6 +32,7 @@ export function GoogleProfileRecovery({
   addresses,
   onChecked,
   disabled,
+  newProfile,
   connectChrome,
   signIn,
   copy,
@@ -39,6 +41,7 @@ export function GoogleProfileRecovery({
   // Keep the original question visible even when the check clears the warning.
   const [requested, setRequested] = useState<readonly string[]>([]);
   const [answer, setAnswer] = useState<GoogleAnswer>();
+  const [confirmed, setConfirmed] = useState(false);
   const generation = useRef(0);
   const check = async (emails: readonly string[]) => {
     const id = ++generation.current;
@@ -46,10 +49,10 @@ export function GoogleProfileRecovery({
     setAnswer(undefined);
     const sessions = await checkGoogle(profileId, environmentId);
     if (generation.current !== id) return;
-    const confirmed = await onChecked(sessions);
+    const recorded = await onChecked(sessions).catch(() => false);
     if (generation.current !== id) return;
-    const missing = missingGoogleAddresses(emails, sessions);
-    setAnswer(!confirmed && missing?.length ? null : sessions);
+    setConfirmed(recorded);
+    setAnswer(sessions);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Discard the pending desktop reply when this profile leaves the screen.
   useEffect(
@@ -62,7 +65,11 @@ export function GoogleProfileRecovery({
     generation.current++;
     setRequested([]);
   };
-  const missing = missingGoogleAddresses(requested, answer ?? null);
+  const rows = new Map(requested.map((email) => [email.toLowerCase(), email]));
+  for (const { valid, email } of answer ?? [])
+    if (valid && !rows.has(email.toLowerCase())) rows.set(email.toLowerCase(), email);
+  const absent = missingGoogleAddresses(requested, answer ?? null);
+  const missing = !confirmed && absent?.length ? null : absent;
   const working = answer?.some((s) => s.valid);
   const busy = answer === undefined;
   const recover = (action: () => void) => () => {
@@ -101,7 +108,7 @@ export function GoogleProfileRecovery({
             <DialogPanel>
               <div className="space-y-3 text-sm">
                 <div role="status">
-                  {requested.map((email) => (
+                  {[...rows.values()].map((email) => (
                     <div
                       key={email}
                       className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1"
@@ -110,12 +117,12 @@ export function GoogleProfileRecovery({
                       <span className="text-muted-foreground">
                         {busy ? (
                           <T>Checking…</T>
-                        ) : !missing ? (
-                          <T>Couldn't check</T>
-                        ) : missing.includes(email) ? (
+                        ) : absent && !absent.includes(email) ? (
+                          <T>Signed in</T>
+                        ) : missing ? (
                           <T>Signed out</T>
                         ) : (
-                          <T>Signed in</T>
+                          <T>Couldn't check</T>
                         )}
                       </span>
                     </div>
@@ -165,6 +172,16 @@ export function GoogleProfileRecovery({
                   >
                     <T>Check again</T>
                   </Button>
+                  {missing?.length && working && newProfile ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={disabled}
+                      onClick={recover(newProfile)}
+                    >
+                      <T>New profile</T>
+                    </Button>
+                  ) : null}
                   {missing?.length && !working && copy ? (
                     <Button
                       size="sm"

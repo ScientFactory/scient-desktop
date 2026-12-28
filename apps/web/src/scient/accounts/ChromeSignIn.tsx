@@ -234,11 +234,14 @@ export function useChromeSignIn(environmentId: EnvironmentId) {
         await checkGoogle(profile.id, environmentId),
       );
       if (!missing || missing.length) {
+        const { held, missed } = copyReport(result);
+        if (held.length || missed.length) report(result, profile.name, m);
         toastManager.add({
           type: "info",
           title: gt`Couldn’t confirm all Google sign-ins`,
           description: (missing ?? profile.expectedGoogle).join(", "),
         });
+        onCopied?.();
         return;
       }
     }

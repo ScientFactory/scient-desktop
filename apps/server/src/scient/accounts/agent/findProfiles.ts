@@ -180,7 +180,7 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
               yield* invoke("accountWaitForLoad", {}, tabId);
               const raw = yield* invoke<unknown>(
                 "evaluate",
-                { expression: email ? googleDetectionScript : profileDetectionScript },
+                { expression: google ? googleDetectionScript : profileDetectionScript },
                 tabId,
               );
               const page = yield* decodeProfileDetection(raw).pipe(

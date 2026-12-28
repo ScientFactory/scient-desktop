@@ -145,7 +145,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
           `The Google account in this shared Chrome tab is unverified. Confirm the page shows ${email} before acting.`,
         )
       : status;
-  const expression = email ? googleDetectionScript : profileDetectionScript;
+  const expression = google ? googleDetectionScript : profileDetectionScript;
   const manual = () =>
     note(
       `Scient couldn't verify access as ${email}. Don't act on this page. Ask the user to sign in with that address in Scient. Use Chrome only if the user explicitly shares the matching profile or tab.`,
@@ -394,7 +394,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       yield* invoke("navigate", { url: asked }, tabId);
       yield* invoke("accountWaitForLoad", {}, tabId);
       const seen = yield* decodeDetection(
-        yield* invoke<unknown>("evaluate", { expression: profileDetectionScript }, tabId),
+        yield* invoke<unknown>("evaluate", { expression }, tabId),
       );
       if (classifyProfilePage(asked, seen) !== "opens") continue;
       const opened = googleOpened(url, candidate, seen.identity);
@@ -483,7 +483,17 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     }).pipe(Effect.orElseSucceed(() => undefined));
     const reopened = classifyProfilePage(url, there);
     if (email) {
-      const current = yield* invoke<PreviewAutomationStatus>("status", {}, newTab);
+      // A targeted status normally changes the assignment before we can inspect the reply.
+      let select: Effect.Effect<void> = Effect.void;
+      const current = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: invocation,
+        operation: "status",
+        input: {},
+        tabId: newTab,
+        deferTabSelection: (commit) => {
+          select = commit;
+        },
+      });
       if (
         current.tabId !== newTab ||
         current.control?.owner === "human" ||
@@ -503,23 +513,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
         yield* invoke("close", {}, newTab).pipe(Effect.ignore);
         return manual();
       }
-      // A successful targeted status selects the verified tab without changing any site defaults.
-      const chosen = yield* broker.invoke<PreviewAutomationStatus>({
-        scope: invocation,
-        operation: "status",
-        input: {},
-        tabId: newTab,
-      });
-      if (
-        chosen.tabId !== newTab ||
-        chosen.url !== there.finalUrl ||
-        chosen.control?.owner === "human" ||
-        chosen.control?.generation !== opened.control?.generation ||
-        chosen.control?.intervention ||
-        !(yield* stillCurrent) ||
-        !(yield* stillAllowed)
-      )
-        return interrupted;
+      yield* select;
       yield* invoke("close", {}, tabId).pipe(Effect.ignore);
       const problem = wrongOrUnknown
         ? page.identity
@@ -528,7 +522,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
         : decision.problem;
       return note(
         `Opened as ${there.identity} in ${best.name}. ${profileName} showed ${problem}.`,
-        chosen,
+        current,
       );
     }
     // Only a page seen to open in the new tab switches to it: else the agent keeps its tab.

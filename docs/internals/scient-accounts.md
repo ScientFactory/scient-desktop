@@ -2289,7 +2289,10 @@ The watcher checks up to two profiles concurrently, with a 20 s deadline for eac
 It ignores answers from an earlier observed copy. **Check Google sign-in** requests
 a fresh result for one profile. It compares individual addresses and distinguishes
 a failed check from a missing session. While any address works, the dialog keeps
-replacement actions out of the way. The watcher checks again in these cases:
+replacement actions out of the way. A pending confirmation leaves positive matches visible.
+Recovery refresh stays in the selected profile. A targeted status check defers tab selection
+until the agent has rechecked the original tab, the visible address and access to the profile.
+The watcher checks again in these cases:
 
 - at startup;
 - after a sign-in, a row's Check or Check my accounts;

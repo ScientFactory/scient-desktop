@@ -296,3 +296,32 @@ it.each([true, false])(
     expect(read).toHaveBeenCalledExactlyOnceWith(work.id, environmentId);
   },
 );
+
+it("reports other conflicts and finishes the copy when Google cannot be confirmed", async () => {
+  const copied = vi.fn();
+  using f = setup(vi.fn().mockResolvedValue([]));
+  await using _screen = await render(
+    <Harness onCopied={copied} profile={{ ...main, expectedGoogle: ["work@example.org"] }} />,
+  );
+  await page.getByRole("button", { name: "Start" }).click();
+  await finish(f, {
+    outcome: "copied",
+    browser: "Edge",
+    sites: ["google.com", "overleaf.com"],
+    main: {
+      units: [
+        { sites: ["google.com"], outcome: "copied" },
+        { sites: ["overleaf.com"], outcome: "conflict" },
+      ],
+      unsupported: 0,
+    },
+    google: "accepted",
+  });
+  await vi.waitFor(() => expect(copied).toHaveBeenCalledOnce());
+  expect(state.toast).toHaveBeenCalledWith(
+    expect.objectContaining({ title: expect.stringContaining("overleaf.com") }),
+  );
+  expect(state.toast).toHaveBeenCalledWith(
+    expect.objectContaining({ description: "work@example.org" }),
+  );
+});

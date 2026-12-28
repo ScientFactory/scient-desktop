@@ -8,29 +8,44 @@ import {
   type AccountSessionScope,
   type SessionAccounts,
 } from "../AccountsService.ts";
+import { UNKNOWN_RUN } from "../taskPinRules.ts";
 import { onSignOutSites } from "../signOuts.ts";
 import { profileDetectionScript, type ProfileDetection } from "./profileDetection.ts";
 
 /** Accounts one profile tries for a Google page; a profile rarely holds more that matter. */
 const GOOGLE_ACCOUNTS_PER_PROFILE = 3;
 
-export const isGooglePage = (url: string | URL) => anySiteMatches([GOOGLE_SITE], url);
+export const isGooglePage = (url: string | URL) => {
+  const page = URL.parse(String(url));
+  if (!page) return false;
+  page.hostname = page.hostname.replace(/\.$/u, "");
+  return anySiteMatches([GOOGLE_SITE], page);
+};
 
 // Only ordinary views can be replayed. An app host can also serve actions, OAuth callbacks,
 // exports and one-use links. Unknown paths, parameters and fragments stay in the original tab.
 const views = new Map([
   [
     "docs.google.com",
-    /^\/(?:document|spreadsheets|presentation|drawings|forms)(?:\/d\/[\w-]+(?:\/(?:edit|view|preview|viewform))?)?\/?$/u,
+    /^\/(?:document|spreadsheets|presentation|drawings|forms)(?:\/d\/[\w-]+(?:\/(?:edit|view|preview|viewform))?)?\/?$|^\/forms\/d\/e\/[\w-]+\/viewform\/?$/u,
   ],
   [
     "drive.google.com",
-    /^\/(?:drive(?:\/(?:home|my-drive|shared-with-me|folders\/[\w-]+))?|file\/d\/[\w-]+\/(?:view|preview))?\/?$/u,
+    /^\/(?:drive(?:\/(?:home|recent|starred|my-drive|shared-with-me|folders\/[\w-]+))?|file\/d\/[\w-]+\/(?:view|preview))?\/?$/u,
   ],
   ["mail.google.com", /^\/(?:mail\/?)?$/u],
-  ["calendar.google.com", /^\/(?:calendar(?:\/r(?:\/(?:day|week|month|year|agenda))?)?\/?)?$/u],
+  [
+    "calendar.google.com",
+    /^\/(?:calendar(?:\/r(?:\/(?:day|week|month|year|agenda)(?:\/\d{4}\/\d{1,2}\/\d{1,2})?)?)?\/?)?$/u,
+  ],
   ["meet.google.com", /^\/$/u],
-  ["scholar.google.com", /^\/(?:scholar)?$/u],
+  ["scholar.google.com", /^\/(?:scholar|citations)?$/u],
+  ["colab.research.google.com", /^\/(?:drive\/[\w-]+)?\/?$/u],
+  ["console.cloud.google.com", /^\/(?:home\/dashboard|welcome)?\/?$/u],
+  ["notebooklm.google.com", /^\/(?:notebook\/[\w-]+)?\/?$/u],
+  ["classroom.google.com", /^\/(?:h|c\/[\w-]+)?\/?$/u],
+  ["keep.google.com", /^\/$/u],
+  ["www.google.com", /^\/(?:search)?$/u],
 ]);
 
 const withoutAccountNumber = (page: URL) => page.pathname.replace(/\/u\/\d+(?=\/|$)/u, "") || "/";
@@ -45,16 +60,25 @@ export function googleRequest(page: URL) {
     isGooglePage(page) &&
     selectors.length <= 1 &&
     (!selectors.length || !!email || /^\d+$/u.test(choice ?? "")) &&
-    views.get(page.hostname)?.test(withoutAccountNumber(page)) === true &&
-    [...page.searchParams.keys()].every((key) =>
-      /^(authuser|usp|hl|gid|range|tab|resourcekey|ouid|rtpof|sd|q)$/u.test(key),
+    views.get(host)?.test(withoutAccountNumber(page)) === true &&
+    [...page.searchParams.keys()].every(
+      (key) =>
+        /^(authuser|usp|hl|gid|range|tab|resourcekey|ouid|rtpof|sd|q)$/u.test(key) ||
+        (host === "scholar.google.com" && /^(user|oi|cstart|pagesize)$/u.test(key)) ||
+        (host === "console.cloud.google.com" && key === "project"),
     ) &&
     (!page.hash ||
-      (page.hostname === "mail.google.com"
-        ? /^#(?:inbox|sent|starred|all|drafts)(?:\/[\w-]+)?$/u.test(page.hash)
-        : /^#(?:gid|range|heading|bookmark|slide|tab)=[\w.:%-]+(?:&(?:gid|range)=[\w.:%-]+)*$/u.test(
+      (host === "mail.google.com"
+        ? /^#(?:(?:inbox|sent|starred|all|drafts)(?:\/[\w-]+)?|(?:label|search)\/[\w%+.-]+)$/u.test(
             page.hash,
-          )));
+          )
+        : host === "keep.google.com"
+          ? /^#(?:home|archive|NOTE\/[\w-]+)$/u.test(page.hash)
+          : host === "colab.research.google.com"
+            ? /^#scrollTo=[\w-]+$/u.test(page.hash)
+            : /^#(?:gid|range|heading|bookmark|slide|tab)=[\w.:%-]+(?:&(?:gid|range)=[\w.:%-]+)*$/u.test(
+                page.hash,
+              )));
   return { email, retry };
 }
 
@@ -165,6 +189,7 @@ export const googleSessionAvailable = Effect.fn("AccountsAgent.googleSessionAvai
   email: string | undefined,
 ) {
   if (!email) return true;
+  if (scope.scheduledTaskId === UNKNOWN_RUN) return false;
   const accounts = yield* AccountsService;
   if (yield* googleSignOut(accounts, profileId)) return false;
   if (scope.scheduledTaskId && (yield* accounts.taskPinOf(scope.scheduledTaskId))) return false;

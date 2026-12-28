@@ -70,6 +70,8 @@ export interface PreviewAutomationInvokeInput {
   readonly chromeLifetime?: AbortController;
   /** Only Accounts may drive a private sign-in. Never read from tool arguments. */
   readonly guardedSignIn?: true;
+  /** Accounts can validate a targeted status reply before committing its tab assignment. */
+  readonly deferTabSelection?: (select: Effect.Effect<void>) => void;
   /**
    * The agent's own page script (preview_evaluate): a download it starts is the agent's.
    * Scient's own evaluations leave it out, so they never claim the person's download.
@@ -889,6 +891,12 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       // The tab is gone: it never becomes current again, and if it was current, none is.
       yield* forgetTab(requestContext.tabId);
     } else if (input.operation !== "close" && resultTabId !== undefined) {
+      // SCIENT-FORK:START — Keep the previous assignment until Accounts confirms the page.
+      if (input.operation === "status" && input.deferTabSelection) {
+        input.deferTabSelection(rememberCurrentTab(resultTabId));
+        return result;
+      }
+      // SCIENT-FORK:END
       yield* rememberCurrentTab(resultTabId);
     }
     return result;

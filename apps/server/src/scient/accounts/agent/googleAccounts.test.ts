@@ -40,6 +40,24 @@ describe("Google pages eligible for recovery", () => {
     "mail.google.com/mail/u/0/?authuser=ada@example.com#inbox",
     "calendar.google.com/calendar/u/2/r/month?authuser=ada@example.com",
     "meet.google.com/?authuser=ada@example.com",
+    ...[
+      "colab.research.google.com/drive/demo",
+      "console.cloud.google.com/home/dashboard",
+      "notebooklm.google.com/notebook/demo",
+      "docs.google.com/forms/d/e/abc/viewform",
+      "classroom.google.com/c/abc",
+      "calendar.google.com/calendar/r/week/2026/12/28",
+      "drive.google.com/drive/recent",
+      "drive.google.com./drive/starred",
+      "mail.google.com/mail/#label/team",
+      "mail.google.com/mail/#search/team",
+      "keep.google.com/#home",
+      "scholar.google.com/citations?user=abc",
+    ].map((path) => {
+      const url = new URL("https://" + path);
+      url.searchParams.set("authuser", "ada@example.com");
+      return url.href.slice("https://".length);
+    }),
     "scholar.google.com/scholar?authuser=ada@example.com&q=synthetic",
   ])("accepts an ordinary view of %s", (path) => {
     expect(googleRequest(new URL("https://" + path))).toEqual({

@@ -1228,9 +1228,12 @@ export function BrowserProfiles({
         // session, including a new one that hasn't made it to Accounts yet.
         const preserve = google === null || google.some((session) => session.valid);
         if (recovery && preserve) {
-          for (const email of missingGoogleAddresses(expected, google) ?? expected)
-            unconfirmed.add(email);
-          continue;
+          window.dispatchEvent(new Event("scient-accounts-session-changed"));
+          toastManager.add({
+            type: "info",
+            title: gt`Google sign-ins changed or couldn’t be checked. Nothing was copied.`,
+          });
+          return;
         }
         const keepSites = sitesToKeep(snapshot.accounts, id, preserve);
         if (preserve && !keepSites.includes(GOOGLE_SITE)) keepSites.push(GOOGLE_SITE);
@@ -1277,7 +1280,7 @@ export function BrowserProfiles({
         if (!saved?.result) failed = true;
       }
       await recordImportedSessions(environmentId, id, `${source.name} · ${profile.name}`, {
-        fillMain: refreshed,
+        fillMain: refreshed && !recovery,
       });
     }
     await followSourceNames(renames);
@@ -1329,13 +1332,26 @@ export function BrowserProfiles({
     return (
       <span className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground empty:hidden">
         {source?.email ? <span className="truncate">{source.email}</span> : null}
+        {addresses.some((row) => row.state === "signed-out") ? (
+          <T>Signed out of Google</T>
+        ) : missing.length ? (
+          <T>Couldn't check</T>
+        ) : null}
         {previewBridge && window.desktopBridge?.accounts?.googleSessions ? (
           <GoogleProfileRecovery
             key={environmentId}
             environmentId={environmentId}
             profileId={profile.id}
             name={profile.name}
-            addresses={missing}
+            addresses={addresses.map((row) => row.email)}
+            newProfile={
+              settings.browserProfiles.length < BROWSER_PROFILE_MAX_COUNT
+                ? () =>
+                    void act(async () => {
+                      await addBrowserProfile(environmentId);
+                    })
+                : undefined
+            }
             onChecked={async (sessions) => {
               const response = await seen(
                 { profileId: BrowserProfileId.make(profile.id), sessions },
@@ -1351,7 +1367,11 @@ export function BrowserProfiles({
             signIn={
               onChromeWindow
                 ? () =>
-                    onChromeWindow({ id: profile.id, name: profile.name, expectedGoogle: missing })
+                    onChromeWindow({
+                      id: profile.id,
+                      name: profile.name,
+                      expectedGoogle: addresses.map((row) => row.email),
+                    })
                 : undefined
             }
             copy={
@@ -1360,16 +1380,15 @@ export function BrowserProfiles({
                     label: gt`Refresh from ${{ browser: browserName(source.browser) }}`,
                     run: () => void act(() => refresh([profile], true)),
                   }
-                : (googleToCopy(profile.id, missing) ?? {
+                : (googleToCopy(
+                    profile.id,
+                    addresses.map((row) => row.email),
+                  ) ?? {
                     label: gt`Import from a browser…`,
                     run: onImport,
                   })
             }
           />
-        ) : addresses.some((row) => row.state === "signed-out") ? (
-          <T>Signed out of Google</T>
-        ) : missing.length ? (
-          <T>Couldn't check</T>
         ) : null}
       </span>
     );

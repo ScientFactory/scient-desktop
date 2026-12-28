@@ -30,6 +30,7 @@ it("checks the requested addresses, keeps working sessions and offers no replace
       addresses={["one@example.org", "two@example.org"]}
       disabled={false}
       signIn={vi.fn()}
+      newProfile={vi.fn()}
       connectChrome={connect}
       copy={{ label: "Copy from Work", run: copy }}
     />,
@@ -44,8 +45,9 @@ it("checks the requested addresses, keeps working sessions and offers no replace
   expect(replace.query()).toBeNull();
   await again.click();
   await expect.element(page.getByText("Signed out", { exact: true })).toBeVisible();
-  await expect.element(page.getByText("Signed in", { exact: true })).toBeVisible();
-  expect(page.getByText("other@example.org").query()).toBeNull();
+  await expect.element(page.getByText("Signed in", { exact: true }).first()).toBeVisible();
+  await expect.element(page.getByText("other@example.org")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "New profile" })).toBeVisible();
   expect(replace.query()).toBeNull();
   expect(page.getByText("New Google sign-in").query()).toBeNull();
   await again.click();
@@ -83,4 +85,25 @@ it("ignores a response from a dismissed check", async () => {
   await first.promise;
   expect(seen).toHaveBeenCalledOnce();
   await expect.element(page.getByText("Signed out", { exact: true })).toBeVisible();
+});
+
+it("keeps a confirmed address visible while another awaits a second check", async () => {
+  using _bridge = stubGlobal("desktopBridge", {
+    accounts: { googleSessions: async () => [{ email: "ONE@example.org", valid: true }] },
+  });
+  await using _screen = await render(
+    <GoogleProfileRecovery
+      environmentId={EnvironmentId.make("synthetic")}
+      profileId="work"
+      name="Work"
+      addresses={["one@example.org", "two@example.org"]}
+      onChecked={async () => false}
+      disabled={false}
+      signIn={vi.fn()}
+    />,
+  );
+  await page.getByRole("button", { name: "Check Google sign-in" }).click();
+  await expect.element(page.getByText("Signed in", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Couldn't check")).toBeVisible();
+  expect(page.getByText("New Google sign-in").query()).toBeNull();
 });
