@@ -423,7 +423,8 @@ export function prepareWithoutUndo<Annotation>(
     }
   };
   // Pierre applies an edit only in the history setting it was prepared in.
-  return withoutHistory(prepare) && (() => withoutHistory(() => prepare()?.()));
+  const apply = withoutHistory(prepare);
+  return apply && (() => withoutHistory(apply));
 }
 
 /**
