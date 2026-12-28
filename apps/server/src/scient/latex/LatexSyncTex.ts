@@ -375,7 +375,8 @@ export const make = Effect.gen(function* () {
         "The source changed since this PDF was compiled. Rebuild the document.",
       );
       if (
-        (yield* workspaceFiles.getMutationEpoch({ cwd: workspaceRoot })) !== receipt.mutationEpoch
+        (yield* workspaceFiles.getMutationEpoch({ cwd: workspaceRoot, scope: "declared" })) !==
+        receipt.mutationEpoch
       )
         return stale;
       if (
@@ -408,7 +409,8 @@ export const make = Effect.gen(function* () {
         Effect.provideService(Path.Path, path),
       );
       return !latexEvidenceMatches(receipt.evidence, current.evidence) ||
-        (yield* workspaceFiles.getMutationEpoch({ cwd: workspaceRoot })) !== receipt.mutationEpoch
+        (yield* workspaceFiles.getMutationEpoch({ cwd: workspaceRoot, scope: "declared" })) !==
+          receipt.mutationEpoch
         ? stale
         : null;
     },
