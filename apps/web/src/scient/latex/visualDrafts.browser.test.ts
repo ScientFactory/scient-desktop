@@ -226,6 +226,30 @@ describe("Visual draft recovery", () => {
     }
   });
 
+  // regression: near a full storage, a small book's unsaved work was no longer kept
+  it("keeps a small unsaved book where only its shorter form fits", () => {
+    const key = "small-book";
+    using _cleanup = { [Symbol.dispose]: () => clearVisualDraft(key) };
+    const book = "Main, mine. Chapter, mine.";
+    const files = [
+      { path: "main.tex", source: "Main, mine.", baseRevision: "r1" },
+      { path: "chapter.tex", source: "Chapter, mine.", baseRevision: "c1" },
+    ] as const;
+    const room = JSON.stringify({ source: book, baseRevision: "r1" }).length;
+    const setItem = Storage.prototype.setItem;
+    using _nearlyFull = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      name: string,
+      value: string,
+    ) {
+      if (value.length > room) throw new DOMException("full", "QuotaExceededError");
+      setItem.call(this, name, value);
+    });
+    checkpointVisualDraft(key, book, "r1", files);
+    expect(flushVisualDraft(key)).toBe(true);
+    expect(readPersistedVisualDraft(key)).toEqual({ source: book, baseRevision: "r1" });
+  });
+
   describe("giving up a file's draft", () => {
     const projects = "env\0/book\0project-visual:";
     const key = `${projects}main.tex`;
@@ -263,6 +287,19 @@ describe("Visual draft recovery", () => {
       giveUp();
       expect(replaced).toBe(true);
       expect(getItem.call(localStorage, slot)).toBe(theirs);
+    });
+
+    it("never stores a book again from which a draft was given up as one text", () => {
+      using _cleanup = { [Symbol.dispose]: () => clearVisualDraft(key) };
+      const book = `${main.source} ${chapter.source}`;
+      checkpointVisualDraft(key, book, revisions, [main, chapter]);
+      giveUp();
+      expect(flushVisualDraft(key)).toBe(true);
+      expect(readPersistedVisualDraft(key)).toEqual({
+        source: null,
+        baseRevision: revisions.replace("r1", "r2"),
+        files: [chapter],
+      });
     });
 
     // regression: an adopted record of the whole book went with the choice about one file

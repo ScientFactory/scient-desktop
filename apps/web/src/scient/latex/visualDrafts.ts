@@ -80,8 +80,23 @@ export function flushVisualDraft(key: string): boolean {
   const checkpoint = drafts.get(key);
   if (!checkpoint) return true;
   try {
-    const { draft } = checkpoint;
-    const nextIdentity = encodeDraft(draft);
+    let { draft } = checkpoint;
+    let nextIdentity = encodeDraft(draft);
+    // A nearly all-dirty book may cost more as separate files. Only then
+    // encode the assembly too, and never require more quota than before. It
+    // would bring back a draft that was given up: then there is no assembly.
+    if (
+      draft.source === null &&
+      checkpoint.source !== null &&
+      nextIdentity.length > checkpoint.source.length
+    ) {
+      const full = { source: checkpoint.source, baseRevision: draft.baseRevision };
+      const encoded = encodeDraft(full);
+      if (encoded.length < nextIdentity.length) {
+        draft = full;
+        nextIdentity = encoded;
+      }
+    }
     if (occupiedByHeldDraft(key, draft)) return false;
     const identity = localStorage.getItem(storageKey(key));
     if (
