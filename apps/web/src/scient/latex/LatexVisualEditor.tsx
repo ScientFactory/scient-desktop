@@ -6726,7 +6726,8 @@ function latexProjectionTransaction(
 
 /**
  * Reading a source drops the space a paragraph ends with. While the caret stands after one the
- * author typed, `next` keeps it: without it the next word joins the one before.
+ * author typed, `next` keeps it: without it the next word joins the one before. Only while the
+ * file still has the space at the end of that very paragraph.
  */
 function keepSpaceBeforeCaret(
   state: EditorState,
@@ -6742,7 +6743,15 @@ function keepSpaceBeforeCaret(
   let block: JSONContent | undefined = content;
   for (let depth = 0; depth < caret.depth; depth++) block = block?.content?.[caret.index(depth)];
   const last = block?.content?.at(-1);
-  if (last?.text && next.source.includes(last.text + space)) last.text += space;
+  const owner = next.blocks[next.content.content?.indexOf(content.content![caret.index(0)]!) ?? -1];
+  if (!last?.text || !owner || !next.setup) return;
+  const at = caret.pos - caret.before(1);
+  const range = latexVisualNodeSourceRange(owner, at - 1, at, next.setup) ?? owner;
+  const end =
+    "precise" in range && range.precise
+      ? range.to
+      : range.from + next.source.slice(range.from, range.to).trimEnd().length;
+  if (next.source.startsWith(space, end)) last.text += space;
 }
 
 export type LatexVisualOpenResult =

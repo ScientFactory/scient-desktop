@@ -280,24 +280,39 @@ it("a new empty paragraph keeps its place when another writer changes the first 
   );
 });
 
-it.each(["First.", "\\begin{itemize}\n\\item First.\n\\end{itemize}"])(
-  "keeps the space just typed after %j when another paragraph changes outside",
-  async (body) => {
-    const original = doc(`${body}\n\nTail.`);
-    await using visual = await mountVisual("browser-paragraphs", original, { captureFinish: true });
-    caretAfter(visual.editor, "First.");
+it("keeps the space just typed when another paragraph changes outside, and only while the file has it", async () => {
+  const original = doc(
+    "First.\n\n\\begin{itemize}\n\\item Point.\n\\item Next.\n\\end{itemize}\n\nResult\n\nResult follows.\n\nTail.",
+  );
+  await using visual = await mountVisual("browser-paragraphs", original);
+  const { editor } = visual;
+  const outside = async (source: string, shown: string) => {
+    visual.replaceSource(source);
+    await vi.waitFor(() => expect(editor.state.doc.textContent).toContain(shown));
+  };
+  for (const [index, text] of ["First.", "Point."].entries()) {
+    caretAfter(editor, text);
     await userEvent.keyboard(" one ");
-    await vi.waitFor(() => expect(visual.source).toContain("First. one "));
-    visual.replaceSource(visual.source.replace("Tail.", "Tail!"));
-    await vi.waitFor(() => expect(visual.editor.state.doc.textContent).toContain("Tail!"));
+    await vi.waitFor(() => expect(visual.source).toContain(`${text} one `));
+    await outside(visual.source.replace(/Tail.*/u, `Tail${index}`), `Tail${index}`);
     await userEvent.keyboard("two");
-    expect(visual.finishEditing?.()).toBe(true);
-    // A list item leaves the old space at the end of its line, where LaTeX ignores it.
-    expect(visual.source.replace(/ +$/gmu, "")).toBe(
-      original.replace("First.", "First. one two").replace("Tail.", "Tail!"),
-    );
-  },
-);
+    await vi.waitFor(() => expect(visual.source).toContain(`${text} one two`));
+  }
+  // A list item leaves the old space at the end of its line, where LaTeX ignores it.
+  expect(visual.source.replace(/ +$/gmu, "")).toBe(
+    original
+      .replace("First.", "First. one two")
+      .replace("Point.", "Point. one two")
+      .replace("Tail.", "Tail1"),
+  );
+  // The other writer takes the space away; the next paragraph has the same words and a space.
+  caretAfter(editor, "Result");
+  await userEvent.keyboard(" ");
+  await vi.waitFor(() => expect(visual.source).toContain("Result \n"));
+  await outside(visual.source.replace("Result \n", "Result\n").replace("Tail1", "Tail2"), "Tail2");
+  await userEvent.keyboard("s");
+  await vi.waitFor(() => expect(visual.source).toContain("\n\nResults\n\nResult follows."));
+});
 
 describe("a pending paragraph keeps its place through each separate outside change", () => {
   const containers = {
