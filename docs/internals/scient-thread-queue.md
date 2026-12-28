@@ -39,11 +39,13 @@ the current turn finishes successfully and its finalization settles. Ordinary
 completion never requires Resume. Native Stop, interruption and failed starts
 hold delivery. Becoming idle does not resume a held queue.
 
-What **Send now** releases depends on whether a turn is running.
+A held queue can release one message or all of them.
 
 - **Send during a turn.** When steering is available, **Send now** uses
   `queued-message.promote-to-steer` to send only the selected message to the
-  running turn. Other held messages stay held.
+  running turn. A slash command or another message requiring its own turn
+  moves to the front instead. During compaction, **Send now** skips compaction
+  and starts the message. Other held messages stay held.
 - **Send while idle.** While the queue is held and the thread is idle, every user
   row offers **Send now** (on mobile too). It dispatches upstream's `queued-run.start`:
   the server starts the chosen message first, even ahead of a waiting automatic

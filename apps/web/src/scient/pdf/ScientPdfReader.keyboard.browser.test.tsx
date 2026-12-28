@@ -1,3 +1,4 @@
+import "~/index.css";
 import { act, render } from "../../../test/render";
 
 import { expect, it, vi } from "vite-plus/test";
@@ -119,7 +120,7 @@ function mountReader(resources: DisposableStack, attachment = false) {
   container.style.cssText = "position: relative; width: 600px; height: 400px; display: flex;";
   // The source and resolver are supplied directly to the reader.
   const content = attachment ? (
-    <div role="dialog">
+    <div role="dialog" style={{ width: "100%" }}>
       <button type="button">Close</button>
       <div data-file-browser-panel>
         <button type="button">Files</button>
@@ -249,9 +250,12 @@ it("finds from the chat PDF header and hides stale matches while the next query 
   );
   await userEvent.keyboard("southern");
   const count = screen.container.querySelector(".scient-reader-search-count");
-  expect(count?.textContent).toBe("");
-  expect(count?.querySelector('[role="status"]')?.getAttribute("aria-label")).toBe("Searching…");
-  expect(
-    screen.container.querySelector<HTMLButtonElement>('[aria-label="Next result"]')?.disabled,
-  ).toBe(true);
+  expect(count?.textContent).toBe("Searching…");
+  const next = screen.container.querySelector<HTMLButtonElement>('[aria-label="Next result"]')!;
+  expect(next.disabled).toBe(true);
+  const input = screen.container.querySelector('input[aria-label="Search PDF"]')!;
+  const field = input.getBoundingClientRect();
+  const arrow = next.getBoundingClientRect();
+  expect(arrow.top).toBeLessThan(field.bottom);
+  expect(arrow.bottom).toBeGreaterThan(field.top);
 });

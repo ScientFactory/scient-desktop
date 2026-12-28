@@ -165,7 +165,10 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
             <span className="scient-reader-search-navigation">
               <span className="scient-reader-search-count" aria-live="polite">
                 {props.pending ? (
-                  <Spinner size="xs" aria-label={gt`Searching…`} />
+                  <>
+                    <Spinner size="xs" aria-hidden="true" />
+                    <span className="sr-only">{gt`Searching…`}</span>
+                  </>
                 ) : props.total > 0 ? (
                   `${props.current}/${props.total}`
                 ) : props.notFound ? (
