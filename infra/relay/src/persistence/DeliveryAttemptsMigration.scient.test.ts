@@ -1,9 +1,15 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PGlite } from "@electric-sql/pglite";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+
+import { makePgliteRelayDb } from "../../testkit/PGliteRelayDb.ts";
+import * as DeliveryAttempts from "../agentActivity/DeliveryAttempts.ts";
 
 const jobKey = "20261228095028_delivery_attempts_job_key";
 
@@ -23,11 +29,35 @@ it.effect("keeps existing claims and rejects missing job IDs without losing the 
     }
     const migration = yield* fs.readFileString(path.join(dir, jobKey, "migration.sql"));
     yield* Effect.promise(async () => {
-      const migrate = () => pg.transaction((tx) => tx.exec(migration));
+      // Model the Alchemy Postgres batch. Only the migration name is needed to observe commit.
+      await pg.exec("CREATE TABLE relay_migrations (name text PRIMARY KEY)");
+      const statements = migration
+        .split("--> statement-breakpoint")
+        .map((sql) => sql.trim())
+        .filter(Boolean);
+      expect(statements).toHaveLength(5);
+      const migrate = () =>
+        pg.transaction(async (tx) => {
+          for (const statement of statements) await tx.exec(statement);
+          await tx.query("INSERT INTO relay_migrations (name) VALUES ($1)", [jobKey]);
+        });
+      const ledger = () => pg.query("SELECT name FROM relay_migrations");
+      const indexes = async () =>
+        (
+          await pg.query<{ indexname: string }>(
+            "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'relay_delivery_attempts' ORDER BY indexname",
+          )
+        ).rows.map(({ indexname }) => indexname);
       await pg.exec(`INSERT INTO relay_delivery_attempts (id, source_job_id, created_at, kind)
         VALUES ('old', 'job-1', '2026-12-27T00:00:00Z', 'alert'),
                ('legacy', NULL, '2026-12-27T00:01:00Z', 'alert')`);
+      const originalIndexes = await indexes();
+      expect(originalIndexes).toContain("idx_relay_delivery_attempts_created");
+      expect(originalIndexes).toContain("idx_relay_delivery_attempts_user");
+      expect(originalIndexes).toContain("idx_relay_delivery_attempts_source_job");
       await expect(migrate()).rejects.toMatchObject({ code: "23502" });
+      expect(await indexes()).toEqual(originalIndexes);
+      expect((await ledger()).rows).toEqual([]);
       const primaryKey = () =>
         pg.query(`SELECT pg_get_constraintdef(oid) AS key
         FROM pg_constraint WHERE conrelid = 'relay_delivery_attempts'::regclass AND contype = 'p'`);
@@ -37,6 +67,8 @@ it.effect("keeps existing claims and rejects missing job IDs without losing the 
         "UPDATE relay_delivery_attempts SET source_job_id = 'job-2' WHERE id = 'legacy'",
       );
       await migrate();
+      expect((await ledger()).rows).toEqual([{ name: jobKey }]);
+      expect(await indexes()).toEqual(["relay_delivery_attempts_pkey"]);
       expect((await primaryKey()).rows).toEqual([{ key: "PRIMARY KEY (source_job_id)" }]);
       const retry =
         await pg.query(`INSERT INTO relay_delivery_attempts (id, source_job_id, created_at, kind)
@@ -52,4 +84,36 @@ it.effect("keeps existing claims and rejects missing job IDs without losing the 
       ]);
     });
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("prunes by job after 30 minutes while keeping the boundary and newer claims", () =>
+  Effect.gen(function* () {
+    const { pg, layer } = yield* makePgliteRelayDb;
+    const now = yield* DateTime.now;
+    // The old row id is no longer unique. A delete keyed by id would lose the newer claim too.
+    for (const [job, minutes] of [
+      ["old", 31],
+      ["boundary", 30],
+      ["new", 29],
+    ] as const) {
+      const createdAt = DateTime.formatIso(DateTime.subtract(now, { minutes }));
+      yield* Effect.promise(() =>
+        pg.query(
+          "INSERT INTO relay_delivery_attempts (id, source_job_id, created_at, kind) VALUES ('shared', $1, $2, 'alert')",
+          [job, createdAt],
+        ),
+      );
+    }
+    const attempts = yield* DeliveryAttempts.DeliveryAttempts.pipe(
+      Effect.provide(
+        DeliveryAttempts.layer.pipe(Layer.provide([layer, SecureRandom.layerWebCrypto])),
+      ),
+    );
+    expect(yield* attempts.pruneExpired).toBe(1);
+    expect(yield* attempts.pruneExpired).toBe(0);
+    const kept = yield* Effect.promise(() =>
+      pg.query("SELECT source_job_id FROM relay_delivery_attempts ORDER BY source_job_id"),
+    );
+    expect(kept.rows).toEqual([{ source_job_id: "boundary" }, { source_job_id: "new" }]);
+  }),
 );

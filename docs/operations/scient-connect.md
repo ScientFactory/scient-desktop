@@ -180,20 +180,33 @@ alignment changes `infra/relay`:
 
 ### Delivery job key preflight
 
-Before deploying `20261228095028_delivery_attempts_job_key`, check the target database
-using authorized read-only access.
+Before merging Scient PR #1718 into `main`, check the target database using authorized
+read-only access. A push to `main` starts the production relay workflow and can apply
+`20261228095028_delivery_attempts_job_key` before the new worker runs.
 
 ```sql
 SELECT EXISTS (
   SELECT 1 FROM relay_delivery_attempts WHERE source_job_id IS NULL
-) AS missing_job_ids;
+) AS missing_job_ids,
+EXISTS (
+  SELECT 1 FROM pg_index
+  WHERE indrelid = 'relay_delivery_attempts'::regclass
+    AND indexrelid = to_regclass('idx_relay_delivery_attempts_source_job')
+    AND indisvalid AND indisready AND indisunique
+    AND indpred IS NULL AND indexprs IS NULL
+    AND indnkeyatts = 1 AND pg_get_indexdef(indexrelid, 1, true) = 'source_job_id'
+) AS job_index_ready;
 ```
 
-Stop if this returns true. The previous schema allowed missing job IDs. Preserve the rows
-and investigate their origin before deciding how to handle them. Confirm the existing
-unique job index is valid and allow for a table lock. The migration reuses that index,
+Proceed only if `missing_job_ids` is false and `job_index_ready` is true. The previous
+schema allowed missing job IDs. Preserve any such rows and investigate their origin
+before deciding how to handle them. Allow for a table lock. The migration reuses the job index,
 removes the creation-time and user indexes, and sets a three-second lock timeout. On a
 timeout, verify the migration ledger and previous key before retrying during lower traffic.
+
+Once `relay_migrations` records the migration, preserve its directory and SQL even if
+the worker rollout fails. Alchemy checks applied migration history on later deploys.
+Roll back worker code separately and use a new forward migration for any schema correction.
 
 Delivery history expires after 30 minutes. Confirm claim retries, pruning time and account
 deletion latency after deployment. Rolling the worker back cannot restore pruned history.
