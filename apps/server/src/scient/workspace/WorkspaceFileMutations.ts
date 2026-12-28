@@ -228,6 +228,20 @@ export interface WorkspaceFileMutationMethods extends WorkspaceRetainedFileMetho
     readonly cwd: string;
     readonly relativePaths?: ReadonlyArray<string>;
   }) => Effect.Effect<string, MutationError>;
+  /**
+   * Called before a program that may read outside its workspace starts; saves out there don't
+   * otherwise reach this workspace's epoch. `settle` takes every file it read, or `null` when
+   * that isn't known, and answers whether all are still as they were at the start. From then on
+   * a save into the folder of any of them advances this workspace's epoch.
+   */
+  readonly watchOutsideReads: (input: { readonly cwd: string }) => Effect.Effect<
+    {
+      readonly settle: (
+        files: ReadonlyArray<string> | null,
+      ) => Effect.Effect<boolean, MutationError>;
+    },
+    MutationError
+  >;
   readonly withWorkspacePublicationFence: <A, E, R>(
     input: { readonly cwd: string; readonly expectedEpoch: string },
     commit: () => Effect.Effect<A, E, R>,
@@ -275,16 +289,45 @@ const within = (root: string, target: string) => {
     relative !== ".." && !relative.startsWith(`..${NodePath.sep}`) && !NodePath.isAbsolute(relative)
   );
 };
+/** Stands for every folder where what a build read outside its workspace is unknown. */
+const ANYWHERE = "*";
 /**
  * This process run's plain publication count, shared by every workspace file service
- * instance so their epochs agree. The nonce names the run. `folders` holds the count at the
- * last publication into each folder, so one workspace's save leaves another's epoch alone.
+ * instance so their epochs agree. The nonce names the run. A workspace's epoch follows the
+ * count at the last publication that could reach it, so other workspaces' saves leave it alone.
  */
 const plainRun = {
   nonce: NodeCrypto.randomUUID(),
   generation: 0,
+  /** The count at the last publication under each folder, and (`directly`) right inside it. */
   folders: new Map<string, number>(),
+  /** The count at the last write through a file with other names, which may be anywhere. */
+  everywhere: 0,
+  /** Folders each root's builds read outside it, and the count when each was learned. */
+  outside: new Map<string, Map<string, number>>(),
 };
+/**
+ * A folder by its path and its identity: one folder can have two paths (a bind mount), and a
+ * path can get a new folder (a branch switch).
+ */
+const folderKeys = async (folder: string) => {
+  const identity = await hostDirectoryIdentity(folder).catch(() => null);
+  return identity === null ? [folder] : [folder, `${identity.dev}:${identity.ino}`];
+};
+const directly = (key: string) => `in ${key}`;
+/** Every key a publication at `target` counts under. */
+const publicationKeys = async (target: string) => {
+  const parent = NodePath.dirname(target);
+  const keys = (await folderKeys(parent)).map(directly);
+  for (let folder = parent; ; folder = NodePath.dirname(folder)) {
+    keys.push(...(await folderKeys(folder)));
+    if (NodePath.dirname(folder) === folder) return keys;
+  }
+};
+const lastPublication = (key: string) =>
+  key === ANYWHERE
+    ? plainRun.generation
+    : Math.max(plainRun.everywhere, plainRun.folders.get(key) ?? 0);
 /** Temporary files of saves in flight in this process, which no sweep may take. */
 const liveTemporaries = new Set<string>();
 
@@ -1267,28 +1310,70 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
   // atomic native create support. Overleaf retention always requires native publication; ordinary
   // revision/identity checks and flushed temporary writes still apply.
   /**
-   * Called right before a plain publishing call, with the root it came through and each file
-   * it touches: from here every earlier epoch of a workspace holding one of them is stale.
+   * Prepares to publish at `targets`. The returned call goes right before the change, from
+   * where every earlier epoch of a workspace it reaches is stale, and right after it: a build
+   * elsewhere that started in between may have read the old bytes. `everywhere` is for a change
+   * that reaches folders nobody can name.
    */
-  const advancePlainEpoch = (root: string, ...targets: ReadonlyArray<string>) => {
-    plainRun.generation += 1;
-    for (const folder of [root, ...targets.map((target) => NodePath.dirname(target))])
-      plainRun.folders.set(folder, plainRun.generation);
+  const plainPublication = async (...targets: ReadonlyArray<string>) => {
+    const keys = new Set((await Promise.all(targets.map(publicationKeys))).flat());
+    return ({ everywhere = false } = {}) => {
+      plainRun.generation += 1;
+      for (const key of keys) plainRun.folders.set(key, plainRun.generation);
+      if (everywhere) plainRun.everywhere = plainRun.generation;
+    };
   };
-  /** The count at the last plain publication under `root`, zero when this run made none. */
-  const plainGeneration = (root: string) => {
-    let latest = 0;
-    for (const [folder, generation] of plainRun.folders)
-      if (generation > latest && within(root, folder)) latest = generation;
+  /** The count at the last plain publication that could reach `root`, zero for none. */
+  const plainGeneration = async (root: string) => {
+    const keys = await folderKeys(root);
+    let latest = Math.max(...keys.map(lastPublication));
+    for (const [key, learned] of plainRun.outside.get(root) ?? []) {
+      const published = lastPublication(key);
+      if (published > learned) latest = Math.max(latest, published);
+    }
     return latest;
   };
+  const watchOutsideReads: WorkspaceFileMutationMethods["watchOutsideReads"] = Effect.fn(
+    "WorkspaceFileSystem.watchOutsideReads",
+  )(function* (input) {
+    const started = plainRun.generation;
+    const normalized = yield* workspacePaths.normalizeWorkspaceRoot(input.cwd);
+    const settle = async (files: ReadonlyArray<string> | null) => {
+      const root = await NodeFSP.realpath(normalized);
+      const folders = new Set<string>();
+      /** A linked file is read where it is; its neighbors by name are where it was named. */
+      const locate = async (file: string) => {
+        const named = await NodeFSP.realpath(NodePath.dirname(file)).catch(() => ANYWHERE);
+        folders.add(named);
+        folders.add(await NodeFSP.realpath(file).then(NodePath.dirname, () => named));
+      };
+      if (files === null) folders.add(ANYWHERE);
+      else await Promise.all([...new Set(files)].map(locate));
+      const keys: string[] = [];
+      for (const folder of folders)
+        if (folder === ANYWHERE) keys.push(ANYWHERE);
+        else if (!within(root, folder)) keys.push(...(await folderKeys(folder)).map(directly));
+      // No wait from here on, so a save lands either in this answer or in the root's epoch.
+      const learned = plainRun.outside.get(root) ?? new Map<string, number>();
+      plainRun.outside.set(root, learned);
+      for (const key of keys) if (!learned.has(key)) learned.set(key, plainRun.generation);
+      return keys.every((key) => lastPublication(key) <= started);
+    };
+    return {
+      settle: (files) =>
+        Effect.tryPromise({
+          try: () => settle(files),
+          catch: (cause) => errorFor({ cwd: input.cwd, relativePath: "." }, normalized, cause),
+        }),
+    };
+  });
   /**
    * Plain hosts always name this process run, so no epoch from an earlier run (even one
    * captured before any plain save) is accepted again after a restart. Native hosts add it
    * only once this run has published plainly, keeping their epochs stable across restarts.
    */
-  const plainEpochComponent = (root: string, alwaysNameRun = false) => {
-    const generation = plainGeneration(root);
+  const plainEpochComponent = async (root: string, alwaysNameRun = false) => {
+    const generation = await plainGeneration(root);
     return generation === 0 && !alwaysNameRun ? "" : `plain:${plainRun.nonce}:${generation}\n`;
   };
   /** Mutation ids of plain operations in flight: their intent and how many requests hold it. */
@@ -1434,6 +1519,10 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     await folderUnchanged();
     const exclusive = intent.kind === "create" || intent.condition === "absent";
     const standing = snapshot ? await beforeChange(() => NodeFSP.stat(resolved.target)) : null;
+    const publication = await beforeChange(() => plainPublication(resolved.target));
+    let publishing = false,
+      everywhere = false;
+    const advance = () => publication({ everywhere });
     const mode = standing ? Number(standing.mode) & 0o7777 : intent.executable ? 0o777 : 0o666;
     await sweepTemporaries(resolved.target);
     const temporary = NodePath.join(
@@ -1487,7 +1576,8 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           keepEarlierVersion(resolved.target, snapshot, intent.guardMaxBytes),
         );
       // From here the target may change, so every epoch captured earlier is stale.
-      advancePlainEpoch(resolved.root, resolved.target);
+      publishing = true;
+      advance();
       if (!exclusive) {
         try {
           if (refused !== null) throw refused;
@@ -1507,7 +1597,10 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         } catch (cause) {
           try {
             if (!snapshot || !replacementRefused(cause)) throw cause;
-            await writeOverInPlace(resolved.target, bytes, snapshot, intent, cause);
+            await writeOverInPlace(resolved.target, bytes, snapshot, intent, cause, () => {
+              everywhere = true;
+              advance();
+            });
           } catch (failure) {
             await settlePublicationFailure(resolved.target, desired, snapshot, failure);
           }
@@ -1523,6 +1616,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         }
       }
     } finally {
+      if (publishing) advance();
       await NodeFSP.rm(temporary, { force: true }).catch(() => swept.delete(resolved.target));
       liveTemporaries.delete(temporary);
     }
@@ -1647,6 +1741,8 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     admitted: NonNullable<GuardedSnapshot>,
     intent: PlainIntent,
     refusal: unknown,
+    /** Called before the change when the file has other hard links. */
+    reachesOtherNames: () => void,
   ) => {
     const changed = () =>
       new RetainedMutationError("target", "The file changed before it was written.", intent.id);
@@ -1701,6 +1797,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         }))
       )
         throw refusal;
+      if ((await handle.stat({ bigint: true })).nlink > 1n) reachesOtherNames();
       try {
         await overwrite(handle, bytes);
       } catch (cause) {
@@ -3828,7 +3925,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
     const identity = await directoryIdentity(root, deps.nativePublicationHelper),
       hash = NodeCrypto.createHash("sha256");
     hash.update(`${identity.dev}:${identity.ino}\n`);
-    hash.update(plainEpochComponent(root));
+    hash.update(await plainEpochComponent(root));
     for (const entry of [...records].sort((a, b) => a.directory.localeCompare(b.directory))) {
       const record = entry.record;
       if (!record || record.version === 1) {
@@ -4050,7 +4147,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       // The host's own identity: a workspace epoch must not need the native helper.
       const identity = await hostDirectoryIdentity(root);
       return NodeCrypto.createHash("sha256")
-        .update(`${identity.dev}:${identity.ino}\n${plainEpochComponent(root, true)}`)
+        .update(`${identity.dev}:${identity.ino}\n${await plainEpochComponent(root, true)}`)
         .digest("hex");
     };
     const unavailable = (input: { cwd: string; relativePath?: string }) =>
@@ -4390,11 +4487,14 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           if ((await fileRevision(target)) !== input.expectedRevision)
             return await settleUntouched();
           // The original itself moves in, so a program still holding it writes into the copy.
-          advancePlainEpoch(resolved.root, target);
-          await replaceByRename(target, kept).catch(async (cause: unknown) => {
-            if (!isNodeError(cause, "EXDEV")) throw new PlainPublicationUnchangedError({ cause });
-            await NodeFSP.unlink(target);
-          });
+          const advance = await plainPublication(target);
+          advance();
+          await replaceByRename(target, kept)
+            .catch(async (cause: unknown) => {
+              if (!isNodeError(cause, "EXDEV")) throw new PlainPublicationUnchangedError({ cause });
+              await NodeFSP.unlink(target);
+            })
+            .finally(() => advance());
         } else {
           try {
             await publishPlainly(
@@ -4536,6 +4636,9 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
                 "The destination folder changed before a plain move.",
                 id,
               );
+            const advance = await beforePublication(() =>
+              plainPublication(source.target, destination.target),
+            );
             /** Removes the new name only while it is still the link this move created. */
             const undoLink = async () => {
               const current = await fileIdentity(
@@ -4544,9 +4647,10 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
               ).catch(() => null);
               if (current === null || !sameIdentity(current, snapshot.identity)) return false;
               await NodeFSP.unlink(destination.target);
+              advance();
               return true;
             };
-            advancePlainEpoch(source.root, source.target, destination.target);
+            advance();
             // A link never replaces a destination; the source is removed only after it.
             try {
               await NodeFSP.link(source.target, destination.target);
@@ -4593,6 +4697,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
             }
             try {
               await NodeFSP.unlink(source.target);
+              advance();
             } catch (cause) {
               // Undo the new name so the move is either complete or did not happen.
               if (await undoLink().catch(() => false))
@@ -4668,7 +4773,8 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
             await beforePublication(() =>
               keepEarlierVersion(resolved.target, snapshot, 1024 * 1024, { always: true }),
             );
-            advancePlainEpoch(resolved.root, resolved.target);
+            const advance = await beforePublication(() => plainPublication(resolved.target));
+            advance();
             try {
               await NodeFSP.unlink(resolved.target);
             } catch (cause) {
@@ -4678,6 +4784,8 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
               if (still !== null && sameIdentity(still, snapshot.identity))
                 throw new PlainPublicationUnchangedError({ cause });
               throw cause;
+            } finally {
+              advance();
             }
             await syncDirectory(NodePath.dirname(resolved.target));
             if (input.removeEmptyFolders) await pruneEmptyParents(resolved.root, resolved.target);
@@ -4760,6 +4868,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       deleteFile: deletePlain,
       withSettledFileRead: settledFileRead,
       withSettledWorkspaceRead: settledWorkspaceRead,
+      watchOutsideReads,
       getMutationEpoch: Effect.fn("WorkspaceFileSystem.getMutationEpoch")(function* (input) {
         const normalized = yield* workspacePaths.normalizeWorkspaceRoot(input.cwd);
         return yield* owned({ cwd: input.cwd, relativePath: "." }, normalized, async (signal) => {
@@ -4908,6 +5017,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       discardFileVersion,
       resolveFileMutation,
       getMutationEpoch,
+      watchOutsideReads,
       withWorkspacePublicationFence,
     });
   // Saves and Overleaf's writes are plain on every host. What an older build left unfinished

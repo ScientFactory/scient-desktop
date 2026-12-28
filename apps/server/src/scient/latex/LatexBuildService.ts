@@ -56,7 +56,12 @@ import { resolveLatexDocument } from "./LatexProjectIndex.ts";
 import { LatexToolchain, latexDriverBinDirectory, latexDriverLabel } from "./LatexToolchain.ts";
 import { LatexSyncTex } from "./LatexSyncTex.ts";
 import { latexTexDirectory } from "./latexTexDirectory.ts";
-import { parseLatexRecorderManifest, parseTectonicMakefileRules } from "./flsManifest.ts";
+import {
+  parseLatexmkSources,
+  parseLatexRecorderManifest,
+  parseTectonicMakefileRules,
+  type LatexRecorderManifest,
+} from "./flsManifest.ts";
 import {
   EMPTY_EVIDENCE_MARKS,
   collectLatexBuildEvidence,
@@ -72,7 +77,12 @@ import {
   type LatexBuildEvidence,
   type LatexEvidenceMarks,
 } from "./latexBuildEvidence.ts";
-import { buildLatexInvocation, latexEngineEnvironment } from "./latexCommand.ts";
+import {
+  buildLatexInvocation,
+  latexEngineEnvironment,
+  type LatexEngine,
+  type LatexInvocation,
+} from "./latexCommand.ts";
 import { selectLatexBuildEngine } from "./latexEngineGate.ts";
 import {
   latexErrorClass,
@@ -1272,6 +1282,31 @@ export const make = Effect.gen(function* () {
   );
 
   /**
+   * Every file the finished run read, or `null` when that can't be known. The recorder names what
+   * TeX opened and latexmk's database what BibTeX or Biber did. LuaTeX leaves out files Lua reads
+   * by itself (`io.lines`), so what a LuaLaTeX run read is never fully known.
+   */
+  const filesRead = Effect.fn("LatexBuildService.filesRead")(function* (input: {
+    readonly manifest: LatexRecorderManifest | null;
+    readonly engine: LatexEngine;
+    readonly compileDirectory: string;
+    readonly dependencyManifest: LatexInvocation["dependencyManifest"];
+  }) {
+    const inputs = input.manifest?.inputs ?? null;
+    if (inputs === null || input.dependencyManifest.format === "makefile") return inputs;
+    if (input.engine === "lualatex") return null;
+    return yield* fileSystem
+      .readFileString(input.dependencyManifest.path.replace(/\.fls$/u, ".fdb_latexmk"))
+      .pipe(
+        Effect.map((contents) => [
+          ...inputs,
+          ...parseLatexmkSources({ contents, compileDirectory: input.compileDirectory }),
+        ]),
+        Effect.orElseSucceed(() => null),
+      );
+  });
+
+  /**
    * Collect inputs immediately after engine exit, before publishing succeeded state. Polling
    * succeeded without evidence would trigger another rebuild on every build, so artifact-store
    * round trips must not precede collection.
@@ -1283,10 +1318,8 @@ export const make = Effect.gen(function* () {
       readonly rootRelativePath: string;
       readonly compileDirectory: string;
       readonly workDirectory: string;
-      readonly dependencyManifest: {
-        readonly path: string;
-        readonly format: "fls" | "makefile";
-      };
+      readonly engine: LatexEngine;
+      readonly dependencyManifest: LatexInvocation["dependencyManifest"];
     }) {
       const parsedManifest = yield* fileSystem.readFileString(input.dependencyManifest.path).pipe(
         Effect.map((contents) =>
@@ -1315,6 +1348,13 @@ export const make = Effect.gen(function* () {
         parsedManifest.dependencies.includes(input.rootRelativePath)
           ? parsedManifest
           : null;
+      const read = yield* filesRead({
+        // Past the cap the list of dependencies is dropped, but the files read are still known.
+        manifest: manifest ?? (parsedManifest?.truncated ? parsedManifest : null),
+        engine: input.engine,
+        compileDirectory: input.compileDirectory,
+        dependencyManifest: input.dependencyManifest,
+      });
       const nowEpochMs = yield* Clock.currentTimeMillis;
       const collected = yield* withPlatform(
         collectLatexBuildEvidence({
@@ -1343,7 +1383,7 @@ export const make = Effect.gen(function* () {
           reverifiedUnverifiedPaths: stillUnverified,
         });
       });
-      return collected.evidence;
+      return { evidence: collected.evidence, read };
     },
   );
 
@@ -1752,6 +1792,9 @@ export const make = Effect.gen(function* () {
           yield* fileSystem.remove(outputPath, { force: true });
         }
 
+        // Saves outside the workspace don't reach its epoch, and which files out there matter is
+        // known only once the engine has read them.
+        const outsideReads = yield* workspaceFiles.watchOutsideReads({ cwd: entry.workspaceRoot });
         const outcome = yield* runProcess({
           key,
           generation,
@@ -1866,19 +1909,23 @@ export const make = Effect.gen(function* () {
         // A build already replaced or cancelled must not stamp its own
         // evidence over the one the winner has recorded for its own PDF.
         if (yield* isSuperseded(key, generation)) return;
-        const evidence = yield* collectBuildEvidence({
+        const { evidence, read } = yield* collectBuildEvidence({
           key,
           workspaceRoot: entry.workspaceRoot,
           rootRelativePath: entry.rootRelativePath,
           compileDirectory,
           workDirectory,
+          engine: compiler.engine,
           dependencyManifest: invocation.dependencyManifest,
         });
         // Evidence collection hashes workspace files and can take long enough
         // for a cancel or replacement build to win. Never let the superseded
         // fiber qualify another compile or publish after that boundary.
         if (yield* isSuperseded(key, generation)) return;
+        // Settled first: from then on the epoch covers what the engine read outside too.
+        const outsideUnchanged = yield* outsideReads.settle(read);
         if (
+          !outsideUnchanged ||
           (yield* workspaceFiles.getMutationEpoch({ cwd: entry.workspaceRoot })) !== mutationEpoch
         ) {
           yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY, diagnostics);

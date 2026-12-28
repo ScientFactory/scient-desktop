@@ -661,13 +661,196 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
           }),
         );
         expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).not.toBe(outer);
-        // A save in another workspace leaves this one's epoch, and a build running in it, alone.
-        const other = NodePath.join(h.root, "other");
-        await NodeFSP.mkdir(other);
-        const settled = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
-        await h.run(h.methods.writeFile({ cwd: other, relativePath: "x.tex", contents: "X" }));
-        expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).toBe(settled);
+        // And one through the enclosing root advances the nested root's.
+        const inner = await h.run(
+          h.methods.getMutationEpoch({ cwd: NodePath.join(h.cwd, "chapter") }),
+        );
+        await h.run(
+          h.methods.writeFile({ cwd: h.cwd, relativePath: "chapter/two.tex", contents: "Two" }),
+        );
+        expect(
+          await h.run(h.methods.getMutationEpoch({ cwd: NodePath.join(h.cwd, "chapter") })),
+        ).not.toBe(inner);
       }),
+  );
+
+  /** Another workspace beside `h.cwd`, and what its saves do to `h.cwd`'s epoch and fence. */
+  const beside = async (h: Parameters<Parameters<typeof plain>[0]>[0]) => {
+    const cwd = NodePath.join(h.root, "other");
+    await NodeFSP.mkdir(cwd);
+    const epoch = () => h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+    const save = (relativePath: string, contents: string) =>
+      h.run(h.methods.writeFile({ cwd, relativePath, contents }));
+    return {
+      cwd,
+      epoch,
+      save,
+      /** Whether an export admitted before `change` is still let through after it. */
+      admits: async (change: () => Promise<unknown>) => {
+        const expectedEpoch = await epoch();
+        await change();
+        return h
+          .run(
+            h.methods.withWorkspacePublicationFence(
+              { cwd: h.cwd, expectedEpoch },
+              () => Effect.void,
+            ),
+          )
+          .then(
+            () => true,
+            () => false,
+          );
+      },
+    };
+  };
+
+  it.live("leaves a workspace's epoch alone for every kind of change in another", () =>
+    plain(async (h) => {
+      const other = await beside(h);
+      expect(await other.admits(() => other.save("x.tex", "X"))).toBe(true);
+      expect(await other.admits(() => other.save("x.tex", "Y"))).toBe(true);
+      expect(
+        await other.admits(() =>
+          h.run(
+            h.methods.renameFile({
+              cwd: other.cwd,
+              relativePath: "x.tex",
+              destinationRelativePath: "sub/y.tex",
+            }),
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        await other.admits(() =>
+          h.run(
+            h.methods.deleteFile({
+              cwd: other.cwd,
+              relativePath: "sub/y.tex",
+              expectedRevision: revision("Y"),
+            }),
+          ),
+        ),
+      ).toBe(true);
+    }),
+  );
+
+  it.live("makes exports stale everywhere when a save reaches a file's other names", () =>
+    plain(async (h) => {
+      const other = await beside(h);
+      const mine = NodePath.join(h.cwd, "shared.tex");
+      await NodeFSP.writeFile(mine, "A");
+      await NodeFSP.link(mine, NodePath.join(other.cwd, "shared.tex"));
+      expect(await other.admits(() => other.save("shared.tex", "B"))).toBe(false);
+      expect(await NodeFSP.readFile(mine, "utf8")).toBe("B");
+      // Once the names part, a save on one side is that side's alone again.
+      await NodeFSP.rm(mine);
+      await NodeFSP.writeFile(mine, "mine");
+      expect(await other.admits(() => other.save("shared.tex", "C"))).toBe(true);
+    }),
+  );
+
+  // A program holding the file makes the save go through it, but no other folder changes.
+  it.live("keeps a save through a held file with one name to its own workspace", () =>
+    plain(async (h) => {
+      const other = await beside(h);
+      await other.save("held.tex", "A");
+      faults.refuse = held;
+      try {
+        expect(await other.admits(() => other.save("held.tex", "B"))).toBe(true);
+      } finally {
+        faults.refuse = null;
+      }
+      expect(await NodeFSP.readFile(NodePath.join(other.cwd, "held.tex"), "utf8")).toBe("B");
+    }),
+  );
+
+  // macOS gives every folder a second path; Linux and Windows have bind mounts and aliases.
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+    "advances a workspace opened under another path to the same folder",
+    () =>
+      plain(async (h) => {
+        const alias = NodePath.join("/System/Volumes/Data", h.cwd);
+        expect(await NodeFSP.realpath(alias)).toBe(alias);
+        const before = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+        await h.run(h.methods.writeFile({ cwd: alias, relativePath: "x.tex", contents: "X" }));
+        expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).not.toBe(before);
+      }),
+  );
+
+  it.live("refuses a build whose outside input was saved while it ran", () =>
+    plain(async (h) => {
+      const other = await beside(h);
+      const shared = NodePath.join(h.cwd, "..", "other", "shared.tex");
+      // Saved before the build began: nothing it read is stale, and nor is its epoch.
+      await other.save("shared.tex", "A");
+      const before = await other.epoch();
+      const first = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+      await other.save("deeper/notes.tex", "unrelated");
+      expect(await h.run(first.settle([shared]))).toBe(true);
+      expect(await other.epoch()).toBe(before);
+      // Saved during a build that had not read it before.
+      const fresh = NodePath.join(h.root, "fresh");
+      await NodeFSP.mkdir(fresh);
+      const second = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+      await h.run(h.methods.writeFile({ cwd: fresh, relativePath: "refs.bib", contents: "B" }));
+      expect(await h.run(second.settle([NodePath.join(fresh, "refs.bib")]))).toBe(false);
+      // From then on such a save reaches the epoch, so a finished build's export refuses too.
+      expect(await other.admits(() => other.save("shared.tex", "B"))).toBe(false);
+      expect(await other.admits(() => other.save("deeper/notes.tex", "still unrelated"))).toBe(
+        true,
+      );
+    }),
+  );
+
+  it.live("refuses a build that started while an outside save was landing", () =>
+    plain(async (h) => {
+      const other = await beside(h);
+      await other.save("shared.tex", "A");
+      let reads: Effect.Success<ReturnType<typeof h.methods.watchOutsideReads>> | undefined;
+      // The save is under way, but the file still holds its old bytes when the build starts.
+      faults.refuse = async () => {
+        reads = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+        return held();
+      };
+      try {
+        await other.save("shared.tex", "B");
+      } finally {
+        faults.refuse = null;
+      }
+      expect(await h.run(reads!.settle([NodePath.join(other.cwd, "shared.tex")]))).toBe(false);
+    }),
+  );
+
+  it.live("follows links and replaced folders to what a build read outside", () =>
+    plain(async (h) => {
+      const other = await beside(h);
+      await NodeFSP.mkdir(NodePath.join(other.cwd, "sub"));
+      await other.save("sub/shared.tex", "A");
+      await NodeFSP.symlink(
+        NodePath.join(other.cwd, "sub"),
+        NodePath.join(h.cwd, "linked"),
+        posix ? "dir" : "junction",
+      );
+      const linked = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+      expect(await h.run(linked.settle([NodePath.join(h.cwd, "linked", "shared.tex")]))).toBe(true);
+      expect(await other.admits(() => other.save("sub/shared.tex", "B"))).toBe(false);
+      // A branch switch puts a new folder at the same path.
+      await NodeFSP.rm(NodePath.join(other.cwd, "sub"), { recursive: true });
+      await NodeFSP.mkdir(NodePath.join(other.cwd, "sub"));
+      expect(await other.admits(() => other.save("sub/shared.tex", "C"))).toBe(false);
+    }),
+  );
+
+  it.live("counts every save for a build whose reads are unknown", () =>
+    plain(async (h) => {
+      const other = await beside(h);
+      const quiet = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+      expect(await h.run(quiet.settle(null))).toBe(true);
+      expect(await other.admits(() => other.save("x.tex", "X"))).toBe(false);
+      const busy = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+      await other.save("x.tex", "Y");
+      expect(await h.run(busy.settle(null))).toBe(false);
+    }),
   );
 });
 

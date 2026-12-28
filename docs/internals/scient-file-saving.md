@@ -48,6 +48,13 @@ failure that left the target as before is reported as `"unchanged"`, with the sy
 error code. Every mutation advances the workspace mutation epoch, so build fences and
 PDF exports captured earlier refuse.
 
+The epoch follows only changes that can reach the workspace, so a save in one project
+leaves a build in another alone. A change reaches every workspace whose folder holds the
+file, matched by path and by folder identity. A write through a file with other hard links
+reaches every workspace, since those names can be anywhere. Everything that relies on the
+epoch must therefore read only inside its workspace, checked on the real path, or declare
+what it read outside with `watchOutsideReads`, as LaTeX builds do.
+
 Mutations, settled reads, epoch reads and publication fences own their workspace root
 in this process: work on overlapping roots runs one at a time, and a request cancelled
 while it waits never runs. A read refuses to answer for a folder replaced while it ran.

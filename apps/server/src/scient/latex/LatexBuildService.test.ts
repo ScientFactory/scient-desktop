@@ -160,6 +160,10 @@ interface FakeCompile {
    * compile directory, so a fixture never has to know the temporary workspace.
    */
   readonly fls?: string;
+  /** What BibTeX read, written as `<jobname>.fdb_latexmk` the way `latexmk` writes it. */
+  readonly fdb?: string;
+  /** Holds the engine running, with nothing written yet. */
+  readonly until?: Effect.Effect<void>;
   /** External edit after the pre-compile snapshot, before the recorder is collected. */
   readonly edit?: { readonly path: string; readonly contents: string };
   readonly outputNeverEnds?: boolean;
@@ -233,6 +237,7 @@ const makeHarness = (input: {
           yield* Queue.offer(started, request);
           const exitSignal = yield* Deferred.make<number>();
           const finish = Effect.gen(function* () {
+            yield* compile.until ?? Effect.void;
             if (compile.edit) {
               yield* fileSystem.writeFileString(
                 path.join(workspaceRoot, compile.edit.path),
@@ -247,6 +252,9 @@ const makeHarness = (input: {
             }
             if (compile.fls !== undefined) {
               yield* fileSystem.writeFileString(producedPath(request, "fls"), compile.fls);
+            }
+            if (compile.fdb !== undefined) {
+              yield* fileSystem.writeFileString(producedPath(request, "fdb_latexmk"), compile.fdb);
             }
             yield* Deferred.succeed(exitSignal, compile.exitCode);
           }).pipe(Effect.orDie);
@@ -772,6 +780,105 @@ describe("LatexBuildService", () => {
         );
       }).pipe(Effect.provide(harness.serviceLayer));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  /** Builds `main.tex` while `during` saves in another workspace, then settles. */
+  const buildBeside = (scenario: {
+    readonly source?: string;
+    readonly inputs?: (other: string) => ReadonlyArray<string>;
+    readonly fdb?: ((other: string) => string) | null;
+    readonly during: string;
+    readonly after?: string;
+  }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const other = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-latex-other-" }),
+      );
+      // The two folders share a parent, as `../B/shared.tex` needs.
+      const named = `../${path.basename(other)}`;
+      const saved = yield* Deferred.make<void>();
+      const compile = {
+        transcript: "",
+        exitCode: 0,
+        pdf: minimalPdf("beside"),
+        fls: [
+          "INPUT main.tex",
+          ...(scenario.inputs?.(named) ?? []).map((input) => `INPUT ${input}`),
+          "OUTPUT main.pdf",
+          "",
+        ].join("\n"),
+        ...(scenario.fdb === null ? {} : { fdb: scenario.fdb?.(named) ?? "# Fdb version 4\n" }),
+      };
+      const harness = yield* makeHarness({
+        files: { "main.tex": scenario.source ?? SOURCE },
+        compiles: [{ ...compile, until: Deferred.await(saved) }, compile, compile],
+      });
+      return yield* Effect.gen(function* () {
+        const service = yield* LatexBuildService;
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const save = (relativePath: string, contents: string) =>
+          files.writeFile({ cwd: other, relativePath, contents });
+        yield* save(scenario.during, "before");
+        yield* service.requestBuild(harness.buildInput);
+        yield* Queue.take(harness.started);
+        yield* save(scenario.during, "during");
+        yield* Deferred.succeed(saved, undefined);
+        const first = yield* awaitTerminal(service, harness.buildInput);
+        const second = first.state === "succeeded" ? first : yield* harness.build;
+        expect(second.state).toBe("succeeded");
+        yield* save(scenario.after ?? scenario.during, "after");
+        const later = yield* service.status(harness.buildInput);
+        return { first, later: later.state };
+      }).pipe(Effect.provide(harness.serviceLayer));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+  const CHANGED = expect.stringContaining("changed while the document was compiling");
+
+  it.live("finishes a build while another project is saved", () =>
+    Effect.gen(function* () {
+      const { first, later } = yield* buildBeside({ during: "notes.tex" });
+      expect(first).toMatchObject({ state: "succeeded", failureSummary: null });
+      expect(later).toBe("succeeded");
+    }),
+  );
+
+  it.live.each([
+    {
+      reason: "a source another project shares",
+      inputs: (other: string) => [`${other}/shared.tex`],
+      during: "shared.tex",
+    },
+    {
+      reason: "a bibliography only BibTeX reads",
+      fdb: (other: string) => `["bibtex main"] 1 "main.aux"\n  "${other}/refs.bib" 1.5 3 ab ""\n`,
+      during: "refs.bib",
+    },
+    // Without the full list of what a run read, any save may matter.
+    { reason: "any file when latexmk left no record", fdb: null, during: "notes.tex" },
+    {
+      reason: "any file for LuaLaTeX, which records only some reads",
+      source: `% !TEX program = lualatex\n${SOURCE}`,
+      during: "notes.tex",
+    },
+  ])("refuses a build during which another project saved $reason", (scenario) =>
+    Effect.gen(function* () {
+      const { first, later } = yield* buildBeside(scenario);
+      expect(first).toMatchObject({ state: "failed", failureSummary: CHANGED });
+      // The rebuilt PDF goes stale with the next such save.
+      expect(later).toBe("idle");
+    }),
+  );
+
+  it.live("keeps a shared input's neighbors in another project from making a PDF stale", () =>
+    Effect.gen(function* () {
+      const { later } = yield* buildBeside({
+        inputs: (other) => [`${other}/shared.tex`],
+        during: "shared.tex",
+        after: "chapters/notes.tex",
+      });
+      expect(later).toBe("succeeded");
+    }),
   );
 
   it.live("never compiles a Windows drive-relative path", () =>

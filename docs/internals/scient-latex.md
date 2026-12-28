@@ -101,6 +101,14 @@ changes therefore do not require recovery before another document can resolve
 or compile. Unfinished, ambiguous, or unattributed journals retain their recovery
 checks. Each fresh save still verifies the current binding and source revision.
 
+A paper can read files outside its workspace (`\input{../shared/macros}`), which are known
+only once the engine has run. The build then refuses if Scient saved into the folder of any
+of them since the engine started, and such saves make the finished PDF stale. The files come
+from the recorder plus latexmk's `.fdb_latexmk`, which alone names what BibTeX and Biber
+read. When the list is incomplete (no recorder or database, or any LuaLaTeX run, since Lua
+can read files unrecorded), every save in Scient counts for that workspace until restart. A
+file outside that a paper only looked for and did not find (`\IfFileExists`) isn't recorded.
+
 **Logical document key.** Every build, status, and cancel call resolves to
 `latex:<sha256-of-normalized-workspace-root>:<root-relative-path>`, capped at 1,024
 characters (`document-key-too-long` otherwise). This is the same key space

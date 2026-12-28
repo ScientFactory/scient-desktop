@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   MAX_RECORDER_DEPENDENCIES,
+  parseLatexmkSources,
   parseLatexRecorderManifest,
   parseTectonicMakefileRules,
 } from "./flsManifest.ts";
@@ -47,6 +48,15 @@ describe("parseLatexRecorderManifest", () => {
         "paper/references.bib",
         "paper/sections/intro.tex",
         "shared/macros.sty",
+      ],
+      inputs: [
+        "/usr/local/texlive/2026/texmf.cnf",
+        "/usr/local/texlive/2026/tex/latex/base/article.cls",
+        "/home/u/workspace/paper/main.tex",
+        "/home/u/workspace/paper/sections/intro.tex",
+        "/home/u/workspace/paper/../shared/macros.sty",
+        "/home/u/workspace/paper/figures/plot.pdf",
+        "/home/u/workspace/paper/references.bib",
       ],
     });
   });
@@ -130,20 +140,24 @@ describe("parseLatexRecorderManifest", () => {
 
     // Truncating to the first 256 would claim to be checking a document it is
     // only partly checking; the caller falls back to the root alone instead.
-    expect(manifest).toEqual({ dependencies: [], truncated: true });
+    expect(manifest).toMatchObject({ dependencies: [], truncated: true });
+    // What the run read is still known in full.
+    expect(manifest.inputs).toHaveLength(inputs.length);
   });
 
   it("fails closed on an empty, unrelated, or incomplete recorder", () => {
     expect(parseLatexRecorderManifest({ ...POSIX, contents: "" })).toEqual({
       dependencies: [],
       truncated: true,
+      inputs: null,
     });
     expect(
       parseLatexRecorderManifest({ ...POSIX, contents: "This is pdfTeX, Version 3.14\n" }),
-    ).toEqual({ dependencies: [], truncated: true });
+    ).toEqual({ dependencies: [], truncated: true, inputs: null });
     expect(parseLatexRecorderManifest({ ...POSIX, contents: "INPUT main.tex\n" })).toEqual({
       dependencies: [],
       truncated: true,
+      inputs: null,
     });
   });
 
@@ -184,6 +198,35 @@ describe("parseTectonicMakefileRules", () => {
         "paper/results.out",
         "paper/sections/intro.tex",
       ],
+      inputs: [
+        "/home/u/workspace/paper/main.tex",
+        "/home/u/workspace/paper/sections/intro.tex",
+        "/home/u/workspace/paper/figures/plot with spaces.pdf",
+        "/home/u/workspace/paper/results.out",
+      ],
+    });
+  });
+
+  // Tectonic 0.17 writes a source above its cwd as `<outdir>/../shared.tex`.
+  it("reads a source above the compile folder from there, not from the output folder", () => {
+    const manifest = parseTectonicMakefileRules({
+      ...POSIX,
+      contents: [
+        `${POSIX.workDirectory}/main.pdf : main.tex \\`,
+        `  ${POSIX.workDirectory}/../shared/macros.sty \\`,
+        `  ${POSIX.workDirectory}/../../other/refs.bib`,
+        "",
+      ].join("\n"),
+    });
+
+    expect(manifest).toEqual({
+      truncated: false,
+      dependencies: ["paper/main.tex", "shared/macros.sty"],
+      inputs: [
+        "/home/u/workspace/paper/main.tex",
+        "/home/u/workspace/paper/../shared/macros.sty",
+        "/home/u/workspace/paper/../../other/refs.bib",
+      ],
     });
   });
 
@@ -200,10 +243,34 @@ describe("parseTectonicMakefileRules", () => {
     expect(parseTectonicMakefileRules({ ...POSIX, contents: "" })).toEqual({
       dependencies: [],
       truncated: true,
+      inputs: null,
     });
     expect(parseTectonicMakefileRules({ ...POSIX, contents: "main.pdf :\n" })).toEqual({
       dependencies: [],
       truncated: true,
+      inputs: null,
     });
+  });
+});
+
+describe("parseLatexmkSources", () => {
+  it("names what BibTeX read and nothing a step made", () => {
+    // From latexmk 4.88 with TinyTeX.
+    const contents = [
+      "# Fdb version 4",
+      '["bibtex /out/main"] 1798472833.97825 "/out/main.aux" "/out/main.bbl" "/out/main" 1798472834.11299 0',
+      '  "../B/mystyle.bst" 1798472833.65346 20613 bd3fbfa9f64872b81ac57a0dd2ed855f ""',
+      '  "../B/my refs.bib" 1798472833.64959 57 9a64b6eea5138ff3fabdaf13ab86c6aa ""',
+      '  "/out/main.aux" 1798472834.06688 82 86f1d89a05af2bfac86b1696fa21c58f "pdflatex"',
+      "  (generated)",
+      '  "/out/main.bbl"',
+      "  (rewritten before read)",
+      "",
+    ].join("\n");
+    expect(parseLatexmkSources({ contents, compileDirectory: POSIX.compileDirectory })).toEqual([
+      "/home/u/workspace/paper/../B/mystyle.bst",
+      "/home/u/workspace/paper/../B/my refs.bib",
+      "/out/main.aux",
+    ]);
   });
 });

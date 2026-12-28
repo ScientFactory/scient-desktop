@@ -37,6 +37,7 @@ import {
 import { parseSyncTexForwardLocation, parseSyncTexInverseLocations } from "./syncTexOutput.ts";
 import {
   compilesNestedRootFromFragment,
+  followsInputsInAnotherProject,
   popplerHas,
   rebuildsEditedSource,
 } from "./latexRealEngine.testkit.ts";
@@ -622,6 +623,7 @@ describe.runIf(RUN_ASSET_SMOKE)("pinned TinyTeX native asset", () => {
                 syncTexNavigatorPath: SYNCTEX_RUNTIME!,
               };
               yield* compilesNestedRootFromFragment(engine);
+              yield* followsInputsInAnotherProject(engine);
               yield* rebuildsEditedSource(engine);
             }
           }),

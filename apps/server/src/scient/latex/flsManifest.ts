@@ -16,10 +16,17 @@ export interface LatexRecorderManifest {
    * rather than to a truncated list that would claim more than it checks.
    */
   readonly truncated: boolean;
+  /**
+   * Every file the run read, in the workspace or not, as an absolute path. `..` is kept as the
+   * engine wrote it, since only the disk knows where it leads after a linked folder. `null` when
+   * the recorder is incomplete.
+   */
+  readonly inputs: ReadonlyArray<string> | null;
 }
 
 function boundedManifest(
   dependencies: ReadonlySet<string>,
+  read: ReadonlySet<string>,
   structurallyComplete: boolean,
 ): LatexRecorderManifest {
   // A successful compile necessarily reads at least its root source. An empty
@@ -27,12 +34,13 @@ function boundedManifest(
   // written. Keep that distinct from a genuinely complete single-file build:
   // the latter contains the root and is validated by the caller.
   if (!structurallyComplete || dependencies.size === 0) {
-    return { dependencies: [], truncated: true };
+    return { dependencies: [], truncated: true, inputs: null };
   }
+  const inputs = [...read];
   if (dependencies.size > MAX_RECORDER_DEPENDENCIES) {
-    return { dependencies: [], truncated: true };
+    return { dependencies: [], truncated: true, inputs };
   }
-  return { dependencies: [...dependencies].sort(), truncated: false };
+  return { dependencies: [...dependencies].sort(), truncated: false, inputs };
 }
 
 const INPUT_LINE_PATTERN = /^INPUT\s+(.+?)\s*$/u;
@@ -80,12 +88,10 @@ function normalizePosixPath(pathText: string): string {
   return root + segments.join("/");
 }
 
-/** Absolute paths stand; everything else is read against the run's own cwd. */
-function resolveAgainst(base: string, target: string): string {
+/** Absolute paths stand; everything else is read against the run's own cwd. Keeps `..`. */
+function absoluteFrom(base: string, target: string): string {
   const posix = target.replaceAll("\\", "/");
-  return isAbsolutePosixPath(posix)
-    ? normalizePosixPath(posix)
-    : normalizePosixPath(`${base}/${posix}`);
+  return isAbsolutePosixPath(posix) ? posix : `${base.replaceAll("\\", "/")}/${posix}`;
 }
 
 /**
@@ -112,8 +118,9 @@ export function parseLatexRecorderManifest(input: {
 }): LatexRecorderManifest {
   const workspaceRoot = normalizePosixPath(input.workspaceRoot);
   const workDirectory = normalizePosixPath(input.workDirectory);
-  let pwd = normalizePosixPath(input.compileDirectory);
+  let pwd = input.compileDirectory;
   const dependencies = new Set<string>();
+  const inputs = new Set<string>();
   let sawInputRecord = false;
   let sawOutputRecord = false;
 
@@ -121,7 +128,7 @@ export function parseLatexRecorderManifest(input: {
     const line = rawLine.trim();
     const pwdLine = PWD_LINE_PATTERN.exec(line);
     if (pwdLine?.[1] !== undefined) {
-      pwd = normalizePosixPath(pwdLine[1]);
+      pwd = pwdLine[1];
       continue;
     }
     if (OUTPUT_LINE_PATTERN.test(line)) {
@@ -131,15 +138,17 @@ export function parseLatexRecorderManifest(input: {
     const inputLine = INPUT_LINE_PATTERN.exec(line);
     if (inputLine?.[1] === undefined) continue;
     sawInputRecord = true;
-    const absolutePath = resolveAgainst(pwd, inputLine[1]);
+    const written = absoluteFrom(pwd, inputLine[1]);
+    const absolutePath = normalizePosixPath(written);
     // Outputs this run read back are not inputs, whatever the label says.
     if (relativeInside(workDirectory, absolutePath) !== null) continue;
+    inputs.add(written);
     const relativePath = relativeInside(workspaceRoot, absolutePath);
     if (relativePath === null || relativePath.length === 0) continue;
     dependencies.add(relativePath);
   }
 
-  return boundedManifest(dependencies, sawInputRecord && sawOutputRecord);
+  return boundedManifest(dependencies, inputs, sawInputRecord && sawOutputRecord);
 }
 
 /** Split the dependency side of one make rule without losing escaped spaces or Windows slashes. */
@@ -190,6 +199,7 @@ export function parseTectonicMakefileRules(input: {
   const workspaceRoot = normalizePosixPath(input.workspaceRoot);
   const workDirectory = normalizePosixPath(input.workDirectory);
   const dependencies = new Set<string>();
+  const inputs = new Set<string>();
   let sawRule = false;
   const logicalLines = input.contents.replace(/\\\r?\n[ \t]*/gu, " ").split(/\r?\n/u);
   for (const line of logicalLines) {
@@ -201,18 +211,35 @@ export function parseTectonicMakefileRules(input: {
     if (targets.length === 0 || dependencyWords.length === 0) continue;
     sawRule = true;
     for (const dependency of dependencyWords) {
-      let absolutePath = resolveAgainst(input.compileDirectory, dependency);
-      const workRelative = relativeInside(workDirectory, absolutePath);
+      let written = absoluteFrom(input.compileDirectory, dependency);
+      // Before `..` is collapsed: a source above cwd is reported as `<outdir>/../shared.tex`.
+      const workRelative = relativeInside(workDirectory, written);
       if (workRelative !== null) {
         // Tectonic reports sources under outdir despite reading compile cwd. Rebase all
         // dependencies: keep-intermediates separates outputs as Make targets, and extension
         // blacklists would drop legitimate aux/out source files.
-        absolutePath = resolveAgainst(input.compileDirectory, workRelative);
+        written = absoluteFrom(input.compileDirectory, workRelative);
       }
+      inputs.add(written);
+      const absolutePath = normalizePosixPath(written);
       const relativePath = relativeInside(workspaceRoot, absolutePath);
       if (relativePath === null || relativePath.length === 0) continue;
       dependencies.add(relativePath);
     }
   }
-  return boundedManifest(dependencies, sawRule);
+  return boundedManifest(dependencies, inputs, sawRule);
+}
+
+/**
+ * latexmk's own database (`.fdb_latexmk`) of what each step read. The recorder covers the engine
+ * alone, so only this names the bibliographies and styles BibTeX or Biber read. Source lines are
+ * indented, quoted and followed by a time; the files a step made have no time.
+ */
+export function parseLatexmkSources(input: {
+  readonly contents: string;
+  readonly compileDirectory: string;
+}): ReadonlyArray<string> {
+  return [...input.contents.matchAll(/^[ \t]+"([^"]+)"[ \t]+\d/gmu)].map((source) =>
+    absoluteFrom(input.compileDirectory, source[1]!),
+  );
 }
