@@ -16,8 +16,8 @@ To require confirmation before unpinning, enable **Settings → General → Unpi
 confirmation applies to the sidebar controls, thread menus, and the `mod+shift+p` shortcut.
 On web and desktop, **New thread** opens the project picker when you have more than one
 open project in the default or project-grouped sidebar. Archived projects don't count. **Shift-click** to start in
-the current project, or use a project's own new-thread action. A new thread carries
-your model and mode selections, unless the destination project has its own model default.
+the current project, or use a project's own new-thread action. A new thread keeps your last mode.
+See [how Scient chooses a model](./composer.md#model-defaults).
 Its branch and workspace mode come from your configured defaults. To continue in
 an existing worktree, use **New thread in this worktree** from the branch toolbar.
 A worktree needs a commit to start from. In a Git repository with no commits, no

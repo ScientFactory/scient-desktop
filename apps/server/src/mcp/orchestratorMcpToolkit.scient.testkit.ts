@@ -1,3 +1,4 @@
+import { LaunchNotices } from "./LaunchNotices.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.scient.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -954,6 +955,7 @@ const makeLayerTest = (state: FixtureState) => {
     Layer.provide(layerGit),
     Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
     Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+    Layer.provide(Layer.mock(LaunchNotices)({})),
     Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
     Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
     Layer.provide([

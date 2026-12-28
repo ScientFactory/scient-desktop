@@ -71,6 +71,7 @@ export const packSummaryPage = Effect.fn("SummaryFrames.pack")(function* (
         AND CASE WHEN json_valid(body) THEN json_type(body,'$.kind')='text'
           AND json_type(body,'$.itemId')='text' AND json_type(body,'$.role')='text'
           AND json_type(body,'$.text')='text'
+          AND json_type(body,'$.automatedPrompt') IS NOT 'true'
           AND json_type(body,'$.usageLimitResume') IS NOT 'true'
           AND json_type(body,'$.compactionCommand') IS NOT 'true' END`.pipe(readOnly);
       messageKind = message?.kind ?? null;
