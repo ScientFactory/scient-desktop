@@ -47,6 +47,11 @@ export function useLatexSourceRecovery(
         snapshot.draftSource === snapshot.baselineSource &&
         (snapshot.publicationSource === null || snapshot.publicationSource === snapshot.draftSource)
       ) {
+        // While a choice is open the lease stays pending: the undone draft is not kept until then.
+        if (snapshot.conflict && ownDraft) {
+          discardVisualDraft(key, ownDraft);
+          ownDraft = null;
+        }
         return;
       }
       const predecessor =

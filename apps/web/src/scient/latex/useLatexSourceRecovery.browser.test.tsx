@@ -348,6 +348,34 @@ describe("Source recovery without a Visual editor", () => {
     expect(disk).toBe(outside);
   });
 
+  it("offers nothing after a held draft is undone, and leaves another window's held copy alone", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    await mount(fixture);
+    const change = (text: string) =>
+      act(async () => {
+        expect(lease.change(text, lease.getSnapshot().editVersion)).toBe(true);
+        flushVisualDraft(key);
+      });
+    await change(mine);
+    disk = { source: newer, revision: "r2" };
+    await act(async () => void (await lease.flushNow({ stopOnConflict: true })));
+    expect(lease.getSnapshot().conflict).toMatchObject({ externalSource: newer });
+    expect(readPersistedVisualDraft(key)?.source).toBe(mine);
+    await change(base);
+    expect(lease.getSnapshot().conflict).toMatchObject({ externalSource: newer });
+    expect(readPersistedVisualDraft(key)).toBeNull();
+    expect(fixture.recovery.storageFailed).toBe(false);
+    // Another window holds its own draft of the same file: this one says that it has no copy.
+    const other = JSON.stringify({ source: "other", baseRevision: "r1" });
+    localStorage.setItem("scient:latex-visual-draft:source:" + key, other);
+    await change(mine);
+    expect(fixture.recovery.storageFailed).toBe(true);
+    await change(base);
+    expect(localStorage.getItem("scient:latex-visual-draft:source:" + key)).toBe(other);
+  });
+
   it("preserves an undo to disk while an earlier write is still in flight", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
