@@ -30,6 +30,7 @@ import {
 } from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 
 import type { ShortcutPresentation } from "../keyboard/presentation";
@@ -182,9 +183,9 @@ export function DockCommandCheckboxItem({
 }
 
 /** Triggers of open menus outside the menu that `ownerId` names and its popups. */
-function otherOpenMenus(ownerId: string): Element[] {
+function otherOpenMenus(ownerDocument: Document, ownerId: string): Element[] {
   return Array.from(
-    document.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]'),
+    ownerDocument.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]'),
   ).filter(
     (trigger) =>
       trigger.id !== ownerId &&
@@ -207,6 +208,7 @@ export function DockMenu(props: {
   readonly children: ReactNode;
 }) {
   const ownerId = useId();
+  const { document: ownerDocument } = useOwnerWindow();
   const [open, setOpen] = useState(false);
   const Chevron = (props.side === "top") !== open ? ChevronUp : ChevronDown;
   const closedByCommand = useRef(false);
@@ -215,7 +217,7 @@ export function DockMenu(props: {
   const cancelled = useRef(false);
   const runCommand = useStableCallback((action: () => void) => {
     closedByCommand.current = true;
-    runMenuCommand(document.getElementById(ownerId), () => setOpen(false), action);
+    runMenuCommand(ownerDocument.getElementById(ownerId), () => setOpen(false), action);
   });
   // After a command that kept the menu open, Escape gives the editor its focus back.
   const escapeFocus = useRef<(() => void) | null>(null);
@@ -238,7 +240,7 @@ export function DockMenu(props: {
             }
             if (open || !cancelled.current) return;
             cancelled.current = false;
-            document.getElementById(ownerId)?.dispatchEvent(
+            ownerDocument.getElementById(ownerId)?.dispatchEvent(
               new CustomEvent("scient-writing-restore-selection", {
                 bubbles: true,
                 detail: "focus",
@@ -251,18 +253,20 @@ export function DockMenu(props: {
               !open && details.reason === "escape-key" ? escapeFocus.current : null;
             if (open) {
               closedByCommand.current = false;
-              openBeforeThisMenu.current = new Set(otherOpenMenus(ownerId));
+              openBeforeThisMenu.current = new Set(otherOpenMenus(ownerDocument, ownerId));
             } else if (details.reason === "item-press") closedByCommand.current = true;
             cancelled.current = !open && details.reason === "escape-key";
             closedByEscape.current =
               cancelled.current &&
-              Boolean(document.getElementById(ownerId)?.closest(".scient-latex-visual-workspace"));
+              Boolean(
+                ownerDocument.getElementById(ownerId)?.closest(".scient-latex-visual-workspace"),
+              );
             setOpen(open);
             if (closedByEscape.current) {
               cancelled.current = false;
               if (focusOnEscape.current) focusOnEscape.current();
               else
-                document.getElementById(ownerId)?.dispatchEvent(
+                ownerDocument.getElementById(ownerId)?.dispatchEvent(
                   new CustomEvent("scient-writing-restore-selection", {
                     bubbles: true,
                     detail: "focus",
@@ -310,7 +314,9 @@ export function DockMenu(props: {
               !closedByCommand.current &&
               !closedByEscape.current &&
               !focusOnEscape.current &&
-              !otherOpenMenus(ownerId).some((trigger) => !openBeforeThisMenu.current.has(trigger))
+              !otherOpenMenus(ownerDocument, ownerId).some(
+                (trigger) => !openBeforeThisMenu.current.has(trigger),
+              )
             }
           >
             {props.groupLabel ? (

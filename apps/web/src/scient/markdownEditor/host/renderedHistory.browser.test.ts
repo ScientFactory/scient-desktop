@@ -468,6 +468,31 @@ describe("Rendered undo and redo through the document's history", () => {
     expect(fixture.errors).toEqual([]);
   });
 
+  it("gives a waiting step up when Source undoes and redoes meanwhile", async () => {
+    await using fixture = createFixture();
+    const parser = heldParser();
+    const original = longDocument("Before");
+    const replaced = longDocument("After", "Section");
+    const t = mount(fixture, original, {
+      ledgerParser: parser.parser,
+      sourceSteps: [{ start: 0, end: original.length, replacement: replaced }],
+    });
+    await t.caretAt(10);
+    await undoKey();
+    expect(parser.waiting).toBe(1);
+    // The writer went to Source, which is not waiting for a parse, and changed their mind there.
+    expect(t.lease.undo({ origin: "source" }).applied).toBe(true);
+    expect(t.lease.redo({ origin: "source" }).applied).toBe(true);
+    await act(() => t.catchUp());
+    // The press was for the step Source took: another one is never undone in its place.
+    expect(parser.aborted).toBe(1);
+    parser.release();
+    await act(() => Promise.resolve());
+    expect(t.lease.getSnapshot().draftSource).toBe(replaced);
+    expect(t.shown()).toBe(replaced);
+    expect(fixture.errors).toEqual([]);
+  });
+
   it("holds outside changes while a step waits and presses are queued, asking again once after", async () => {
     await using fixture = createFixture();
     const parser = heldParser();

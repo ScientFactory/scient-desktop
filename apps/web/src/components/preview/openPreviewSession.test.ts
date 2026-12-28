@@ -197,6 +197,9 @@ describe("openUrlInPreview from a link", () => {
   // regression: #16961 a background link open switched the active preview tab
   it("keeps the current tab active for a background open", async () => {
     applyPreviewServerSnapshot(threadRef, { ...snapshot, tabId: "tab-current" });
+    // SCIENT-FORK: a restored tab whose session the server has not listed yet must stay.
+    useRightPanelStore.getState().openBrowser(threadRef, "tab-restored");
+    useRightPanelStore.getState().openBrowser(threadRef, "tab-current");
 
     await openUrlInPreview({
       openPreview: async () => AsyncResult.success(snapshot),
@@ -208,5 +211,13 @@ describe("openUrlInPreview from a link", () => {
     const state = readThreadPreviewState(threadRef);
     expect(state.activeTabId).toBe("tab-current");
     expect(Object.keys(state.sessions).toSorted()).toEqual(["tab-1", "tab-current"]);
+    // SCIENT-FORK: the desktop lists only tabs a window added itself, so the open adds its own.
+    const panels = useRightPanelStore.getState().byThreadKey;
+    expect(Object.values(panels)[0]?.surfaces.map((surface) => surface.id)).toEqual([
+      "browser:tab-restored",
+      "browser:tab-current",
+      "browser:tab-1",
+    ]);
+    expect(selectActiveRightPanelSurface(panels, threadRef)?.id).toBe("browser:tab-current");
   });
 });

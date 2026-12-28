@@ -55,7 +55,7 @@ export function nestedFieldContaining(
   return null;
 }
 
-type TextField = HTMLTextAreaElement | HTMLInputElement;
+export type TextField = HTMLTextAreaElement | HTMLInputElement;
 
 /** Sets a text field's selection from field offsets, keeping its direction. */
 export function selectTextareaRange(

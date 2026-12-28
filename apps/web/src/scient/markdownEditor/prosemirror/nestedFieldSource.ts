@@ -4,6 +4,87 @@
  * null, and callers keep the node-level position.
  */
 
+import {
+  diffSourceLines,
+  diffSourceStrings,
+  exactSourcePatches,
+} from "@scientfactory/scient-document";
+
+/** Offsets into a text; `anchor` after `head` is a backward selection. */
+export interface SourceSelection {
+  readonly anchor: number;
+  readonly head: number;
+}
+
+/** A replacement of `start`…`end` in the source before a change. */
+export interface SourcePatch {
+  readonly start: number;
+  readonly end: number;
+  readonly replacement: string;
+}
+
+/**
+ * A selection in `text` after non-overlapping patches. What came from outside is never selected,
+ * so typing cannot replace it: a selection it splits keeps its longest part, and one with nothing
+ * left is a caret where it ended, at the start of a range replaced there.
+ */
+export function mapSourceSelection(
+  text: string,
+  { anchor, head }: SourceSelection,
+  patches: ReadonlyArray<SourcePatch>,
+): SourceSelection {
+  const low = Math.min(anchor, head);
+  const high = Math.max(anchor, head);
+  const ordered = [
+    ...exactSourcePatches(text, patches),
+    { start: text.length, end: text.length, replacement: "" },
+  ];
+  let caret = high;
+  let part = { from: 0, to: 0 };
+  let longest = part;
+  let left = 0;
+  let moved = 0;
+  for (const [index, { start, end, replacement }] of ordered.entries()) {
+    let at = start;
+    if (start === end && low < start && start < high) {
+      // Found by comparing texts, `up/` put before "updated" can come as `/up` put inside it: an
+      // insertion that gives the same text beside the selection was made there.
+      const before = text.slice(low, start);
+      const after = text.slice(start, high);
+      if (left <= low && (before + replacement).endsWith(before)) at = low;
+      else if (ordered[index + 1]!.start >= high && (replacement + after).startsWith(after))
+        at = high;
+    }
+    // The stretch from `left` to `at` is untouched, `moved` along.
+    const from = Math.max(low, left) + moved;
+    const to = Math.min(high, at) + moved;
+    if (to > from) {
+      part = { from: from === part.to ? part.from : from, to };
+      if (part.to - part.from > longest.to - longest.from) longest = part;
+    }
+    if (start < high)
+      caret = end > high ? start + moved : high + moved + replacement.length - (end - start);
+    left = at + end - start;
+    moved += replacement.length - (end - start);
+  }
+  const { from, to } = longest.to > longest.from ? longest : { from: caret, to: caret };
+  return anchor > head ? { anchor: to, head: from } : { anchor: from, head: to };
+}
+
+/**
+ * A field's selection after its text changed from `before` to `after`. Two texts do not tell which
+ * equal lines are the same: selected text stays selected only outside the one range that changed.
+ * A caret replaces nothing, so it follows its line.
+ */
+export function mapFieldSelection(
+  before: string,
+  after: string,
+  selection: SourceSelection,
+): SourceSelection {
+  const diff = selection.anchor === selection.head ? diffSourceLines : diffSourceStrings;
+  return mapSourceSelection(before, selection, diff(before, after));
+}
+
 /**
  * Field text found verbatim in the source: `from`…`to` holds its `length` characters, `crlf` of
  * its LFs written there as CRLF. Positions map on request; nothing is kept per character.

@@ -8,6 +8,7 @@ import {
   clearScientMarkdownSearch,
   configureScientMarkdownSearch,
   navigateScientMarkdownSearch,
+  replaceScientMarkdownSearchMatches,
   scientMarkdownSearchPlugin,
   scientMarkdownSearchState,
 } from "../markdownEditor/prosemirror/search";
@@ -92,9 +93,7 @@ function replaceByBlock(
       stop();
       return;
     }
-    let transaction = editor.state.tr;
-    for (const match of matches.toReversed())
-      transaction = transaction.insertText(replacement, match.from, match.to);
+    const transaction = replaceScientMarkdownSearchMatches(editor.state.tr, matches, replacement);
     editor.view.dispatch(index === 0 ? transaction.scrollIntoView() : transaction);
     // The editor refuses an edit its source cannot hold.
     if (editor.state.doc === expected || !commit()) {
@@ -177,17 +176,18 @@ export function useLatexVisualSearch(
     },
     replaceFind: (replacement, all) => {
       if (!editor || !editable) return false;
-      const search = scientMarkdownSearchState(editor.state);
+      const { matches, target } = scientMarkdownSearchState(editor.state);
       const doc = editor.state.doc;
       // Found matches already skip locked atoms; checked again against the current document.
-      const targets = (
-        all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1)
-      ).filter((match) => replaceable(doc, match));
+      const targets = (all ? matches : target ? [target] : []).filter((match) =>
+        replaceable(doc, match),
+      );
       if (!targets.length || !commit() || editor.state.doc !== doc) return false;
       // Reject a batch crossing an include before publishing its last block.
       if (!ownsRange(targets[0]!.from, targets[targets.length - 1]!.to)) return false;
       stopReplacing.current();
       stopReplacing.current = replaceByBlock(editor, targets, replacement, commit);
+      if (!all) revealMatch();
       return true;
     },
     closeFind: close,

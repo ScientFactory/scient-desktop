@@ -1231,6 +1231,33 @@ describe("writing editor source transactions", () => {
     }
   });
 
+  it("replaces the highlighted overlap without consuming the end of the preceding replacement", async (testContext) => {
+    await using fixture = await setup(testContext);
+    const headerSlot = document.createElement("div");
+    document.body.append(headerSlot);
+    try {
+      await mount(fixture, "aaaa.", "", headerSlot);
+      await openFindAndReplace(fixture, headerSlot);
+      const bar = fixture.container.querySelector(".scient-markdown-find-bar")!;
+      await setField(bar.querySelector<HTMLInputElement>("input[aria-label='Find text']")!, "aa");
+      await act(() => bar.querySelector<HTMLButtonElement>("[aria-label='Show replace']")!.click());
+      await setField(
+        bar.querySelector<HTMLInputElement>("input[aria-label='Replacement text']")!,
+        "aaba",
+      );
+      const replace = () =>
+        act(() =>
+          bar.querySelector<HTMLButtonElement>("[aria-label='Replace current match']")!.click(),
+        );
+      await replace();
+      expect(current).toContain("aabaaa.");
+      await replace();
+      expect(current).toContain("aabaaaba.");
+    } finally {
+      headerSlot.remove();
+    }
+  });
+
   // regression: Find counted a match across a LaTeX piece that Replace then skipped.
   it("never finds a match across a locked piece", async (testContext) => {
     await using _fixture = await setup(testContext);

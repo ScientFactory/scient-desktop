@@ -1,3 +1,4 @@
+import { isHistoryTransaction } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "prosemirror-state";
 import { ReplaceStep } from "@tiptap/pm/transform";
@@ -16,6 +17,8 @@ export interface ScientMarkdownSearchState {
   readonly decorations: DecorationSet;
   readonly matches: ReadonlyArray<ScientMarkdownSearchMatch>;
   readonly query: string;
+  /** What a single replace takes, shown active: the first match from where the search goes on. */
+  readonly target: ScientMarkdownSearchMatch | null;
   readonly wholeWord: boolean;
 }
 
@@ -27,6 +30,7 @@ type SearchMeta =
       readonly wholeWord: boolean;
     }
   | { readonly action: "navigate"; readonly direction: -1 | 1 }
+  | { readonly action: "replaced"; readonly end: number }
   | { readonly action: "clear" };
 
 const scientMarkdownSearchPluginKey = new PluginKey<ScientMarkdownSearchState>(
@@ -39,24 +43,26 @@ export type ScientSearchMatchFilter = (
   match: ScientMarkdownSearchMatch,
 ) => boolean;
 
+/** The matches a search of the document from position `start` on finds. */
 function documentMatches(
   doc: ProseMirrorNode,
   query: string,
   caseSensitive: boolean,
   wholeWord: boolean,
   accepts?: ScientSearchMatchFilter,
-  from = 0,
+  start = 0,
   to = doc.content.size,
 ): ReadonlyArray<ScientMarkdownSearchMatch> {
   if (query.length === 0) return [];
   const matches: ScientMarkdownSearchMatch[] = [];
-  doc.nodesBetween(from, to, (node, position) => {
+  doc.nodesBetween(start, to, (node, position) => {
     // Code is edited by a nested CodeMirror surface. ProseMirror cannot paint
     // or navigate these matches, so counting/replacing them here would lie.
     if (node.type.name === "code_block") return false;
     if (!node.inlineContent) return;
     const text = node.textBetween(0, node.content.size, "\uFFFC", "\uFFFC");
-    for (const match of markdownTextMatches(text, query, caseSensitive, wholeWord)) {
+    const from = Math.max(0, start - position - 1);
+    for (const match of markdownTextMatches(text, query, caseSensitive, wholeWord, from)) {
       const found = { from: position + 1 + match.from, to: position + 1 + match.to };
       if (!accepts || accepts(doc, found)) matches.push(found);
     }
@@ -76,18 +82,22 @@ function decorationsFor(
   doc: ProseMirrorNode,
   matches: ReadonlyArray<ScientMarkdownSearchMatch>,
   activeIndex: number,
+  target: ScientMarkdownSearchMatch | null,
 ): DecorationSet {
   return DecorationSet.create(
     doc,
-    matches.map((match, i) => highlight(match, i === activeIndex)),
+    matches.map((match, i) =>
+      i === activeIndex ? highlight(target!, true) : highlight(match, false),
+    ),
   );
 }
 
 // A closed inline replacement cannot affect any other block's word boundaries or marks.
-// Keep matches in document order and the same numeric active index as a full search.
+// Only the match list is local. The active target follows the same rules as a full search.
 function searchEditedBlock(
   tr: Transaction,
   previous: ScientMarkdownSearchState,
+  resume: number | undefined,
   accepts?: ScientSearchMatchFilter,
 ): ScientMarkdownSearchState | undefined {
   const step = tr.steps[0];
@@ -120,17 +130,20 @@ function searchEditedBlock(
   while (first < old.length && old[first]!.from < from) first++;
   let after = first;
   while (after < old.length && old[after]!.from < end) after++;
-  if (first === after && !local.length && (!delta || after === old.length)) return previous;
   const matches = old.slice(0, first).concat(local);
   for (let i = after; i < old.length; i++) {
     const match = old[i]!;
     matches.push(delta ? { from: match.from + delta, to: match.to + delta } : match);
   }
-  const activeIndex = Math.max(0, Math.min(previous.activeIndex, matches.length - 1));
-  // A change in count can move the active highlight to a different block.
+  const { activeIndex, target } = selectMatch(tr.doc, previous, matches, accepts, resume);
+  // A replacement can leave the active highlight inside a listed match. Rebuild
+  // when that happens or the active match moves between blocks.
   const decorations =
-    matches.length !== old.length
-      ? decorationsFor(tr.doc, matches, activeIndex)
+    matches.length !== old.length ||
+    previous.activeIndex !== activeIndex ||
+    previous.target !== (old[activeIndex] ?? null) ||
+    target !== (matches[activeIndex] ?? null)
+      ? decorationsFor(tr.doc, matches, activeIndex, target)
       : previous.decorations
           .remove(previous.decorations.find(from, end))
           .map(tr.mapping, tr.doc)
@@ -138,27 +151,52 @@ function searchEditedBlock(
             tr.doc,
             local.map((match, i) => highlight(match, first + i === activeIndex)),
           );
-  return { ...previous, activeIndex, matches, decorations };
+  return { ...previous, activeIndex, matches, target, decorations };
+}
+
+type SearchInput = Pick<
+  ScientMarkdownSearchState,
+  "activeIndex" | "caseSensitive" | "query" | "wholeWord"
+>;
+
+/** Resume at `from`, or at the listed index if the old match was deleted or undone. */
+function selectMatch(
+  doc: ProseMirrorNode,
+  input: SearchInput,
+  matches: ReadonlyArray<ScientMarkdownSearchMatch>,
+  accepts?: ScientSearchMatchFilter,
+  from?: number,
+) {
+  const { query, caseSensitive, wholeWord } = input;
+  let activeIndex = Math.max(0, Math.min(input.activeIndex, matches.length - 1));
+  let target = matches[activeIndex];
+  if (from !== undefined) {
+    const listedAfter = (position: number) => matches.findIndex((match) => match.to > position);
+    let next = matches[listedAfter(from)];
+    // One listed from before `from` on, into text a replacement put in, hides the next one.
+    if (next && next.from < from)
+      [next] = documentMatches(doc, query, caseSensitive, wholeWord, accepts, from);
+    target = next ?? matches[0];
+    activeIndex = Math.max(0, next ? listedAfter(next.from) : 0);
+  }
+  return { activeIndex, target: target ?? null };
 }
 
 function configuredState(
   doc: ProseMirrorNode,
-  input: {
-    readonly activeIndex: number;
-    readonly caseSensitive: boolean;
-    readonly query: string;
-    readonly wholeWord: boolean;
-  },
+  input: SearchInput,
   accepts?: ScientSearchMatchFilter,
+  from?: number,
 ): ScientMarkdownSearchState {
-  const matches = documentMatches(doc, input.query, input.caseSensitive, input.wholeWord, accepts);
-  const activeIndex =
-    matches.length === 0 ? 0 : Math.min(Math.max(0, input.activeIndex), matches.length - 1);
+  const { query, caseSensitive, wholeWord } = input;
+  const matches = documentMatches(doc, query, caseSensitive, wholeWord, accepts);
+  const { activeIndex, target } = selectMatch(doc, input, matches, accepts, from);
   return {
     ...input,
     activeIndex,
     matches,
-    decorations: decorationsFor(doc, matches, activeIndex),
+    target,
+    decorations: decorationsFor(doc, matches, activeIndex, target),
   };
 }
 
@@ -210,23 +248,33 @@ export function scientMarkdownSearchPlugin(
           if (transaction.docChanged) {
             return configuredState(transaction.doc, { ...previous, activeIndex }, accepts);
           }
-          if (activeIndex === previous.activeIndex) return previous;
-          const old = previous.matches[previous.activeIndex]!;
-          const next = previous.matches[activeIndex]!;
+          const old = previous.matches[previous.activeIndex];
+          const target = previous.matches[activeIndex];
+          if (!old || !target) return previous;
+          if (activeIndex === previous.activeIndex && previous.target === target) return previous;
           return {
             ...previous,
             activeIndex,
-            decorations: previous.decorations
-              .remove([highlight(old, true), highlight(next, false)])
-              .add(transaction.doc, [highlight(old, false), highlight(next, true)]),
+            target,
+            decorations:
+              previous.target !== old
+                ? decorationsFor(transaction.doc, previous.matches, activeIndex, target)
+                : previous.decorations
+                    .remove([highlight(old, true), highlight(target, false)])
+                    .add(transaction.doc, [highlight(old, false), highlight(target, true)]),
           };
         }
         if (!transaction.docChanged || !previous.query) return previous;
+        // Its number in the list tells where to go on when the match itself was replaced, as in a
+        // block built anew, and after undo, which can bring back the match before it.
+        const kept = previous.target && transaction.mapping.mapResult(previous.target.from);
+        const lost = kept?.deleted || isHistoryTransaction(transaction);
+        const from = meta?.end ?? (lost ? undefined : kept?.pos);
         if (blockLocal) {
-          const result = searchEditedBlock(transaction, previous, accepts);
+          const result = searchEditedBlock(transaction, previous, from, accepts);
           if (result) return result;
         }
-        return configuredState(transaction.doc, previous, accepts);
+        return configuredState(transaction.doc, previous, accepts, from);
       },
     },
     props: {
@@ -255,6 +303,26 @@ export function navigateScientMarkdownSearch(
   } satisfies SearchMeta);
 }
 
+/**
+ * Replaces matches given in document order. The first match after the new text becomes active,
+ * wrapping to the first one, so replacing again never starts with text just inserted.
+ */
+export function replaceScientMarkdownSearchMatches(
+  transaction: Transaction,
+  matches: ReadonlyArray<ScientMarkdownSearchMatch>,
+  replacement: string,
+): Transaction {
+  const last = matches.at(-1);
+  if (!last) return transaction;
+  const priorSteps = transaction.steps.length;
+  for (const match of matches.toReversed())
+    transaction.insertText(replacement, match.from, match.to);
+  return transaction.setMeta(scientMarkdownSearchPluginKey, {
+    action: "replaced",
+    end: transaction.mapping.slice(priorSteps).map(last.to),
+  } satisfies SearchMeta);
+}
+
 export function clearScientMarkdownSearch(transaction: Transaction): Transaction {
   return transaction.setMeta(scientMarkdownSearchPluginKey, {
     action: "clear",
@@ -269,6 +337,7 @@ export function scientMarkdownSearchState(state: EditorState): ScientMarkdownSea
       decorations: DecorationSet.empty,
       matches: [],
       query: "",
+      target: null,
       wholeWord: false,
     }
   );
