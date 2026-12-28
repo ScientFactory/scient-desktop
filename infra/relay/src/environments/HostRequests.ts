@@ -922,6 +922,7 @@ const make = Effect.gen(function* () {
         environmentId: result.environmentId,
         endpoint: result.endpoint,
         endpointRuntime: result.endpointRuntime,
+        ...(result.connect ? { connect: result.connect } : {}),
         environmentCredential: result.environmentCredential,
       };
     },

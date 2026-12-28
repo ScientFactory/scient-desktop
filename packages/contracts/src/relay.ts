@@ -232,6 +232,26 @@ export const RelayManagedEndpointRecoveryResponse = Schema.Struct({
 });
 export type RelayManagedEndpointRecoveryResponse = typeof RelayManagedEndpointRecoveryResponse.Type;
 
+// SCIENT-FORK:START — the host and account remember which installation an action concerns.
+export const ConnectGeneration = Schema.Int.check(Schema.isGreaterThan(0));
+export const ConnectBinding = Schema.Struct({
+  environmentPublicKey: TrimmedNonEmptyString,
+  generation: ConnectGeneration,
+});
+export type ConnectBinding = typeof ConnectBinding.Type;
+export const ConnectCopy = Schema.Literals(["pending", "failed", "stopped"]);
+export const ConnectObservation = Schema.Struct({
+  environmentId: EnvironmentId,
+  ...ConnectBinding.fields,
+});
+export const ConnectOutcome = Schema.Struct({
+  progress: Schema.Literals(["unknown", "changed", "saved", "stopped"]),
+  copy: Schema.optionalKey(ConnectCopy),
+});
+export type ConnectOutcome = typeof ConnectOutcome.Type;
+export const ConnectMaximum = Schema.Struct({ maximum: Schema.Int, retired: Schema.Int });
+// SCIENT-FORK:END
+
 export const RelayLinkProofRequest = Schema.Struct({
   challenge: Schema.String,
   relayIssuer: Schema.String,
@@ -241,6 +261,7 @@ export const RelayLinkProofRequest = Schema.Struct({
 export type RelayLinkProofRequest = typeof RelayLinkProofRequest.Type;
 
 export const RelayEnvironmentConfigRequest = Schema.Struct({
+  connect: Schema.optionalKey(ConnectBinding),
   relayUrl: Schema.String,
   relayIssuer: Schema.optional(Schema.String),
   cloudUserId: Schema.String,
@@ -307,7 +328,24 @@ export const RelayEnvironmentLinkScope = Schema.Literals([
 ]);
 export type RelayEnvironmentLinkScope = typeof RelayEnvironmentLinkScope.Type;
 
+export const CONNECT_REPORT_TYP = "scient-connect-progress+jwt";
+export const ConnectReport = Schema.Struct({
+  ...RelaySignedJwtRegisteredClaims,
+  environmentId: EnvironmentId,
+  environmentPublicKey: TrimmedNonEmptyString,
+  report: Schema.NullOr(
+    Schema.Struct({
+      // Zero retires only pre-upgrade, unnumbered links.
+      through: Schema.Union([Schema.Literal(0), ConnectGeneration]),
+      stopped: Schema.Boolean,
+      copy: ConnectCopy,
+    }),
+  ),
+});
+export type ConnectReport = typeof ConnectReport.Type;
+
 export const RelayEnvironmentLinkProofPayload = Schema.Struct({
+  connectGeneration: Schema.optionalKey(ConnectGeneration),
   ...RelaySignedJwtRegisteredClaims,
   challenge: TrimmedNonEmptyString,
   descriptor: ExecutionEnvironmentDescriptor,
@@ -363,6 +401,7 @@ export const RelayEnvironmentLinkRequest = Schema.Struct({
 export type RelayEnvironmentLinkRequest = typeof RelayEnvironmentLinkRequest.Type;
 
 export const RelayEnvironmentLinkResponse = Schema.Struct({
+  connect: Schema.optionalKey(ConnectBinding),
   ok: Schema.Boolean,
   cloudUserId: TrimmedNonEmptyString,
   environmentId: EnvironmentId,
@@ -663,7 +702,17 @@ export class RelayInternalError extends Schema.TaggedError<RelayInternalError>()
   }
 }
 
+export class RelayLinkChanged extends Schema.TaggedError<RelayLinkChanged>()(
+  "RelayLinkChanged",
+  {
+    code: Schema.Literal("link_changed"),
+    traceId: TrimmedNonEmptyString,
+    message: Schema.String,
+  },
+  { httpApiStatus: 409 },
+) {}
 export const RelayProtectedError = Schema.Union([
+  RelayLinkChanged,
   RelayAuthInvalidError,
   RelayEnvironmentLinkProofExpiredError,
   RelayEnvironmentLinkProofInvalidError,
@@ -734,6 +783,7 @@ export class RelayClientPrincipal extends Context.Service<
 export class RelayEnvironmentPrincipal extends Context.Service<
   RelayEnvironmentPrincipal,
   {
+    readonly credentialId?: string;
     readonly environmentId: string;
     readonly environmentPublicKey: string;
   }
@@ -785,6 +835,7 @@ export class RelayDpopClientAuth extends HttpApiMiddleware.Service<
 }) {}
 
 export const RelayClientEnvironmentRecord = Schema.Struct({
+  connect: Schema.optionalKey(ConnectBinding),
   environmentId: EnvironmentId,
   label: TrimmedNonEmptyString,
   endpoint: RelayManagedEndpoint,
@@ -1129,6 +1180,11 @@ export type RelayMintKeyReadinessResponse = typeof RelayMintKeyReadinessResponse
 
 const RelayMetadataGroup = HttpApiGroup.make("metadata")
   .add(
+    HttpApiEndpoint.post("connectReport", "/v1/environment/connect-report", {
+      payload: Schema.Struct({ proof: TrimmedNonEmptyString }),
+      success: ConnectMaximum,
+      error: RelayAuthAndInternalErrors,
+    }),
     HttpApiEndpoint.get("cloudMintKeys", RELAY_CLOUD_MINT_KEYS_PATH, {
       query: RelayCloudMintKeysQuery,
       success: RelayCloudMintKeysResponse,
@@ -1217,6 +1273,18 @@ const RelayClientGroup = HttpApiGroup.make("client")
       success: RelayListDevicesResponse,
       error: RelayAuthAndInternalErrors,
     }).annotate(OpenApi.Summary, "List registered mobile devices"),
+    HttpApiEndpoint.post("connectOutcome", "/v1/client/connect-outcome", {
+      headers: RelayBearerRequestHeaders,
+      payload: ConnectObservation,
+      success: ConnectOutcome,
+      error: RelayAuthAndInternalErrors,
+    }),
+    HttpApiEndpoint.post("removeObservedLink", "/v1/client/remove-observed-link", {
+      headers: RelayBearerRequestHeaders,
+      payload: ConnectObservation,
+      success: RelayOkResponse,
+      error: RelayAuthAndInternalErrors,
+    }),
     HttpApiEndpoint.post("linkEnvironment", "/v1/client/environment-links", {
       headers: RelayBearerRequestHeaders,
       payload: RelayEnvironmentLinkRequest,
@@ -1237,8 +1305,14 @@ const RelayClientGroup = HttpApiGroup.make("client")
       headers: RelayBearerRequestHeaders,
       params: RelayEnvironmentUnlinkParams,
       success: RelayOkResponse,
-      error: RelayAuthAndInternalErrors,
+      error: [...RelayAuthAndInternalErrors, RelayLinkChanged],
     }).annotate(OpenApi.Summary, "Unlink an environment"),
+    HttpApiEndpoint.post("releaseObservedTunnel", "/v1/client/release-observed-tunnel", {
+      headers: RelayBearerRequestHeaders,
+      payload: ConnectObservation,
+      success: RelayOkResponse,
+      error: RelayAuthAndInternalErrors,
+    }),
     HttpApiEndpoint.delete(
       "releaseEnvironmentTunnel",
       "/v1/client/environment-links/:environmentId/tunnel",

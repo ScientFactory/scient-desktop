@@ -26,6 +26,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as Journal from "../scient/connect/ConnectJournal.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -88,6 +89,7 @@ export class CloudManagedEndpointRuntime extends Context.Service<
       config: RelayManagedEndpointRuntimeConfig | null,
     ) => Effect.Effect<CloudManagedEndpointRuntimeStatus>;
     /** `null` when no connector is running. */
+    readonly verifiedStopped?: Effect.Effect<boolean>;
     readonly inspectConnector: Effect.Effect<ConnectorFacts | null>;
     /** Emits when a connector registers a connection or its readiness changes. */
     readonly readinessChanged: Stream.Stream<void>;
@@ -432,10 +434,24 @@ export const make = Effect.gen(function* () {
   const withRelayClientLog = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     relayClientLog ? Effect.withLogger(effect, relayClientLog) : effect;
 
+  const retiring = new Set<ActiveConnector>();
+  const ownedConnectorsStopped = Effect.gen(function* () {
+    if ((yield* Ref.get(activeRef)) || (yield* Ref.get(desiredConfigRef))) return false;
+    for (const connector of retiring) {
+      if (yield* connector.child.isRunning.pipe(Effect.orElseSucceed(() => true))) return false;
+      retiring.delete(connector);
+    }
+    return true;
+  });
+  const verifiedStopped = Effect.flatMap(ownedConnectorsStopped, (stopped) =>
+    stopped ? relayClientLedger.verifiedEmpty : Effect.succeed(false),
+  );
   const stopActive = Effect.uninterruptible(
     Effect.gen(function* () {
       const active = yield* Ref.getAndSet(activeRef, null);
+      for (let item = active; item; item = yield* Ref.get(item.superseded)) retiring.add(item);
       yield* stopConnector(active);
+      yield* ownedConnectorsStopped;
     }),
   );
 
@@ -444,7 +460,7 @@ export const make = Effect.gen(function* () {
     previous: ActiveConnector | null,
     fallback: ActiveConnector | null,
   ) {
-    if (!previous) return false;
+    if (!previous || (yield* Journal.blocked(secrets))) return false;
     yield* Ref.set(activeRef, previous);
     const previousRunning = yield* previous.child.isRunning.pipe(Effect.orElseSucceed(() => false));
     if (previousRunning) {
@@ -1050,6 +1066,12 @@ export const make = Effect.gen(function* () {
     config,
     superseded = null,
   ) {
+    if (config && (yield* Journal.blocked(secrets))) {
+      yield* Ref.set(desiredConfigRef, null);
+      yield* SubscriptionRef.set(tunnelWanted, false);
+      yield* stopActive;
+      return { status: "disabled" };
+    }
     if (!config || config.providerKind !== "cloudflare_tunnel") {
       yield* stopActive;
       return config
@@ -1245,7 +1267,8 @@ export const make = Effect.gen(function* () {
     (requested: RelayManagedEndpointRuntimeConfig | null) =>
       reconcileSemaphore.withPermits(1)(
         Effect.gen(function* () {
-          const config = connectAllowed ? requested : null;
+          const config =
+            connectAllowed && requested && !(yield* Journal.blocked(secrets)) ? requested : null;
           // Keep backoff when recovery returns the same tunnel/token, or every recovery respawns a crash loop.
           const desired = yield* Ref.get(desiredConfigRef);
           const unchanged =
@@ -1330,6 +1353,7 @@ export const make = Effect.gen(function* () {
 
   const runtime = CloudManagedEndpointRuntime.of({
     applyConfig,
+    verifiedStopped,
     inspectConnector,
     readinessChanged: Stream.fromQueue(readinessChanges),
     recoveryRequests: Stream.fromQueue(recoveryRequests).pipe(

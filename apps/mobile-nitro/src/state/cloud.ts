@@ -81,8 +81,11 @@ export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRun
   label: "nitro:cloud:deregister-environment",
   concurrency: {
     mode: "serial",
-    key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
-      input.accountId,
+    key: (input: {
+      readonly accountId: string;
+      readonly environmentId: EnvironmentId;
+      readonly connect?: import("@t3tools/contracts/relay").ConnectBinding;
+    }) => input.accountId,
   },
   execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
 });

@@ -231,11 +231,23 @@ export const deregisterManagedRelayEnvironment = Effect.fn(
   "clientRuntime.managedRelaySession.deregisterEnvironment",
 )(function* (
   registry: AtomRegistry.AtomRegistry,
-  input: { readonly accountId: string; readonly environmentId: EnvironmentId },
+  input: {
+    readonly accountId: string;
+    readonly environmentId: EnvironmentId;
+    readonly connect?: import("@t3tools/contracts/relay").ConnectBinding;
+  },
 ) {
   const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "deregister");
   const relay = yield* ManagedRelay.ManagedRelayClient;
-  yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
+  const result = yield* relay.unlinkEnvironment({
+    clerkToken,
+    environmentId: input.environmentId,
+    ...(input.connect ? { connect: input.connect } : {}),
+  });
+  if (input.connect && !result.ok)
+    return yield* new ManagedRelaySessionError(
+      translatableMessage(msg("Settings changed. Check the current computer before removing it.")),
+    );
 });
 
 /** Returns the T3 Chat page URL where the signed-in user confirms the link. */

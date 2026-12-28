@@ -15,6 +15,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
 import * as TestConsole from "effect/testing/TestConsole";
 // SCIENT-FORK:START — Scient Accounts: the unlink held behind the relay's turn.
+import * as Journal from "../scient/connect/ConnectJournal.ts";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 // SCIENT-FORK:END
@@ -76,6 +77,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         // SCIENT-FORK:START — Scient Accounts: a running server that fails to unlink keeps its link.
         /** A stored link, and whether the running server fails to unlink it. */
         readonly failUnlink?: boolean;
+        readonly hostReporting?: boolean;
         /** The running server answers its unlink only once released, as behind the relay's turn. */
         readonly slowUnlink?: { readonly arrived: () => void; readonly released: Promise<void> };
         // SCIENT-FORK:END
@@ -89,6 +91,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             const listening = NodeHttp.createServer((request, response) => {
               requests.push(`${request.method} ${request.url}`);
               // SCIENT-FORK:START — Scient Accounts: a running server that fails to unlink.
+              if (options?.hostReporting && request.url === "/api/connect/disconnect-host") {
+                response.writeHead(200, { "content-type": "application/json" });
+                response.end(
+                  JSON.stringify({ ok: true, hostReporting: true, endpointRuntimeStatus: null }),
+                );
+                return;
+              }
               if (options?.failUnlink && request.url === "/api/connect/unlink") {
                 response.writeHead(500, { "content-type": "application/json" });
                 response.end("{}");
@@ -126,6 +135,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           state: { ...state, pid: recordedPid },
         });
         // SCIENT-FORK:START — Scient Accounts: a stored link the unlink may or may not clear.
+        if (options?.hostReporting) {
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/scient-connect-decisions-v1.bin`,
+            JSON.stringify(Journal.empty),
+          );
+        }
         if (options?.failUnlink !== undefined) {
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
           yield* fs.writeFileString(
@@ -182,6 +198,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     const deadPid = 4_194_305;
 
     // SCIENT-FORK:START — Scient Accounts: a running server that fails to unlink keeps its link.
+    it.effect("leaves relay retirement to a desktop reporting shutdown", () =>
+      Effect.gen(function* () {
+        const { requests, printed, warnings } = yield* runConnect(process.pid, "unlink", {
+          hostReporting: true,
+        });
+        assert.include(requests, "POST /api/connect/disconnect-host");
+        assert.include(printed, "The desktop will report shutdown to the relay.");
+        assert.deepEqual(warnings, []);
+      }),
+    );
+
     it.effect("leaves the clear to the running server's own unlink", () =>
       Effect.gen(function* () {
         const { requests, linkKept } = yield* runConnect(process.pid, "unlink", {

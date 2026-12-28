@@ -77,6 +77,7 @@ import { scientOverleafHttpApiLayer } from "./overleaf/http.ts";
 import { scientCloudHttpApiLayer } from "./cloud/http.ts";
 import * as CloudApi from "./cloud/CloudApi.ts";
 import * as CloudSync from "./cloud/CloudSync.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CloudSyncSourceLive from "./cloud/CloudSyncSourceLive.ts";
 import * as CloudSyncState from "./cloud/CloudSyncState.ts";
 import * as ConversationExtras from "./cloud/ConversationExtras.ts";
@@ -165,6 +166,7 @@ export function makeScientRouteServices<
     Layer.provide(PersistenceLayerLive),
   );
   const ScientCloudLive = ScientCloud.layer.pipe(
+    Layer.provide(ServerSecretStore.layer),
     Layer.provide(
       TakeOverImport.layer.pipe(
         Layer.provide(ConversationImportStagingLive),
@@ -172,7 +174,12 @@ export function makeScientRouteServices<
       ),
     ),
     Layer.provide(ShareBuilder.layer),
-    Layer.provide(CloudSync.layer.pipe(Layer.provide(CloudSyncSourceLive.layer))),
+    Layer.provide(
+      CloudSync.layer.pipe(
+        Layer.provide(CloudSyncSourceLive.layer),
+        Layer.provide(ServerSecretStore.layer),
+      ),
+    ),
     Layer.provide(ConversationSnapshotServiceLive),
     Layer.provide(ConversationExtras.layer),
     Layer.provide(CloudApi.layer),

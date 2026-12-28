@@ -20,6 +20,14 @@ import {
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+// SCIENT-FORK:START
+import {
+  shutdownNotices,
+  describeShutdown,
+  createScientConnectHost,
+  createScientConnectReconcile,
+} from "@t3tools/client-runtime/scient-connect-host";
+// SCIENT-FORK:END
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -45,6 +53,8 @@ import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
+// SCIENT-FORK: a computer that manages itself keeps its own switch, which phones show and turn off.
+const scientConnectHost = createScientConnectHost(connectionAtomRuntime);
 
 const settingsAtom = createAccessSettingsAtom({
   accessEnvironmentsAtom,
@@ -53,6 +63,12 @@ const settingsAtom = createAccessSettingsAtom({
   linkStateAtom,
   relayDiscoveryAtom: relayEnvironmentDiscovery.stateValueAtom,
   cloudConfigured: () => true,
+  // SCIENT-FORK:START
+  admissionAtom: scientConnectHost.admissionAtom,
+  switchedOnAtom: scientConnectHost.switchedOnAtom,
+  hostTurnsOn: true,
+  canTurnOffAtom: scientConnectHost.turnOff.permissionAtom,
+  // SCIENT-FORK:END
 });
 
 const {
@@ -68,6 +84,7 @@ const {
     "nitro",
     Effect.sync(() => ({ relayUrl: RELAY_URL, m: mNow, prepareTunnel: requireRelayClient(mNow) })),
   ),
+  reconcile: createScientConnectReconcile(appAtomRegistry, scientConnectHost), // SCIENT-FORK
   updateSettings: serverEnvironment.updateSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
   onTunnelsChanged: () => {
@@ -93,10 +110,14 @@ export function AccessSettingsSection(props: {
   const m = useMessages();
   const theme = useTheme();
   const all = useAtomValue(settingsAtom);
+  const notices = useAtomValue(shutdownNotices);
   const focused = useIsFocused();
   // Other clients can change a link while this page is covered.
   useEffect(() => {
-    if (focused) refreshLinks();
+    if (focused) {
+      refreshLinks();
+      for (const notice of appAtomRegistry.get(shutdownNotices)) void notice.check();
+    }
   }, [focused]);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const settings = all.filter(({ environment }) =>
@@ -104,11 +125,28 @@ export function AccessSettingsSection(props: {
   );
   return (
     <GroupedSection separated title={m(msg("Settings"))}>
+      {notices.map((notice) => {
+        const { title, detail, canCheck } = describeShutdown(notice, m);
+        return (
+          <MatrixListRow
+            key={notice.environmentId}
+            title={title}
+            note={detail ? { tone: "muted", text: detail } : null}
+            {...(canCheck
+              ? { action: m(msg("Check again")), onPress: () => void notice.check() }
+              : {})}
+          />
+        );
+      })}
       {ACCESS_SETTINGS.map(({ id, label, description }) => {
         const account = id === "tunnel" || id === "activity" || id === "webhooks";
         const presence = accessSettingPresence(id, settings);
         if (presence === "hidden") return null;
-        if (account && !signedIn) {
+        if (
+          account &&
+          !signedIn &&
+          !(id === "tunnel" && settings.some((e) => e.switchedOn === true))
+        ) {
           return id === "tunnel" ? (
             <MatrixListRow
               key={id}
@@ -124,7 +162,11 @@ export function AccessSettingsSection(props: {
           <AccessSwitch
             key={id}
             id={id}
-            label={m(label)}
+            label={
+              id === "tunnel" && settings.some((e) => typeof e.switchedOn === "boolean")
+                ? "Scient Connect"
+                : m(label)
+            }
             description={presence === "checking" ? m(msg("Checking…")) : m(description)}
             settings={settings}
           />
@@ -198,7 +240,7 @@ function AccessSwitch(props: {
   const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    const outcome = await saveSwitch(id, environments, on, mNow);
+    const outcome = await saveSwitch(id, environments, on, mNow, settings);
     const failure = environmentWriteFailure(outcome, mNow);
     if (failure === null) return;
     const pressed = await showAlert(failure.title, failure.message, [

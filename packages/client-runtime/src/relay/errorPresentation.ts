@@ -47,6 +47,8 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
         case "not_authorized":
           return [msg("Relay rejected the authenticated request.")];
       }
+    case "RelayLinkChanged":
+      return [msg("Settings changed. Check the current computer before removing it.")];
     case "RelayEnvironmentLinkProofExpiredError":
       return [msg("Relay rejected an expired environment link proof.")];
     case "RelayEnvironmentLinkProofInvalidError":

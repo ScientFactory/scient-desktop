@@ -1,3 +1,4 @@
+import { shutdownNotices, describeShutdown } from "@t3tools/client-runtime/scient-connect-host";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type AccessEnvironment,
@@ -34,6 +35,8 @@ import { refreshManagedTunnelUsage } from "../../cloud/managedRelayState";
 // SCIENT-FORK:START — scient/connect, and the phone-app switch.
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import {
+  canTurnOffAtom,
+  connectAdmissionAtom,
   createScientConnectReconcile,
   scientConnectSwitchedOnAtom,
 } from "../../scient/connect/connectHost";
@@ -77,6 +80,8 @@ const settingsAtom = createAccessSettingsAtom({
   cloudConfigured: hasCloudPublicConfig,
   // SCIENT-FORK:START
   activityHidden: !SCIENT_DESKTOP_IDENTITY.mobileAppEnabled,
+  canTurnOffAtom,
+  admissionAtom: connectAdmissionAtom,
   switchedOnAtom: scientConnectSwitchedOnAtom,
   // SCIENT-FORK:END
 });
@@ -117,9 +122,16 @@ export function AccessSettingsSection() {
   const m = useMessages();
   const setting = useSearchableSetting();
   const settings = useAtomValue(settingsAtom);
+  const notices = useAtomValue(shutdownNotices);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const [showsPermissions, setShowsPermissions] = useState(false);
-  useLiveRefresh(refreshLinks, { key: "access-settings", intervalMs: null, refreshOnShow: true });
+  useLiveRefresh(
+    () => {
+      refreshLinks();
+      for (const notice of appAtomRegistry.get(shutdownNotices)) void notice.check();
+    },
+    { key: "access-settings", intervalMs: null, refreshOnShow: true },
+  );
   const environments = settings.map(({ environment }) => environment);
   const summary = permissionsSummary(environments);
   const descriptions: Record<AccessSettingId, string> = {
@@ -131,6 +143,28 @@ export function AccessSettingsSection() {
   };
   return (
     <>
+      {notices.map((notice) => {
+        const { title, detail, canCheck } = describeShutdown(notice, m);
+        return (
+          <div
+            role="status"
+            key={notice.environmentId}
+            className="flex items-center justify-between gap-3 py-2 text-sm"
+          >
+            <div>
+              {title}
+              {detail && <div className="text-muted-foreground">{detail}</div>}
+            </div>
+            {canCheck && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void notice.check()}
+              >{gt`Check again`}</Button>
+            )}
+          </div>
+        );
+      })}
       {environments.length === 0 ? null : (
         <SettingsSection
           id={ACCESS_SETTINGS_SECTION_ID}
@@ -141,7 +175,12 @@ export function AccessSettingsSection() {
             const { title } = setting(SEARCH_IDS[id]);
             const presence = accessSettingPresence(id, settings);
             if (presence === "hidden") return null;
-            if (id !== "approval" && id !== "preview" && !signedIn) {
+            if (
+              id !== "approval" &&
+              id !== "preview" &&
+              !signedIn &&
+              !(id === "tunnel" && settings.some((e) => e.switchedOn === true))
+            ) {
               return id === "tunnel" ? (
                 <SettingsRow
                   key={id}
@@ -293,7 +332,7 @@ function AccessSwitch(props: {
   const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    const outcome = await saveSwitch(id, environments, on, m);
+    const outcome = await saveSwitch(id, environments, on, m, settings);
     const failure = environmentWriteFailure(outcome, m);
     if (failure === null) return;
     toastManager.add(

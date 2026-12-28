@@ -1,11 +1,12 @@
+import * as SecureRandom from "effect/crypto/SecureRandom";
 /**
  * Scient Connect on the desktop's own computer. Lending a sign-in links this computer, so only the
  * desktop app's own session may; any session allowed to manage Scient Connect may turn it off.
  */
 import { AuthRelayWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
-import type {
+import {
   ScientConnectHostSaveError,
-  ScientConnectHostStatus,
+  type ScientConnectHostStatus,
 } from "@t3tools/contracts/scient/connectHost";
 import { WS_METHODS, WsServerManagementRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
@@ -39,8 +40,10 @@ export const makeScientConnectRpcHandlers = ({
 }: Pick<ScientRpcObservers, "observeRpcEffect" | "observeRpcStream"> & {
   /** Who authenticated this WebSocket connection. */
   readonly sessionSubject: string;
-}) =>
-  ({
+}) => {
+  // Bound to this socket. A delayed command cannot follow a phone onto its next connection.
+  const admission = SecureRandom.uuidV4Unsafe();
+  return {
     [WS_METHODS.scientConnectStatus]: (_input) =>
       observeRpcStream(
         WS_METHODS.scientConnectStatus,
@@ -49,7 +52,18 @@ export const makeScientConnectRpcHandlers = ({
             Effect.map(
               Option.match({
                 onNone: () => Stream.make(UNMANAGED),
-                onSome: (host) => host.status,
+                onSome: (host) =>
+                  host.status.pipe(
+                    Stream.map((status) =>
+                      !status.managed
+                        ? status
+                        : {
+                            ...status,
+                            admission,
+                            mayTurnOn: sessionSubject === "desktop-bootstrap",
+                          },
+                    ),
+                  ),
               }),
             ),
           ),
@@ -75,12 +89,20 @@ export const makeScientConnectRpcHandlers = ({
     [WS_METHODS.scientConnectTurnOff]: (input) =>
       observeRpcEffect(
         WS_METHODS.scientConnectTurnOff,
-        withHost((host) => host.turnOff(input), UNMANAGED),
+        (input.admission !== undefined && input.admission !== admission) ||
+          (sessionSubject !== "desktop-bootstrap" && (!input.expected || !input.admission))
+          ? Effect.fail(
+              new ScientConnectHostSaveError({
+                message: "Connect to the computer again and check its current settings.",
+              }),
+            )
+          : withHost((host) => host.turnOff(input), UNMANAGED),
         { "rpc.aggregate": "cloud" },
       ),
-  }) satisfies ScientRpcHandlerSubset<
+  } satisfies ScientRpcHandlerSubset<
     typeof WsServerManagementRpcGroup,
     | typeof WS_METHODS.scientConnectStatus
     | typeof WS_METHODS.scientConnectAuthorize
     | typeof WS_METHODS.scientConnectTurnOff
   >;
+};

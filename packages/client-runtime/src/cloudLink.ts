@@ -251,6 +251,8 @@ const checkCloudReachability = Effect.fn("linkEnvironment.checkCloudReachability
 const updateCloudPreferences = Effect.fn("linkEnvironment.updateCloudPreferences")(
   function* (input: {
     readonly target: CloudLinkTarget;
+    readonly expected?: import("@t3tools/contracts/relay").ConnectBinding;
+    readonly field?: "activity" | "webhooks";
     readonly publishAgentActivity: boolean;
     readonly holdWebhooksWhileOffline?: boolean;
   }) {
@@ -277,6 +279,7 @@ export const unlinkEnvironmentFromCloud = Effect.fn("linkEnvironment.unlinkEnvir
     input: {
       readonly target: CloudLinkTarget;
       readonly clerkToken: string | null;
+      readonly connect?: import("@t3tools/contracts/relay").ConnectBinding;
       /** This client reaches the environment through the tunnel that goes away. */
       readonly throughTunnel?: boolean;
     },
@@ -313,6 +316,7 @@ export const unlinkEnvironmentFromCloud = Effect.fn("linkEnvironment.unlinkEnvir
         .unlinkEnvironment({
           clerkToken: input.clerkToken,
           environmentId: input.target.environmentId,
+          ...(input.connect ? { connect: input.connect } : {}),
         })
         .pipe(
           Effect.mapError(
@@ -435,6 +439,7 @@ const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud
           headers,
           payload: {
             relayUrl,
+            ...(link.connect ? { connect: link.connect } : {}),
             relayIssuer: link.relayIssuer,
             cloudUserId: link.cloudUserId,
             environmentCredential: link.environmentCredential,
@@ -543,13 +548,16 @@ export function createCloudLinkCommands<R, E>(
 }
 
 export interface CloudLinkDesiredState {
+  readonly operation?: "onboard" | "on" | "off" | "activity" | "webhooks";
+  readonly computer?: string;
+  readonly observedAdmission?: string;
   readonly managedTunnel: boolean;
   readonly publish: boolean;
   readonly holdWebhooksWhileOffline?: boolean;
 }
 
 export type CloudLinkChange =
-  | { readonly kind: "saved" | "interrupted" }
+  | { readonly kind: "saved" | "interrupted" | "tracking" }
   /** The account has no tunnel left. */
   | { readonly kind: "tunnel-limit"; readonly maxTunnels: number }
   | {
@@ -638,6 +646,7 @@ export async function reconcileCloudLink(
 
   if (!canManageLink()) return refused(noPermission);
   if (wantsLink && client.readState() === null) return refused(unread);
+  const observed = client.readState()?.connect;
   const token = await settlePromise(client.readClerkToken);
   if (!canManageLink()) return refused(noPermission);
 
@@ -645,6 +654,7 @@ export async function reconcileCloudLink(
   if (!wantsLink) {
     // Unlink needs no relay token; failed token reads must still allow it.
     const unlinked = await client.unlink({
+      ...(observed ? { connect: observed } : {}),
       target,
       clerkToken: token._tag === "Success" ? (token.value ?? null) : null,
       ...(input.throughTunnel === true ? { throughTunnel: true } : {}),
@@ -714,7 +724,17 @@ export async function reconcileCloudLink(
       client.refreshState();
       return refused(canManageLink() ? unread : noPermission);
     }
+    const installed = client.readState()?.connect;
     const saved = await client.updatePreferences({
+      ...(installed
+        ? {
+            expected: installed,
+            field:
+              desired.holdWebhooksWhileOffline === undefined
+                ? ("activity" as const)
+                : ("webhooks" as const),
+          }
+        : {}),
       target,
       publishAgentActivity: desired.publish,
       ...(desired.holdWebhooksWhileOffline === undefined
@@ -737,6 +757,7 @@ export async function reconcileCloudLink(
 /** Why a change didn't happen, or null when it did. */
 export function cloudLinkChangeFailure(change: CloudLinkChange, resolve: M): string | null {
   switch (change.kind) {
+    case "tracking":
     case "saved":
       return null;
     case "interrupted":

@@ -7,6 +7,7 @@
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
+import { ConnectBinding, ConnectCopy } from "../relay.ts";
 import { EnvironmentAuthorizationError } from "../auth.ts";
 import { RelayClientInstallProgressStageSchema } from "../relayClient.ts";
 
@@ -40,6 +41,12 @@ export const ScientConnectHostStatus = Schema.Struct({
    * command line manages, or no Scient Connect in this build); clients then keep T3's controls.
    */
   managed: Schema.Boolean,
+  admission: Schema.optionalKey(Schema.String),
+  mayTurnOn: Schema.optionalKey(Schema.Boolean),
+  connect: Schema.optionalKey(ConnectBinding),
+  shutdown: Schema.optionalKey(Schema.Literals(["saved", "stopped", "failed"])),
+  copy: Schema.optionalKey(ConnectCopy),
+  reported: Schema.optionalKey(Schema.Boolean),
   /** The person turned Scient Connect off on this computer. */
   off: Schema.Boolean,
   phase: Schema.Literals([
@@ -82,9 +89,13 @@ export class ScientConnectHostSaveError extends Schema.TaggedError<ScientConnect
 ) {}
 
 export const ScientConnectHostTurnOffInput = Schema.Struct({
+  admission: Schema.optionalKey(Schema.String),
+  expected: Schema.optionalKey(ConnectBinding),
   /** A relay token, when signed in, to remove this computer from the account too. Not stored. */
   token: Schema.optionalKey(Schema.String),
 });
+
+export type ScientConnectHostTurnOffInput = typeof ScientConnectHostTurnOffInput.Type;
 
 /** Spread into rpc.ts WS_METHODS. */
 export const SCIENT_CONNECT_HOST_WS_METHODS = {

@@ -79,6 +79,11 @@ describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform)
         expect(isAlive(orphan.pid)).toBe(false);
         expect(isAlive(adopted.pid)).toBe(true);
         expect(yield* entryNames(stateDir)).toEqual([`${adopted.pid}.json`]);
+        // SCIENT-FORK:START — shutdown must account for a connector owned by a live server.
+        expect(yield* restarted.verifiedEmpty).toBe(false);
+        yield* adopted.kill;
+        expect(yield* restarted.verifiedEmpty).toBe(true);
+        // SCIENT-FORK:END
       }),
     ),
   );

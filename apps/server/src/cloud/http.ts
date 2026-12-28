@@ -15,6 +15,7 @@ import {
   EnvironmentHttpUnauthorizedError,
 } from "@t3tools/contracts/environmentConnectHttp";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
+import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 // SCIENT-FORK:START — scient/connect
 import * as Option from "effect/Option";
@@ -159,6 +160,7 @@ export const layer = HttpApiBuilder.group(
         .handle("relayConfig", () => cloudIntegrationDisabled())
         .handle("linkState", () => cloudIntegrationDisabled())
         .handle("checkReachability", () => cloudIntegrationDisabled())
+        .handle("disconnectHost", () => cloudIntegrationDisabled())
         .handle("unlink", () => cloudIntegrationDisabled())
         .handle("dropRevokedLink", () => cloudIntegrationDisabled())
         .handle("preferences", () => cloudIntegrationDisabled())
@@ -172,7 +174,7 @@ export const layer = HttpApiBuilder.group(
     const cloudLink = yield* CloudLink.CloudLink;
     const reachability = yield* ConnectReachability.ConnectReachability;
     // SCIENT-FORK:START — a computer turned off in Scient Connect takes no late links.
-    // Serialized with Off, so a link that started before Off cannot finish after it.
+    // The journal rechecks admission at reservation and installation.
     const connectHost = yield* Effect.serviceOption(ScientConnectHost);
     const applyWhileOn = <A, E, R>(apply: Effect.Effect<A, E, R>) =>
       connectHost._tag === "None"
@@ -241,9 +243,45 @@ export const layer = HttpApiBuilder.group(
         .handle("checkReachability", () =>
           requireEnvironmentScope(AuthRelayReadScope).pipe(Effect.andThen(reachability.check)),
         )
+        .handle("disconnectHost", () =>
+          Effect.gen(function* () {
+            const caller = yield* requireEnvironmentScope(AuthRelayWriteScope);
+            if (caller.subject !== "cli")
+              return yield* new EnvironmentHttpConflictError({
+                message: "Use the local Scient CLI to disconnect this host.",
+              });
+            if (Option.isSome(connectHost)) {
+              const status = yield* connectHost.value
+                .turnOff({})
+                .pipe(
+                  Effect.mapError((e) => new EnvironmentHttpConflictError({ message: e.message })),
+                );
+              if (status.managed)
+                return {
+                  ok: true,
+                  hostReporting: true,
+                  endpointRuntimeStatus: {
+                    status: status.shutdown === "stopped" ? "disabled" : "stopping",
+                  },
+                };
+            }
+            return yield* toHttpError(cloudLink.unlink()).pipe(Effect.tap(() => stopCloudCopy));
+          }),
+        )
         .handle("unlink", () =>
           requireEnvironmentScope(AuthRelayWriteScope).pipe(
-            Effect.andThen(toHttpError(cloudLink.unlink())),
+            Effect.andThen(
+              Effect.gen(function* () {
+                if (Option.isSome(connectHost)) {
+                  const status = yield* connectHost.value.status.pipe(Stream.runHead);
+                  if (Option.isSome(status) && status.value.managed)
+                    return yield* new EnvironmentHttpConflictError({
+                      message: "Update Scient or turn off Scient Connect on the computer.",
+                    });
+                }
+                return yield* toHttpError(cloudLink.unlink());
+              }),
+            ),
             // SCIENT-FORK:START
             Effect.tap(() => stopCloudCopy),
             // SCIENT-FORK:END
@@ -259,7 +297,19 @@ export const layer = HttpApiBuilder.group(
         // SCIENT-FORK:END
         .handle("preferences", ({ payload }) =>
           requireEnvironmentScope(AuthRelayWriteScope).pipe(
-            Effect.andThen(toHttpError(cloudLink.updatePreferences(payload))),
+            Effect.andThen(
+              Effect.gen(function* () {
+                if (!payload.field && Option.isSome(connectHost)) {
+                  const current = yield* connectHost.value.status.pipe(Stream.runHead);
+                  if (Option.isSome(current) && current.value.managed)
+                    return yield* new EnvironmentHttpConflictError({
+                      message:
+                        "Update Scient before changing Agent activity or webhook settings on this computer.",
+                    });
+                }
+                return yield* toHttpError(cloudLink.updatePreferences(payload));
+              }),
+            ),
           ),
         )
         .handle("liveActivityPreference", ({ payload }) =>

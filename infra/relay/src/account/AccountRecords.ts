@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 import * as RelayDb from "../db.ts";
+import { deleteExpiredOperations, requireIdleAccount } from "../environments/ConnectOrdering.ts";
 import {
   relayAgentActivityRows,
   relayDeliveryAttempts,
@@ -62,6 +63,7 @@ export const accountRecordDeletions = (userId: string): ReadonlyArray<SQL> => {
         and other.environment_public_key = ${table.environmentPublicKey}
     )`;
   return [
+    deleteExpiredOperations(userId),
     sql`delete from ${relayAgentActivityRows} where ${ownedEnvironmentKey(relayAgentActivityRows)}`,
     sql`delete from ${relayEnvironmentCredentials} where ${ownedEnvironmentKey(relayEnvironmentCredentials)}`,
     sql`delete from ${relayDeliveryAttempts}
@@ -137,6 +139,7 @@ export const make = Effect.gen(function* () {
         for (const statement of accountRecordDeletions(input.userId)) {
           yield* db.execute(statement).pipe(Effect.mapError(deleteFailed));
         }
+        yield* requireIdleAccount(db, input.userId).pipe(Effect.mapError(deleteFailed));
       });
       // Statements map their own errors; a SqlError left here comes from the transaction itself.
       return yield* db.$client

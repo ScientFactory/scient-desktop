@@ -100,6 +100,10 @@ export interface AccessSettingsEnvironment {
   // SCIENT-FORK: the choice kept by a server that sets up Scient Connect itself, On while it still
   // connects, or "pending" until it answers. Absent where clients link the environment.
   readonly switchedOn?: boolean | "pending" | undefined;
+  // SCIENT-FORK: such a server takes no sign-in from this client, so it can't turn it on.
+  readonly hostTurnsOn?: boolean;
+  readonly mayTurnOff?: boolean;
+  readonly admission?: string | undefined;
 }
 
 /**
@@ -186,8 +190,11 @@ export function createAccessSettingsAtom(input: {
   }>;
   /** False in a build without T3 Connect. */
   readonly cloudConfigured: () => boolean;
-  // SCIENT-FORK:START — see `activityHidden` and `switchedOn`.
+  // SCIENT-FORK:START — see `activityHidden`, `hostTurnsOn` and `switchedOn`.
   readonly activityHidden?: boolean;
+  readonly hostTurnsOn?: boolean;
+  readonly admissionAtom?: (environmentId: EnvironmentId) => Atom.Atom<string | undefined>;
+  readonly canTurnOffAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
   readonly switchedOnAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AccessSettingsEnvironment["switchedOn"]>;
@@ -228,6 +235,13 @@ export function createAccessSettingsAtom(input: {
             ),
             // SCIENT-FORK:START
             ...(input.activityHidden ? { activityHidden: true } : {}),
+            ...(input.hostTurnsOn ? { hostTurnsOn: true } : {}),
+            ...(result && input.admissionAtom
+              ? { admission: get(input.admissionAtom(environmentId)) }
+              : {}),
+            ...(input.canTurnOffAtom
+              ? { mayTurnOff: get(input.canTurnOffAtom(environmentId)) }
+              : {}),
             switchedOn,
             // SCIENT-FORK:END
           },
@@ -251,6 +265,16 @@ const policyLock = (
 
 const NOT_YOURS = msg("You don't have permission");
 const HOST_ONLY = msg("Turn it on at the computer");
+
+// SCIENT-FORK:START — whether this client can link the environment, or turn it on where it links itself.
+const canLink = ({ environment, hostTurnsOn, switchedOn }: AccessSettingsEnvironment): boolean =>
+  environment.scopes?.includes(AuthRelayConfigureScope) === true &&
+  !(hostTurnsOn && typeof switchedOn === "boolean");
+
+// A server that links itself removes the whole link when it is turned off, publishing included.
+const offEndsPublishing = ({ activityHidden, switchedOn }: AccessSettingsEnvironment): boolean =>
+  activityHidden === true || typeof switchedOn === "boolean";
+// SCIENT-FORK:END
 
 /**
  * An environment's value for a switch, or null where the switch means nothing: an older server
@@ -295,13 +319,14 @@ function reportedTarget(
   const tunnel = isManagedTunnelActive(link, relayProviderKind);
   // SCIENT-FORK:START
   if (id === "activity" && input.activityHidden) return null;
-  if (id === "tunnel" && input.switchedOn === "pending") return null;
+  if ((id === "tunnel" || id === "activity") && input.switchedOn === "pending") return null;
   const publish = link.publishAgentActivity && !(id === "tunnel" && input.activityHidden);
+  if ((id === "activity" || id === "webhooks") && input.switchedOn === false) return null;
   // SCIENT-FORK:END
   const relay = scopes.includes(AuthRelayWriteScope) ? null : NOT_YOURS;
   // Only a session with the relay configuration permission can link, and phones rarely have it.
   const relinks = (desired: { readonly managedTunnel: boolean; readonly publish: boolean }) =>
-    !scopes.includes(AuthRelayConfigureScope) &&
+    !canLink(input) && // SCIENT-FORK
     cloudChangeReplacesLink(link, relayProviderKind, desired);
   switch (id) {
     case "approval": {
@@ -319,10 +344,20 @@ function reportedTarget(
         environment,
         on: typeof input.switchedOn === "boolean" ? input.switchedOn : tunnel, // SCIENT-FORK
         blocked: {
-          on: denied ?? relay ?? (relinks({ managedTunnel: true, publish }) ? HOST_ONLY : null),
+          on:
+            denied ??
+            relay ??
+            // SCIENT-FORK: Off can leave a link behind, which is still no way to turn it on from here.
+            ((input.hostTurnsOn && input.switchedOn === false) ||
+            relinks({ managedTunnel: true, publish })
+              ? HOST_ONLY
+              : null),
           // Keeping activity on means a new link, which can't be finished through the old tunnel.
           off:
             relay ??
+            (input.mayTurnOff === false && typeof input.switchedOn === "boolean"
+              ? NOT_YOURS
+              : null) ??
             (publish && denied !== null
               ? denied
               : publish &&
@@ -371,9 +406,29 @@ export function tunnelOffQuestion(
   const names = (list: ReadonlyArray<AccessSettingsEnvironment>) =>
     list.map(({ environment }) => environment.label).join(", ");
   const lost = environments.filter(({ connection }) => connection.needsTunnel);
-  const final = environments.filter(
-    ({ environment }) => !environment.scopes?.includes(AuthRelayConfigureScope),
-  );
+  const managed = environments.filter((e) => typeof e.switchedOn === "boolean");
+  if (managed.length && managed.length === environments.length) {
+    const copying = managed.filter((e) => e.config?.settings.scientCloudSyncEnabled === true);
+    const computer = names(managed);
+    return {
+      title: resolve(msg`Turn off Scient Connect on ${{ computer }}?`),
+      message: [
+        ...(lost.length
+          ? [resolve(msg`This device will disconnect from ${{ computer: names(lost) }}.`)]
+          : []),
+        ...(copying.length
+          ? [
+              resolve(
+                msg`New cloud copies from ${{ computer: names(copying) }} will stop. Existing copies will stay.`,
+              ),
+            ]
+          : []),
+        resolve(msg`To reconnect through Scient Connect, turn it back on at ${{ computer }}.`),
+      ].join(" "),
+      confirm: resolve(msg("Turn off")),
+    };
+  }
+  const final = environments.filter((entry) => !canLink(entry)); // SCIENT-FORK
   if (lost.length === 0 && final.length === 0) return null;
   return {
     title: resolve(msg("Turn off the managed tunnel?")),
@@ -502,7 +557,9 @@ export function createAccessSettingWriter(app: {
     on: boolean,
     resolve: M,
   ) =>
-    id === "approval" || id === "preview"
+    id === "approval" ||
+    id === "preview" ||
+    typeof read(environment.environmentId)?.switchedOn === "boolean"
       ? writeNow(id, environment, on, resolve)
       : withFreshLink(environment.environmentId, () => writeNow(id, environment, on, resolve));
   const writeNow = async (
@@ -543,12 +600,22 @@ export function createAccessSettingWriter(app: {
       {
         environmentId,
         desired: {
-          managedTunnel: id === "tunnel" ? on : isManagedTunnelActive(link, relayProviderKind),
+          ...(current.admission ? { observedAdmission: current.admission } : {}),
+          computer: label,
+          operation: id === "tunnel" ? (on ? "on" : "off") : id,
+          managedTunnel:
+            id === "tunnel"
+              ? on
+              : // SCIENT-FORK: a server that links itself takes Off for the person's choice.
+                typeof current.switchedOn === "boolean"
+                ? current.switchedOn
+                : isManagedTunnelActive(link, relayProviderKind),
           publish:
             id === "activity"
               ? on
-              : // SCIENT-FORK: without its own switch, publishing stops with the tunnel.
-                link.publishAgentActivity && !(current.activityHidden && id === "tunnel" && !on),
+              : // SCIENT-FORK: see `offEndsPublishing`.
+                link.publishAgentActivity &&
+                !(id === "tunnel" && !on && offEndsPublishing(current)),
           ...(id === "webhooks" ? { holdWebhooksWhileOffline: on } : {}),
         },
         relayProviderKind,
@@ -593,6 +660,7 @@ export function createAccessSettingWriter(app: {
     environments: ReadonlyArray<AccessEnvironment>,
     on: boolean,
     resolve: M,
+    observed?: readonly AccessSettingsEnvironment[],
   ): Promise<EnvironmentWriteOutcome<AccessEnvironment>> => {
     const key = {};
     const ids = new Set(environments.map(({ environmentId }) => environmentId));
@@ -609,9 +677,27 @@ export function createAccessSettingWriter(app: {
     });
     let saved: ReadonlyArray<AccessEnvironment> = [];
     try {
-      const outcome = await writeToEnvironments(environments, (environment) =>
-        write(id, environment, on, resolve),
-      );
+      const outcome = await writeToEnvironments(environments, async (environment) => {
+        const before = observed?.find(
+          (row) => row.environment.environmentId === environment.environmentId,
+        );
+        const now = read(environment.environmentId);
+        if (
+          id === "tunnel" &&
+          !on &&
+          before &&
+          (before.admission !== now?.admission ||
+            before.link?.connect?.generation !== now?.link?.connect?.generation ||
+            before.link?.connect?.environmentPublicKey !==
+              now?.link?.connect?.environmentPublicKey ||
+            before.link?.cloudUserId !== now?.link?.cloudUserId ||
+            before.connection.throughTunnel !== now?.connection.throughTunnel)
+        )
+          return { refused: msg`Settings changed on ${{ computer: environment.label }}.` };
+        if (id === "tunnel" && !on && typeof now?.switchedOn === "boolean")
+          reported.add(environment.environmentId);
+        return write(id, environment, on, resolve);
+      });
       ({ saved } = outcome);
       return outcome;
     } finally {

@@ -424,6 +424,7 @@ export class EnvironmentAuthenticatedAuth extends HttpApiMiddleware.Service<
 }) {}
 
 export const EnvironmentCloudRelayConfigResult = Schema.Struct({
+  hostReporting: Schema.optionalKey(Schema.Boolean),
   ok: Schema.Boolean,
   endpointRuntimeStatus: Schema.Unknown,
 });
@@ -529,7 +530,10 @@ export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachability
   return t3ConnectTroubleshootingUrl(REACHABILITY_SECTION[cause]);
 }
 
+import { ConnectBinding } from "./relay.ts";
 export const EnvironmentCloudLinkStateResult = Schema.Struct({
+  connect: Schema.optionalKey(ConnectBinding),
+  connectEnrollmentRequired: Schema.optionalKey(Schema.Boolean),
   linked: Schema.Boolean,
   cloudUserId: Schema.NullOr(Schema.String),
   relayUrl: Schema.NullOr(Schema.String),
@@ -548,6 +552,8 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
 export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateResult.Type;
 
 export const EnvironmentCloudPreferencesRequest = Schema.Struct({
+  expected: Schema.optionalKey(ConnectBinding),
+  field: Schema.optionalKey(Schema.Literals(["activity", "webhooks"])),
   publishAgentActivity: Schema.Boolean,
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
 });
@@ -1180,6 +1186,11 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
+    HttpApiEndpoint.post("disconnectHost", "/api/connect/disconnect-host", {
+      headers: OptionalBearerHeaders,
+      success: EnvironmentCloudRelayConfigResult,
+      error: EnvironmentHttpCloudErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
     HttpApiEndpoint.post("unlink", "/api/connect/unlink", {
       headers: OptionalBearerHeaders,
       success: EnvironmentCloudRelayConfigResult,

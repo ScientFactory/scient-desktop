@@ -18,6 +18,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as RelayConfiguration from "../Config.ts";
 import { RELAY_DPOP_ACCESS_TOKEN_TTL } from "../auth/RelayTokens.ts";
 import * as RelayDb from "../db.ts";
+import { deleteExpiredOperations, requireIdleAccount } from "../environments/ConnectOrdering.ts";
 import * as AccountEmails from "./AccountEmails.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
@@ -168,6 +169,7 @@ const make = Effect.gen(function* () {
       environmentIds,
       (environmentId) =>
         unlinkEnvironmentRecord({
+          deletingAccount: true,
           userId,
           environmentId,
           managedEndpointNamespace: config.managedEndpointNamespace,
@@ -198,6 +200,8 @@ const make = Effect.gen(function* () {
               sql`select pg_advisory_xact_lock(hashtext(${identity.environmentId}), hashtext(${identity.environmentPublicKey}))`,
             );
           }
+          yield* db.execute(deleteExpiredOperations(userId));
+          yield* requireIdleAccount(db, userId).pipe(Effect.mapError(fail("delete-rows")));
           const deletedLinks = yield* db
             .delete(relayEnvironmentLinks)
             .where(eq(relayEnvironmentLinks.userId, userId))

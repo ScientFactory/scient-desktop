@@ -23,10 +23,16 @@ const SEEDED_TABLES = [
   "relay_managed_endpoint_allocations",
   "relay_managed_tunnel_limits",
   "relay_mobile_devices",
+  "scient_connect_operations",
 ];
 
 const seedUser = (pg: PGlite, userId: string) =>
   Effect.promise(async () => {
+    await pg.query(
+      `insert into scient_connect_operations (user_id, environment_id, owner, expires_at)
+        values ($1, 'studio', 'expired', 0)`,
+      [userId],
+    );
     const device = `${userId}-device`;
     await pg.query(
       `insert into relay_mobile_devices (user_id, device_id, platform, preferences_json, created_at, updated_at)
@@ -174,10 +180,12 @@ describe("account record deletion", () => {
         relay_live_activities: 1,
         relay_managed_tunnel_limits: 1,
         relay_mobile_devices: 1,
+        scient_connect_operations: 1,
       });
       const remainingUsers = yield* Effect.promise(() =>
         pg.query<{ user_id: string }>(
           `select user_id from relay_environment_links
+            union select user_id from scient_connect_operations
             union select user_id from relay_mobile_devices
             union select user_id from relay_live_activities
             union select user_id from relay_managed_tunnel_limits

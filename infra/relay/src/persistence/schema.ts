@@ -66,11 +66,26 @@ export const relayLiveActivities = pgTable(
   ],
 );
 
+// Independent of replaceable account rows and their retention window.
+export const scientConnectIdentities = pgTable(
+  "scient_connect_identities",
+  {
+    environmentId: varchar("environment_id", { length: 191 }).notNull(),
+    environmentPublicKey: text("environment_public_key").notNull(),
+    committed: bigint("committed", { mode: "number" }).notNull().default(0),
+    retired: bigint("retired", { mode: "number" }).notNull().default(0),
+    stopped: bigint("stopped", { mode: "number" }).notNull().default(0),
+    copy: text("copy").notNull().default("pending"),
+  },
+  (table) => [primaryKey({ columns: [table.environmentId, table.environmentPublicKey] })],
+);
+
 export const relayEnvironmentLinks = pgTable(
   "relay_environment_links",
   {
     userId: varchar("user_id", { length: 191 }).notNull(),
     environmentId: varchar("environment_id", { length: 191 }).notNull(),
+    connectGeneration: bigint("connect_generation", { mode: "number" }),
     environmentLabel: text("environment_label").notNull().default("T3 Environment"),
     environmentPublicKey: text("environment_public_key").notNull(),
     endpointHttpBaseUrl: text("endpoint_http_base_url").notNull(),
@@ -275,3 +290,15 @@ export const relayHostRequestAddresses = pgTable("relay_host_request_addresses",
   digests: jsonb("digests").notNull().$type<string[]>(),
   expiresAt: varchar("expires_at", { length: 64 }).notNull(),
 });
+
+// A short claim serializes external operations on the provider's reusable account/host name.
+export const scientConnectOperations = pgTable(
+  "scient_connect_operations",
+  {
+    environmentId: varchar("environment_id", { length: 191 }).notNull(),
+    userId: varchar("user_id", { length: 191 }).notNull(),
+    owner: text("owner").notNull(),
+    expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.environmentId] })],
+);

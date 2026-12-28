@@ -19,6 +19,7 @@ import * as SqlError from "effect/sql/SqlError";
 
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
+import * as Ordering from "./ConnectOrdering.ts";
 import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
@@ -92,6 +93,8 @@ export class EnvironmentLinker extends Context.Service<
         readonly endpointRuntime:
           | ManagedEndpointProvider.ManagedEndpointProvisioningResult["runtime"]
           | null;
+        readonly connect?: import("@t3tools/contracts/relay").ConnectBinding;
+        readonly superseded?: readonly string[];
         readonly environmentCredential: string;
       },
       EnvironmentLinkError
@@ -145,6 +148,7 @@ function isLoopbackManagedTunnelOrigin(
 }
 
 const make = Effect.gen(function* () {
+  const db = yield* RelayDb.RelayDb;
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const transactions = yield* RelayDb.RelayTransactions;
   const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
@@ -301,102 +305,178 @@ const make = Effect.gen(function* () {
           stage: "validate_origin",
         });
       }
-      // The account bearer alone must not move an active link, its tunnel and its trusted key to
-      // another key. Unlinking first releases the tunnel.
-      const existing = yield* links.getForUser({
-        userId: input.userId,
-        environmentId: verified.environmentId,
-      });
-      if (existing !== null && existing.environmentPublicKey !== verified.environmentPublicKey) {
-        return yield* new EnvironmentLinkProofInvalid({
-          userId: input.userId,
-          environmentId: verified.environmentId,
-          reason: "environment_key_mismatch",
-          stage: "validate_existing_link",
-        });
-      }
-      // An unlink whose teardown failed leaves its tunnel behind, and provisioning would reuse it by
-      // name. Finish the teardown before any new link, publish-only too: once that link is active
-      // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
-      // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
-      if (existing === null) {
-        const key = { userId: input.userId, environmentId: verified.environmentId };
-        const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
-        const removed = yield* managedEndpointProvider.deprovision({
-          ...key,
-          target: leftover,
-          forceDisconnect: true,
-        });
-        if (!removed) {
-          return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
-            ...key,
-            stage: "claim-deprovision",
-            cause: "an earlier tunnel for this environment is still being torn down",
-          });
-        }
-      }
-      // An active link going publish-only releases its own tunnel/DNS; best-effort deprovision is idempotent.
-      if (existing !== null && !input.request.managedTunnelsEnabled) {
-        yield* managedEndpointProvider
-          .deprovision({
-            userId: input.userId,
-            environmentId: verified.environmentId,
-          })
-          .pipe(
-            Effect.tapError((error) =>
-              Effect.logWarning("managed endpoint deprovision on publish-only link failed", {
-                environmentId: verified.environmentId,
-                errorTag: error._tag,
-              }),
-            ),
-            Effect.ignore,
-          );
-      }
-      const provisioned = input.request.managedTunnelsEnabled
-        ? yield* managedEndpointProvider.provision({
-            userId: input.userId,
-            environmentId: verified.environmentId,
-            origin: verified.origin,
-          })
-        : null;
-      const endpoint = provisioned?.endpoint ?? verified.endpoint;
-      // Only advertised managed endpoints need secure URLs; publish-only links route out of band.
-      if (input.request.managedTunnelsEnabled && !isSecureManagedEndpoint(endpoint)) {
-        return yield* new EnvironmentLinkProofInvalid({
-          userId: input.userId,
-          environmentId: verified.environmentId,
-          reason: "endpoint_not_secure",
-          stage: "validate_endpoint",
-        });
-      }
-      const environmentCredential = yield* transactions
-        .withTransaction(
-          links.upsert({ ...input, proof: verified, endpoint }).pipe(
-            Effect.andThen(
-              credentials.create({
-                environmentId: verified.environmentId,
-                environmentPublicKey: verified.environmentPublicKey,
-              }),
-            ),
-          ),
-        )
-        .pipe(
-          Effect.mapError((cause) =>
-            SqlError.isSqlError(cause)
-              ? new EnvironmentLinks.EnvironmentLinkUpsertPersistenceError({
-                  userId: input.userId,
-                  environmentId: verified.environmentId,
-                  cause,
-                })
-              : cause,
+      const owner = { userId: input.userId, environmentId: verified.environmentId };
+      const persistence = (cause: unknown) =>
+        new EnvironmentLinks.EnvironmentLinkUpsertPersistenceError({ ...owner, cause });
+      const check = (commit: boolean) =>
+        Ordering.admit(db, verified, verified.connectGeneration, commit).pipe(
+          Effect.mapError(persistence),
+          Effect.flatMap((ok) =>
+            ok
+              ? Effect.void
+              : Effect.fail(
+                  new EnvironmentLinkProofInvalid({
+                    ...owner,
+                    reason: "invalid_signature_or_scope",
+                    stage: "validate_existing_link",
+                  }),
+                ),
           ),
         );
-      return {
-        environmentId: verified.environmentId,
-        endpoint,
-        endpointRuntime: provisioned?.runtime ?? null,
-        environmentCredential,
-      };
+      return yield* Ordering.exclusive(
+        db,
+        owner,
+        Effect.gen(function* () {
+          yield* transactions
+            .withTransaction(check(false))
+            .pipe(Effect.mapError((e) => (SqlError.isSqlError(e) ? persistence(e) : e)));
+          // The account bearer alone must not move an active link, its tunnel and its trusted key to
+          // another key. Unlinking first releases the tunnel.
+          const existing = yield* links.getForUser({
+            userId: input.userId,
+            environmentId: verified.environmentId,
+          });
+          if (
+            existing !== null &&
+            existing.environmentPublicKey !== verified.environmentPublicKey
+          ) {
+            return yield* new EnvironmentLinkProofInvalid({
+              userId: input.userId,
+              environmentId: verified.environmentId,
+              reason: "environment_key_mismatch",
+              stage: "validate_existing_link",
+            });
+          }
+          // An unlink whose teardown failed leaves its tunnel behind, and provisioning would reuse it by
+          // name. Finish the teardown before any new link, publish-only too: once that link is active
+          // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
+          // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
+          if (existing === null) {
+            const key = { userId: input.userId, environmentId: verified.environmentId };
+            const leftover = yield* managedEndpointProvider.prepareDeprovision(key);
+            const removed = yield* managedEndpointProvider.deprovision({
+              ...key,
+              target: leftover,
+              forceDisconnect: true,
+            });
+            if (!removed) {
+              return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+                ...key,
+                stage: "claim-deprovision",
+                cause: "an earlier tunnel for this environment is still being torn down",
+              });
+            }
+          }
+          // An active link going publish-only releases its own tunnel/DNS; best-effort deprovision is idempotent.
+          if (existing !== null && !input.request.managedTunnelsEnabled) {
+            yield* managedEndpointProvider
+              .deprovision({
+                userId: input.userId,
+                environmentId: verified.environmentId,
+              })
+              .pipe(
+                Effect.tapError((error) =>
+                  Effect.logWarning("managed endpoint deprovision on publish-only link failed", {
+                    environmentId: verified.environmentId,
+                    errorTag: error._tag,
+                  }),
+                ),
+                Effect.ignore,
+              );
+          }
+          const provisioned = input.request.managedTunnelsEnabled
+            ? yield* managedEndpointProvider.provision({
+                userId: input.userId,
+                environmentId: verified.environmentId,
+                origin: verified.origin,
+              })
+            : null;
+          const endpoint = provisioned?.endpoint ?? verified.endpoint;
+          // Only advertised managed endpoints need secure URLs; publish-only links route out of band.
+          if (input.request.managedTunnelsEnabled && !isSecureManagedEndpoint(endpoint)) {
+            return yield* new EnvironmentLinkProofInvalid({
+              userId: input.userId,
+              environmentId: verified.environmentId,
+              reason: "endpoint_not_secure",
+              stage: "validate_endpoint",
+            });
+          }
+          let superseded: readonly string[] = [];
+          const environmentCredential = yield* transactions
+            .withTransaction(
+              check(true).pipe(
+                Effect.tap(() =>
+                  verified.connectGeneration
+                    ? Ordering.previousOwners(db, verified, input.userId).pipe(
+                        Effect.mapError(persistence),
+                        Effect.tap((ids) =>
+                          Effect.sync(() => {
+                            superseded = ids;
+                          }),
+                        ),
+                      )
+                    : Effect.void,
+                ),
+                Effect.andThen(links.upsert({ ...input, proof: verified, endpoint })),
+                Effect.andThen(
+                  credentials.create({
+                    environmentId: verified.environmentId,
+                    environmentPublicKey: verified.environmentPublicKey,
+                  }),
+                ),
+              ),
+            )
+            .pipe(
+              Effect.tapError(() =>
+                provisioned && existing === null
+                  ? Effect.gen(function* () {
+                      const target = yield* managedEndpointProvider.prepareDeprovision(owner);
+                      if (
+                        target &&
+                        target.tunnelId === provisioned.runtime.tunnelId &&
+                        (yield* links.getForUser(owner)) === null
+                      )
+                        yield* managedEndpointProvider.deprovision({
+                          ...owner,
+                          target,
+                          forceDisconnect: true,
+                        });
+                    }).pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+              Effect.mapError((cause) =>
+                SqlError.isSqlError(cause)
+                  ? new EnvironmentLinks.EnvironmentLinkUpsertPersistenceError({
+                      userId: input.userId,
+                      environmentId: verified.environmentId,
+                      cause,
+                    })
+                  : cause,
+              ),
+            );
+          return {
+            environmentId: verified.environmentId,
+            endpoint,
+            endpointRuntime: provisioned?.runtime ?? null,
+            environmentCredential,
+            ...(verified.connectGeneration
+              ? {
+                  superseded,
+                  connect: {
+                    generation: verified.connectGeneration,
+                    environmentPublicKey: verified.environmentPublicKey,
+                  },
+                }
+              : {}),
+          };
+        }),
+      ).pipe(
+        Effect.mapError((e) =>
+          typeof e === "string" || e._tag === "TimeoutError" || e._tag === "EffectDrizzleQueryError"
+            ? persistence(e)
+            : e,
+        ),
+      );
     }),
   });
 });

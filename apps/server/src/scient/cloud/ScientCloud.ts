@@ -58,7 +58,10 @@ const fromApi = (error: CloudApiError) =>
 const settingsFailed = () =>
   new ScientCloudError({ reason: "cloud-unavailable", message: "The setting could not be saved." });
 
+import * as Journal from "../connect/ConnectJournal.ts";
+import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 const make = Effect.gen(function* () {
+  const secrets = yield* ServerSecretStore;
   const api = yield* CloudApi;
   const store = yield* CloudSyncState;
   const sync = yield* CloudSync;
@@ -112,9 +115,15 @@ const make = Effect.gen(function* () {
   });
 
   const setEnabled = Effect.fn("ScientCloud.setEnabled")(function* (enabled: boolean) {
-    yield* settings
-      .updateSettings({ scientCloudSyncEnabled: enabled })
-      .pipe(Effect.mapError(settingsFailed));
+    yield* Journal.copyTurn(
+      secrets,
+      Effect.gen(function* () {
+        if (enabled && (yield* Journal.copyBlocked(secrets))) return yield* settingsFailed();
+        yield* settings
+          .updateSettings({ scientCloudSyncEnabled: enabled })
+          .pipe(Effect.mapError(settingsFailed));
+      }),
+    );
     if (enabled) yield* sync.wake;
     return yield* status;
   });

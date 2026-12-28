@@ -724,7 +724,8 @@ function ConfiguredCloudLinkRow({
   const turnOn = useT3ConnectTurnOn(environmentId);
   const accessSettings = useAccessSettingsEnvironment(environmentId);
   const tunnelOffBlocked =
-    accessSettings?.connection.throughTunnel === true
+    accessSettings &&
+    (accessSettings.connection.throughTunnel || typeof accessSettings.switchedOn === "boolean")
       ? (accessSettingTarget("tunnel", accessSettings)?.blocked.off ?? null)
       : null;
   // SCIENT-FORK:START — scient/connect: on the desktop's own computer, signing in turns Scient
@@ -830,7 +831,13 @@ function ConfiguredCloudLinkRow({
     const keepPublishing =
       publishAgentActivity && (enabled || SCIENT_DESKTOP_IDENTITY.mobileAppEnabled);
     const ok = await reconcileCloudState(
-      { managedTunnel: enabled, publish: keepPublishing },
+      {
+        ...(accessSettings?.admission ? { observedAdmission: accessSettings.admission } : {}),
+        ...(accessSettings ? { computer: accessSettings.environment.label } : {}),
+        operation: enabled ? "on" : "off",
+        managedTunnel: enabled,
+        publish: keepPublishing,
+      },
       !enabled && accessSettings?.connection.throughTunnel === true,
     );
     if (ok) {
@@ -855,7 +862,11 @@ function ConfiguredCloudLinkRow({
   const updatePublishAgentActivity = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdatingPreference(true);
-    const ok = await reconcileCloudState({ managedTunnel: managedTunnelActive, publish: enabled });
+    const ok = await reconcileCloudState({
+      operation: "activity",
+      managedTunnel: managedTunnelActive,
+      publish: enabled,
+    });
     if (ok) {
       toastManager.add({
         type: "success",
@@ -871,6 +882,7 @@ function ConfiguredCloudLinkRow({
   const updateHoldWebhooks = async (enabled: boolean) => {
     setIsUpdatingPreference(true);
     const ok = await reconcileCloudState({
+      operation: "webhooks",
       managedTunnel: managedTunnelActive,
       publish: publishAgentActivity,
       holdWebhooksWhileOffline: enabled,

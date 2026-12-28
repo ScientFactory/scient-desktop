@@ -101,6 +101,7 @@ export const make = Effect.gen(function* () {
             Effect.mapError(fail("clear-held-webhooks")),
             Effect.andThen(
               unlinkEnvironmentRecord({
+                deletingAccount: true,
                 userId: input.userId,
                 environmentId,
                 managedEndpointNamespace: config.managedEndpointNamespace,
