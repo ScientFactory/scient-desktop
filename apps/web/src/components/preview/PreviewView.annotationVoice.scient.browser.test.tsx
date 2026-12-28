@@ -85,6 +85,7 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
   ...(await original()),
   useThreadPreviewState: (() => ({
     activeTabId: "tab-1",
+    closingTabIds: new Set<string>(),
     serverEpoch: null,
     desktopByTabId: {
       "tab-1": {

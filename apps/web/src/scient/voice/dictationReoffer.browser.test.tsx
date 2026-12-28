@@ -179,6 +179,7 @@ vi.mock("../../state/environments", async () => {
   };
   return {
     usePrimaryEnvironmentId: () => "primary-env",
+    useEnvironmentLabel: () => "This computer",
     useEnvironmentProviders: () => useSyncExternalStore(subscribe, () => mocks.providers),
     readEnvironmentProviders: (environmentId: string) => mocks.providers.get(environmentId),
     // T3's model setup dialog beside the mic; it stays closed here.
@@ -240,7 +241,10 @@ vi.mock("../../components/sidebar/mainAppLocation", () => ({
 vi.mock("../../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("../../state/server", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { primaryServerKeybindingsAtom: Atom.make([]) };
+  return {
+    serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) },
+    primaryServerKeybindingsAtom: Atom.make([]),
+  };
 });
 // The preview guest's annotation editor, which forwards gestures and shows the state it is sent.
 vi.mock("../../components/preview/previewBridge", () => ({

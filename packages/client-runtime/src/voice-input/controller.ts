@@ -701,12 +701,11 @@ export class VoiceInputController {
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
       let transcript: string;
-      // A live start that resolved without text leaves the recorded file as the only source.
-      let fromFile = false;
+      let usedRecorder = false;
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
         if (live && "error" in live) throw live.error;
-        fromFile = live?.text == null && !transcription.streaming;
+        usedRecorder = live?.text == null;
         transcript =
           live?.text ??
           (await runTranscriptionOperation(() =>
@@ -719,7 +718,9 @@ export class VoiceInputController {
           if (
             this.dependencies.retryFailedRecording &&
             errorCode(error) !== "preparation-failed" &&
-            fromFile &&
+            usedRecorder &&
+            // A stream can expose saved audio for transcribe() only after finish fails.
+            !transcription.streaming &&
             recordingUri
           ) {
             this.retryRecording = {
