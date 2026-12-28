@@ -429,12 +429,14 @@ export class MarkdownPersistenceRegistry {
 
   private checkpointSnapshot(entry: RegistryEntry): MarkdownPersistenceSnapshot {
     const snapshot = entry.coordinator.getSnapshot();
+    // One copy serves all windows: held for a choice, it keeps the others from saving. A manuscript's
+    // editor has a copy of its own.
     if (
       entry.renameIntent ||
       snapshot.authorizedCurrentReview !== null ||
       snapshot.attention !== null ||
       snapshot.currentMissing ||
-      snapshot.conflict !== null ||
+      (snapshot.conflict !== null && !isManuscript(entry.target.relativePath)) ||
       this.options.keepsCheckpoint?.(entry.target) !== false
     )
       return snapshot;
