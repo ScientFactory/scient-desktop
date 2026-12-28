@@ -24,7 +24,8 @@ const decodeDraft = Schema.decodeSync(DraftJson);
 // This window's checkpoints that are not written yet. Anything written is read
 // from storage each time, because other windows share it.
 export interface VisualCheckpoint {
-  readonly source: string;
+  /** The whole document it was made for; null once a file's draft was given up. */
+  readonly source: string | null;
   readonly draft: Draft;
 }
 const drafts = new Map<string, VisualCheckpoint>();
@@ -79,18 +80,8 @@ export function flushVisualDraft(key: string): boolean {
   const checkpoint = drafts.get(key);
   if (!checkpoint) return true;
   try {
-    let { draft } = checkpoint;
-    let nextIdentity = encodeDraft(draft);
-    // A nearly all-dirty book may cost more as separate files. Only then
-    // encode the assembly too, and never require more quota than before.
-    if (draft.source === null && nextIdentity.length > checkpoint.source.length) {
-      const full = { source: checkpoint.source, baseRevision: draft.baseRevision };
-      const encoded = encodeDraft(full);
-      if (encoded.length < nextIdentity.length) {
-        draft = full;
-        nextIdentity = encoded;
-      }
-    }
+    const { draft } = checkpoint;
+    const nextIdentity = encodeDraft(draft);
     if (occupiedByHeldDraft(key, draft)) return false;
     const identity = localStorage.getItem(storageKey(key));
     if (
@@ -234,18 +225,81 @@ export function discardVisualDraft(key: string, discarded: Draft): boolean {
   return clearMatching(key, (draft) => same(draft, discarded));
 }
 
-/**
- * The author gave up all that this window has unsaved here: its own record, stored or still
- * waiting, goes. Another window's record and a held one stay.
- */
-export function retireOwnVisualDraft(key: string): void {
-  const own = written.get(key);
-  dropUnwritten(key);
-  if (!own || held.has(key)) return;
+/** `revisions` of a project, `[[path, revision], …]`, with the one of `path` moved on. */
+function movedRevision(revisions: string, path: string, revision: string): string {
   try {
-    if (localStorage.getItem(storageKey(key)) === own.identity) removePersisted(key);
+    return JSON.stringify(
+      (JSON.parse(revisions) as [string, string][]).map((entry) =>
+        entry[0] === path ? [path, revision] : entry,
+      ),
+    );
   } catch {
-    window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
+    return revisions;
+  }
+}
+
+/**
+ * The author gave up `discarded`, their draft of `path`, for the file's version at `revision`.
+ * Visual's records of it go, whether or not Visual is open: `projects` starts the key of each
+ * project here. Drafts of other files in the same record stay, and so does any other text.
+ */
+export function discardFileDraft(
+  projects: string,
+  path: string,
+  discarded: string,
+  revision: string,
+): void {
+  const without = (draft: Draft, root: string, own: boolean): Draft | null => {
+    const given = (source: string) => own || source === discarded;
+    if (draft.source !== null) return root === path && given(draft.source) ? null : draft;
+    const files = draft.files.filter((file) => file.path !== path || !given(file.source));
+    if (files.length === draft.files.length) return draft;
+    const [first, ...others] = files;
+    if (!first) return null;
+    const baseRevision = movedRevision(draft.baseRevision, path, revision);
+    return { source: null, baseRevision, files: [first, ...others] };
+  };
+  const slots = storageKey(projects);
+  const keys = new Set([...drafts.keys()].filter((key) => key.startsWith(projects)));
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const slot = localStorage.key(index);
+      if (slot?.startsWith(slots)) keys.add(projects + slot.slice(slots.length));
+    }
+  } catch {
+    // Storage that cannot be read offers nothing either.
+  }
+  for (const key of keys) {
+    const root = key.slice(projects.length);
+    const owned = written.get(key);
+    const waiting = drafts.get(key);
+    if (waiting) {
+      const left = without(waiting.draft, root, false);
+      if (left === null) {
+        clearTimeout(pending.get(key));
+        pending.delete(key);
+        drafts.delete(key);
+        superseded.delete(key);
+      } else if (left !== waiting.draft) drafts.set(key, { source: null, draft: left });
+    }
+    const stored = held.has(key) ? null : readPersistedVisualDraft(key);
+    if (!stored) continue;
+    try {
+      // This window's own record may still say what was typed a moment before.
+      const own = localStorage.getItem(storageKey(key)) === owned?.identity;
+      const left = without(stored, root, own);
+      if (left === stored) continue;
+      written.delete(key);
+      if (left === null) {
+        removePersisted(key);
+        continue;
+      }
+      const identity = encodeDraft(left);
+      localStorage.setItem(storageKey(key), identity);
+      if (own) written.set(key, { identity, draft: left });
+    } catch {
+      window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
+    }
   }
 }
 

@@ -114,6 +114,53 @@ describe("Source recovery without a Visual editor", () => {
     expect(readPersistedVisualDraft(key)).toEqual({ source: mine, baseRevision: "r1" });
     expect(write).not.toHaveBeenCalled();
   });
+  // regression: a choice made before Visual opened left Visual's record, offered once it did
+  it("forgets the draft given up for the file in a project record nobody opened", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const project = "recovery\0/synthetic\0project-visual:";
+    const slot = (root: string) => `scient:latex-visual-draft:source:${project}${root}`;
+    const file = (path: string, source: string) => ({ path, source, baseRevision: "r1" });
+    const revisions = (paper: string) =>
+      JSON.stringify([
+        ["paper.tex", paper],
+        ["two.tex", "t1"],
+      ]);
+    const store = (root: string, record: unknown) =>
+      localStorage.setItem(slot(root), JSON.stringify(record));
+    const stored = (root: string): unknown => JSON.parse(localStorage.getItem(slot(root))!);
+    const foreign = { source: newer, baseRevision: "r1" };
+    store("paper.tex", { source: mine, baseRevision: "r1" });
+    store("alone.tex", {
+      source: null,
+      baseRevision: revisions("r1"),
+      files: [file("paper.tex", mine)],
+    });
+    store("both.tex", {
+      source: null,
+      baseRevision: revisions("r1"),
+      files: [file("paper.tex", mine), file("two.tex", "Two, mine.")],
+    });
+    store("other.tex", foreign);
+    lease.change(mine, lease.getSnapshot().editVersion);
+    const theirs = base.replace("Original", "Theirs");
+    disk = { source: theirs, revision: "r2" };
+    await mount(_fixture);
+    await act(async () => expect(await lease.flushNow()).toBe(false));
+    await act(async () => expect(await lease.resolveWithDisk("r2")).toBe(true));
+
+    expect(stored("paper.tex")).toBeNull();
+    expect(stored("alone.tex")).toBeNull();
+    expect(stored("both.tex")).toEqual({
+      source: null,
+      baseRevision: revisions("r2"),
+      files: [file("two.tex", "Two, mine.")],
+    });
+    expect(stored("other.tex")).toEqual(foreign);
+    const { recovery } = readStartupRecovery(`${project}paper.tex`, { source: theirs });
+    expect(recovery).toBeNull();
+  });
   it("offers a reopened source copy without writing, then applies only the compared version", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
