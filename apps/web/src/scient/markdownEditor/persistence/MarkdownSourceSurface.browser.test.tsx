@@ -1,5 +1,5 @@
 import { createWorkspaceFocusController } from "~/lib/workspaceFocus";
-import { render } from "../../../../test/render";
+import { render, stubGlobal } from "../../../../test/render";
 import "../../../index.css";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -13,7 +13,7 @@ import { type FileEditor, MarkdownSourceSurface } from "~/components/files/FileP
 import { keepBothVersions, MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
 import { holdLock } from "../../multiWindow/windowLocks";
-import { readBlockedDrafts } from "../../latex/blockedSourceDraft";
+import { createBlockedDraft, readBlockedDrafts } from "../../latex/blockedSourceDraft";
 import { editorCompositions } from "../../editorFlush/editorComposition";
 
 it("types at the end after replacing a multiline source and acknowledging its save", async () => {
@@ -181,15 +181,19 @@ it("returns to the bibliography caret through the review popover", async () => {
   const controller = createWorkspaceFocusController(document);
   using _focus = { [Symbol.dispose]: () => controller.dispose() };
   let editor: FileEditor | null = null;
+  let hasCaret = true;
   await using _screen = await render(
     <div
       data-workspace-area="panel"
       tabIndex={-1}
       style={{ display: "flex", flexDirection: "column", width: 800, height: 500 }}
     >
+      <div contentEditable suppressContentEditableWarning>
+        Title
+      </div>
       <ScientMarkdownPersistenceNotice
-        persistence={lease}
-        returnToSource={() => focusSourceCaret(editor)}
+        persistence={{ ...lease, getRecoveryCopyStatus: () => (hasCaret ? null : "owned") }}
+        returnToSource={() => hasCaret && focusSourceCaret(editor)}
       />
       <MarkdownSourceSurface
         persistence={lease}
@@ -224,7 +228,7 @@ it("returns to the bibliography caret through the review popover", async () => {
       await userEvent.click(page.getByRole("button", { name }));
       // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- the workspace can steal focus on the next frame without emitting a completion event.
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      expect(document.activeElement?.tagName).toBe("DIFFS-CONTAINER");
+      if (hasCaret) expect(document.activeElement?.tagName).toBe("DIFFS-CONTAINER");
     } finally {
       gate.resolve();
     }
@@ -242,6 +246,20 @@ it("returns to the bibliography caret through the review popover", async () => {
   await userEvent.keyboard(" kept");
   expect(await lease.flushNow()).toBe(true);
   expect(disk.source).toBe(theirs.replace("next", "next kept"));
+
+  // A linked bibliography can be reviewed before the user puts a caret in it.
+  hasCaret = false;
+  lease.change(disk.source + "% draft", lease.getSnapshot().editVersion);
+  disk = { source: original, revision: "outside-again" };
+  await lease.refresh();
+  await expect.element(page.getByText(/Changes aren’t backed up/)).toBeVisible();
+  await choose("Keep my draft");
+  // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- a completed disk read removes the trigger, then the workspace recovers focus.
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  await userEvent.keyboard("ZZ");
+  expect(document.querySelector("[contenteditable=true]")?.textContent).toBe("Title");
+  expect(document.activeElement?.getAttribute("data-workspace-area")).toBe("panel");
+  expect(await lease.flushNow()).toBe(true);
 });
 
 it.each(["paper.tex", "refs.bib"])(
@@ -321,9 +339,25 @@ it.each(["paper.tex", "refs.bib"])(
       }
       lease.change("Current text", lease.getSnapshot().editVersion);
       expect(await lease.flushNow()).toBe(true);
-      await using _screen = await render(<ScientMarkdownPersistenceNotice persistence={lease} />, {
-        router: false,
-      });
+      const controller = createWorkspaceFocusController(document);
+      using _focus = { [Symbol.dispose]: () => controller.dispose() };
+      const hasCaret = relativePath === "refs.bib";
+      await using _screen = await render(
+        <div data-workspace-area="panel" tabIndex={-1}>
+          <div contentEditable suppressContentEditableWarning>
+            Title
+          </div>
+          <ScientMarkdownPersistenceNotice
+            persistence={lease}
+            returnToSource={() => {
+              if (hasCaret) document.querySelector("textarea")!.focus();
+              return hasCaret;
+            }}
+          />
+          <textarea aria-label="Source" />
+        </div>,
+        { router: false },
+      );
       await expect.element(page.getByText("Earlier edits available")).toBeVisible();
       await userEvent.click(page.getByRole("button", { name: "Review changes" }));
       await expect.element(page.getByText("Latest unsaved text")).toBeVisible();
@@ -336,8 +370,27 @@ it.each(["paper.tex", "refs.bib"])(
       expect(localStorage.getItem(key)).toBe(saved);
       await userEvent.click(page.getByRole("button", { name: "Discard" }));
       expect(keys()).toEqual([]);
+      // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- workspace focus recovery runs on removal in the next frame.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await userEvent.keyboard("ZZ");
+      expect(document.querySelector("[contenteditable=true]")?.textContent).toBe("Title");
+      expect(document.querySelector("textarea")!.value).toBe(hasCaret ? "ZZ" : "");
+      if (!hasCaret)
+        expect(document.activeElement?.getAttribute("data-workspace-area")).toBe("panel");
       expect(lease.getSnapshot().draftSource).toBe("Current text");
       expect(write).toHaveBeenCalledTimes(2);
+      // Without Web Locks another tab could discard even a live copy.
+      if (relativePath === "refs.bib") {
+        using _navigator = stubGlobal("navigator", {});
+        const unguarded = createBlockedDraft(target);
+        try {
+          unguarded.update("Local only");
+          expect(localStorage.getItem(keys()[0]!)).toBe("Local only");
+          expect(unguarded.protects("Local only")).toBe(false);
+        } finally {
+          unguarded.retire();
+        }
+      }
     } finally {
       for (const key of keys()) localStorage.removeItem(key);
     }

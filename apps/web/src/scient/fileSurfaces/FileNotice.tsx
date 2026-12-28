@@ -1,6 +1,6 @@
 import { AlertTriangle, Info, X } from "lucide-react";
 import { useGT } from "gt-react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { diffLines } from "diff";
@@ -8,12 +8,14 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 /** The action keeps its width. The full explanation stays available by focus or hover. */
 export function FileNotice({
+  ref,
   label,
   detail,
   children,
   info = false,
   id,
 }: {
+  ref?: Ref<HTMLDivElement>;
   label: string;
   detail?: string | undefined;
   children?: ReactNode;
@@ -27,6 +29,7 @@ export function FileNotice({
   );
   return (
     <div
+      ref={ref}
       role={info ? "status" : "alert"}
       className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
     >

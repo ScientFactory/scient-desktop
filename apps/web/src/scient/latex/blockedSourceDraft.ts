@@ -24,7 +24,9 @@ export function createBlockedDraft(target: MarkdownPersistenceTarget) {
   active.add(key);
   let stored: string | null = null;
   return {
-    contains: (source: string) => stored === source,
+    // Without a lock a second tab can discard the copy while this one is
+    // still editing. Keep the warning even when the write succeeded.
+    protects: (source: string) => hold !== null && stored === source,
     update(source: string) {
       if (stored === source) return;
       try {
@@ -52,7 +54,7 @@ export interface BlockedSourceCopy {
   readonly source: string;
 }
 
-/** Only offer abandoned copies. A closed window releases its lock even if
+/** With Web Locks, only offer abandoned copies. A window releases its lock even if
  * it never received pagehide. The UUID is never reused by a later writer. */
 export async function readBlockedDrafts(
   target: MarkdownPersistenceTarget,

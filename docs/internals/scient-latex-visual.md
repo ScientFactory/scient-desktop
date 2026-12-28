@@ -480,10 +480,11 @@ external revision, local edit version and draft text again before applying
 a choice. The shared save notice handles `.bib` conflicts. Comparing versions
 preserves the Source caret. Choosing a version restores focus to the last
 editor used if it is still visible. Source must show the file under review,
-including in Split. When there is no caret to restore, focus moves to the
-active LaTeX view button so typing cannot change the title or another chapter.
-A bibliography returns to its Source caret before the comparison closes, so
-workspace focus recovery cannot send the first keys to the review button.
+including in Split. A manuscript conflict without a matching caret returns
+focus to the active LaTeX view button. Bibliography choices and discarding
+a blocked copy return focus to the Source caret when available, otherwise
+to the enclosing workspace area. Focus moves before the comparison closes
+so that the next keys cannot change the title or another chapter.
 Typing while the disk check is pending preserves the new text and requires
 a fresh comparison. When disk
 wins, Source drops the discarded native undo history and maps the caret
@@ -2283,12 +2284,17 @@ When two windows edit different drafts of the same manuscript or bibliography,
 one can hold the publication journal while it waits for a choice. The other
 cannot publish or replace that record. After an ownership refusal it keeps
 its pending source under a separate local storage key per writer. A Web Lock
-hides live copies from other windows where available. Saving, undoing back
-to disk or choosing disk retires only that writer's copy. On reopen the
+hides live copies from other windows where available. Without Web Locks
+another tab can discard a live copy, so a successful write alone does not
+clear the recovery warning. Saving, undoing back to disk or choosing disk
+retires only that writer's copy. On reopen the
 file notice offers abandoned copies for comparison and download. These
 copies have no publication identity and cannot automatically write the file.
 They share the browser's storage quota and cannot protect typing before the
-first refusal or after a failed storage write.
+first refusal or after a failed storage write. Each copy belongs to the
+original environment, workspace and relative path. A file moved or deleted
+outside Scient can leave a copy in local storage that the new path cannot
+offer. These copies have no automatic expiry.
 
 `prepareLatexDocument.ts` discovers the same files as Visual, refreshes clean
 sessions and pins open sessions for one attempt. Unopened dependencies are read

@@ -188,7 +188,7 @@ export interface MarkdownPersistenceLease {
    * are. Changes once per episode and notifies `subscribe` listeners.
    */
   readonly getRecoveryCopyStatus?: () => RecoveryCopyFailureKind | null;
-  /** Whether this exact pending source has a separate copy after losing the journal. */
+  /** Whether a separate, protected copy covers this exact pending source. */
   readonly hasBlockedDraft?: () => boolean;
   /**
    * Starts an in-place rename to `destination`, or null when this document
@@ -929,7 +929,7 @@ export class MarkdownPersistenceRegistry {
       owner,
       getSnapshot: entry.coordinator.getSnapshot,
       hasBlockedDraft: () =>
-        ownedEntry.blockedDraft?.contains(ownedEntry.coordinator.getSnapshot().draftSource) ??
+        ownedEntry.blockedDraft?.protects(ownedEntry.coordinator.getSnapshot().draftSource) ??
         false,
       getRecoveryCopyStatus: () => ownedEntry.checkpoint?.getStatus() ?? null,
       subscribe: (listener) => {

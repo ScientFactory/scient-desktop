@@ -71,13 +71,48 @@ export function ScientMarkdownPersistenceNotice(props: Parameters<typeof Persist
         <BlockedDraftNotice
           key={projectFileOperationKey(persistence.target)}
           persistence={persistence}
+          returnToSource={props.returnToSource}
         />
       ) : null}
     </>
   );
 }
 
-function BlockedDraftNotice({ persistence }: { persistence: MarkdownPersistenceLease }) {
+// The choice buttons live in a portal. Find the panel from the notice itself
+// and move focus before removing either the button or the Review trigger.
+function useVersionReview(returnToSource: (() => boolean) | undefined, usePanel: boolean) {
+  const notice = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const movedFocus = useRef(false);
+  return {
+    notice,
+    popover: {
+      open,
+      onOpenChange(next: boolean) {
+        if (next) movedFocus.current = false;
+        setOpen(next);
+      },
+      finalFocus: () => !movedFocus.current,
+    },
+    choose() {
+      movedFocus.current = !!returnToSource?.();
+      if (!movedFocus.current && usePanel) {
+        const panel = notice.current?.closest<HTMLElement>("[data-workspace-area]");
+        panel?.focus({ preventScroll: true });
+        movedFocus.current = !!panel && panel.ownerDocument.activeElement === panel;
+      }
+      setOpen(false);
+    },
+  };
+}
+
+function BlockedDraftNotice({
+  persistence,
+  returnToSource,
+}: {
+  persistence: MarkdownPersistenceLease;
+  returnToSource: (() => boolean) | undefined;
+}) {
   const [copies, setCopies] = useState<BlockedSourceCopy[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only a released window lock allows reading a persisted copy
   useEffect(() => {
@@ -93,9 +128,10 @@ function BlockedDraftNotice({ persistence }: { persistence: MarkdownPersistenceL
     <BlockedDraftReview
       key={copy.key}
       copy={copy}
+      returnToSource={returnToSource}
       persistence={persistence}
       onDiscard={() => {
-        if (discardBlockedDraft(copy)) setCopies((all) => all.filter((item) => item !== copy));
+        setCopies((all) => all.filter((item) => item !== copy));
       }}
     />
   ));
@@ -104,25 +140,34 @@ function BlockedDraftNotice({ persistence }: { persistence: MarkdownPersistenceL
 function BlockedDraftReview({
   persistence,
   copy,
+  returnToSource,
   onDiscard,
 }: {
   persistence: MarkdownPersistenceLease;
   copy: BlockedSourceCopy;
+  returnToSource: (() => boolean) | undefined;
   onDiscard: () => void;
 }) {
   const gt = useGT();
-  const [reviewing, setReviewing] = useState(false);
+  const review = useVersionReview(returnToSource, true);
   const snapshot = useSyncExternalStore(persistence.subscribe, persistence.getSnapshot);
   return (
-    <FileNotice info label={gt`Earlier edits available`}>
+    <FileNotice ref={review.notice} info label={gt`Earlier edits available`}>
       <FileVersionReview
-        open={reviewing}
-        onOpenChange={setReviewing}
+        {...review.popover}
         draft={snapshot.draftSource}
         other={copy.source}
         otherLabel={gt`Earlier version`}
       >
-        <Button size="xs" variant="ghost" onClick={onDiscard}>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            if (!discardBlockedDraft(copy)) return;
+            review.choose();
+            onDiscard();
+          }}
+        >
           <T>Discard</T>
         </Button>
         <Button
@@ -175,6 +220,10 @@ function PersistenceNotice({
   const [reviewError, setReviewError] = useState<string | null>(null);
 
   const previousIssue = useRef<string | null>(null);
+  // The earlier version retained by a previous choice doesn't protect the
+  // current edits when a second conflict blocks publication.
+  const sourceConflict =
+    snapshot.conflict !== null && supportsBlockedDraft(persistence.target.relativePath);
   const issue = pendingInput
     ? "input"
     : snapshot.currentMissing
@@ -188,7 +237,7 @@ function PersistenceNotice({
             !persistence.hasBlockedDraft?.() &&
             snapshot.pending &&
             !snapshot.restoredDraft &&
-            snapshot.recoverySource === null
+            (snapshot.recoverySource === null || sourceConflict)
           ? "unprotected"
           : null;
   const failed = issue === "failure";
@@ -251,7 +300,7 @@ function PersistenceNotice({
   const run = (operation: () => Promise<boolean>) =>
     createPersistenceNoticeOperation({ regionRef, setBusy })(operation);
 
-  if (!issue) {
+  const versionNotice = () => {
     // Markdown settles a conflict by itself, and a LaTeX paper asks in its own surface.
     const { relativePath } = persistence.target;
     if (snapshot.conflict && isLatexManuscript(relativePath)) return null;
@@ -275,7 +324,8 @@ function PersistenceNotice({
         elsewhere={snapshot.recoveryFromElsewhere}
       />
     );
-  }
+  };
+  if (!issue) return versionNotice();
   return (
     <div
       ref={regionRef}
@@ -285,6 +335,8 @@ function PersistenceNotice({
       data-tone="warning"
       className="@container/notice min-w-0 shrink-0 bg-card scient-reading-micro text-foreground"
     >
+      {/* A failed recovery copy must not hide the bibliography conflict choices. */}
+      {issue === "unprotected" && sourceConflict ? versionNotice() : null}
       {issue === "missing-current" ? (
         <MissingFileNotice
           disabled={
@@ -417,21 +469,18 @@ function DocumentVersionNotice({
   elsewhere: boolean;
 }) {
   const gt = useGT();
-  const [reviewing, setReviewing] = useState(false);
+  const review = useVersionReview(
+    restored ? returnToSource : undefined,
+    supportsBlockedDraft(persistence.target.relativePath),
+  );
   const label = restored
     ? gt`File changed on disk`
     : elsewhere
       ? gt`Your version was saved.`
       : gt`Earlier edits available`;
-  const returnedToSource = useRef(false);
-  const close = () => {
-    // Move focus while the button still exists. Otherwise workspace recovery
-    // can focus the Review trigger before the popover's finalFocus runs.
-    returnedToSource.current = restored && !!returnToSource?.();
-    setReviewing(false);
-  };
   return (
     <FileNotice
+      ref={review.notice}
       info
       label={label}
       detail={
@@ -446,12 +495,7 @@ function DocumentVersionNotice({
     >
       <FileVersionReview
         reviewDocumentId={persistence.documentId}
-        open={reviewing}
-        onOpenChange={(open) => {
-          if (open) returnedToSource.current = false;
-          setReviewing(open);
-        }}
-        finalFocus={() => !returnedToSource.current}
+        {...review.popover}
         draft={draft}
         other={other}
         otherLabel={restored ? gt`On disk now` : gt`Earlier version`}
@@ -462,7 +506,7 @@ function DocumentVersionNotice({
               size="xs"
               variant="ghost"
               onClick={() => {
-                close();
+                review.choose();
                 void (held === undefined
                   ? persistence.resolveRestoredDraft("file")
                   : persistence.resolveWithDisk(held));
@@ -474,7 +518,7 @@ function DocumentVersionNotice({
               size="xs"
               variant="outline"
               onClick={() => {
-                close();
+                review.choose();
                 void (held === undefined
                   ? persistence.resolveRestoredDraft("keep")
                   : persistence.resolveWithLocal(held));
@@ -488,7 +532,7 @@ function DocumentVersionNotice({
             size="xs"
             variant="outline"
             onClick={() => {
-              close();
+              review.choose();
               persistence.restoreRecovery();
             }}
           >
