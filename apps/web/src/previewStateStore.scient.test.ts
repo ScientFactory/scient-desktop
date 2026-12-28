@@ -19,6 +19,7 @@ import {
   beginPreviewSessionClose,
   cancelPreviewSessionClose,
   clearThreadPreviewState,
+  onThreadPreviewCleared,
   previewStateAtom,
   previewThreadRefsAtom,
   readActivePreviewSessions,
@@ -90,7 +91,12 @@ it("releases idle preview observers without forgetting the server baseline, hist
     list(ref, revision);
     expect(floating()).toBeUndefined();
     expect(appAtomRegistry.get(previewThreadRefsAtom).has(key)).toBe(false);
-    if (cycle === 1) await vi.waitFor(() => expect(appAtomRegistry.has(atom)).toBe(false));
+    if (cycle === 1) {
+      const idle = readThreadPreviewState(ref);
+      await vi.waitFor(() => expect(appAtomRegistry.has(atom)).toBe(false));
+      // A new object here would rerender every view that comes back to the thread.
+      expect(readThreadPreviewState(ref)).toBe(idle);
+    }
     list(ref, revision - 1, tab(ref, "Stale"));
     expect(readThreadPreviewState(ref).snapshot).toBeNull();
     expect(readThreadPreviewState(ref).recentlySeenUrls).toEqual([url]);
@@ -136,6 +142,72 @@ it("does not let a late window election float a restored tab with a reused key",
   const key = scopedThreadKey(ref);
   expect(usePreviewMiniPlayerStore.getState().byThreadKey[key]).toBeUndefined();
   expect(useRightPanelStore.getState().byThreadKey[key]?.surfaces ?? []).toEqual([]);
+});
+
+it("keeps both thread indexes in step when an observer throws or changes the thread again", () => {
+  const ref = thread("observed");
+  const key = scopedThreadKey(ref);
+  const failure = new Error("observer failed");
+  const indexed = () => [
+    appAtomRegistry.get(previewThreadRefsAtom).has(key),
+    key in readActivePreviewSessions(),
+  ];
+  let onIndex: () => void = () => {
+    throw failure;
+  };
+  using stack = new DisposableStack();
+  stack.defer(appAtomRegistry.subscribe(previewThreadRefsAtom, () => onIndex()));
+
+  expect(() => list(ref, 1, tab(ref, "Opened"))).toThrow(failure);
+  expect(readThreadPreviewState(ref).snapshot?.tabId).toBe("tab");
+  expect(indexed()).toEqual([true, true]);
+
+  onIndex = () => {};
+  whenPreviewTabClosed(ref, "tab", () => {
+    throw failure;
+  });
+  expect(() => list(ref, 2)).toThrow(failure);
+  expect(readThreadPreviewState(ref)).toMatchObject({ snapshot: null, serverRevision: 2 });
+  expect(indexed()).toEqual([false, false]);
+
+  // A newer list applied while the thread is being indexed wins over the one that indexed it.
+  onIndex = () => {
+    onIndex = () => {};
+    list(ref, 4);
+  };
+  list(ref, 3, tab(ref, "Superseded"));
+  expect(readThreadPreviewState(ref)).toMatchObject({ snapshot: null, serverRevision: 4 });
+  expect(indexed()).toEqual([false, false]);
+
+  list(ref, 5, tab(ref, "Reopened"));
+  whenPreviewTabClosed(ref, "tab", () => {
+    list(ref, 7, tab(ref, "Replacement"));
+    throw failure;
+  });
+  expect(() => list(ref, 6)).toThrow(failure);
+  expect(readThreadPreviewState(ref)).toMatchObject({ activeTabId: "tab", serverRevision: 7 });
+  expect(indexed()).toEqual([true, true]);
+});
+
+it("stops all of a deleted thread's work and forgets its tabs even when some of it fails", () => {
+  const ref = thread("deleted");
+  const failures = [new Error("first stop failed"), new Error("tab observer failed")];
+  list(ref, 1, tab(ref, "Open"));
+  const lastStop = vi.fn();
+  onThreadPreviewCleared(ref, () => {
+    removeLast();
+    throw failures[0];
+  });
+  const removeLast = onThreadPreviewCleared(ref, lastStop);
+  whenPreviewTabClosed(ref, "tab", () => {
+    throw failures[1];
+  });
+
+  expect(() => clearThreadPreviewState(ref)).toThrow(expect.objectContaining({ errors: failures }));
+  expect(lastStop).toHaveBeenCalledOnce();
+  expect(readThreadPreviewState(ref)).toMatchObject({ snapshot: null, listLoaded: false });
+  expect(appAtomRegistry.get(previewThreadRefsAtom).has(scopedThreadKey(ref))).toBe(false);
+  expect(readActivePreviewSessions()).toEqual({});
 });
 
 it("drops deleted and read-only thread nodes across repeated service lifetimes, keeping live tabs", async () => {

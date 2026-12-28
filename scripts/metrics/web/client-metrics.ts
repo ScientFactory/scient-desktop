@@ -36,7 +36,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
 
 import { DOM_CENSUS, Census, ProbeReading, RENDER_PROBE, rendersOf } from "./probes.ts";
-import { MIN_SOAK, soakFailure } from "./scient-soak.ts";
+import { combineSoak, MIN_SOAK } from "./scient-soak.ts";
 import {
   CASES,
   ClientMetrics,
@@ -1371,7 +1371,7 @@ const NO_JIT_TIERS = "--js-flags=--no-opt --no-maglev --no-sparkplug";
  */
 const measureOnce = Effect.fn("clientMetrics.measureOnce")(function* (options: MeasureOptions) {
   const measured = yield* measurePass({ ...options, soak: 0 });
-  if (options.soak === 0) return measured;
+  if (options.soak === 0) return { ...measured, failure: undefined };
   yield* Console.error("soaking in a second browser with V8's compiling tiers off...");
   const soaked = yield* measurePass({
     ...options,
@@ -1380,23 +1380,7 @@ const measureOnce = Effect.fn("clientMetrics.measureOnce")(function* (options: M
     renders: false,
     artifacts: undefined,
   });
-  const measuredSkips = measured.run.skipped ?? [];
-  const skipped = [
-    ...measuredSkips,
-    ...(soaked.run.skipped ?? []).flatMap((entry) =>
-      measuredSkips.some((other) => other.case === entry.case)
-        ? []
-        : [{ case: entry.case, reason: `in the soak: ${entry.reason}` }],
-    ),
-  ];
-  return {
-    ...measured,
-    run: {
-      ...measured.run,
-      ...(soaked.run.soak === undefined ? {} : { soak: soaked.run.soak }),
-      ...(skipped.length === 0 ? {} : { skipped }),
-    },
-  };
+  return { ...measured, ...combineSoak(measured.run, soaked.run, options.soak) };
 });
 
 const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: MeasureOptions) {
@@ -1908,7 +1892,7 @@ const runCommand = Command.make(
     failOnLeak: Flag.Boolean("fail-on-leak").pipe(
       Flag.withDefault(false),
       Flag.withDescription(
-        `Fail for skipped cases or sustained heap, DOM or listener growth. Requires --soak ${MIN_SOAK} or more.`,
+        `Fail for skipped soak cases or sustained heap, DOM or listener growth. Requires --soak ${MIN_SOAK} or more.`,
       ),
     ),
     out: Flag.String("out").pipe(Flag.withDescription("JSON file to write."), Flag.optional),
@@ -1960,9 +1944,8 @@ const runCommand = Command.make(
     yield* writeMetrics(input.out, metrics);
     yield* Console.log(summaryTable(metrics));
     // SCIENT-FORK: preserve the report for investigation even when the gate fails.
-    if (input.failOnLeak) {
-      const failure = soakFailure(measured.run, input.soak);
-      if (failure) return yield* new MetricsError({ message: failure });
+    if (input.failOnLeak && measured.failure) {
+      return yield* new MetricsError({ message: measured.failure });
     }
   }),
 ).pipe(

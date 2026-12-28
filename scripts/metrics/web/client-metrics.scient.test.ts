@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { soakFailure } from "./scient-soak.ts";
+import { combineSoak, soakFailure } from "./scient-soak.ts";
 
 const soak = [0, 2, 4, 6, 8, 10, 12, 13].map((iteration) => ({
   iteration,
@@ -9,8 +9,39 @@ const soak = [0, 2, 4, 6, 8, 10, 12, 13].map((iteration) => ({
 }));
 
 describe("client retention gate", () => {
+  it("reports a missed timing window without failing a separate complete soak", () => {
+    const measured = {
+      switches: [],
+      memory: [],
+      idle: [],
+      skipped: [{ case: "working", reason: "stream ended during CPU timing" }],
+    };
+    const complete = { switches: [], memory: [], idle: [], soak };
+    const result = combineSoak(measured, complete, 13);
+    expect(result.run.skipped).toEqual(measured.skipped);
+    expect(result.failure).toBeUndefined();
+    const missed = { ...complete, skipped: [{ case: "working", reason: "stream finished" }] };
+    const both = combineSoak(measured, missed, 13);
+    expect(both.failure).toContain("working");
+    expect(both.run.skipped?.map((skip) => skip.reason)).toEqual([
+      "stream ended during CPU timing",
+      "in the soak: stream finished",
+    ]);
+  });
   it("accepts a plateau, including a final partial interval", () => {
     expect(soakFailure({ soak }, 13)).toBeUndefined();
+  });
+  it("rejects non-finite measurements and fractional workload counts", () => {
+    for (const [key, value] of [
+      ["heapMB", Number.NaN],
+      ["domNodes", Number.POSITIVE_INFINITY],
+      ["listeners", Number.NEGATIVE_INFINITY],
+    ] as const) {
+      const invalid = soak.map((s) => (s.iteration === 10 ? { ...s, [key]: value } : s));
+      expect(soakFailure({ soak: invalid }, 13)).toContain("Incomplete");
+    }
+    const fractional = soak.map((s) => (s.iteration === 13 ? { ...s, iteration: 12.5 } : s));
+    expect(soakFailure({ soak: fractional }, 12.5)).toContain("Incomplete");
   });
   it("names each metric still growing after warm-up", () => {
     const growing = soak.map(({ iteration }) => ({
