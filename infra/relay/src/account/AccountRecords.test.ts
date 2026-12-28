@@ -38,8 +38,8 @@ const seedUser = (pg: PGlite, userId: string) =>
       [userId, device, NOW],
     );
     await pg.query(
-      `insert into relay_delivery_attempts (id, created_at, user_id, device_id, kind)
-        values ($1, $2, $3, $4, 'alert'), ($5, $2, null, $4, 'alert')`,
+      `insert into relay_delivery_attempts (id, source_job_id, created_at, user_id, device_id, kind)
+        values ($1, $1, $2, $3, $4, 'alert'), ($5, $5, $2, null, $4, 'alert')`,
       [`${userId}-a`, NOW, userId, device, `${userId}-b`],
     );
     await pg.query(
@@ -145,8 +145,8 @@ describe("account record deletion", () => {
       // regression: account switching on one phone reuses its device id; the other account keeps its history.
       yield* Effect.promise(() =>
         pg.query(
-          `insert into relay_delivery_attempts (id, created_at, user_id, device_id, kind)
-            values ('user-2-on-user-1-phone', $1, 'user-2', 'user-1-device', 'alert')`,
+          `insert into relay_delivery_attempts (id, source_job_id, created_at, user_id, device_id, kind)
+            values ('user-2-on-user-1-phone', 'job-other-user', $1, 'user-2', 'user-1-device', 'alert')`,
           [NOW],
         ),
       );

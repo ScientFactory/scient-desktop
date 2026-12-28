@@ -178,6 +178,26 @@ alignment changes `infra/relay`:
 - After merging, check the **Deploy Scient Connect relay** run and
   `https://relay.scientfactory.com/health`.
 
+### Delivery job key preflight
+
+Before deploying `20261228095028_delivery_attempts_job_key`, check the target database
+using authorized read-only access.
+
+```sql
+SELECT EXISTS (
+  SELECT 1 FROM relay_delivery_attempts WHERE source_job_id IS NULL
+) AS missing_job_ids;
+```
+
+Stop if this returns true. The previous schema allowed missing job IDs. Preserve the rows
+and investigate their origin before deciding how to handle them. Confirm the existing
+unique job index is valid and allow for a table lock. The migration reuses that index,
+removes the creation-time and user indexes, and sets a three-second lock timeout. On a
+timeout, verify the migration ledger and previous key before retrying during lower traffic.
+
+Delivery history expires after 30 minutes. Confirm claim retries, pruning time and account
+deletion latency after deployment. Rolling the worker back cannot restore pruned history.
+
 ## Not yet on
 
 - Phone notifications: `SCIENT_DESKTOP_IDENTITY.mobileAppEnabled` hides mobile client
