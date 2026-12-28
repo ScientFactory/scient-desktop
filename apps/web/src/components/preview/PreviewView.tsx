@@ -431,7 +431,6 @@ export function PreviewView({
       ? await desktop?.toLocalBackendPath(wsl.id, path).catch(() => null)
       : path;
     if (!localPath) return false;
-    setDownloadsOpen(false);
     open(() => useRightPanelStore.getState().openFile(threadRef, localPath));
     return true;
   };

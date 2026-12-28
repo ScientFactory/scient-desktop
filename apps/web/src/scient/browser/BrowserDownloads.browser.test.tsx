@@ -35,14 +35,20 @@ async function show(profileId: string, downloads: BrowserDownload[]) {
   let rows = downloads;
   const preview = vi.fn(async () => true);
   let changed = () => {};
-  const request = vi.fn(async (input: BrowserDownloadsRequest): Promise<BrowserDownloadsReply> => ({
-    done: true,
-    ...(input.action === "preview" ? { previewPath: "/downloads/notes.pdf" } : {}),
-    ...(input.action === "apps"
-      ? { offered: { apps: [{ name: "Reader", id: "reader", isDefault: true }], chooser: false } }
-      : {}),
-    downloads: rows,
-  }));
+  const request = vi.fn(async (input: BrowserDownloadsRequest): Promise<BrowserDownloadsReply> => {
+    if (input.action === "remove") {
+      rows = rows.filter((row) => row.id !== input.id);
+      changed();
+    }
+    return {
+      done: true,
+      ...(input.action === "preview" ? { previewPath: "/downloads/notes.pdf" } : {}),
+      ...(input.action === "apps"
+        ? { offered: { apps: [{ name: "Reader", id: "reader", isDefault: true }], chooser: false } }
+        : {}),
+      downloads: rows,
+    };
+  });
   const bridge = stubGlobal("desktopBridge", {
     browserDownloads: {
       request,
@@ -132,6 +138,9 @@ it("opens in Scient and offers the apps for this download, copy and clear throug
   await list.button("Downloads").click();
   await list.button("Open notes.pdf").click();
   await expect.poll(() => list.preview.mock.calls).toEqual([["/downloads/notes.pdf"]]);
+  await expect.element(page.getByRole("dialog", { name: "Downloads" })).not.toBeInTheDocument();
+  expect(list.request.mock.lastCall?.[0].action).toBe("view");
+  await list.button("Downloads").click();
   await expect.element(page.getByText("Clear finished")).not.toBeInTheDocument();
   await list.button("More actions for notes.pdf").click();
   await expect.element(item("Open in Scient")).toBeVisible();
@@ -150,13 +159,21 @@ it("opens in Scient and offers the apps for this download, copy and clear throug
   expect(list.request.mock.lastCall?.[0]).toMatchObject({ action: "clear" });
 });
 
+it("falls back to the host if a normal click cannot map the file to the viewer", async () => {
+  await using list = await show("mapping", [file("notes.pdf", { canPreview: true })]);
+  list.preview.mockResolvedValue(false);
+  await list.button("Downloads").click();
+  await list.button("Open notes.pdf").click();
+  await expect.poll(() => list.request.mock.lastCall?.[0].action).toBe("open");
+});
+
 it("keeps keyboard focus in the list when a row is removed", async () => {
   await using list = await show("focus", [file("first.pdf"), file("second.pdf")]);
   await list.button("Downloads").click();
   await list.button("More actions for first.pdf").click();
   await page.getByRole("menuitem", { name: "Remove from list" }).click();
   await expect.element(list.button("More actions for second.pdf")).toHaveFocus();
-  expect(list.request.mock.lastCall?.[0]).toMatchObject({ action: "remove", id: "first.pdf" });
+  await expect.element(list.button("More actions for first.pdf")).not.toBeInTheDocument();
   list.become([
     file("still.zip", { state: "paused", endedAt: null, file: null, canResume: true }),
     file("second.pdf"),
@@ -166,5 +183,11 @@ it("keeps keyboard focus in the list when a row is removed", async () => {
   await page.getByRole("menuitem", { name: "Remove from list" }).click();
   await expect.element(list.button("More options")).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  expect(list.request.mock.lastCall?.[0]).toMatchObject({ action: "remove", id: "second.pdf" });
+  await expect.element(list.button("Resume still.zip")).toBeVisible();
+  expect(list.request.mock.calls.filter(([input]) => input.action === "cancel")).toHaveLength(0);
+  expect(
+    list.request.mock.calls
+      .filter(([input]) => input.action === "remove")
+      .map(([input]) => input.id),
+  ).toEqual(["first.pdf", "second.pdf"]);
 });

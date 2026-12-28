@@ -1,3 +1,4 @@
+import { isNetworkPath } from "@t3tools/shared/path";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 
 /**
@@ -21,6 +22,9 @@ export const opensFromDownloads = (path: string): boolean =>
 
 /** The viewer treats unknown extensions as possible source text. Only send known text types. */
 export function previewsFromDownloads(name: string): boolean {
+  // The workspace reader declines UNC paths outside a project. Chromium does not advertise
+  // AVI or QuickTime playback. Leave these to the operating system.
+  if (isNetworkPath(name) || /\.(avi|mov)$/i.test(name)) return false;
   if (
     /\.(txt|csv|tsv|json|yaml|yml|tex|bib|ris|nbib|enw|parquet|sqlite|sqlite3|ipynb)$/i.test(name)
   )

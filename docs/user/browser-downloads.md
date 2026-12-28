@@ -26,7 +26,9 @@ it appears. Some sites restart the file from the beginning. If the download fail
 from the site.
 
 If you move or delete a file, its row says so. If another file takes its place, Scient shows it
-in its folder so you can check it before opening it. Some editors replace the file when you save.
+in its folder so you can check it before opening it. Saving an edit in Scient or
+another editor can replace the original file. If the row says **Changed since it was downloaded**,
+open the edited file from its folder.
 
 Each browser profile has its own list, kept on this computer with the 100 most recent finished
 downloads. Clearing or removing the profile removes its list too, but not the files. An Incognito

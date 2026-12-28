@@ -94,6 +94,17 @@ export function BrowserDownloads({
       ...(app ? { app } : {}),
       ...(id === undefined ? {} : { id }),
     });
+  const changeOpen = (next: boolean) => {
+    void request("view");
+    onOpenChange(next);
+  };
+  const preview =
+    onPreview &&
+    (async (path: string) => {
+      if (!(await onPreview(path))) return false;
+      changeOpen(false);
+      return true;
+    });
   // Focus returns to the arrow when the list closes, so an arrow used once stays.
   const [used, setUsed] = useState(false);
   const arrow = useRef<HTMLButtonElement>(null);
@@ -122,13 +133,7 @@ export function BrowserDownloads({
         <Announcement key={key} downloads={downloads} />
       </span>
       {downloads.length > 0 || open || used ? (
-        <Popover
-          open={open}
-          onOpenChange={(next) => {
-            void request("view");
-            onOpenChange(next);
-          }}
-        >
+        <Popover open={open} onOpenChange={changeOpen}>
           <SharedTooltipTrigger
             render={
               <PopoverTrigger
@@ -208,7 +213,7 @@ export function BrowserDownloads({
                     key={download.id}
                     download={download}
                     request={request}
-                    preview={onPreview}
+                    preview={preview}
                   />
                 ))}
               </ul>
@@ -310,12 +315,17 @@ function DownloadRow({
   const [offered, setOffered] = useState<BrowserDownloadsReply["offered"]>();
   const apps = withOpenWithApps([], offered ?? null, messages)[0];
   const show = async (
-    action: "open" | "reveal" | "preview" | "openWith" | "copyPath",
+    action: "primary" | "open" | "reveal" | "preview" | "openWith" | "copyPath",
     app?: BrowserDownloadsRequest["app"],
-  ) => {
-    const reply = await request(action, id, app);
+  ): Promise<void> => {
+    const command =
+      action === "primary" ? (previews ? "preview" : opens ? "open" : "reveal") : action;
+    const reply = await request(command, id, app);
     if (reply?.previewPath) {
       if (await preview?.(reply.previewPath)) return;
+      // A WSL viewer may not be able to map this Windows folder. Only a normal click may
+      // fall back to the host. "Open in Scient" must never launch a different app.
+      if (action === "primary") return show(opens ? "open" : "reveal");
     } else if (reply?.done || reply?.downloads.find((entry) => entry.id === id)?.file === "missing")
       return;
     toastManager.add({
@@ -362,7 +372,7 @@ function DownloadRow({
           type="button"
           className="min-w-0 flex-1 shrink"
           aria-label={previews || opens ? gt`Open ${{ name }}` : gt`Show ${{ name }} in its folder`}
-          onClick={() => void show(previews ? "preview" : opens ? "open" : "reveal")}
+          onClick={() => void show("primary")}
         >
           {details}
         </Button>

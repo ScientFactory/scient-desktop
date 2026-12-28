@@ -413,8 +413,15 @@ describe("what opens", () => {
       "notes.md",
     ])
       expect(previewsFromDownloads(name), name).toBe(true);
-    expect(previewsFromDownloads("report.pages")).toBe(false);
-    expect(opensFromDownloads("report.pages")).toBe(true);
+    for (const name of [
+      "report.pages",
+      "video.avi",
+      "clip.MOV",
+      String.raw`\\server\share\notes.pdf`,
+    ]) {
+      expect(previewsFromDownloads(name), name).toBe(false);
+      expect(opensFromDownloads(name), name).toBe(true);
+    }
   });
   it("is never a program, a page, macros or an unknown type", () => {
     for (const name of [
