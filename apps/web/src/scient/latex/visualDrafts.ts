@@ -55,7 +55,7 @@ const held = new Map<string, Draft>();
 const same = Schema.toEquivalence(Draft);
 const storageKey = (key: string) => `scient:latex-visual-draft:source:${key}`;
 
-export function visualDraftProjectPaths(revision: string | null): readonly string[] {
+function visualDraftProjectPaths(revision: string | null): readonly string[] {
   if (!revision?.startsWith("[[")) return [];
   try {
     const vector: unknown = JSON.parse(revision);
