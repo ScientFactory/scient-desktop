@@ -19,6 +19,21 @@ import {
 import type { ScientMarkdownCitationOpenRequest } from "./citationOpenRequest";
 import { ScientMarkdownEditorView } from "./view";
 
+/** Shows a change of `from` to `to` made outside, as an agent's edit is. */
+async function changeOutside(controller: ScientMarkdownEditorView, from: string, to: string) {
+  const { draftSource: previousSource, editVersion } = controller.session.session;
+  const start = previousSource.indexOf(from);
+  const patches = [{ start, end: start + from.length, replacement: to }];
+  const prepared = controller.session.prepareSourceUpdate({
+    previousSource,
+    source: previousSource.replace(from, to),
+    patches,
+    editVersion: editVersion + 1,
+  });
+  if (prepared.kind !== "ready") throw new Error(prepared.kind);
+  await act(() => expect(controller.applyPreparedSourceUpdate(prepared, { patches })).toBe(true));
+}
+
 describe("Markdown editor keyboard preferences", () => {
   async function _cleanupFixture0(_fixture: _Fixture) {
     _fixture.controller?.destroy();
@@ -201,6 +216,39 @@ describe("Library citations in the Markdown editor", () => {
     expect(controller.getSnapshot().citationItems).toEqual([]);
   });
 
+  // The menu once stayed closed at that position for good.
+  it("keeps a dismissed citation menu closed only while its text is being typed", async () => {
+    await using editor = mount("See\n");
+    const { controller, view } = editor;
+    const offered = () => controller.getSnapshot().citationItems.length;
+    await act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+      view.dispatch(view.state.tr.insertText(" [@t"));
+    });
+    expect(offered()).toBeGreaterThan(0);
+    await act(() => expect(keyDown(view, "Escape")).toBe(true));
+    await act(() => view.dispatch(view.state.tr.insertText("u")));
+    expect(offered()).toBe(0);
+    expect(keyDown(view, "ArrowDown")).toBe(false);
+
+    const { from } = view.state.selection;
+    await act(() => view.dispatch(view.state.tr.delete(from - 4, from)));
+    await act(() => view.dispatch(view.state.tr.insertText("[@t")));
+    expect(offered()).toBeGreaterThan(0);
+
+    // Text added earlier in the document moves a dismissed one along.
+    await act(() => expect(keyDown(view, "Escape")).toBe(true));
+    await act(() => view.dispatch(view.state.tr.insertText("Do ", 1)));
+    expect(offered()).toBe(0);
+    await changeOutside(controller, "", "Before.\n\n");
+    expect(offered()).toBe(0);
+
+    // Another menu's text put in its place opens that menu.
+    await changeOutside(controller, controller.session.session.draftSource.trim(), "/he");
+    await act(() => view.dispatch(view.state.tr.insertText("ad")));
+    expect(controller.getSnapshot().slashQuery).toBe("head");
+  });
+
   it("opens the source of a clicked citation while reading", async () => {
     const onOpenCitation = vi.fn(() => true);
     await using editor = mount("See [@lovelace1843notes; @other].\n", onOpenCitation, "read");
@@ -292,4 +340,48 @@ describe("quoting a PDF passage in the Markdown editor", () => {
     await using reader = mount("Notes.\n", "read");
     expect(reader.controller.insertQuotation(markdownQuote(passage))).toBe(false);
   });
+});
+
+it("closes the slash menu with Escape, and runs a chosen command in one undo step", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => host.remove());
+  const controller = new ScientMarkdownEditorView({
+    messages: () => mSource,
+    source: "",
+    revision: "r0",
+    mode: "write",
+    ariaLabel: "Markdown document",
+  });
+  cleanup.defer(() => act(() => controller.destroy()));
+  const view = controller.mount(host);
+  const type = (text: string) => act(() => view.dispatch(view.state.tr.insertText(text)));
+  const press = (key: string) =>
+    act(() => {
+      view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+  const source = () => controller.session.session.draftSource;
+
+  await type("/head");
+  expect(controller.getSnapshot().slashQuery).toBe("head");
+  await press("Escape");
+  await type("ing");
+  expect(controller.getSnapshot().slashQuery).toBeNull();
+  await changeOutside(controller, "", "Before.\n\n");
+  expect(controller.getSnapshot().slashQuery).toBeNull();
+  await press("Enter");
+  expect(source()).toContain("/heading");
+
+  await type("/head");
+  await press("ArrowDown");
+  await press("Enter");
+  // The query and the command are one undo step.
+  await act(() => expect(controller.execute("undo")).toBe(true));
+  expect(source()).toBe("Before.\n\n/heading\n\n/head");
+  await act(() => expect(controller.execute("redo")).toBe(true));
+  await type("Title");
+  expect(source()).toBe("Before.\n\n/heading\n\n## Title");
 });

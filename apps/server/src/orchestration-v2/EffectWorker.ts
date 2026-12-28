@@ -253,7 +253,7 @@ export const layerExecutor: Layer.Layer<
         });
       },
     );
-    return OrchestrationEffectExecutorV2.of({
+    const executor: OrchestrationEffectExecutorV2Shape = OrchestrationEffectExecutorV2.of({
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
@@ -272,6 +272,9 @@ export const layerExecutor: Layer.Layer<
               ...(effect.request.processLossCount === undefined
                 ? {}
                 : { processLossCount: effect.request.processLossCount }),
+              ...(effect.request.unheldQueuedRunIds === undefined
+                ? {}
+                : { unheldQueuedRunIds: effect.request.unheldQueuedRunIds }),
               ...(effect.request.cause === undefined ? {} : { cause: effect.request.cause }),
             }).pipe(
               Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
@@ -371,33 +374,40 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          // SCIENT-FORK:START — wait for the exact receipt or a confirmed decline.
           case "provider-run.interrupt": {
             const request = effect.request;
-            return providerTurnControl
-              .interruptPendingStart({
-                threadId: effect.threadId,
-                runId: request.runId,
-                expectedAttemptId: request.expectedAttemptId,
-                providerSessionId: request.providerSessionId,
+            return Effect.gen(function* () {
+              const result = yield* providerTurnControl
+                .resolvePendingStartInterrupt({ threadId: effect.threadId, ...request })
+                .pipe(Effect.mapError(toExecutionError(effect)));
+              if (Option.isNone(result)) return;
+              const target = {
                 providerThreadId: request.providerThreadId,
-              })
-              .pipe(
-                Effect.flatMap((interrupted) =>
-                  Option.isNone(interrupted)
-                    ? Effect.void
-                    : threads
-                        .dispatch({
-                          type: "thread.background-work.settle",
-                          commandId: CommandId.make(`${effect.commandId}:background-work-settled`),
-                          threadId: effect.threadId,
-                          providerThreadId: request.providerThreadId,
-                          providerTurnId: interrupted.value,
-                        })
-                        .pipe(Effect.asVoid),
-                ),
-                Effect.mapError(toExecutionError(effect)),
-              );
+                providerTurnId: result.value.providerTurnId,
+                ...(request.keepDelegatedTasks ? { keepDelegatedTasks: true as const } : {}),
+              };
+              // Keep this claim so the next launch cannot pass Stop.
+              if (result.value.kind === "interrupt")
+                return yield* executor.execute({
+                  ...effect,
+                  request: {
+                    type: "provider-turn.interrupt",
+                    providerSessionId: request.providerSessionId,
+                    ...target,
+                  },
+                });
+              yield* threads
+                .dispatch({
+                  type: "thread.background-work.settle",
+                  commandId: CommandId.make(`${effect.commandId}:background-work-settled`),
+                  threadId: effect.threadId,
+                  ...target,
+                })
+                .pipe(Effect.mapError(toExecutionError(effect)));
+            });
           }
+          // SCIENT-FORK:END
           case "provider-turn.interrupt": {
             const request = effect.request;
             return providerTurnControl
@@ -1069,6 +1079,7 @@ export const layerExecutor: Layer.Layer<
         }
       }),
     });
+    return executor;
   }),
 );
 

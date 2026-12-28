@@ -61,7 +61,7 @@ function fitWidthScale(target: PdfResponsiveZoomTarget, containerWidth: number):
   }
   // Matches PDF.js's page-width calculation with removePageBorders, which uses the
   // whole clientWidth. Keep this with the runtime config.
-  const scale = pdfFitWidthScale(containerWidth, pageView.width / pageView.scale, 0);
+  const scale = pdfFitWidthScale(containerWidth, pageView.width / pageView.scale);
   return scale === null ? null : normalizePdfZoom(scale);
 }
 

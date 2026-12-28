@@ -245,7 +245,7 @@ export function RoomThread({
                   />
                 </HostImageUrlContext>
                 {follow.showScrollToBottom ? (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex select-none justify-center">
                     <div className="pointer-events-auto">
                       <Button
                         onPointerDown={(event) => event.preventDefault()}

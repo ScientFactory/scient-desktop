@@ -1,3 +1,5 @@
+import { chooseSeparateModel } from "@t3tools/client-runtime/provider-instance-settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DROID_DEFAULT_MODEL,
   OMP_DEFAULT_TEXT_GENERATION_MODEL,
@@ -18,7 +20,7 @@ import {
   getDefaultProviderInstanceModel,
 } from "./providerInstances";
 import {
-  dedicatedModelSeed,
+  generationModelCandidates,
   getAppModelOptionsForInstance,
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
@@ -27,6 +29,18 @@ import {
   resolveAppModelSelectionState,
   resolveEffectiveDefaultModelSelection,
 } from "./modelSelection";
+
+function dedicatedModelSeed(
+  catalogs: Parameters<typeof generationModelCandidates>[0],
+  preferred: ModelSelection,
+  usable: (selection: ModelSelection) => boolean,
+) {
+  return chooseSeparateModel({
+    candidates: [preferred, ...generationModelCandidates(catalogs)],
+    shownTarget: "shown",
+    targetsLacking: (selection) => (usable(selection) ? [] : ["shown"]),
+  });
+}
 
 function provider(input: {
   provider?: ProviderDriverKind;

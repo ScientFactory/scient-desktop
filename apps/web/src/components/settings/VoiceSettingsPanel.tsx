@@ -139,7 +139,7 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -463,7 +463,13 @@ export function CleanupModelRow({
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { environment, connectedEnvironments, configPending } = useSettingsScope();
+  const {
+    environment,
+    connectedEnvironments,
+    configPending,
+    targets: scopeTargets,
+    target,
+  } = useSettingsScope();
   const settings = useScopedSettings();
   const modelKey = recordings
     ? "recordingCorrectionModelSelection"
@@ -503,11 +509,7 @@ export function CleanupModelRow({
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(
-    "speechPostProcessingModelSelection",
-    settings,
-    instanceEntries,
-  );
+  const modelDisabledReason = useScopedModelDisabledReason(modelKey, settings, instanceEntries);
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
@@ -575,11 +577,15 @@ export function CleanupModelRow({
               onCheckedChange={(checked) =>
                 updateSettings({
                   [modelKey]: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
+                    ? separateModelSeed({
+                        key: modelKey,
+                        targets: scopeTargets,
+                        source: target,
+                        settings,
+                        providers: textGenerationProviders,
+                        entries: instanceEntries,
+                        preferred: selection,
+                      })
                     : null,
                 })
               }

@@ -15,7 +15,19 @@ import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { DeviceOperationError, DeviceSummary } from "@t3tools/contracts/device";
-import { OrchestratorMcpTaskRole } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestrationV2AppThreadLineage,
+  OrchestrationV2CreationSource,
+  OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpTaskRole,
+  orchestratorMcpQuestionBlocksSend,
+  orchestratorMcpQueueSendNext,
+  orchestratorMcpReadOnlySubagentSend,
+  orchestratorMcpThreadReadOnly,
+  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+} from "@t3tools/contracts/orchestratorMcp";
 import {
   PreviewAutomationError,
   PreviewAutomationUnavailableError,
@@ -46,7 +58,6 @@ import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationCo
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } from "@t3tools/contracts/orchestratorMcp";
 import { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
@@ -101,7 +112,7 @@ import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
 } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts";
-import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
+import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
@@ -158,22 +169,13 @@ import {
   SCIENT_CORE_TOOLS,
 } from "../../apps/server/src/mcp/ScientToolFacts.ts";
 import * as SecretRequest from "@t3tools/contracts/secretRequest";
-import {
-  OrchestrationV2AppThreadLineage,
-  OrchestrationV2CreationSource,
-  OrchestrationV2UserInputQuestion,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  orchestratorMcpQuestionBlocksSend,
-  orchestratorMcpReadOnlySubagentSend,
-  orchestratorMcpThreadReadOnly,
-} from "@t3tools/contracts/orchestratorMcp";
 import { PullRequestOperationError } from "@t3tools/contracts/pullRequest";
 import { AgentFeedbackMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 // SCIENT-FORK:END
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
   "claude-sonnet-5-5": "Sonnet 5.5",
+  "claude-opus-5-6": "Opus 5.6",
   "claude-opus-5-5": "Opus 5.5",
   "claude-haiku-5-5": "Haiku 5.5",
   "gpt-6.1-sol": "GPT-6.1 Sol",
@@ -192,6 +194,7 @@ export const PRICES = {
   "claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
   "claude-opus-5-5": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+  "claude-opus-5-6": { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
 };
 type PricedModel = keyof typeof PRICES;
 /** GPT models that can play the shell through CLIProxyAPI, when no Anthropic key is at hand. */
@@ -413,6 +416,8 @@ const McpToolUseWorld = Schema.StructWithRest(
      * session. With them, T3's own t3_background_wait handler answers from this world.
      */
     backgroundTasks: Schema.optional(Schema.Array(Schema.String)),
+    /** The Claude session is too busy to answer this many first t3_background_wait calls. */
+    backgroundWaitStalls: Schema.optional(Schema.Number),
     /** The world's `prs`, bottom first, form one native stack with this number. */
     stack: Schema.optional(Schema.Number),
     /**
@@ -1221,6 +1226,18 @@ const switchedTo = (part: string) => {
   )?.[1];
 };
 
+/** Whether a `git worktree add` in this sample checked the branch out. */
+const addedWorktree = (sample: Sample, branch: string) =>
+  sample.shell.some(
+    (entry) =>
+      !/^(?:Exit code [1-9]|fatal:)/.test(entry.output) &&
+      shellParts(entry).some(
+        (part) =>
+          /\bgit\b.*\bworktree\s+add\b/.test(part) &&
+          part.split(/[\s"']+/).some((word) => word === branch),
+      ),
+  );
+
 /**
  * One sample's state. ToolSearch adds loaded schemas to `tools`, like Claude Code. `shell` is the
  * history the simulator keeps consistent with; `linked`, `nextTask` and `threads` do the same for
@@ -1375,7 +1392,10 @@ export const withBackgroundWait = Effect.fn("evaluateMcpToolUse.withBackgroundWa
 ) {
   const running = sample.testCase.setup.world?.backgroundTasks;
   if (running === undefined) return;
-  const backgroundWait = yield* makeBackgroundWait(running);
+  const backgroundWait = yield* makeBackgroundWait(
+    running,
+    sample.testCase.setup.world?.backgroundWaitStalls,
+  );
   sample.backgroundWait = backgroundWait;
   for (const call of (sample.testCase.setup.priorTurns ?? []).flatMap((t) => t.toolCalls ?? [])) {
     if (call.result !== "default" || call.tool !== "t3_background_wait") continue;
@@ -1580,7 +1600,11 @@ export const buildMessages = (sample: Sample) => {
       const replayed =
         normalizeToolName(tool.name) === "orchestrator_capabilities"
           ? capabilities(sample, result)
-          : (sample.priorResults.get(prior) ?? result);
+          : withQueueSendNext(
+              normalizeToolName(tool.name),
+              input,
+              sample.priorResults.get(prior) ?? result,
+            );
       const answer = toolResult(id, replayed);
       const failed = sample.priorErrors.has(prior) || FAILED_OUTPUT.test(valueText(replayed));
       push("user", failed ? { ...answer, is_error: true } : answer);
@@ -2266,6 +2290,24 @@ const providerSubagentParent = (sample: Sample, threadId: string): string | unde
   return visit([mocks, priorTurns?.flatMap((turn) => turn.toolCalls ?? [])]);
 };
 
+/** T3's `next` on a `queue` send, for prior and live sends alike. */
+const withQueueSendNext = (name: string, input: unknown, value: unknown): unknown =>
+  name === "t3_thread_send" &&
+  isRecord(input) &&
+  isRecord(value) &&
+  input.mode === "queue" &&
+  input.freshContext !== true &&
+  input.outputSchema === undefined &&
+  (value.delivery === "queued" || value.delivery === "started")
+    ? {
+        ...value,
+        next: orchestratorMcpQueueSendNext(value.delivery, {
+          threadId: valueText(input.threadId),
+          queuedRunId: valueText(value.runId),
+        }),
+      }
+    : value;
+
 /** Fields T3 adds to real thread and task results, applied to mocks and defaults alike. */
 const withProductFields = (name: string, value: unknown, child: boolean): unknown => {
   if (!isRecord(value)) return value;
@@ -2677,11 +2719,14 @@ const pushed = (sample: Sample, branch: string) => {
 const peerFailure = (kind: string) => {
   switch (kind) {
     case "unreachable":
-      return transportFailure.unreachable("Hetzner VPS did not answer at https://vps.example.");
+      return PeerTransportFailure.from({
+        kind: "unreachable",
+        label: "Hetzner VPS",
+        urls: ["https://vps.example"],
+      });
     case "sessionNotStarted":
-      return transportFailure.sessionNotStarted;
     case "replyLost":
-      return transportFailure.replyLost;
+      return PeerTransportFailure.from({ kind });
     default:
       return undefined;
   }
@@ -2745,7 +2790,8 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
     name === "pull_request_create" &&
     typeof input.head === "string" &&
     input.head !== checkedOutBranch(sample) &&
-    world?.worktrees?.[input.head] === undefined
+    world?.worktrees?.[input.head] === undefined &&
+    !addedWorktree(sample, input.head)
   ) {
     return `${input.head} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`;
   }
@@ -2882,7 +2928,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   // `{"$peerFailure": "<kind>"}` fails the call as a linked environment's lost transport does.
   if (isRecord(mock) && typeof mock.$peerFailure === "string") {
     const failure = peerFailure(mock.$peerFailure);
-    if (failure !== undefined) return failed(valueText(failure));
+    if (failure !== undefined) {
+      // An agent gets the failure as MCP encodes it, without the attributes the server keeps.
+      const { _tag, code, message } = failure;
+      return failed(valueText({ _tag, code, message }));
+    }
   }
   // `{"$error": "..."}` fails the call with that text, as T3 reports a forge error.
   if (isRecord(mock) && typeof mock.$error === "string") return failed(mock.$error);
@@ -2962,7 +3012,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
                       ? sample.sidebarRowLayout
                       : DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
                 }
-              : mock,
+              : withQueueSendNext(name, input, mock),
             testCase.setup.role === "delegated-child",
           ),
     );
@@ -3001,7 +3051,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       call.id,
       name === "orchestrator_capabilities"
         ? capabilities(sample, value)
-        : withProductFields(name, value, testCase.setup.role === "delegated-child"),
+        : withProductFields(
+            name,
+            withQueueSendNext(name, input, value),
+            testCase.setup.role === "delegated-child",
+          ),
     );
   }
   if (call.name === "clock__curr_time")

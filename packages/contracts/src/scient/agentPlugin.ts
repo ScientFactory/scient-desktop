@@ -71,6 +71,7 @@ export const AgentPluginNote = Schema.Union([
     kind: Schema.Literal("server-skipped"),
     server: NoteSubject,
     reason: Schema.Literals([
+      "name",
       "not-an-object",
       "extensions",
       "fields",

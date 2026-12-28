@@ -9,6 +9,7 @@ import { userEvent } from "vite-plus/test/browser";
 import "../../../index.css";
 import "../scient-markdown-editor.css";
 import { act } from "../../../../test/render";
+import { reconcileMarkdownDocument } from "../persistence/markdownPersistenceRegistry";
 import { ScientMarkdownEditorView } from "./view";
 
 /**
@@ -76,15 +77,20 @@ function mount(fixture: Fixture, source: string) {
         controller.applyViewAnchor({ selection: { anchor, head }, top: null }, scroller),
       );
     },
-    /** Shows an outside change of `from` to `to`, as the host does. */
-    outside: async (from: string, to: string) => {
+    /** Shows outside changes, each of one text to the next, as the host does. */
+    outside: async (...texts: string[]) => {
       const previousSource = controller.session.session.draftSource;
-      const start = previousSource.indexOf(from);
-      expect(start).toBeGreaterThanOrEqual(0);
+      let source = previousSource;
+      for (let index = 0; index < texts.length; index += 2) {
+        const [from, replacement] = texts.slice(index) as [string, string];
+        expect(source).toContain(from);
+        source = source.replace(from, () => replacement);
+      }
+      const { patches } = reconcileMarkdownDocument(previousSource, previousSource, source)!;
       const update = {
         previousSource,
-        source: previousSource.replace(from, () => to),
-        patches: [{ start, end: start + from.length, replacement: to }],
+        source,
+        patches,
         editVersion: controller.session.session.editVersion + 1,
       } as unknown as MarkdownExternalUpdate;
       const prepared = controller.session.prepareSourceUpdate(update);
@@ -328,6 +334,11 @@ describe("equation field in a CRLF document", () => {
     await userEvent.keyboard("z");
     expect(t.controller.session.pendingWriteback).toBeNull();
     expect(t.source()).toBe("Intro\r\n\r\n$$\r\na \\\\\r\nzb\r\n$$\r\n\r\nEnd\r\n");
+    // Changes on both sides of the selected "z" leave a caret: typing replaces nothing.
+    await act(() => field.setSelectionRange(5, 6));
+    await t.outside("\\\\\r\n", "\\\\\r\n1+", "b\r\n$$", "c\r\n$$");
+    await userEvent.keyboard("y");
+    expect(t.source()).toContain("\r\ny1+zc\r\n$$");
     await userEvent.click(t.button);
     expect(t.capture()).toEqual({ anchor: caret + 1, head: caret + 1 });
   });
@@ -420,6 +431,11 @@ describe("typing on in a field after an outside change to its block", () => {
     expect(editor.state.doc.toString()).toBe("const alQZpha = 1;\nnext();");
     expectNodeSelected(t.view, position);
     expect(t.capture()).toEqual({ anchor: caret + 4, head: caret + 4 });
+    // Text put right before a selection that starts alike stays when typing replaces it.
+    await act(() => editor.dispatch({ selection: { anchor: 19, head: 25 } }));
+    await t.outside("next()", "ne/next()");
+    await userEvent.keyboard("go");
+    expect(t.source()).toBe("Intro\n\n```js\nconst alQZpha = 1;\nne/go;\n```\n");
   });
 
   it.each([
@@ -460,4 +476,102 @@ describe("typing on in a field after an outside change to its block", () => {
     expect(t.source()).toBe("See[^a].\n\n[^a]: Newer textXY\n");
     expect(field.value).toBe("Newer textXY");
   });
+
+  // regression: the line diff took Bob's equal line for the selected one, and typing replaced it.
+  const note = (...lines: string[]) => `See[^a].\n\n[^a]: ${lines.join("\n    ")}\n`;
+  const aligned = (...lines: string[]) =>
+    `$$\n\\begin{aligned}\n${lines.join("\n")}\n\\end{aligned}\n$$\n`;
+  it.each(
+    (["forward", "backward"] as const).flatMap((direction) => [
+      {
+        direction,
+        name: "a footnote",
+        field: "textarea.scient-markdown-footnote-body",
+        selected: "Draft",
+        before: note("Alice:", "Draft", "Bob:", "Draft", "Footer"),
+        after: note("Alice:", "Approved", "Bob Smith:", "Draft", "Footer revised"),
+        typed: note("Alice:", "QApproved", "Bob Smith:", "Draft", "Footer revised"),
+      },
+      {
+        direction,
+        name: "an equation",
+        field: "textarea.scient-markdown-math-source",
+        selected: "10",
+        before: aligned("a &=", "10", "\\\\ b &=", "10", "\\\\ c &= 30"),
+        after: aligned("a_1 &=", "25", "\\\\ b_1 &=", "10", "\\\\ c &= 34"),
+        typed: aligned("aQ_1 &=", "25", "\\\\ b_1 &=", "10", "\\\\ c &= 34"),
+      },
+    ]),
+  )(
+    "never moves a $direction selection in $name to equal text elsewhere",
+    async ({ direction, field: selector, selected, before, after, typed }) => {
+      await using fixture = createFixture();
+      const t = mount(fixture, before);
+      const field = t.view.dom.querySelector<HTMLTextAreaElement>(selector)!;
+      // Opens the equation's field.
+      await t.apply(before.indexOf(selected));
+      await act(() => {
+        field.focus();
+        const start = field.value.indexOf(selected);
+        field.setSelectionRange(start, start + selected.length, direction);
+      });
+      await t.outside(before, after);
+      expect(document.activeElement).toBe(field);
+      await userEvent.keyboard("Q");
+      expect(t.source()).toBe(typed);
+    },
+  );
+
+  // regression: the selection went into the field after the deleted one, and typing replaced it.
+  it.each(
+    (["forward", "backward"] as const).flatMap((direction) =>
+      [
+        {
+          name: "an equation above code",
+          deleted: "$$\n10\n$$\n\n",
+          kept: "```js\nconst rate = 10\n```\n",
+        },
+        {
+          name: "an equation above an equation",
+          deleted: "$$\nb = 10\n$$\n\n",
+          kept: "$$\na = 10\n$$\n",
+        },
+        {
+          name: "an equation in a sentence",
+          deleted: "$10$ and ",
+          kept: "$x + 10$ are equal.\n",
+        },
+        {
+          name: "a captioned image above code",
+          deleted: '![A](a.png "10")\n\n',
+          kept: "```js\nrate = 10\n```\n",
+        },
+        {
+          name: "code above code",
+          deleted: "```js\n10\n```\n\n",
+          kept: "```js\nrate = 10\n```\n",
+        },
+        {
+          name: "an equation and the code above it",
+          deleted: "```js\nx\n```\n\n$$\n10\n$$\n\n",
+          kept: "```js\nrate = 10\n```\n",
+        },
+      ].map((row) => ({ ...row, direction })),
+    ),
+  )(
+    "leaves a caret when $name with a $direction selection is deleted",
+    async ({ deleted, kept, direction }) => {
+      await using fixture = createFixture();
+      const t = mount(fixture, `Intro\n\n${deleted}${kept}`);
+      const start = t.source().indexOf("10");
+      const range = [start, start + 2] as const;
+      await (direction === "forward" ? t.apply(...range) : t.apply(range[1], range[0]));
+      await act(() => t.controller.focus());
+      expect(document.activeElement).not.toBe(t.view.dom);
+      await t.outside(deleted, "");
+      await userEvent.keyboard("Q");
+      expect(t.source()).toContain("Q");
+      expect(t.source().replace("Q", "")).toBe(`Intro\n\n${kept}`);
+    },
+  );
 });

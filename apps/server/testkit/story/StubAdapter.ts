@@ -27,6 +27,7 @@ import type { Calls } from "./Calls.ts";
 import { makeProviderSession, makeProviderThread } from "../PersistenceFixtures.ts";
 
 export interface StoryProviderConfig {
+  readonly enabled?: boolean;
   readonly driver?: string;
   readonly capabilities?: Partial<
     Omit<OrchestrationV2ProviderCapabilities, "turns" | "threads" | "sessions">
@@ -38,10 +39,14 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
+  readonly scriptNativeTurnKept?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
+  readonly rollbackKeepsBackgroundWork?: true;
+  /** Commands the provider has when a turn starts, read as OpenCode reads its live list. */
+  readonly commands?: ReadonlyArray<string>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   readonly idleTimeoutMs?: number;
@@ -74,6 +79,7 @@ export interface StubTurn {
   /** The turn this one replaced on the thread, so a story can replay its late events. */
   readonly previous: StubTurn | undefined;
   readonly carriedSteerMessageIds: ReadonlyArray<MessageId>;
+  readonly contextDeferred?: true;
 }
 
 const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCapabilities => ({
@@ -156,6 +162,7 @@ export const make = (input: {
           | ProviderAdapter.ProviderAdapterTurnInput
           | ProviderAdapter.ProviderAdapterResumeTurnInput,
         startedAt: DateTime.Utc,
+        contextDeferred = false,
       ) => {
         const replaced = turns.get(turn.threadId);
         turns.set(turn.threadId, {
@@ -174,6 +181,7 @@ export const make = (input: {
           session: events,
           carriedSteerMessageIds:
             "message" in turn ? (turn.message.carriedSteerMessageIds ?? []) : [],
+          ...(contextDeferred ? { contextDeferred: true } : {}),
           previous: replaced === undefined ? undefined : { ...replaced, previous: undefined },
         });
       };
@@ -240,6 +248,14 @@ export const make = (input: {
           }
           return providerThread;
         }),
+        ...(input.config.scriptNativeTurnKept
+          ? {
+              nativeTurnKept: ({ providerThread, nativeTurnId }) =>
+                calls
+                  .suspend("nativeTurnKept", { ...threadOf(providerThread), nativeTurnId })
+                  .pipe(Effect.map((kept) => kept ?? true)),
+            }
+          : {}),
         ...(input.config.supportsResumeTurn
           ? {
               resumeTurn: Effect.fn("Story.StubAdapter.resumeTurn")(function* (
@@ -253,13 +269,21 @@ export const make = (input: {
           : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
+          const name = /^\/(\S+)/u.exec(turn.bareCommand?.text ?? "")?.[1];
+          const command =
+            name !== undefined && input.config.commands?.includes(name)
+              ? turn.bareCommand
+              : undefined;
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
             runId: turn.runId,
             messageId: turn.message.messageId,
-            text: turn.message.text,
-            attachments: turn.message.attachments.map((attachment) => attachment.name),
+            text: command?.text ?? turn.message.text,
+            attachments:
+              command === undefined
+                ? turn.message.attachments.map((attachment) => attachment.name)
+                : [],
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
@@ -268,11 +292,11 @@ export const make = (input: {
             ),
             raw: turn,
           });
-          yield* turn.onPromptOffer ?? Effect.void;
+          yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;
           // SCIENT-FORK:START — a declined start never reports a native turn.
           if (driver === "codex") yield* checkCodexPromptAdmission(turn);
           // SCIENT-FORK:END
-          rememberTurn(turn, startedAt);
+          rememberTurn(turn, startedAt, command !== undefined);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
           const startedAt = yield* DateTime.now;
@@ -349,7 +373,12 @@ export const make = (input: {
               Effect.map(
                 (snapshot) =>
                   snapshot ?? {
-                    providerThread: rollback.providerThread,
+                    providerThread: {
+                      ...rollback.providerThread,
+                      ...(input.config.rollbackKeepsBackgroundWork === true
+                        ? { rollbackKeptBackgroundWork: true as const }
+                        : {}),
+                    },
                     messages: [],
                     runtimeRequests: [],
                   },

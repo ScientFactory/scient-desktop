@@ -17,6 +17,7 @@ import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
 import { startClientErrorReporting } from "./lib/clientErrorReporting";
+import { startFollowingWorkspaceDefaults } from "./lib/followWorkspaceDefaults";
 import { startTelemetry } from "./lib/telemetryFleet";
 import {
   dismissChatOverlays,
@@ -41,6 +42,8 @@ import { startAccountWatchers } from "./scient/accounts/accountWatchers";
 import { startTabTransfers } from "./scient/multiWindow/tabTransfer";
 import { applyPanelTabWindowRequest } from "./scient/multiWindow/panelTabWindow";
 // SCIENT-FORK:END
+import { navigateHistory, skipEmbeddedPages } from "./navigationHistory";
+import { registerMenuAction } from "./shortcuts/dispatcher";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
@@ -306,7 +309,12 @@ export function startAppServices(): AppRouter {
   // SCIENT-FORK:END
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
-  const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+  const router = getRouter(
+    skipEmbeddedPages(isElectron ? createHashHistory() : createBrowserHistory()),
+  );
+  // The desktop app sends these for macOS swipe gestures.
+  registerMenuAction("navigation.back", () => navigateHistory("back"));
+  registerMenuAction("navigation.forward", () => navigateHistory("forward"));
 
   if (isElectron) {
     startTabTransfers(router, ticket);
@@ -363,6 +371,7 @@ export function startAppServices(): AppRouter {
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
   startClientWordsMigration();
+  startFollowingWorkspaceDefaults();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();

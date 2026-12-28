@@ -1,6 +1,7 @@
 import { mergeThreadBack } from "./commands.ts";
 import {
   CommandId,
+  GuestShareId,
   EnvironmentId,
   MessageId,
   RunId,
@@ -36,6 +37,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
   cancelQueuedRun,
+  closeGuestShare,
   editQueuedRun,
   forkThreadFromRun,
   promoteQueuedRun,
@@ -144,6 +146,30 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
 });
 
 describe("V2 environment commands", () => {
+  it.effect("revokes just the selected room invite or the matching single-guest link", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      for (const id of ["room:dana", "legacy"]) {
+        yield* closeGuestShare({
+          commandId: CommandId.make("remove-" + id),
+          threadId: v2ThreadId,
+          shareId: GuestShareId.make(id),
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      }
+      expect(yield* decodeDispatchCommand(commands[0])).toMatchObject({
+        type: "thread.room",
+        threadId: v2ThreadId,
+        action: { type: "remove", participantId: "dana" },
+      });
+      expect(yield* decodeDispatchCommand(commands[1])).toMatchObject({
+        type: "thread.guest-share.close",
+        threadId: v2ThreadId,
+        shareId: "legacy",
+      });
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect.each(
     (["auto", "steer"] as const).map((dispatchMode) => ({
       caseTitle: `preserves captured modes through the registered RPC for ${dispatchMode}`,

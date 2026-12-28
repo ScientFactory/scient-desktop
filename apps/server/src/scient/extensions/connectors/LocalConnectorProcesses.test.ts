@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { processExists } from "../../execution/LocalProcessTestSupport.ts";
 import { makeLocalCatalogs } from "./LocalConnectorCatalogs.ts";
+import { MAX_BINDINGS } from "./ConnectorSessionBindings.ts";
 import { credentialSet } from "./ConnectorRedaction.ts";
 import {
   answeredByHost,
@@ -1094,19 +1095,29 @@ describe("local sessions across process stops", () => {
   );
 });
 
-/** Its one tool is named by the text of TOOL_FILE; RESOURCES makes it offer more than tools. */
+/**
+ * Its tools are named by the text of TOOL_FILE, with commas between them; RESOURCES makes it offer
+ * more than tools; FAIL makes it exit at once (`exit`) or refuse the handshake. Calling `crash`
+ * ends it without an answer; `hang` is never answered. Another call answers with its process id.
+ */
 const NAMED_TOOL_SERVER = `
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+if (process.env.FAIL === "exit") process.exit(1);
 const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method } = JSON.parse(line);
-  if (method === "initialize")
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize" && process.env.FAIL)
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message: "refused" } }) + "\\n");
+  else if (method === "initialize")
     send(id, { protocolVersion: "2025-11-25", serverInfo: { name: "named", version: "1" },
       capabilities: process.env.RESOURCES ? { tools: {}, resources: {} } : { tools: {} } });
   else if (method === "tools/list")
-    send(id, { tools: [{ name: readFileSync(process.env.TOOL_FILE, "utf8"), inputSchema: { type: "object" } }] });
-  else if (method === "tools/call") send(id, { content: [{ type: "text", text: "done" }] });
+    send(id, { tools: readFileSync(process.env.TOOL_FILE, "utf8").split(",").map((name) =>
+      ({ name, inputSchema: { type: "object" } })) });
+  else if (method === "tools/call" && params.name === "crash") process.exit(1);
+  else if (method === "tools/call" && params.name === "hang") return;
+  else if (method === "tools/call") send(id, { content: [{ type: "text", text: String(process.pid) }] });
 });
 `;
 
@@ -1125,54 +1136,91 @@ describe("remembered tools", () => {
       currentTimeMillisUnsafe: () => time,
     });
     const events: LocalConnectorEvent[] = [];
+    let onStopped: Effect.Effect<unknown> = Effect.void;
     const host = yield* makeLocalConnectorHost({
       stateDir: root,
-      onEvent: (event) => Effect.sync(() => void events.push(event)),
+      onEvent: (event) =>
+        Effect.suspend(() => {
+          events.push(event);
+          return event.type === "stopped" ? Effect.asVoid(onStopped) : Effect.void;
+        }),
     }).pipe(Effect.provideService(Clock.Clock, movable));
     /** One chat: it connects, reads the tools and returns a way to call one. */
     const chat = Effect.fn("chat")(function* (
       environment: Record<string, string> = {},
       startWithEveryChat = false,
+      agent: {
+        readonly client?: string;
+        readonly providerSessionId?: string;
+        readonly keysCurrent?: Effect.Effect<boolean>;
+      } = {},
     ) {
       let id = 0;
       let session: string | undefined;
-      const send = (method: string, params: object = {}) =>
-        host
+      const identity = {
+        connectorId: "con_named",
+        displayName: "Named",
+        providerSessionId: agent.providerSessionId,
+      };
+      const start = Effect.succeed({
+        launch: {
+          executable: process.execPath,
+          args: [NodePath.join(root, "named.mjs")],
+          shell: false,
+          cwd: root,
+          environment: { TOOL_FILE: toolFile, ...environment },
+        },
+        credentials: credentialSet([]),
+        catalogInputs: [environment],
+        startWithEveryChat,
+        ...(agent.keysCurrent === undefined ? {} : { keysCurrent: agent.keysCurrent }),
+      });
+      /** Sends a request; yields a read of its answer once the program has the request. */
+      const begin = (method: string, params: object = {}) => {
+        const sent = ++id;
+        return host
           .exchange(
-            { connectorId: "con_named", displayName: "Named" },
+            identity,
             {
               method: "POST",
               sessionId: session,
-              body: encode({ jsonrpc: "2.0", id: ++id, method, params }),
+              body: encode({ jsonrpc: "2.0", id: sent, method, params }),
               signal: openSignal(),
             },
-            Effect.succeed({
-              launch: {
-                executable: process.execPath,
-                args: [NodePath.join(root, "named.mjs")],
-                shell: false,
-                cwd: root,
-                environment: { TOOL_FILE: toolFile, ...environment },
-              },
-              credentials: credentialSet([]),
-              catalogInputs: [environment],
-              startWithEveryChat,
-            }),
+            start,
           )
           .pipe(
             Effect.provideService(Clock.Clock, movable),
             Effect.tap((response) =>
               Effect.sync(() => void (session ??= response.headers.get("mcp-session-id")!)),
             ),
-            Effect.flatMap((response) =>
+            Effect.map((response) =>
               response.headers.get("content-type")?.startsWith("application/json")
                 ? Effect.promise(async () => (await response.json()) as Record<string, unknown>)
-                : readEvents(response).pipe(Effect.map((all) => all.find((m) => m.id === id))),
+                : readEvents(response).pipe(Effect.map((all) => all.find((m) => m.id === sent))),
             ),
           );
-      yield* send("initialize", { protocolVersion: "2025-11-25", capabilities: {} });
+      };
+      const send = (method: string, params: object = {}) => Effect.flatten(begin(method, params));
+      yield* send("initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        ...(agent.client === undefined ? {} : { clientInfo: { name: agent.client } }),
+      });
       const tools = toolNames(yield* send("tools/list"));
-      return { tools, call: send("tools/call", { name: "first" }) };
+      /** Everything Scient sent on the chat's stream for notices, from opening it to closing it. */
+      const notices = Effect.gen(function* () {
+        const listening = yield* Scope.make();
+        const signal = yield* Effect.abortSignal.pipe(Scope.provide(listening));
+        const stream = yield* host.exchange(
+          identity,
+          { method: "GET", sessionId: session, body: undefined, signal },
+          start,
+        );
+        yield* Scope.close(listening, Exit.void);
+        return yield* readEvents(stream);
+      });
+      return { tools, begin, send, notices, call: send("tools/call", { name: "first" }) };
     });
     return {
       host,
@@ -1180,6 +1228,8 @@ describe("remembered tools", () => {
       chat,
       later: (ms: number) => (time += ms),
       changes: () => events.filter((event) => event.type === "tools-changed").length,
+      /** Runs as part of every stop from now on, before the stop is done. */
+      whenStopped: (effect: Effect.Effect<unknown>) => void (onStopped = effect),
     };
   });
 
@@ -1200,6 +1250,159 @@ describe("remembered tools", () => {
       // This chat never lists again, so one of its first answers says so, once.
       const answers = [yield* reader.call, yield* reader.call, yield* reader.call];
       expect(JSON.stringify(answers).split("tools changed")).toHaveLength(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("takes the same tools listed in another order for no change", () =>
+    Effect.gen(function* () {
+      const { chat, name, later, changes } = yield* remembering;
+      yield* name("first,second");
+      expect((yield* chat()).tools).toEqual(["first", "second"]);
+      // Out of date, so the next chat starts the program, which lists them the other way round.
+      later(5 * 60 * 60_000);
+      yield* name("second,first");
+      expect((yield* chat()).tools).toEqual(["second", "first"]);
+      // regression: each such start counted as a change and reissued every chat's agent setup.
+      expect(changes()).toBe(0);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("starts no copy for a chat that never used the program when another chat's crashes", () =>
+    Effect.gen(function* () {
+      const { chat, host, name, changes } = yield* remembering;
+      const crashing = yield* chat();
+      // Answered from what was remembered: this chat has no copy of its own.
+      const idle = yield* chat({}, false, { client: "claude-code" });
+      expect(host.running("con_named")).toBe(1);
+      expect(yield* crashing.send("tools/call", { name: "crash" })).toMatchObject({
+        error: { message: expect.stringContaining("outcome is unknown") },
+      });
+      // regression: the idle chat was told its tools changed, so its agent listed them again,
+      // which started a copy that nothing ever called.
+      expect(yield* idle.notices).toEqual([]);
+      expect(host.running("con_named")).toBe(0);
+      // regression: the crash left nothing to compare with and no record of the idle chat, so
+      // other tools found by a new chat counted as no change and the idle chat never heard.
+      yield* name("second");
+      expect((yield* chat()).tools).toEqual(["second"]);
+      expect(changes()).toBe(1);
+      expect(yield* idle.notices).toMatchObject([{ method: "notifications/tools/list_changed" }]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live.each(["exit", "refuse"])(
+    "still sees other tools after a crash when a chat in between could not start it (%s)",
+    (failure) =>
+      Effect.gen(function* () {
+        const { chat, name, changes } = yield* remembering;
+        const crashing = yield* chat();
+        const idle = yield* chat({}, false, { client: "claude-code" });
+        yield* crashing.send("tools/call", { name: "crash" });
+        yield* name("second");
+        expect((yield* chat({ FAIL: failure })).tools).toBeUndefined();
+        expect((yield* chat()).tools).toEqual(["second"]);
+        // regression: the start that failed used up what the next list is compared with.
+        expect(changes()).toBe(1);
+        expect(yield* idle.notices).toMatchObject([{ method: "notifications/tools/list_changed" }]);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("tells a chat answered from memory of a Restart after another chat's copy crashed", () =>
+    Effect.gen(function* () {
+      const { chat, host } = yield* remembering;
+      const crashing = yield* chat();
+      const idle = yield* chat({}, false, { client: "claude-code" });
+      yield* crashing.send("tools/call", { name: "crash" });
+      yield* host.stop("con_named", "Restarting.");
+      // regression: the crash dropped the idle chat's record, so the Restart passed it by.
+      expect(yield* idle.notices).toMatchObject([{ method: "notifications/tools/list_changed" }]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("stops the programs of a chat whose provider session ended, also one kept running", () =>
+    Effect.gen(function* () {
+      const { chat, host, later } = yield* remembering;
+      const ended = yield* chat({}, true, { providerSessionId: "ended" });
+      const open = yield* chat({}, true, { providerSessionId: "open" });
+      const check = yield* chat({}, true);
+      const pid = Number(textOf(yield* ended.call));
+      const [openPid, checkPid] = [textOf(yield* open.call), textOf(yield* check.call)];
+      // regression: the idle sweep leaves these alone, and nothing else stopped them.
+      later(31 * 60_000);
+      yield* host.sweepIdle;
+      expect(processExists(pid)).toBe(true);
+      const waiting = yield* ended.begin("tools/call", { name: "hang" });
+      yield* host.endProviderSession("ended");
+      expect(processExists(pid)).toBe(false);
+      expect(yield* waiting).toMatchObject({
+        error: { message: expect.stringContaining("was closed. The call's outcome is unknown") },
+      });
+      // Another chat's copy and one with no provider session (a check) run on.
+      expect([textOf(yield* open.call), textOf(yield* check.call)]).toEqual([openPid, checkPid]);
+      expect(host.running("con_named")).toBe(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("stops an ended provider session's programs together, not one after the other", () =>
+    Effect.gen(function* () {
+      const { chat, host, whenStopped } = yield* remembering;
+      yield* chat({}, true, { providerSessionId: "ended" });
+      yield* chat({}, true, { providerSessionId: "ended" });
+      // Each stop is done only once both programs are down: in turn, the first waits for ever.
+      let stopped = 0;
+      const both = yield* Deferred.make<void>();
+      whenStopped(
+        Effect.suspend(() =>
+          ++stopped === 2 ? Deferred.succeed(both, undefined) : Deferred.await(both),
+        ),
+      );
+      // regression: a program slow to stop held up the next, and with it the chat's new credential.
+      const ended = yield* host.endProviderSession("ended").pipe(Effect.timeoutOption("2 seconds"));
+      expect(Option.isSome(ended)).toBe(true);
+      expect(host.running("con_named")).toBe(0);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("starts nothing for a chat whose session ended while its request was waiting", () =>
+    Effect.gen(function* () {
+      const { chat, host, whenStopped } = yield* remembering;
+      yield* chat();
+      // A request that finds its keys changed, which Scient is still checking when the chat ends.
+      const checking = yield* Deferred.make<void>();
+      const checked = yield* Deferred.make<boolean>();
+      let keys: Effect.Effect<boolean> = Effect.succeed(true);
+      const reader = yield* chat({}, false, {
+        providerSessionId: "reader",
+        keysCurrent: Effect.suspend(() => keys),
+      });
+      keys = Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(checked)));
+      const listing = yield* reader.send("tools/list").pipe(Effect.forkChild);
+      yield* Deferred.await(checking);
+      yield* host.endProviderSession("reader");
+      yield* Deferred.succeed(checked, false);
+      // regression: the request went on to start a copy for a session nothing could reach or stop.
+      expect(yield* Fiber.join(listing)).toMatchObject({
+        error: { message: expect.stringContaining("was closed") },
+      });
+      expect(host.running("con_named")).toBe(1);
+
+      // A new chat, kept waiting while the oldest of 4,096 sessions stops to make room for it.
+      yield* Effect.forEach(Array.from({ length: MAX_BINDINGS - 1 }), () => chat(), {
+        discard: true,
+      });
+      const stopping = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      whenStopped(
+        Deferred.succeed(stopping, undefined).pipe(Effect.andThen(Deferred.await(stopped))),
+      );
+      const opening = yield* chat({}, true, { providerSessionId: "newcomer" }).pipe(
+        Effect.forkChild,
+      );
+      yield* Deferred.await(stopping);
+      yield* host.endProviderSession("newcomer");
+      yield* Deferred.succeed(stopped, undefined);
+      expect((yield* Fiber.join(opening)).tools).toBeUndefined();
+      expect(host.running("con_named")).toBe(0);
     }).pipe(Effect.provide(layer)),
   );
 

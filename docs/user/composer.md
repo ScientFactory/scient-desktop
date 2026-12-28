@@ -169,6 +169,10 @@ add new ones as needed. Sending from this edit mode saves the replacement in pla
 send a new message. **Cancel** leaves the queued message unchanged and returns to your ordinary
 draft. If saving fails, the edit stays in the composer so you can resolve the error or retry.
 
+If a restart interrupts `/compact` and **Continue threads after restarts** is on,
+Scient retries the command. After it succeeds, messages waiting for compaction
+send in order. Messages you paused earlier stay paused.
+
 ## Queue messages offline on mobile
 
 In the retained mobile client (not yet a public Scient release), tap **+** for **Photo Library**
@@ -225,9 +229,11 @@ unlisted model a display name and define its options. Only options supported by 
 affect turns; declaring an option does not add a new provider capability. Antigravity uses the
 account's catalog rather than custom model entries.
 
-Scient remembers the last provider, model, and model options you selected and reuses that
-selection for new threads. A model configured in a project's settings overrides the remembered
-selection for that project; resetting the project setting returns it to the remembered selection.
+New threads use the project’s default model. If it has none or its provider is off,
+Scient uses the machine’s default. Set either in **Settings → Threads**.
+Without a default, desktop and web use the current thread’s model or your last choice.
+Mobile uses your last choice for a new thread. If there’s no previous choice, Scient
+picks a model automatically. Scient remembers the options you chose for each model.
 
 Model options shown as provider defaults remain display values until you choose them in Scient.
 Scient only sends options you selected explicitly, so an unset reasoning level can still come from
@@ -523,6 +529,12 @@ a saved preference, but simultaneous same-name inputs remain separately selectab
 Transcription runs on your device. Scient deletes the temporary audio after
 transcription or cancellation; only the message text is sent when you submit.
 
+## Fold background updates
+
+Turn on **Settings → Labs → Fold background updates** on each device to hide short updates
+from subagents and pull request watches once a newer reply arrives. Expand the work duration
+to read them again. Longer updates and answers to your messages stay visible.
+
 ## Queued messages
 
 On web and desktop, the composer shows **Interrupt** while the agent is working and the draft is
@@ -546,6 +558,9 @@ already running. On web or desktop, **Resume** in an empty composer continues th
 does **Resume queue** on mobile. You can edit or remove held messages without starting them. If
 the thread stopped at a usage limit, Send now says to continue the thread first: use **Resume
 thread** in an empty composer on web or desktop to continue the thread, and the queue follows.
+
+If you choose **Edit from here** on a turn that hit a usage limit, the queue stays paused.
+Review the waiting messages before you resume or send a new one.
 
 Resume and Resume thread continue a stopped run through the agent's own continuation, without
 sending a new prompt. If the agent does not support it, send a message to continue instead. If

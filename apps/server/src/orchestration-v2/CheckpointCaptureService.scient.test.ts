@@ -226,6 +226,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2 change evidence",
                   IdAllocator.layer,
                   Layer.mock(CheckpointService.CheckpointServiceV2)({
                     capturesSoFar: () => Effect.succeed(0),
+                    hitSizeLimit: () => Effect.succeed(false),
                     repositoryScopesIfReadable: ({ rootScope }) =>
                       Effect.succeed(
                         repositories === "none"

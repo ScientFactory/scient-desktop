@@ -516,6 +516,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Project icon"),
       msg("Checkouts"),
+      msg("Archive"),
+      msg({ context: "verb, archives a project" })`Archive`,
       msg("Pin"),
       msg("Pinned projects come first in project pickers."),
       msg("name icon emoji image checkout remove delete"),
@@ -733,7 +735,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "auto-resume-limited-threads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",
-    searchTerms: [msg("usage quota rate limit reset recover continue")],
+    searchTerms: [msg("Usage limits"), msg("usage quota rate limit reset recover continue")],
   },
   {
     id: "working-shelf",
@@ -795,6 +797,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
     desktopOnly: true,
   },
+  {
+    id: "fold-background-updates",
+    title: msg("Fold background updates"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta collapse hide subagent review pull request watch status replies chat")],
+  },
 
   {
     id: "open-threads-at-last-user-message",
@@ -844,6 +852,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     cloudOnly: true,
     // SCIENT-FORK:END
     searchTerms: [msg("beta share guest invite link teammate watch scient connect tunnel")],
+  },
+  {
+    id: "shared-threads",
+    title: msg("Shared threads"),
+    to: "/settings/access",
+    searchTerms: [msg("guest link stop sharing revoke end access")],
   },
   {
     id: "workflows-beta",
@@ -1019,6 +1033,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Unload model"),
       msg("Model memory"),
+      msg("Unload now"),
       msg("speech voice stt advanced gpu cpu acceleration memory unload idle"),
     ],
   },
@@ -1116,7 +1131,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "notifications-only-when-needed",
     title: msg("Only when a thread needs you"),
     to: "/settings/general",
-    searchTerms: [msg("notification sound quiet completion finished approval input failure")],
+    searchTerms: [
+      msg("Notifications"),
+      msg("notification sound quiet completion finished approval input failure"),
+    ],
   },
   {
     id: "host-request-notifications",
@@ -1159,6 +1177,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Language"),
     to: "/settings/general",
     searchTerms: [
+      msg("Display"),
       msg(
         "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
       ),
@@ -1169,13 +1188,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "usage-limits-show-used",
     title: msg("Show usage consumed"),
     to: "/settings/general",
-    searchTerms: [msg("usage limits bars direction used remaining quota percent")],
+    searchTerms: [msg("Display"), msg("usage limits bars direction used remaining quota percent")],
   },
   {
     id: "time-format",
     title: msg("Time format"),
     to: "/settings/general",
     searchTerms: [
+      msg("Display"),
       msg("timestamp clock locale system browser os 12 hour 24 hour"),
       msg("System default"),
       msg("12-hour"),
@@ -1187,7 +1207,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Response streaming"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("output token paragraph buffered wait turn legacy")],
+    searchTerms: [msg("Text generation"), msg("output token paragraph buffered wait turn legacy")],
   },
   {
     id: "hide-whitespace-changes",
@@ -1221,7 +1241,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "skills-in-slash-menu",
     title: msg("Show skills in slash menu"),
     to: "/settings/chat",
-    searchTerms: [msg("command menu dollar $ slash /")],
+    searchTerms: [msg("Composer"), msg("command menu dollar $ slash /")],
   },
   {
     id: "composer-rich-text",
@@ -1274,6 +1294,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Provider update checks"),
     to: "/settings/maintenance",
     searchTerms: [
+      msg("Updates"),
       msg(
         "installed cli versions newer available codex claude cursor grok fx kiro opencode copilot",
       ),
@@ -1286,6 +1307,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/maintenance",
     scope: "project-defaults",
     searchTerms: [
+      msg("Updates"),
       msg(
         "resume running active interrupted work restart reboot machine crash desktop update automatically",
       ),
@@ -1412,6 +1434,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Text generation"),
       msg(
         "tab complete autocomplete completion predict next prompt message claude codex ghost text",
       ),
@@ -1422,7 +1445,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread title instructions"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
+    searchTerms: [
+      msg("Text generation"),
+      msg("generated thread titles prompt custom style naming rename regenerate"),
+    ],
   },
   {
     id: "app-version",
@@ -1571,6 +1597,11 @@ export const SETTINGS_SEARCH_ITEMS = [
       msg({ context: "settings field, the program a provider runs" })`Command`,
       msg("Display name"),
       msg("ChatGPT account"),
+      msg("ChatGPT usage"),
+      msg("Installation"),
+      msg("Launch settings"),
+      msg("Config folder"),
+      msg("Account folder"),
       msg(
         "agents cli codex claude cursor grok fx kiro opencode github copilot antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
       ),
@@ -1791,24 +1822,25 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/accounts",
     targetId: "accounts-browser-profiles",
     // SCIENT-FORK:END
+    searchTerms: [msg("Browsing")],
   },
   {
     id: "browser-default-viewport",
     title: msg("Default browser viewport"),
     to: "/settings/browser",
-    searchTerms: [msg("preview size width height device desktop mobile rotate")],
+    searchTerms: [msg("Browsing"), msg("preview size width height device desktop mobile rotate")],
   },
   {
     id: "browser-default-zoom",
     title: msg("Default browser zoom"),
     to: "/settings/browser",
-    searchTerms: [msg("preview page scale tabs percent")],
+    searchTerms: [msg("Browsing"), msg("preview page scale tabs percent")],
   },
   {
     id: "browser-default-appearance",
     title: msg("Default browser appearance"),
     to: "/settings/browser",
-    searchTerms: [msg("preview color scheme light dark system os")],
+    searchTerms: [msg("Browsing"), msg("preview color scheme light dark system os")],
   },
   {
     id: "browser-recording-frame-rate",
@@ -1832,7 +1864,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "browser-link-target",
     title: msg("Open links in"),
     to: "/settings/browser",
-    searchTerms: [msg("links default browser in-app browser external open")],
+    searchTerms: [msg("Browsing"), msg("links default browser in-app browser external open")],
   },
   // SCIENT-FORK:START — web link cards in chats.
   {
@@ -1847,6 +1879,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Search engine"),
     to: "/settings/browser",
     searchTerms: [
+      msg("Browsing"),
       msg("Custom search URL"),
       msg("address bar duckduckgo google bing brave kagi ecosia custom url"),
     ],
@@ -1869,7 +1902,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "browser-auto-show-floating-preview",
     title: msg("Auto-show floating preview"),
     to: "/settings/browser",
-    searchTerms: [msg("agent opens browser device simulator pop into view hide")],
+    searchTerms: [msg("Browsing"), msg("agent opens browser device simulator pop into view hide")],
   },
   {
     id: "automatic-pull",

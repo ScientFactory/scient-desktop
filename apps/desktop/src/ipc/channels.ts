@@ -17,7 +17,6 @@ export const REVEAL_SAVED_ASSET_CHANNEL = "desktop:reveal-saved-asset";
 export const PICK_THEME_FILES_CHANNEL = "desktop:pick-theme-files";
 export const SET_THEME_CHANNEL = "desktop:set-theme";
 export const COPY_PNG_TO_CLIPBOARD_CHANNEL = "desktop:copy-png-to-clipboard";
-export const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
 export const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
 export const READ_MEDIA_CHANNEL = "desktop:read-media";
 export const TAKE_WSL_IMAGE_PASTE_CHANNEL = "desktop:take-wsl-image-paste";

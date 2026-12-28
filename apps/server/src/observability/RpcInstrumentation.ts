@@ -159,6 +159,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadRoomInviteLink]: "thread-room",
   [WS_METHODS.threadRoomPresence]: "thread-room",
   // SCIENT-FORK:END
+  [WS_METHODS.guestShareList]: "guest-share",
   [WS_METHODS.cloudGetRelayClientStatus]: "cloud",
   [WS_METHODS.cloudInstallRelayClient]: "cloud",
   // SCIENT-FORK:START — Scient Connect on the desktop's own computer.

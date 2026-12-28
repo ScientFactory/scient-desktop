@@ -505,6 +505,7 @@ export const buildAppUnderTest = (options?: {
       checkpoints: {
         captureCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         hasCheckpointRef: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
+        markCheckpointScope: () => Effect.void,
         copyCheckpointRefIfUnchanged: () =>
           Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         restoreCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
@@ -1102,6 +1103,8 @@ export const buildAppUnderTest = (options?: {
               close: () => Effect.void,
               registerBeforeClose: () => Effect.void,
               list: () => Effect.succeed({ sessions: [], serverEpoch: "test-server", revision: 0 }),
+              // SCIENT-FORK: the server saves its tabs as it stops.
+              sessions: Effect.succeed([]),
               events: Stream.empty,
               subscribeEvents: Effect.flatMap(PubSub.unbounded<PreviewEvent>(), (pubsub) =>
                 PubSub.subscribe(pubsub),

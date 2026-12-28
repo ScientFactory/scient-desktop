@@ -352,6 +352,15 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           />
         ) : null}
       </SidebarMenu>
+      {/* On its own, midway between the two groups. */}
+      <SidebarMenu className="shrink-0 items-center">
+        <RailItem
+          icon={<WrappedIcon />}
+          label={gt`Wrapped 2026`}
+          onClick={actions.handleWrappedClick}
+          active={page === "wrapped"}
+        />
+      </SidebarMenu>
       <SidebarMenu className="shrink-0 items-center">
         {actions.cloudAvailable ? (
           <RailItem
@@ -371,12 +380,6 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           label={gt`Settings`}
           onClick={opened("settings", actions.handleSettingsClick)}
           active={page === "settings"}
-        />
-        <RailItem
-          icon={<WrappedIcon />}
-          label={gt`Wrapped 2026`}
-          onClick={actions.handleWrappedClick}
-          active={page === "wrapped"}
         />
         {!hiddenEntries.includes("usage") ? (
           <RailItem

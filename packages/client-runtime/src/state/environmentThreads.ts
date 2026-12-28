@@ -264,6 +264,8 @@ interface ThreadResumeSnapshot {
 export interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
+  /** The sequence its environment deleted the thread at; the reader open then saves nothing older. */
+  deletedAt?: number | undefined;
 }
 
 function matchesThreadSnapshot(
@@ -520,6 +522,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (!(yield* isEnvironmentRegistered)) return;
     if (committed.state.status === "deleted") return;
+    if (snapshot.snapshotSequence < (resumeCache?.deletedAt ?? 0)) return;
     if (
       committed.persisted &&
       matchesThreadSnapshot(
@@ -2015,8 +2018,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 export class EnvironmentThreads extends Context.Service<
   EnvironmentThreads,
   {
-    /** The thread's state, then each change, for as long as the stream runs. */
-    readonly changes: (ref: ScopedThreadRef) => Stream.Stream<EnvironmentThreadState>;
+    /** With onlyIfOpen, leave an unopened thread alone and return an empty stream. */
+    readonly changes: (
+      ref: ScopedThreadRef,
+      options?: { readonly onlyIfOpen: boolean },
+    ) => Stream.Stream<EnvironmentThreadState>;
     /**
      * Loads the open thread's earlier history, or with `workAnchorId` that fold's deferred work
      * pages; through `throughEntryId`, loads until that entry. `detach` takes a far-back target's
@@ -2043,6 +2049,11 @@ export class EnvironmentThreads extends Context.Service<
      * without a sequence check when it leaves. Failures are logged.
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
+    /**
+     * Removes the saved copy of a thread its environment deleted. A reader that leaves before its
+     * own delete event arrives does not save the thread again.
+     */
+    readonly forget: (ref: ScopedThreadRef, deletedAt: number) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
@@ -2100,6 +2111,13 @@ const make = Effect.gen(function* () {
     lookup: Effect.fn("EnvironmentThreads.sync")(function* (key: string) {
       const { environmentId, threadId } = parseThreadKey(key);
       const resume = yield* RcMap.get(resumes, key);
+      // A restored backup can bring a deleted thread back under lower sequences, so a new reader
+      // inherits neither the deletion nor the page it kept from being saved.
+      if (resume.deletedAt !== undefined) {
+        resume.deletedAt = undefined;
+        resume.snapshot = undefined;
+        resume.owner = undefined;
+      }
       activeStateKeys.add(key);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -2135,8 +2153,20 @@ const make = Effect.gen(function* () {
     idleTimeToLive: 0,
   });
   return EnvironmentThreads.of({
-    changes: (ref) =>
-      Stream.unwrap(Effect.map(RcMap.get(states, threadKey(ref)), SubscriptionRef.changes)),
+    changes: (ref, options) => {
+      const key = threadKey(ref);
+      if (!options?.onlyIfOpen)
+        return Stream.unwrap(Effect.map(RcMap.get(states, key), SubscriptionRef.changes));
+      return Stream.unwrap(
+        Effect.map(
+          RcMap.getOption(states, key),
+          Option.match({
+            onNone: () => Stream.empty,
+            onSome: (state) => SubscriptionRef.changes(state),
+          }),
+        ),
+      );
+    },
     loadEarlier: Effect.fn("EnvironmentThreads.loadEarlier")(function* (ref, options) {
       if (Option.isNone(historyController)) return { _tag: "noop" } as const;
       return yield* historyController.value.loadEarlier(
@@ -2184,6 +2214,20 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
+    forget: Effect.fn("EnvironmentThreads.forget")(function* (ref, deletedAt) {
+      // The entry outlives this call by the idle TTL, so a page save in flight sees it as held.
+      const resume = yield* RcMap.get(resumes, threadKey(ref));
+      resume.deletedAt = deletedAt;
+      yield* cache
+        .removeThread(ref.environmentId, ref.threadId)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not remove the deleted thread's saved copy.").pipe(
+              Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
+            ),
+          ),
+        );
+    }, Effect.scoped),
   });
 });
 

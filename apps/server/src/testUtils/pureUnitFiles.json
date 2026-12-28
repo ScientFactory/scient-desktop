@@ -522,7 +522,6 @@
   "src/provider/VendorCliInstallation.test.ts",
   "src/provider/acp/AntigravityAcpSupport.scient.test.ts",
   "src/provider/acp/AntigravityAcpSupport.test.ts",
-  "src/provider/acp/AntigravityChildWork.test.ts",
   "src/provider/acp/AntigravityEditLocation.test.ts",
   "src/provider/acp/AntigravityProtocol.test.ts",
   "src/provider/acp/AntigravitySessionFiles.test.ts",

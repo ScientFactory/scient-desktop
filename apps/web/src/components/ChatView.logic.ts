@@ -1312,10 +1312,10 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   );
 }
 
-// Window return puts the caret in the composer unless focus or a selection is deliberate: another
-// text field, a terminal, an open dialog, menu, or popup, a region, timeline, or sidebar row reached
-// from the keyboard, a region with its own keys (aria-keyshortcuts), or selected text the composer
-// would clear. A plain focused button or a clicked row yields to the composer.
+// Window return puts the caret in the composer unless focus or a selection is deliberate: a text field,
+// terminal, dialog, menu, popup, region with its own keys, area or sidebar row reached from the keyboard,
+// or selected text the composer would clear. The selection menu counts: Cite's shortcut moves focus there
+// from an HTML preview's frame until key-up. A plain focused button or a clicked row yields.
 export function shouldRefocusComposerOnWindowFocus(
   activeElement:
     | (Pick<Element, "tagName" | "closest" | "getAttribute"> & { isContentEditable?: boolean })
@@ -1338,7 +1338,7 @@ export function shouldRefocusComposerOnWindowFocus(
   return (
     activeElement.closest(
       // SCIENT-FORK:START — focus in a rich document editor (visual LaTeX authoring) is deliberate.
-      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts], [contenteditable="true"]',
+      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts], [data-assistant-selection-menu], [contenteditable="true"]',
       // SCIENT-FORK:END
     ) === null
   );

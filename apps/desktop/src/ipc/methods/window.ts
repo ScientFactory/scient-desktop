@@ -1,7 +1,5 @@
 import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts/editor";
 import {
-  ContextMenuItemSchema,
-  ContextMenuSource,
   DesktopAppBrandingSchema,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
@@ -47,7 +45,6 @@ import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronAudio from "../../electron/ElectronAudio.ts";
 import * as ElectronClipboard from "../../electron/ElectronClipboard.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
-import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
@@ -115,17 +112,6 @@ export const reloadMainWindow = DesktopIpc.makeIpcMethod({
     ).pipe(Effect.onError(() => Effect.sync(cleanup)));
     return true;
   }),
-});
-
-const ContextMenuPosition = Schema.Struct({
-  x: Schema.Number,
-  y: Schema.Number,
-});
-
-const ContextMenuInput = Schema.Struct({
-  items: Schema.Array(ContextMenuItemSchema),
-  position: Schema.optionalKey(ContextMenuPosition),
-  source: Schema.optionalKey(ContextMenuSource),
 });
 
 // The web renderers are capped at 16,777,216 pixels. A lossless RGBA PNG for
@@ -549,33 +535,6 @@ export const copyPngToClipboard = DesktopIpc.makeIpcMethod({
     if (!(yield* shell.copyPng(png))) {
       return yield* new DesktopClipboardPngWriteError({ reason: "decode-failed" });
     }
-  }),
-});
-
-export const showContextMenu = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.CONTEXT_MENU_CHANNEL,
-  payload: ContextMenuInput,
-  result: Schema.NullOr(Schema.String),
-  // SCIENT-FORK:START — the menu opens over the app window that asked for it.
-  handler: Effect.fn("desktop.ipc.window.showContextMenu")(function* (input, event) {
-    const electronMenu = yield* ElectronMenu.ElectronMenu;
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const senderWindow = yield* appWindowForSender(electronWindow, event?.sender.id);
-    const window = Option.isSome(senderWindow)
-      ? senderWindow
-      : yield* electronWindow.focusedMainOrFirst;
-    // SCIENT-FORK:END
-    if (Option.isNone(window)) {
-      return null;
-    }
-
-    const selectedItemId = yield* electronMenu.showContextMenu({
-      window: window.value,
-      items: input.items,
-      position: Option.fromNullishOr(input.position),
-      source: Option.fromNullishOr(input.source),
-    });
-    return Option.getOrNull(selectedItemId);
   }),
 });
 

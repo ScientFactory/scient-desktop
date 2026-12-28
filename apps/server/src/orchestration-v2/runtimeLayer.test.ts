@@ -64,6 +64,7 @@ import {
 import type { PullRequestWatchUntil } from "@t3tools/contracts/threadPullRequest";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import { dispatchCommandRpcError } from "./DispatchCommandRpcError.ts";
 import * as DateTime from "effect/DateTime";
@@ -107,6 +108,18 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
+import {
+  // SCIENT-FORK:START — late steer awaiting delivery.
+  makeMessage,
+  messageUpdatedEvent,
+  // SCIENT-FORK:END
+  makeRun,
+  makeThread,
+  makeTurnItem,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
@@ -1389,6 +1402,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
 
       yield* rewind("non-git-rewind-first");
       assert.equal(rollbackThread.mock.calls[0]![0].target.type, "thread_start");
+      assert.isFalse(rollbackThread.mock.calls[0]![0].restoreFiles);
       assert.deepEqual(
         rollbackThread.mock.calls[0]![0].providerThreadTurns.map((turn) => turn.id),
         [ProviderTurnId.make("non-git-first-turn"), ProviderTurnId.make("non-git-second-turn")],
@@ -2337,6 +2351,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     threadId: ThreadId,
     runId: RunId | null,
     responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
+    colorOptions: ReadonlyArray<{ label: string; description: string; value: string }> = [],
   ) {
     const eventSink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
@@ -2412,7 +2427,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             updatedAt: now,
             requestId,
             questions: [
-              { id: "color", header: "Color", question: "Which color?", options: [] },
+              { id: "color", header: "Color", question: "Which color?", options: colorOptions },
               {
                 id: "sizes",
                 header: "Sizes",
@@ -2764,6 +2779,42 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal(duplicate._tag, "Failure");
       assert.equal((yield* orchestrator.getThreadProjection(threadId)).messages.length, 1);
     }),
+  );
+
+  it.effect("answers a recovered question with an option whose value is empty", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-async-question-empty-value");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-async-question-empty-value-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-async-question-empty-value-project"),
+        title: "Async question",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const { requestId } = yield* seedPendingQuestion(threadId, null, { type: "message" }, [
+        { label: "Default", description: "Default", value: "" },
+      ]);
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("runtime-async-question-empty-value-answer"),
+        threadId,
+        requestId,
+        answers: { color: "", sizes: [], note: "" },
+      });
+      const answered = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        answered.messages[0]?.text,
+        "Which color?\nDefault\n\nWhich sizes?\nNone selected",
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect.each(["departing"] as const)(
@@ -4318,6 +4369,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           sequence: remove.sequence,
           location: "active",
           threadId,
+          deleted: true,
         },
       );
 
@@ -7251,15 +7303,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         Stream.runDrain,
       );
       const after = yield* orchestrator.getThreadProjection(threadId);
+      // A resumed watch keeps its queued result until it has read the head again.
+      if (mode === "new watch") {
+        const resumed = after.thread.pullRequests?.[0]?.watch;
+        assert.isDefined(resumed);
+        assert.notEqual(resumed.startedAt, watch.startedAt);
+        assert.isUndefined(resumed.checksPending);
+        const source = after.messages.find((message) => message.id === wakeMessageId)?.notification
+          ?.source;
+        assert.equal(
+          source?.kind === "monitor" && source.pullRequest?.watchStartedAt,
+          resumed.startedAt,
+        );
+      }
       assert.equal(
         after.runs.find((run) => run.id === wakeRun.id)?.status,
-        deliverable ? "starting" : "cancelled",
+        mode === "new watch" ? "queued" : deliverable ? "starting" : "cancelled",
       );
       assert.equal(
         after.runs.find((run) => run.id === userRun.id)?.status,
         deliverable ? "queued" : "starting",
       );
-      if (!deliverable) {
+      if (!deliverable && mode !== "new watch") {
         assert.equal(
           after.attempts.find((attempt) => attempt.id === wakeRun.activeAttemptId)?.status,
           "cancelled",
@@ -7759,6 +7824,84 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const settled = (yield* orchestrator.getThreadProjection(threadId)).thread;
         assert.equal(settled.settledOverride, "settled");
       }),
+  );
+
+  it.effect("archives an agent's own thread when Stop ends its last subagent", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("archive-after-stop");
+      const run = makeRun(threadId, RunId.make("archive-after-stop"), now, { status: "running" });
+      const item = makeTurnItem(threadId, TurnItemId.make("archive-after-stop"), now, {
+        type: "subagent",
+        runId: run.id,
+        status: "running",
+        subagentId: NodeId.make("archive-after-stop"),
+        origin: "provider_native",
+        driver,
+        providerInstanceId: run.providerInstanceId,
+        childThreadId: null,
+        prompt: "Review the change.",
+        result: null,
+      });
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent("archive-thread", makeThread(threadId, now)),
+          runEvent("archive-run", "run.created", run),
+          turnItemUpdatedEvent("archive-subagent", item),
+        ],
+      });
+
+      const attempted = yield* Deferred.make<void>();
+      const close = orchestrator.closeThreadIfUnchanged;
+      using _close = vi
+        .spyOn(orchestrator, "closeThreadIfUnchanged")
+        .mockImplementationOnce((input) =>
+          close(input).pipe(Effect.ensuring(Deferred.succeed(attempted, undefined))),
+        );
+      const result = yield* threadManagement.closeThread({
+        action: "archive",
+        threadId,
+        commandId: CommandId.make("archive-after-stop"),
+        byOwnAgent: true,
+      });
+      assert.deepEqual(result, { archivesWhenTurnEnds: true });
+      yield* eventSink.write({
+        events: [
+          runEvent("archive-completed", "run.updated", {
+            ...run,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      yield* Deferred.await(attempted);
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+
+      yield* eventSink.write({
+        events: [
+          turnItemUpdatedEvent(
+            "archive-stop-request",
+            makeTurnItem(threadId, TurnItemId.make("archive-stop-request"), now, {
+              type: "run_interrupt_request",
+              runId: run.id,
+              message: "Stopped by user",
+            }),
+          ),
+          turnItemUpdatedEvent("archive-stop", {
+            ...item,
+            status: "interrupted",
+            completedAt: now,
+          }),
+        ],
+      });
+      yield* orchestrator
+        .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.archived" })
+        .pipe(Stream.runHead);
+      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+    }),
   );
 
   it.effect.each([
@@ -9121,18 +9264,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         branch: null,
         worktreePath: process.cwd(),
       });
-      const send = (key: string, createdBy: "user" | "agent", start: boolean) =>
+      // SCIENT-FORK:START — scheduled messages can be user-authored and still release unattended.
+      const send = (
+        key: string,
+        createdBy: "user" | "agent" | "scheduled",
+        start: boolean | "prepare",
+      ) =>
         orchestrator.dispatch({
           type: "message.dispatch",
-          createdBy,
+          createdBy: createdBy === "scheduled" ? "user" : createdBy,
           creationSource: createdBy === "user" ? "web" : "server",
+          ...(createdBy === "scheduled"
+            ? { scheduledTaskId: ScheduledTaskId.make(`${threadId}:task`) }
+            : {}),
+          // SCIENT-FORK:END
           commandId: CommandId.make(`${threadId}:message:${key}`),
           threadId,
           messageId: MessageId.make(`${threadId}:message:${key}`),
           text: key,
           attachments: [],
           modelSelection,
-          dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
+          // SCIENT-FORK: include retryable worktree preparation.
+          dispatchMode:
+            start === "prepare"
+              ? { type: "defer_start", workspaceStrategy: { type: "worktree", baseRef: "main" } }
+              : { type: start ? "start_immediately" : "queue_after_active" },
         });
       const runFor = (key: string) =>
         Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) => {
@@ -9184,7 +9340,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               ...(status === "failed"
                 ? [
                     {
-                      id: EventId.make(`${threadId}:${key}:error`),
+                      id: EventId.make(`${threadId}:${key}:error${revision}`),
                       type: "turn-item.updated" as const,
                       threadId,
                       runId: run.id,
@@ -9232,10 +9388,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
 
       // The run-update listener places failure holds after the terminal event commits.
-      const awaitHeld = (key: string) =>
+      // SCIENT-FORK:START — a second failure must produce a new hold after the release.
+      const awaitHeld = (key: string, afterSequence = 0) =>
         Effect.gen(function* () {
           const run = yield* runFor(key);
-          yield* eventSink.stream({ threadId, afterSequence: 0, eventType: "run.updated" }).pipe(
+          yield* eventSink.stream({ threadId, afterSequence, eventType: "run.updated" }).pipe(
+            // SCIENT-FORK:END
             Stream.filter(
               (stored) =>
                 stored.event.type === "run.updated" &&
@@ -9245,7 +9403,49 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             Stream.runHead,
           );
         });
-      return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
+      // SCIENT-FORK:START — Stop can also target a terminal run's background work.
+      const addBackgroundTask = Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const { providerThreads } = yield* orchestrator.getThreadProjection(threadId);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:roster`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...providerThreads[0]!,
+                pendingBackgroundTasks: [{ taskId: "background", kind: "command", awaited: true }],
+              },
+            },
+          ],
+        });
+      });
+      const running = (key: string) =>
+        Effect.gen(function* () {
+          const run = yield* runFor(key);
+          yield* eventSink.write({
+            events: [
+              runEvent(`${threadId}:${key}:running`, "run.updated", {
+                ...run,
+                status: "running",
+                startedAt: yield* DateTime.now,
+              }),
+            ],
+          });
+        });
+      return {
+        send,
+        runFor,
+        running,
+        end,
+        startedRunIds,
+        releasedAfter,
+        awaitHeld,
+        addBackgroundTask,
+      };
+      // SCIENT-FORK:END
     });
 
   it.effect("releases held agent messages once a later run completes, not the user's", () =>
@@ -9321,7 +9521,479 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  // SCIENT-FORK: Stop means stop, so what a Stop held waits for Send or Resume.
+  // SCIENT-FORK:START — use queueTestThread to drive the serialized completion listener.
+  it.effect.each([
+    "active",
+    "background",
+    "agent",
+    "command",
+    "workflow",
+    "unattributed agent",
+    "send",
+    "resume",
+    "interrupted",
+    "after Stop",
+    "agent interruption",
+  ] as const)("honours the user Stop boundary for queued work (%s)", (scenario) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make(`failed-stop-${scenario}`);
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("active", "agent", true);
+      yield* thread.send("before", scenario === "background" ? "scheduled" : "agent", false);
+      const resume = orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make(`${threadId}:resume`),
+        threadId,
+      });
+      const active = yield* thread.runFor("active");
+      if (scenario === "background") {
+        yield* thread.end("active", "failed");
+        yield* thread.awaitHeld("before");
+        yield* thread.addBackgroundTask;
+      } else yield* thread.running("active");
+      yield* orchestrator.dispatch({
+        ...(scenario === "workflow"
+          ? {
+              type: "run.interrupt" as const,
+              runId: active.id,
+              reason: "Its workflow run was cancelled",
+            }
+          : scenario === "command"
+            ? {
+                type: "run.interrupt" as const,
+                runId: active.id,
+                holdQueue: false,
+                reason: "Stopped to apply /goal",
+              }
+            : { type: "thread.stop" as const }),
+        commandId: CommandId.make(`${threadId}:stop`),
+        threadId,
+        ...(scenario === "agent" || scenario === "agent interruption"
+          ? { stoppedBy: { threadId: ThreadId.make("sender") } }
+          : {}),
+        ...(scenario === "unattributed agent"
+          ? { reason: "Stopped by an agent: Its workflow run was cancelled" }
+          : {}),
+      });
+      if (scenario === "command") assert.isNotTrue((yield* thread.runFor("before")).queueHeld);
+      else assert.include(yield* thread.runFor("before"), { status: "queued", queueHeld: true });
+      // The clock has not moved. The later message inherits a hold but missed the Stop.
+      if (scenario === "active" || scenario === "after Stop")
+        yield* thread.send("after", "agent", false);
+      const terminal =
+        scenario === "interrupted" || scenario === "after Stop" || scenario === "agent interruption"
+          ? "interrupted"
+          : "failed";
+      if (scenario !== "background") yield* thread.end("active", terminal);
+      assert.equal((yield* thread.runFor("active")).status, terminal);
+      if (scenario === "command") yield* thread.awaitHeld("before");
+      if (scenario === "send" || scenario === "resume" || scenario === "interrupted") {
+        yield* thread.send("retry", scenario === "send" ? "user" : "agent", true);
+        if (scenario !== "send") yield* resume;
+        assert.isFalse((yield* thread.runFor("before")).queueHeld);
+        const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        yield* thread.end("retry", "failed");
+        yield* thread.awaitHeld("before", afterSequence);
+      }
+      if (scenario === "background" || scenario === "resume") {
+        const replay = yield* ProjectionReplay.ProjectionReplay;
+        assert.isTrue((yield* replay.rebuild).valid);
+      }
+      yield* thread.send("tick", "agent", true);
+      // An interruption without a human Stop keeps its original time-based hold.
+      if (scenario === "interrupted" || scenario === "agent interruption")
+        yield* TestClock.adjust("1 millis");
+      if (
+        scenario === "background" ||
+        scenario === "workflow" ||
+        scenario === "unattributed agent" ||
+        scenario === "interrupted" ||
+        scenario === "agent interruption"
+      )
+        yield* thread.send("after", "agent", false);
+      yield* thread.end("tick", "completed");
+      const first = yield* Queue.take(thread.startedRunIds);
+      if (
+        scenario === "active" ||
+        scenario === "background" ||
+        scenario === "after Stop" ||
+        scenario === "agent interruption"
+      ) {
+        assert.include(yield* thread.runFor("before"), { status: "queued", queueHeld: true });
+        assert.equal(first, (yield* thread.runFor("after")).id);
+        yield* thread.end("after", "completed");
+        yield* resume;
+        assert.equal(yield* Queue.take(thread.startedRunIds), (yield* thread.runFor("before")).id);
+      } else {
+        assert.equal(first, (yield* thread.runFor("before")).id);
+      }
+      assert.include(yield* thread.runFor("before"), { status: "starting", queueHeld: false });
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each([
+    "queued retry",
+    "user retry",
+    "mixed retry",
+    "agent retry",
+    "workflow retry",
+    "idle steer",
+    "interrupted idle steer",
+    "late steer",
+    "mixed steer",
+    "second Stop",
+    "second active Stop",
+    "agent then user",
+    "user then agent",
+    "out of order",
+  ] as const)("tracks user Stop ownership across %s", (scenario) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make(`stop-again-${scenario}`);
+      const thread = yield* queueTestThread(threadId);
+      const failStart = (active: OrchestrationV2Run) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          // Preparation fails before a native receipt. The terminal reaction restores the queue row.
+          const { attempts } = yield* orchestrator.getThreadProjection(threadId);
+          const attempt = attempts.find((entry) => entry.id === active.activeAttemptId)!;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`failed:${attempt.id}`),
+                type: "run-attempt.updated",
+                threadId,
+                runId: active.id,
+                occurredAt: now,
+                payload: { ...attempt, status: "failed", completedAt: now },
+              },
+            ],
+          });
+        });
+      const retry = scenario.endsWith(" retry");
+      const steer = scenario.endsWith(" steer");
+      const outOfOrder = scenario === "out of order";
+      if (retry || outOfOrder) yield* thread.send("first", "agent", true);
+      yield* thread.send(
+        "active",
+        scenario === "user retry" ? "user" : "agent",
+        !retry && !outOfOrder,
+      );
+      if (outOfOrder) {
+        // A later message starts first. It keeps its turn items when it returns to the queue.
+        yield* thread.send("later", "agent", false);
+        yield* thread.end("first", "failed");
+        yield* thread.awaitHeld("later");
+        const start = (key: string) =>
+          Effect.gen(function* () {
+            const runId = (yield* thread.runFor(key)).id;
+            yield* orchestrator.dispatch({
+              type: "queued-run.start",
+              commandId: CommandId.make(key),
+              threadId,
+              runId,
+            });
+            assert.equal(yield* Queue.take(thread.startedRunIds), runId);
+          });
+        yield* start("later");
+        const after = yield* orchestrator.getThreadEventSequence(threadId);
+        yield* failStart(yield* thread.runFor("later"));
+        yield* thread.end("later", "failed");
+        yield* thread.awaitHeld("later", after);
+        yield* start("active");
+        assert.isBelow(
+          (yield* thread.runFor("active")).ordinal,
+          (yield* thread.runFor("later")).ordinal,
+        );
+      }
+      if (retry) {
+        yield* thread.end("first", "completed");
+        assert.equal(yield* Queue.take(thread.startedRunIds), (yield* thread.runFor("active")).id);
+      }
+      const active = yield* thread.runFor("active");
+      const now = yield* DateTime.now;
+      yield* thread.running("active");
+      const agentStop = orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("agent-stop"),
+        reason: "Stopped by an agent: follow-up",
+        threadId,
+        stoppedBy: { threadId: ThreadId.make("sender") },
+      });
+      // ProviderTurnStartService checks this pair before offering the prompt.
+      const pendingStop = store.hasUnpairedRunInterruptRequest(
+        threadId,
+        IdAllocator.derive.runSignalTurnItem({ runId: active.id, signal: "interrupt-request" }),
+        IdAllocator.derive.runSignalTurnItem({ runId: active.id, signal: "interrupt-result" }),
+      );
+      const resumeStart = Effect.gen(function* () {
+        assert.isTrue(yield* pendingStop);
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("retry"),
+          threadId,
+        });
+        assert.equal(yield* Queue.take(thread.startedRunIds), active.id);
+        const next = yield* thread.runFor("active");
+        assert.notEqual(next.activeAttemptId, active.activeAttemptId);
+        assert.isFalse(yield* store.hasRunInterruptRequest(threadId, active.id));
+        assert.isFalse(yield* pendingStop);
+        return next;
+      });
+      if (scenario === "agent retry" || scenario === "workflow retry") {
+        if (scenario === "agent retry") yield* agentStop;
+        else
+          yield* orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("workflow"),
+            threadId,
+            runId: active.id,
+            reason: "Its workflow run was cancelled",
+          });
+        yield* failStart(active);
+        yield* thread.end("active", "failed");
+        yield* thread.awaitHeld("active");
+        assert.isNull((yield* thread.runFor("active")).queueStoppedByRunId);
+        yield* resumeStart;
+        return;
+      }
+      if (scenario === "agent then user") yield* agentStop;
+      const messageId = MessageId.make(`${threadId}:message:before`);
+      const input = {
+        createdBy: "agent",
+        creationSource: "server",
+        text: "before",
+        attachments: [],
+      } as const;
+      if (steer) {
+        // The provider has the steer but has not acknowledged it.
+        const owner = { runId: active.id, nodeId: active.rootNodeId };
+        yield* sink.write({
+          events: [
+            messageUpdatedEvent(
+              "steer",
+              makeMessage(threadId, messageId, now, { ...owner, ...input, role: "user" }),
+            ),
+            turnItemUpdatedEvent(
+              "steer-item",
+              makeTurnItem(threadId, IdAllocator.derive.userTurnItem({ messageId }), now, {
+                ...owner,
+                ...input,
+                type: "user_message",
+                messageId,
+                status: "pending",
+                inputIntent: "steer",
+                ordinal: yield* store.getNextTurnItemOrdinal(threadId),
+              }),
+            ),
+          ],
+        });
+      } else yield* thread.send("before", "agent", false);
+      const stop = (key: string) =>
+        orchestrator.dispatch({ type: "thread.stop", commandId: CommandId.make(key), threadId });
+      const idleSteer = scenario === "idle steer" || scenario === "interrupted idle steer";
+      if (idleSteer) {
+        yield* agentStop;
+        yield* thread.end("active", scenario === "idle steer" ? "failed" : "interrupted");
+        yield* TestClock.adjust("1 second");
+      }
+      yield* stop("stop");
+      if (
+        idleSteer ||
+        scenario === "user then agent" ||
+        scenario === "mixed retry" ||
+        scenario === "mixed steer"
+      ) {
+        if (!idleSteer) yield* agentStop;
+        if (scenario === "mixed steer") {
+          const replay = yield* ProjectionReplay.ProjectionReplay;
+          assert.isTrue((yield* replay.rebuild).valid);
+        }
+        const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepInclude(
+          turnItems.find(
+            (item) => item.runId === active.id && item.type === "run_interrupt_request",
+          ),
+          {
+            stoppedBy: { threadId: ThreadId.make("sender") },
+            message: "Stopped by an agent: follow-up",
+          },
+        );
+      }
+      if (retry) yield* failStart(active);
+      if (scenario !== "second active Stop" && !idleSteer)
+        yield* thread.end(
+          "active",
+          scenario === "agent then user" || outOfOrder ? "interrupted" : "failed",
+        );
+      if (retry) yield* thread.awaitHeld("active");
+      if (steer) {
+        // The EffectWorker sends the declined steer back to the queue after Stop.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("late-steer"),
+          threadId,
+          ...input,
+          messageId,
+          steerFollowUpOfRunId: active.id,
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      if (scenario === "second Stop" || scenario === "second active Stop") {
+        // Resume commits but promotion is deferred until after the next Stop.
+        using _defer = vi.spyOn(store, "canStartQueuedRun").mockReturnValue(Effect.succeed(false));
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("resume"),
+          threadId,
+        });
+        assert.include(yield* thread.runFor("before"), { status: "queued", queueHeld: false });
+        yield* stop("second");
+      }
+      if (scenario === "second active Stop") yield* thread.end("active", "failed");
+      assert.include(yield* thread.runFor("before"), { status: "queued", queueHeld: true });
+      yield* thread.send("tick", "agent", true);
+      yield* thread.send("after", "agent", false);
+      yield* thread.end("tick", "completed");
+      const started = yield* Queue.take(thread.startedRunIds);
+      if (outOfOrder)
+        assert.include(yield* thread.runFor("later"), { status: "queued", queueHeld: true });
+      if (retry)
+        assert.include(yield* thread.runFor("active"), { status: "queued", queueHeld: true });
+      assert.include(yield* thread.runFor("before"), { status: "queued", queueHeld: true });
+      assert.equal(started, (yield* thread.runFor("after")).id);
+      if (retry) {
+        // The same run fails to start on a fresh attempt, this time without Stop.
+        yield* thread.end("after", "completed");
+        const next = yield* resumeStart;
+        if (scenario === "user retry") return;
+        const since = yield* orchestrator.getThreadEventSequence(threadId);
+        yield* failStart(next);
+        yield* thread.end("active", "failed", ":retry");
+        yield* thread.awaitHeld("active", since);
+        yield* thread.send("probe", "agent", true);
+        yield* thread.end("probe", "completed");
+        yield* Queue.take(thread.startedRunIds);
+        assert.include(yield* thread.runFor("active"), {
+          queueHeld: false,
+          queueStoppedByRunId: null,
+        });
+      }
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each([
+    "completed background",
+    "completed then stopped",
+    "idle Stop",
+    "completed despite Stop",
+    "mixed then completed",
+    "completed then failed",
+    "plain interrupt",
+    "plain failure",
+    "setup retry",
+  ] as const)("tracks queue ownership across %s", (scenario) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make(`queue-ownership-${scenario}`);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const thread = yield* queueTestThread(threadId);
+      const stop = (key: string) =>
+        orchestrator.dispatch({ type: "thread.stop", commandId: CommandId.make(key), threadId });
+      const setup = scenario === "setup retry";
+      yield* thread.send("first", "agent", setup ? "prepare" : true);
+      yield* thread.send("before", "agent", false);
+      if (!setup) yield* thread.running("first");
+      if (scenario === "plain interrupt" || scenario === "plain failure") {
+        yield* thread.end("first", "failed");
+        yield* thread.awaitHeld("before");
+        yield* thread.send("second", "agent", true);
+        yield* thread.running("second");
+        // WhatsApp /stop sends a plain run interrupt, with no holdQueue flag.
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("plain"),
+          threadId,
+          runId: (yield* thread.runFor("second")).id,
+        });
+        yield* thread.end("second", scenario === "plain failure" ? "failed" : "interrupted");
+      } else if (setup) {
+        yield* stop("setup");
+        const runId = (yield* thread.runFor("first")).id;
+        yield* orchestrator.dispatch({
+          type: "prepared-run.retry",
+          commandId: CommandId.make("retry"),
+          threadId,
+          runId,
+        });
+        assert.isFalse((yield* thread.runFor("before")).queueHeld);
+        yield* orchestrator.dispatch({
+          type: "prepared-run.release",
+          commandId: CommandId.make("ready"),
+          threadId,
+          runId,
+        });
+        assert.equal(yield* Queue.take(thread.startedRunIds), runId);
+        const since = yield* orchestrator.getThreadEventSequence(threadId);
+        yield* thread.end("first", "failed");
+        yield* thread.awaitHeld("before", since);
+      } else if (
+        scenario === "completed then stopped" ||
+        scenario === "idle Stop" ||
+        scenario === "completed despite Stop"
+      ) {
+        if (scenario !== "idle Stop") yield* stop("one");
+        // A queued message can still be waiting for checkpoint capture when Stop arrives.
+        using _defer = vi
+          .spyOn(yield* ProjectionStore.ProjectionStoreV2, "canStartQueuedRun")
+          .mockReturnValue(Effect.succeed(false));
+        yield* thread.end("first", "completed");
+        if (scenario === "completed then stopped") yield* thread.addBackgroundTask;
+        if (scenario !== "completed despite Stop") yield* stop("two");
+      } else {
+        yield* stop("one");
+        if (scenario === "mixed then completed")
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("agent"),
+            threadId,
+            stoppedBy: { threadId: ThreadId.make("peer") },
+          });
+        yield* thread.end(
+          "first",
+          scenario === "completed then failed"
+            ? "completed"
+            : scenario === "mixed then completed"
+              ? "failed"
+              : "interrupted",
+        );
+        yield* thread.send("second", "agent", true);
+        yield* thread.running("second");
+        if (scenario === "completed background") {
+          yield* thread.end("second", "completed");
+          yield* thread.addBackgroundTask;
+          yield* stop("two");
+        } else {
+          yield* stop("two");
+          yield* thread.end(
+            "second",
+            scenario === "completed then failed" ? "failed" : "completed",
+          );
+        }
+      }
+      yield* thread.send("probe", "agent", true);
+      yield* thread.send("after", "agent", false);
+      yield* thread.end("probe", "completed");
+      const started = yield* Queue.take(thread.startedRunIds);
+      const released = setup || scenario === "completed despite Stop";
+      assert.equal(started, (yield* thread.runFor(released ? "before" : "after")).id);
+      if (!released) assert.isTrue((yield* thread.runFor("before")).queueHeld);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+  // SCIENT-FORK:END
+
   it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -9330,13 +10002,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const dispatcher = yield* queueTestThread(dispatcherId);
       const witness = yield* queueTestThread(ThreadId.make("runtime-layer-held-queue-witness"));
       yield* dispatcher.send("setup", "agent", true);
-      yield* dispatcher.send("issue", "agent", false);
+      yield* dispatcher.send("/compact", "agent", false);
       yield* dispatcher.end("setup", "failed", "", {
         workspacePreparation: { type: "worktree", baseRef: "main" },
         startedAt: null,
       });
-      yield* dispatcher.awaitHeld("issue");
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      yield* dispatcher.awaitHeld("/compact");
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
       yield* dispatcher.send("tick", "agent", true);
       assert.equal((yield* dispatcher.runFor("tick")).status, "starting");
       yield* witness.send("active", "agent", true);
@@ -9359,7 +10031,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       // means the tick's completion was handled too.
       yield* witness.end("active", "completed");
       assert.equal(yield* Queue.take(witness.startedRunIds), (yield* witness.runFor("queued")).id);
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
       const resume = yield* orchestrator
         .dispatch({
           type: "queue.resume",
@@ -9368,7 +10040,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.include(String(resume.cause), "Retry worktree setup");
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      const sendNow = yield* orchestrator
+        .dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make(`${dispatcherId}:send-now`),
+          threadId: dispatcherId,
+          queuedRunId: (yield* dispatcher.runFor("/compact")).id,
+          targetRunId: (yield* dispatcher.runFor("tick")).id,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(sendNow.cause), "Retry worktree setup");
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
     }),
   );
 
@@ -12006,6 +12688,79 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           ),
         ),
       ),
+  );
+
+  it.effect("starts a step without a model on a visible one when the default is hidden", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("workflow-hidden-default");
+      yield* projects.create({
+        commandId: CommandId.make(`${projectId}:project`),
+        projectId,
+        title: "Workflow hidden default",
+        workspaceRoot: `/tmp/${projectId}`,
+      });
+      const { instanceId } = modelSelection;
+      const provider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: ["hidden", "shown"].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+        slashCommands: [],
+        skills: [],
+      };
+      const turn = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* agents.start({
+          key: "workflow-hidden-default/step/0",
+          origin: { runId: "workflow-hidden-default", workflow: "hidden", step: "step" },
+          title: "Step",
+          prompt: "Do the step.",
+          outputSchema: undefined,
+          model: undefined,
+          project: projectId,
+          environment: undefined,
+          thread: undefined,
+        });
+      }).pipe(
+        Effect.provide(
+          WorkflowAgentThreads.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                layerWorkflowAgentThreadsDependencies,
+                Layer.succeed(WorkflowForge, unavailableForge),
+                Layer.effect(
+                  ProviderRegistry.ProviderRegistry,
+                  Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+                    ...registry,
+                    getProviders: Effect.succeed([provider]),
+                  })),
+                ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+                ServerSettings.layerTest({
+                  defaultModelSelection: { instanceId, model: "hidden" },
+                  providerModelPreferences: {
+                    [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] },
+                  },
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const { thread } = yield* orchestrator.getThreadProjection(ThreadId.make(turn.threadId));
+      assert.deepEqual(thread.modelSelection, { instanceId, model: "shown" });
+    }),
   );
 
   it.effect("collects a step's reply without reading the rest of its thread", () =>

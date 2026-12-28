@@ -339,6 +339,13 @@ export class ServerBrowserContexts {
       ],
       ignoreDefaultArgs: ["--enable-automation", ...(wasm ? [wasm.disabled] : [])],
       headless: true,
+      // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+      // Playwright would close Chromium, and every tab with it, as soon as the server is told to
+      // stop. The server closes it itself, once the tabs are saved.
+      handleSIGHUP: false,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      // SCIENT-FORK:END
       // Only an explicit operator opt-out disables sandboxing. Launch errors never do.
       chromiumSandbox: !sandboxDisabled(env),
     };

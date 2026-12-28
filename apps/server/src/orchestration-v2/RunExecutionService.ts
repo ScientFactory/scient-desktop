@@ -103,8 +103,12 @@ import { makeRunningForkTextSnapshots } from "./scient-fork/runningForkSource.ts
 import { makeRefusedChildThreads } from "./scient-fork/RefusedChildThreads.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Stop before a receipt handles both accepted and declined starts.
-import * as Cache from "effect/Cache";
-import { ImmediateStartInterrupts } from "./scient-fork/PendingStartInterrupt.ts";
+import {
+  ImmediateStartInterrupts,
+  registerImmediateInterrupt,
+  trackStartInterrupt,
+  terminalAfterStartFailure,
+} from "./scient-fork/PendingStartInterrupt.ts";
 import {
   cancelDeclinedPendingStart,
   settleCancelledStart,
@@ -132,7 +136,7 @@ export interface ProviderEventRoutingState {
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
   readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
-  readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, OrchestrationV2Run["id"]>;
+  readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, InheritedBackgroundTurnItemRoute>;
   readonly rootProviderTurnId: ProviderTurnId | null;
   readonly workflowCoordinators: ReadonlyMap<NodeId, OrchestrationV2Subagent>;
   readonly workflowMembers: ReadonlyMap<NodeId, OrchestrationV2Subagent>;
@@ -150,6 +154,7 @@ export interface ProviderEventRouteIdentity {
 export interface InheritedBackgroundTurnItemRoute {
   readonly id: TurnItemId;
   readonly runId: OrchestrationV2Run["id"];
+  readonly nodeId: NodeId | null;
 }
 
 type ProviderTerminalEvent = Extract<
@@ -217,7 +222,7 @@ export function selectInheritedBackgroundTurnItems(input: {
     settledPriorRunIds.has(turnItem.runId) &&
     backgroundCapableTurnItemTypes.has(turnItem.type) &&
     !isSettledTurnItemStatus(turnItem.status)
-      ? [{ id: turnItem.id, runId: turnItem.runId }]
+      ? [{ id: turnItem.id, runId: turnItem.runId, nodeId: turnItem.nodeId }]
       : [],
   );
 }
@@ -476,7 +481,7 @@ export function makeProviderEventRoutingState(input: {
         ? new Map()
         : new Map([[input.providerTurnId, input.identity.providerThreadId]]),
     inheritedBackgroundTurnItems: new Map(
-      (input.inheritedBackgroundTurnItems ?? []).map((item) => [item.id, item.runId]),
+      (input.inheritedBackgroundTurnItems ?? []).map((item) => [item.id, item]),
     ),
     rootProviderTurnId: input.providerTurnId,
     workflowCoordinators: new Map(),
@@ -618,6 +623,11 @@ export function routeProviderEvent(
         ownsChildThread(event.node.threadId) ||
         ((event.node.kind === "todo_list" || event.node.kind === "plan") &&
           adoptsEarlierPlan(event.node.threadId)) ||
+        // Adapters send an item's node before the item, whose settlement ends this route.
+        (event.node.threadId === input.threadId &&
+          state.inheritedBackgroundTurnItems
+            .values()
+            .some((item) => item.nodeId === event.node.id && item.runId === event.node.runId)) ||
         // SCIENT-FORK:START — an accepted runless native workflow member's node.
         isWorkflowMemberNode(event.node, state.workflowMembers.get(event.node.id), event.driver);
       // SCIENT-FORK:END
@@ -681,7 +691,7 @@ export function routeProviderEvent(
       ) {
         return [true, state];
       }
-      const inheritedRunId = state.inheritedBackgroundTurnItems.get(event.turnItem.id);
+      const inheritedRunId = state.inheritedBackgroundTurnItems.get(event.turnItem.id)?.runId;
       const isInheritedBackgroundItem =
         event.turnItem.threadId === input.threadId &&
         event.turnItem.runId !== null &&
@@ -1122,6 +1132,9 @@ export const layer: Layer.Layer<
           status: persistedStatus,
           ...(input.terminal.status === "completed" ? { queuePosition: null } : {}),
           completedAt,
+          ...(input.terminal.status === "completed" && input.terminal.permissionDenied === true
+            ? { permissionDenied: true as const }
+            : {}),
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
           ...input.rootNode,
@@ -1363,9 +1376,7 @@ export const layer: Layer.Layer<
             events: finalization.events,
             ...(input.pendingStartOwner === undefined
               ? {}
-              : {
-                  pendingStartOwner: { ...input.pendingStartOwner, effects: [] },
-                }),
+              : { pendingStartOwner: input.pendingStartOwner }),
             effects: finalization.effects,
             // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
             ...(persistedStatus === "failed"
@@ -1579,6 +1590,7 @@ export const layer: Layer.Layer<
           return;
         }
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
+        const terminalObservedAt = yield* Ref.make<DateTime.Utc | null>(null);
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
         const latestProviderThread = yield* Ref.make(input.providerThread);
         const observedRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
@@ -1697,6 +1709,8 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        // SCIENT-FORK: a pending Stop may still own the run when this read fails.
+        let rootOwnershipReadFailed = false;
         const promptAccepted = yield* Deferred.make<boolean>();
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
@@ -1705,6 +1719,47 @@ export const layer: Layer.Layer<
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;
+        // Adapters report the ended turn before their turn.terminal. A continuation turn that starts
+        // running makes this false again.
+        const rootTurnReportedEnded = Effect.gen(function* () {
+          if ((yield* Ref.get(terminalEvent)) !== null) return true;
+          const turn = yield* Ref.get(observedRootProviderTurn);
+          return turn !== null && isTerminalProviderTurnStatus(turn.status);
+        });
+        const eventArrivals = yield* Queue.sliding<void>(1);
+        // From the first held write on, later events of this stream can be stale when stored too.
+        let writesDelayed = false;
+        const retryStorageUnavailable = <A, E, R>(
+          write: Effect.Effect<A, E, R>,
+          logMessage: string,
+          retryDelayMs = 1_000,
+        ): Effect.Effect<A, E, R> =>
+          write.pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause) && isStorageUnavailable(cause),
+              (cause) =>
+                Effect.gen(function* () {
+                  // One warning per held write: repeating it would flood the same full disk.
+                  if (retryDelayMs === 1_000) {
+                    yield* Effect.logWarning(logMessage, {
+                      runId: input.run.id,
+                      retrying: true,
+                      cause,
+                    });
+                  }
+                  writesDelayed = true;
+                  yield* Effect.raceFirst(
+                    Effect.sleep(Duration.millis(retryDelayMs)),
+                    Queue.take(eventArrivals),
+                  );
+                  return yield* retryStorageUnavailable(
+                    write,
+                    logMessage,
+                    Math.min(retryDelayMs * 2, 30_000),
+                  );
+                }),
+            ),
+          );
         const workspaceHandedOff = Effect.suspend(() =>
           input.shouldFinalizeRun === undefined || input.hasWorkspaceMoved === undefined
             ? Effect.succeed(false)
@@ -1712,6 +1767,7 @@ export const layer: Layer.Layer<
         );
         const finalizeRootRun = Effect.fn("RunExecutionService.finalizeRootRun")(function* (
           terminal: ProviderTerminalEvent,
+          completedAt: DateTime.Utc,
           abandonedProviderTurn?: OrchestrationV2ProviderTurn,
         ) {
           if ((yield* Ref.get(rootRunFinalized)) || (yield* Ref.get(rootFinalizationOwnerLost))) {
@@ -1777,6 +1833,7 @@ export const layer: Layer.Layer<
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
+                completedAt,
                 failureItemPersisted: settledTerminal.status === "failed",
                 // SCIENT-FORK:START — retire a superseded run without consuming held work.
                 ...(onRunOwnerLost === undefined ? {} : { onRunOwnerLost }),
@@ -1795,14 +1852,20 @@ export const layer: Layer.Layer<
           // for it: the run completes, while its native subagents still settle
           // as interrupted. The completed write refuses in the same transaction
           // as a stored Stop request, so a racing Stop stays authoritative.
-          const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
-          // SCIENT-FORK:START — a refused handoff completion is not an owner loss; only the
-          // terminal write retires a superseded run, and an uncommitted write stays retryable.
-          const committed =
-            (handedOff && (yield* writeTerminal({ ...terminal, status: "completed" }))) ||
-            (yield* writeTerminal(terminal, Ref.set(rootFinalizationOwnerLost, true)));
+          const settle = Effect.gen(function* () {
+            const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
+            // SCIENT-FORK:START — only the terminal write retires a superseded run.
+            return (
+              (handedOff && (yield* writeTerminal({ ...terminal, status: "completed" }))) ||
+              (yield* writeTerminal(terminal, Ref.set(rootFinalizationOwnerLost, true)))
+            );
+            // SCIENT-FORK:END
+          });
+          const committed = yield* retryStorageUnavailable(
+            settle,
+            "orchestration V2 root run finalization write failed",
+          );
           if (!committed) return;
-          // SCIENT-FORK:END
           if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());
             idleFlushClosed = true;
@@ -2347,40 +2410,32 @@ export const layer: Layer.Layer<
         });
         // SCIENT-FORK:END
         const timedRetries = new Map<string, number>();
-        const eventArrivals = yield* Queue.sliding<void>(1);
-        // From the first held write on, later events of this stream can be stale when stored too.
-        let writesDelayed = false;
-        // A finalized run can no longer be failed, and ending its consumer would strand the
-        // children it still tracks. Hold the stream on a write that can succeed later, so order is
-        // kept, and pass over one that never can.
-        const outliveFailedWrite = <E, R>(
+        // Once the provider has reported the root turn ended (or the run has finalized), a transient
+        // storage outage holds the stream in order instead of failing a completed turn or
+        // stranding children it still tracks; after finalization, permanent write errors are skipped.
+        // Untraced: wraps every delivered provider event.
+        const outliveFailedWrite = Effect.fnUntraced(function* <E, R>(
           write: Effect.Effect<number, E, R>,
-          retryDelayMs = 1_000,
-        ): Effect.Effect<number, E, R> =>
-          write.pipe(
+        ) {
+          const finalized = yield* Ref.get(rootRunFinalized);
+          if (!finalized && !(yield* rootTurnReportedEnded)) {
+            return yield* write;
+          }
+          const logMessage = finalized
+            ? "orchestration V2 provider event write failed after its run ended"
+            : "orchestration V2 terminal event write failed";
+          return yield* retryStorageUnavailable(write, logMessage).pipe(
             Effect.catchCauseIf(
-              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) => !Cause.hasInterruptsOnly(cause) && finalized,
               (cause) =>
-                Effect.gen(function* () {
-                  if (!(yield* Ref.get(rootRunFinalized))) return yield* Effect.failCause(cause);
-                  const retrying = isStorageUnavailable(cause);
-                  // One warning per held write: repeating it would flood the same full disk.
-                  if (!retrying || retryDelayMs === 1_000) {
-                    yield* Effect.logWarning(
-                      "orchestration V2 provider event write failed after its run ended",
-                      { runId: input.run.id, retrying, cause },
-                    );
-                  }
-                  if (!retrying) return 0;
-                  writesDelayed = true;
-                  yield* Effect.raceFirst(
-                    Effect.sleep(Duration.millis(retryDelayMs)),
-                    Queue.take(eventArrivals),
-                  );
-                  return yield* outliveFailedWrite(write, Math.min(retryDelayMs * 2, 30_000));
-                }),
+                Effect.logWarning(logMessage, {
+                  runId: input.run.id,
+                  retrying: false,
+                  cause,
+                }).pipe(Effect.as(0)),
             ),
           );
+        });
         // Per-event ingestion avoids adding a span for every provider snapshot.
         const storeDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
@@ -2401,6 +2456,8 @@ export const layer: Layer.Layer<
                 ? event.providerTurn.id
                 : undefined;
           firstRootProviderTurnId ??= rootProviderTurnId;
+          const observedAt =
+            event.type === "turn.terminal" ? yield* Ref.get(terminalObservedAt) : null;
           const storedEvents = yield* providerEventIngestor.ingestNormalized({
             analyticsContext: nativeChildTurn
               ? {
@@ -2422,6 +2479,7 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(observedAt === null ? {} : { observedAt }),
             // SCIENT-FORK:START — record a reported Codex window for its launch owner.
             ...nativeModelCapacityWrite({
               owner: input.nativeModelCapacityOwner,
@@ -2616,6 +2674,13 @@ export const layer: Layer.Layer<
           const now = DateTime.toEpochMillis(yield* DateTime.now);
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
+            const endedTurn = yield* Ref.get(observedRootProviderTurn);
+            // This event may have waited behind the held write of the ended turn.
+            const heldSince =
+              writesDelayed && endedTurn?.id === event.providerTurnId
+                ? endedTurn.completedAt
+                : null;
+            yield* Ref.set(terminalObservedAt, heldSince ?? DateTime.makeUnsafe(now));
             const pending = usage.finish();
             if (pending) yield* flushUsage(pending);
           }
@@ -2682,34 +2747,32 @@ export const layer: Layer.Layer<
             // SCIENT-FORK:START — steering also supersedes an attempt. Only a recorded
             // Stop on this attempt targets earlier background work on the provider thread.
             const storeTurn = Effect.gen(function* () {
-              const owned = yield* shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true));
-              const stopped =
-                !owned &&
-                (yield* (
-                  input.shouldFinalizeRun?.().pipe(Effect.orElseSucceed(() => false)) ??
-                  Effect.succeed(false)
-                )) &&
-                (yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false));
-              const immediate = stopped ? yield* Deferred.make<boolean>() : undefined;
-              // Register before the worker can see the receipt.
-              if (immediate !== undefined)
-                yield* Cache.set(immediateInterrupts, input.attempt.id, {
-                  turnId: startedRootTurn.id,
-                  stopped: immediate,
-                });
+              const ownership = yield* shouldStartProviderTurn().pipe(
+                Effect.retry({ times: 2 }),
+                Effect.exit,
+              );
+              const immediate = yield* registerImmediateInterrupt(
+                immediateInterrupts,
+                input,
+                startedRootTurn.id,
+                ownership,
+              );
               const stored = yield* ingestDelivered(event, deliveredEvent);
-              return { stored, owned, immediate };
+              return { stored, ownership, immediate };
             });
-            const { stored, owned, immediate } = yield* threadCommands.withLock(
+            const { stored, ownership, immediate } = yield* threadCommands.withLock(
               input.run.threadId,
               onPromptAccepted === undefined
                 ? storeTurn
                 : eventSink.withProviderBatch(
-                    Effect.tap(storeTurn, ({ owned }) => (owned ? onPromptAccepted : Effect.void)),
+                    Effect.tap(storeTurn, ({ ownership }) =>
+                      Exit.isSuccess(ownership) && ownership.value ? onPromptAccepted : Effect.void,
+                    ),
                   ),
             );
             storedEventCount = stored;
-            if (!owned) {
+            rootOwnershipReadFailed = Exit.isFailure(ownership);
+            if (!(yield* ownership)) {
               // A current Stop must also reach work left by earlier turns. Keep the adapter's
               // session-close fallback for a recorded Stop that already settled the attempt.
               const closeSession =
@@ -2717,21 +2780,22 @@ export const layer: Layer.Layer<
                 (input.session.closeSessionOnStop === true &&
                   (yield* input.loadRunInterruptReason?.() ?? Effect.undefined) !== undefined);
               // SCIENT-FORK:END
-              yield* Ref.get(latestProviderThread).pipe(
-                Effect.flatMap((providerThread) =>
-                  input.session.interruptTurn({
-                    providerThread,
-                    providerTurnId: startedRootTurn.id,
-                    ...(closeSession ? { requestRuntimeRestart: true } : {}),
-                  }),
+              yield* Effect.gen(function* () {
+                if (!closeSession && (yield* Ref.get(terminalEvent)) !== null) return;
+                yield* input.session.interruptTurn({
+                  providerThread: yield* Ref.get(latestProviderThread),
+                  providerTurnId: startedRootTurn.id,
+                  ...(closeSession ? { requestRuntimeRestart: true } : {}),
+                });
+              }).pipe(
+                // SCIENT-FORK:START — pending Stops retry durably. Otherwise use T3's local retry.
+                trackStartInterrupt(
+                  immediateInterrupts,
+                  input.attempt.id,
+                  immediate,
+                  // The run is already settled, so another Stop cannot reach this turn.
+                  Effect.retry({ times: 2, schedule: Schedule.spaced("15 seconds") }),
                 ),
-                // SCIENT-FORK:START — a failed immediate control must leave the durable retry eligible.
-                Effect.onExit((exit) =>
-                  immediate === undefined
-                    ? Effect.void
-                    : Deferred.succeed(immediate, Exit.isSuccess(exit)),
-                ),
-                Effect.onError(() => Cache.invalidate(immediateInterrupts, input.attempt.id)),
                 // SCIENT-FORK:END
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
@@ -2805,7 +2869,10 @@ export const layer: Layer.Layer<
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
             yield* launches.finish(input.attempt.id, event.status === "completed");
-            yield* finalizeRootRun(event);
+            yield* finalizeRootRun(
+              event,
+              (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
+            );
           }
           if (event.type === "background_work.updated") {
             if (event.pending) {
@@ -2850,7 +2917,9 @@ export const layer: Layer.Layer<
                 | ProviderAdapter.ProviderAdapterV2InternalEvent
                 | { readonly type: "idle_flush"; readonly at: number | "view" },
             ) {
-              if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
+              if (event.type === "idle_flush") return false;
+              // A write that may be held must not hold the shared commit with it.
+              if (yield* rootTurnReportedEnded) return false;
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
               // earlier items here also keeps starts and completions in order.
               if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
@@ -2905,17 +2974,23 @@ export const layer: Layer.Layer<
                     }),
                   });
                 }
-                yield* finalizeRootRun(terminal);
+                yield* finalizeRootRun(
+                  terminal,
+                  (yield* Ref.get(terminalObservedAt)) ?? (yield* DateTime.now),
+                );
               }),
             ),
             // Server shutdown interrupts the subscription and leaves the run to
-            // restart recovery; every other failure fails the run.
+            // restart recovery; every other failure settles the run (keeping an
+            // already-seen provider terminal if one arrived before the failure).
             Effect.catchCauseIf(
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) =>
                 Effect.gen(function* () {
-                  yield* launches.finish(input.attempt.id, false);
-                  const completedAt = yield* DateTime.now;
+                  const terminal = yield* Ref.get(terminalEvent);
+                  yield* launches.finish(input.attempt.id, terminal?.status === "completed");
+                  const failureObservedAt = yield* DateTime.now;
+                  const completedAt = (yield* Ref.get(terminalObservedAt)) ?? failureObservedAt;
                   const routing = yield* Ref.get(eventRouting);
                   // SCIENT-FORK:START — only a committed receipt authorizes repairing the stored turn.
                   // Counters held back or lost in a failed flush still extend that receipt.
@@ -2948,10 +3023,15 @@ export const layer: Layer.Layer<
                         failure: null,
                         threadDisposition: "reusable",
                       },
+                      failureObservedAt,
                       rootProviderTurn === null ||
                         isTerminalProviderTurnStatus(rootProviderTurn.status)
                         ? undefined
-                        : { ...rootProviderTurn, status: "interrupted", completedAt },
+                        : {
+                            ...rootProviderTurn,
+                            status: "interrupted",
+                            completedAt: failureObservedAt,
+                          },
                     ).pipe(
                       Effect.as(true),
                       Effect.catchCauseIf(
@@ -2965,7 +3045,7 @@ export const layer: Layer.Layer<
                     );
                     if (handedOff) {
                       // Any other open tools died with the process.
-                      yield* endWorkLostAfterRootRun(completedAt);
+                      yield* endWorkLostAfterRootRun(failureObservedAt);
                       return;
                     }
                   }
@@ -2980,12 +3060,13 @@ export const layer: Layer.Layer<
                     isProviderEventStreamError(squashed.cause) &&
                     squashed.cause.raisedByT3 !== true;
                   if (yield* Ref.get(rootRunFinalized)) {
-                    if (runtimeLost) yield* endWorkLostAfterRootRun(completedAt);
+                    if (runtimeLost) yield* endWorkLostAfterRootRun(failureObservedAt);
                     return;
                   }
                   // SCIENT-FORK: a rejected finalization owner leaves the run to its new owner.
                   if (yield* Ref.get(rootFinalizationOwnerLost)) return;
                   const providerThread = yield* Ref.get(latestProviderThread);
+                  const rootTerminalPersisted = yield* Ref.get(rootTerminalSeen);
                   // Native frames authorize interruption; only committed receipts authorize repair.
                   const interrupted =
                     routing.rootProviderTurnId !== null && !routing.rootTurnEnded
@@ -3011,16 +3092,28 @@ export const layer: Layer.Layer<
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
                   const openSubagents = yield* Ref.get(openRunOwnedSubagents);
                   const receipt = rootProviderTurn;
-                  const abandonedProviderTurn = abandonedCommittedRootTurn({
-                    receipt,
-                    observed: yield* Ref.get(observedRootProviderTurn),
-                    interrupted,
-                    completedAt,
-                  });
+                  const observed = yield* Ref.get(observedRootProviderTurn);
+                  // SCIENT-FORK:START — repair only the stored turn for this attempt.
+                  const abandonedProviderTurn =
+                    terminal !== null &&
+                    receipt?.id === terminal.providerTurnId &&
+                    (heldUsageTurn?.id === receipt.id ||
+                      (!rootTerminalPersisted && !isTerminalProviderTurnStatus(receipt.status)))
+                      ? {
+                          ...receipt,
+                          status: terminal.status,
+                          completedAt,
+                          ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
+                        }
+                      : abandonedCommittedRootTurn({
+                          receipt,
+                          observed,
+                          interrupted,
+                          completedAt,
+                        });
                   const droppedPrompt =
-                    (yield* Ref.get(terminalEvent))?.promptDropped === true ||
-                    // SCIENT-FORK:START — Scient tracks the root turn as an observed frame and a committed receipt.
-                    (yield* Ref.get(observedRootProviderTurn))?.promptDropped === true ||
+                    terminal?.promptDropped === true ||
+                    observed?.promptDropped === true ||
                     receipt?.promptDropped === true;
                   // SCIENT-FORK:END
                   const recoveredHandoffs =
@@ -3040,6 +3133,29 @@ export const layer: Layer.Layer<
                       )
                     : [];
                   let nextRetryWarningAt = completedAt;
+                  const failedTerminal = makeFailedTerminalEvent(
+                    makeProviderFailure({
+                      cause: squashed,
+                      message:
+                        knownProviderFailureMessage(squashed) ??
+                        userFacingDatabaseErrorMessage(squashed),
+                      class: "unknown",
+                    }),
+                    latestItemOrdinal + 1,
+                    receipt?.id,
+                  );
+                  const settledTerminal = {
+                    // SCIENT-FORK:START — preserve a confirmed Stop when the ownership read fails.
+                    ...(yield* terminalAfterStartFailure(
+                      input,
+                      rootOwnershipReadFailed,
+                      interrupted,
+                      terminal,
+                      failedTerminal,
+                    )),
+                    // SCIENT-FORK:END
+                    ...(droppedPrompt ? { promptDropped: true as const } : {}),
+                  };
                   const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
                     writeOwnedFinalRunEvents({
                       run: input.run,
@@ -3058,26 +3174,17 @@ export const layer: Layer.Layer<
                             hasUnpairedRunInterruptRequest: input.hasUnpairedRunInterruptRequest,
                           }),
                       openRunOwnedSubagents: openSubagents,
+                      // The subscription is closing, so no child can settle later, whatever the root's
+                      // terminal says about its children continuing.
+                      openRunOwnedSubagentsTerminal: failedTerminal,
                       ...(recoveredHandoffs === undefined
                         ? {}
                         : { restoredHandoffs: recoveredHandoffs }),
                       lostToolCalls,
                       completedAt,
-                      terminal: {
-                        ...makeFailedTerminalEvent(
-                          makeProviderFailure({
-                            cause: squashed,
-                            message:
-                              knownProviderFailureMessage(squashed) ??
-                              userFacingDatabaseErrorMessage(squashed),
-                            class: "unknown",
-                          }),
-                          latestItemOrdinal + 1,
-                          receipt?.id,
-                        ),
-                        ...(droppedPrompt ? { promptDropped: true as const } : {}),
-                      },
-                      failureItemPersisted: false,
+                      terminal: settledTerminal,
+                      failureItemPersisted:
+                        terminal !== null && terminal.status === "failed" && rootTerminalPersisted,
                       refreshAfterTurn,
                     });
                   yield* writeFailedRun(abandonedProviderTurn).pipe(

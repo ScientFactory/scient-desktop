@@ -291,7 +291,7 @@ import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
-import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { LargeTextPreview } from "./LargeTextPreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
@@ -1418,25 +1418,55 @@ export function EditableFileEditor({
   // SCIENT-FORK:START — an open editor takes a new version as an edit, which keeps your place.
   // It holds the file from its creation, a frame before `onAttach`; replacing the file under it
   // in that frame would add the new version to your undo history.
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [createdEditor, setCreatedEditor] = useState<FileEditor | null>(null);
   const createEditor: typeof createFileEditor = (editorType, options, stateKey) => {
-    setEditorOpen(true);
-    return createFileEditor(editorType, options, stateKey);
+    const created = createFileEditor(editorType, options, stateKey);
+    if (created.type === "file") setCreatedEditor(created as FileEditor);
+    return created;
   };
   const outsideChange = viewActive && contents !== (editedContents ?? externalFile.contents);
-  const updatesInPlace = editorOpen && externalPersistence === undefined;
+  const updatesInPlace = createdEditor !== null && externalPersistence === undefined;
   // `onAttach` belongs to the render that created the editor, which a newer version can follow.
-  const moveToLatestSource = useStableCallback((attachedEditor: FileEditor) => {
-    moveEditorToSource(attachedEditor, contents, applyingExternal);
-    // A retained editor can already show a version that came while it attached, and reports nothing.
-    if (contents !== externalFile.contents) {
-      lastEditorSource.current = { file: externalFile, contents };
-      setEditedContents(contents);
-    }
-  });
+  const moveToLatestSource = useStableCallback(
+    (attachedEditor: FileEditor, source: string = contents) => {
+      moveEditorToSource(attachedEditor, source, applyingExternal);
+      // A retained editor can already show a version that came while it attached, and reports nothing.
+      if (source !== externalFile.contents) {
+        lastEditorSource.current = { file: externalFile, contents: source };
+        setEditedContents(source);
+      }
+    },
+  );
   const noteLatestComments = useStableCallback((attachedEditor: FileEditor) =>
     noteOpenedFileComments(attachedEditor, reviewComments, lineAnnotations),
   );
+  // Until onAttach, wait for actual input before moving a retained file. An
+  // intermediate read may be replaced by its saved text in the same frame,
+  // and applying both versions would unnecessarily discard the writer's undo.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- guard the first editable frame before Pierre attaches
+  useLayoutEffect(() => {
+    if (!updatesInPlace || !viewActive || editor !== null || !surface) return;
+    const controller = new AbortController();
+    const beforeInput = () => {
+      if (!createdEditor.getFile()) return;
+      controller.abort();
+      noteLatestComments(createdEditor);
+      moveToLatestSource(createdEditor, contents);
+    };
+    for (const event of ["keydown", "beforeinput", "compositionstart", "cut", "paste", "drop"]) {
+      surface.addEventListener(event, beforeInput, { capture: true, signal: controller.signal });
+    }
+    return () => controller.abort();
+  }, [
+    contents,
+    createdEditor,
+    editor,
+    moveToLatestSource,
+    noteLatestComments,
+    surface,
+    updatesInPlace,
+    viewActive,
+  ]);
   // The version last taken from outside, in place or not; undoing back to it restores its line
   // endings.
   const [loadedSource, setLoadedSource] = useState(externalFile.contents);
@@ -1600,7 +1630,7 @@ export function EditableFileEditor({
       editorRef.current = null;
       // SCIENT-FORK:START — a detached editor takes no in-place update.
       setEditor(null);
-      setEditorOpen(false);
+      setCreatedEditor(null);
       // SCIENT-FORK:END
       onEditorChange?.(null);
     },
@@ -3949,7 +3979,7 @@ function FilePreviewPanelContent({
               </Suspense>
             ) : file.data.readOnly || !canWriteFiles || (isHostFile && !externalEditor) ? (
               tableDelimiter && renderTable ? (
-                <DelimitedTablePreview
+                <LargeTextPreview
                   key={relativePath}
                   name={relativePath}
                   text={file.data.contents}
@@ -4185,7 +4215,7 @@ function FilePreviewPanelContent({
                 saveResolution={saveResolution}
               />
             ) : tableDelimiter && renderTable ? (
-              <DelimitedTablePreview
+              <LargeTextPreview
                 key={`${threadRef.threadId}:${relativePath}`}
                 name={relativePath}
                 text={file.data.contents}

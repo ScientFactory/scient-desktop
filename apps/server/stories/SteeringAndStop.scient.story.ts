@@ -4,6 +4,8 @@ import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy"
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
+import { Quiescence } from "@t3tools/shared/Quiescence";
+import { ProviderAdapterInterruptTimeoutError } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { BuiltProviderEvents } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
@@ -93,21 +95,39 @@ describe("Spec: scheduled steer-or-start sends under Scient's run modes", () => 
   });
 });
 
+const failStop = (outcome: "already stopped" | "unresponsive") =>
+  Story.fail(
+    Provider.interruptTurn,
+    outcome === "already stopped"
+      ? Provider.interruptError("Turn is not active.")
+      : (call) =>
+          new ProviderAdapterInterruptTimeoutError({
+            driver: call.driver,
+            providerThreadId: call.providerThreadId,
+            providerTurnId: call.providerTurnId,
+            timeoutMs: 10_000,
+          }),
+  );
+
 describe("Spec: Stop between native acceptance and the first turn receipt", () => {
   const story = Story.make({ name: "stop-after-acceptance" });
   const thread = Thread.ref("stop-after-acceptance");
-  const lateReceipt = [
-    Story.when(Thread.create(thread)),
-    Story.when(Thread.send(thread, "first")),
-    Story.call(Provider.startTurn, { threadId: thread, text: "first" }),
+  const stopCall = Story.call(Provider.interruptTurn, {
+    threadId: thread,
+    requestRuntimeRestart: true,
+  });
+  const acceptedStop = (turn: "first" | "second") => [
+    Story.when(Thread.send(thread, turn)),
+    Story.call(Provider.startTurn, { threadId: thread, text: turn }),
     Story.succeed(Provider.startTurn),
     Story.when(Thread.stop(thread)),
-    Story.runs(thread, ["running"]),
+    Story.runs(thread, turn === "first" ? ["running"] : ["completed", "running"]),
     Story.emit(Provider.turnRunning(thread)),
-    Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+    stopCall,
   ];
+  const lateReceipt = [Story.when(Thread.create(thread)), ...acceptedStop("first")];
 
-  it.effect.each(["success", "failure", "timeout", "uncached"] as const)(
+  it.effect.each(["success", "failure", "timeout", "late", "uncached"] as const)(
     "settles an earlier command only after adapter confirmation (%s)",
     (response) => {
       const retry = Story.tag("retry", Provider.interruptTurn);
@@ -139,19 +159,21 @@ describe("Spec: Stop between native acceptance and the first turn receipt", () =
           ...successfulRetry,
           Story.succeed(Provider.interruptTurn),
         ],
+        late: [
+          Story.advance("2 seconds"),
+          retryCall,
+          Story.fail(retry, Provider.interruptError("durable Stop failed")),
+          stillRunning,
+          Story.succeed(Provider.interruptTurn),
+          Story.advance("1 second"),
+        ],
         uncached: successfulRetry,
       };
       return story(
         Story.runningTurn(thread, "first"),
         Story.emit(Provider.commandItem(thread, { id: "cmd:previous", command: "vp dev" })),
         Story.emit(Provider.turnCompleted(thread)),
-        Story.when(Thread.send(thread, "second")),
-        Story.call(Provider.startTurn, { threadId: thread, text: "second" }),
-        Story.succeed(Provider.startTurn),
-        Story.when(Thread.stop(thread)),
-        Story.runs(thread, ["completed", "running"]),
-        Story.emit(Provider.turnRunning(thread)),
-        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        ...acceptedStop("second"),
         ...(response === "uncached" ? [failed] : []),
         Story.emit(Provider.turnInterrupted(thread)),
         Story.advance("1 second"),
@@ -167,6 +189,108 @@ describe("Spec: Stop between native acceptance and the first turn receipt", () =
         }),
       );
     },
+  );
+
+  it.effect.each(["already stopped", "unresponsive"] as const)(
+    "uses ordinary Stop handling when the accepted turn is %s",
+    (outcome) =>
+      story(
+        ...lateReceipt,
+        Story.fail(Provider.interruptTurn, Provider.interruptError("temporary failure")),
+        Story.advance("1 second"),
+        stopCall,
+        failStop(outcome),
+        Story.advance("1 second"),
+        Story.runs(thread, [outcome === "already stopped" ? "interrupted" : "running"]),
+        Story.projection(thread, ({ turnItems }) =>
+          NodeAssert.strictEqual(
+            turnItems.some(
+              (item) => item.type === "run_interrupt_request" && item.unresponsiveAt !== undefined,
+            ),
+            outcome === "unresponsive",
+          ),
+        ),
+      ),
+  );
+
+  it.effect.each(["success", "failure", "retry", "roster"] as const)(
+    "a queued follow-up waits for earlier work after the accepted turn ends (%s)",
+    (response) => {
+      const failed = Story.fail(
+        Provider.interruptTurn,
+        Provider.interruptError("temporary failure"),
+      );
+      return story(
+        Story.runningTurn(thread, "build"),
+        ...(response === "roster"
+          ? [
+              Story.emit(
+                Provider.backgroundTasks(thread, [{ taskId: "review", kind: "subagent" }]),
+              ),
+              Story.emit(Provider.turnCompleted(thread, { childTurnsContinue: true })),
+            ]
+          : [
+              Story.emit(Provider.commandItem(thread, { id: "build", command: "vp build" })),
+              Story.emit(Provider.turnCompleted(thread)),
+            ]),
+        ...acceptedStop("second"),
+        Story.emit(Provider.turnInterrupted(thread)),
+        Story.advance("1 second"),
+        ...(response === "retry" ? [failed, stopCall, failed] : []),
+        Story.when(Thread.send(thread, "next")),
+        Story.runs(thread, ["completed", "interrupted", "starting"]),
+        ...(response === "roster"
+          ? [
+              Story.projection(thread, ({ providerThreads }) =>
+                NodeAssert.strictEqual(providerThreads[0]?.pendingBackgroundTasks?.length, 1),
+              ),
+            ]
+          : []),
+        ...(response === "failure" || response === "roster" ? [failed, stopCall] : []),
+        ...(response === "retry" ? [Story.advance("1 second"), stopCall] : []),
+        Story.succeed(Provider.interruptTurn),
+        Story.turnStarts(thread, /next$/),
+        response === "roster"
+          ? Story.projection(thread, ({ providerThreads }) =>
+              NodeAssert.deepStrictEqual(providerThreads[0]?.pendingBackgroundTasks, []),
+            )
+          : Story.projection(thread, ({ turnItems }) =>
+              NodeAssert.strictEqual(
+                turnItems.find((item) => item.id === "build")?.status,
+                "interrupted",
+              ),
+            ),
+        Story.emit(Provider.turnCompleted(thread)),
+      );
+    },
+  );
+
+  it.effect("cancelling an unstarted follow-up preserves the earlier Stop retry", () =>
+    story(
+      Story.runningTurn(thread, "build"),
+      Story.emit(Provider.commandItem(thread, { id: "build", command: "vp build" })),
+      Story.emit(Provider.turnCompleted(thread)),
+      ...acceptedStop("second"),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.advance("1 second"),
+      Story.when(Thread.send(thread, "follow-up")),
+      Story.runs(thread, ["completed", "interrupted", "starting"]),
+      Story.when(Thread.interrupt(thread)),
+      Story.runs(thread, ["completed", "interrupted", "interrupted"]),
+      Story.projection(thread, ({ runs, turnItems }) => {
+        NodeAssert.strictEqual(runs[2]?.startedAt, null);
+        NodeAssert.strictEqual(turnItems.find((item) => item.id === "build")?.status, "running");
+      }),
+      Story.fail(Provider.interruptTurn, Provider.interruptError("immediate Stop failed")),
+      stopCall,
+      Story.succeed(Provider.interruptTurn),
+      Story.projection(thread, ({ turnItems }) =>
+        NodeAssert.strictEqual(
+          turnItems.find((item) => item.id === "build")?.status,
+          "interrupted",
+        ),
+      ),
+    ),
   );
 
   it.effect("does not retry a late Stop against a replacement run", () =>
@@ -560,4 +684,182 @@ describe("Spec: Stop while a provider is still launching", () => {
       Story.runs(thread, ["completed", "interrupted"]),
     );
   });
+});
+
+describe("Spec: interruption before the first turn receipt", () => {
+  const story = Story.make({ name: "pending-start-stop" });
+  const parent = Thread.ref("pending-start-parent");
+  const child = Thread.ref("pending-start-child");
+  const start = [
+    Story.when(Thread.send(parent, "new turn")),
+    Story.call(Provider.startTurn, { threadId: parent }),
+  ];
+  const stopCall = Story.call(Provider.interruptTurn, {
+    threadId: parent,
+    requestRuntimeRestart: true,
+  });
+
+  it.effect("archive during local preparation leaves no active run after unarchive", () => {
+    let delayed = false;
+    return Story.make({
+      name: "archive-during-preparation",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        // Hold the admission check after the run is marked running, before the adapter sees it.
+        hasUnpairedRunInterruptRequest: Effect.fnUntraced(function* (...args) {
+          if (!delayed) {
+            delayed = true;
+            yield* (yield* Quiescence).waiting(Effect.sleep("1 second"));
+          }
+          return yield* store.hasUnpairedRunInterruptRequest(...args);
+        }),
+      }),
+    })(
+      Story.when(Thread.create(parent), Thread.send(parent, "before admission")),
+      Story.runs(parent, ["running"]),
+      Story.when(Thread.archive(parent)),
+      Story.advance("1 second"),
+      Story.runs(parent, ["interrupted"]),
+      Story.call(Provider.unloadThread, { threadId: parent }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.unarchive(parent)),
+      Story.shell(parent, (shell) => NodeAssert.strictEqual(shell.activeRunId, null)),
+    );
+  });
+
+  it.effect.each(["declined", "accepted"] as const)(
+    "archive leaves the thread ready after unarchive when the start is %s",
+    (state) =>
+      story(
+        Story.when(Thread.create(parent)),
+        ...start,
+        ...(state === "accepted" ? [Story.succeed(Provider.startTurn)] : []),
+        Story.when(Thread.archive(parent)),
+        ...(state === "declined"
+          ? [Story.succeed(Provider.startTurn)]
+          : [
+              Story.emit(Provider.turnRunning(parent)),
+              stopCall,
+              Story.fail(Provider.interruptTurn, Provider.interruptError("immediate Stop failed")),
+              Story.advance("1 second"),
+              stopCall,
+              Story.succeed(Provider.interruptTurn),
+              Story.emit(Provider.turnInterrupted(parent)),
+            ]),
+        Story.runs(parent, ["interrupted"]),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.when(Thread.unarchive(parent)),
+        Story.shell(parent, (shell) => NodeAssert.strictEqual(shell.activeRunId, null)),
+      ),
+  );
+
+  const declinedWithBuild = (command: CommandBuilder) => [
+    Story.runningTurn(parent, "run build"),
+    Story.emit(Provider.commandItem(parent, { id: "build", command: "vp build" })),
+    Story.emit(Provider.turnCompleted(parent)),
+    ...start,
+    Story.when(command),
+    Story.succeed(Provider.startTurn),
+    stopCall,
+  ];
+  const buildStatus = (expected: string) =>
+    Story.projection(parent, ({ turnItems }) =>
+      NodeAssert.strictEqual(turnItems.find((item) => item.id === "build")?.status, expected),
+    );
+
+  it.effect("archive stops the previous turn before unloading a declined follow-up", () =>
+    story(
+      ...declinedWithBuild(Thread.archive(parent)),
+      Story.succeed(Provider.interruptTurn),
+      Story.call(Provider.unloadThread, { threadId: parent }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.unarchive(parent)),
+      Story.runs(parent, ["completed", "interrupted"]),
+      buildStatus("interrupted"),
+    ),
+  );
+
+  it.effect("a queued follow-up cannot strand the previous turn's work between Stop attempts", () =>
+    story(
+      ...declinedWithBuild(Thread.stop(parent)),
+      Story.fail(Provider.interruptTurn, Provider.interruptError("temporary failure")),
+      Story.when(Thread.send(parent, "next")),
+      Story.runs(parent, ["completed", "interrupted", "starting"]),
+      buildStatus("running"),
+      Story.advance("1 second"),
+      stopCall,
+      Story.succeed(Provider.interruptTurn),
+      Story.turnStarts(parent, /next$/),
+      buildStatus("interrupted"),
+      Story.emit(Provider.turnCompleted(parent)),
+    ),
+  );
+
+  it.effect.each(["already stopped", "unresponsive"] as const)(
+    "uses ordinary Stop handling when the retained turn is %s",
+    (outcome) =>
+      story(
+        ...declinedWithBuild(Thread.stop(parent)),
+        failStop(outcome),
+        Story.advance("1 second"),
+        buildStatus(outcome === "already stopped" ? "interrupted" : "running"),
+        Story.when(Thread.send(parent, "next")),
+        Story.turnStarts(parent, /next$/),
+        Story.emit(Provider.turnCompleted(parent)),
+      ),
+  );
+
+  // Force stop dispatches run.interrupt with allowAlreadySettled when the turn has no receipt.
+  const interrupt = Thread.interrupt(parent);
+  if (interrupt.peerId !== undefined) throw new Error("Unexpected interrupt peer");
+  const force: CommandBuilder = {
+    ...interrupt,
+    build: (ctx, tid) =>
+      Effect.map(interrupt.build(ctx, tid), (command) => ({
+        ...command,
+        allowAlreadySettled: true,
+      })),
+  };
+  for (const state of ["accepted", "accepted on retry", "declined"] as const) {
+    it.effect.each(["plain", "hard", "force"] as const)(
+      `%s interrupt when the start is ${state} respects the earlier delegated task's scope`,
+      (scope) =>
+        story(
+          Story.runningTurn(parent, "delegate"),
+          Story.when(Thread.delegate(parent, "long job", { as: child, completionWake: "always" })),
+          Story.turnStarts(child),
+          Story.emit(Provider.turnCompleted(parent)),
+          ...start,
+          ...(state !== "declined" ? [Story.succeed(Provider.startTurn)] : []),
+          Story.when(
+            scope === "force" ? force : Thread.interrupt(parent, { holdQueue: scope === "hard" }),
+          ),
+          ...(state !== "declined"
+            ? [Story.emit(Provider.turnRunning(parent))]
+            : [Story.succeed(Provider.startTurn)]),
+          stopCall,
+          ...(state === "accepted on retry"
+            ? [
+                Story.fail(Provider.interruptTurn, Provider.interruptError("temporary failure")),
+                Story.advance("1 second"),
+                stopCall,
+              ]
+            : []),
+          Story.succeed(Provider.interruptTurn),
+          ...(state !== "declined"
+            ? [Story.emit(Provider.turnInterrupted(parent)), Story.advance("1 second")]
+            : []),
+          Story.runs(parent, ["completed", "interrupted"]),
+          Story.projection(parent, ({ turnItems }) => {
+            NodeAssert.deepStrictEqual(
+              turnItems.flatMap((item) => (item.type === "subagent" ? [item.status] : [])),
+              [scope === "plain" ? "running" : "interrupted"],
+            );
+          }),
+          ...(scope === "plain" ? [Story.runs(child, ["running"])] : []),
+          ...(scope === "hard" ? [Story.turnInterrupts(child)] : []),
+        ),
+    );
+  }
 });

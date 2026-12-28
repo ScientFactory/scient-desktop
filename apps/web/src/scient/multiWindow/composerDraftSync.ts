@@ -163,7 +163,9 @@ function mergeAttachments(
   saved: unknown[],
 ) {
   if (sameJson(local, seen)) return saved;
-  if (kind === "file" && sameJson(saved, seen)) return local;
+  // An earlier image may finish encoding last. When nothing else changed on disk,
+  // keep the order the composer saved, including newly encoded images.
+  if (sameJson(saved, seen) && (kind === "file" || !local.some(missingImage))) return local;
   const byId = (items: unknown[]) => new Map(items.map((item) => [entriesOf(item).id, item]));
   const merged = byId(saved);
   const edits = byId(local);

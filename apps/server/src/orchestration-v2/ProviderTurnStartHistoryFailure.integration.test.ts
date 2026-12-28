@@ -595,7 +595,8 @@ it.live.each(
         if (Option.isNone(held)) return assert.fail("Queued failure did not settle truthfully");
         const heldRun = held.value.runs.find((run) => run.id === queued.id);
         assert.ok(heldRun);
-        assert.equal(heldRun.queuePosition, queued.queuePosition);
+        // Send now moved this run to the front. A failed start keeps that position.
+        assert.equal(heldRun.queuePosition, 1);
         assert.equal(
           held.value.attempts.find((entry) => entry.id === queued.activeAttemptId)?.status,
           "failed",

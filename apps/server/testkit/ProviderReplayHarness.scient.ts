@@ -14,7 +14,7 @@ import type * as ServerConfig from "../src/config.ts";
 import type { GitWorkflowService } from "../src/git/GitWorkflowService.ts";
 import type * as McpSessionRegistry from "../src/mcp/McpSessionRegistry.ts";
 import type { V2DatabaseImportError } from "../src/persistence/initializeV2Database.ts";
-import type * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
+import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import type * as ServerSettings from "../src/serverSettings.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import { layer as attachmentReconciliationLayer } from "../src/orchestration-v2/AttachmentReservationReconciliation.ts";
@@ -105,7 +105,15 @@ export const scientReplayStatePaths = (path: Path.Path, stateDir: string) => ({
 /** What the whole replay runtime reads in Scient; a test's fork Git replaces T3's double. */
 const layerRuntimeBase = (options: ScientReplayOptions) =>
   Layer.mergeAll(
-    options.providerRegistryLayer ?? layerRecordedProviderRegistry,
+    // Stories may supply a provider snapshot with cached commands.
+    options.providerRegistryLayer ??
+      Layer.unwrap(
+        Effect.map(Effect.serviceOption(ProviderRegistry.ProviderRegistry), (registry) =>
+          registry._tag === "Some"
+            ? Layer.succeed(ProviderRegistry.ProviderRegistry, registry.value)
+            : layerRecordedProviderRegistry,
+        ),
+      ),
     attachmentReconciliationLayer,
     LegacyV1ThreadImporter.layer,
     options.forkGitWorkflowLayer ?? Layer.empty,
