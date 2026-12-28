@@ -55,7 +55,7 @@ describe("DesktopUpdates", () => {
 
       const listed = yield* linuxState({
         packageType: "deb\n",
-        dpkgFileList: "/usr/share/doc/t3code\n/opt/Scient/t3code\n",
+        dpkgFileList: "/usr/share/doc/scient\n/opt/Scient/scient\n",
       });
       assert.equal(listed.state.status, "idle");
       assert.isTrue(listed.canInstallUpdates);
@@ -66,7 +66,7 @@ describe("DesktopUpdates", () => {
 
       const repackaged = yield* linuxState({
         packageType: "deb\n",
-        dpkgFileList: "/opt/T3 Code (Nightly)/t3code\n",
+        dpkgFileList: "/opt/Scient (Nightly)/scient\n",
       });
       assert.equal(repackaged.state.status, "disabled");
       assert.isFalse(repackaged.canInstallUpdates);

@@ -79,6 +79,7 @@ export interface ReaderSearch {
   /** The active result, counted from 1; 0 when there is none. */
   readonly current: number;
   readonly total: number;
+  readonly pending?: boolean;
   readonly notFound: boolean;
   /** Why nothing can be found, shown in a small card when Enter finds nothing. */
   readonly notFoundNote?: string | undefined;
@@ -162,7 +163,13 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
           <>
             <span className="scient-reader-search-navigation">
               <span className="scient-reader-search-count" aria-live="polite">
-                {props.total > 0 ? `${props.current}/${props.total}` : props.notFound ? "0/0" : ""}
+                {props.pending
+                  ? gt`Loading…`
+                  : props.total > 0
+                    ? `${props.current}/${props.total}`
+                    : props.notFound
+                      ? "0/0"
+                      : ""}
               </span>
               <button
                 type="button"

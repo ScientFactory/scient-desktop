@@ -222,13 +222,13 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("scient_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `scient_thread_list`. Follow: `scient_thread_inspect`/`scient_thread_wait`. Cite `link`.",
+    "Top-level thread. Task in `message`. Inherits project, model, modes up to yours. Outside threads use `projectId` or `scratch`. Reuse `clientRequestId` on retry or check `scient_thread_list`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
-        description: "Fresh folder. Excludes projectId and workspaceStrategy.",
+        description: "Fresh folder without projectId or workspaceStrategy.",
       }),
     ),
     reviewPullRequest: Schema.optional(
@@ -244,7 +244,7 @@ const ThreadLaunchTool = Tool.make("scient_thread_launch", {
     workspaceStrategy: Schema.optional(
       ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "worktree: from baseRef. Honor a requested base; else independent work: remote/branch (e.g. origin/main), startFromOrigin true; no remote: local default. Stacked/unpublished: local base, startFromOrigin false. existing_worktree: bind worktreePath. root (default): project checkout, not yours. Uncommitted edits not copied.",
+          "worktree uses baseRef as asked, else remote/branch (startFromOrigin true) or local default without a remote. Stacked/unpublished uses local base, false. existing_worktree binds worktreePath. root defaults to project checkout. No uncommitted edits copied.",
       }),
     ),
     message: Schema.optional(
@@ -298,7 +298,7 @@ const ThreadLaunchTool = Tool.make("scient_thread_launch", {
 const ThreadImportTool = Tool.make("scient_thread_import", {
   ...shared,
   description:
-    "Create a thread here that continues a conversation handed off from another Scient environment. `messages` become its history; `continuationPrompt` starts its first run. A retry with the same `source` returns the same thread. Omit `messages` to retry only an existing import.",
+    "Continue a conversation from another Scient environment here. `messages` become its history; `continuationPrompt` starts its first run. Reuse `source` for the same thread. Omit `messages` for retries only.",
   parameters: OrchestratorMcpThreadImportInput,
   success: OrchestratorMcpThreadImportResult,
   dependencies: [

@@ -4,7 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ScientPdfReader } from "./ScientPdfReader";
-import { workspacePdfSource } from "./pdfSource";
+import { attachmentPdfSource, workspacePdfSource } from "./pdfSource";
 import {
   DEFAULT_KEYBOARD_PREFERENCES,
   KEYBOARD_PREFERENCES_KEY,
@@ -101,7 +101,7 @@ function key(value: string, init: KeyboardEventInit = {}) {
   });
 }
 
-function mountReader(resources: DisposableStack) {
+function mountReader(resources: DisposableStack, attachment = false) {
   const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
   resources.defer(() => platform.mockRestore());
   resources.defer(() => reloadKeyboardPreferences());
@@ -118,7 +118,25 @@ function mountReader(resources: DisposableStack) {
   const container = document.createElement("div");
   container.style.cssText = "position: relative; width: 600px; height: 400px; display: flex;";
   // The source and resolver are supplied directly to the reader.
-  return render(<ScientPdfReader source={source} resolver={resolver} />, {
+  const content = attachment ? (
+    <div role="dialog">
+      <button type="button">Close</button>
+      <div data-file-browser-panel>
+        <button type="button">Files</button>
+      </div>
+      <ScientPdfReader
+        source={attachmentPdfSource({
+          environmentId: EnvironmentId.make("keyboard-test"),
+          fileName: "draft.pdf",
+          locator: { _tag: "draft", threadId: "thread-1", fileContextId: "file:local-1" },
+        })}
+        resolver={resolver}
+      />
+    </div>
+  ) : (
+    <ScientPdfReader source={source} resolver={resolver} />
+  );
+  return render(content, {
     container,
     router: false,
   });
@@ -209,4 +227,31 @@ it("goes to the previous match with Shift+Enter and the next with Enter", async 
   await userEvent.keyboard("{Enter}");
   expect(reader.findAgain).toHaveBeenLastCalledWith(false);
   expect(reader.findAgain).toHaveBeenCalledTimes(2);
+});
+
+it("finds from the chat PDF header and hides stale matches while the next query loads", async () => {
+  using resources = new DisposableStack();
+  const previous = { findPhase: reader.state.findPhase, findCount: reader.state.findCount };
+  resources.defer(() => Object.assign(reader.state, previous));
+  reader.state.findPhase = "pending";
+  reader.state.findCount = { current: 1, total: 4 };
+  await using screen = await mountReader(resources, true);
+  const [close, files] = screen.container.querySelectorAll("button");
+  const treeFind = key("f", { ctrlKey: true });
+  files!.dispatchEvent(treeFind);
+  expect(treeFind.defaultPrevented).toBe(false);
+  close!.focus();
+  const find = key("f", { ctrlKey: true });
+  await act(() => close!.dispatchEvent(find));
+  expect(find.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(
+    screen.container.querySelector('input[aria-label="Search PDF"]'),
+  );
+  await userEvent.keyboard("southern");
+  expect(screen.container.querySelector(".scient-reader-search-count")?.textContent).toBe(
+    "Loading…",
+  );
+  expect(
+    screen.container.querySelector<HTMLButtonElement>('[aria-label="Next result"]')?.disabled,
+  ).toBe(true);
 });
