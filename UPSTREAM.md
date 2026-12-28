@@ -2948,7 +2948,8 @@ every other paste and all typing alone. Drop the seam if upstream fixes this in 
 Scient attributes a download to the last person or agent to act in that tab. An agent's
 navigation or press can start a slow export. Reading a page does not claim its downloads.
 The main-frame preload cannot see a press inside an embedded viewer. The browser host also
-listens for native mouse presses and activation keys, with the same check for the agent's own input.
+listens for native mouse presses, touch starts and activation keys. The same guard filters out
+the agent's own input.
 Only the person's downloads go to ~/Downloads. Keep the guest's input reports asynchronous
 and test the native PDF viewer separately, since the guest preload does not run inside its
 out-of-process frame.

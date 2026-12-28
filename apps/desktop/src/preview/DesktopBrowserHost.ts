@@ -210,6 +210,7 @@ interface AttachedTab {
   /** When the person last pressed or typed in the page, at this window or through a viewer. */
   personActedAt: number;
   readonly onMouse: (event: Electron.Event, mouse: Electron.MouseInputEvent) => void;
+  readonly onTouch: (event: Electron.Event, input: Electron.InputEvent) => void;
   readonly onKey: (event: Electron.Event, input: Electron.Input) => void;
   // SCIENT-FORK:END
   /** When the agent last drove the page with no person's input through a viewer since. */
@@ -1202,6 +1203,7 @@ export const make = Effect.gen(function* () {
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
     // SCIENT-FORK:START — Downloads from embedded viewers.
     tab.debuggee.webContents.off("before-mouse-event", tab.onMouse);
+    tab.debuggee.webContents.off("input-event", tab.onTouch);
     tab.debuggee.webContents.off("before-input-event", tab.onKey);
     // SCIENT-FORK:END
     // Input routed to a frame would wait for a detach event the tab no longer hears.
@@ -1239,6 +1241,10 @@ export const make = Effect.gen(function* () {
       onMouse: (_event, mouse) => {
         if (mouse.type === "mouseDown" && (mouse.button === "left" || mouse.button === "middle"))
           personInput(debuggee.webContents);
+      },
+      // Use the initial touch only. Chromium can synthesize a tap well after the press.
+      onTouch: (_event, input) => {
+        if (input.type === "touchStart") personInput(debuggee.webContents);
       },
       onKey: (_event, input) => {
         if (input.type === "keyDown" && (input.key === "Enter" || input.key === " "))
@@ -1345,6 +1351,7 @@ export const make = Effect.gen(function* () {
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
     // SCIENT-FORK:START — Downloads from embedded viewers.
     debuggee.webContents.on("before-mouse-event", tab.onMouse);
+    debuggee.webContents.on("input-event", tab.onTouch);
     debuggee.webContents.on("before-input-event", tab.onKey);
     // SCIENT-FORK:END
     const announce = () => {
