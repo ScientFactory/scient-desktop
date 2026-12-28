@@ -107,5 +107,21 @@ it.effect("compact archive includes reverse links and cross-family transfers onl
       yield* read({ relationships: { threadId: id("unknown"), linkedThreadIds: [] } }),
       [],
     );
+
+    // A broken live link isn't in the archive, but the ancestry walk still encounters it.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+      WHERE thread_id = ${id("live")}`;
+    assert.deepEqual(
+      yield* read({
+        relationships: { threadId: id("current"), linkedThreadIds: [id("live"), id("transfer")] },
+      }),
+      scoped,
+    );
+    assert.sameMembers(
+      (yield* read({
+        relationships: { threadId: id("live"), linkedThreadIds: [id("transfer")] },
+      })).map((thread) => thread.id),
+      ["transfer", "visibility-parent"],
+    );
   }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
 );

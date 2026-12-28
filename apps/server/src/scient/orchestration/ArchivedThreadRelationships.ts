@@ -25,10 +25,12 @@ export const archiveShellOptions = Effect.fn("ArchivedThreadRelationships.option
       WHERE CASE WHEN json_valid(child.payload_json)
         THEN json_extract(child.payload_json, '$.lineage.rootThreadId') END = (
           SELECT json_extract(payload_json, '$.lineage.rootThreadId')
-          FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId} AND json_valid(payload_json)
         )
         AND child.deleted_at IS NULL AND child.archived_at IS NOT NULL
-        AND CASE WHEN json_extract(child.payload_json, '$.forkedFrom.type') = 'run'
+        AND CASE WHEN NOT json_valid(child.payload_json) THEN NULL
+          WHEN json_extract(child.payload_json, '$.forkedFrom.type') = 'run'
           THEN json_extract(child.payload_json, '$.forkedFrom.threadId')
           ELSE json_extract(child.payload_json, '$.lineage.parentThreadId') END = ${threadId}
       UNION
@@ -37,13 +39,13 @@ export const archiveShellOptions = Effect.fn("ArchivedThreadRelationships.option
         ELSE json_extract(t.payload_json, '$.lineage.parentThreadId') END
       FROM related CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = related.id
       -- Beyond the immediate parent follow only inherited visibility (isListedThreadLineage).
-      WHERE t.deleted_at IS NULL AND (t.thread_id = ${threadId} OR (
-        t.archived_at IS NOT NULL AND (
+      WHERE t.deleted_at IS NULL AND CASE WHEN json_valid(t.payload_json) THEN
+        t.thread_id = ${threadId} OR (t.archived_at IS NOT NULL AND (
           json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
           OR json_extract(t.payload_json, '$.lineage.sideChat') = 1
           OR json_extract(t.payload_json, '$.lineage.workflowStep') = 1
-        )
-      ))
+        ))
+      END
     )
     SELECT t.thread_id FROM related
     CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = related.id

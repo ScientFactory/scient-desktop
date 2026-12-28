@@ -9,9 +9,12 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
-import type { ArchivedThreadSnapshotsState } from "@t3tools/client-runtime/state/threads";
+import {
+  archivedRelationshipRevision,
+  type ArchivedThreadSnapshotsState,
+} from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -26,6 +29,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -40,6 +44,9 @@ const linkedTo = (...ids: string[]): RelationshipLinks => ({
   subagents: ids.map((id) => ({ childThreadId: ThreadId.make(id) })),
   contextTransfers: [],
 });
+
+/** Enough scheduler turns to sweep unmounted atoms and to send any request that is coming. */
+const settle = Effect.yieldNow.pipe(Effect.repeat({ times: 50 }), Effect.asVoid);
 
 /** The real session and query atoms over a host whose replies the test releases one by one. */
 const makeHost = Effect.gen(function* () {
@@ -61,14 +68,20 @@ const makeHost = Effect.gen(function* () {
     checkHttpOrigin: Effect.void,
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const runtime = Atom.runtime(
-    Layer.succeed(
-      EnvironmentRegistry.EnvironmentRegistry,
-      EnvironmentRegistry.EnvironmentRegistry.of({
-        run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
-          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
-          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+    Layer.merge(
+      Layer.succeed(
+        EnvironmentRegistry.EnvironmentRegistry,
+        EnvironmentRegistry.EnvironmentRegistry.of({
+          run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+            Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+      ),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("The archive is not read over HTTP.")),
+      ),
     ),
   );
 
@@ -106,7 +119,10 @@ const makeHost = Effect.gen(function* () {
   };
 
   let generation = 0;
-  const connect = Effect.fnUntraced(function* (archivedThreadRelationships?: true) {
+  const connect = Effect.fnUntraced(function* (
+    archivedThreadRelationships?: true,
+    configArrives: Effect.Effect<void> = Effect.void,
+  ) {
     const config = {
       environment: { capabilities: {} },
       ...(archivedThreadRelationships ? { archivedThreadRelationships } : {}),
@@ -114,7 +130,10 @@ const makeHost = Effect.gen(function* () {
     // The session before the state, as the supervisor sets them.
     yield* SubscriptionRef.set(
       session,
-      Option.some({ client, initialConfig: Effect.succeed(config) } as unknown as RpcSession),
+      Option.some({
+        client,
+        initialConfig: Effect.as(configArrives, config),
+      } as unknown as RpcSession),
     );
     generation += 1;
     yield* SubscriptionRef.set(state, {
@@ -135,6 +154,7 @@ const makeHost = Effect.gen(function* () {
       phase: "offline",
       generation,
     } satisfies SupervisorConnectionState);
+    yield* settle;
   });
 
   const outlineAtom = Atom.family((_key: string) =>
@@ -142,14 +162,14 @@ const makeHost = Effect.gen(function* () {
   );
   const hiddenTags = Atom.make<ReadonlyArray<string> | null>(null).pipe(Atom.keepAlive);
   const liveThreads = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive);
+  const shellState = Atom.make({ removedAt: new Map<ThreadId, number>() }).pipe(Atom.keepAlive);
   const sessions = createEnvironmentSessionAtoms(runtime);
   const relationshipsAtom = createArchivedRelationshipsAtomFamily({
     initialConfigValueAtom: sessions.initialConfigValueAtom,
     threadOutlineAtom: (target) => outlineAtom(threadKey(target)),
-    archivedShellSnapshotAtom: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "test:archived-shell-snapshot",
-      tag: ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
-    }),
+    archivedShellSnapshotAtom: createOrchestrationEnvironmentAtoms(runtime, {
+      shellState: () => shellState,
+    }).archivedShellSnapshot,
     hiddenThreadTagsAtom: () => hiddenTags,
     hiddenThreadKeysAtom: Atom.make((): ReadonlySet<string> => new Set()),
     liveThreadRefsAtom: liveThreads,
@@ -179,6 +199,12 @@ const makeHost = Effect.gen(function* () {
       ),
     link: (links: RelationshipLinks) =>
       registry.set(outlineAtom(threadKey(ref)), { projection: links }),
+    changeArchive: () =>
+      registry.update(archivedRelationshipRevision(environmentId), (revision) => revision + 1),
+    removeFromShell: (id: string) =>
+      registry.update(shellState, ({ removedAt }) => ({
+        removedAt: new Map(removedAt).set(ThreadId.make(id), removedAt.size + 1),
+      })),
     hideTags: (...tags: string[]) => registry.set(hiddenTags, tags),
     restore: (id: string) =>
       registry.set(liveThreads, [{ environmentId, threadId: ThreadId.make(id) }]),
@@ -195,16 +221,15 @@ it.effect("keeps archived relationships while disconnected, then follows an olde
     yield* host.connect(true);
     const first = yield* Queue.take(host.reads);
     expect(first.input).toEqual({
+      compactShell: true,
+      compactIds: true,
       relationships: { threadId: ref.threadId, linkedThreadIds: [] },
     });
     yield* first.answer("fork");
     expect((yield* host.settled()).ids).toEqual(["fork"]);
 
     yield* host.disconnect;
-    yield* AtomRegistry.toStream(host.registry, host.config).pipe(
-      Stream.filter((config) => config === null),
-      Stream.runHead,
-    );
+    expect(host.registry.get(host.config)).toBeNull();
     expect(host.shown()).toEqual(["fork"]);
     // Leaving the thread and coming back while offline finds the same rows.
     close();
@@ -216,10 +241,10 @@ it.effect("keeps archived relationships while disconnected, then follows an olde
     host.link(linkedTo("agent"));
     expect((yield* host.settled()).ids).toEqual(["fork"]);
 
-    // The socket and its config arrive separately, so a scoped read may still go out first.
+    // The socket and its config arrive separately; the older host never gets a scoped read.
     yield* host.connect();
-    let read = yield* Queue.take(host.reads);
-    while (read.input.relationships !== undefined) read = yield* Queue.take(host.reads);
+    const read = yield* Queue.take(host.reads);
+    expect(read.input.relationships).toBeUndefined();
     expect(host.shown()).toEqual(["fork"]);
     yield* read.answer("fork", "archived-elsewhere");
     expect((yield* host.settled()).ids).toEqual(["fork", "archived-elsewhere"]);
@@ -294,5 +319,122 @@ it.effect("shows no other thread's or host's rows while one loads", () =>
       expect((yield* host.settled(other)).ids).toEqual(["other-fork"]);
     }
     expect(host.shown()).toEqual(["fork"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("sends a reconnected host nothing scoped until its own config allows it", () =>
+  Effect.gen(function* () {
+    const host = yield* makeHost;
+    let close = host.open(ref);
+    yield* host.connect(true);
+    yield* (yield* Queue.take(host.reads)).answer("fork");
+    yield* host.settled();
+
+    // The same host again: one scoped read, once its config arrives.
+    yield* host.disconnect;
+    const sameHost = yield* Deferred.make<void>();
+    yield* host.connect(true, Deferred.await(sameHost));
+    yield* settle;
+    expect(yield* Queue.size(host.reads)).toBe(0);
+    expect(host.shown()).toEqual(["fork"]);
+    yield* Deferred.succeed(sameHost, undefined);
+    const scoped = yield* Queue.take(host.reads);
+    expect(scoped.input.relationships?.threadId).toBe(ref.threadId);
+    yield* scoped.answer("fork", "later-fork");
+    expect((yield* host.settled()).ids).toEqual(["fork", "later-fork"]);
+
+    // Downgraded, with the panel open the whole time: only one full read.
+    yield* host.disconnect;
+    const olderHost = yield* Deferred.make<void>();
+    yield* host.connect(undefined, Deferred.await(olderHost));
+    yield* settle;
+    expect(yield* Queue.size(host.reads)).toBe(0);
+    // Leaving and returning meanwhile sends nothing either, and keeps the rows.
+    close();
+    yield* settle;
+    close = host.open(ref);
+    yield* settle;
+    expect(yield* Queue.size(host.reads)).toBe(0);
+    expect(host.shown()).toEqual(["fork", "later-fork"]);
+    yield* Deferred.succeed(olderHost, undefined);
+    const full = yield* Queue.take(host.reads);
+    expect(full.input).toEqual({ compactShell: true, compactIds: true });
+    expect(host.shown()).toEqual(["fork", "later-fork"]);
+    yield* full.answer("fork", "archived-elsewhere");
+    expect((yield* host.settled()).ids).toEqual(["fork", "archived-elsewhere"]);
+    yield* settle;
+    expect(yield* Queue.size(host.reads)).toBe(0);
+
+    // Still older after another reconnect: again one full read, before or after its config.
+    yield* host.disconnect;
+    const stillOlder = yield* Deferred.make<void>();
+    yield* host.connect(undefined, Deferred.await(stillOlder));
+    yield* settle;
+    yield* Deferred.succeed(stillOlder, undefined);
+    const again = yield* Queue.take(host.reads);
+    expect(again.input.relationships).toBeUndefined();
+    yield* again.answer("fork");
+    expect((yield* host.settled()).ids).toEqual(["fork"]);
+    yield* settle;
+    expect(yield* Queue.size(host.reads)).toBe(0);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("sends nothing scoped when a thread closed on a newer host reopens on an older one", () =>
+  Effect.gen(function* () {
+    const host = yield* makeHost;
+    const close = host.open(ref);
+    yield* host.connect(true);
+    yield* (yield* Queue.take(host.reads)).answer("fork");
+    yield* host.settled();
+    close();
+    yield* settle;
+
+    // The cached query and the last known support both outlive the closed panel.
+    yield* host.disconnect;
+    const config = yield* Deferred.make<void>();
+    yield* host.connect(undefined, Deferred.await(config));
+    host.open(ref);
+    yield* settle;
+    expect(yield* Queue.size(host.reads)).toBe(0);
+    expect(host.shown()).toEqual(["fork"]);
+
+    yield* Deferred.succeed(config, undefined);
+    const full = yield* Queue.take(host.reads);
+    expect(full.input.relationships).toBeUndefined();
+    yield* full.answer("fork", "archived-elsewhere");
+    expect((yield* host.settled()).ids).toEqual(["fork", "archived-elsewhere"]);
+    yield* settle;
+    expect(yield* Queue.size(host.reads)).toBe(0);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reopens from the cache, reading once more only after an archive change", () =>
+  Effect.gen(function* () {
+    const host = yield* makeHost;
+    let close = host.open(ref);
+    yield* host.connect(true);
+    yield* (yield* Queue.take(host.reads)).answer("fork");
+    yield* host.settled();
+
+    const reopen = Effect.fnUntraced(function* (whileClosed: () => void) {
+      close();
+      yield* settle;
+      whileClosed();
+      yield* settle;
+      expect(yield* Queue.size(host.reads)).toBe(0);
+      close = host.open(ref);
+      yield* settle;
+      return yield* Queue.size(host.reads);
+    });
+
+    expect(yield* reopen(() => {})).toBe(0);
+    expect(host.shown()).toEqual(["fork"]);
+    for (const change of [host.changeArchive, () => host.removeFromShell("archived-elsewhere")]) {
+      expect(yield* reopen(change)).toBe(1);
+      yield* (yield* Queue.take(host.reads)).answer("fork");
+      expect((yield* host.settled()).ids).toEqual(["fork"]);
+      expect(yield* reopen(() => {})).toBe(0);
+    }
   }).pipe(Effect.scoped),
 );

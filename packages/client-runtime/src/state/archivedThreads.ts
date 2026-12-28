@@ -36,7 +36,13 @@ export function archivedRelationshipRefreshSignal(
   removals: Atom.Atom<ReadonlyMap<ThreadId, number>>,
 ) {
   const revision = archivedRelationshipRevision(environmentId);
-  return Atom.make((get) => ({ removedAt: get(removals), revision: get(revision) }));
+  // A remount rebuilds this value, which must still equal the one the cached read was made under.
+  return Atom.make((get) => ({ removedAt: get(removals), revision: get(revision) })).pipe(
+    Atom.withEquality<{ removedAt: ReadonlyMap<ThreadId, number>; revision: number }>(
+      (previous, next) =>
+        previous.removedAt === next.removedAt && previous.revision === next.revision,
+    ),
+  );
 }
 // SCIENT-FORK:END
 
