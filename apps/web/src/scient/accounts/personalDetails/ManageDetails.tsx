@@ -3,16 +3,10 @@ import { CheckIcon, LockKeyholeIcon } from "lucide-react";
 import { useState } from "react";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
-import {
-  Dialog,
-  DialogHeader,
-  DialogTitle,
-  DialogPanel,
-  DialogPopup,
-} from "~/components/ui/dialog";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Textarea } from "~/components/ui/textarea";
-import { NativeSelect } from "~/components/ui/select";
+import { Input } from "~/components/ui/input";
+import { RadioGroup, Radio } from "~/components/ui/radio-group";
 import { proposeEmail, type Book } from "./choices";
 import { isPrivate, examples, tasks, type Detail, type Task } from "./examples";
 
@@ -21,95 +15,124 @@ interface EditorProps {
   save: (book: Book) => void;
 }
 
+const sections = [
+  { title: "Name", fields: ["Name"] },
+  { title: "Email addresses", fields: ["Email"] },
+  { title: "Phone and addresses", fields: ["Phone", "Address"] },
+  { title: "Work and study", fields: ["Affiliation", "Cost centre"] },
+  { title: "Identification", fields: ["Government ID", "ID"] },
+];
+
 export function Details({ book, save }: EditorProps) {
   const [editing, setEditing] = useState<Detail>();
-  return (
-    <SettingsSection
-      title="Reusable details"
-      description="Edit a sample value or unlink a task. Changes apply only to future requests."
-    >
-      {book.details.map((detail) => (
-        <SettingsRow
-          key={detail.id}
-          title={detail.field === "Name" ? detail.label : detail.label + " · " + detail.field}
-          description={
-            isPrivate(detail.field) ? (
-              <span className="inline-flex items-center gap-1">
-                <LockKeyholeIcon className="size-3" /> Hidden
-              </span>
-            ) : (
-              detail.samples[0]
-            )
-          }
-          status={
-            [
-              ...detail.uses.map((use) => tasks[use].title),
-              ...(detail.receipts ?? []).map((task) => tasks[task].title + " receipt"),
-            ].join(" · ") || "No linked tasks"
-          }
-          control={
-            <Button
-              variant="outline"
-              size="compact"
-              aria-label={"Edit " + detail.label}
-              onClick={() => setEditing(detail)}
+  return sections.map(({ title, fields }) => {
+    const items = book.details.filter((detail) => fields.includes(detail.field));
+    if (!items.length) return null;
+    return (
+      <SettingsSection key={title} title={title}>
+        {items.map((detail) => {
+          const open = detail === editing;
+          const label = isPrivate(detail.field)
+            ? detail.label + " ID"
+            : detail.field === "Address"
+              ? detail.label + " address"
+              : detail.field === "Cost centre"
+                ? detail.field
+                : detail.label;
+          return (
+            <SettingsRow
+              key={detail.id}
+              compactControl
+              title={label}
+              description={
+                isPrivate(detail.field) ? (
+                  <span className="inline-flex items-center gap-1">
+                    <LockKeyholeIcon className="size-3" />
+                    Private entry
+                  </span>
+                ) : (
+                  <span className="wrap-anywhere">
+                    {detail.samples[0]}
+                    {detail.field === "Email" && (
+                      <span className="block text-xs">
+                        {detail.uses.length
+                          ? "Suggested for " + detail.uses.map((use) => tasks[use].title).join(", ")
+                          : "No automatic suggestions"}
+                      </span>
+                    )}
+                  </span>
+                )
+              }
+              control={
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  aria-label={(open ? "Close " : "Edit ") + label}
+                  aria-expanded={open}
+                  onClick={() => setEditing(open ? undefined : detail)}
+                >
+                  {open ? "Close" : "Edit"}
+                </Button>
+              }
             >
-              Edit
-            </Button>
-          }
-        />
-      ))}
-      {editing && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setEditing(undefined);
-          }}
-        >
-          <DialogPopup>
-            <DialogHeader>
-              <DialogTitle>
-                {editing.label} · {editing.field}
-              </DialogTitle>
-            </DialogHeader>
-            <DialogPanel>
-              <EditDetail
-                detail={editing}
-                onSave={(next) => {
-                  save({
-                    ...book,
-                    details: book.details.map((item) => (item === editing ? next : item)),
-                  });
-                  setEditing(undefined);
-                }}
-              />
-            </DialogPanel>
-          </DialogPopup>
-        </Dialog>
-      )}
-    </SettingsSection>
-  );
+              {open && (
+                <EditDetail
+                  detail={detail}
+                  onCancel={() => setEditing(undefined)}
+                  onSave={(next) => {
+                    save({
+                      ...book,
+                      details: book.details.map((item) => (item === detail ? next : item)),
+                    });
+                    setEditing(undefined);
+                  }}
+                />
+              )}
+            </SettingsRow>
+          );
+        })}
+      </SettingsSection>
+    );
+  });
 }
 
-function EditDetail({ detail, onSave }: { detail: Detail; onSave: (next: Detail) => void }) {
+function EditDetail({
+  detail,
+  onCancel,
+  onSave,
+}: {
+  detail: Detail;
+  onCancel: () => void;
+  onSave: (next: Detail) => void;
+}) {
   const [value, setValue] = useState(detail.samples[0]);
   const [uses, setUses] = useState(detail.uses);
   const [receipts, setReceipts] = useState(detail.receipts ?? []);
   const template = examples.find((item) => item.id === detail.id);
   return (
-    <div className="flex flex-col items-start gap-3 py-3 text-sm">
-      {detail.samples.length > 1 && (
+    <div
+      className="mt-3 flex flex-col items-start gap-4 border-t py-3 text-sm"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      {!isPrivate(detail.field) && (
         <label className="w-full space-y-1">
-          <span>Sample value</span>
-          <NativeSelect value={value} onChange={(event) => setValue(event.target.value)}>
-            {detail.samples.map((sample) => (
-              <option key={sample}>{sample}</option>
-            ))}
-          </NativeSelect>
+          <span>{detail.field === "Name" ? detail.label : detail.field}</span>
+          <Input
+            value={value}
+            autoComplete="off"
+            maxLength={120}
+            onChange={(event) => setValue(event.target.value)}
+          />
         </label>
       )}
       <fieldset className="space-y-2">
-        <legend>Suggest for</legend>
+        <legend className="font-medium">Suggest this for</legend>
         {template?.uses.map((use) => (
           <label key={use} className="flex items-center gap-2">
             <Checkbox
@@ -135,26 +158,32 @@ function EditDetail({ detail, onSave }: { detail: Detail; onSave: (next: Detail)
           </label>
         ))}
       </fieldset>
-      <Button
-        size="sm"
-        disabled={
-          value === detail.samples[0] &&
-          receipts.length === (detail.receipts?.length ?? 0) &&
-          receipts.every((task) => detail.receipts?.includes(task)) &&
-          uses.length === detail.uses.length &&
-          uses.every((use) => detail.uses.includes(use))
-        }
-        onClick={() =>
-          onSave({
-            ...detail,
-            receipts,
-            uses,
-            samples: [value, ...detail.samples.filter((sample) => sample !== value)],
-          })
-        }
-      >
-        Save changes
-      </Button>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={
+            !value.trim() ||
+            (value.trim() === detail.samples[0] &&
+              receipts.length === (detail.receipts?.length ?? 0) &&
+              receipts.every((task) => detail.receipts?.includes(task)) &&
+              uses.length === detail.uses.length &&
+              uses.every((use) => detail.uses.includes(use)))
+          }
+          onClick={() =>
+            onSave({
+              ...detail,
+              receipts,
+              uses,
+              samples: [value.trim()],
+            })
+          }
+        >
+          Save changes
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
     </div>
   );
 }
@@ -165,14 +194,17 @@ export function Preferences({ book, save, task }: EditorProps & { task: Task }) 
   const linked = book.details.filter(
     (detail) => detail.field === "Email" && detail.uses.includes(task),
   );
-  const options = text.trim()
-    ? proposeEmail(book, task, text)
-    : linked.filter((detail) => detail.id === selected);
+  const options = text.trim() ? proposeEmail(book, task, text) : linked;
   const current = book.details.find((detail) => detail.id === book.preferredEmail[task]);
   const proposed =
-    options?.length === 1 ? options[0] : options?.find((detail) => detail.id === selected);
-  const example = task === "billing" ? "finance" : task === "travel" ? "personal" : "university";
-  const suggestion = "Use my " + example + " email for " + tasks[task].title.toLowerCase();
+    text.trim() && options?.length === 1
+      ? options[0]
+      : options?.find((detail) => detail.id === selected);
+  const example =
+    linked.length > 1 && linked.every((item) => item.label.endsWith(" University"))
+      ? "university"
+      : (linked[0]?.label ?? "university");
+  const suggestion = "Use my " + example + " email for " + tasks[task].title;
   function update(value: string) {
     setText(value);
     setSelected("");
@@ -185,10 +217,7 @@ export function Preferences({ book, save, task }: EditorProps & { task: Task }) 
     update("");
   }
   return (
-    <SettingsSection
-      title="Email preference"
-      description="This choice suggests an address for this task and recipient. You still approve each fill."
-    >
+    <SettingsSection title="Email preference" description="You still approve each fill.">
       <SettingsRow
         title={current?.label ?? "No preference yet"}
         description={
@@ -216,21 +245,6 @@ export function Preferences({ book, save, task }: EditorProps & { task: Task }) 
         }
       >
         <div className="space-y-3 py-3">
-          <NativeSelect
-            aria-label="Suggested email"
-            value={text.trim() ? "" : selected}
-            onChange={(event) => {
-              setText("");
-              setSelected(event.target.value);
-            }}
-          >
-            <option value="">Choose an address</option>
-            {linked.map((detail) => (
-              <option key={detail.id} value={detail.id}>
-                {detail.label} · {detail.samples[0]}
-              </option>
-            ))}
-          </NativeSelect>
           <Textarea
             rows={1}
             aria-label="Email preference"
@@ -240,54 +254,50 @@ export function Preferences({ book, save, task }: EditorProps & { task: Task }) 
             value={text}
             onChange={(event) => update(event.target.value)}
           />
-          {(text.trim() || selected) && (
-            <div aria-live="polite" className="space-y-2 text-sm">
-              {!options ? (
-                <p>Try the example or name one address, such as “Use my North University email”.</p>
-              ) : !options.length ? (
-                <p>No matching address is linked to this task.</p>
-              ) : (
-                options.length > 1 && (
-                  <NativeSelect
-                    aria-label="Which university?"
-                    value={selected}
-                    onChange={(event) => setSelected(event.target.value)}
-                  >
-                    <option value="" disabled>
-                      Which university?
-                    </option>
-                    {options.map((detail) => (
-                      <option key={detail.id} value={detail.id}>
-                        {detail.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                )
-              )}
-              {proposed && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p>
-                    {current && current.id !== proposed.id && (
-                      <>
-                        Replace <strong>{current.samples[0]}</strong> with{" "}
-                      </>
-                    )}
-                    {!current && "Suggest "}
-                    {current?.id === proposed.id && "Already suggesting "}
-                    <strong>{proposed.samples[0]}</strong> for {tasks[task].title.toLowerCase()} at{" "}
-                    {tasks[task].recipient}.
-                  </p>
-                  <Button
-                    size="sm"
-                    disabled={current?.id === proposed.id}
-                    onClick={() => remember(proposed.id)}
-                  >
-                    <CheckIcon /> Confirm preference
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
+          <div aria-live="polite" className="space-y-2 text-sm">
+            {!options ? (
+              <p>Choose an address or try the example above.</p>
+            ) : !options.length ? (
+              <p>No matching address is linked to this task.</p>
+            ) : (
+              <RadioGroup
+                aria-label="Suggested email"
+                value={proposed?.id ?? ""}
+                onValueChange={(value) => setSelected(String(value))}
+              >
+                {options.map((detail) => (
+                  <label key={detail.id} className="flex items-center gap-2">
+                    <Radio value={detail.id} />
+                    <span className="min-w-0 wrap-anywhere">
+                      {detail.label} · {detail.samples[0]}
+                    </span>
+                  </label>
+                ))}
+              </RadioGroup>
+            )}
+            {proposed && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p>
+                  {current && current.id !== proposed.id && (
+                    <>
+                      Replace <strong>{current.samples[0]}</strong> with{" "}
+                    </>
+                  )}
+                  {!current && "Suggest "}
+                  {current?.id === proposed.id && "Already suggesting "}
+                  <strong>{proposed.samples[0]}</strong> for {tasks[task].title} at{" "}
+                  {tasks[task].recipient}.
+                </p>
+                <Button
+                  size="sm"
+                  disabled={current?.id === proposed.id}
+                  onClick={() => remember(proposed.id)}
+                >
+                  <CheckIcon /> Confirm preference
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       </SettingsRow>
     </SettingsSection>

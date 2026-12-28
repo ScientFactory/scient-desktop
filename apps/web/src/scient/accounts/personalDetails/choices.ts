@@ -55,7 +55,7 @@ export function resolve(book: Book, task: Task, field: Field, choices: Choices) 
 // Interpret a small positive vocabulary only. Free text can propose a choice, never authorize use.
 export function proposeEmail(book: Book, task: Task, text: string) {
   const match =
-    /^(?:please )?(?:use|prefer)(?: my| the)? (north(?: university)?|bay(?: university)?|university|personal|finance) (?:email|email address)(?: for (.+?))?[.!]?$/.exec(
+    /^(?:please )?(?:use|prefer)(?: my| the)? ([a-z0-9]+(?: [a-z0-9]+)*) (?:email|email address)(?: for (.+?))?[.!]?$/.exec(
       text.trim().toLowerCase().replace(/\s+/g, " "),
     );
   if (!match) return undefined;

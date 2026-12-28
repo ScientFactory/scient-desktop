@@ -5,7 +5,7 @@ import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayo
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { NativeSelect } from "~/components/ui/select";
+import { ChoiceRow } from "./ChoiceRow";
 import { Switch } from "~/components/ui/switch";
 import {
   destination,
@@ -91,13 +91,10 @@ export function Request({
             />
           </SettingsSection>
         ) : (
-          <SettingsSection
-            title="Choose what to fill"
-            description="Skip any field. Switching tasks or views clears this request."
-          >
+          <SettingsSection title="Suggested details" description={context.request}>
             {task === "campus" && (
               <SettingsRow
-                title="Private sign-in · campus.example"
+                title={"Private sign-in · " + context.recipient}
                 description="A saved password would be used only for sign-in at this site. It stays out of the form and the agent’s view."
                 control={<Badge>Simulated</Badge>}
               />
@@ -106,70 +103,42 @@ export function Request({
               const sensitive = isPrivate(field);
               const reason = sensitive
                 ? field === "ID"
-                  ? "Check which ID the portal needs before choosing. Only the type is simulated."
-                  : "Enter this privately. The demo only records your choice."
-                : skipped
-                  ? field === "Receipt email"
-                    ? "Optional · Choose a separate address for receipts."
-                    : "Left blank"
-                  : detail
-                    ? detail.label +
-                      (choices[field]
-                        ? " · This form only"
-                        : preferred === detail.id
-                          ? " · Your preference"
-                          : " · Suggested for " + context.role.toLowerCase())
-                    : preferred && !options.some((option) => option.id === preferred)
+                  ? "Check which ID the form needs. No number is stored."
+                  : "Only a placeholder will be used."
+                : detail
+                  ? choices[field]
+                    ? "This form only"
+                    : preferred === detail.id
+                      ? "Your preference"
+                      : undefined
+                  : skipped
+                    ? undefined
+                    : preferred
                       ? "Preference unavailable. Choose again or skip."
-                      : options.length
-                        ? "Choose one or skip this field."
-                        : "No suggestion. Choose a saved detail or skip.";
+                      : undefined;
+              const value = detail
+                ? sensitive
+                  ? detail.label + " ID · Private entry"
+                  : detail.samples[0]
+                : sensitive || skipped
+                  ? "Left blank"
+                  : options.length > 1
+                    ? "Choose one of the matching details"
+                    : "Choose a saved detail or skip";
+              const format = (item: Book["details"][number]) =>
+                sensitive
+                  ? { id: item.id, label: item.label + " ID", hint: "Private entry" }
+                  : { id: item.id, label: item.samples[0], hint: item.label };
               return (
-                <SettingsRow
+                <ChoiceRow
                   key={field}
                   title={field}
+                  value={value}
                   description={reason}
-                  descriptionSize="compact"
-                  control={
-                    <div className="w-full @min-[32rem]/settings-row:w-60">
-                      <NativeSelect
-                        aria-label={field}
-                        value={detail?.id ?? (skipped || sensitive ? "" : "choose")}
-                        onChange={(event) =>
-                          setChoices({ ...choices, [field]: event.target.value })
-                        }
-                      >
-                        {!detail && !skipped && !sensitive && (
-                          <option disabled value="choose">
-                            Choose {field.toLowerCase()}
-                          </option>
-                        )}
-                        <option value="">Skip</option>
-                        {options.map((option) => (
-                          <option key={option.id} value={option.id}>
-                            {sensitive
-                              ? field === "ID"
-                                ? option.label + " ID · Private entry"
-                                : "Enter ID privately"
-                              : detail === option
-                                ? option.samples[0]
-                                : option.label + " · " + option.samples[0]}
-                          </option>
-                        ))}
-                        {other.length > 0 && (
-                          <optgroup label="Other saved · This form only">
-                            {other.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {detail === option
-                                  ? option.samples[0]
-                                  : option.label + " · " + option.samples[0]}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                      </NativeSelect>
-                    </div>
-                  }
+                  selected={detail?.id ?? (skipped || sensitive ? "" : undefined)}
+                  options={[...options.map(format), { id: "", label: "Skip this field" }]}
+                  other={other.map(format)}
+                  onChoose={(id) => setChoices({ ...choices, [field]: id })}
                 />
               );
             })}

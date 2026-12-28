@@ -1,21 +1,19 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Development-only English scenario. Its sample requests, controls and local phrase matcher share one vocabulary. */
-import { ArrowLeftIcon, RotateCcwIcon, Undo2Icon } from "lucide-react";
+import { ArrowLeftIcon, RotateCcwIcon, Undo2Icon, FileInputIcon } from "lucide-react";
 import { useState } from "react";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { EnglishInterfaceScope } from "~/scient/bidi/EnglishInterfaceScope";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { NativeSelect } from "~/components/ui/select";
-import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Details, Preferences } from "./ManageDetails";
+import { ChoiceRow } from "./ChoiceRow";
 import { Request } from "./Request";
 import { initialBook, type Book, type FilledForm } from "./choices";
 import { profiles, tasks, type Profile, type Task } from "./examples";
 
 export default function PersonalDetails({ onBack }: { onBack?: () => void }) {
   const [session, setSession] = useState(0);
-  // Omit the real machine picker. This page has no environment to read or change.
   return (
     <EnglishInterfaceScope>
       <div dir="ltr" lang="en" className="flex-1 overflow-y-auto" data-settings-page-scroll>
@@ -26,7 +24,7 @@ export default function PersonalDetails({ onBack }: { onBack?: () => void }) {
 }
 
 function Demo({ reset, onBack }: { reset: () => void; onBack: (() => void) | undefined }) {
-  const [tab, setTab] = useState("Request");
+  const [view, setView] = useState<"home" | "form" | "preferences">("home");
   const [task, setTask] = useState<Task>("conference");
   const [profile, setProfile] = useState<Profile>("university");
   const [book, setBook] = useState(initialBook);
@@ -37,106 +35,97 @@ function Demo({ reset, onBack }: { reset: () => void; onBack: (() => void) | und
     setBook(next);
   };
   const context = tasks[task];
+  const home = view === "home";
+  const back = home ? onBack : () => setView("home");
   return (
     <WorkspacePageContainer className="gap-5 px-3 sm:px-6">
       <header className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          {onBack && (
-            <Button size="icon-sm" variant="ghost" onClick={onBack} aria-label="Back to Accounts">
+          {back && (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={back}
+              aria-label={home ? "Back to Accounts" : "Back to Personal details"}
+            >
               <ArrowLeftIcon />
             </Button>
           )}
-          <h1 className="text-lg font-semibold tracking-tight">Personal details</h1>
+          <h1 className="text-lg font-semibold tracking-tight">
+            {home ? "Personal details" : view === "form" ? "Try a form" : "Email preferences"}
+          </h1>
           <Badge variant="info">Prototype</Badge>
-          <div className="ms-auto">
-            <Button size="compact" variant="ghost" onClick={reset}>
-              <RotateCcwIcon /> <span className="sr-only sm:not-sr-only">Reset demo</span>
-            </Button>
-          </div>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Fictional details only. The agent and the form are simulated. Leaving resets the demo.
-        </p>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <ToggleGroup
-            aria-label="Personal details views"
-            size="segmented"
-            value={[tab]}
-            onValueChange={([next]) => {
-              if (next) setTab(next);
-            }}
-          >
-            {["Request", "Details", "Preferences"].map((name) => (
-              <Toggle key={name} value={name}>
-                {name}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-          {previous && tab !== "Request" && (
-            <Button
-              size="compact"
-              variant="ghost"
-              onClick={() => {
-                setBook(previous);
-                setPrevious(undefined);
-              }}
-            >
-              <Undo2Icon /> Undo last edit
-            </Button>
+          {home && (
+            <div className="ms-auto">
+              <Button size="compact" variant="ghost" onClick={reset}>
+                <RotateCcwIcon /> <span className="sr-only sm:not-sr-only">Reset demo</span>
+              </Button>
+            </div>
           )}
         </div>
+        {home ? (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Review what Scient would suggest for a form. Nothing is sent. Edits reset when you
+              leave this demo.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => setView("form")}>
+                <FileInputIcon /> Try a form
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setView("preferences")}>
+                Email preferences
+              </Button>
+              {previous && (
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  onClick={() => {
+                    setBook(previous);
+                    setPrevious(undefined);
+                  }}
+                >
+                  <Undo2Icon /> Undo last edit
+                </Button>
+              )}
+            </div>
+          </>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {view === "form"
+              ? "Review the suggested details before filling a sample form. Changes here apply once."
+              : "Choose which address to suggest for a particular form. You can always change it before filling."}
+          </p>
+        )}
       </header>
-      {tab === "Details" ? (
+      {home ? (
         <Details book={book} save={save} />
       ) : (
         <>
-          <SettingsSection title="Example task" hideTitle>
-            <SettingsRow
-              title={
-                <span className="flex flex-wrap items-center gap-2">
-                  {context.recipient} <Badge variant="secondary">{context.role}</Badge>
-                </span>
-              }
-              description={context.request}
-              control={
-                <div className="w-full @min-[32rem]/settings-row:w-60">
-                  <NativeSelect
-                    aria-label="Example task"
-                    value={task}
-                    onChange={(event) => setTask(event.target.value as Task)}
-                  >
-                    {Object.entries(tasks).map(([key, example]) => (
-                      <option key={key} value={key}>
-                        {example.title}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </div>
-              }
+          <SettingsSection title="Example" hideTitle>
+            <ChoiceRow
+              title="Form"
+              value={context.title + " · " + context.recipient}
+              selected={task}
+              options={Object.entries(tasks).map(([id, t]) => ({
+                id,
+                label: t.title,
+                hint: t.recipient,
+              }))}
+              onChoose={(id) => setTask(id as Task)}
             />
-            {tab === "Request" && (
-              <SettingsRow
-                title="Signed in as"
-                description="Switching profiles clears this request. Contact preferences stay the same."
-                descriptionSize="compact"
-                control={
-                  <NativeSelect
-                    aria-label="Signed in as"
-                    value={profile}
-                    onChange={(event) => setProfile(event.target.value as Profile)}
-                  >
-                    {Object.entries(profiles).map(([id, label]) => (
-                      <option key={id} value={id}>
-                        {label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                }
+            {view === "form" && (
+              <ChoiceRow
+                title="Example sign-in"
+                value={profiles[profile]}
+                selected={profile}
+                description="Switching accounts clears this form."
+                options={Object.entries(profiles).map(([id, label]) => ({ id, label }))}
+                onChoose={(id) => setProfile(id as Profile)}
               />
             )}
           </SettingsSection>
-          {/* Leaving this request discards the entire draft, metadata grant and filled form. */}
-          {tab === "Request" ? (
+          {view === "form" ? (
             <Request
               key={task + profile}
               profile={profile}
@@ -149,14 +138,12 @@ function Demo({ reset, onBack }: { reset: () => void; onBack: (() => void) | und
           )}
         </>
       )}
-      {receipt && (
+      {receipt && view === "form" && (
         <SettingsSection title="Last simulated submission">
           <SettingsRow
             title={tasks[receipt.task].title}
             description={receipt.recipient + " · " + profiles[receipt.profile]}
-            status={receipt.values
-              .map(({ field, value }) => (field === "Government ID" ? "Protected ID" : value))
-              .join(" · ")}
+            status={receipt.values.map(({ value }) => value).join(" · ")}
           />
         </SettingsSection>
       )}
