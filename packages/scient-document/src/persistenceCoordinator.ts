@@ -384,8 +384,6 @@ export class DocumentPersistenceCoordinator<
   private confirmedBaselineVersion: number | null | undefined = undefined;
   /** Publication intents this owner made from its own versions. */
   private readonly issuedIntents = new WeakSet<DocumentSaveIntent>();
-  /** Whether a failed save may have been sent; false only while every try was refused before. */
-  private readonly mayHaveBeenSent = new WeakMap<DocumentSaveIntent, boolean>();
 
   /**
    * Keep pending input outside the accepted source safe from refreshes. Accepted
@@ -1457,9 +1455,6 @@ export class DocumentPersistenceCoordinator<
     } catch (error) {
       if (this.writeOperation?.id !== id) return;
       this.writeOperation = null;
-      if (!this.options.neverSent?.(error)) this.mayHaveBeenSent.set(intent, true);
-      else if (!this.publicationUncertain && !this.mayHaveBeenSent.has(intent))
-        this.mayHaveBeenSent.set(intent, false);
       const kind = this.classify(error);
       if (kind === "conflict") {
         this.publicationUncertain = false;
@@ -1843,11 +1838,7 @@ export class DocumentPersistenceCoordinator<
       return disk.source === current.draftSource;
     }
     const matchesDraft = disk.source === current.draftSource;
-    // The same text from someone else is not this window's save.
-    const matchesAttempt =
-      attempted !== null &&
-      disk.source === attempted.source &&
-      this.mayHaveBeenSent.get(attempted) !== false;
+    const matchesAttempt = attempted !== null && disk.source === attempted.source;
     const matchesBaseline = disk.source === current.baselineSource;
     const clean = !current.pending;
     // Text the person has since moved on from may or may not be on disk, so a merge can't
