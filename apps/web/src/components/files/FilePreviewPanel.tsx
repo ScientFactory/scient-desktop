@@ -1427,14 +1427,16 @@ export function EditableFileEditor({
   const outsideChange = viewActive && contents !== (editedContents ?? externalFile.contents);
   const updatesInPlace = createdEditor !== null && externalPersistence === undefined;
   // `onAttach` belongs to the render that created the editor, which a newer version can follow.
-  const moveToLatestSource = useStableCallback((attachedEditor: FileEditor, source = contents) => {
-    moveEditorToSource(attachedEditor, source, applyingExternal);
-    // A retained editor can already show a version that came while it attached, and reports nothing.
-    if (source !== externalFile.contents) {
-      lastEditorSource.current = { file: externalFile, contents: source };
-      setEditedContents(source);
-    }
-  });
+  const moveToLatestSource = useStableCallback(
+    (attachedEditor: FileEditor, source: string = contents) => {
+      moveEditorToSource(attachedEditor, source, applyingExternal);
+      // A retained editor can already show a version that came while it attached, and reports nothing.
+      if (source !== externalFile.contents) {
+        lastEditorSource.current = { file: externalFile, contents: source };
+        setEditedContents(source);
+      }
+    },
+  );
   const noteLatestComments = useStableCallback((attachedEditor: FileEditor) =>
     noteOpenedFileComments(attachedEditor, reviewComments, lineAnnotations),
   );
