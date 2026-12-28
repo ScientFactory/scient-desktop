@@ -197,7 +197,8 @@ custom endpoint names the server it went to under the error.
 
 Claude reads a steer in the same turn once its running tool calls finish. When you steer,
 Scient asks Claude right away to move running shell commands and subagents to the
-background, so Claude can read your message while that work continues. Other tool calls may
+background, so Claude can read your message while that work continues. The thread stays
+active until the background work finishes. Other tool calls may
 need to finish first. The message shows as unread until Claude reads it. If Claude drops it before
 reading it, the message is sent as the next turn, after any messages queued before it.
 If Claude exits or the server restarts first, the message waits in the queue in that

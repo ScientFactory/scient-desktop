@@ -7656,6 +7656,8 @@ function LatexVisualEditorReady(
   const loadingPlan = useRef<LatexOpeningPlan | null>(loading ? openingPlan : null);
   /** Ends progressive loading at once; set while it runs. */
   const stopLoading = useRef<(() => void) | null>(null);
+  /** Adds every block still missing at once; set while loading runs. */
+  const completeLoading = useRef<(() => void) | null>(null);
   /** A whole document replaces the opening blocks: nothing is left to load. */
   const endLoading = useStableCallback(() => {
     if (stopLoading.current) stopLoading.current();
@@ -9726,17 +9728,18 @@ function LatexVisualEditorReady(
             return true;
           }
         }
-        // Delete closes the empty line this caret stands on. Before text, ProseMirror would
-        // select the whole next block instead, and the next key would replace it.
+        // Delete closes the empty line this caret stands on when text follows, and does nothing
+        // before an object. ProseMirror would select what follows, and the next key replace it.
         const standing = view.state.selection;
         if (
           event.key === "Delete" &&
           event.target === view.dom &&
-          standing instanceof AfterDisplayCaret &&
-          !caretBetweenObjects(view, standing.$head)
+          standing instanceof AfterDisplayCaret
         ) {
           event.preventDefault();
-          const next = Selection.findFrom(standing.$head, 1, true);
+          const next = caretBetweenObjects(view, standing.$head)
+            ? null
+            : Selection.findFrom(standing.$head, 1, true);
           if (next) view.dispatch(view.state.tr.setSelection(next).scrollIntoView());
           return true;
         }
@@ -10375,6 +10378,9 @@ function LatexVisualEditorReady(
       props.source,
     );
     historyOwner.current = props.sourceOwner;
+    // Source no longer records its own Undo. Its edit is recorded here, against the whole
+    // document it changed, so the blocks still missing arrive first.
+    if (receipt) completeLoading.current?.();
     const recorded =
       editor &&
       !editor.isDestroyed &&
@@ -12377,6 +12383,7 @@ function LatexVisualEditorReady(
     const finish = () => {
       loadingPlan.current = null;
       stopLoading.current = null;
+      completeLoading.current = null;
       // The input that ended loading is applied before React renders again.
       editBlocked.current = surfaceBlocked.current;
       stopListening();
@@ -12399,10 +12406,12 @@ function LatexVisualEditorReady(
       loader.cancel();
       finish();
     };
+    completeLoading.current = () => void loader.complete();
     return () => {
       cancelLatexReadingPosition(view);
       loader.cancel();
       stopLoading.current = null;
+      completeLoading.current = null;
       stopListening();
     };
   }, [editor, readingKey, installProjection]);

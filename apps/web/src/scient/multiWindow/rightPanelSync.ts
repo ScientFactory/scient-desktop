@@ -111,11 +111,13 @@ export function createRightPanelWindowSync(options: {
       forget: () => {},
     };
   }
-  const storage = createTabMergedStorage((field, value, previous, stored) => {
-    if (field !== "byThreadKey") return value;
-    const own = value as ThreadPanel;
-    if (tabsKey(own) !== tabsKey(previous as ThreadPanel)) return own;
-    return withOwnView(own, stored as ThreadPanel | undefined);
+  const storage = createTabMergedStorage({
+    mergeChanged: (field, value, previous, stored) => {
+      if (field !== "byThreadKey") return value;
+      const own = value as ThreadPanel;
+      if (tabsKey(own) !== tabsKey(previous as ThreadPanel)) return own;
+      return withOwnView(own, stored as ThreadPanel | undefined);
+    },
   });
 
   return {

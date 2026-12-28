@@ -814,6 +814,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`e997bff3967abd43c18c7dc85274932c00d932f2` is recorded in
+[the 2026-12-28 e997bff3967 receipt](docs/internals/t3-upstream-sync-20261228-e997bff3967.md), Scient PR #1695.
+Literal merge `7e63bb38ac62bc5e48f93c13335d3113fdaffd0d` retains the 236 official commits after
+`f803310c407` from owned base `48f87c53c3eda37dbf1f8942ec82f18bf7519358`.
+T3 migrations 189 and 190 use Scient slots 200 and 201. The PDF changes run in
+Scient's reader. The external MCP gateway stays off under Decision A.
+
+The previous committed alignment through
 `f803310c407e20ef08ce90a3bec1f71f7edeadb9` is recorded in
 [the 2026-12-27 f803310c407 receipt](docs/internals/t3-upstream-sync-20261227-f803310c407.md), Scient PR #1677.
 Literal merge `5d204ce460960d24996cf54a6236d4dfaef853d8` retains the 258 official commits after
@@ -3548,3 +3556,24 @@ out, and Scient's sessions still apply such a choice after the reply; it waits f
 session-owned model in #1516. Not ported: #58094, because a view switch keeps the shared
 session in Scient rather than flushing it, and an explicit flush there includes edits typed while
 it runs.
+
+## Wrapped
+
+T3's Wrapped ranks the reader on T3 Code's published percentile table
+(`packages/shared/src/wrappedEveryone.ts`, kept identical to upstream). Scient keeps the table,
+because its own users are too few to rank against, and names no product: the comparison sentences
+in `apps/web/src/components/wrapped/slides.tsx` say "agent users" where T3 says "t3.codes users".
+The agents slide says "Your most-used agent changed N times" where T3 says "You switched N times",
+because it counts changes of the month's leader. Take T3's new sentences with the same two changes,
+then regenerate the catalogs and the phone bundle (`scripts/generate-mobile-wrapped.ts`).
+
+Scient forks have stored copies of the conversation they were made from (all history imported
+from v1, and history without runs since), so T3's prompt query returns such a prompt once per fork.
+T3's query also knows only its own imports by thread id. Three more reach ordinary threads: a
+session the legacy importer brought (message ids starting `import:`), a native session's history
+(`importedHistory.ts`: run-less, message id = thread id, `:`, six digits; T3's own code, which its
+query misses) and the history a conversation import brings (never later than its thread, and equal
+to it when the sender's clock ran ahead). `apps/server/src/wrapped/scientSentPrompts.ts` keeps one row per
+prompt (same instant, length and first character), in the oldest thread, then drops imported ones;
+`WrappedService.ts` selects the three extra columns and mounts it in three marked places. Test:
+`scientSentPrompts.test.ts`.
