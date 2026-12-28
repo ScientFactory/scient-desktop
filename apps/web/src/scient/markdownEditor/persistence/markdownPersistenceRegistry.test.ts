@@ -871,72 +871,120 @@ describe("a merge strategy per file", () => {
     },
   );
 
-  it.each(["another paragraph", "the same place"])(
-    "keeps what two windows type at once, the second in %s",
-    async (place) => {
-      let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
-      const { store } = durableStore();
-      const openWindow = () => {
-        const io = transport(() => ({ ...disk }));
-        io.write.mockImplementation(async (intent) => {
-          if (intent.expectedRevision !== disk.revision) throw "conflict";
-          disk = { source: intent.source, revision: "r:" + intent.source };
-          return { revision: disk.revision };
-        });
-        return new MarkdownPersistenceRegistry({
-          checkpointStore: store,
-          createTransport: () => io,
-          reconcile: documentReconcileStrategy,
-          keepsCheckpoint: documentKeepsCheckpoint,
-          tracksSourceChanges: documentTracksSourceChanges,
-        }).open(texTarget);
-      };
-      const [first, second] = [await openWindow(), await openWindow()];
-      let typing = true;
-      const release = second.registerUnpublishedInput!(() => typing);
-      const mine = place === "the same place" ? "One. SECOND\n\nTwo.\n" : "One.\n\nTwo. SECOND\n";
-      const both = "One. FIRST\n\nTwo. SECOND\n";
-      expect(first.change("One. FIRST\n\nTwo.\n", 0)).toBe(true);
-      expect(await first.flushNow()).toBe(true);
-      void second.refresh();
-      await vi.advanceTimersByTimeAsync(100);
-      expect(second.change(mine, 0)).toBe(true);
-      typing = false;
-      second.resumeExternalUpdates();
-      if (place === "another paragraph") {
-        // At the hand-over itself: someone who types on leaves no pause to wait for.
-        expect(second.getSnapshot()).toMatchObject({ draftSource: both, conflict: null });
-        typing = true;
-        await vi.advanceTimersByTimeAsync(5000);
-        expect(disk.source).toBe(both);
-        expect(second.getSnapshot()).toMatchObject({ conflict: null, publicationIntent: null });
-      } else {
-        const held = { draftSource: mine, conflict: { externalSource: "One. FIRST\n\nTwo.\n" } };
-        await vi.advanceTimersByTimeAsync(5000);
-        expect(disk.source).toBe("One. FIRST\n\nTwo.\n");
-        expect(second.getSnapshot()).toMatchObject(held);
-        // The held draft keeps the one copy all windows share, so the first window has to wait.
-        const more = "One. FIRST\n\nTwo. MORE\n";
-        expect(first.change(more, 1)).toBe(true);
-        await vi.advanceTimersByTimeAsync(10_000);
-        const waiting = first.getSnapshot();
-        expect(waiting).toMatchObject({ draftSource: more, pending: true, conflict: null });
-        expect(recoveryCopyFailureKind((waiting.error as Error).cause)).toBe("owned");
-        // The window closes with nothing chosen: the next one asks again.
-        second.release();
-        const reopened = await openWindow();
-        expect(reopened.getSnapshot()).toMatchObject(held);
-        expect(await reopened.resolveWithDisk()).toBe(true);
-        await vi.advanceTimersByTimeAsync(10_000);
-        expect(disk.source).toBe(more);
-        expect(first.getSnapshot()).toMatchObject({ pending: false, error: null });
-        reopened.release();
+  /** Windows on one file and one recovery store, each saving with the file's revision checked. */
+  function shareFile(source: string, relativePath = "paper.tex") {
+    const file = { source, revision: "r1" };
+    const { store, values } = durableStore();
+    const setFile = (next: string) =>
+      Object.assign(file, { source: next, revision: file.revision + "+" });
+    const saveTo = async (intent: MarkdownSaveIntent) => {
+      if (intent.expectedRevision !== file.revision) throw "conflict";
+      setFile(intent.source);
+      return { revision: file.revision };
+    };
+    const openWindow = (
+      write: (intent: MarkdownSaveIntent) => Promise<{ revision: string }> = saveTo,
+      checkpointStore = store,
+    ) =>
+      new MarkdownPersistenceRegistry({
+        checkpointStore,
+        createTransport: () => ({ ...transport(() => ({ ...file })), write }),
+        reconcile: documentReconcileStrategy,
+        keepsCheckpoint: documentKeepsCheckpoint,
+        tracksSourceChanges: documentTracksSourceChanges,
+      }).open({ ...texTarget, relativePath });
+    const record = () => [...values.values()][0];
+    /** A window that typed `mine` over `theirs` and waits for the choice. */
+    const openHeld = async (mine: string, theirs: string) => {
+      const lease = await openWindow();
+      expect(lease.change(mine, 0)).toBe(true);
+      setFile(theirs);
+      expect(await lease.flushNow()).toBe(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(record()).toMatchObject({ draftSource: mine, conflict: true });
+      return lease;
+    };
+    return { file, store, values, record, setFile, openWindow, openHeld };
+  }
+
+  it("asks whenever both sides changed, and never saves a combined text", async () => {
+    // The file both started from, my text, and the other one.
+    const rows = [
+      ["red\nred\nred\n", "red\nred\n", "blue\nred\n"],
+      ["red\nred\nred\n", "red\nred\n", "red\nblue\nred\n"],
+      ["red\nred\nred\n", "red\nRED\n", "blue\nred\nred\n"],
+      ["red\nA\nred\nB\nC\n", "red\nB\nC\n", "red\nA\nred\nB\nC2\n"],
+      ["A\nB\nC\n", "A mine\nB\nC\n", "A\nB\nC file\n"],
+      ["A\nB\nC\n", "A\nC\n", "A\nB file\nC\n"],
+      ["A\nB\nC\n", "A\nB mine\nC\n", "A\nB file\nC\n"],
+      ["costs 100.\n", "costs 200.\n", "costs 101.\n"],
+      ["P Q R\n", "P mine Q R\n", "P Q file R\n"],
+      ["", "mine", "theirs"],
+    ] as const;
+    for (const row of rows)
+      for (const eol of ["\n", "\r\n"]) {
+        const [base, one, other] = row.map((text) => text.replaceAll("\n", eol)) as [
+          string,
+          string,
+          string,
+        ];
+        for (const [mine, theirs] of [
+          [one, other],
+          [other, one],
+        ] as const) {
+          const shared = shareFile(base);
+          const lease = await shared.openHeld(mine, theirs);
+          expect(shared.file.source).toBe(theirs);
+          const held = { draftSource: mine, conflict: { externalSource: theirs } };
+          expect(lease.getSnapshot()).toMatchObject(held);
+          lease.release();
+        }
       }
-      release();
-      first.release();
-      second.release();
-    },
-  );
+    // Nothing to ask where one of the two is the text both started from, or both are the same.
+    for (const [base, mine, theirs] of [
+      ["A", "mine", "A"],
+      ["A", "same", "same"],
+      ["A", "", ""],
+      ["A", "", "A"],
+    ] as const) {
+      const shared = shareFile(base);
+      const lease = await shared.openWindow();
+      expect(lease.change(mine, 0)).toBe(true);
+      shared.setFile(theirs);
+      expect(await lease.flushNow()).toBe(true);
+      expect(shared.file.source).toBe(mine);
+      expect(lease.getSnapshot()).toMatchObject({ pending: false, conflict: null });
+      lease.release();
+    }
+  });
+
+  it("leaves a window refused over another's held draft unsaved, also after that choice", async () => {
+    const shared = shareFile("One.\n");
+    const first = await shared.openWindow();
+    const second = await shared.openHeld("One. SECOND\n", "One. FIRST\n");
+    await first.refresh();
+    expect(first.change("One. FIRST MORE\n", first.getSnapshot().editVersion)).toBe(true);
+    expect(await first.flushNow()).toBe(false);
+    const refused = () => {
+      const { draftSource, pending, error } = first.getSnapshot();
+      expect({ draftSource, pending }).toEqual({ draftSource: "One. FIRST MORE\n", pending: true });
+      expect(recoveryCopyFailureKind((error as Error).cause)).toBe("owned");
+    };
+    refused();
+    // The window closes with nothing chosen: the next one asks again.
+    second.release();
+    const reopened = await shared.openWindow();
+    expect(reopened.getSnapshot()).toMatchObject({
+      draftSource: "One. SECOND\n",
+      conflict: { externalSource: "One. FIRST\n" },
+    });
+    expect(await reopened.resolveWithDisk()).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    refused();
+    expect(shared.file.source).toBe("One. FIRST\n");
+    reopened.release();
+    first.release();
+  });
 
   it("still asks about a held draft that the file has room for once it is reopened", async () => {
     for (const relativePath of ["refs.bib", "paper.tex"]) {
