@@ -809,49 +809,56 @@ describe("the registry a renderer keeps across hot reloads", () => {
 
 describe("Markdown checkpoint admission", () => {
   it.each([
-    ["A", "B", "B", false, null],
-    ["B", "B", "B", false, null],
-    ["C", "B", "B", true, null],
-    ["C", "A", "A", true, null],
+    ["A", "B", "B", false, null, false],
+    ["B", "B", "B", false, null, false],
+    ["C", "B", "B", true, null, false],
+    ["C", "A", "A", true, null, false],
+    // An unresolved choice survives the file returning to the original baseline.
+    ["A", "B", "B", true, null, true],
     // An older build's stuck state changes nothing: a newer file is still asked about.
-    ["C", "B", "B", true, "outcome_unknown" as const],
-  ])("recovers draft against fresh disk %s", async (disk, draft, expected, conflict, attention) => {
-    const checkpoint = {
-      token: "checkpoint",
-      baselineSource: "A",
-      baselineRevision: "rA",
-      draftSource: draft,
-      attention,
-    };
-    const store = { read: vi.fn(async () => checkpoint), replace: vi.fn(async () => true) };
-    const write = vi.fn(async () => ({ revision: "written" }));
-    const registry = new MarkdownPersistenceRegistry({
-      checkpointStore: store,
-      createTransport: () => ({
-        read: async () => ({ source: disk, revision: `r${disk}` }),
-        write,
-        classifyFailure: () => "terminal",
-        subscribe: () => () => {},
-        project: () => {},
-      }),
-    });
-    vi.useFakeTimers();
-    try {
-      const lease = await registry.open(target);
-      expect(lease.getSnapshot().draftSource).toBe(expected);
-      expect(lease.getSnapshot().conflict !== null).toBe(conflict);
-      expect(lease.getSnapshot().pending).toBe(conflict || draft !== disk);
-      expect(write).not.toHaveBeenCalled();
-      if (conflict) {
-        await vi.advanceTimersByTimeAsync(3000);
+    ["C", "B", "B", true, "outcome_unknown" as const, false],
+  ])(
+    "recovers draft against fresh disk %s (draft %s, expected %s, conflict %s, attention %s, unresolved %s)",
+    async (disk, draft, expected, conflict, attention, unresolved) => {
+      const checkpoint = {
+        token: "checkpoint",
+        baselineSource: "A",
+        baselineRevision: "rA",
+        draftSource: draft,
+        attention,
+        ...(unresolved ? { conflict: true } : {}),
+      };
+      const store = { read: vi.fn(async () => checkpoint), replace: vi.fn(async () => true) };
+      const write = vi.fn(async () => ({ revision: "written" }));
+      const registry = new MarkdownPersistenceRegistry({
+        checkpointStore: store,
+        createTransport: () => ({
+          read: async () => ({ source: disk, revision: `r${disk}` }),
+          write,
+          classifyFailure: () => "terminal",
+          subscribe: () => () => {},
+          project: () => {},
+        }),
+      });
+      vi.useFakeTimers();
+      try {
+        const lease = await registry.open(target);
+        expect(lease.getSnapshot().draftSource).toBe(expected);
+        expect(lease.getSnapshot().conflict !== null).toBe(conflict);
+        expect(lease.getSnapshot().restoredDraft).toBe(conflict);
+        expect(lease.getSnapshot().pending).toBe(conflict || draft !== disk);
         expect(write).not.toHaveBeenCalled();
+        if (conflict) {
+          await vi.advanceTimersByTimeAsync(3000);
+          expect(write).not.toHaveBeenCalled();
+        }
+        lease.release();
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
       }
-      lease.release();
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
-    }
-  });
+    },
+  );
 });
 
 it.each(["paper.tex", "refs.bib"])(
@@ -1774,12 +1781,20 @@ describe("durable publication admission", () => {
 
   it.each([
     { next: "saves newer text", text: "one New\n\ntwo\n", flush: true, closes: true },
+    {
+      next: "undoes it while this window edits another paragraph",
+      text: "one\n\ntwo\n",
+      flush: false,
+      closes: false,
+      edit: "one Old\n\ntwo B\n",
+      expected: "one\n\ntwo B\n",
+    },
     { next: "undoes it", text: "one\n\ntwo\n", flush: false, closes: true },
     { next: "types on", text: "one New\n\ntwo\n", flush: false, closes: true },
     { next: "types on beside it", text: "one New\n\ntwo\n", flush: false, closes: false },
   ])(
-    "leaves the file alone in a window that only inherited the draft when its writer $next",
-    async ({ text, flush, closes }) => {
+    "saves only local changes to an inherited draft when its writer $next",
+    async ({ text, flush, closes, edit, expected }) => {
       const world = windows();
       const a = await world.open().open(target);
       a.change("one Old\n\ntwo\n", 0);
@@ -1788,31 +1803,20 @@ describe("durable publication admission", () => {
       expect(b.getSnapshot().draftSource).toBe("one Old\n\ntwo\n");
       if (closes) b.release();
       a.change(text, a.getSnapshot().editVersion);
+      if (edit) {
+        await vi.advanceTimersByTimeAsync(100);
+        b.change(edit, b.getSnapshot().editVersion);
+      }
       if (flush) expect(await a.flushNow()).toBe(true);
       await vi.advanceTimersByTimeAsync(60_000);
       b.noteFreshnessHint();
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(world.disk.source).toBe(text);
+      expect(world.disk.source).toBe(expected ?? text);
       expect(world.values.size).toBe(0);
       expect(b.getSnapshot()).toMatchObject({ pending: false, error: null });
-      if (!closes) expect(b.getSnapshot().draftSource).toBe(text);
+      if (!closes) expect(b.getSnapshot().draftSource).toBe(expected ?? text);
     },
   );
-
-  it("saves only what was typed in a window that inherited a draft its writer then undid", async () => {
-    const world = windows();
-    const a = await world.open().open(target);
-    a.change("one Old\n\ntwo\n", 0);
-    await vi.advanceTimersByTimeAsync(220);
-    const b = await world.open().open(target);
-    a.change("one\n\ntwo\n", a.getSnapshot().editVersion);
-    await vi.advanceTimersByTimeAsync(100);
-    b.change("one Old\n\ntwo B\n", b.getSnapshot().editVersion);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(world.disk.source).toBe("one\n\ntwo B\n");
-    expect(b.getSnapshot()).toMatchObject({ pending: false, error: null });
-    expect(world.values.size).toBe(0);
-  });
 
   it("takes back a change from elsewhere that was undone while a draft was reopened twice", async () => {
     const world = windows();
@@ -1885,24 +1889,6 @@ describe("durable publication admission", () => {
       expect(world.values.size).toBe(0);
     },
   );
-
-  it("still asks when a file reopened on an open choice is back to what the draft began from", async () => {
-    const world = windows();
-    world.values.set(projectFileOperationKey(target), {
-      token: "earlier",
-      baselineSource: world.disk.source,
-      baselineRevision: "r0",
-      draftSource: "one B\n\ntwo\n",
-      conflict: true,
-    });
-    const lease = await world.open().open(target);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(world.disk.source).toBe("one\n\ntwo\n");
-    expect(lease.getSnapshot()).toMatchObject({
-      draftSource: "one B\n\ntwo\n",
-      restoredDraft: true,
-    });
-  });
 
   it.each(["paper.tex", "refs.bib", "notes.md"])(
     "keeps the copy of a draft chosen over %s until it is saved",

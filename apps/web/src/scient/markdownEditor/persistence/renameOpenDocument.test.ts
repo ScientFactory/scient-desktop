@@ -203,6 +203,13 @@ describe("durable open-document rename", () => {
       expect(h.disk.get(h.from.relativePath)?.source).toBe("original source");
       expect(h.disk.get(h.destination.relativePath)).toBeUndefined();
       expect(lease.getSnapshot().draftSource).toBe("original source");
+      expect(h.receipts.size).toBe(0);
+      h.controls.failure = null;
+      expect(lease.change("typed here", lease.getSnapshot().editVersion)).toBe(true);
+      expect(await lease.flushNow()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.records.size).toBe(0);
+      expect((await h.run(lease)).kind).toBe("moved");
       lease.release();
     },
   );
@@ -443,27 +450,6 @@ describe("durable open-document rename", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(h.disk.get("b.md")?.source).toBe("typed on");
     expect(lease.getSnapshot()).toMatchObject({ pending: false, recoverySource: "changed there" });
-    lease.release();
-  });
-
-  it("forgets a rename refused because another window holds the copy", async () => {
-    const h = fixture();
-    const lease = await h.registry().open(h.from, {});
-    const key = projectFileOperationKey(h.from);
-    h.records.set(key, {
-      token: "other window",
-      baselineSource: "original source",
-      baselineRevision: "original-revision",
-      draftSource: "typed there",
-    });
-    expect((await h.run(lease)).kind).toBe("failed");
-    expect(h.receipts.size).toBe(0);
-    h.records.delete(key);
-    expect(lease.change("typed here", lease.getSnapshot().editVersion)).toBe(true);
-    expect(await lease.flushNow()).toBe(true);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.records.size).toBe(0);
-    expect((await h.run(lease)).kind).toBe("moved");
     lease.release();
   });
 
