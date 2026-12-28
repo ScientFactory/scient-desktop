@@ -150,7 +150,7 @@ async function writeAt(
 ) {
   const { view } = visual.editor;
   const { start, end } = paragraph(visual.editor, k);
-  const area = () => visual.scroll.getBoundingClientRect().top;
+  const area = () => visual.scroll.getBoundingClientRect().top + visual.scroll.clientTop;
   await expect
     .poll(
       async () => {

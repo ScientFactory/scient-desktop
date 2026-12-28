@@ -14548,7 +14548,8 @@ function LatexVisualEditorReady(
                                   tabIndex={-1}
                                   style={
                                     {
-                                      "--scient-zoomed-page": `${shownWidth * zoom}px`,
+                                      "--scient-zoomed-page":
+                                        zoomMode === "fit" ? "100%" : `${shownWidth * zoom}px`,
                                       "--scient-reader-page-inset": `${PDF_FIT_WIDTH_PADDING / 2}px`,
                                     } as CSSProperties
                                   }
@@ -14556,7 +14557,9 @@ function LatexVisualEditorReady(
                                   <div
                                     ref={zoomFrame}
                                     className="scient-latex-page-zoom-frame"
-                                    style={{ width: shownWidth * zoom }}
+                                    style={{
+                                      width: zoomMode === "fit" ? "100%" : shownWidth * zoom,
+                                    }}
                                   >
                                     <div
                                       ref={paperStage}

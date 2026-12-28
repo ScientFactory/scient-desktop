@@ -230,7 +230,7 @@ it("copies a selected source box with its source as the HTML part's text too", a
   expect(html.body.textContent).toBe("\\mystery{*} % all");
 });
 
-it.each([1200, 540, 300])(
+it.each([1200, 700.5, 540, 300])(
   "Fit width opens with body text of at least 12 px in a %i px panel, the page no wider than it",
   async (width) => {
     const words = "Words that wrap across the line of a narrow page. ".repeat(12);
@@ -244,11 +244,28 @@ it.each([1200, 540, 300])(
       expect(
         Number.parseFloat(getComputedStyle(paragraph).fontSize) * scale,
       ).toBeGreaterThanOrEqual(11.99);
-      expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
+      expect(paper.getBoundingClientRect().left - scroll.getBoundingClientRect().left).toBeCloseTo(
+        8,
+        0,
+      );
+      expect(paper.getBoundingClientRect().width).toBeCloseTo(scroll.clientWidth, 0);
+      expect(scroll.scrollWidth).toBe(scroll.clientWidth);
+      expect(
+        scroll.querySelector(".scient-latex-page-zoom-frame")!.getBoundingClientRect().width,
+      ).toBeLessThanOrEqual(scroll.getBoundingClientRect().width - 16);
       expect(paragraph.getBoundingClientRect().right).toBeLessThanOrEqual(
         paper.getBoundingClientRect().right,
       );
     });
+    // The page must fill the resized paper even before pagination replaces the old sheets.
+    const sheet = await vi.waitFor(() => {
+      const page = paper.querySelector<HTMLElement>(".scient-latex-page-sheet");
+      expect(page).toBeTruthy();
+      return page!;
+    });
+    expect(getComputedStyle(sheet).borderLeftWidth).toBe("0px");
+    paper.style.width = "75%";
+    expect(sheet.getBoundingClientRect().width).toBeCloseTo(paper.getBoundingClientRect().width);
     // The text reflows inside the page; nothing was written.
     expect(visual.source).toBe(doc(`${words}\n\n${words}`));
   },
@@ -279,6 +296,17 @@ it.each([520, 1200])(
       }
       expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
     });
+    // Cross the rotation threshold without giving pagination a frame to catch up.
+    const sheet = await vi.waitFor(() => {
+      const page = paper.querySelector<HTMLElement>('[data-orientation="portrait"]');
+      expect(page).toBeTruthy();
+      return page!;
+    });
+    paper.style.setProperty("--scient-latex-paper-width", "600px");
+    paper.style.width = "800px";
+    const box = paper.getBoundingClientRect();
+    expect((sheet.getBoundingClientRect().left - box.left) / box.width).toBeCloseTo(0.125);
+    expect(sheet.getBoundingClientRect().width / box.width).toBeCloseTo(0.75);
     expect(wide!.textContent).toBe("Wide page.");
     expect(visual.source).toBe(source);
   },

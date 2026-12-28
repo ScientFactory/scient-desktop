@@ -418,9 +418,10 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  /* Like PDF, the centered page's side margins yield to zoomed paper. */
-  padding: 20px 0 72px;
-  background: color-mix(in srgb, var(--muted) 78%, var(--background));
+  /* Match the PDF viewer. The scrollbars and fit width both sit inside the inset. */
+  border: var(--scient-reader-page-inset, 8px) solid transparent;
+  padding-bottom: 72px;
+  background: color-mix(in srgb, var(--muted) 70%, var(--background));
   scrollbar-gutter: stable;
   scroll-padding-block: 40px 80px;
   overscroll-behavior: contain;
@@ -451,9 +452,8 @@
   flex: none;
   margin: 0 auto;
   /* A transform can shrink the ink without shrinking its layout overflow.
-     Bound that overflow to the scaled frame, leaving room for page shadows. */
+     Bound that overflow to the scaled frame. */
   overflow-x: clip;
-  overflow-clip-margin: var(--scient-reader-page-inset, 20px);
 }
 .scient-latex-page-stage {
   width: var(--scient-latex-paper-width, 816px);
@@ -467,12 +467,8 @@
   min-height: var(--scient-latex-paper-height, 1056px);
   margin: 0 auto;
   box-sizing: border-box;
-  border: 1px solid #d4d6da;
-  border-radius: 1px;
   background: #fff;
-  box-shadow:
-    0 1px 3px #00000012,
-    0 4px 16px #00000008;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 16%);
   color: #171717;
   color-scheme: light;
 }
@@ -480,7 +476,6 @@
 .scient-latex-visual-paper[data-paged] {
   min-height: var(--scient-paged-height);
   background: transparent;
-  border: 0;
   box-shadow: none;
 }
 .scient-latex-page-sheets {
@@ -489,16 +484,21 @@
   pointer-events: none;
   user-select: none;
 }
+/* Follow the live paper width even while pagination still has the previous
+   measurements. Centre portrait sheets inside a wider landscape canvas. */
 .scient-latex-page-sheet {
   position: absolute;
+  inset-inline: 0;
+  margin-inline: auto;
   width: 100%;
+  max-width: var(--scient-latex-paper-width);
   height: var(--scient-latex-paper-height);
   box-sizing: border-box;
   background: white;
-  border: 1px solid #d4d6da;
-  box-shadow:
-    0 1px 3px #00000012,
-    0 4px 16px #00000008;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 16%);
+}
+.scient-latex-page-sheet[data-orientation="landscape"] {
+  max-width: var(--scient-latex-paper-height);
 }
 .scient-latex-running-header,
 .scient-latex-running-footer {

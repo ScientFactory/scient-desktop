@@ -68,11 +68,18 @@ it("protects the pending equation from typing, IME, paste and drop without chang
   const original = _fixture.source;
   const model = editor(_fixture).state.doc;
   const reading = readers(_fixture)[0]!;
+  editor(_fixture).view.focus();
+  editor(_fixture).commands.setTextSelection({ from: 1, to: 5 });
+  await advanceAdmissionClock();
+  const highlight = () => _fixture.host.querySelector(".scient-latex-range-selection");
+  expect(highlight()).toBeTruthy();
   readiness.hold = true;
   await userEvent.click(reading.querySelector<HTMLElement>(".scient-latex-mathfield")!);
   await vi.waitFor(async () => expect(reading.querySelector("math-field")).toBeTruthy());
   expect(document.activeElement).toBe(reading.querySelector(".scient-latex-math-receiver"));
   expect((document.activeElement as HTMLElement).isContentEditable).toBe(false);
+  await advanceAdmissionClock();
+  expect(highlight()).toBeNull();
   const data = new DataTransfer();
   data.setData("text/plain", "replacement");
   const events = [
@@ -94,7 +101,10 @@ it("protects the pending equation from typing, IME, paste and drop without chang
   await advanceAdmissionClock();
   expect(_fixture.source).toBe(original);
   expect(editor(_fixture).state.doc).toBe(model);
-  document.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1, bubbles: true }));
+  await userEvent.keyboard("{Escape}");
+  await advanceAdmissionClock();
+  expect(reading.dataset.mathEditorAdmission).toBeUndefined();
+  expect(highlight()).toBeTruthy();
   editor(_fixture).commands.setTextSelection(2);
   await advanceAdmissionClock();
   expect(reading.querySelector("math-field")).toBeNull();

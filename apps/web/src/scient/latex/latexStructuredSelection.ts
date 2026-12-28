@@ -409,7 +409,9 @@ export const LatexStructuredSelection = Extension.create<{
                       : null;
                   const enteringMath =
                     mathNode instanceof HTMLElement &&
-                    mathNode.matches('[data-math-editor-admission="pending"], :focus-within');
+                    mathNode.matches(
+                      '[data-math-editor-admission="pending"], :focus-within:not([data-math-reading-view])',
+                    );
                   const rects =
                     selection && !selection.empty && !enteringMath
                       ? documentRangeRects(view, selection.from, selection.to, measured)

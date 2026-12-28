@@ -175,7 +175,15 @@ const ANCHOR_BLOCK =
   "p, li, h1, h2, h3, h4, h5, h6, .node-latexDisplayMath, .node-latexRichPreview, .node-latexRawBlock, .scient-latex-footnotes";
 
 /** Page margins and column gutters must not hide the first visible reading line. */
-export function readLatexVisibleReadingTarget(view: EditorView, box: DOMRect, paper: DOMRect) {
+export function readLatexVisibleReadingTarget(
+  view: EditorView,
+  scroll: HTMLElement,
+  bounds: DOMRect,
+  paper: DOMRect,
+) {
+  // Hit-test inside the scrollport. The transparent page inset belongs to the scroller.
+  const topEdge = bounds.top + scroll.clientTop;
+  const box = { top: topEdge, bottom: topEdge + scroll.clientHeight };
   let left = paper.left + paper.width / 2;
   let y = Math.max(box.top, paper.top) + 1;
   const usable = (element: Element | null) =>

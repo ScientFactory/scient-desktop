@@ -192,8 +192,8 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             const box = scroll.getBoundingClientRect();
             const paper = view.dom.getBoundingClientRect();
             // Nothing above can move the reading position, unless blocks are loading there.
-            if (paper.top >= box.top && !above) return;
-            const target = readLatexVisibleReadingTarget(view, box, paper);
+            if (paper.top >= box.top + scroll.clientTop && !above) return;
+            const target = readLatexVisibleReadingTarget(view, scroll, box, paper);
             if (!target) return;
             const { element, left, top: y } = target;
             // The line itself: within a long paragraph, content above it can
