@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { documentWasSaved } from "~/scient/markdownEditor/persistence/documentPublication";
 import {
@@ -17,6 +17,9 @@ import {
   type LatexVisualRecovery,
 } from "./visualRecovery";
 
+const noCopy = () => false;
+const noSubscription = () => () => {};
+
 /** Accepted Source and Visual edits share the existing, explicitly applied recovery store. */
 export function useLatexSourceRecovery(
   lease: MarkdownPersistenceLease | null,
@@ -28,6 +31,10 @@ export function useLatexSourceRecovery(
     recovery: LatexVisualRecovery | null;
   } | null>(null);
   const [storageFailed, setStorageFailed] = useState(false);
+  const separateCopy = useSyncExternalStore(
+    lease?.subscribe ?? noSubscription,
+    lease?.hasBlockedDraft ?? noCopy,
+  );
   const recovery = offered?.key === key ? offered.recovery : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the lease snapshot stream to checkpoint and confirm recovery drafts in the recovery store
   useEffect(() => {
@@ -139,7 +146,7 @@ export function useLatexSourceRecovery(
   };
   return {
     recovery,
-    storageFailed,
+    storageFailed: storageFailed && !separateCopy,
     blocked: recovery !== null && !recovery.parked,
     apply: (comparedSource: string) => {
       if (lease === null || recovery?.source == null) return false;

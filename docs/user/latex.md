@@ -1696,6 +1696,14 @@ single file, open it in Source or Split. Linked
 `.bib` source and References form drafts have no ordinary recovery offer after an
 app restart.
 
+If another window blocks a save, keep both windows open until your edits
+are safe. For LaTeX and `.bib` source, Scient tries to keep a separate local
+copy of the blocked edits. If the window closes unexpectedly, reopen the file
+on the same device. Under **Earlier edits available**, choose **Review changes**.
+**Save a copy** downloads that earlier text without replacing the open file.
+Check the download before choosing **Discard**. If storage is full, the copy
+may be missing or out of date.
+
 If a recovered copy cannot be stored safely, keep the document open and use Copy
 before deciding what to use or discard. Closing can lose that unstored copy.
 Unapplied source-block text is recovered separately, including incomplete LaTeX:

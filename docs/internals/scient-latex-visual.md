@@ -2279,6 +2279,17 @@ Publication-intent journal admission remains a durability requirement, so a
 storage failure can prevent a save from reaching transport even while typing
 remains available. See the saving owner for platform and publication limits.
 
+When two windows edit different drafts of the same manuscript or bibliography,
+one can hold the publication journal while it waits for a choice. The other
+cannot publish or replace that record. After an ownership refusal it keeps
+its pending source under a separate local storage key per writer. A Web Lock
+hides live copies from other windows where available. Saving, undoing back
+to disk or choosing disk retires only that writer's copy. On reopen the
+file notice offers abandoned copies for comparison and download. These
+copies have no publication identity and cannot automatically write the file.
+They share the browser's storage quota and cannot protect typing before the
+first refusal or after a failed storage write.
+
 `prepareLatexDocument.ts` discovers the same files as Visual, refreshes clean
 sessions and pins open sessions for one attempt. Unopened dependencies are read
 without acquiring writers. A missing include stays absent. Other read errors

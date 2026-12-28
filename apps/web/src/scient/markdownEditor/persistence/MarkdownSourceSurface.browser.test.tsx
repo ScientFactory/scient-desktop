@@ -12,6 +12,8 @@ import { focusSourceCaret } from "../../fileSurfaces/scientFileEditorBindings";
 import { type FileEditor, MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 import { keepBothVersions, MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
+import { holdLock } from "../../multiWindow/windowLocks";
+import { readBlockedDrafts } from "../../latex/blockedSourceDraft";
 import { editorCompositions } from "../../editorFlush/editorComposition";
 
 it("types at the end after replacing a multiline source and acknowledging its save", async () => {
@@ -241,3 +243,103 @@ it("returns to the bibliography caret through the review popover", async () => {
   expect(await lease.flushNow()).toBe(true);
   expect(disk.source).toBe(theirs.replace("next", "next kept"));
 });
+
+it.each(["paper.tex", "refs.bib"])(
+  "keeps the blocked window's latest %s source apart from the contested journal",
+  async (relativePath) => {
+    const target = {
+      environmentId: EnvironmentId.make("contested-journal"),
+      cwd: "/synthetic",
+      relativePath,
+    };
+    const store = createTestCheckpointStore();
+    let taken = true;
+    let disk = { source: "Original", revision: "initial" };
+    const write = vi.fn(async ({ source }: { source: string }) => {
+      disk = { source, revision: disk.revision + "!" };
+      return { revision: disk.revision };
+    });
+    const registry = new MarkdownPersistenceRegistry({
+      keepsCheckpoint: () => false,
+      checkpointStore: {
+        read: store.read,
+        replace: (...args) => (taken ? Promise.resolve(false) : store.replace(...args)),
+      },
+      createTransport: () => ({
+        write,
+        read: async () => disk,
+        classifyFailure: () => "terminal",
+        subscribe: () => () => {},
+        project: () => {},
+      }),
+    });
+    const lease = registry.acquire(target, {
+      relativePath,
+      contents: "Original",
+      revision: "initial",
+      byteLength: 8,
+      truncated: false,
+    })!;
+    using _lease = { [Symbol.dispose]: () => lease.release() };
+    const keys = () =>
+      Object.keys(localStorage).filter(
+        (k) =>
+          k.startsWith("scient:latex-blocked:") &&
+          k.includes("contested-journal") &&
+          k.includes(relativePath),
+      );
+    try {
+      lease.change("First draft", lease.getSnapshot().editVersion);
+      expect(await lease.flushNow()).toBe(false);
+      expect(write).not.toHaveBeenCalled();
+      expect(lease.hasBlockedDraft?.()).toBe(true);
+      lease.change("Latest unsaved text", lease.getSnapshot().editVersion);
+      expect(keys()).toHaveLength(1);
+      const key = keys()[0]!;
+      const saved = localStorage.getItem(key);
+      expect(saved).toBe("Latest unsaved text");
+      expect(await readBlockedDrafts(target)).toEqual([]);
+      {
+        using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new DOMException("Full", "QuotaExceededError");
+        });
+        lease.change("More typing", lease.getSnapshot().editVersion);
+        expect(lease.hasBlockedDraft?.()).toBe(false);
+        expect(localStorage.getItem(key)).toBe(saved);
+      }
+      taken = false;
+      expect(await lease.flushNow()).toBe(true);
+      expect(keys()).toEqual([]);
+      // Replay the stored bytes after this writer has gone, as on a crash.
+      const writer = holdLock(navigator.locks, key, "exclusive");
+      await writer.granted;
+      try {
+        localStorage.setItem(key, saved!);
+        expect(await readBlockedDrafts(target)).toEqual([]);
+      } finally {
+        await writer.release();
+      }
+      lease.change("Current text", lease.getSnapshot().editVersion);
+      expect(await lease.flushNow()).toBe(true);
+      await using _screen = await render(<ScientMarkdownPersistenceNotice persistence={lease} />, {
+        router: false,
+      });
+      await expect.element(page.getByText("Earlier edits available")).toBeVisible();
+      await userEvent.click(page.getByRole("button", { name: "Review changes" }));
+      await expect.element(page.getByText("Latest unsaved text")).toBeVisible();
+      await expect.element(page.getByText("Current text")).toBeVisible();
+      using click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      using copied = vi.spyOn(URL, "createObjectURL");
+      await userEvent.click(page.getByRole("button", { name: "Save a copy" }));
+      expect(click).toHaveBeenCalledOnce();
+      expect(await (copied.mock.calls[0]![0] as Blob).text()).toBe(saved);
+      expect(localStorage.getItem(key)).toBe(saved);
+      await userEvent.click(page.getByRole("button", { name: "Discard" }));
+      expect(keys()).toEqual([]);
+      expect(lease.getSnapshot().draftSource).toBe("Current text");
+      expect(write).toHaveBeenCalledTimes(2);
+    } finally {
+      for (const key of keys()) localStorage.removeItem(key);
+    }
+  },
+);

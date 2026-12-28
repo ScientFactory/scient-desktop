@@ -26,6 +26,7 @@ import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 
 import { isLatexManuscript as isManuscript } from "../../latex/latexManuscript";
+import { createBlockedDraft, supportsBlockedDraft } from "../../latex/blockedSourceDraft";
 import { randomUUID } from "~/lib/utils";
 import { isScientMarkdownDocumentPath } from "../markdownDocumentPaths";
 
@@ -187,6 +188,8 @@ export interface MarkdownPersistenceLease {
    * are. Changes once per episode and notifies `subscribe` listeners.
    */
   readonly getRecoveryCopyStatus?: () => RecoveryCopyFailureKind | null;
+  /** Whether this exact pending source has a separate copy after losing the journal. */
+  readonly hasBlockedDraft?: () => boolean;
   /**
    * Starts an in-place rename to `destination`, or null when this document
    * cannot move in place (the caller then renames the ordinary way).
@@ -246,6 +249,7 @@ interface RegistryEntry {
   readonly projections: Map<object, PrepareMarkdownExternalUpdate>;
   readonly unpublishedInputs: Set<() => boolean>;
   readonly unsubscribe: () => void;
+  blockedDraft?: ReturnType<typeof createBlockedDraft> | undefined;
   checkpoint: MarkdownDraftCheckpointWriter | undefined;
   /** A draft asked about, or opened from the copy, stays in it until it is saved or dropped. */
   keepsDraft: boolean;
@@ -854,7 +858,10 @@ export class MarkdownPersistenceRegistry {
         onStatus: (status) => {
           const entry = getEntry();
           if (entry.checkpoint !== writer) return;
-          if (status === "owned") entry.coordinator.yieldToOtherEditor();
+          if (status === "owned") {
+            entry.coordinator.yieldToOtherEditor();
+            if (supportsBlockedDraft(entry.target.relativePath)) this.protectBlockedDraft(entry);
+          }
           for (const listener of entry.inputListeners) {
             try {
               listener();
@@ -921,6 +928,9 @@ export class MarkdownPersistenceRegistry {
       documentId: ownedEntry.id,
       owner,
       getSnapshot: entry.coordinator.getSnapshot,
+      hasBlockedDraft: () =>
+        ownedEntry.blockedDraft?.contains(ownedEntry.coordinator.getSnapshot().draftSource) ??
+        false,
       getRecoveryCopyStatus: () => ownedEntry.checkpoint?.getStatus() ?? null,
       subscribe: (listener) => {
         const unsubscribe = ownedEntry.coordinator.subscribe(listener);
@@ -1398,9 +1408,30 @@ export class MarkdownPersistenceRegistry {
     this.changed(entry);
   }
 
+  private protectBlockedDraft(entry: RegistryEntry): void {
+    const snapshot = entry.coordinator.getSnapshot();
+    if (
+      !snapshot.pending ||
+      (snapshot.draftSource === snapshot.baselineSource &&
+        (snapshot.publicationSource === null ||
+          snapshot.publicationSource === snapshot.draftSource))
+    ) {
+      entry.blockedDraft?.retire();
+      entry.blockedDraft = undefined;
+      return;
+    }
+    entry.blockedDraft ??= createBlockedDraft(entry.target);
+    entry.blockedDraft.update(snapshot.draftSource);
+  }
+
   private changed(entry: RegistryEntry): void {
     if (this.entries.get(projectFileOperationKey(entry.target)) !== entry) return;
     const snapshot = entry.coordinator.getSnapshot();
+    if (
+      entry.blockedDraft ||
+      (entry.checkpoint?.getStatus() === "owned" && supportsBlockedDraft(entry.target.relativePath))
+    )
+      this.protectBlockedDraft(entry);
     entry.keepsDraft =
       snapshot.pending &&
       (snapshot.conflict !== null || snapshot.restoredDraft || entry.keepsDraft);

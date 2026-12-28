@@ -5,6 +5,13 @@ import { ChevronDown, ChevronUp, Copy, Download } from "lucide-react";
 import { T, useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
+import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
+import {
+  discardBlockedDraft,
+  readBlockedDrafts,
+  supportsBlockedDraft,
+  type BlockedSourceCopy,
+} from "../../latex/blockedSourceDraft";
 import { isLatexManuscript } from "../../latex/latexManuscript";
 import { isScientMarkdownDocumentPath } from "../markdownDocumentPaths";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
@@ -55,7 +62,82 @@ function useRecoveryReason() {
 const noRecoveryStatus = () => null;
 
 /** Routine persistence is silent. Only an actionable episode is announced. */
-export function ScientMarkdownPersistenceNotice({
+export function ScientMarkdownPersistenceNotice(props: Parameters<typeof PersistenceNotice>[0]) {
+  const { persistence } = props;
+  return (
+    <>
+      <PersistenceNotice {...props} />
+      {supportsBlockedDraft(persistence.target.relativePath) ? (
+        <BlockedDraftNotice
+          key={projectFileOperationKey(persistence.target)}
+          persistence={persistence}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function BlockedDraftNotice({ persistence }: { persistence: MarkdownPersistenceLease }) {
+  const [copies, setCopies] = useState<BlockedSourceCopy[]>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only a released window lock allows reading a persisted copy
+  useEffect(() => {
+    let current = true;
+    void readBlockedDrafts(persistence.target).then((value) => {
+      if (current) setCopies(value);
+    });
+    return () => {
+      current = false;
+    };
+  }, [persistence]);
+  return copies.map((copy) => (
+    <BlockedDraftReview
+      key={copy.key}
+      copy={copy}
+      persistence={persistence}
+      onDiscard={() => {
+        if (discardBlockedDraft(copy)) setCopies((all) => all.filter((item) => item !== copy));
+      }}
+    />
+  ));
+}
+
+function BlockedDraftReview({
+  persistence,
+  copy,
+  onDiscard,
+}: {
+  persistence: MarkdownPersistenceLease;
+  copy: BlockedSourceCopy;
+  onDiscard: () => void;
+}) {
+  const gt = useGT();
+  const [reviewing, setReviewing] = useState(false);
+  const snapshot = useSyncExternalStore(persistence.subscribe, persistence.getSnapshot);
+  return (
+    <FileNotice info label={gt`Earlier edits available`}>
+      <FileVersionReview
+        open={reviewing}
+        onOpenChange={setReviewing}
+        draft={snapshot.draftSource}
+        other={copy.source}
+        otherLabel={gt`Earlier version`}
+      >
+        <Button size="xs" variant="ghost" onClick={onDiscard}>
+          <T>Discard</T>
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => saveTextCopy(persistence.target.relativePath, copy.source)}
+        >
+          <T>Save a copy</T>
+        </Button>
+      </FileVersionReview>
+    </FileNotice>
+  );
+}
+
+function PersistenceNotice({
   persistence,
   refreshCopy: givenRefreshCopy,
   missingFileChoices = NO_MISSING_FILE_CHOICES,
@@ -103,6 +185,7 @@ export function ScientMarkdownPersistenceNotice({
           : "refresh"
         : // Unsaved text with no recovery copy behind it: said once, until copies resume.
           recoveryStatus !== null &&
+            !persistence.hasBlockedDraft?.() &&
             snapshot.pending &&
             !snapshot.restoredDraft &&
             snapshot.recoverySource === null
