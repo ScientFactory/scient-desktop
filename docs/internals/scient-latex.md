@@ -818,7 +818,10 @@ SHA-256 before compiling, validates the source version contract, strips POSIX
 binaries, runs a version smoke test, and writes a
 per-file SHA-256/size provenance receipt beside both licenses. Desktop and
 remote-server builds re-verify that receipt and target before copying it. The
-server resolves only a receipt-verified bundled path; production never falls
+staging script makes the CLI report each inverse result's own input filename.
+Its receipt records that capability. Older verified helpers can still resolve
+single-result clicks, and the server declines multiple results from them.
+The server resolves only a receipt-verified bundled path; production never falls
 back to an arbitrary `synctex` on `PATH`. Windows ships its native helper as a
 desktop resource and Linux x64 inside the WSL server sidecar. Remote server
 assets carry every released platform key.
@@ -856,8 +859,11 @@ changes, so a delayed answer cannot reveal coordinates from an older source.
 
 Inverse search starts with a plain PDF double-click while Split is open;
 ordinary clicks retain PDF selection behavior. The reader preserves native selection, converts the pointer's
-page position back to top-left big points, asks `synctex edit`, and selects the
-first returned candidate whose input is contained in the workspace. Source-only
+page position back to top-left big points and asks `synctex edit` for candidates.
+The server ignores paths outside the workspace. It uses the first location when
+all in-workspace candidates resolve to one verified source file. If they span
+multiple files or the only target is auxiliary input such as a style file, it
+declines the jump and keeps the current document open. Source-only
 and PDF-only modes never switch layout implicitly. The result carries the compiled
 target source revision. The source pane waits for authoritative target loading and
 session admission before revealing its reported line, and refuses changed, pending,
