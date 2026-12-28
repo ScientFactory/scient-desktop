@@ -172,6 +172,9 @@ function CellEditor(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/set-state-in-effect -- puts what was just rendered where the grid, which paints by itself, has its cells
   useLayoutEffect(() => place());
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the canvas needs the live edit even before the first keystroke in F2 mode
+  useLayoutEffect(() => typing && grid.keepEditing(boxOf(typing.at)), [grid, typing]);
+
   const begin = useEffectEvent((next: Typing, text?: string) => {
     const field = input.current;
     if (!field) return;

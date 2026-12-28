@@ -394,6 +394,7 @@ function SpreadsheetGrid(props: {
     let chartWidth = layout.chartWidth;
     let chartHeight = layout.chartHeight;
     // SCIENT-FORK:START
+    let editedCell: CellRange | undefined;
     let used = layout.used;
     let stale = false; // The cells changed since they were painted.
     // SCIENT-FORK:END
@@ -443,16 +444,19 @@ function SpreadsheetGrid(props: {
       });
     };
     const resizeArea = () => {
-      const width = Math.min(
-        (end?.x ?? Infinity) + (painted?.frame.frozen.width ?? 0),
-        Math.max(info.contentWidth, chartWidth, reachX, left + root.clientWidth) + root.clientWidth,
-      );
+      // SCIENT-FORK:START — Keep the trailing viewport in CSS. A large expansion can
+      // otherwise clamp scrollLeft before the resize observer sees the new width.
+      const width = Math.max(info.contentWidth, chartWidth, reachX, left + root.clientWidth);
+      space.style.width = `calc(${headers.width + width}px + 100%)`;
+      space.style.maxWidth = end
+        ? `${headers.width + end.x + (painted?.frame.frozen.width ?? 0)}px`
+        : "";
+      // SCIENT-FORK:END
       const height = Math.min(
         (end?.y ?? Infinity) + (painted?.frame.frozen.height ?? 0),
         Math.max(info.contentHeight, chartHeight, reachY, top + root.clientHeight) +
           root.clientHeight,
       );
-      space.style.width = `${headers.width + width}px`;
       space.style.height = `${headers.height + height}px`;
     };
     const paint = () => {
@@ -461,13 +465,53 @@ function SpreadsheetGrid(props: {
       const height = root.clientHeight;
       const size = { width: width - headers.width, height: height - headers.height };
       if (size.width <= 0 || size.height <= 0) return;
+      // SCIENT-FORK:START — Only follow an edit that was on screen before narrowing.
+      // The selection can be far away if the user has scrolled to read other cells.
+      if (
+        editedCell &&
+        grid &&
+        width < target.clientWidth &&
+        root.scrollLeft === drawn.x &&
+        root.scrollTop === drawn.y &&
+        editedCell.left >= frozen.cols
+      ) {
+        const cell = rangeRect(grid, editedCell);
+        const pane = painted?.frame.frozen.width ?? 0;
+        if (
+          cell &&
+          cell.x < target.clientWidth - headers.width &&
+          cell.y < target.clientHeight - headers.height &&
+          cell.y + cell.h > 0 &&
+          cell.x > pane
+        ) {
+          // Leave the beginning of a cell wider than the available space in view.
+          const by = Math.min(cell.x - pane, cell.x + cell.w + 1 - size.width);
+          if (by > 0) root.scrollLeft += by;
+        }
+      }
+      // SCIENT-FORK:END
       columns.style.width = `${size.width}px`;
       rows.style.height = `${size.height}px`;
       left = root.scrollLeft;
       top = root.scrollTop;
       resizeArea();
       const viewport = { x: left, y: top, ...size };
-      drawn = painted ? cachedViewport(painted.frame.viewport, viewport) : viewport;
+      // SCIENT-FORK:START — Clamp a scroll to the bitmap, but keep a stationary
+      // origin when only the newly exposed strip needs a fresh frame. The worker
+      // may still hold the original wide frame after a quick shrink and reversal.
+      const frame = painted?.frame.viewport;
+      const cached = frame ? cachedViewport(frame, viewport) : viewport;
+      drawn = {
+        x:
+          frame && drawn.x === left && frame.x <= left && left < frame.x + frame.width
+            ? left
+            : cached.x,
+        y:
+          frame && drawn.y === top && frame.y <= top && top < frame.y + frame.height
+            ? top
+            : cached.y,
+      };
+      // SCIENT-FORK:END
       const input: SheetFrameRequest = {
         sheet,
         x: left,
@@ -482,8 +526,8 @@ function SpreadsheetGrid(props: {
         !painted ||
         requested === "" ||
         stale || // SCIENT-FORK
-        drawn.x !== left ||
-        drawn.y !== top ||
+        cached.x !== left || // SCIENT-FORK: request the missing strip even while holding the origin.
+        cached.y !== top ||
         painted.request.width !== size.width ||
         painted.request.height !== size.height ||
         painted.request.ratio !== ratio;
@@ -1012,7 +1056,14 @@ function SpreadsheetGrid(props: {
     root.addEventListener("lostpointercapture", cancel);
     root.addEventListener("pointerleave", leave);
     root.addEventListener("contextmenu", contextMenu); // SCIENT-FORK
-    const unobserve = observeResize(root, schedule);
+    // SCIENT-FORK: Keep the canvas and the edit in sync with the panel before paint.
+    const unobserve = observeResize(root, () => {
+      if (target.clientWidth === root.clientWidth && target.clientHeight === root.clientHeight)
+        return;
+      cancelAnimationFrame(raf);
+      raf = 0;
+      paint();
+    });
     window.addEventListener("resize", schedule);
     resizeArea();
     root.scrollTo({ left, top });
@@ -1079,6 +1130,12 @@ function SpreadsheetGrid(props: {
         end = undefined;
         read();
         schedule();
+      },
+      keepEditing: (cell) => {
+        editedCell = coverMerges(cell, layout.merges);
+        return () => {
+          editedCell = undefined;
+        };
       },
       watch: (drawn) => {
         painting.add(drawn);

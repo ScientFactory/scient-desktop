@@ -27,6 +27,8 @@ export interface SheetGridHandle {
   step(down: number, across: number): void;
   /** Draws the cells again after they changed, without losing the place. */
   refresh(layout: SheetLayout): void;
+  /** Keep a visible edit on screen when the grid narrows, until the edit ends. */
+  keepEditing(cell: CellRange): () => void;
   /** Calls `drawn` each time the grid paints. */
   watch(drawn: () => void): () => void;
 }
