@@ -470,7 +470,9 @@ const outcomeNotice = (
     case "linked": {
       const label = outcome.linkedLabel ?? target;
       return {
-        text: `The user linked ${label} with ${outcome.linkedAccess} access. Pass environmentId ${outcome.linkedEnvironmentId} to act there: to run a task there and report back in this conversation, use delegate_task with target.environmentId ${outcome.linkedEnvironmentId}. Use t3_thread_handoff only when the user asks to move this conversation there.`,
+        // SCIENT-FORK:START — Scient MCP tool names.
+        text: `The user linked ${label} with ${outcome.linkedAccess} access. Pass environmentId ${outcome.linkedEnvironmentId} to act there: to run a task there and report back in this conversation, use delegate_task with target.environmentId ${outcome.linkedEnvironmentId}. Use scient_thread_handoff only when the user asks to move this conversation there.`,
+        // SCIENT-FORK:END
         notification: {
           source: { kind: "background_task" },
           outcome: "completed",
