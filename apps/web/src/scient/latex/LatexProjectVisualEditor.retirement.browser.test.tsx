@@ -794,6 +794,104 @@ describe("retiring the project's recovery copy", () => {
     await expectRetiredAfterWrite(record);
   });
 
+  it.each(["single file", "included file"])(
+    "advances a second view's checkpoint to the newer edit in a %s",
+    async (kind) => {
+      await using fixture = await setup();
+      const withChapter = kind === "included file";
+      disk.set(path, {
+        source: tex(
+          withChapter ? `${"Unchanged root. ".repeat(30)}\n\n\\input{chapter}` : "Original.",
+        ),
+        revision: "r1",
+      });
+      if (withChapter) disk.set("chapter.tex", { source: "Original.", revision: "c1" });
+      const chapter = withChapter ? acquire("chapter.tex") : null;
+      const firstView = await openRoot(fixture);
+      await settle(20);
+      const edit = (from: string, to: string) => {
+        const props = visual.props!;
+        const outcome = expectAccepted(replaceVisualText(props.source, from, to));
+        props.projectRecovery!.checkpoint(outcome.snapshot);
+        return outcome.snapshot.source;
+      };
+      const expectCopy = (source: string, chapterSource: string) => {
+        const stored = readPersistedVisualDraft(KEY);
+        if (withChapter) {
+          expect(stored).toMatchObject({
+            source: null,
+            files: [{ path: "chapter.tex", source: chapterSource }],
+          });
+        } else expect(stored?.source).toBe(source);
+      };
+      const first = await act(() => edit("Original.", "First draft."));
+      expect(flushVisualDraft(KEY)).toBe(true);
+      expectCopy(first, "First draft.");
+      const latest = await act(() => edit("First draft.", "Latest draft."));
+      expectCopy(first, "First draft.");
+
+      await mount(fixture, <Surface lease={acquire(path)} />);
+      const reopened = visual.props!;
+      expect(reopened.source).toBe(latest);
+      expect(
+        readStartupRecovery(KEY, { source: reopened.source, project: reopened.projectRecovery! })
+          .recovery,
+      ).toBeNull();
+      expectCopy(latest, "Latest draft.");
+      await act(() => save(chapter ?? firstView));
+    },
+  );
+
+  it("recovers a detached chapter even when its replacement starts with identical text", async () => {
+    await using fixture = await setup();
+    const rootSource = tex(`${"Unchanged introduction. ".repeat(20)}\n\n\\input{a}`);
+    disk.set(path, { source: rootSource, revision: "r1" });
+    disk.set("a.tex", { source: "Original chapter.", revision: "a1" });
+    disk.set("b.tex", { source: "Shared chapter.", revision: "b1" });
+    acquire("a.tex");
+    const root = await openRoot(fixture);
+    await settle(20);
+    const edit = (from: string, to: string) => {
+      const props = visual.props!;
+      const outcome = expectAccepted(replaceVisualText(props.source, from, to));
+      props.projectRecovery!.checkpoint(outcome.snapshot);
+      return outcome.snapshot.source;
+    };
+    const first = await act(() => edit("Original chapter.", "Shared chapter."));
+    expect(flushVisualDraft(KEY)).toBe(true);
+    const detached = readPersistedVisualDraft(KEY);
+    expect(detached).toMatchObject({
+      source: null,
+      files: [{ path: "a.tex", source: "Shared chapter." }],
+    });
+
+    await act(() => {
+      expect(
+        root.change(rootSource.replace("\\input{a}", "\\input{b}"), root.getSnapshot().editVersion),
+      ).toBe(true);
+    });
+    await settle(20);
+    expect(visual.props!.source).toBe(first);
+    const latest = await act(() => edit("Shared chapter.", "New chapter draft."));
+    expect(flushVisualDraft(KEY)).toBe(false);
+    expect(readPersistedVisualDraft(KEY)).toEqual(detached);
+
+    const reopened = visual.props!;
+    expect(reopened.source).toBe(latest);
+    expect(
+      readStartupRecovery(KEY, { source: latest, project: reopened.projectRecovery! }).recovery,
+    ).toMatchObject({ source: null, text: "% a.tex\nShared chapter.", parked: true });
+    const replacement = readPersistedVisualDraft(KEY);
+    expect(replacement?.baseRevision).toContain("b.tex");
+    if (replacement?.source === null) {
+      expect(replacement.files).toContainEqual({
+        path: "b.tex",
+        source: "New chapter draft.",
+        baseRevision: "b1",
+      });
+    } else expect(replacement?.source).toBe(latest);
+  });
+
   it("keeps it when an included file returns while its session has unsaved work", async () => {
     await using fixture = await setup();
 

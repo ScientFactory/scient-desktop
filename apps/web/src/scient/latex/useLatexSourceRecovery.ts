@@ -38,13 +38,27 @@ export function useLatexSourceRecovery(
       recovery: readStartupRecovery(key, { source: previous.draftSource }).recovery,
     });
     let ownDraft: { source: string; baseRevision: string } | null = null;
-    const checkpoint = () => {
+    const checkpoint = (previousSource: string) => {
       const snapshot = lease.getSnapshot();
-      if (!snapshot.pending || snapshot.draftSource === snapshot.baselineSource) return;
+      // Undo can return to the disk text while a different version is being
+      // published. That undo is still an unsaved edit if the write lands.
+      if (!snapshot.pending) return;
+      if (
+        snapshot.draftSource === snapshot.baselineSource &&
+        (snapshot.publicationSource === null || snapshot.publicationSource === snapshot.draftSource)
+      ) {
+        return;
+      }
       ownDraft = { source: snapshot.draftSource, baseRevision: snapshot.baselineRevision };
-      checkpointVisualDraft(key, snapshot.draftSource, snapshot.baselineRevision);
+      checkpointVisualDraft(
+        key,
+        ownDraft.source,
+        ownDraft.baseRevision,
+        undefined,
+        snapshot.conflict ? undefined : { source: previousSource },
+      );
     };
-    checkpoint();
+    checkpoint(previous.draftSource);
     const stop = lease.subscribe(() => {
       const next = lease.getSnapshot();
       const before = previous;
@@ -54,7 +68,7 @@ export function useLatexSourceRecovery(
         if (ownDraft?.source === next.baselineSource) ownDraft = null;
         if (!next.pending) setStorageFailed(false);
       }
-      if (next.pending && next.draftSource !== before.draftSource) checkpoint();
+      if (next.pending && next.draftSource !== before.draftSource) checkpoint(before.draftSource);
       else if (!next.pending && ownDraft !== null) {
         // Acknowledgement, undo to disk, or an explicit choice of disk retires
         // only the accepted draft observed by this subscriber.
