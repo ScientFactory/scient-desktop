@@ -36,6 +36,7 @@ export interface LatexVisualSourceReveal {
 /** What the file in the pane says about its saving. A paper's choice is made where it is open. */
 export function LinkedSourceNotice(props: {
   lease: MarkdownPersistenceLease;
+  returnToSource?: () => boolean;
   onOpenFile: (path: string) => void;
 }) {
   const gt = useGT();
@@ -44,7 +45,7 @@ export function LinkedSourceNotice(props: {
   const path = lease.target.relativePath;
   return (
     <>
-      <ScientMarkdownPersistenceNotice persistence={lease} />
+      <ScientMarkdownPersistenceNotice persistence={lease} returnToSource={props.returnToSource} />
       {conflict && isLatexManuscript(path) ? (
         <FileNotice info label={gt`File changed on disk`}>
           <Button size="xs" variant="outline" onClick={() => props.onOpenFile(path)}>
@@ -72,6 +73,7 @@ export function LatexVisualSourcePane(
     | "isReplaying"
     | "nativeHistoryGeneration"
   > & {
+    returnToSource: () => boolean;
     reveal: LatexVisualSourceReveal;
     onNavigateVisual?: ((source: string, line: number) => void) | undefined;
     /** Opens a citation's source on Command-click (Control-click); null when it cannot. */
@@ -84,7 +86,7 @@ export function LatexVisualSourcePane(
   },
 ) {
   const gt = useGT();
-  const { citationOpener, onOpenFile, ...surfaceProps } = props;
+  const { citationOpener, onOpenFile, returnToSource, ...surfaceProps } = props;
   const { environmentId, cwd, reveal } = props;
   const query = useProjectFileQuery(environmentId, cwd, reveal.path);
   const target = { environmentId, cwd, relativePath: reveal.path };
@@ -192,7 +194,9 @@ export function LatexVisualSourcePane(
           props.onNavigateVisual?.(currentSource, position.line);
       }}
     >
-      {lease && onOpenFile ? <LinkedSourceNotice lease={lease} onOpenFile={onOpenFile} /> : null}
+      {lease && onOpenFile ? (
+        <LinkedSourceNotice lease={lease} onOpenFile={onOpenFile} returnToSource={returnToSource} />
+      ) : null}
       {lease ? (
         <MarkdownSourceSurface
           {...surfaceProps}

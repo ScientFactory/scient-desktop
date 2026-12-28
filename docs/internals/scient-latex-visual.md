@@ -480,7 +480,12 @@ external revision, local edit version and draft text again before applying
 a choice. The shared save notice handles `.bib` conflicts. Comparing versions
 preserves the Source caret. Choosing a version restores focus to the last
 editor used if it is still visible. Source must show the file under review,
-including in Split. An untouched Visual view receives no caret. When disk
+including in Split. When there is no caret to restore, focus moves to the
+active LaTeX view button so typing cannot change the title or another chapter.
+A bibliography returns to its Source caret before the comparison closes, so
+workspace focus recovery cannot send the first keys to the review button.
+Typing while the disk check is pending preserves the new text and requires
+a fresh comparison. When disk
 wins, Source drops the discarded native undo history and maps the caret
 through the replacement. If changed lines cannot be paired, a single caret
 inside the replacement returns to its start. Startup recovery and Overleaf

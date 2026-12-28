@@ -1135,6 +1135,11 @@ describe("the LaTeX surface on a document session", () => {
     await userEvent.click(page.getByRole("button", { name: /Save my draft over/ }));
     expect(lease.getSnapshot().conflict).toBeNull();
     expect(focus).not.toHaveBeenCalled();
+    await expect
+      .element(
+        page.getByRole("group", { name: "Document view" }).getByRole("button", { name: "Visual" }),
+      )
+      .toHaveFocus();
   });
 
   it.each(["source", "split"] as const)(
@@ -1177,6 +1182,8 @@ describe("the LaTeX surface on a document session", () => {
         if (keep) expect(source).toBe(mine.replace("%mine", "%mine next"));
         else expect(source).toBe(theirs.replace("{article}", "{article} next"));
       }
+      // Finish the last write before the next scenario reuses the disk.
+      await save();
     },
   );
 

@@ -1,3 +1,4 @@
+import { createWorkspaceFocusController } from "~/lib/workspaceFocus";
 import { render } from "../../../../test/render";
 import "../../../index.css";
 
@@ -147,6 +148,7 @@ it("returns to the bibliography caret through the review popover", async () => {
   };
   const original = "@article{one,\r\n title={Paper},\r\n}";
   let disk = { source: original, revision: "initial" };
+  let reading: Promise<void> | undefined;
   const registry = new MarkdownPersistenceRegistry({
     checkpointStore: createTestCheckpointStore(),
     reconcile: () => keepBothVersions,
@@ -157,7 +159,10 @@ it("returns to the bibliography caret through the review popover", async () => {
         disk = { source: intent.source, revision: disk.revision + "!" };
         return { revision: disk.revision };
       },
-      read: async () => disk,
+      read: async () => {
+        await reading;
+        return disk;
+      },
       classifyFailure: () => "conflict",
       subscribe: () => () => {},
       project: () => {},
@@ -171,9 +176,15 @@ it("returns to the bibliography caret through the review popover", async () => {
     truncated: false,
   })!;
   using _lease = { [Symbol.dispose]: () => lease.release() };
+  const controller = createWorkspaceFocusController(document);
+  using _focus = { [Symbol.dispose]: () => controller.dispose() };
   let editor: FileEditor | null = null;
   await using _screen = await render(
-    <div style={{ display: "flex", flexDirection: "column", width: 800, height: 500 }}>
+    <div
+      data-workspace-area="panel"
+      tabIndex={-1}
+      style={{ display: "flex", flexDirection: "column", width: 800, height: 500 }}
+    >
       <ScientMarkdownPersistenceNotice
         persistence={lease}
         returnToSource={() => focusSourceCaret(editor)}
@@ -202,8 +213,22 @@ it("returns to the bibliography caret through the review popover", async () => {
   await userEvent.keyboard(" mine");
   disk = { source: original.replace("Paper", "Other"), revision: "outside" };
   await lease.refresh();
-  await userEvent.click(page.getByRole("button", { name: "Review changes" }));
-  await userEvent.click(page.getByRole("button", { name: "Keep my draft" }));
+  const choose = async (name: string) => {
+    await userEvent.click(page.getByRole("button", { name: "Review changes" }));
+    // Hold the disk read past the workspace's next-frame focus recovery.
+    const gate = Promise.withResolvers<void>();
+    reading = gate.promise;
+    try {
+      await userEvent.click(page.getByRole("button", { name }));
+      // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- the workspace can steal focus on the next frame without emitting a completion event.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(document.activeElement?.tagName).toBe("DIFFS-CONTAINER");
+    } finally {
+      gate.resolve();
+    }
+    await expect.poll(() => lease.getSnapshot().conflict).toBeNull();
+  };
+  await choose("Keep my draft");
   await userEvent.keyboard(" next");
   expect(await lease.flushNow()).toBe(true);
   expect(disk.source).toBe(original.replace("one,", "one, mine next"));
@@ -211,8 +236,7 @@ it("returns to the bibliography caret through the review popover", async () => {
   const theirs = disk.source.replace("Paper", "Other");
   disk = { source: theirs, revision: "next" };
   await lease.refresh();
-  await userEvent.click(page.getByRole("button", { name: "Review changes" }));
-  await userEvent.click(page.getByRole("button", { name: "Use the file" }));
+  await choose("Use the file");
   await userEvent.keyboard(" kept");
   expect(await lease.flushNow()).toBe(true);
   expect(disk.source).toBe(theirs.replace("next", "next kept"));

@@ -273,6 +273,7 @@ const EMPTY_BINDING_CHANGES_ATOM = Atom.make(
 ).pipe(Atom.withLabel("scient-latex-binding-changes:empty"));
 
 interface LatexSyncNotice {
+  readonly reviewAgain?: boolean;
   readonly label: string;
   readonly message: string;
 }
@@ -2804,7 +2805,9 @@ function LatexSurface(
                       localVisualDraftRef.current
                     )
                       return;
-                    // Restore the existing caret before the choice removes its own button.
+                    // Without a caret in this file, removing the focused button can
+                    // redirect the next keystroke to the title or another chapter.
+                    const content = containerRef.current;
                     if (showVisual && lastEditor.current === "visual") {
                       focusProse.current?.();
                     } else if (
@@ -2814,15 +2817,23 @@ function LatexSurface(
                     ) {
                       focusSourceCaret(sourceEditor.current);
                     }
-                    if (
-                      !(await (choice === "disk"
-                        ? persistence.resolveWithDisk(revision)
-                        : persistence.resolveWithLocal(revision)))
-                    )
+                    if (!content?.contains(content.ownerDocument.activeElement)) {
+                      surfaceRef.current
+                        ?.querySelector<HTMLElement>(`${VIEW_SWITCH} [aria-pressed="true"]`)
+                        ?.focus({ preventScroll: true });
+                    }
+                    const applied = await (choice === "disk"
+                      ? persistence.resolveWithDisk(revision)
+                      : persistence.resolveWithLocal(revision));
+                    if (applied) {
+                      setSyncNotice((notice) => (notice?.reviewAgain ? null : notice));
+                    } else {
                       setSyncNotice({
+                        reviewAgain: true,
                         label: gt`Review again`,
                         message: gt`The compared versions could not be applied. Check both files again.`,
                       });
+                    }
                   }}
                 >
                   {choice === "local"
@@ -2976,6 +2987,7 @@ function LatexSurface(
           >
             {linkedSourcePane ? (
               <LatexVisualSourcePane
+                returnToSource={() => focusSourceCaret(sourceEditor.current)}
                 onEditorChange={onSourceEditorChange}
                 nativeHistoryGeneration={nativeHistoryGeneration}
                 onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}

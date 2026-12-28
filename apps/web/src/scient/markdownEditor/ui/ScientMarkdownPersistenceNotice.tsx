@@ -73,7 +73,7 @@ export function ScientMarkdownPersistenceNotice({
   readonly missingFileChoices?: ReadonlyArray<string>;
   readonly onOpenFile?: (relativePath: string) => void;
   readonly onReturnToRich?: () => void;
-  readonly returnToSource?: () => boolean;
+  readonly returnToSource?: (() => boolean) | undefined;
 }) {
   const gt = useGT();
   const refreshCopy = givenRefreshCopy ?? {
@@ -340,9 +340,11 @@ function DocumentVersionNotice({
     : elsewhere
       ? gt`Your version was saved.`
       : gt`Earlier edits available`;
-  const chose = useRef(false);
+  const returnedToSource = useRef(false);
   const close = () => {
-    chose.current = restored;
+    // Move focus while the button still exists. Otherwise workspace recovery
+    // can focus the Review trigger before the popover's finalFocus runs.
+    returnedToSource.current = restored && !!returnToSource?.();
     setReviewing(false);
   };
   return (
@@ -363,10 +365,10 @@ function DocumentVersionNotice({
         reviewDocumentId={persistence.documentId}
         open={reviewing}
         onOpenChange={(open) => {
-          chose.current = false;
+          if (open) returnedToSource.current = false;
           setReviewing(open);
         }}
-        finalFocus={() => !chose.current || !returnToSource?.()}
+        finalFocus={() => !returnedToSource.current}
         draft={draft}
         other={other}
         otherLabel={restored ? gt`On disk now` : gt`Earlier version`}
