@@ -26,6 +26,7 @@ import { WindowsPathRegistry, makeWindowsPathReader } from "@t3tools/shared/shel
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 // SCIENT-FORK:START — keep the computer awake while threads work.
 import * as DesktopKeepAwake from "./scient/keepAwake/DesktopKeepAwake.ts";
+import * as BrowserDownloads from "./scient/browser/BrowserDownloads.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient keeps running in the background.
 import * as DesktopBackgroundFacts from "./scient/backgroundRunning/DesktopBackgroundFacts.ts";
@@ -221,6 +222,8 @@ const layerDesktopServerExposure = DesktopServerExposure.layer.pipe(
 );
 
 const layerDesktopPreview = PreviewManager.layer.pipe(
+  // SCIENT-FORK: the manager lists downloads and IPC shows them, from one service.
+  Layer.provideMerge(BrowserDownloads.layer),
   Layer.provideMerge(LoopbackTunnel.layer),
   Layer.provideMerge(DesktopBrowserHost.layer),
   // IPC needs both services on the same BrowserSession.

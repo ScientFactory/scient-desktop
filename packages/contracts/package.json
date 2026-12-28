@@ -88,6 +88,7 @@
     "./scient-managed-tunnel-cap": "./src/scient/managedTunnelCap.ts",
     "./scient/accountRpcs": "./src/scient/accountRpcs.ts",
     "./scient/accounts": "./src/scient/accounts.ts",
+    "./scient/browserDownloads": "./src/scient/browserDownloads.ts",
     "./scient/browserHistoryRpcs": "./src/scient/browserHistoryRpcs.ts",
     "./scient/chatGptDictation": "./src/scient/chatGptDictation.ts",
     "./scient/chunkedAttachmentUpload": "./src/scient/chunkedAttachmentUpload.ts",
