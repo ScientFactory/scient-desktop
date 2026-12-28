@@ -127,7 +127,9 @@ Changed TypeScript lint reported three upstream warnings and no errors.
   passed 58 desktop tests with two skips, 115 server recovery tests with one
   skip, 220 provider and tool tests, 76 PDF tests and 24 web tests.
   The two Codex input tests passed at `4378952572e`. A refused prompt keeps
-  its original sort key unless the user has explicitly moved it. These
+  its original sort key unless the user has explicitly moved it. Another
+  118 tests passed after checking the dialog id and using T3’s free, purgeable
+  and file-backed page counts in the macOS memory fixtures. These
   runs overlap. Paid model evals, real sign-ins, native Windows and Linux
   installations and live mobile devices were not exercised locally.
 
