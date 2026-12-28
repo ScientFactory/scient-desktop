@@ -189,7 +189,7 @@ import {
 // SCIENT-FORK:START — Scient orchestration modules
 import { scientAgentCopy } from "../provider/ScientAgentCopy.ts";
 import {
-  pendingStartInterruptEffect,
+  planPendingStartInterrupt,
   pendingStartOwnerForSettlement,
 } from "./scient-fork/PendingStartInterrupt.ts";
 import { dispatchCheckpointRollbackComplete } from "./scient-fork/CheckpointRollbackCompletion.ts";
@@ -409,6 +409,7 @@ import {
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import {
+  heldByUserStop,
   holdForStop,
   holdsQueueForUser,
   isUserQueueStop,
@@ -4503,20 +4504,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               strategy: activeHandoff.strategy,
               summary: activeHandoff.history?.coverage ?? activeHandoff.summaryText.slice(0, 2_000),
             };
-      // SCIENT-FORK:START — Retry reuses the run ID. Retire the previous attempt's
-      // Stop together with the new start, after the user released the queue.
-      const priorStop =
+      // SCIENT-FORK: retire the old Stop atomically with the queued retry.
+      const retryEvents =
         attempt !== previousAttempt
-          ? yield* projectionStore.getTurnItem({
-              threadId,
-              ownOnly: true,
-              itemId: idAllocator.derive.runSignalTurnItem({
-                runId: queuedRun.id,
-                signal: "interrupt-request",
-              }),
-            })
-          : undefined;
-      // SCIENT-FORK:END
+          ? yield* retireQueuedStop(queuedRun, threadId, rootNodeId, now)
+          : [];
       const executionIdentityEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> =
         reusableCheckpointScope === undefined ||
         attempt !== previousAttempt ||
@@ -4694,21 +4686,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           })),
           ...executionIdentityEvents,
-          // SCIENT-FORK:START — a later failure cannot reuse the retired Stop.
-          ...(priorStop?.type === "run_interrupt_request" && priorStop.status === "completed"
-            ? [
-                {
-                  type: "turn-item.updated" as const,
-                  threadId,
-                  runId: queuedRun.id,
-                  nodeId: rootNodeId,
-                  providerInstanceId: queuedRun.providerInstanceId,
-                  occurredAt: now,
-                  payload: { ...priorStop, status: "cancelled" as const, updatedAt: now },
-                },
-              ]
-            : []),
-          // SCIENT-FORK:END
+          ...retryEvents, // SCIENT-FORK
           {
             type: "provider-thread.updated",
             threadId,
@@ -4971,22 +4949,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? []
         : yield* runsHeldByCompactionRestart(threadId, completed);
     const now = yield* DateTime.now;
-    // SCIENT-FORK:START — Stop means stop: what a Stop held waits for Send or Resume.
-    const userStops = new Set(
-      projection.turnItems.filter(holdsQueueForUser).map((item) => item.runId),
-    );
-    const stoppedSince = (run: OrchestrationV2Run) =>
-      projection.runs.some((candidate) => {
-        // Stop owns these rows even if a later interrupt rewrites the request or a failed start returns to the queue.
-        if (candidate.id === run.queueStoppedByRunId) return candidate.status !== "completed";
-        // Keep the original time rule for older rows and interruptions without a user Stop.
-        return (
-          candidate.status === "interrupted" &&
-          (run.queueStoppedByRunId === undefined || !userStops.has(candidate.id)) &&
-          candidate.completedAt !== null &&
-          DateTime.isGreaterThanOrEqualTo(candidate.completedAt, run.requestedAt)
-        );
-      });
+    // SCIENT-FORK:START — preserve user holds when releasing unattended work.
+    const stoppedSince = heldByUserStop(projection);
     const released = held.filter(
       (run) =>
         (unattended.has(run.userMessageId) && !stoppedSince(run)) || heldByRestart.includes(run.id),
@@ -19644,26 +19608,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
     // SCIENT-FORK:START — resolve a pending receipt through Scient's exact-attempt control.
-    let pendingInterrupt: PendingOrchestrationEffectV2 | undefined;
-    if (providerTurn === undefined) {
-      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
-      if (attempt === undefined) {
-        return yield* new OrchestratorDispatchError({
+    const target =
+      providerTurn ??
+      (yield* planPendingStartInterrupt(
+        {
+          ...interruptScope,
           commandId: command.commandId,
-          commandType: command.type,
-          cause: `Run ${command.runId} has no active attempt to interrupt.`,
-        });
-      }
-      const retained = yield* latestProviderTurn(providerThread.id);
-      pendingInterrupt = pendingStartInterruptEffect({
-        ...interruptScope,
-        ...(retained === undefined ? {} : { retainedTurnId: retained.id }),
+          threadId: command.threadId,
+          runId: run.id,
+          providerSessionId,
+          providerThreadId: providerThread.id,
+        },
+        run.activeAttemptId,
+        projection.attempts,
+        latestProviderTurn(providerThread.id),
+      ));
+    if (target === undefined) {
+      return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
-        threadId: command.threadId,
-        runId: run.id,
-        expectedAttemptId: attempt.id,
-        providerSessionId,
-        providerThreadId: providerThread.id,
+        commandType: command.type,
+        cause: `Run ${command.runId} has no active attempt to interrupt.`,
       });
     }
     // SCIENT-FORK:END
@@ -19679,30 +19643,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.holdQueue !== false) yield* holdQueuedRuns;
     yield* stopRemainingWork();
     // SCIENT-FORK:START — keep the shared Stop plan; only its native control effect differs.
-    if (providerTurn === undefined) {
-      // This session's start may already have been accepted. Only a declined start
-      // can safely target its previous turn; otherwise Stop waits for the new receipt.
-      additionalInterrupts.delete(providerThread.id);
-      // Effects run in order. A missing receipt must not delay other providers' interrupts.
-      yield* Ref.update(effects, (existing) => [
-        ...existing,
-        ...additionalInterrupts.values(),
-        pendingInterrupt!,
-      ]);
+    if ("interrupts" in target) {
+      const interrupts = target.interrupts(additionalInterrupts);
+      yield* Ref.update(effects, (existing) => [...existing, ...interrupts]);
       return cancelledHeldSteer;
     }
     // SCIENT-FORK:END
     yield* Ref.update(effects, (existing) => [
       ...existing,
       {
-        id: `effect:${command.commandId}:provider-turn.interrupt:${providerTurn.id}`,
+        id: `effect:${command.commandId}:provider-turn.interrupt:${target.id}`,
         commandId: command.commandId,
         threadId: command.threadId,
         request: {
           type: "provider-turn.interrupt",
           providerSessionId,
           providerThreadId: providerThread.id,
-          providerTurnId: providerTurn.id,
+          providerTurnId: target.id,
           ...interruptScope,
         },
       } satisfies PendingOrchestrationEffectV2,
@@ -23707,16 +23664,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START terminal-queue-hold
-  const { holdQueueAfterTerminal, holdLatestTerminalBeforePromotion } = makeScientTerminalQueueHold(
-    {
+  const { holdQueueAfterTerminal, holdLatestTerminalBeforePromotion, retireQueuedStop } =
+    makeScientTerminalQueueHold({
       projectionStore,
       eventStore,
       commandReceipts,
       idAllocator,
       nextTurnItemOrdinal,
       writeSystemEvents,
-    },
-  );
+    });
   // SCIENT-FORK:END terminal-queue-hold
 
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =

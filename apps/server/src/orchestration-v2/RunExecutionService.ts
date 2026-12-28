@@ -103,8 +103,12 @@ import { makeRunningForkTextSnapshots } from "./scient-fork/runningForkSource.ts
 import { makeRefusedChildThreads } from "./scient-fork/RefusedChildThreads.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Stop before a receipt handles both accepted and declined starts.
-import * as Cache from "effect/Cache";
-import { ImmediateStartInterrupts } from "./scient-fork/PendingStartInterrupt.ts";
+import {
+  ImmediateStartInterrupts,
+  registerImmediateInterrupt,
+  trackStartInterrupt,
+  terminalAfterStartFailure,
+} from "./scient-fork/PendingStartInterrupt.ts";
 import {
   cancelDeclinedPendingStart,
   settleCancelledStart,
@@ -2747,21 +2751,12 @@ export const layer: Layer.Layer<
                 Effect.retry({ times: 2 }),
                 Effect.exit,
               );
-              const stopped =
-                Exit.isSuccess(ownership) &&
-                !ownership.value &&
-                (yield* (
-                  input.shouldFinalizeRun?.().pipe(Effect.orElseSucceed(() => false)) ??
-                  Effect.succeed(false)
-                )) &&
-                (yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false));
-              const immediate = stopped ? yield* Deferred.make<boolean>() : undefined;
-              // Register before the worker can see the receipt.
-              if (immediate !== undefined)
-                yield* Cache.set(immediateInterrupts, input.attempt.id, {
-                  turnId: startedRootTurn.id,
-                  stopped: immediate,
-                });
+              const immediate = yield* registerImmediateInterrupt(
+                immediateInterrupts,
+                input,
+                startedRootTurn.id,
+                ownership,
+              );
               const stored = yield* ingestDelivered(event, deliveredEvent);
               return { stored, ownership, immediate };
             });
@@ -2793,21 +2788,13 @@ export const layer: Layer.Layer<
                   ...(closeSession ? { requestRuntimeRestart: true } : {}),
                 });
               }).pipe(
-                // The run is already settled, so another Stop cannot reach this turn.
-                (interrupt) =>
-                  immediate === undefined
-                    ? interrupt.pipe(
-                        Effect.retry({ times: 2, schedule: Schedule.spaced("15 seconds") }),
-                      )
-                    : interrupt,
-                // SCIENT-FORK:START — a failed immediate control must leave the durable retry eligible.
-                Effect.onExit((exit) =>
-                  immediate === undefined
-                    ? Effect.void
-                    : Deferred.succeed(immediate, Exit.isSuccess(exit)),
+                // SCIENT-FORK: only settled turns need T3's local retry. Pending Stops retry durably.
+                trackStartInterrupt(
+                  immediateInterrupts,
+                  input.attempt.id,
+                  immediate,
+                  Effect.retry({ times: 2, schedule: Schedule.spaced("15 seconds") }),
                 ),
-                Effect.onError(() => Cache.invalidate(immediateInterrupts, input.attempt.id)),
-                // SCIENT-FORK:END
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
@@ -3155,19 +3142,15 @@ export const layer: Layer.Layer<
                     latestItemOrdinal + 1,
                     receipt?.id,
                   );
-                  // SCIENT-FORK:START — T3 settles Stop before the first receipt. Here it can
-                  // still be pending when the ownership read fails. A confirmed interrupt
-                  // honors that Stop, without hiding a native failure or a refused interrupt.
-                  const stopped =
-                    rootOwnershipReadFailed &&
-                    interrupted &&
-                    (yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false));
                   const settledTerminal = {
-                    ...(terminal ??
-                      (stopped
-                        ? { ...failedTerminal, status: "interrupted" as const, failure: null }
-                        : failedTerminal)),
-                    // SCIENT-FORK:END
+                    // SCIENT-FORK: preserve a confirmed Stop when the ownership read fails.
+                    ...(yield* terminalAfterStartFailure(
+                      input,
+                      rootOwnershipReadFailed,
+                      interrupted,
+                      terminal,
+                      failedTerminal,
+                    )),
                     ...(droppedPrompt ? { promptDropped: true as const } : {}),
                   };
                   const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
