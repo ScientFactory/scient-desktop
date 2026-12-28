@@ -108,6 +108,7 @@ describe("LaTeX selection clipboard", () => {
     String.raw`See \ref{sec:one} now.`,
     "לפני \\ref{sec:one} אחרי.",
     String.raw`50\% \ref{sec:one} \& \#1.`,
+    "$x$ and $y$",
   ])("preserves commands and adjacent selected prose: %s", (source) => {
     expect(latexSelectionClipboard(select(source))).toBe(source);
   });
@@ -180,6 +181,9 @@ describe("whole blocks on the clipboard", () => {
   it("leaves a selection that cuts into a block to the serializer", () => {
     expect(latexSelectedBlocksSource(doc, 2, first - 1, projection, source)).toBeNull();
     expect(latexSelectedBlocksSource(doc, 1, first + 2, projection, source)).toBeNull();
+    const display = document("First.\n\n\\[x+1\\]\n\nLast.");
+    const slice = TextSelection.create(display, 2, 12).content();
+    expect(latexSelectionClipboard(slice)).toBe("irst.\n\n\\[\nx+1\n\\]\n\nLa");
   });
 
   it("never reads blocks against source they were not read from", () => {

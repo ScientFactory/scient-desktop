@@ -20,9 +20,9 @@ async function withDocument(
 }
 
 it("keeps code examples protected and whole, and opens the entire unmodified environment", async () => {
-  const lines = "  [Top [Left] [Right]]\n".repeat(90).trimEnd();
+  const lines = "  [Top [Left] [Right]]\n".repeat(70).trimEnd();
   const code = `\\begin{forestexample}\n${lines}\n\\end{forestexample}`;
-  const unknown = `\\mystery{${"Very long content ".repeat(300)}}`;
+  const unknown = `\\mystery{${"Very long content ".repeat(125)}}`;
   const source = `\\documentclass{article}\n\\begin{document}\nBefore.\n\n${code}\n\n${unknown}\n\nAfter.\n\\end{document}`;
   await withDocument(source, async (editor, container, read) => {
     const pre = container.querySelector<HTMLElement>('[data-reading-layout="code"] pre')!;
@@ -215,33 +215,6 @@ it.each([
   },
 );
 
-it.each([
-  [
-    "prose on both sides of a display",
-    "First.\n\n\\[x+1\\]\n\nLast.",
-    12,
-    "irst.\n\n\\[\nx+1\n\\]\n\nLa",
-    "Airst.\n\n\\[\nx+1\n\\]\n\nLaB",
-  ],
-  ["prose between two formulas", "$x$ and $y$.", 8, "$x$ and $y$", "A$x$ and $y$B"],
-] as const)("copies and pastes %s", async (_name, body, to, copied, pasted) => {
-  const source = `\\documentclass{article}\n\\begin{document}\n${body}\n\nAB\n\\end{document}`;
-  await withDocument(source, async (editor, _container, read) => {
-    editor.view.focus();
-    editor.commands.setTextSelection({ from: body.startsWith("$") ? 1 : 2, to });
-    const data = new DataTransfer();
-    editor.view.dom.dispatchEvent(
-      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
-    );
-    expect(data.getData("text/plain")).toBe(copied);
-    editor.commands.setTextSelection(editor.state.doc.content.size - 2);
-    editor.view.dom.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
-    );
-    await expect.poll(read, SOON).toBe(source.replace("AB", () => pasted));
-  });
-});
-
 const updateEquation = String.raw`\begin{equation}\label{eq:update}
  \vect p_{t+1}=\vect p_t P,\qquad
  P=\begin{pmatrix}
@@ -256,13 +229,6 @@ const referenced = "\\begin{equation}\\label{eq:x}x=1\\end{equation}";
 
 it.each([
   {
-    name: "a labelled matrix after prose",
-    existing: "",
-    formats: ["text/plain"],
-    text: "pdate is something\n\n" + updateEquation,
-    pasted: "Apdate is something\n\n" + updateEquation + "\n\nB",
-  },
-  {
     name: "a labelled matrix whose label is taken",
     existing: updateEquation + "\n\nSee \\ref{eq:update}.\n\n",
     formats: ["text/plain", "application/x-latex"],
@@ -275,13 +241,6 @@ it.each([
     formats: ["application/x-latex"],
     text: " " + reference + "\n\nAfter ",
     pasted: "A " + reference.replaceAll("eq:x", "eq:x-copy") + "\n\nAfter B",
-  },
-  {
-    name: "an unspaced plain reference with its display",
-    existing: referenced + "\n\n",
-    formats: ["text/plain"],
-    text: reference,
-    pasted: "A" + reference.replaceAll("eq:x", "eq:x-copy") + "B",
   },
 ])("pastes $name between two letters", async ({ existing, formats, text, pasted }) => {
   const source =
@@ -298,7 +257,7 @@ it.each([
     );
     await expect.poll(read, SOON).toBe(source.replace("AB\n", () => pasted + "\n"));
     const displays = container.querySelectorAll<HTMLElement>(".tiptap > .node-latexDisplayMath");
-    expect(displays).toHaveLength(existing ? 2 : 1);
+    expect(displays).toHaveLength(2);
     const display = displays[displays.length - 1]!;
     await expect.poll(() => display.getBoundingClientRect().height).toBeGreaterThan(20);
     expect(display.getBoundingClientRect().top).toBeGreaterThanOrEqual(

@@ -89,9 +89,17 @@ it.each<{
       if (block === 0) n.content![0]!.text = value;
       else n.content![1]!.attrs!.tex = value;
     });
-    const untouched = doc.blocks[1]!.source;
+    const before = doc;
     doc = check(doc, submitted ? structuredClone(content) : content, expected);
-    expect(doc.blocks[1]!.source).toBe(untouched);
+    expect(doc.blocks[1]!.source).toBe(before.blocks[1]!.source);
+    if (block === 2 && !submitted) {
+      // A longer denominator moves the following block without rebuilding its node.
+      expect(doc.blocks[1]).toBe(before.blocks[1]);
+      expect(doc.blocks[3]!.node).toBe(before.blocks[3]!.node);
+      expect(doc.blocks[3]!.from).toBe(
+        before.blocks[3]!.from + expected.length - before.source.length,
+      );
+    }
   }
 });
 it("reads splits, joins and empty paragraphs as a fresh reader does", () => {

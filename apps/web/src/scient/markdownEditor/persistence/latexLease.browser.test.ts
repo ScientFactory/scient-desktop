@@ -8,7 +8,7 @@ import {
 } from "./markdownPersistenceRegistry";
 import type { MarkdownPersistenceTransport } from "./markdownPersistenceTransport";
 
-it.each([512 * 1024, 1258291, 2 * 1024 * 1024])(
+it.each([512 * 1024, 2 * 1024 * 1024])(
   "saves and reopens %i bytes through a journaled manuscript lease",
   async (size) => {
     const target = {

@@ -146,19 +146,16 @@ it.each([
 // macro is either one unit or has an adapter that reads what is on screen.
 it("writes what is typed into every built-in macro the caret can enter", () => {
   // A field knows its macros only once it is mounted.
-  const mounted = new MathfieldElement();
-  document.body.append(mounted);
-  const names = Object.entries(mounted.macros)
-    .filter(([, macro]) => typeof macro === "object" && "args" in macro && macro.args === 1)
-    .map(([name]) => name);
-  mounted.remove();
-  const editable: string[] = [];
-  for (const name of names) {
-    const math = new MathfieldElement();
-    document.body.append(math);
-    const editing = installMathMacroEditing(math);
-    try {
-      math.macros = lockedMathMacros(math.macros);
+  const math = new MathfieldElement();
+  document.body.append(math);
+  const editing = installMathMacroEditing(math);
+  try {
+    const names = Object.entries(math.macros)
+      .filter(([, macro]) => typeof macro === "object" && "args" in macro && macro.args === 1)
+      .map(([name]) => name);
+    math.macros = lockedMathMacros(math.macros);
+    const editable: string[] = [];
+    for (const name of names) {
       math.value = `\\${name}{x}`;
       editing.refresh();
       const { atoms } = (
@@ -173,12 +170,12 @@ it("writes what is typed into every built-in macro the caret can enter", () => {
       math.position = atoms.findIndex((atom) => atom.command === "x");
       math.insert("7");
       expect(math.value).toBe(`\\${name}{x7}`);
-    } finally {
-      editing.dispose();
-      math.remove();
     }
+    expect(names).toContain("ket");
+    expect(editable).toContain("Ket");
+    expect(editable).not.toContain("ket");
+  } finally {
+    editing.dispose();
+    math.remove();
   }
-  expect(names).toContain("ket");
-  expect(editable).toContain("Ket");
-  expect(editable).not.toContain("ket");
 });

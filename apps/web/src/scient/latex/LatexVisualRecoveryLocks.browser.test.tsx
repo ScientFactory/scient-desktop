@@ -18,7 +18,11 @@ import { createVisualTypingJournal } from "./visualTypingJournal";
 import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
 import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import {
+  readMountedLatexVisualTestEditor,
+  stubLatexReadingFonts,
+  useLatexVisualTestOwner,
+} from "./latexVisualTestOwner";
 import {
   checkpointVisualDraft,
   clearVisualDraft,
@@ -129,6 +133,7 @@ it("requires a new comparison before choosing after an outside revision", async 
 
 it("never lets recovered work write over a locked piece or a definition", async () => {
   await using stack = new AsyncDisposableStack();
+  stack.defer(stubLatexReadingFonts());
   localStorage.clear();
   clearVisualDraft(KEY);
   mocks.readScientSources.mockReset().mockResolvedValue({
@@ -186,6 +191,7 @@ it.each(["available", "full"])(
   "adopts a peer's accepted checkpoint with %s storage",
   async (storage) => {
     await using stack = new AsyncDisposableStack();
+    stack.defer(stubLatexReadingFonts());
     localStorage.clear();
     clearVisualDraft(KEY);
     stack.defer(() => {
@@ -229,6 +235,7 @@ it.each(["available", "full"])(
 
 /** Opens the editor over a two-paragraph, formatted journal the full synchronous store cannot take. */
 async function openRetained(stack: AsyncDisposableStack, earlierSave = false) {
+  stack.defer(stubLatexReadingFonts());
   localStorage.clear();
   clearVisualDraft(KEY);
   stack.defer(async () => {
@@ -370,6 +377,7 @@ it("acts on a retained journal once, however often its actions are pressed", asy
 
 /** Types into a document and closes it once the typing is stored, before its source is published. */
 async function closeWhileTyping(stack: AsyncDisposableStack, beforeAccepted: Promise<void>) {
+  stack.defer(stubLatexReadingFonts());
   localStorage.clear();
   clearVisualDraft(KEY);
   stack.defer(() => {

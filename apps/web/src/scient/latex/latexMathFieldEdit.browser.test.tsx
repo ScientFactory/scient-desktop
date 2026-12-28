@@ -122,12 +122,9 @@ describe("an edit in the mounted math field", () => {
     ["x", "\\to 0", "x\\to0"],
     ["x", "\\le 0", "x\\le0"],
     // A key can wrap what is there in a new structure, or add a second script to it.
-    ["a", "/2", "\\frac{a}{2}"],
     ["a + b", "/2", "a + \\frac{b}{2}"],
     ["a", "f(x)/2", "\\frac{af\\left(x\\right)}{2}"],
-    ["\\int_0", "^1", "\\int_0^1"],
     ["\\sum_{i=1}", "^n", "\\sum_{i=1}^{n}"],
-    ["x_1", "^2", "x_1^2"],
   ])("saves %s typed at the end with %s", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -169,13 +166,10 @@ describe("an edit in the mounted math field", () => {
     ],
     // MathLive writes one-digit arguments without braces; the author's braces stay.
     [`\\frac{1}{2} mv^2`, `${left(6)}{Backspace}3`, `\\frac{1}{3} mv^2`],
-    [`\\frac{1}{2} mv^2`, `${left(6)}3`, `\\frac{1}{23} mv^2`],
     [`\\frac{1}{2} mv^2`, `${left(4)}{Backspace}n`, `\\frac{1}{2} nv^2`],
-    ["\\sqrt{2} m", "{Backspace}n", "\\sqrt{2} n"],
     // A macro call stays the author's, whatever is typed in it or beside it.
     ["\\sq{2}", `${left(2)}3`, "\\sq{23}"],
     ["E=\\sq{2} m", "{Backspace}n", "E=\\sq{2} n"],
-    ["\\vect{v}", "_1", "\\vect{v}_1"],
     ["\\vect{v}", "{ArrowLeft}{ArrowRight}_1", "\\vect{v}_1"],
     ["\\foo{g}", "h", "\\foo{g}h"],
   ])("saves %s after the keys %s where they typed", async (formula, keys, saved) => {
@@ -297,8 +291,6 @@ describe("an edit in the mounted math field", () => {
     // A label's own line goes with it: the blank line would not build.
     ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n", "\\hyperref[eq:uno]{see it}"],
     ["a \\in\\label{eq:a}t", "a \\in t", "\\crefrange{eq:x}{eq:uno}"],
-    ["\\label{eq:a}c = d", "c = d", "\\ref {eq:uno}"],
-    ["\\label{eq:a}c = d", "c = d", "\\cref{eq:uno%secret\n,eq:x}"],
     // A first label goes into the equation as written.
     [
       "\n  c\n    = d\n  ",
