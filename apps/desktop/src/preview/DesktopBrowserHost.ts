@@ -209,6 +209,8 @@ interface AttachedTab {
   agentActedAt: number;
   /** When the person last pressed or typed in the page, at this window or through a viewer. */
   personActedAt: number;
+  readonly onMouse: (event: Electron.Event, mouse: Electron.MouseInputEvent) => void;
+  readonly onKey: (event: Electron.Event, input: Electron.Input) => void;
   // SCIENT-FORK:END
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
@@ -1198,6 +1200,10 @@ export const make = Effect.gen(function* () {
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
+    // SCIENT-FORK:START — Downloads from embedded viewers.
+    tab.debuggee.webContents.off("before-mouse-event", tab.onMouse);
+    tab.debuggee.webContents.off("before-input-event", tab.onKey);
+    // SCIENT-FORK:END
     // Input routed to a frame would wait for a detach event the tab no longer hears.
     const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
     tab.frameDetachListeners.clear();
@@ -1228,6 +1234,16 @@ export const make = Effect.gen(function* () {
       agentNavigationUrl: null,
       agentActedAt: Number.NEGATIVE_INFINITY,
       personActedAt: Number.NEGATIVE_INFINITY,
+      // A press in an iframe or Chromium's PDF viewer never reaches the main-frame preload.
+      // The native events also include CDP input. personInput filters the agent's own echo.
+      onMouse: (_event, mouse) => {
+        if (mouse.type === "mouseDown" && (mouse.button === "left" || mouse.button === "middle"))
+          personInput(debuggee.webContents);
+      },
+      onKey: (_event, input) => {
+        if (input.type === "keyDown" && (input.key === "Enter" || input.key === " "))
+          personInput(debuggee.webContents);
+      },
       // SCIENT-FORK:END
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
@@ -1327,6 +1343,10 @@ export const make = Effect.gen(function* () {
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
+    // SCIENT-FORK:START — Downloads from embedded viewers.
+    debuggee.webContents.on("before-mouse-event", tab.onMouse);
+    debuggee.webContents.on("before-input-event", tab.onKey);
+    // SCIENT-FORK:END
     const announce = () => {
       for (const event of announcement(key)) emit(event);
     };

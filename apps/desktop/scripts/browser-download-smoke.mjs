@@ -46,6 +46,16 @@ async function startSite() {
   const held = new Map();
   const server = NodeHttp.createServer((request, response) => {
     const [, kind, name] = request.url.split("/");
+    if (kind === "embedded") {
+      response.setHeader("content-type", "text/html");
+      return response.end(
+        '<a style="position:fixed;inset:0" href="/file/frame.csv" download>Save file</a>',
+      );
+    }
+    if (kind === "viewer") {
+      response.setHeader("content-type", "text/html");
+      return response.end('<iframe style="position:fixed;inset:0" src="/embedded"></iframe>');
+    }
     if (!name) {
       response.setHeader("content-type", "text/html");
       return response.end("<!doctype html><title>Files</title>");
@@ -153,6 +163,8 @@ async function run() {
       );
       return {
         expected,
+        key,
+        webContents,
         click: (path) =>
           webContents.executeJavaScript(
             `Object.assign(document.createElement("a"), { href: ${JSON.stringify(path)} }).click()`,
@@ -230,6 +242,44 @@ async function run() {
           ["report (1).csv", "saved"],
         ],
       );
+
+      phase = "the person's first click in an embedded viewer after agent navigation";
+      const viewer = await openTab("viewer");
+      const { webContents } = viewer;
+      const loaded = new Promise((resolve) => webContents.once("did-finish-load", resolve));
+      await Effect.runPromise(
+        host.handleCommandLine(
+          JSON.stringify({
+            type: "cdp",
+            ...viewer.key,
+            message: JSON.stringify({
+              id: 2,
+              sessionId: "t3-preview-page",
+              method: "Page.navigate",
+              params: { url: site.url + "viewer" },
+            }),
+          }),
+        ),
+      );
+      await withTimeoutAfter(loaded, STEP_TIMEOUT_MS, () => "Embedded viewer did not load");
+      const link = { getURLChain: () => [site.url + "file/frame.csv"] };
+      NodeAssert.equal(host.humanStartedDownload(webContents, link), false);
+      // Send directly to the guest to simulate a native press outside the agent relay.
+      // A pointerdown in the child frame never bubbles to the parent's preload.
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await webContents.debugger.sendCommand("Input.dispatchMouseEvent", {
+          type,
+          x: 30,
+          y: 30,
+          button: "left",
+          clickCount: 1,
+        });
+      }
+      NodeAssert.equal(host.humanStartedDownload(webContents, link), true);
+      await reached("frame.csv", "saved");
+      NodeAssert.ok(NodeFS.readFileSync(NodePath.join(downloads, "frame.csv")).equals(BODY));
+      viewer.close();
+      await list.settled();
     });
   });
 
