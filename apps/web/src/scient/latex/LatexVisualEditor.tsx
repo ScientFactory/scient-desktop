@@ -13126,7 +13126,7 @@ function LatexVisualEditorReady(
                                 <div
                                   ref={zoomFrame}
                                   className="scient-latex-page-zoom-frame"
-                                  style={{ width: shownWidth * zoom }}
+                                  style={{ width: zoomMode === "fit" ? "100%" : shownWidth * zoom }}
                                 >
                                   <div
                                     ref={paperStage}
