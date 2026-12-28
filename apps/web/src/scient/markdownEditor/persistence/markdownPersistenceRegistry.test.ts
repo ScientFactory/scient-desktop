@@ -908,52 +908,48 @@ describe("a merge strategy per file", () => {
     }
   });
 
-  it("refuses a second window that types before it has heard of the first one's save", async () => {
-    let disk = { source: "Line.", revision: "r1" };
-    const { store } = durableStore();
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const openWindow = () => {
-      const io = transport(() => ({ ...disk }));
-      io.write.mockImplementation(async (intent) => {
-        if (intent.expectedRevision !== disk.revision) throw "conflict";
-        disk = { source: intent.source, revision: "r:" + intent.source };
-        return { revision: disk.revision };
-      });
-      return new MarkdownPersistenceRegistry({
-        checkpointStore: store,
-        createTransport: () => io,
-        keepsCheckpoint: documentKeepsCheckpoint,
-      }).open(texTarget);
-    };
-    const leases = [await openWindow(), await openWindow()] as const;
-    try {
-      expect(leases[0].change("Line. ONE", 0)).toBe(true);
-      // The second window's own save comes 100 ms after the first one's.
-      await vi.advanceTimersByTimeAsync(100);
-      expect(leases[1].change("Line. TWO", 0)).toBe(true);
+  it.each(["another paragraph", "the same place"])(
+    "keeps what two windows type at once, the second in %s",
+    async (place) => {
+      let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
+      const { store } = durableStore();
+      const openWindow = () => {
+        const io = transport(() => ({ ...disk }));
+        io.write.mockImplementation(async (intent) => {
+          if (intent.expectedRevision !== disk.revision) throw "conflict";
+          disk = { source: intent.source, revision: "r:" + intent.source };
+          return { revision: disk.revision };
+        });
+        return new MarkdownPersistenceRegistry({
+          checkpointStore: store,
+          createTransport: () => io,
+          reconcile: documentReconcileStrategy,
+          keepsCheckpoint: documentKeepsCheckpoint,
+          tracksSourceChanges: documentTracksSourceChanges,
+        }).open(texTarget);
+      };
+      const [first, second] = [await openWindow(), await openWindow()];
+      const mine = place === "the same place" ? "One. SECOND\n\nTwo.\n" : "One.\n\nTwo. SECOND\n";
+      expect(first.change("One. FIRST\n\nTwo.\n", 0)).toBe(true);
+      expect(await first.flushNow()).toBe(true);
+      expect(second.change(mine, 0)).toBe(true);
       await vi.advanceTimersByTimeAsync(5000);
-      expect(disk.source).toBe("Line. ONE");
-      expect(leases[0].getSnapshot()).toMatchObject({ draftSource: "Line. ONE", pending: false });
-      expect(leases[1].getSnapshot()).toMatchObject({ draftSource: "Line. TWO", pending: true });
-      expect(leases[1].getRecoveryCopyStatus!()).toBe("owned");
-
-      // A window opened right after a save restores nothing, and takes nothing from the first.
-      expect(leases[0].change("Line. ONE more", 1)).toBe(true);
-      expect(await leases[0].flushNow()).toBe(true);
-      const reloaded = await openWindow();
-      expect(reloaded.getSnapshot()).toMatchObject({
-        draftSource: "Line. ONE more",
-        pending: false,
-      });
-      reloaded.release();
-      expect(leases[0].change("Line. ONE more words", 2)).toBe(true);
-      expect(await leases[0].flushNow()).toBe(true);
-      expect(disk.source).toBe("Line. ONE more words");
-    } finally {
-      for (const lease of leases) lease.release();
-      logged.mockRestore();
-    }
-  });
+      if (place !== "the same place") {
+        expect(disk.source).toBe("One. FIRST\n\nTwo. SECOND\n");
+        expect(second.getSnapshot()).toMatchObject({ pending: false, conflict: null });
+      } else {
+        const held = { draftSource: mine, conflict: { externalSource: "One. FIRST\n\nTwo.\n" } };
+        expect(disk.source).toBe("One. FIRST\n\nTwo.\n");
+        expect(second.getSnapshot()).toMatchObject(held);
+        // The window closes with nothing chosen: the next one asks again.
+        const reopened = await openWindow();
+        expect(reopened.getSnapshot()).toMatchObject(held);
+        reopened.release();
+      }
+      first.release();
+      second.release();
+    },
+  );
 
   it("refuses TeX publication with full storage and keeps the working bytes", async () => {
     const io = transport(() => ({ source: "A", revision: "r1" }));
@@ -1374,7 +1370,6 @@ describe("a recovery copy that cannot be read at open", () => {
     expect(
       vi.mocked(store.replace).mock.calls.some(([, , next]) => next?.draftSource === "edited"),
     ).toBe(true);
-    await vi.advanceTimersByTimeAsync(200);
     expect(stored()).toBeUndefined();
     lease.release();
   });
