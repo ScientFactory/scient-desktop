@@ -4504,11 +4504,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               strategy: activeHandoff.strategy,
               summary: activeHandoff.history?.coverage ?? activeHandoff.summaryText.slice(0, 2_000),
             };
-      // SCIENT-FORK: retire the old Stop atomically with the queued retry.
+      // SCIENT-FORK:START — retire the old Stop atomically with the queued retry.
       const retryEvents =
         attempt !== previousAttempt
           ? yield* retireQueuedStop(queuedRun, threadId, rootNodeId, now)
           : [];
+      // SCIENT-FORK:END
       const executionIdentityEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> =
         reusableCheckpointScope === undefined ||
         attempt !== previousAttempt ||
@@ -4686,7 +4687,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           })),
           ...executionIdentityEvents,
-          ...retryEvents, // SCIENT-FORK
+          // SCIENT-FORK:START — retire the old Stop in the start batch.
+          ...retryEvents,
+          // SCIENT-FORK:END
           {
             type: "provider-thread.updated",
             threadId,
@@ -19608,22 +19611,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
     // SCIENT-FORK:START — resolve a pending receipt through Scient's exact-attempt control.
-    const target =
-      providerTurn ??
-      (yield* planPendingStartInterrupt(
-        {
-          ...interruptScope,
-          commandId: command.commandId,
-          threadId: command.threadId,
-          runId: run.id,
-          providerSessionId,
-          providerThreadId: providerThread.id,
-        },
-        run.activeAttemptId,
-        projection.attempts,
-        latestProviderTurn(providerThread.id),
-      ));
-    if (target === undefined) {
+    const pendingStop =
+      providerTurn === undefined
+        ? yield* planPendingStartInterrupt(
+            {
+              ...interruptScope,
+              commandId: command.commandId,
+              threadId: command.threadId,
+              runId: run.id,
+              providerSessionId,
+              providerThreadId: providerThread.id,
+            },
+            run.activeAttemptId,
+            projection.attempts,
+            latestProviderTurn(providerThread.id),
+          )
+        : undefined;
+    if (providerTurn === undefined && pendingStop === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -19643,8 +19647,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.holdQueue !== false) yield* holdQueuedRuns;
     yield* stopRemainingWork();
     // SCIENT-FORK:START — keep the shared Stop plan; only its native control effect differs.
-    if ("interrupts" in target) {
-      const interrupts = target.interrupts(additionalInterrupts);
+    if (providerTurn === undefined) {
+      const interrupts = pendingStop!.interrupts(additionalInterrupts);
       yield* Ref.update(effects, (existing) => [...existing, ...interrupts]);
       return cancelledHeldSteer;
     }
@@ -19652,14 +19656,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* Ref.update(effects, (existing) => [
       ...existing,
       {
-        id: `effect:${command.commandId}:provider-turn.interrupt:${target.id}`,
+        id: `effect:${command.commandId}:provider-turn.interrupt:${providerTurn.id}`,
         commandId: command.commandId,
         threadId: command.threadId,
         request: {
           type: "provider-turn.interrupt",
           providerSessionId,
           providerThreadId: providerThread.id,
-          providerTurnId: target.id,
+          providerTurnId: providerTurn.id,
           ...interruptScope,
         },
       } satisfies PendingOrchestrationEffectV2,

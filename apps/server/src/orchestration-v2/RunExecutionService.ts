@@ -2788,13 +2788,15 @@ export const layer: Layer.Layer<
                   ...(closeSession ? { requestRuntimeRestart: true } : {}),
                 });
               }).pipe(
-                // SCIENT-FORK: only settled turns need T3's local retry. Pending Stops retry durably.
+                // SCIENT-FORK:START — pending Stops retry durably. Otherwise use T3's local retry.
                 trackStartInterrupt(
                   immediateInterrupts,
                   input.attempt.id,
                   immediate,
+                  // The run is already settled, so another Stop cannot reach this turn.
                   Effect.retry({ times: 2, schedule: Schedule.spaced("15 seconds") }),
                 ),
+                // SCIENT-FORK:END
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
@@ -3143,7 +3145,7 @@ export const layer: Layer.Layer<
                     receipt?.id,
                   );
                   const settledTerminal = {
-                    // SCIENT-FORK: preserve a confirmed Stop when the ownership read fails.
+                    // SCIENT-FORK:START — preserve a confirmed Stop when the ownership read fails.
                     ...(yield* terminalAfterStartFailure(
                       input,
                       rootOwnershipReadFailed,
@@ -3151,6 +3153,7 @@ export const layer: Layer.Layer<
                       terminal,
                       failedTerminal,
                     )),
+                    // SCIENT-FORK:END
                     ...(droppedPrompt ? { promptDropped: true as const } : {}),
                   };
                   const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
