@@ -10,10 +10,14 @@ import { onTestFinished } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as DesktopConfig from "../../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
+import * as DesktopObservability from "../../app/DesktopObservability.ts";
 import { LAST_STARTED_VERSION_FILE } from "./lastStartedVersionFile.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopStartupTiming from "./DesktopStartupTiming.ts";
@@ -79,6 +83,74 @@ function temporaryHome(): string {
 }
 
 describe("DesktopStartupTiming layer", () => {
+  it.effect("keeps precise Windows milestones in the local trace, not OTLP or analytics", () =>
+    Effect.gen(function* () {
+      const home = temporaryHome();
+      const exported: string[] = [];
+      const collector = HttpClient.make((request) =>
+        Effect.sync(() => {
+          if (request.body._tag === "Uint8Array") {
+            exported.push(new TextDecoder().decode(request.body.body));
+          }
+          return HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }));
+        }),
+      );
+      const trace = yield* Effect.gen(function* () {
+        const timing = yield* DesktopStartupTiming.DesktopStartupTiming;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        yield* timing.windowShown.pipe(Effect.annotateLogs({ runId: "desktop-launch" }));
+        yield* timing.backendReady;
+        yield* timing.backendReady;
+        yield* (yield* timing.workspaceReady({ projectRestored: false }))(undefined);
+        const journal = yield* DesktopUpdateFacts.DesktopUpdateFacts;
+        assert.deepEqual(yield* journal.pending, []);
+        return NodePath.join(environment.logDir, "desktop.trace.ndjson");
+      }).pipe(
+        Effect.withSpan("exported-control-span"),
+        Effect.provide(
+          DesktopObservability.layer.pipe(
+            Layer.provideMerge(launchLayer(home, "1.2.3")),
+            Layer.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                Layer.succeed(HttpClient.HttpClient, collector),
+                DesktopConfig.layerTest({
+                  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "https://collector.example/v1/traces",
+                  OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: "http/json",
+                }),
+              ),
+            ),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, { SCIENT_ANALYTICS_ENABLED: "false" }),
+      );
+      const decode = Schema.decodeEffect(
+        Schema.fromJsonString(
+          Schema.Struct({
+            name: Schema.String,
+            attributes: Schema.Record(Schema.String, Schema.Unknown),
+          }),
+        ),
+      );
+      const records = yield* Effect.forEach(
+        NodeFS.readFileSync(trace, "utf8").trim().split("\n"),
+        (line) => decode(line),
+      );
+      const milestones = records
+        .filter((span) => span.name === "desktop.startup.phase")
+        .map((span) => span.attributes);
+      assert.deepEqual(
+        milestones.map(({ phase }) => phase),
+        ["window-shown", "backend-ready", "workspace-ready"],
+      );
+      for (const milestone of milestones) assert.isNumber(milestone.sinceProcessStartMs);
+      for (const milestone of milestones) assert.equal(milestone.launchId, "desktop-launch");
+      assert.notInclude(exported.join(""), "desktop-launch");
+      assert.include(exported.join(""), "exported-control-span");
+      assert.notInclude(exported.join(""), "desktop.startup.phase");
+    }),
+  );
+
   it.effect(
     "journals one fact per launch, first after install, then later, then after update",
     () =>
