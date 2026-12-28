@@ -81,18 +81,26 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi fork history", () => {
                     content: string | Array<{ type: string; text?: string }>;
                   }>;
                 };
-                const texts = body.messages.flatMap((message) =>
+                const messageText = (message: (typeof body.messages)[number]) =>
                   typeof message.content === "string"
                     ? [message.content]
-                    : message.content.flatMap((part) => part.text ?? []),
-                );
+                    : message.content.flatMap((part) => part.text ?? []);
+                // Compaction asks for a handoff with the previous tool result still in history.
+                // Only the next normal turn should consume that result.
+                const lastMessage = body.messages.at(-1);
+                const handoff =
+                  lastMessage?.role === "user" &&
+                  messageText(lastMessage).some((text) =>
+                    text.includes("Write a handoff document"),
+                  );
                 sawImage ||= body.messages.some(
                   (message) =>
                     Array.isArray(message.content) &&
                     message.content.some((part) => part.type === "image_url"),
                 );
                 if (contextPath === undefined) {
-                  const encodedPath = texts
+                  const encodedPath = body.messages
+                    .flatMap(messageText)
                     .flatMap((text) =>
                       [
                         ...text.matchAll(/"(?:[^"\\]|\\.)*scient-prompt-(?:[^"\\]|\\.)*\.txt"/gu),
@@ -104,7 +112,7 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi fork history", () => {
                       message: "Missing context file in native model input",
                     });
                   contextPath = JSON.parse(encodedPath) as string;
-                } else {
+                } else if (!handoff) {
                   const last = body.messages.filter((message) => message.role === "tool").at(-1);
                   const output =
                     typeof last?.content === "string"
@@ -126,7 +134,12 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi fork history", () => {
                     `data: ${JSON.stringify({ id: "fork-stub", object: "chat.completion.chunk", created: 1, model: "context", choices: [{ index: 0, delta, finish_reason }] })}\n\n`,
                   );
                 delta({ role: "assistant", content: "" });
-                if (delivered < chunks.length) {
+                if (handoff) {
+                  delta({
+                    content: `Continue reading ${contextPath} at chunk ${delivered} (${chunkSize} bytes per chunk).`,
+                  });
+                  delta({}, "stop");
+                } else if (delivered < chunks.length) {
                   const escaped = contextPath.replaceAll("'", "'\\''");
                   delta({
                     tool_calls: [
