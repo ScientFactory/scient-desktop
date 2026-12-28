@@ -5,13 +5,15 @@ import type {
   BrowserDownloadsReply,
   BrowserDownloadsRequest,
 } from "@t3tools/contracts/scient/browserDownloads";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
-import { part, plural, T, useGT, useMessages } from "gt-react";
-import { ArrowDownToLine, Ellipsis, FolderOpen, Pause, Play, X } from "lucide-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
+import { ArrowDownToLine, Ellipsis, FolderOpen, Pause, Play, Search, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { revealInFileExplorerLabel } from "~/components/preview/fileExplorerLabel";
 import { RelativeTime } from "~/components/RelativeTime";
+import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
 import {
   Menu,
@@ -170,61 +172,137 @@ export function BrowserDownloads({
             initialFocus={popup}
             finalFocus={arrow}
           >
-            <div className="flex items-center justify-between gap-2 py-1.5 ps-3 pe-1.5">
-              <PopoverTitle size="compact">
-                <T>Downloads</T>
-              </PopoverTitle>
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      data-download-header=""
-                      aria-label={gt`More options`}
-                    />
-                  }
-                >
-                  <Ellipsis />
-                </MenuTrigger>
-                <MenuPopup align="end" width="content">
-                  <MenuItem
-                    onClick={() => void request("openFolder")}
-                  >{gt`Open Downloads folder`}</MenuItem>
-                  <MenuItem
-                    disabled={downloads.every(isArriving)}
-                    onClick={() => void request("clear")}
-                  >
-                    <T>Clear finished</T>
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
-            </div>
-            {incognito ? (
-              <p className="px-3 pb-2 text-xs text-muted-foreground">
-                <T>Incognito keeps this list until you quit Scient. The files stay.</T>
-              </p>
-            ) : null}
-            {downloads.length > 0 ? (
-              <ul className="max-h-[min(50vh,22rem)] overflow-y-auto border-t border-border/60 p-1">
-                {downloads.map((download) => (
-                  <DownloadRow
-                    key={download.id}
-                    download={download}
-                    request={request}
-                    preview={preview}
-                  />
-                ))}
-              </ul>
-            ) : (
-              <p className="border-t border-border/60 px-6 py-8 text-center text-sm text-balance text-muted-foreground">
-                <T>Files you download go to your Downloads folder and are listed here.</T>
-              </p>
-            )}
+            <DownloadList
+              key={key}
+              downloads={downloads}
+              incognito={incognito}
+              request={request}
+              preview={preview}
+            />
           </PopoverPopup>
         </Popover>
       ) : null}
+    </>
+  );
+}
+
+function DownloadList({
+  downloads,
+  incognito,
+  request,
+  preview,
+}: {
+  downloads: readonly BrowserDownload[];
+  incognito: boolean;
+  request: Request;
+  preview: Preview;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [search, setSearch] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const query = search?.trim().normalize().toLowerCase();
+  const visible = query
+    ? downloads.filter(({ name }) => name.normalize().toLowerCase().includes(query))
+    : downloads;
+  const stopSearch = () => {
+    setSearch(null);
+    trigger.current?.focus();
+  };
+  const openFolder = async () => {
+    if (!(await request("openFolder"))?.done) {
+      toastManager.add({ type: "error", title: gt`Could not open ${{ name: gt`Downloads` }}` });
+    }
+  };
+  return (
+    <>
+      <div className="flex items-center gap-0.5 py-1.5 ps-3 pe-1.5">
+        <PopoverTitle size="compact" className={search === null ? "flex-1" : "sr-only"}>
+          <T>Downloads</T>
+        </PopoverTitle>
+        {search !== null ? (
+          <Input
+            size="compact"
+            className="me-1 min-w-0 flex-1"
+            autoFocus
+            aria-label={gt`Search files`}
+            placeholder={gt`Search files…`}
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.stopPropagation();
+                stopSearch();
+              }
+            }}
+          />
+        ) : null}
+        {downloads.length > 0 || search !== null ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            ref={trigger}
+            data-download-header={search !== null ? "" : undefined}
+            aria-label={search === null ? gt`Search files` : gt`Clear search`}
+            onClick={() => (search === null ? setSearch("") : stopSearch())}
+          >
+            {search === null ? <Search /> : <X />}
+          </Button>
+        ) : null}
+        {search === null ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  data-download-header=""
+                  aria-label={gt`More options`}
+                />
+              }
+            >
+              <Ellipsis />
+            </MenuTrigger>
+            <MenuPopup align="end" width="content">
+              <MenuItem onClick={() => void openFolder()}>{gt`Open Downloads folder`}</MenuItem>
+              <MenuItem
+                disabled={downloads.every(isArriving)}
+                onClick={() => void request("clear")}
+              >
+                <T>Clear finished</T>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        ) : null}
+      </div>
+      {incognito ? (
+        <p className="px-3 pb-2 text-xs text-muted-foreground">
+          <T>Incognito keeps this list until you quit Scient. The files stay.</T>
+        </p>
+      ) : null}
+      {visible.length > 0 ? (
+        <ul className="max-h-[min(50vh,22rem)] overflow-y-auto border-t border-border/60 p-1">
+          {visible.map((download) => (
+            <DownloadRow
+              key={download.id}
+              download={download}
+              request={request}
+              preview={preview}
+            />
+          ))}
+        </ul>
+      ) : (
+        <p className="border-t border-border/60 px-6 py-8 text-center text-sm text-balance text-muted-foreground">
+          {query ? (
+            messages(msg("No matching files."))
+          ) : (
+            <T>Files you download go to your Downloads folder and are listed here.</T>
+          )}
+        </p>
+      )}
     </>
   );
 }
@@ -244,16 +322,23 @@ function CornerMark({ tone, children }: { tone: "count" | "problem"; children: R
 
 /** Drawn again only when the numbers change, unlike an animated bar. */
 function Bar({
+  label,
   downloads,
   className,
 }: {
+  label?: string;
   downloads: ReadonlyArray<BrowserDownload>;
   className: string;
 }) {
   const progress = arrived(downloads);
   if (progress === null) return null;
   return (
-    <span className={cn("block overflow-hidden rounded-full bg-primary/25", className)}>
+    <span
+      role={label ? "progressbar" : undefined}
+      aria-label={label}
+      aria-valuenow={label ? Math.floor(progress * 100) : undefined}
+      className={cn("block overflow-hidden rounded-full bg-primary/25", className)}
+    >
       <span
         className="block h-full rounded-full bg-primary"
         style={{ width: `${progress * 100}%` }}
@@ -358,7 +443,7 @@ function DownloadRow({
         <DownloadStatus download={download} />
       </span>
       {arriving && state !== "saving" ? (
-        <Bar downloads={[download]} className="mt-0.5 h-1 w-full" />
+        <Bar label={name} downloads={[download]} className="mt-0.5 h-1 w-full" />
       ) : null}
     </span>
   );
@@ -494,12 +579,26 @@ function FileName({ name, gone }: { name: string; gone: boolean }) {
 
 function DownloadStatus({ download }: { download: BrowserDownload }) {
   const gt = useGT();
+  const messages = useMessages();
   const received = formatBytes(download.receivedBytes);
   const total = download.totalBytes === null ? null : formatBytes(download.totalBytes);
   const size = total === null ? received : gt`${{ received }} of ${{ total }}`;
   switch (download.state) {
-    case "downloading":
-      return size;
+    case "downloading": {
+      const rate = download.bytesPerSecond;
+      if (!rate) return size;
+      const left = (download.totalBytes ?? 0) - download.receivedBytes;
+      const remaining = left > 0 ? formatDuration(Math.ceil(left / rate) * 1000, messages) : null;
+      return (
+        <>
+          {size}
+          <span className="block tabular-nums">
+            <bdi dir="ltr">{formatBytes(rate)}/s</bdi>
+            {remaining ? <> · {gt`${{ remaining }} left`}</> : null}
+          </span>
+        </>
+      );
+    }
     case "paused":
       return gt`Paused · ${{ size }}`;
     case "interrupted":

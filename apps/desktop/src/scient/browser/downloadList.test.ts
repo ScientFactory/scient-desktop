@@ -63,6 +63,7 @@ class FakeItem extends NodeEvents.EventEmitter {
   }
   getFilename = () => this.name;
   getReceivedBytes = () => this.received;
+  getCurrentBytesPerSecond = () => 42;
   getTotalBytes = () => this.total;
   getSavePath = () => this.savePath;
   isPaused = () => this.paused;
@@ -131,6 +132,7 @@ describe("a download", () => {
     expect((await rows(list))[0]).toMatchObject({
       state: "downloading",
       receivedBytes: 40,
+      bytesPerSecond: 42,
       totalBytes: 100,
       canResume: false,
       file: null,
@@ -159,7 +161,11 @@ describe("a download", () => {
     const act = async (action: "pause" | "resume" | "cancel") =>
       (await list.request(main, { action, id })).downloads[0];
 
-    expect(await act("pause")).toMatchObject({ state: "paused", canResume: true });
+    expect(await act("pause")).toMatchObject({
+      state: "paused",
+      canResume: true,
+      bytesPerSecond: 0,
+    });
     expect(await act("resume")).toMatchObject({ state: "downloading", canResume: false });
     item.resumable = true;
     item.update(10, "interrupted");

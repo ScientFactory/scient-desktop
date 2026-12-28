@@ -56,6 +56,7 @@ type Item = Pick<
   DownloadItem,
   | "cancel"
   | "canResume"
+  | "getCurrentBytesPerSecond"
   | "getFilename"
   | "getReceivedBytes"
   | "getSavePath"
@@ -570,6 +571,8 @@ function restore(entry: unknown): Row[] {
 }
 
 const view = (row: Row): BrowserDownload => ({
+  bytesPerSecond:
+    row.state === "downloading" ? Math.max(0, row.item?.getCurrentBytesPerSecond() ?? 0) : 0,
   id: row.id,
   name: row.name,
   state: row.state,

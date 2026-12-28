@@ -26,6 +26,8 @@ export const BrowserDownload = Schema.Struct({
   name: Schema.String,
   state: BrowserDownloadState,
   receivedBytes: Schema.Finite,
+  /** Live speed from Chromium. Zero when paused, finished or still measuring. */
+  bytesPerSecond: Schema.Finite,
   /** Null while the site has not said. */
   totalBytes: Schema.NullOr(Schema.Finite),
   startedAt: Schema.Finite,

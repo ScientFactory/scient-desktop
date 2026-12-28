@@ -7,6 +7,8 @@ If a Save dialog opens, the file goes where you choose.
 An arrow joins the browser's toolbar with your first download and shows how far it has come. Press
 it for the list, newest first. **Downloads** under **⋯** opens the same list at any time.
 
+- **Search files** with the magnifying glass. Type part of a name or an extension such as
+  `.pdf`. Press Escape in the search box to see the full list again.
 - **Click a filename** to open a supported file in a Scient tab beside the browser. This also works
   without a project. You can read PDFs and Markdown, browse SQLite tables, view Mermaid
   diagrams and preview fonts without installing them. If Scient can't preview the file type or
@@ -18,7 +20,9 @@ it for the list, newest first. **Downloads** under **⋯** opens the same list a
   apps Finder offers. On Windows, choose **Other App…** for the system picker. On Linux, you can
   open the file in your default app.
 - **Copy path** and **Remove from list** are also in the file's **⋯** menu.
-- **Pause, resume or cancel** while a file is arriving. A cancelled download leaves no partial file.
+- **Pause, resume or cancel** while a file is arriving. The list shows the speed once it can
+  be measured and estimates the time left when the site gives the file size. Cancelling leaves
+  no partial file.
 - **Open Downloads folder** or **Clear finished** from **⋯** beside the Downloads heading.
   Removing entries leaves your files where they are.
 

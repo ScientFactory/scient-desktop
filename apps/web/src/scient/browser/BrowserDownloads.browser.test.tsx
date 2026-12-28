@@ -18,6 +18,7 @@ const file = (name: string, fields: Partial<BrowserDownload> = {}): BrowserDownl
   name,
   state: "saved",
   receivedBytes: 1024,
+  bytesPerSecond: 0,
   totalBytes: 1024,
   startedAt: 1_800_000_000_000,
   endedAt: 1_800_000_001_000,
@@ -190,4 +191,54 @@ it("keeps keyboard focus in the list when a row is removed", async () => {
       .filter(([input]) => input.action === "remove")
       .map(([input]) => input.id),
   ).toEqual(["first.pdf", "second.pdf"]);
+});
+
+it("finds a saved file without clearing hidden rows or carrying the search into another visit", async () => {
+  await using list = await show("search", [file("Café.PDF"), file("notes.txt")]);
+  await list.button("Downloads").click();
+  await list.button("Search files").click();
+  const field = page.getByRole("textbox", { name: "Search files" });
+  await expect.element(field).toHaveFocus();
+  await field.fill("cafe\u0301");
+  await expect.element(list.button("Open Café.PDF")).toBeVisible();
+  await expect.element(list.button("Open notes.txt")).not.toBeInTheDocument();
+  await expect.element(list.button("More options")).not.toBeInTheDocument();
+  await list.button("More actions for Café.PDF").click();
+  await page.getByRole("menuitem", { name: "Remove from list" }).click();
+  await expect.element(page.getByText("No matching files.")).toBeVisible();
+  await expect.element(list.button("Clear search")).toHaveFocus();
+  await list.button("Clear search").click();
+  await expect.element(list.button("Search files")).toHaveFocus();
+  await list.button("Search files").click();
+  await field.fill("x");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(list.button("Search files")).toHaveFocus();
+  await list.button("Search files").click();
+  await field.fill("pdf");
+  await list.button("Downloads").click();
+  await expect.element(field).not.toBeInTheDocument();
+  await list.button("Downloads").click();
+  await expect.element(list.button("Open notes.txt")).toBeVisible();
+});
+
+it("only estimates time for a download of known length with a measured speed", async () => {
+  const active = file("archive.zip", {
+    state: "downloading",
+    endedAt: null,
+    file: null,
+    bytesPerSecond: 512,
+    totalBytes: 2048,
+  });
+  await using list = await show("speed", [active]);
+  await list.button("Downloads, 1 in progress").click();
+  const bar = page.getByRole("progressbar", { name: active.name });
+  await expect.element(bar).toHaveAttribute("aria-valuenow", "50");
+  await expect.element(page.getByText("2s left", { exact: false })).toBeVisible();
+  list.become([{ ...active, totalBytes: null }]);
+  await expect.element(bar).not.toBeInTheDocument();
+  await expect.element(page.getByText("512 B/s")).toBeVisible();
+  await expect.element(page.getByText("2s left", { exact: false })).not.toBeInTheDocument();
+  list.become([{ ...active, bytesPerSecond: 0 }]);
+  await expect.element(bar).toBeVisible();
+  await expect.element(page.getByText("512 B/s")).not.toBeInTheDocument();
 });
