@@ -205,6 +205,19 @@ function track(lines: Record<string, () => number>, next: () => Promise<unknown>
   };
 }
 
+/**
+ * `track` from the instant the next key arrives, when the written line starts being held. A layout
+ * pass still due before it holds the top line instead, and may move the written one by a fraction.
+ */
+function trackFromKey(editor: Editor, lines: Record<string, () => number>) {
+  const moved = Promise.withResolvers<ReturnType<typeof track>>();
+  editor.view.dom.addEventListener("beforeinput", () => moved.resolve(track(lines)), {
+    capture: true,
+    once: true,
+  });
+  return { stop: async () => (await moved.promise).stop() };
+}
+
 /** Until a wheel's scroll has ended. */
 async function scrollEnded(scroll: HTMLElement) {
   let last = -1;
@@ -239,7 +252,7 @@ describe("the line being written", () => {
       .toBe(true);
     await laidOut(visual.editor);
     const glue = at.between(at.reading);
-    const moved = track({ writing: () => at.top(at.start) });
+    const moved = trackFromKey(visual.editor, { writing: () => at.top(at.start) });
     // One letter, which does not wrap: only the formula changes the glue above.
     await insert("q");
     previews.release();
@@ -309,7 +322,7 @@ describe("the line being written", () => {
     await settled(visual.editor);
     expect(start - at.top(at.start)).toBeGreaterThan(100);
     const glue = at.between(at.reading);
-    const moved = track({ writing: () => at.top(at.start) });
+    const moved = trackFromKey(visual.editor, { writing: () => at.top(at.start) });
     await insert(LINE);
     await settled(visual.editor);
     expect((await moved.stop()).writing).toBeLessThanOrEqual(0.51);
@@ -359,7 +372,7 @@ describe("the line being written", () => {
       },
     };
     const glue = at.between(at.reading);
-    const moved = track({ writing: () => at.top(at.start) });
+    const moved = trackFromKey(visual.editor, { writing: () => at.top(at.start) });
     // A key, then a composition whose commit wraps and changes the page's glue, then both again.
     await type("a");
     await commands.composeText(["k", "ka"], LINE);

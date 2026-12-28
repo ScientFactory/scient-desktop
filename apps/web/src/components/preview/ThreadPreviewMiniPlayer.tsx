@@ -318,7 +318,11 @@ function BrowserMiniPlayer({
           <>
             <BrowserSurfaceSlot
               tabId={runtimeTabId}
-              visible={Boolean(desktopOverlay?.hasWebContents) && !loadFailed}
+              // SCIENT-FORK: a tab asleep since a restart gets its page only once it is on show.
+              visible={
+                (Boolean(desktopOverlay?.hasWebContents) || snapshot?.asleep === true) &&
+                !loadFailed
+              }
               cornerRadius={PREVIEW_MINI_PLAYER_CORNER_RADIUS}
               zIndex={PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX}
               fitSourceContent

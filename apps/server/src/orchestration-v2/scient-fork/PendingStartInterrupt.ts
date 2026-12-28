@@ -17,7 +17,11 @@ import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Exit from "effect/Exit";
 
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
+
+import type { RunExecutionServiceV2StartRootRunInput } from "../RunExecutionService.ts";
 import type * as EventSink from "../EventSink.ts";
 import type * as ProjectionStore from "../ProjectionStore.ts";
 import type { EffectOutboxV2Shape, PendingOrchestrationEffectV2 } from "../EffectOutbox.ts";
@@ -33,14 +37,13 @@ export const PendingStartInterruptRequest = Schema.Struct({
 });
 
 type PendingStartInterruptOwner = Omit<typeof PendingStartInterruptRequest.Type, "type">;
+type StopTarget = PendingStartInterruptOwner & {
+  readonly commandId: CommandId;
+  readonly threadId: ThreadId;
+};
 
 /** Keep an accepted native start alive until its exact turn receipt can be interrupted. */
-export function pendingStartInterruptEffect(
-  input: PendingStartInterruptOwner & {
-    readonly commandId: CommandId;
-    readonly threadId: ThreadId;
-  },
-): PendingOrchestrationEffectV2 {
+export function pendingStartInterruptEffect(input: StopTarget): PendingOrchestrationEffectV2 {
   const { commandId, threadId, ...owner } = input;
   return {
     id: `effect:${commandId}:provider-run.interrupt:${owner.expectedAttemptId}`,
@@ -49,6 +52,35 @@ export function pendingStartInterruptEffect(
     request: { type: "provider-run.interrupt", ...owner },
   };
 }
+
+/** Only a declined start may fall back to the previous turn on this thread.
+ * Plan before recording Stop, but collect other providers after the shared Stop plan. */
+export const planPendingStartInterrupt = Effect.fnUntraced(function* <E>(
+  owner: Omit<StopTarget, "expectedAttemptId" | "retainedTurnId">,
+  activeAttemptId: RunAttemptId | null,
+  attempts: ReadonlyArray<{ readonly id: RunAttemptId }>,
+  latestTurn: Effect.Effect<{ readonly id: ProviderTurnId } | undefined, E>,
+) {
+  const attempt = attempts.find((candidate) => candidate.id === activeAttemptId);
+  if (attempt === undefined) return;
+  const retained = yield* latestTurn;
+  const pending = pendingStartInterruptEffect({
+    ...owner,
+    expectedAttemptId: attempt.id,
+    ...(retained === undefined ? {} : { retainedTurnId: retained.id }),
+  });
+  return {
+    // A missing receipt must not delay another provider or interrupt this one twice.
+    interrupts(additional: ReadonlyMap<ProviderThreadId, PendingOrchestrationEffectV2>) {
+      const effects: PendingOrchestrationEffectV2[] = [];
+      for (const [id, effect] of additional) {
+        if (id !== owner.providerThreadId) effects.push(effect);
+      }
+      effects.push(pending);
+      return effects;
+    },
+  };
+});
 
 /** The earlier provider can settle while the newer one is still starting only if this same
  * Stop also targets the still-running attempt. A newer run may have its own Stop. */
@@ -151,6 +183,64 @@ export class ImmediateStartInterrupts extends Context.Service<
     }),
   );
 }
+
+type StartInterruptInput = Pick<
+  RunExecutionServiceV2StartRootRunInput,
+  "attempt" | "shouldFinalizeRun" | "hasUnpairedRunInterruptRequest"
+>;
+
+/** Steering can also supersede a start. Only a recorded Stop on the current
+ * attempt owns earlier work. Register under the command lock before publishing
+ * the receipt, so the durable worker can wait for the immediate response. */
+export const registerImmediateInterrupt = Effect.fnUntraced(function* (
+  cache: ImmediateStartInterrupts["Service"],
+  input: StartInterruptInput,
+  turnId: ProviderTurnId,
+  ownership: Exit.Exit<boolean, ProjectionStore.ProjectionStoreV2Error>,
+) {
+  if (Exit.isFailure(ownership) || ownership.value || !input.shouldFinalizeRun) return;
+  if (!(yield* input.shouldFinalizeRun().pipe(Effect.orElseSucceed(() => false)))) return;
+  if (!(yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false))) return;
+  const stopped = yield* Deferred.make<boolean>();
+  yield* Cache.set(cache, input.attempt.id, { turnId, stopped });
+  return stopped;
+});
+
+/** A failed immediate interrupt must wake waiters and leave the durable retry eligible. */
+export const trackStartInterrupt =
+  (
+    cache: ImmediateStartInterrupts["Service"],
+    attemptId: RunAttemptId,
+    immediate: Deferred.Deferred<boolean> | undefined,
+    retrySettled: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+  ) =>
+  <A, E, R>(interrupt: Effect.Effect<A, E, R>) =>
+    (immediate === undefined ? retrySettled(interrupt) : interrupt).pipe(
+      Effect.onExit((exit) =>
+        immediate === undefined ? Effect.void : Deferred.succeed(immediate, Exit.isSuccess(exit)),
+      ),
+      Effect.onError(() => Cache.invalidate(cache, attemptId)),
+    );
+
+type Terminal = Extract<ProviderAdapterEvent, { readonly type: "turn.terminal" }>;
+
+/** A failed ownership read can leave Stop pending. Honor a confirmed interrupt
+ * for that Stop without replacing a native terminal or masking a refusal. */
+export const terminalAfterStartFailure = Effect.fnUntraced(function* (
+  input: StartInterruptInput,
+  ownershipReadFailed: boolean,
+  interrupted: boolean,
+  terminal: Terminal | null,
+  failed: Terminal,
+) {
+  const stopped =
+    ownershipReadFailed &&
+    interrupted &&
+    (yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false));
+  return (
+    terminal ?? (stopped ? { ...failed, status: "interrupted" as const, failure: null } : failed)
+  );
+});
 
 // Native turns can leave background work behind after any of these outcomes.
 const canOwnPendingStop = Schema.is(
