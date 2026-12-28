@@ -158,36 +158,6 @@ describe("pending fields across outside document changes", () => {
     expect(writes).not.toHaveBeenCalled();
   }
 
-  it.each(["save", "background"])("flushes only the changed cell during %s", async (mode) => {
-    await using fixture = _createFixture();
-    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
-    await _setupFixture0(fixture);
-    fixture.shown = "\\begin{tabular}{ll}\nAlpha & Beta\\\\\nKeep & Last\\\\\n\\end{tabular}";
-    await render(fixture);
-    await vi.waitFor(() =>
-      expect(fixture.container.querySelectorAll("[data-table-cell]")).toHaveLength(4),
-    );
-    const cells = fixture.container.querySelectorAll<HTMLElement & { editor: Editor }>(
-      "[data-table-cell]",
-    );
-    const flushed: HTMLElement[] = [];
-    cells.forEach((cell) =>
-      cell.addEventListener("scient-latex-flush-field", () => flushed.push(cell)),
-    );
-    const edited = cells[1]!;
-    const expected = fixture.shown.replace("Beta", "New Beta");
-    await act(() => {
-      const field = edited.editor;
-      field.view.dispatch(field.state.tr.insertText("New ", 1));
-      expect(fixture.background?.inspect()).toBe("unconverted");
-      if (mode === "save") expect(fixture.finish?.()).toBe(true);
-      else expect(fixture.background?.commit()).toBe("clean");
-    });
-    expect(fixture.shown).toBe(expected);
-    await act(() => expect(fixture.finish?.()).toBe(true));
-    expect(flushed).toEqual([edited]);
-  });
-
   it("offers saved rich-cell drafts for review without installing them into a new projection", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

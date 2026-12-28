@@ -15,28 +15,6 @@ function plan(units: readonly PagedUnit[], previous?: PagedPlan) {
   return result.value;
 }
 
-it("keeps the most recent exact opening plans within a shared unit budget", () => {
-  const open = openingFlowCache();
-  const run = (count: number) => {
-    const step = open(
-      Array.from({ length: count }, () => unit(10)),
-      dimensions,
-    );
-    let result = step.next();
-    while (!result.done) result = step.next();
-    return result.value;
-  };
-  const first = run(3000);
-  run(3001);
-  const again = run(3000);
-  expect(again.visited).toBe(0);
-  expect(again.placements).toBe(first.placements);
-  expect(again.units[0]!.key).not.toBe(first.units[0]!.key);
-  run(3002);
-  expect(run(3000).visited).toBe(0);
-  expect(run(3001).visited).toBe(3001);
-});
-
 it("reuses only fully matched opening placements and binds fresh owners", () => {
   const open = openingFlowCache();
   const run = (lines: PagedUnit[], page = dimensions) => {

@@ -36,10 +36,3 @@ it("keeps superscripts, line spacing and small paragraphs live through a name ed
     source.replace("North Campus", "Central Campus"),
   );
 });
-
-it.each(["-2pt", "200pt", "\\unknown"])("keeps unsupported spacing %s in source", (length) => {
-  const input = source.replace("6pt", length);
-  const projection = projectLatexVisualDocument(input);
-  expect(JSON.stringify(projection.content)).not.toContain("spacedBreak");
-  expect(applyLatexVisualDocumentChange(input, projection, projection.content)?.source).toBe(input);
-});

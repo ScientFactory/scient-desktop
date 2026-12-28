@@ -83,6 +83,15 @@ Left & Right\\
       to: "Edited",
     },
     {
+      name: "a cell of a row written through another row command",
+      source: article(
+        "\\begin{tabularx}{\\linewidth}{L{18mm}Xr}\n\\indirectrow{Index}{Left}{Right}\n\\end{tabularx}",
+        setup + "\\newcommand{\\indirectrow}[3]{\\record{#1}{#2}{#3}}\n",
+      ),
+      from: "Right",
+      to: "Edited",
+    },
+    {
       name: "the calling argument of a forwarded layout",
       source: article(
         "\\outercard{First}{Second}",
@@ -258,29 +267,6 @@ More words.
       expect([node.attrs?.layout?.kind, node.attrs?.layout?.role]).not.toContain(refused);
   });
 });
-
-it.each(["\\begin{tabular}{lcr}", "\\begin{tabularx}{\\linewidth}{L{18mm}Xr}"])(
-  "reads and saves nested row commands in %s",
-  (opening) => {
-    const source = article(
-      [
-        opening,
-        "\\indirectrow{Index}{Same}{Same}",
-        "\\indirectrow{Value}{Same}{Same}",
-        opening.includes("tabularx") ? "\\end{tabularx}" : "\\end{tabular}",
-      ].join("\n"),
-      setup + "\\newcommand{\\indirectrow}[3]{\\record{#1}{#2}{#3}}\n",
-    );
-    const next = save(source, (doc) => {
-      const grid = doc.content![0]!;
-      expect(grid.attrs?.layout?.role).toBe("grid");
-      expect(grid.content).toHaveLength(6);
-      expect(grid.content![5]!.attrs?.layout?.alignment).toBe("right");
-      walk(grid.content![5]!).find((n) => n.text === "Same")!.text = "New";
-    });
-    expect(next).toBe(source.replace("{Value}{Same}{Same}", "{Value}{Same}{New}"));
-  },
-);
 
 it.each([
   [

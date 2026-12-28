@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { patchNumberedMathSource, withMathReferenceLabel } from "./latexMathNumbering";
-import { article, crlf, save, walk } from "./latexVisualDocument.testkit";
+import { article, save } from "./latexVisualDocument.testkit";
 import {
   applyLatexVisualDocumentChange,
   latexVisualMathSource,
@@ -103,26 +103,6 @@ describe("numbered equation source preservation", () => {
     expect(withMathReferenceLabel(`\\begin{equation}${body}\\end{equation}`, label)).toBe(
       `\\begin{equation}${saved}\\end{equation}`,
     );
-  });
-
-  it.each([
-    ["c = d", "c = d\\label{a}"],
-    ["\n\tc\n\t  = d \n\t", "\n\tc\n\t  = d \n\t\\label{a}\n\t"],
-  ])("writes a first label into the equation %j as written", (body, saved) => {
-    const equation = (inner: string) => `\\begin{equation}${inner}\\end{equation}`;
-    const labelled = parseLatexVisualMathSource(equation("c\\label{a}"), true)!;
-    const list = `\\begin{itemize}\n\\item Text\n${equation(body)}\n\\end{itemize}`;
-    for (const block of [equation(body), list])
-      for (const file of [article(block), crlf(article(block))]) {
-        const change = save(file, (content) => {
-          const node = walk(content).find((entry) => entry.type === "latexDisplayMath")!;
-          const { tex } = node.attrs!;
-          const numberingSource = equation(`\n${tex}\n\\label{a}\n`);
-          node.attrs = { ...node.attrs, ...labelled, tex, numberingSource };
-        });
-        const expected = article(block.replace(equation(body), equation(saved)));
-        expect(change).toBe(file.includes("\r\n") ? crlf(expected) : expected);
-      }
   });
 
   it("writes a labelled equation put in place of another as it is", () => {

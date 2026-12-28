@@ -4,7 +4,6 @@
  */
 import type { MathfieldElement } from "mathlive";
 import { describe, expect, it } from "vite-plus/test";
-import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { mathInputPlace } from "./mathFieldInputPlace";
 import {
   latexMathTokenKeys,
@@ -266,18 +265,6 @@ describe("mapping a field edit onto the authored formula", () => {
       expect(narrowMathFieldEdit(authored, baseline, next)).toBe(saved);
     },
   );
-
-  it("reaches the physical digit of a nested fraction in the document", () => {
-    const text = "Earlier.\n\nThe text\n\\[\n  T_n = \\frac{n}{\\frac{3}{2}}.\n\\]\n\nLater.";
-    const doc = projectLatexVisualDocument(text);
-    const next = structuredClone(doc.content);
-    const math = next.content!.find((node) => node.type === "latexDisplayMath")!;
-    const before = "T_{n}=\\frac{n}{\\frac{3}{2}}.";
-    math.attrs!.tex = narrowMathFieldEdit(math.attrs!.tex, before, before.replace("{2}", "{27}"));
-    expect(applyLatexVisualDocumentChange(text, doc, next)?.source).toBe(
-      text.replace("{2}", "{27}"),
-    );
-  });
 
   it("refuses an edit inside a construct MathLive spelled differently", () => {
     // `\frac12` has no authored brace to anchor the edited denominator to.

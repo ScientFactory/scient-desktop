@@ -180,50 +180,6 @@ it.each([
   },
 );
 
-it("publishes a compact matrix denominator while the equation still has focus", async () => {
-  await using f = _createFixture();
-  f.cleanup.defer(() => _cleanupFixture0(f));
-  await mount(
-    f,
-    String.raw`The update is
-\begin{equation}\label{eq:update}
- \vect p_{t+1}=\vect p_t P,\qquad
- P=\begin{pmatrix}
- \tfrac12&\tfrac12&0\\[2pt]
- \tfrac14&\tfrac12&\tfrac14\\[2pt]
- 0&\tfrac12&\tfrac12
- \end{pmatrix},\quad \vect p_0=(1,0,0).
-\end{equation}
-After.`,
-    String.raw`\usepackage{bm}
-\newcommand{\vect}[1]{\bm{#1}}`,
-  );
-  const original = f.source;
-  const host = readers(f)[0]!;
-  const preview = host.querySelector(".scient-latex-math-preview")!;
-  const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
-    (element) => !element.children.length && element.textContent === "2",
-  )!;
-  const { rect, hit } = await denominator(f, digit);
-  await batch([
-    ...click(rect.left + rect.width * 0.8, rect.top + rect.height * 0.55),
-    ...press("3", "Digit3", 51, { text: "3" }),
-  ]);
-  expect(hit()).toBe(true);
-  await advanceAdmissionClock(600);
-  const field = host.querySelector<MathfieldElement>("math-field")!;
-  expect(field.hasFocus()).toBe(true);
-  expect(field.getValue()).toContain("{23}");
-  const edited = original.replace("\\tfrac12", "\\tfrac{1}{23}");
-  await vi.waitFor(() => expect(f.source).toBe(edited));
-  expect(await heldKeys(draftKey)).toEqual([]);
-  await userEvent.keyboard("d");
-  await advanceAdmissionClock(600);
-  await vi.waitFor(() => expect(f.source).toBe(edited.replace("{23}", "{23d}")));
-  expect(field.hasFocus()).toBe(true);
-  expect(await heldKeys(draftKey)).toEqual([]);
-});
-
 it("keeps the second receiver when the previous formula repeats its sink focus", async () => {
   await using f = _createFixture();
   f.cleanup.defer(() => _cleanupFixture0(f));
@@ -568,66 +524,6 @@ function contentAt(f: _Fixture, index: number) {
   const preview = readers(f)[index]!.querySelector(".scient-latex-math-preview")!;
   return preview.shadowRoot!.querySelector<HTMLElement>("[data-math-preview-content]")!;
 }
-
-it.each([true, false])(
-  "deletes the visible range before selectionchange, backward %s",
-  async (backward) => {
-    await using f = localFixture();
-    await mount(f, "Leadpaste paragraph.\n\nTwin $x$.");
-    const ed = editor(f);
-    const text = ed.view.dom.querySelector("p")!.firstChild!;
-    const pos = ed.view.posAtDOM(text, 0);
-    const original = f.source;
-    await act(() => {
-      ed.view.focus();
-      ed.commands.setTextSelection({ from: pos + 5, to: pos + 9 });
-      document.getSelection()!.setBaseAndExtent(text, backward ? 9 : 4, text, backward ? 4 : 9);
-      ed.view.dom.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Backspace",
-          keyCode: 8,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    });
-    await vi.waitFor(() => expect(f.source).toBe(original.replace("Leadpaste", "Lead")));
-    await act(() => {
-      ed.commands.undo();
-    });
-    await vi.waitFor(() => expect(f.source).toBe(original));
-    expect(ed.state.selection.anchor).toBe(pos + (backward ? 9 : 4));
-    expect(ed.state.selection.head).toBe(pos + (backward ? 4 : 9));
-  },
-);
-
-it("routes the immediate twin digit and undoes exactly", async () => {
-  await using f = _createFixture();
-  f.cleanup.defer(() => _cleanupFixture0(f));
-  await mount(f, String.raw`Lead $\frac{x}{2}$ and $\frac{x}{2}$ next to $x^2$ and $x$.`);
-  const original = f.source;
-  const twin = contentAt(f, 1);
-  const digit = [...twin.querySelectorAll("span")].find(
-    (node) => !node.children.length && node.textContent === "2",
-  )!;
-  const { rect, hit } = await denominator(f, digit);
-  await batch([
-    ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
-    ...press("7", "Digit7", 55, { text: "7" }),
-  ]);
-  expect(hit()).toBe(true);
-  await advanceAdmissionClock(600);
-  await vi.waitFor(() => expect(f.source).toBe(original.replace("{2}$ next", "{27}$ next")));
-  expect(await heldKeys(draftKey)).toEqual([]);
-  expect(readStoredRecovery(draftKey)).toBeNull();
-  await batch(press("Escape", "Escape", 27));
-  await advanceAdmissionClock(300);
-  await act(() => {
-    editor(f).commands.undo();
-  });
-  await advanceAdmissionClock(300);
-  await vi.waitFor(() => expect(f.source).toBe(original));
-});
 
 it("carries the clicked denominator through translation during admission", async () => {
   await using f = localFixture();

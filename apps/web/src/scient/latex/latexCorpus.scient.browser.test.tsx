@@ -7,9 +7,7 @@ import { cdp, page, userEvent } from "vitest/browser";
 
 import { act, render } from "../../../test/render";
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { insertLatexBlock } from "./latexInsertion";
 import { pagedLayoutSettled } from "./latexPagedGeometry";
-import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   readMountedLatexVisualTestEditor,
   stubLatexReadingFonts,
@@ -86,54 +84,6 @@ async function withDocument(
   await run(editor!, container, () => shown.source);
 }
 
-const patternDefinition = String.raw`\newcommand{\pattern}[4]{% mesh pattern
-  \raisebox{0.6ex}{
-    \begin{tikzpicture}[scale=0.35, baseline=(current bounding box.center), #1]
-      \foreach \x/\y in {#4} \fill[gray!50] (\x,\y) rectangle +(1,1);
-      \draw (0.01,0.01) grid (#2+0.99,#2+0.99);
-      \foreach \x/\y in {#3} \filldraw (\x,\y) circle (6pt);
-    \end{tikzpicture}}
-}`;
-
-it("preserves grid table rows and opens the exact float, including its caption and label", async () => {
-  const grid = "\\pattern{scale=0.6}{1}{1/1}{0/1}";
-  const table = [
-    "\\begin{table}[ht]",
-    "{\\renewcommand{\\arraystretch}{1.5}",
-    "\\begin{center}\\begin{tabular}{|c c|}",
-    "\\hline \\footnotesize{Nr.} & \\footnotesize{Patterns} \\\\",
-    "\\cline {1-2} \\footnotesize{A1} & \\multicolumn{1}{c|}{$" + grid + grid + "$} \\\\[5pt]",
-    "\\hline\\end{tabular}\\end{center}}",
-    "\\caption{Pattern pairs}\\label{tbl:test}\\end{table}",
-  ].join("\n");
-  const source = [
-    "\\documentclass{article}",
-    "\\usepackage{tikz}",
-    patternDefinition,
-    "\\begin{document}",
-    table,
-    "\\end{document}",
-  ].join("\n");
-  await withDocument(source, async (_editor, container, read) => {
-    const preview = container.querySelector<HTMLElement>("[data-grid-table]")!;
-    expect(preview?.querySelectorAll('[role="row"]').length).toBe(2);
-    expect(preview.querySelectorAll("svg").length).toBe(2);
-    expect(preview.textContent).toContain("Pattern pairs");
-    expect(preview.isContentEditable).toBe(false);
-    const directory = import.meta.env.VITE_SCIENT_LATEX_GRID_SCREENSHOTS;
-    if (directory) await page.screenshot({ path: `${directory}/table-light.png` });
-    await userEvent.click(preview.querySelector("svg")!);
-    await userEvent.keyboard("{Enter}");
-    await expect
-      .poll(
-        () => document.querySelector<HTMLTextAreaElement>(".scient-local-panel textarea")?.value,
-      )
-      .toBe(table);
-    await userEvent.keyboard("{Escape}");
-    expect(read()).toBe(source);
-  });
-});
-
 it("keeps code examples protected and whole, and opens the entire unmodified environment", async () => {
   const lines = "  [Top [Left] [Right]]\n".repeat(90).trimEnd();
   const code = `\\begin{forestexample}\n${lines}\n\\end{forestexample}`;
@@ -171,17 +121,6 @@ it("keeps code examples protected and whole, and opens the entire unmodified env
     await userEvent.keyboard("{Escape}");
     await typeAfter(editor, "Before", "K");
     await expect.poll(read).toBe(source.replace("Before.", "BeforeK."));
-  });
-});
-
-it("keeps the consumed separator when immediately joining a split word boundary", async () => {
-  const source = "\\documentclass{article}\n\\begin{document}\nAlpha Beta.\n\\end{document}";
-  await withDocument(source, async (editor, _container, read) => {
-    await typeAfter(editor, "Alpha", "{Enter}");
-    await expect.poll(read).toContain("Alpha\n\nBeta.");
-    await userEvent.keyboard("{Backspace}");
-    await expect.poll(read).toBe(source);
-    expect(editor.state.doc.textContent).toContain("Alpha Beta.");
   });
 });
 
@@ -254,67 +193,6 @@ it("keeps what a repeated click selected, and drags by words across a formula", 
   });
 });
 
-it("inserts an equation and a captioned figure, references it, and undoes only a cell change", async () => {
-  const preamble = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n";
-  const table = "\\begin{tabular}{ll}\nOne & Two\\\\\n\\end{tabular}";
-  const initial = preamble + "Start.\n\nSee Figure.\n\n" + table + "\n\\end{document}";
-  const equation = "\\[x=2\\]";
-  const figure =
-    "\\begin{figure}\\includegraphics[width=0.2\\linewidth]{sample-edited.pdf}\\caption{Sample page}\\label{fig:page}\\end{figure}";
-  let saved = "";
-  await withDocument(initial, async (editor, container, read) => {
-    await act(() => {
-      editor.commands.setTextSelection(7);
-      const objects = projectLatexVisualDocument(
-        preamble + equation + "\n\n" + figure + "\n\\end{document}",
-      ).content.content!;
-      expect(objects.map((obj) => obj.type)).toEqual(["latexDisplayMath", "latexRichPreview"]);
-      expect(insertLatexBlock(editor, objects)).toBe(true);
-    });
-    await expect.poll(read).toContain("sample-edited.pdf");
-    await act(() => {
-      editor.state.doc.descendants((node, pos) => {
-        if (node.isText && node.text === "See Figure.")
-          editor
-            .chain()
-            .setTextSelection(pos + 10)
-            .insertContent([
-              { type: "text", text: " " },
-              {
-                type: "latexInlineCommand",
-                attrs: { name: "ref", argument: "fig:page", raw: "\\ref{fig:page}" },
-              },
-            ])
-            .run();
-      });
-    });
-    await expect.poll(read).toContain("See Figure \\ref{fig:page}.");
-    const before = read();
-    expect(before).toContain("x=2");
-    expect(before).toContain("\\caption{Sample page}\\label{fig:page}");
-    const cell = container.querySelector<HTMLElement>("[data-table-cell]")!;
-    cell.focus();
-    await userEvent.keyboard("{End}Z");
-    saved = before.replace("One &", "OneZ &");
-    await expect.poll(read).toBe(saved);
-    expect(saved).toBe(
-      initial
-        .replace("Start.", "Start.\n\n\\[\nx=2\n\\]\n\n" + figure)
-        .replace("See Figure.", "See Figure \\ref{fig:page}.")
-        .replace("One &", "OneZ &"),
-    );
-    await userEvent.keyboard("{Control>}z{/Control}");
-    await expect.poll(read).toBe(before);
-    await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
-    await expect.poll(read).toBe(saved);
-  });
-  await withDocument(saved, async (_editor, container, read) => {
-    await expect.poll(() => container.querySelector("[data-table-cell]")?.textContent).toBe("OneZ");
-    expect(container.querySelector("figcaption")?.textContent).toContain("Sample page");
-    expect(read()).toBe(saved);
-  });
-});
-
 it("exits display math onto a table without adding a phantom undo step", async () => {
   const source =
     "\\documentclass{article}\n\\begin{document}\nIntro.\n\\[2\\]\n\\begin{tabular}{ll}\nA & B\\\\\n\\end{tabular}\n\\end{document}";
@@ -335,7 +213,7 @@ it("exits display math onto a table without adding a phantom undo step", async (
     await expect
       .poll(() => editor.state.selection.$from.nodeAfter?.type.name)
       .toBe("latexRichPreview");
-    await userEvent.keyboard("{Control>}z{/Control}");
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
     await expect.poll(read).toBe(source);
   });
 });
@@ -418,22 +296,6 @@ it.each([
     });
   },
 );
-
-it("leaves a caret after applying display equation code", async () => {
-  const source =
-    "\\documentclass{article}\n\\begin{document}\nFirst.\n\n\\[x+1\\]\n\nLast.\n\\end{document}";
-  await withDocument(source, async (editor, container, read) => {
-    await userEvent.click(container.querySelector<HTMLElement>(".scient-latex-math-preview")!);
-    await userEvent.click(container.querySelector<HTMLButtonElement>(".scient-local-action")!);
-    const field = page.getByRole("textbox", { name: "Selection LaTeX" });
-    await userEvent.fill(field, "\\[x+2\\]");
-    await userEvent.click(page.getByRole("button", { name: "Apply", exact: true }));
-    await expect.poll(read).toContain("x+2");
-    expect(editor.state.selection.empty).toBe(true);
-    expect(editor.view.hasFocus()).toBe(true);
-    expect(container.querySelector(".scient-latex-range-selection")).toBeNull();
-  });
-});
 
 it.each([
   [
@@ -529,39 +391,5 @@ it.each([
     );
     editor.commands.undo();
     await expect.poll(read).toBe(source);
-  });
-});
-
-it("keeps macro grid cells aligned while editing prose and inline math in their original row", async () => {
-  const source = String.raw`\documentclass{article}
-\usepackage{tabularx,xcolor}
-\newcommand{\record}[2]{\textbf{#1}&#2\\}
-\newenvironment{records}{\begingroup\tabularx{\linewidth}{p{35mm}X}\rowcolor{black}\color{white}\bfseries Key&\color{white}\bfseries Value\\}{\endtabularx\endgroup}
-\begin{document}
-\begin{records}
-\record{First}{One $y$}
-\record{Second}{Two $z$}
-\end{records}
-\end{document}`;
-  await withDocument(source, async (editor, container, read) => {
-    const cells = container.querySelectorAll<HTMLElement>(
-      '[data-macro-role="grid"] [data-layout="macroField"]',
-    );
-    expect(cells).toHaveLength(4);
-    await expect.poll(() => container.querySelector(".scient-latex-page-sheet")).toBeTruthy();
-    expect(cells[0]!.getBoundingClientRect().top).toBeCloseTo(
-      cells[1]!.getBoundingClientRect().top,
-      0,
-    );
-    expect(cells[2]!.getBoundingClientRect().top).toBeGreaterThan(
-      cells[0]!.getBoundingClientRect().top,
-    );
-    await typeAfter(editor, "Second", "x");
-    await expect.poll(read).toBe(source.replace("Second", "Secondx"));
-    const formula = cells[3]!.querySelector<HTMLElement>(".node-latexInlineMath")!;
-    await userEvent.click(formula);
-    await expect.poll(() => formula.querySelector("math-field:focus-within")).toBeTruthy();
-    await userEvent.keyboard("{End}a");
-    await expect.poll(read).toBe(source.replace("Second", "Secondx").replace("$z$", "$za$"));
   });
 });

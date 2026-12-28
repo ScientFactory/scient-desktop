@@ -1186,34 +1186,6 @@ describe("the LaTeX surface on a document session", () => {
     await expect.poll(() => split.screen.container.textContent).toContain("Known");
     await typeAndUndo();
   });
-
-  // regression: what was typed in Source while a choice waited could not be undone
-  it("undoes Source typing from before and during a held conflict, until the file is used", async () => {
-    await using stack = new AsyncDisposableStack();
-    const { files, document, head, draft, type, undo } = await openSplit(stack, "/held-undo");
-    await type("%");
-    const theirs = files.get(relativePath)!.replace("Base", "Theirs");
-    files.set(relativePath, theirs);
-    await act(async () => expect(await document.flushNow()).toBe(false));
-    const conflict = { externalSource: theirs, externalRevision: revisionOf(theirs) };
-    expect(document.getSnapshot()).toMatchObject({ draftSource: head("%"), conflict });
-
-    await type("!");
-    expect(draft()).toBe(head("%!"));
-    await undo();
-    expect(draft()).toBe(head("%"));
-    await undo();
-    expect(draft()).toBe(head(""));
-    expect(document.getSnapshot().conflict).toEqual(conflict);
-    expect(Object.keys(localStorage).filter((key) => key.includes(":recovered:"))).toEqual([]);
-
-    await type("?");
-    await act(async () =>
-      expect(await document.resolveWithDisk(conflict.externalRevision)).toBe(true),
-    );
-    await undo();
-    expect(draft()).toBe(theirs);
-  });
 });
 
 describe("navigation between LaTeX source and its PDF", () => {

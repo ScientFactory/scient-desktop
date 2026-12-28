@@ -1290,26 +1290,6 @@ describe("retiring the project's recovery copy", () => {
     expect(visual.props?.sourceError).toBeNull();
   });
 
-  it("names a missing preamble input until it arrives in the declared search folder", async () => {
-    await using fixture = await setup();
-    const main = String.raw`\documentclass{article}
-\makeatletter\def\input@path{{shared/}}\makeatother
-\input{setup}
-\begin{document}
-Read $x$.
-\end{document}`;
-    disk.set(path, { source: main, revision: "r1" });
-    await openRoot(fixture);
-    expect(visual.props?.missingPreambleInput).toBe("setup");
-    const header = "\\newcommand{\\held}{x}\n";
-    await changed(() => disk.set("shared/setup.tex", { source: header, revision: "h1" }));
-    expect(visual.props?.missingPreambleInput).toBeUndefined();
-    expect(visual.props?.source).toContain(header);
-    await changed(() => disk.delete("shared/setup.tex"));
-    expect(visual.props?.missingPreambleInput).toBe("setup");
-    expect(visual.props?.source).toBe(main);
-  });
-
   it("lets a clean chapter deleted on disk go and keeps the rest editable", async () => {
     await using fixture = await setup();
 

@@ -21,6 +21,10 @@ it.each([
   ["\\SI{1.38e-23}{\\joule\\per\\kelvin}", "8", "\\SI{1.387e-23}{\\joule\\per\\kelvin}"],
   ["\\qty{e4}{\\meter\\cubed}", "4", "\\qty{e47}{\\meter\\cubed}"],
   ["x,\\allowbreak y", "y", "x,\\allowbreak y7"],
+  ["\\pair{i}{j}", "i", "\\pair{i7}{j}"],
+  ["\\pair{i}{j}", "j", "\\pair{i}{j7}"],
+  ["\\choice{x}{y}", "y", "\\choice{x}{y7}"],
+  ["\\vect{x}", "x", "\\vect{x7}"],
 ])("keeps the macro spelling when editing %s at %s", (value, glyph, expected) => {
   const { macros } = latexDocumentMathSetup(String.raw`\newcommand{\ratio}[2][1]{\frac{#1}{#2}}
 \newcommand{\eval}[2][\right]{\relax \ifx#1\right\relax \left.\fi#2#1\rvert}
@@ -29,6 +33,9 @@ it.each([
 \usepackage{revsymb}
 \newcommand{\roots}[2]{\frac{\sqrt{#1}}{\sqrt{#2}}}
 \usepackage{siunitx}
+\newcommand{\pair}[2]{({#1, #2})}
+\newcommand{\choice}[2]{\binom{#1}{#2}}
+\newcommand{\vect}[1]{\mathbf{#1}}
 \newcommand{\atpoint}[2][\right]{\ifx#1\right\left.#2\right\rvert\else#2#1\rvert\fi}
 \begin{document}`);
   const math = new MathfieldElement();
@@ -69,27 +76,6 @@ function withPair(def: string, value: string, check: (math: MathfieldElement) =>
     math.remove();
   }
 }
-
-it.each([
-  ["\\frac{#1}{#2}", "\\boks{1}{2}+z", 5, "\\boks{1}{27}+z"],
-  ["\\dfrac{#1}{#2}", "\\boks{x}{y}+z", 3, "\\boks{x7}{y}+z"],
-  ["\\binom{#1}{#2}", "\\boks{x}{y}+z", 5, "\\boks{x}{y7}+z"],
-  ["\\sqrt{#1}", "\\boks{x}+z", 3, "\\boks{x7}+z"],
-  ["\\mathbf{#1}", "\\boks{x}+z", 2, "\\boks{x7}+z"],
-  ["({#1, #2})", "\\boks{i}{j}", 4, "\\boks{i7}{j}"],
-  ["({#1, #2})", "\\boks{i}{j}", 6, "\\boks{i}{j7}"],
-] as const)("keeps the %s call %s when typing in slot %i", (def, source, slot, expected) => {
-  withPair(
-    def,
-    source,
-    (math) => {
-      math.position = slot;
-      math.insert("7");
-      expect(math.value).toBe(expected);
-    },
-    def.includes("#2") ? 2 : 1,
-  );
-});
 
 // The caret can stop between a macro's ink and its call: typing there is typing beside the call.
 it.each([

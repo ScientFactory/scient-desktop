@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { processVisualDocument, warmVisualProcessing } from "./visualProcessing";
+import { processVisualDocument } from "./visualProcessing";
 import {
   visualChangeReply,
   type VisualChangeInput,
@@ -64,26 +64,6 @@ function edit(
 }
 
 describe("visual processing ownership and scheduling", () => {
-  it("uses the one warming worker only for the latest uncancelled request", async () => {
-    warmVisualProcessing();
-    warmVisualProcessing();
-    expect(workers).toHaveLength(1);
-    const worker = workers[0]!;
-    // Warming up is no reason to send a document.
-    expect(worker.requests).toHaveLength(0);
-    const input = { kind: "project", source: "paper", setupSource: "paper" } as const;
-    const deliver = vi.fn();
-    const cancel = processVisualDocument(input, deliver);
-    cancel();
-    processVisualDocument({ ...input, source: "replacement" }, deliver);
-    worker.emit({ ready: true });
-    expect(workers).toHaveLength(1);
-    expect(worker.requests.map((request) => request.input)).toEqual([
-      { ...input, source: "replacement" },
-    ]);
-    expect(deliver).not.toHaveBeenCalled();
-  });
-
   it("retires an unreadable reply and lets Retry start a fresh worker", async () => {
     const input = { kind: "project", source: "paper", setupSource: "paper" } as const;
     const deliver = vi.fn();

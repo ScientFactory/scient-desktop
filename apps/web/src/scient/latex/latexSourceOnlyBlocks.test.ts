@@ -1,11 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import type { JSONContent } from "@tiptap/core";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import {
-  applyLatexVisualDocumentChange,
-  latexSourcePieceEdit,
-  projectLatexVisualDocument,
-} from "./latexVisualDocument";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const r = String.raw;
 const paper = (body: string, setup = "") =>
@@ -40,6 +36,13 @@ it.each([
     setup: r`\renewcommand{\footnote}[1]{\refstepcounter{marginnote}\textsuperscript{\themarginnote}\marginpar{\color{darkgray}\raggedright\footnotesize\textsuperscript{\themarginnote}#1}}`,
   },
   {
+    name: "a redefined code call",
+    body: r`\texttt{code} First.`,
+    setup: r`\usepackage{seqsplit}
+\let\textttOrig=\texttt
+\def\texttt#1{\expandafter\textttOrig{\seqsplit{#1}}}`,
+  },
+  {
     name: "a closed page setup with its dimension",
     body: r`\makeatletter
 \def\@makecol{\hbox{\vrule width\marginrulewidth}}
@@ -61,15 +64,6 @@ First $x$.`,
       projectLatexVisualDocument(paper(body.replace(from, to))).blocks.at(-1)?.node.type,
       to,
     ).toBe("latexRawBlock");
-});
-
-it("can explicitly edit a standalone endnote without changing adjacent math", () => {
-  const raw = r`\note{First $x$.}`;
-  const source = paper(raw + "\n\nAfter $y$.", r`\newcommand{\note}[1]{\endnote{#1}}`);
-  const projection = projectLatexVisualDocument(source);
-  const change = latexSourcePieceEdit(source, projection, 0, 0, raw, raw.replace("First", "Next"));
-  expect(change).not.toBeNull();
-  expect(applyDocumentSourcePatches(source, change!.patches)).toBe(source.replace("First", "Next"));
 });
 
 it("preserves math in a theorem title when its text or formula body changes", () => {

@@ -9,24 +9,6 @@ const preamble = String.raw`\documentclass{article}
 \begin{document}
 `;
 
-it("keeps the wrapped code call protected while editing surrounding prose", () => {
-  const source = String.raw`\documentclass{article}
-\usepackage{seqsplit}
-\let\textttOrig=\texttt
-\def\texttt#1{\expandafter\textttOrig{\seqsplit{#1}}}
-\begin{document}
-\texttt{code} next.
-\end{document}`;
-  const p = projectLatexVisualDocument(source);
-  expect(p.rawBlocks).toBe(0);
-  const next = structuredClone(p.content);
-  const text = next.content![0]!.content!.find((n) => n.type === "text")!;
-  text.text = text.text!.replace("next", "after");
-  expect(applyLatexVisualDocumentChange(source, p, next, {})?.source).toBe(
-    source.replace("next", "after"),
-  );
-});
-
 function checkFormula(formula: string) {
   const source = preamble + "\\begin{proof}Value $x+" + formula + "$.\\end{proof}\n\\end{document}";
   const projection = projectLatexVisualDocument(source);

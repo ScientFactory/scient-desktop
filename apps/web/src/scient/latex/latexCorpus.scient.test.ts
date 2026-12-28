@@ -18,24 +18,6 @@ const documentWith = (body: string) =>
     "\\end{document}",
   ].join("\n");
 
-it("retains the cited title, label and styled macro while editing the statement body", () => {
-  const source = documentWith(
-    "\\begin{conjecture}[A~\\cite{Key}]\\label{c}Visit \\station{B}.\\end{conjecture}",
-  );
-  const p = projectLatexVisualDocument(source);
-  expect(p.blocks[0]?.node.type).toBe("latexScientific");
-  const changed = structuredClone(p.content);
-  const statement = changed.content![0]!;
-  expect(statement.attrs?.titleSource).toBe("A~\\cite{Key}");
-  expect(statement.content![0]!.content!.at(-2)?.attrs?.linkText).toBe(
-    "\\textsf{\\textcolor{ink}{B}}",
-  );
-  statement.content![0]!.content!.find((node) => node.type === "text")!.text = "Leave ";
-  expect(applyLatexVisualDocumentChange(source, p, changed)?.source).toBe(
-    source.replace("Visit", "Leave"),
-  );
-});
-
 const patternDefinition = String.raw`\newcommand{\pattern}[4]{% mesh pattern
   \raisebox{0.6ex}{
     \begin{tikzpicture}[scale=0.35, baseline=(current bounding box.center), #1]

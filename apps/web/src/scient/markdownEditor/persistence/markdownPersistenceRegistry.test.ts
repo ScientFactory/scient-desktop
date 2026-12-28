@@ -822,6 +822,9 @@ describe("a merge strategy per file", () => {
           expect(io.write).toHaveBeenCalledTimes(1);
         }
         expect(lease.getSnapshot().pending).toBe(false);
+        // A settled choice leaves no stored copy to ask about again.
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(values.size).toBe(0);
       } finally {
         lease.release();
       }
@@ -1078,24 +1081,6 @@ describe("a merge strategy per file", () => {
     first.release();
     second.release();
   });
-
-  it.each(["local", "disk"])(
-    "removes the held copy once the %s choice is settled",
-    async (kept) => {
-      const shared = shareFile("A", "refs.bib");
-      const lease = await shared.openHeld("B", "C");
-      const { externalRevision } = lease.getSnapshot().conflict!;
-      expect(
-        await (kept === "local"
-          ? lease.resolveWithLocal(externalRevision)
-          : lease.resolveWithDisk()),
-      ).toBe(true);
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(shared.file.source).toBe(kept === "local" ? "B" : "C");
-      expect(shared.values.size).toBe(0);
-      lease.release();
-    },
-  );
 
   // regression: a save replayed at reopening went over a file that had changed and changed back
   it.each([

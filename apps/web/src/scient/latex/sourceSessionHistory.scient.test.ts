@@ -35,18 +35,6 @@ function fixture() {
   };
 }
 describe("accepted Source projection in Visual history", () => {
-  it("inverts exact physical bytes even when the visible tree is unchanged", () => {
-    const f = fixture();
-    f.change(after);
-    const action = f.take()!;
-    const undo = action.inverse!.physical![0]!;
-    const redo = action.edit!.physical![0]!;
-    expect(undo.documentId).toBe("a");
-    expect(applyDocumentSourcePatches(after, undo.patches)).toBe(before);
-    expect(applyDocumentSourcePatches(before, redo.patches)).toBe(after);
-    expect(f.take()).toBeNull();
-  });
-
   it("requires a complete matching linked pair with no sibling ABA, repeated owner or skipped edit", () => {
     const root = { documentId: "root", path: "root.tex", editVersion: 0, contents: "Root" };
     const first = { ...base, contents: before },

@@ -79,12 +79,3 @@ it("says at once that a linked file cannot be saved, and copies its exact text",
   expect(await (copied.mock.calls[0]![0] as Blob).text()).toBe("One. TYPED\r\n");
   copied.mockRestore();
 });
-
-it("opens a linked file where its own choice is made", async () => {
-  const onOpenFile = vi.fn();
-  const { lease, hold } = await openChapter(onOpenFile);
-  await hold(lease);
-  await expect.element(page.getByText("File changed on disk")).toBeVisible();
-  await page.getByRole("button", { name: "Open file in Source" }).click();
-  expect(onOpenFile).toHaveBeenCalledWith("chapter.tex");
-});

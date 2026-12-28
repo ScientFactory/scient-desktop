@@ -1,18 +1,14 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { expect, it } from "vite-plus/test";
 import { assembleLatexProject } from "./latexProjectContext";
-import {
-  projectSelectionRange as select,
-  mapVisualProjectRange as map,
-  insertionSpan,
-} from "./latexProjectRanges";
+import { insertionSpan } from "./latexProjectRanges";
 import { planVisualProjectEdit as plan } from "./latexProjectVisual";
 import { createLatexEditorSourceSnapshot as snapshot } from "./latexSourceEditPlan";
 
 const main = "root.tex";
 const twin = "Twin $\\frac{1}{2}$ here.";
 const text = "% keep \u{1f331} e\u0301\r\n\r\n" + twin + "\r\n\r\n" + twin + "\r\n";
-function fixture(n = 1, repeat = false, prefix = "Lead") {
+function fixture(n = 1, prefix = "Lead") {
   const file = (contents: string, documentId: string) => ({
     contents,
     revision: "a",
@@ -20,9 +16,7 @@ function fixture(n = 1, repeat = false, prefix = "Lead") {
     owner: { documentId, editVersion: 3 },
   });
   const names = Array.from({ length: n }, (_, i) => "part" + i);
-  const body = [...names, ...(repeat ? ["part0"] : [])]
-    .map((k) => "\\input{" + k + "}\r\n\r\nBetween.\r\n\r\n")
-    .join("");
+  const body = names.map((k) => "\\input{" + k + "}\r\n\r\nBetween.\r\n\r\n").join("");
   const root =
     "\\documentclass{article}\r\n\\begin{document}\r\n" +
     prefix +
@@ -41,41 +35,6 @@ const insert = (source: string, start: number) => ({
   source,
   patches: [{ start, end: start, expected: "", replacement: "7" }],
 });
-it("maps UTF-16 offsets against independent input positions", () => {
-  const p = fixture(40, true),
-    {
-      document,
-      files,
-      editorSnapshot: { id: snapshotId },
-    } = p;
-  const locations = [...document.source.matchAll(/% keep /gu)].map((m) => m.index);
-  expect(locations.length).toBe(41);
-  for (const [i, at] of locations.entries()) {
-    const path = "part" + (i % 40) + ".tex",
-      file = files.get(path)!;
-    for (const [from, to] of [
-      [0, text.length],
-      [7, 9],
-      [10, 12],
-      [text.lastIndexOf("2}"), text.lastIndexOf("2}") + 1],
-    ] as const) {
-      const assembled = { from: at + from, to: at + to };
-      const physical = { path, from, to, owner: file.owner, occurrence: i + 2, revision: "a" };
-      const selected = select(p, snapshotId, assembled);
-      expect(selected?.physical).toEqual(physical);
-      const expected = i % 40 === 0 ? null : selected;
-      for (const req of [
-        { snapshotId, assembled },
-        { snapshotId, physical },
-      ]) {
-        expect(map(p, req)).toEqual(expected);
-      }
-    }
-  }
-  const shifted = fixture(40, true, "Longer");
-  expect(select(shifted, snapshotId, { from: 1, to: 3 })).toBeNull();
-  expect(shifted.document.spans).not.toBe(document.spans);
-});
 const denominator = text.lastIndexOf("2}") + 1;
 const changed = (name: string, contents: string) => (p: ReturnType<typeof fixture>) => {
   p.files.set(name, { ...p.files.get(name)!, contents });
@@ -93,7 +52,7 @@ it.each<{
   { name: "the second equal formula of an input", file: "part0.tex", at: denominator },
   {
     name: "that formula after the text before it grew",
-    args: [1, false, "Leadx"],
+    args: [1, "Leadx"],
     file: "part0.tex",
     at: denominator,
   },

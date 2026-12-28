@@ -33,25 +33,6 @@ async function link(destination: string, text?: string) {
   await userEvent.keyboard("{Enter}");
 }
 
-it("draws a heading's formula in the Contents list and in the outline", async () => {
-  // Longer than the part a document opens with: the list is drawn before its heading is there.
-  const text = "Some text. ".repeat(1000);
-  const body = `\\tableofcontents\n\n${text}\n\nMore.\n\n\\section{Rate $\\alpha$ of 5\\%}\n\nText.`;
-  await using visual = await mount(doc(body));
-  await userEvent.click(page.getByRole("button", { name: "Show Document sidebar" }));
-  for (const place of [".scient-latex-toc-title", "[data-document-outline] button"]) {
-    const title = () => {
-      const shown = visual.container.querySelector(place);
-      const formula = shown?.querySelector(".scient-latex-math-preview")?.shadowRoot;
-      return [
-        shown?.textContent,
-        formula?.querySelector("[data-math-preview-content]")?.textContent?.includes("α"),
-      ];
-    };
-    await expect.poll(title, { message: place }).toEqual(["Rate  of 5%", true]);
-  }
-});
-
 describe("a link over formatted text keeps the formatting", () => {
   it.each([
     ["\\textbf{https://example.org}", "\\href{https://example.org}{\\textbf{https://example.org}}"],

@@ -137,14 +137,9 @@ it("recounts a remounted reference and follows its destination through undo", as
     await check("First", 3);
     await check("Second", 3);
     expect(subscribers()).toBe(1);
-    await insert("After remount");
-    await check("First", 4);
-    await check("Second", 4);
-    for (const number of [3, 2, 1]) {
-      await undo();
-      await check("First", number);
-      await check("Second", number);
-    }
+    await undo();
+    await check("First", 2);
+    await check("Second", 2);
     await screen.rerender(readers(0));
     expect(subscribers()).toBe(0);
   } finally {

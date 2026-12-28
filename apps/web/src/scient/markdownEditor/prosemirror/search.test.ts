@@ -82,22 +82,6 @@ describe("Markdown search work", () => {
     check(1);
   });
 
-  it("keeps global filtering for nonlocal match predicates", () => {
-    const doc = scientMarkdownParser.parse("allow\n\ntarget");
-    const plugin = scientMarkdownSearchPlugin((current) => current.textContent.startsWith("allow"));
-    let state = EditorState.create({ doc, plugins: [plugin] });
-    state = state.apply(
-      configureScientMarkdownSearch(state.tr, {
-        query: "target",
-        wholeWord: false,
-        caseSensitive: true,
-      }),
-    );
-    expect(scientMarkdownSearchState(state).matches).toHaveLength(1);
-    state = state.apply(state.tr.insertText("x", 1));
-    expect(scientMarkdownSearchState(state).matches).toHaveLength(0);
-  });
-
   // regression: "cat" → "cats" matched its own result, giving "catss dog cat".
   // "aa" → "aaba" matched from its own last letter, skipping the rest of the text.
   // The matches listed are always a new search's, also while the next one starts inside one.

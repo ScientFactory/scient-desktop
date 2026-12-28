@@ -241,7 +241,8 @@ describe("more display maths environments", () => {
       name: "align beside a stacked limit",
       body: "\\begin{align} T&=\\sum_{\\substack{i\\\\\\cdot\\vspace{-2pt}\\\\j}}\\frac{n}{2}\\\\ U&=v\\end{align}",
       edit: ["{2}", "{27}"],
-      refused: [],
+      // Changing the limit would drop its print-only spacing.
+      refused: [{ tex: "T&=\\sum_{\\substack{i\\\\k}}\\frac{n}{2}\\\\ U&=v" }],
     },
   ])(
     "changes one cell of $name and keeps its structure",

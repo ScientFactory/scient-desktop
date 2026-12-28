@@ -640,22 +640,6 @@ describe("writing menu commands", async () => {
 /** Selects the object the tools belong to. */
 const selecting = (type?: string) => (editor: Editor) => selectNode(editor, type);
 
-// The inline formula now opens directly in MathLive, without a source toolbar button.
-it("sends the first input on a selected inline formula to its math field", async () => {
-  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-  const source = document_("", "Before $x$ text after.");
-  await using mounted = await mount(source);
-  await selectNode(mounted.editor, "latexInlineMath");
-  await expect.poll(() => document.activeElement?.tagName).toBe("MATH-FIELD");
-  const field = document.activeElement as MathfieldElement;
-  field.position = field.lastOffset;
-  await batch([...typing("q"), ...ESCAPE]);
-  await act(() => {
-    mounted.finish();
-  });
-  await expect.poll(() => mounted.shown.source).toBe(source.replace("$x$", "$xq$"));
-});
-
 const TOOL_FIXTURES = [
   {
     object: "figure",

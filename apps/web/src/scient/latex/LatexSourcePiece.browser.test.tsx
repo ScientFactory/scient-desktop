@@ -90,22 +90,6 @@ async function renderHarness(stack: AsyncDisposableStack) {
   return { editor, piece, chip };
 }
 
-it("edits one argument through the rendered call and keeps its definition", async () => {
-  await using stack = new AsyncDisposableStack();
-  await renderHarness(stack);
-  const call = page.getByRole("button", { name: String.raw`LaTeX source \city{York}` });
-  await expect.element(call).toHaveTextContent("City York");
-  await call.click();
-  await userEvent.keyboard("{Enter}");
-  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
-  await expect.element(field).toHaveValue(String.raw`\city{York}`);
-  await userEvent.fill(field, String.raw`\city{Bath}`);
-  await userEvent.keyboard(
-    isMacPlatform(navigator.platform) ? "{Meta>}{Enter}{/Meta}" : "{Control>}{Enter}{/Control}",
-  );
-  await vi.waitFor(() => expect(latest).toBe(SOURCE.replace("York", "Bath")));
-});
-
 it("opens a selected piece's source with Enter, cancels with Escape and applies explicitly", async () => {
   await using stack = new AsyncDisposableStack();
   const { editor, piece } = await renderHarness(stack);

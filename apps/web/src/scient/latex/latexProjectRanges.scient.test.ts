@@ -104,6 +104,9 @@ it("locates a presentation read without granting permission to write it", () => 
   files.set(path, { contents, revision: chapter.revision, truncated: false });
   const line = projectVisualNavigation(project, { path, source: contents, line: 2, requestId: 1 })!;
   expect(line.snapshotId).toBe(snapshotId);
+  // The line numbers of a newer Source draft say nothing about the text shown here.
+  const newer = { path, source: "New.\r\n" + contents, line: 2, requestId: 2 };
+  expect(projectVisualNavigation(project, newer)).toBeNull();
   const patch = { start: line.from, end: line.to, expected: "Beta", replacement: "Gamma" };
   const plan = planVisualProjectEdit(
     document,

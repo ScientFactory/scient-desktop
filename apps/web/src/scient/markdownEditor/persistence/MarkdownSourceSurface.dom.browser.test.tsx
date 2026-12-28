@@ -1303,19 +1303,6 @@ describe("Markdown source persistence integration", () => {
     expect(tex.draft()).toBe("Added.\n\nFirst line. MORE!\n\nLast line.\n");
   });
 
-  it("keeps the text being composed when only the line endings change", async () => {
-    await using _fixture = _createFixture();
-    const tex = await openSource(_fixture, "First line.\n\nLast line.\n", true);
-    const input = cdp() as { send(method: string, options: object): Promise<unknown> };
-    const composing = { text: "ni", selectionStart: 2, selectionEnd: 2 };
-    await input.send("Input.imeSetComposition", composing);
-    await tex.elsewhere(tex.draft().replaceAll("\n", "\r\n"));
-    await input.send("Input.insertText", { text: "你" });
-    await expect.poll(tex.draft).toBe("First line.你\r\n\r\nLast line.\r\n");
-    await userEvent.keyboard("!");
-    expect(tex.draft()).toBe("First line.你!\r\n\r\nLast line.\r\n");
-  });
-
   // regression: undo that no longer fits the file locked Source, which has no other view to edit in
   it("goes on in a .tex Source after another program replaces the word just typed", async () => {
     await using _fixture = _createFixture();

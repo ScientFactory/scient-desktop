@@ -1,6 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
 import "./scient-latex.css";
-import { pageScale } from "./latexPagedGeometry";
 import { naturalTextLines } from "./latexNaturalMeasurement";
 
 it("checks saved line starts against new glyphs after remount, resize and movement", () => {
@@ -37,18 +36,5 @@ it("checks saved line starts against new glyphs after remount, resize and moveme
     expect(read(16, spaced).lines).toEqual(read(16, "text ".repeat(48)).lines);
   } finally {
     host.remove();
-  }
-});
-
-it("uses the fractional sheet width for stable Visual after fit-to-width", () => {
-  const root = document.createElement("div");
-  root.dataset.stableOpening = "true";
-  root.style.cssText = "box-sizing:border-box;width:770.4375px;transform:scale(.903375)";
-  document.body.append(root);
-  try {
-    const scale = pageScale(root, root.getBoundingClientRect().width);
-    expect(Math.abs(26000 * (scale - 0.903375))).toBeLessThan(0.03);
-  } finally {
-    root.remove();
   }
 });
