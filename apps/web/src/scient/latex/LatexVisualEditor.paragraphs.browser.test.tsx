@@ -280,6 +280,25 @@ it("a new empty paragraph keeps its place when another writer changes the first 
   );
 });
 
+it.each(["First.", "\\begin{itemize}\n\\item First.\n\\end{itemize}"])(
+  "keeps the space just typed after %j when another paragraph changes outside",
+  async (body) => {
+    const original = doc(`${body}\n\nTail.`);
+    await using visual = await mountVisual("browser-paragraphs", original, { captureFinish: true });
+    caretAfter(visual.editor, "First.");
+    await userEvent.keyboard(" one ");
+    await vi.waitFor(() => expect(visual.source).toContain("First. one "));
+    visual.replaceSource(visual.source.replace("Tail.", "Tail!"));
+    await vi.waitFor(() => expect(visual.editor.state.doc.textContent).toContain("Tail!"));
+    await userEvent.keyboard("two");
+    expect(visual.finishEditing?.()).toBe(true);
+    // A list item leaves the old space at the end of its line, where LaTeX ignores it.
+    expect(visual.source.replace(/ +$/gmu, "")).toBe(
+      original.replace("First.", "First. one two").replace("Tail.", "Tail!"),
+    );
+  },
+);
+
 describe("a pending paragraph keeps its place through each separate outside change", () => {
   const containers = {
     "at the top level": ["First.\n\n  Second.", "First."],

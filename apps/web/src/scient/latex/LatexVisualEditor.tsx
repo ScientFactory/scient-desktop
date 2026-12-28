@@ -6724,6 +6724,27 @@ function latexProjectionTransaction(
     .setStoredMarks(selection.empty ? state.storedMarks : null);
 }
 
+/**
+ * Reading a source drops the space a paragraph ends with. While the caret stands after one the
+ * author typed, `next` keeps it: without it the next word joins the one before.
+ */
+function keepSpaceBeforeCaret(
+  state: EditorState,
+  next: LatexVisualDocument,
+  previous: LatexVisualDocument,
+) {
+  const { empty, $head } = state.selection;
+  const space = /[ \t]+$/u.exec($head.parent.textContent)?.[0];
+  if (!empty || !space || $head.parentOffset < $head.parent.content.size) return;
+  const content = withLatexPendingParagraphs(next, state.doc, previous);
+  const caret = latexProjectionTransaction(state, { ...next, content })?.selection.$head;
+  if (!caret || caret.parentOffset < caret.parent.content.size) return;
+  let block: JSONContent | undefined = content;
+  for (let depth = 0; depth < caret.depth; depth++) block = block?.content?.[caret.index(depth)];
+  const last = block?.content?.at(-1);
+  if (last?.text && next.source.includes(last.text + space)) last.text += space;
+}
+
 export type LatexVisualOpenResult =
   | { readonly outcome: "editable" | "source-only-content" }
   | {
@@ -10431,12 +10452,10 @@ function LatexVisualEditorReady(
     sourceHistory.current = new WeakMap();
     queuedSourceHistory.current = [];
     sourceRevision.current = props.fileRevision;
-    installProjection(
-      projectLatexVisualDocument(props.source, 0, props.sourceSnapshot.setupSource),
-      true,
-      false,
-      recorded ?? undefined,
-    );
+    const adopted = projectLatexVisualDocument(props.source, 0, props.sourceSnapshot.setupSource);
+    if (editor && !editor.isDestroyed)
+      keepSpaceBeforeCaret(editor.state, adopted, projection.current);
+    installProjection(adopted, true, false, recorded ?? undefined);
     if (editor && !recorded) {
       // Recreate state to clear obsolete undo history without resetting the caret
       // to the first block, which may be the document title.
