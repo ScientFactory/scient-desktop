@@ -24,6 +24,22 @@ export interface ArchivedThreadSnapshotsState {
 const ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR = "\u001f";
 const environmentIdOrder = Order.String as Order.Order<EnvironmentId>;
 
+// SCIENT-FORK:START — archive actions refresh scoped reads as well as the full archive.
+// Unarchiving isn't a shell removal. Keep the revision while scoped queries are idle too, so
+// returning to a cached panel revalidates it without refreshing every closed panel on a write.
+export const archivedRelationshipRevision = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`archive-relationships:${environmentId}`)),
+);
+
+export function archivedRelationshipRefreshSignal(
+  environmentId: EnvironmentId,
+  removals: Atom.Atom<ReadonlyMap<ThreadId, number>>,
+) {
+  const revision = archivedRelationshipRevision(environmentId);
+  return Atom.make((get) => ({ removedAt: get(removals), revision: get(revision) }));
+}
+// SCIENT-FORK:END
+
 export function makeArchivedThreadsEnvironmentKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): string {

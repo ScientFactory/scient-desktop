@@ -5067,6 +5067,11 @@ export type OrchestrationV2PromptSuggestion = typeof OrchestrationV2PromptSugges
 export const OrchestrationV2GetArchivedShellSnapshotInput = Schema.Struct({
   compactShell: Schema.optionalKey(Schema.Boolean),
   compactIds: Schema.optionalKey(Schema.Boolean),
+  // SCIENT-FORK:START — only with archivedThreadRelationships. No project list for this read.
+  relationships: Schema.optionalKey(
+    Schema.Struct({ threadId: ThreadId, linkedThreadIds: Schema.Array(ThreadId) }),
+  ),
+  // SCIENT-FORK:END
 });
 export type OrchestrationV2GetArchivedShellSnapshotInput =
   typeof OrchestrationV2GetArchivedShellSnapshotInput.Type;
