@@ -332,6 +332,8 @@ it can.
 
 Saved sign-ins fill login forms as they appear, without replacing what you type, and submit by
 themselves only to sign you back in where they worked before. The toolbar chip picks another.
+Where a page already shows your username and asks only for the password, as Microsoft's often does,
+Scient fills the password saved for that username and leaves it for you to submit.
 Incognito never fills, and an agent's tab gets only the sign-ins that agent may use. After you
 submit a new or changed password, Scient offers to save it. On the web and the phone, a tab Scient's
 server runs has the same key: Scient signs you in there, and the password never reaches that device.
