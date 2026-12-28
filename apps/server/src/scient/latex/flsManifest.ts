@@ -11,9 +11,8 @@ export interface LatexRecorderManifest {
   /** Workspace-relative, forward-slash, deduplicated, sorted. */
   readonly dependencies: ReadonlyArray<string>;
   /**
-   * The run named more workspace inputs than the cap allows, so `dependencies`
-   * is empty and the caller must fall back to evidence it can stand behind
-   * rather than to a truncated list that would claim more than it checks.
+   * The record was incomplete or exceeded the workspace input cap. In either
+   * case `dependencies` is empty. Only a complete record can supply `inputs`.
    */
   readonly truncated: boolean;
   /**
@@ -27,13 +26,12 @@ export interface LatexRecorderManifest {
 function boundedManifest(
   dependencies: ReadonlySet<string>,
   read: ReadonlySet<string>,
+  rootRelativePath: string,
   structurallyComplete: boolean,
 ): LatexRecorderManifest {
-  // A successful compile necessarily reads at least its root source. An empty
-  // set therefore means the recorder is absent, malformed, or only partly
-  // written. Keep that distinct from a genuinely complete single-file build:
-  // the latter contains the root and is validated by the caller.
-  if (!structurallyComplete || dependencies.size === 0) {
+  // Check before dropping a long dependency list. A recorder that never
+  // names the compiled root cannot establish which outside files were read.
+  if (!structurallyComplete || !dependencies.has(rootRelativePath)) {
     return { dependencies: [], truncated: true, inputs: null };
   }
   const inputs = [...read];
@@ -111,6 +109,7 @@ export function parseLatexRecorderManifest(input: {
   readonly contents: string;
   /** Absolute workspace root; only files under it are the user's own inputs. */
   readonly workspaceRoot: string;
+  readonly rootRelativePath: string;
   /** Where the engine ran, used for the relative paths a recorder may print. */
   readonly compileDirectory: string;
   /** The Scient-owned aux directory, whose contents are this run's outputs. */
@@ -148,7 +147,12 @@ export function parseLatexRecorderManifest(input: {
     dependencies.add(relativePath);
   }
 
-  return boundedManifest(dependencies, inputs, sawInputRecord && sawOutputRecord);
+  return boundedManifest(
+    dependencies,
+    inputs,
+    input.rootRelativePath,
+    sawInputRecord && sawOutputRecord,
+  );
 }
 
 /** Split the dependency side of one make rule without losing escaped spaces or Windows slashes. */
@@ -193,6 +197,7 @@ function makefileWords(source: string): ReadonlyArray<string> {
 export function parseTectonicMakefileRules(input: {
   readonly contents: string;
   readonly workspaceRoot: string;
+  readonly rootRelativePath: string;
   readonly compileDirectory: string;
   readonly workDirectory: string;
 }): LatexRecorderManifest {
@@ -227,7 +232,7 @@ export function parseTectonicMakefileRules(input: {
       dependencies.add(relativePath);
     }
   }
-  return boundedManifest(dependencies, inputs, sawRule);
+  return boundedManifest(dependencies, inputs, input.rootRelativePath, sawRule);
 }
 
 /**
@@ -237,12 +242,39 @@ export function parseTectonicMakefileRules(input: {
  * wrote and read back is left out, as above.
  */
 export function parseLatexmkSources(input: {
+  readonly workspaceRoot: string;
+  readonly rootRelativePath: string;
   readonly contents: string;
   readonly compileDirectory: string;
   readonly workDirectory: string;
-}): ReadonlyArray<string> {
+}): ReadonlyArray<string> | null {
   const workDirectory = normalizePosixPath(input.workDirectory);
-  return [...input.contents.matchAll(/^[ \t]+"([^"]+)"[ \t]+\d/gmu)]
-    .map((source) => absoluteFrom(input.compileDirectory, source[1]!))
-    .filter((file) => relativeInside(workDirectory, normalizePosixPath(file)) === null);
+  const workspace = normalizePosixPath(input.workspaceRoot);
+  const lines = input.contents.split(/\r?\n/u);
+  if (lines.shift() !== "# Fdb version 4") return null;
+  // latexmk's rdb_write ends every rule with both output sections, even
+  // when empty. Never treat a partial record as proof of no outside reads.
+  let section: "start" | "sources" | "generated" | "rewritten" = "start";
+  const files: string[] = [];
+  let sawRoot = false;
+  for (const line of lines) {
+    if (!line) continue;
+    if (/^\["[^"]+"\] \S+ "[^"]*" "[^"]*" "[^"]*" \S+ \S+$/u.test(line)) {
+      if (section !== "start" && section !== "rewritten") return null;
+      section = "sources";
+    } else if (section === "sources" && line.trim() === "(generated)") {
+      section = "generated";
+    } else if (section === "generated" && line.trim() === "(rewritten before read)") {
+      section = "rewritten";
+    } else if (section === "sources") {
+      const source = /^\s+"([^"]+)"\s+\S+\s+\S+\s+\S+\s+"[^"]*"\s*$/u.exec(line);
+      if (!source) return null;
+      const file = absoluteFrom(input.compileDirectory, source[1]!);
+      const normalized = normalizePosixPath(file);
+      if (relativeInside(workspace, normalized) === input.rootRelativePath) sawRoot = true;
+      if (relativeInside(workDirectory, normalized) === null) files.push(file);
+    } else if (section === "start" || !/^\s+"[^"]+"\s*$/u.test(line)) return null;
+  }
+  // A database cut off after BibTeX can end at a valid rule boundary.
+  return section === "rewritten" && sawRoot ? files : null;
 }

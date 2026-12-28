@@ -782,6 +782,14 @@ describe("LatexBuildService", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  const engineRecord = [
+    '["pdflatex"] 1 "main.tex" "main.pdf" "main" 2 0',
+    '  "main.tex" 1 100 abc ""',
+    "  (generated)",
+    '  "main.pdf"',
+    "  (rewritten before read)",
+    "",
+  ].join("\n");
   /** Builds `main.tex` while `during` saves in another workspace, then settles. */
   const buildBeside = (scenario: {
     readonly source?: string;
@@ -811,7 +819,9 @@ describe("LatexBuildService", () => {
           "OUTPUT main.pdf",
           "",
         ].join("\n"),
-        ...(scenario.fdb === null ? {} : { fdb: scenario.fdb?.(named) ?? "# Fdb version 4\n" }),
+        ...(scenario.fdb === null
+          ? {}
+          : { fdb: scenario.fdb?.(named) ?? "# Fdb version 4\n" + engineRecord }),
       };
       const harness = yield* makeHarness({
         files: { "main.tex": scenario.source ?? SOURCE },
@@ -854,11 +864,25 @@ describe("LatexBuildService", () => {
     },
     {
       reason: "a bibliography only BibTeX reads",
-      fdb: (other: string) => `["bibtex main"] 1 "main.aux"\n  "${other}/refs.bib" 1.5 3 ab ""\n`,
+      fdb: (other: string) =>
+        [
+          "# Fdb version 4",
+          '["bibtex main"] 1 "main.aux" "main.bbl" "main" 2 0',
+          `  "${other}/refs.bib" 1.5 3 ab ""`,
+          "  (generated)",
+          '  "main.bbl"',
+          "  (rewritten before read)",
+          engineRecord,
+        ].join("\n"),
       during: "refs.bib",
     },
     // Without the full list of what a run read, any save may matter.
     { reason: "any file when latexmk left no record", fdb: null, during: "notes.tex" },
+    {
+      reason: "a bibliography when latexmk left an empty record",
+      fdb: () => "",
+      during: "refs.bib",
+    },
     {
       reason: "any file for LuaLaTeX, which records only some reads",
       source: `% !TEX program = lualatex\n${SOURCE}`,

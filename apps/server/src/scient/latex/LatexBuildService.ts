@@ -1288,6 +1288,8 @@ export const make = Effect.gen(function* () {
    */
   const filesRead = Effect.fn("LatexBuildService.filesRead")(function* (input: {
     readonly manifest: LatexRecorderManifest | null;
+    readonly workspaceRoot: string;
+    readonly rootRelativePath: string;
     readonly engine: LatexEngine;
     readonly compileDirectory: string;
     readonly workDirectory: string;
@@ -1299,14 +1301,10 @@ export const make = Effect.gen(function* () {
     return yield* fileSystem
       .readFileString(input.dependencyManifest.path.replace(/\.fls$/u, ".fdb_latexmk"))
       .pipe(
-        Effect.map((contents) => [
-          ...inputs,
-          ...parseLatexmkSources({
-            contents,
-            compileDirectory: input.compileDirectory,
-            workDirectory: input.workDirectory,
-          }),
-        ]),
+        Effect.map((contents) => {
+          const sources = parseLatexmkSources({ ...input, contents });
+          return sources === null ? null : [...inputs, ...sources];
+        }),
         Effect.orElseSucceed(() => null),
       );
   });
@@ -1326,40 +1324,20 @@ export const make = Effect.gen(function* () {
       readonly engine: LatexEngine;
       readonly dependencyManifest: LatexInvocation["dependencyManifest"];
     }) {
+      const parse =
+        input.dependencyManifest.format === "fls"
+          ? parseLatexRecorderManifest
+          : parseTectonicMakefileRules;
       const parsedManifest = yield* fileSystem.readFileString(input.dependencyManifest.path).pipe(
-        Effect.map((contents) =>
-          input.dependencyManifest.format === "fls"
-            ? parseLatexRecorderManifest({
-                contents,
-                workspaceRoot: input.workspaceRoot,
-                compileDirectory: input.compileDirectory,
-                workDirectory: input.workDirectory,
-              })
-            : parseTectonicMakefileRules({
-                contents,
-                workspaceRoot: input.workspaceRoot,
-                compileDirectory: input.compileDirectory,
-                workDirectory: input.workDirectory,
-              }),
-        ),
+        Effect.map((contents) => parse({ ...input, contents })),
         Effect.orElseSucceed(() => null),
       );
-      // A complete recorder must name the root that was compiled. Empty,
-      // malformed, truncated, or root-less output cannot prove what this PDF
-      // read, even if it happens to name another workspace file.
-      const manifest =
-        parsedManifest !== null &&
-        !parsedManifest.truncated &&
-        parsedManifest.dependencies.includes(input.rootRelativePath)
-          ? parsedManifest
-          : null;
+      // The parser verifies root membership before applying the evidence cap.
+      // A complete oversized recorder still provides the inventory of reads.
+      const manifest = parsedManifest?.truncated ? null : parsedManifest;
       const read = yield* filesRead({
-        // Past the cap the list of dependencies is dropped, but the files read are still known.
-        manifest: manifest ?? (parsedManifest?.truncated ? parsedManifest : null),
-        engine: input.engine,
-        compileDirectory: input.compileDirectory,
-        workDirectory: input.workDirectory,
-        dependencyManifest: input.dependencyManifest,
+        ...input,
+        manifest: parsedManifest,
       });
       const nowEpochMs = yield* Clock.currentTimeMillis;
       const collected = yield* withPlatform(

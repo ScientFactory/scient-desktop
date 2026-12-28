@@ -8,12 +8,14 @@ import {
 } from "./flsManifest.ts";
 
 const POSIX = {
+  rootRelativePath: "paper/main.tex",
   workspaceRoot: "/home/u/workspace",
   compileDirectory: "/home/u/workspace/paper",
   workDirectory: "/home/u/.scient/userdata/latex/builds/abc123",
 } as const;
 
 const WINDOWS = {
+  rootRelativePath: "paper/main.tex",
   workspaceRoot: String.raw`C:\Users\u\workspace`,
   compileDirectory: String.raw`C:\Users\u\workspace\paper`,
   workDirectory: String.raw`C:\Users\u\AppData\scient\latex\builds\abc123`,
@@ -98,6 +100,7 @@ describe("parseLatexRecorderManifest", () => {
 
   it("compares Windows UNC roots case-insensitively", () => {
     const manifest = parseLatexRecorderManifest({
+      rootRelativePath: "paper/main.tex",
       workspaceRoot: String.raw`\\server\share\Workspace`,
       compileDirectory: String.raw`\\server\share\Workspace\paper`,
       workDirectory: String.raw`\\server\share\.scient\builds\abc123`,
@@ -141,8 +144,14 @@ describe("parseLatexRecorderManifest", () => {
     // Truncating to the first 256 would claim to be checking a document it is
     // only partly checking; the caller falls back to the root alone instead.
     expect(manifest).toMatchObject({ dependencies: [], truncated: true });
-    // What the run read is still known in full.
-    expect(manifest.inputs).toHaveLength(inputs.length);
+    // A long recorder must still name the root, even if it comes last.
+    expect(manifest.inputs).toBeNull();
+    const complete = parseLatexRecorderManifest({
+      ...POSIX,
+      contents: [...inputs, "INPUT main.tex", "OUTPUT main.pdf"].join("\n"),
+    });
+    expect(complete.dependencies).toEqual([]);
+    expect(complete.inputs).toHaveLength(inputs.length + 1);
   });
 
   it("fails closed on an empty, unrelated, or incomplete recorder", () => {
@@ -265,11 +274,23 @@ describe("parseLatexmkSources", () => {
       "  (generated)",
       '  "/out/main.bbl"',
       "  (rewritten before read)",
+      '["pdflatex"] 1 "main.tex" "/out/main.pdf" "/out/main" 2 0',
+      '  "main.tex" 1 100 abc ""',
+      "  (generated)",
+      '  "/out/main.pdf"',
+      "  (rewritten before read)",
       "",
     ].join("\n");
-    expect(parseLatexmkSources({ contents, ...POSIX, workDirectory: "/out" })).toEqual([
+    const parse = (text: string) =>
+      parseLatexmkSources({ contents: text, ...POSIX, workDirectory: "/out" });
+    expect(parse("# Fdb version 4\n")).toBeNull();
+    expect(parse(contents.split("(generated)")[0]!)).toBeNull();
+    expect(parse(contents.split('["pdflatex"]')[0]!)).toBeNull();
+    expect(parse(contents.replace('my refs.bib"', "my refs.bib"))).toBeNull();
+    expect(parse(contents.replaceAll("\n", "\r\n"))).toEqual([
       "/home/u/workspace/paper/../B/mystyle.bst",
       "/home/u/workspace/paper/../B/my refs.bib",
+      "/home/u/workspace/paper/main.tex",
     ]);
   });
 });
