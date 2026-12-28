@@ -1,15 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { MarkdownSourceSurface, useFileLineReveal } from "~/components/files/FilePreviewPanel";
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 import { toastManager } from "~/components/ui/toast";
+import { Button } from "~/components/ui/button";
+import { FileNotice } from "../fileSurfaces/FileNotice";
 import { StaticTextFileSurface } from "../fileSurfaces/StaticTextFileSurface";
+import { isLatexManuscript } from "./latexManuscript";
 import { latexSourceRevealRange } from "./latexSourceRevealRange";
+import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
+import { ScientMarkdownPersistenceNotice } from "../markdownEditor/ui/ScientMarkdownPersistenceNotice";
 import { useMarkdownPersistenceLease } from "../markdownEditor/persistence/useMarkdownPersistenceLease";
 import { resolveLatexCitationSource } from "./latexVisualSelection";
 import { sourcePositionFromPointerEvent } from "./latexSourceNavigation";
 import { useLatexSourceCitationOpen, type LatexCitationOpener } from "./useLatexCitationOpener";
-import { msg, useGT } from "gt-react";
+import { msg, T, useGT } from "gt-react";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 export interface LatexVisualSourceReveal {
@@ -26,6 +31,29 @@ export interface LatexVisualSourceReveal {
   readonly selectedText?: string;
   /** PDF coordinates belong only to this admitted, unedited source revision. */
   readonly sourceRevision?: string;
+}
+
+/** What the file in the pane says about its saving. A paper's choice is made where it is open. */
+export function LinkedSourceNotice(props: {
+  lease: MarkdownPersistenceLease;
+  onOpenFile: (path: string) => void;
+}) {
+  const gt = useGT();
+  const { lease } = props;
+  const { conflict } = useSyncExternalStore(lease.subscribe, lease.getSnapshot);
+  const path = lease.target.relativePath;
+  return (
+    <>
+      <ScientMarkdownPersistenceNotice persistence={lease} />
+      {conflict && isLatexManuscript(path) ? (
+        <FileNotice info label={gt`File changed on disk`}>
+          <Button size="xs" variant="outline" onClick={() => props.onOpenFile(path)}>
+            <T>Open file in Source</T>
+          </Button>
+        </FileNotice>
+      ) : null}
+    </>
+  );
 }
 
 /** Reveal source in Split without replacing or focusing the preview. */
@@ -47,10 +75,15 @@ export function LatexVisualSourcePane(
     onNavigateVisual?: ((source: string, line: number) => void) | undefined;
     /** Opens a citation's source on Command-click (Control-click); null when it cannot. */
     citationOpener: LatexCitationOpener | null;
+    /**
+     * Opens the shown file as the selected one. Given only when it is another file: its save
+     * notice then has no other place, and a choice about it is made there.
+     */
+    onOpenFile?: ((path: string) => void) | undefined;
   },
 ) {
   const gt = useGT();
-  const { citationOpener, ...surfaceProps } = props;
+  const { citationOpener, onOpenFile, ...surfaceProps } = props;
   const { environmentId, cwd, reveal } = props;
   const query = useProjectFileQuery(environmentId, cwd, reveal.path);
   const target = { environmentId, cwd, relativePath: reveal.path };
@@ -158,6 +191,7 @@ export function LatexVisualSourcePane(
           props.onNavigateVisual?.(currentSource, position.line);
       }}
     >
+      {lease && onOpenFile ? <LinkedSourceNotice lease={lease} onOpenFile={onOpenFile} /> : null}
       {lease ? (
         <MarkdownSourceSurface
           {...surfaceProps}

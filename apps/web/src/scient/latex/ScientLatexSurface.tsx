@@ -2888,6 +2888,11 @@ function LatexSurface(
                 onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
                 isReplaying={sharedSource?.isReplaying}
                 citationOpener={citationOpener}
+                onOpenFile={
+                  linkedSourceReveal && linkedSourceReveal.path !== props.relativePath
+                    ? openVisualFile
+                    : undefined
+                }
                 threadRef={props.threadRef}
                 onCite={props.onCite}
                 key={linkedSourceReveal?.path ?? props.relativePath}
