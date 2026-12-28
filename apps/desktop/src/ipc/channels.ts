@@ -188,6 +188,10 @@ export const CANCEL_OPENED_CONVERSATION_FILE_UPLOAD_CHANNEL =
   "scient:conversation-import:cancel-upload-opened";
 export const RELEASE_OPENED_CONVERSATION_FILE_CHANNEL = "scient:conversation-import:release-opened";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: the downloads list.
+export const BROWSER_DOWNLOADS_CHANNEL = "scient:browser-downloads";
+export const BROWSER_DOWNLOADS_CHANGED_CHANNEL = "scient:browser-downloads:changed";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 export const WINDOW_THREAD_CHANNEL = "scient:window:thread";
 export const LOCATE_TAB_DROP_CHANNEL = "scient:window:locate-tab-drop";

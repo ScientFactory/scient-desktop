@@ -2951,6 +2951,25 @@ Only the person's downloads go to ~/Downloads. Keep the guest's input reports as
 and test the native PDF viewer separately, since the guest preload does not run inside its
 out-of-process frame.
 
+The person's downloads are listed in the browser toolbar ([Help](docs/user/browser-downloads.md)).
+T3 shows each one in Finder instead. `apps/desktop/src/scient/browser/downloadList.ts` owns the
+rows, the saving and the history; marked blocks in upstream files connect it:
+
+- **A person's file never arrives in Playwright's folder.** Playwright deletes that folder when the
+  tab's connection ends, while Chromium keeps downloading and still reports success, so the file
+  was lost without a word. `DesktopBrowserHost.placeDownload` takes a `stagedPath` in the desktop's
+  own state folder and then hands Playwright a link or copy, for an agent waiting on the same file.
+  An agent's own download still goes straight to Playwright's folder.
+- `Manager.ts` passes each partition to `BrowserDownloads.follow`. A row belongs to its partition,
+  so a cleared profile starts an empty list and undoing that brings the old one back.
+- `DownloadCopy.ts` shortens names a disk would refuse and creates a missing Downloads folder.
+- `PreviewChromeRow.tsx` and `PreviewView.tsx` place the arrow and the **Downloads** item in More.
+- The desktop opens only the file types in `downloadOpenPolicy.ts`, whatever the window asks for.
+  Electron 44 sets no quarantine mark on macOS, so a downloaded program would run without
+  Gatekeeper asking.
+
+`apps/desktop/scripts/browser-download-smoke.mjs` runs this in real Electron on all three systems.
+
 Two marked focus seams keep the caret where the person is typing:
 
 - `ChatView.tsx`, the thread-open effect: a new thread, or closing the terminal, focuses the

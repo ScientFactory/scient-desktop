@@ -1,0 +1,18 @@
+/**
+ * What Scient opens from the downloads list. Electron sets no quarantine mark on a download, so
+ * macOS would run a program without asking; anything that could be one, or that Scient does not
+ * know, is only shown in its folder. Old Office formats are left out because they can hold macros,
+ * and web pages and SVG because they run scripts with a local file's access.
+ */
+const OPENED = new Set(
+  [
+    "pdf epub djvu rtf docx xlsx pptx odt ods odp pages numbers key",
+    "txt md csv tsv json yaml yml tex bib ris nbib enw",
+    "png jpg jpeg gif webp bmp tif tiff heic avif",
+    "mp3 m4a aac wav flac ogg opus mp4 m4v mov webm mkv avi",
+    "zip tar gz tgz bz2 xz 7z rar",
+  ].flatMap((group) => group.split(" ")),
+);
+
+export const opensFromDownloads = (path: string): boolean =>
+  OPENED.has(/\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? "");

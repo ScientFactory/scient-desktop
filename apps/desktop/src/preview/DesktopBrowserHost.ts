@@ -19,6 +19,8 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+// SCIENT-FORK: Playwright's copy of a person's download.
+import { handOverDownload } from "./DownloadCopy.ts";
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import {
   type FrameDetachWatch,
@@ -325,6 +327,8 @@ export class DesktopBrowserHost extends Context.Service<
       source: Electron.WebContents,
       item: Electron.DownloadItem,
       copy?: DownloadCopy,
+      // SCIENT-FORK: where a person's file arrives instead of Playwright's folder.
+      stagedPath?: string,
     ) => boolean;
     readonly pointers: Stream.Stream<{
       readonly key: DesktopBrowserTabKey;
@@ -1136,13 +1140,19 @@ export const make = Effect.gen(function* () {
     source: Electron.WebContents,
     item: Electron.DownloadItem,
     copy?: DownloadCopy,
+    // SCIENT-FORK
+    stagedPath?: string,
   ) => {
     const tab = [...tabs.values()].find(
       (candidate) => candidate.debuggee.webContents === source && candidate.downloadDirectory,
     );
     const guid = tab?.pendingDownloadGuid;
     if (!tab?.downloadDirectory || !guid) return false;
-    item.setSavePath(NodePath.join(tab.downloadDirectory, guid));
+    // SCIENT-FORK:START — Playwright deletes its folder when the tab closes, but Chromium goes on
+    // downloading, so a person's file arrives elsewhere and Playwright gets its own.
+    const expectedPath = NodePath.join(tab.downloadDirectory, guid);
+    item.setSavePath(stagedPath ?? expectedPath);
+    // SCIENT-FORK:END
     tab.pendingDownloadGuid = null;
     if (copy) {
       tab.downloadCompletions.set(guid, null);
@@ -1155,7 +1165,15 @@ export const make = Effect.gen(function* () {
         if (state !== "completed") return release();
         runFork(
           Effect.gen(function* () {
-            const copying = yield* Effect.forkDetach(copy(item.getSavePath(), item.getFilename()));
+            // SCIENT-FORK:START
+            const handedOver =
+              stagedPath === undefined || tabs.get(keyOf(tab.key)) !== tab
+                ? Effect.void
+                : Effect.promise(() => handOverDownload(stagedPath, expectedPath));
+            const copying = yield* Effect.forkDetach(
+              Effect.andThen(handedOver, copy(item.getSavePath(), item.getFilename())),
+            );
+            // SCIENT-FORK:END
             const copied = yield* Effect.timeoutOption(Fiber.await(copying), DOWNLOAD_COPY_TIMEOUT);
             if (Option.isNone(copied)) {
               yield* Effect.logWarning("preview download copy still pending after 30 seconds");
