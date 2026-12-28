@@ -187,6 +187,11 @@ export interface DocumentPersistenceOptions<
   readonly reconcile: ReconcileDocument<R>;
   /** When a change elsewhere can't be merged, save this text and offer the other one back. */
   readonly keepLocalOverConflicts?: boolean;
+  /**
+   * A save from an earlier session that is refused goes to the person whenever their text and the
+   * file differ, even if the file is back to what that save started from.
+   */
+  readonly reviewsReplayedSave?: boolean;
   readonly debounceMs?: number;
   readonly maxWaitMs?: number;
   readonly retryDelaysMs?: readonly number[];
@@ -1834,6 +1839,20 @@ export class DocumentPersistenceCoordinator<
       return disk.source === current.draftSource;
     }
     const matchesDraft = disk.source === current.draftSource;
+    if (
+      this.options.reviewsReplayedSave &&
+      attempted !== null &&
+      attempted === this.options.initialPublication &&
+      !matchesDraft
+    ) {
+      this.ambiguousIntent = null;
+      this.verificationNeeded = false;
+      this.update({
+        conflict: { externalSource: disk.source, externalRevision: disk.revision },
+        error: null,
+      });
+      return false;
+    }
     const matchesAttempt = attempted !== null && disk.source === attempted.source;
     const matchesBaseline = disk.source === current.baselineSource;
     const clean = !current.pending;

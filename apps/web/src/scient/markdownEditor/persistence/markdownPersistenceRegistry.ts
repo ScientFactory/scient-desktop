@@ -757,6 +757,7 @@ export class MarkdownPersistenceRegistry {
       // Only Markdown writes one version over the other; the rest leave the file and ask.
       keepLocalOverConflicts:
         reconcile === reconcileMarkdownDocument && (this.options.keepLocalOverConflicts ?? true),
+      reviewsReplayedSave: reconcile !== reconcileMarkdownDocument,
       source: initial.contents,
       revision: initial.revision,
       ...(draftSource === undefined ? {} : { draftSource }),

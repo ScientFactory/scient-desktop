@@ -1045,6 +1045,37 @@ describe("a merge strategy per file", () => {
     },
   );
 
+  // regression: a save replayed at reopening went over a file that had changed and changed back
+  it.each([
+    { theirs: "C", typed: false },
+    { theirs: "A", typed: false },
+    { theirs: "A", typed: true },
+  ])("asks when a save from before is refused (file $theirs, typed $typed)", async (row) => {
+    const shared = shareFile("A", "refs.bib");
+    const crashed = await shared.openWindow(dies);
+    crashed.change("B", 0);
+    void crashed.flushNow();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shared.record()).toMatchObject({ publicationIntent: { source: "B" }, conflict: false });
+    shared.setFile("other");
+    shared.setFile(row.theirs);
+    const reopened = await shared.openWindow();
+    const mine = row.typed ? "B more" : "B";
+    if (row.typed) expect(reopened.change(mine, reopened.getSnapshot().editVersion)).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(shared.file.source).toBe(row.theirs);
+    const { externalRevision } = reopened.getSnapshot().conflict!;
+    expect(externalRevision).toBe(shared.file.revision);
+    expect(reopened.getSnapshot()).toMatchObject({
+      draftSource: mine,
+      conflict: { externalSource: row.theirs },
+    });
+    expect(await reopened.resolveWithLocal(externalRevision)).toBe(true);
+    expect(shared.file.source).toBe(mine);
+    reopened.release();
+    crashed.release();
+  });
+
   it("still asks about a held draft that the file has room for once it is reopened", async () => {
     for (const relativePath of ["refs.bib", "paper.tex"]) {
       let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
