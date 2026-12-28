@@ -696,6 +696,44 @@ describe("retiring the project's recovery copy", () => {
     expect(localStorage.getItem(SLOT)).toBeNull();
   });
 
+  // regression: the draft given up for the file's version was offered as unsaved work
+  it.each([
+    [path, "local"],
+    [path, "disk"],
+    ["chapter.tex", "local"],
+    ["chapter.tex", "disk"],
+  ] as const)("offers nothing on reopening after a choice (%s, %s)", async (file, kept) => {
+    await using fixture = await setup();
+    disk.set(path, { source: tex("Intro alpha.\n\n\\input{chapter}"), revision: "r1" });
+    disk.set("chapter.tex", { source: "Opening beta.\n", revision: "c1" });
+    const sessions = [acquire(path), acquire("chapter.tex")];
+    await mount(fixture, <Surface lease={sessions[0]!} />);
+    await settle(20);
+    const lease = sessions[file === path ? 0 : 1]!;
+    const word = file === path ? "alpha." : "beta.";
+    await act(async () => {
+      const edit = replaceVisualText(visual.props!.source, word, `${word} MINE`);
+      visual.props!.projectRecovery!.checkpoint(expectAccepted(edit).snapshot);
+      expect(flushVisualDraft(KEY)).toBe(true);
+    });
+    const theirs = disk.get(file)!.source.replace(word, `${word} THEIRS`);
+    disk.set(file, { source: theirs, revision: "outside" });
+    await act(async () => expect(await lease.flushNow({ stopOnConflict: true })).toBe(false));
+    expect(localStorage.getItem(SLOT)).toContain("MINE");
+    await act(async () => {
+      const chosen =
+        kept === "disk" ? lease.resolveWithDisk("outside") : lease.resolveWithLocal("outside");
+      if (kept === "local") await acknowledge();
+      expect(await chosen).toBe(true);
+    });
+    await settle(20);
+    expect(disk.get(file)!.source.includes("MINE")).toBe(kept === "local");
+    flushVisualDraft(KEY);
+    const { source, projectRecovery: project } = visual.props!;
+    expect(localStorage.getItem(SLOT)).toBeNull();
+    expect(readStartupRecovery(KEY, { source, project }).recovery).toBeNull();
+  });
+
   it("clears a stored copy that equals a file with nothing unsaved", async () => {
     await using fixture = await setup();
 
