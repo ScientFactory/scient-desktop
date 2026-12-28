@@ -253,7 +253,6 @@ export function collectLoginFields<Input extends PageInput>(
   // in and up through one form.
   const joins = (input: Input) => {
     const form = input.closest("form") as {
-      readonly elements: ArrayLike<PageElement & { readonly type: string }>;
       getAttribute(name: string): string | null;
       querySelectorAll(selectors: string): ArrayLike<
         PageElement & {
@@ -266,11 +265,7 @@ export function collectLoginFields<Input extends PageInput>(
     if (!form || input.autocomplete.toLowerCase().split(/\s+/).includes("username")) return false;
     const shown = (selectors: string) =>
       Array.from(form.querySelectorAll(selectors)).filter(loginElementVisible);
-    // The form's own boxes, one the page keeps outside it (`form="id"`) included.
-    if (
-      Array.from(form.elements).some((box) => box.type === "password" && loginElementVisible(box))
-    )
-      return false;
+    if (shown('input[type="password"]').length > 0) return false;
     const signsUp = (said: string) =>
       /sign[\s_-]?up|regist(er|ration)(?![a-z])|subscri(be|ption)(?![a-z])|newsletter|create[\s_-]?(an[\s_-]?)?account/i.test(
         said,

@@ -372,6 +372,23 @@ function fillLoginForm(
       !targets.some(([input]) => input === usernameBox)
     )
       return false;
+    // Nor where a sign-up form's name box went unread, its password box being kept outside it.
+    const owner = passwordBox?.form;
+    if (
+      values.password !== undefined &&
+      owner &&
+      !usernameBox &&
+      passwordBox.closest("form") !== owner &&
+      detected.inputs.some(
+        (input) =>
+          input.form === owner &&
+          ["text", "email", "tel"].includes(input.type) &&
+          login.visible(input) &&
+          input.value !== "" &&
+          input.value !== values.username,
+      )
+    )
+      return false;
     for (const key of ["password", "otp"] as const) {
       const input = detected.inputs[detected[key]];
       const value = values[key];
