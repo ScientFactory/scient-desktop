@@ -904,7 +904,7 @@ describe("a merge strategy per file", () => {
       expect(record()).toMatchObject({ draftSource: mine, conflict: true });
       return lease;
     };
-    return { file, store, values, record, setFile, openWindow, openHeld };
+    return { file, store, values, record, setFile, saveTo, openWindow, openHeld };
   }
   const dies = () => new Promise<never>(() => {});
 
@@ -1006,6 +1006,58 @@ describe("a merge strategy per file", () => {
       const reopened = await shared.openWindow();
       expect(reopened.getSnapshot()).toMatchObject({ draftSource: "B", pending: true });
       reopened.release();
+      lease.release();
+    },
+  );
+
+  // regression: the copy of a chosen draft, or of what was typed after it, went before its save
+  it.each(["draft put back to its start", "typing after the choice", "typing found at reopening"])(
+    "keeps a stored copy of the newest text until the file has it: %s",
+    async (row) => {
+      const shared = shareFile("A", "refs.bib");
+      const held = await shared.openHeld("B", "C");
+      const newest = row === "draft put back to its start" ? "A" : "D";
+      if (newest === "A") expect(held.change("A", held.getSnapshot().editVersion)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      held.release();
+      const copies: { draft: string | undefined; file: string }[] = [];
+      const watched: MarkdownDraftCheckpointStore = {
+        read: shared.store.read,
+        replace: async (key, expected, next) => {
+          copies.push({ draft: next?.draftSource, file: shared.file.source });
+          return shared.store.replace(key, expected, next);
+        },
+      };
+      const answer = deferred<void>();
+      let lease = await shared.openWindow(async (intent) => {
+        const saved = await shared.saveTo(intent);
+        if (intent.source === "B") await answer.promise;
+        return saved;
+      }, watched);
+      const chosen = lease.resolveWithLocal(lease.getSnapshot().conflict!.externalRevision);
+      await vi.advanceTimersByTimeAsync(0);
+      if (newest === "D") {
+        expect(lease.change("D", lease.getSnapshot().editVersion)).toBe(true);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(shared.record()).toMatchObject({
+          draftSource: "D",
+          publicationIntent: { source: "B" },
+        });
+        copies.length = 0;
+        if (row === "typing after the choice") answer.resolve();
+        else {
+          lease.release();
+          lease = await shared.openWindow(shared.saveTo, watched);
+          // The answer to the first window's save was lost, its text never arrived.
+          shared.file.source = "C";
+          shared.file.revision = shared.record()!.publicationIntent!.expectedRevision!;
+        }
+      }
+      await vi.advanceTimersByTimeAsync(5000);
+      if (row !== "typing found at reopening") expect(await chosen).toBe(true);
+      expect(shared.file.source).toBe(newest);
+      expect(copies.filter(({ draft, file }) => file !== newest && draft !== newest)).toEqual([]);
+      expect(shared.values.size).toBe(0);
       lease.release();
     },
   );
