@@ -42,7 +42,6 @@ export {
   composeSourcePatches,
   diffSourceLines,
   diffSourceStrings,
-  diffSourceWords,
   mapSourceOffset,
   sourcePatchesReach,
   sourceStringChange,

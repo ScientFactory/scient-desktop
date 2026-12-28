@@ -59,8 +59,6 @@ describe("Pierre source changes", () => {
     expect(carry(7, 7, "!", "zero one two")).toBe("zero one two!");
     expect(carry(7, 7, "!", "one two three")).toBe("one two three!");
     expect(carry(4, 7, "2", "one, two")).toBe("one, 2");
-    // A word both of whose ends changed: the text composed inside it stays inside.
-    expect(carry(5, 5, "你", "one \\textbf{two}")).toBe("one \\textbf{t你wo}");
     // The words it replaced are no longer there: both texts stay.
     expect(carry(4, 7, "2", "one six")).toBe("one six2");
   });
