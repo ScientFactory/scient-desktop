@@ -42,7 +42,12 @@ import {
   type MarkdownPersistenceLease,
 } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { latexReadFoundNothing } from "./prepareLatexDocument";
-import { checkpointVisualDraft, confirmVisualDraft, type ProjectDraft } from "./visualDrafts";
+import {
+  checkpointVisualDraft,
+  confirmVisualDraft,
+  retireOwnVisualDraft,
+  type ProjectDraft,
+} from "./visualDrafts";
 import type { ProjectRecovery } from "./visualRecovery";
 import {
   createLatexEditorSourceSnapshot,
@@ -685,6 +690,22 @@ export function LatexProjectVisualEditor(props: Props) {
         return !!saved && !saved.pending && saved.baselineSource === source;
       });
   }, [document, draftKey, saversReady, isPending, error, paths, states, fileLease]);
+  // A draft given up for the file's version is not offered again. Its copy goes as the choice
+  // settles, before Visual shows the file's text and takes the copy for lost work.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the files' sessions to retire this window's recovery copy after such a choice
+  useEffect(() => {
+    const leases = paths.flatMap((path) => fileLease(path, states) ?? []);
+    const stops = leases.map((lease) => {
+      let previous = lease.getSnapshot();
+      return lease.subscribe(() => {
+        const chosen = previous.conflict !== null;
+        previous = lease.getSnapshot();
+        if (chosen && leases.every((item) => !item.getSnapshot().pending))
+          retireOwnVisualDraft(draftKey);
+      });
+    });
+    return () => stops.forEach((stop) => stop());
+  }, [draftKey, paths, states, fileLease]);
   const snapshot = useRef<{
     root: string | null;
     document: VisualProjectDocument | null;

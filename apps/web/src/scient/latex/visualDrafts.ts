@@ -235,6 +235,21 @@ export function discardVisualDraft(key: string, discarded: Draft): boolean {
 }
 
 /**
+ * The author gave up all that this window has unsaved here: its own record, stored or still
+ * waiting, goes. Another window's record and a held one stay.
+ */
+export function retireOwnVisualDraft(key: string): void {
+  const own = written.get(key);
+  dropUnwritten(key);
+  if (!own || held.has(key)) return;
+  try {
+    if (localStorage.getItem(storageKey(key)) === own.identity) removePersisted(key);
+  } catch {
+    window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
+  }
+}
+
+/**
  * Store a record only where the slot is empty or already holds it. A slot that
  * holds a different record is never taken: that record may be the only copy of
  * someone's unsaved work.
