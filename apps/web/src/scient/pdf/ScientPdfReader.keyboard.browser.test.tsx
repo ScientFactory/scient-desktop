@@ -248,9 +248,9 @@ it("finds from the chat PDF header and hides stale matches while the next query 
     screen.container.querySelector('input[aria-label="Search PDF"]'),
   );
   await userEvent.keyboard("southern");
-  expect(screen.container.querySelector(".scient-reader-search-count")?.textContent).toBe(
-    "Loading…",
-  );
+  const count = screen.container.querySelector(".scient-reader-search-count");
+  expect(count?.textContent).toBe("");
+  expect(count?.querySelector('[role="status"]')?.getAttribute("aria-label")).toBe("Searching…");
   expect(
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Next result"]')?.disabled,
   ).toBe(true);

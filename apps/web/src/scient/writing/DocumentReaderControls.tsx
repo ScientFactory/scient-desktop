@@ -31,6 +31,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/menu";
+import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { PanelTabNewWindowItem } from "../multiWindow/PanelTabNewWindowItem";
@@ -163,13 +164,13 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
           <>
             <span className="scient-reader-search-navigation">
               <span className="scient-reader-search-count" aria-live="polite">
-                {props.pending
-                  ? gt`Loading…`
-                  : props.total > 0
-                    ? `${props.current}/${props.total}`
-                    : props.notFound
-                      ? "0/0"
-                      : ""}
+                {props.pending ? (
+                  <Spinner size="xs" aria-label={gt`Searching…`} />
+                ) : props.total > 0 ? (
+                  `${props.current}/${props.total}`
+                ) : props.notFound ? (
+                  "0/0"
+                ) : null}
               </span>
               <button
                 type="button"
