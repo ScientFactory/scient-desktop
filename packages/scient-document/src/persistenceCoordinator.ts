@@ -420,7 +420,7 @@ export class DocumentPersistenceCoordinator<
     const disk = this.readBehindInput;
     this.readBehindInput = null;
     // Someone who goes on typing holds input again before another read is back, so what waited is
-    // merged now. The file is still read again before the next save.
+    // looked at now. The file is still read again before the next save.
     if (disk !== null && this.externalUpdateHolds.size === 0 && this.renameHold === null)
       this.acceptRead(disk, { type: "verify" });
     this.verificationNeeded = true;
