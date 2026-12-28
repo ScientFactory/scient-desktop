@@ -69,8 +69,7 @@ export class DeliveryAttempts extends Context.Service<
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
 
 const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
-// Jobs expire 10 minutes after creation, so an older claim can no longer stop a repeat.
-const DELIVERY_ATTEMPT_RETENTION_MINUTES = 30;
+export const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
 export const DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE = 5_000;
 // Up to ~250k rows a run, so deletes stay ahead of inserts: a 20k cap let the table grow far past
 // its retention. Pauses spread the WAL; the limit ends a run before the next 5-minute cron.
@@ -80,7 +79,7 @@ const PRUNE_TIME_LIMIT_MS = 2 * 60_000;
 const PRUNE_SLOW_BATCH_MS = 2_000;
 
 function insertValues(
-  input: DeliveryAttemptInput & { readonly sourceJobId: string },
+  input: DeliveryAttemptInput,
   id: string,
   createdAt: string,
 ): typeof relayDeliveryAttempts.$inferInsert {
@@ -92,7 +91,7 @@ function insertValues(
     threadId: input.threadId,
     deviceId: input.deviceId,
     kind: input.kind,
-    sourceJobId: input.sourceJobId,
+    sourceJobId: input.sourceJobId ?? null,
     tokenSuffix: input.token?.slice(-8) ?? null,
     apnsStatus: input.apnsStatus ?? null,
     apnsReason: input.apnsReason ?? null,
@@ -229,7 +228,7 @@ const make = Effect.gen(function* () {
     }),
     pruneExpired: Effect.gen(function* () {
       const before = DateTime.formatIso(
-        DateTime.subtract(yield* DateTime.now, { minutes: DELIVERY_ATTEMPT_RETENTION_MINUTES }),
+        DateTime.subtract(yield* DateTime.now, { days: DELIVERY_ATTEMPT_RETENTION_DAYS }),
       );
       yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.before": before });
       const startedMs = yield* Clock.currentTimeMillis;
@@ -241,16 +240,16 @@ const make = Effect.gen(function* () {
           .delete(relayDeliveryAttempts)
           .where(
             inArray(
-              relayDeliveryAttempts.sourceJobId,
+              relayDeliveryAttempts.id,
               // The Worker's db is a proxy whose builders render as nothing inside another query.
               new QueryBuilder()
-                .select({ sourceJobId: relayDeliveryAttempts.sourceJobId })
+                .select({ id: relayDeliveryAttempts.id })
                 .from(relayDeliveryAttempts)
                 .where(lt(relayDeliveryAttempts.createdAt, before))
                 .limit(DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE),
             ),
           )
-          .returning({ sourceJobId: relayDeliveryAttempts.sourceJobId });
+          .returning({ id: relayDeliveryAttempts.id });
         deleted += rows.length;
         caughtUp = rows.length < DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE;
         const nowMs = yield* Clock.currentTimeMillis;
