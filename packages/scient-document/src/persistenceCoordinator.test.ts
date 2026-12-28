@@ -289,10 +289,14 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
 
 describe("DocumentPersistenceCoordinator offering what the local text replaced", () => {
   const theirs = "a=theirs\nb=1\n";
-  /** The local text wins over `theirs`, and the write that puts it there fails once, out loud. */
-  async function failReplacing(landed: boolean) {
+  /** The local text wins over `theirs`, and the write that puts it there fails once. */
+  async function failReplacing(landed: boolean, quiet = false) {
     installSaveClock();
-    const h = fixture({ keepLocalOverConflicts: true });
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      classifyFailure: (error) =>
+        quiet && error === "failed" ? "transient" : classifyFailure(error),
+    });
     h.setDisk(theirs);
     h.coordinator.change("a=mine\nb=1\n");
     h.write.mockRejectedValueOnce("conflict").mockImplementationOnce(async (intent) => {
@@ -302,7 +306,7 @@ describe("DocumentPersistenceCoordinator offering what the local text replaced",
     void h.coordinator.flushNow();
     await vi.advanceTimersByTimeAsync(0);
     expect(h.coordinator.getSnapshot()).toMatchObject({
-      error: "failed",
+      error: quiet ? null : "failed",
       conflict: null,
       recoverySource: null,
     });
@@ -343,12 +347,33 @@ describe("DocumentPersistenceCoordinator offering what the local text replaced",
     });
   });
 
-  it("still offers it when a further change merges after the local text landed unanswered", async () => {
-    const h = await failReplacing(true);
-    h.setDisk("a=mine\nb=2\n");
-    await vi.advanceTimersByTimeAsync(1_000);
+  it.each([false, true])(
+    "offers the original after an unanswered save and a further disk edit (quiet %s)",
+    async (quiet) => {
+      const h = await failReplacing(true, quiet);
+      h.setDisk("a=mine\nb=2\n");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.disk().source).toBe("a=mine\nb=2\n");
+      expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: theirs });
+    },
+  );
+
+  it("offers the outside version if a late write overtakes the next save", async () => {
+    const h = await failReplacing(false);
+    const save = h.write.getMockImplementation()!;
+    h.coordinator.change("a=mine\nb=2\n");
+    h.write.mockImplementationOnce(async (intent) => {
+      // The unanswered save lands after the retry read but before the newer write.
+      h.setDisk("a=mine\nb=1\n");
+      return save(intent);
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(h.disk().source).toBe("a=mine\nb=2\n");
-    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: theirs });
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      pending: false,
+      recoverySource: theirs,
+      recoveryFromElsewhere: true,
+    });
   });
 
   it("still offers it when a further change merges into typing that went on", async () => {
