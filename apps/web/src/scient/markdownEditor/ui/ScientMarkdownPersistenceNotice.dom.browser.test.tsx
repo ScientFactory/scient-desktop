@@ -18,7 +18,10 @@ import {
 } from "../persistence/markdownPersistenceRegistry";
 import { ScientMarkdownPersistenceNotice } from "./ScientMarkdownPersistenceNotice";
 import { classifyMarkdownPersistenceFailure } from "../persistence/markdownPersistenceTransport";
-import { MarkdownPersistenceRegistry } from "../persistence/markdownPersistenceRegistry";
+import {
+  MarkdownPersistenceRegistry,
+  keepBothVersions,
+} from "../persistence/markdownPersistenceRegistry";
 import {
   RecoveryCopyFailure,
   type RecoveryCopyFailureKind,
@@ -213,42 +216,53 @@ describe("Markdown persistence feedback", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  it.each(["Use the file", "Keep my draft"])(
-    "asks about typing held back from a changed text file: %s",
-    async (choice) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      const write = vi.fn(async () => ({ revision: "written" }));
-      const coordinator = new DocumentPersistenceCoordinator({
-        reconcile: reconcileMarkdown,
-        source: "base",
-        revision: "r0",
-        draftSource: "mine",
-        initialConflict: { externalSource: "theirs", externalRevision: "r1" },
-        write,
-        read: async () => ({ source: "theirs", revision: "r1" }),
-        classifyFailure: () => "terminal",
-      });
-      const target = {
-        environmentId: EnvironmentId.make("test"),
-        cwd: "/synthetic",
-        relativePath: "refs.bib",
-      };
-      const host = await mount(_fixture, coordinator, {}, { target });
+  it("asks about typing held back from a changed text file, and does what is chosen", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    let disk = { source: "theirs", revision: "r1" };
+    const saved: string[] = [];
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: keepBothVersions,
+      source: "base",
+      revision: "r0",
+      draftSource: "mine",
+      initialConflict: { externalSource: disk.source, externalRevision: disk.revision },
+      write: async ({ source, expectedRevision }) => {
+        if (expectedRevision !== disk.revision) throw new Error("changed");
+        saved.push(source);
+        return { revision: "written" };
+      },
+      read: async () => disk,
+      classifyFailure: () => "conflict",
+    });
+    const target = {
+      environmentId: EnvironmentId.make("test"),
+      cwd: "/synthetic",
+      relativePath: "refs.bib",
+    };
+    const host = await mount(_fixture, coordinator, {}, { target });
+    const choose = async (choice: string, draftSource: string) => {
       expect(host.textContent).toContain("File changed on disk");
-      expect(write).not.toHaveBeenCalled();
+      expect(saved).toEqual([]);
       await act(() => click(host, "Review changes"));
       await act(() => click(document.body, choice));
-      const kept = choice === "Keep my draft";
-      expect(write).toHaveBeenCalledTimes(kept ? 1 : 0);
       expect(coordinator.getSnapshot()).toMatchObject({
-        draftSource: kept ? "mine" : "theirs",
+        draftSource,
         conflict: null,
         pending: false,
       });
-    },
-  );
+    };
+    await choose("Use the file", "theirs");
+    expect(saved).toEqual([]);
+    disk = { source: "theirs too", revision: "r2" };
+    await act(async () => {
+      coordinator.change("mine again");
+      await coordinator.refresh();
+    });
+    await choose("Keep my draft", "mine again");
+    expect(saved).toEqual(["mine again"]);
+  });
 
   it("keeps saving and gives the reason and a way to keep the text, not a Try again", async () => {
     await using _fixture = _createFixture();
