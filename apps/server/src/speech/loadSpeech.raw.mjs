@@ -26,3 +26,12 @@ const loadSpeechModule = async (moduleUrl) => {
   }
   return speech;
 };
+
+// SCIENT-FORK:START — the diarization worker loads its platform package here.
+// oxlint-disable-next-line no-unused-vars -- Called by dictation.raw.mjs in the same child.
+const loadSherpaModule = () => {
+  const packagePath = findPackageJSON("sherpa-onnx-node", baseUrl);
+  if (!packagePath) throw new Error("The speaker package is unavailable.");
+  return createRequire(packagePath)(join(dirname(packagePath), "sherpa-onnx.js"));
+};
+// SCIENT-FORK:END

@@ -107,10 +107,17 @@ A session's page holds its player, transcript, notes and material, at full heigh
 - **⋯ → Correct** runs a Quick correction of the newest transcript with your text
   model. **Version** switches between transcripts; a new transcription or
   correction becomes the one shown.
+- After a meeting or interview is transcribed, Scient finds who spoke on your
+  computer and labels the lines **Speaker 1**, **Speaker 2**… If you set up a
+  text model, it names a speaker when the conversation says who they are.
+  GPT-6.3 Astra and xAI name speakers as they transcribe; imported meeting
+  transcripts keep theirs. Lectures are not labelled. **⋯ → Find speakers** labels
+  any transcript, optionally for a given number of speakers. The first run
+  downloads the speaker model (about 110 MB).
 - Click a speaker's name to rename them. The new name replaces that speaker
-  everywhere in the recording and goes into **Ask in chat**. An empty name goes
-  back to the transcript's label. GPT-6.3 Astra and xAI name speakers as they
-  transcribe; imported meeting transcripts keep theirs.
+  everywhere in the recording, as a new version, and goes into **Ask in chat**.
+  Typing another speaker's name merges the two; the arrow beside a name offers
+  **Merge into** without typing.
 - The bookmark button in the player marks the playing moment. Marks show on the
   seek bar; click one to play from there.
 - While a session still has its first name, such as "Recording 8:49 PM" or the
@@ -187,6 +194,10 @@ Under **Settings → Voice & Transcription → Recordings**:
   **Automatic** lets the session type decide: lectures use your dictation
   engine; meetings and interviews use a ChatGPT model that tells speakers apart
   when your ChatGPT sign-in has one. Agents use the same choice.
+- **Find speakers with** picks the speaker model: **Nemotron** tells up to eight
+  speakers apart; **pyannote** handles more. **Automatic** uses Nemotron unless
+  you ask Find speakers for more than eight. The option is hidden on computers
+  that can't run either.
 - **Language**, **Correction** (with its model), **Microphone** and **Words** apply
   to every recording.
 

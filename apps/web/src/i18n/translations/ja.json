@@ -22714,5 +22714,13 @@
   "9627c7ad2448b78d": "Recording microphone",
   "437d1ad50a66042a": "Same as dictation",
   "953a5d9e1a49a605": "Add project files or Library papers.",
-  "dc2a6d999d0f1c18": "Cloud"
+  "dc2a6d999d0f1c18": "Cloud",
+  "1ca33ee731a1dd5a": "Could not rename this speaker",
+  "0c273d483c8b935f": "Find speakers",
+  "938036e974b49a4f": ["Merge ", ["speaker"], " into another speaker"],
+  "1283c742c3518a1a": "Downloading the speaker model",
+  "66118edbcc614b4a": "Finding speakers",
+  "8f39cf6cc59bcc48": "Could not find the speakers",
+  "9cb72a06c76c7ba4": "Could not find the speakers in this recording.",
+  "ebb1da762933967b": "Find speakers with"
 }

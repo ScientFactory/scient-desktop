@@ -30,6 +30,13 @@ export type ModelFile = Pick<
   "id" | "filename" | "revision" | "size" | "sha256" | "superseded"
 > & {
   readonly url?: string;
+  /** The installed file's name when `filename`'s own would collide, as LICENSE files do. */
+  readonly localName?: string;
+  /**
+   * Kept in the machine's local app data on Windows (`%LOCALAPPDATA%`), never in a home folder
+   * that may roam or sit on a network share.
+   */
+  readonly machineLocal?: true;
 };
 
 class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadError>()(
@@ -163,13 +170,39 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const config = yield* ServerConfig.ServerConfig;
   const directory = path.join(config.stateDir, "speech", "models");
-  // The server already owns this state directory; no download can be active before the store opens.
-  for (const name of yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))) {
-    if (PARTIAL_FILENAME.test(name)) {
-      yield* fs.remove(path.join(directory, name), { force: true }).pipe(Effect.ignore);
+  const localAppData = (yield* HostProcess.Environment).LOCALAPPDATA?.trim();
+  // Two worktrees can share both directory names. Include the full profile path so
+  // starting one never sweeps another's in-progress model downloads.
+  const localDirectory =
+    platform === "win32"
+      ? path.join(
+          localAppData && path.isAbsolute(localAppData)
+            ? localAppData
+            : path.join(home, "AppData", "Local"),
+          "Scient",
+          path.basename(config.baseDir).replace(/^\./u, ""),
+          path.basename(config.stateDir) +
+            "-" +
+            NodeCrypto.createHash("sha256")
+              .update(path.resolve(config.stateDir))
+              .digest("hex")
+              .slice(0, 16),
+          "speech",
+          "models",
+        )
+      : directory;
+  // The server already owns these directories; no download can be active before the store opens.
+  for (const folder of new Set([directory, localDirectory]))
+    for (const name of yield* fs.readDirectory(folder).pipe(Effect.orElseSucceed(() => []))) {
+      if (PARTIAL_FILENAME.test(name)) {
+        yield* fs.remove(path.join(folder, name), { force: true }).pipe(Effect.ignore);
+      }
     }
-  }
-  const modelPath = (model: ModelFile) => path.join(directory, path.basename(model.filename));
+  const modelPath = (model: ModelFile) =>
+    path.join(
+      model.machineLocal ? localDirectory : directory,
+      model.localName ?? path.basename(model.filename),
+    );
   const appDataDirectories =
     platform === "darwin"
       ? [path.join(home, "Library", "Application Support")]
@@ -332,13 +365,13 @@ const make = Effect.gen(function* () {
         (yield* statFile(literal)) || source.trim() === source
           ? literal
           : yield* resolve(source.trim());
-      yield* fs.makeDirectory(directory, { recursive: true });
       // By file, since several files can come from one repository.
       const linked = new Set<ModelFile>();
       for (const { file, size } of yield* filesUnder(root)) {
         for (const model of models) {
           if (model.size !== size || linked.has(model)) continue;
           const finalPath = modelPath(model);
+          yield* fs.makeDirectory(path.dirname(finalPath), { recursive: true });
           // Pointing at T3 Code's own model folder must not replace a file with a link to itself.
           if ((yield* realPath(file)) === (yield* realPath(finalPath))) continue;
           if (yield* verifiedPath(model, finalPath)) continue;
@@ -379,7 +412,7 @@ const make = Effect.gen(function* () {
     function* (model, progress = {}) {
       yield* Effect.annotateCurrentSpan({ modelId: model.id });
       const finalPath = modelPath(model);
-      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.makeDirectory(path.dirname(finalPath), { recursive: true });
       if (yield* verifiedPath(model, finalPath, progress.onVerificationStart)) return finalPath;
       for (const copy of knownCopies(model)) {
         const linked = yield* link([model], copy).pipe(Effect.orElseSucceed(() => []));
@@ -425,6 +458,9 @@ const make = Effect.gen(function* () {
           return yield* new SpeechModelDownloadError({ modelId: model.id, reason: "verification" });
         yield* fs.rename(partialPath, finalPath);
         yield* fs.remove(`${finalPath}.source`, { force: true }).pipe(Effect.ignore);
+        // Opening the new file once lets an antivirus scan it now: Windows Defender held the first
+        // load of a fresh model for 44 s, which the person would otherwise wait out.
+        yield* fs.stream(finalPath, { bytesToRead: 1 }).pipe(Stream.runDrain, Effect.ignore);
         // Rename changes file metadata, so record the verified file's final identity.
         const info = yield* fs.stat(finalPath);
         yield* fs

@@ -125,9 +125,43 @@ session uses the per-revision `make`. Material uses the Podcasts source picker;
 uploads are copied into the project first, since material references project
 files.
 
-A local diarization step ("Find speakers", see the speaker spike notes) is not
-built. It would add labels to a transcript without them as a new revision, and
-the names above then work unchanged.
+#### Finding speakers
+
+Two local speaker models label transcripts without speakers. Nemotron-3-Diarization
+(Q8_0 GGUF, OpenMDW) runs on transcribe-cpp's diarize role and tells up to eight
+voices apart. pyannote segmentation 3.0 with WeSpeaker ResNet34-LM embeddings runs
+through `sherpa-onnx-node` and clusters any number (threshold 0.9, or the count the
+person gives). Both run in the isolated speech worker: sherpa's `process()` blocks,
+and its packages carry their own ONNX Runtime, which must not share a process with
+`onnxruntime-node`. `diarize.ts` feeds the worker 30 s pieces: Nemotron's memory then
+stays flat, where `run()` on an hour peaked at 1.5 GB. pyannote keeps the pieces and
+processes the whole recording at the end, about 1 GB for an hour. Nemotron uses Metal
+on macOS and the CPU elsewhere: on the Windows test PC Vulkan was only 1.4× faster and
+took 9 s to load. Both use at most four threads.
+
+The model files, their licence and Nemotron's NOTICE are pinned by size and sha256
+in `speech/diarizer.ts` and downloaded on first use. They are `machineLocal`: on
+Windows they go to `%LOCALAPPDATA%\Scient\<profile>\<state>\speech\models`,
+never the roaming profile, and the store reads each new file once so Defender scans
+it at download rather than at first load. `ServerEnvironment` advertises the
+models this computer can run as `capabilities.speakerFinders`; the client hides the
+setting and the menu item without them.
+
+`assignSpeakers` gives each line the voice that overlaps it most, else the nearest
+turn within 1.5 s, else the previous line's, and numbers voices by first word. A
+line over 4 s where two voices each cover 35% gets `needsReview`. The user's text
+model may then propose names; `acceptSpeakerNames` keeps one only if it appears in
+a cited line of that speaker or next to their turn, is unique and fits 40
+characters. Without a text model the labels stay.
+
+A Meeting or Interview job runs this after transcription unless its engine
+identified speakers or the transcript already has them; a failure leaves the
+transcript as it is. `find-speakers` runs it on demand as a `speakersOnly`
+revision. A failed or canceled run removes its revision, so the parent stays the
+newest, and `status` still answers for it from memory. `speaker-rename` writes a
+`speakersOnly` revision with one label renamed; a name another speaker has merges
+the two. Session `name-speaker` names still show for transcripts that hold no
+labels themselves, such as imported "Name:" prefixes.
 
 ### Lessons
 

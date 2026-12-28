@@ -46,6 +46,8 @@ describe("shouldBundleCliDependency", () => {
       "transcribe-cpp",
       "@transcribe-cpp/win32-x64-cpu-vulkan",
       "koffi",
+      "sherpa-onnx-node",
+      "sherpa-onnx-win-x64",
       "onnxruntime-node",
       "@clerk/electron-passkeys",
       "node-addon-api",

@@ -150,8 +150,81 @@ const feed = async (pcm, final = false) => {
   }
   return await decode(final);
 };
+// SCIENT-FORK:START — both speaker models run in the speech subprocess.
+let diarizer;
+let diarizeStream;
+let pyannote;
+let heardChunks;
+const toTurns = (segments) =>
+  segments.map((segment) => ({
+    start: segment.t0Ms / 1000,
+    end: segment.t1Ms / 1000,
+    speaker: segment.speakerId,
+  }));
 process.on("message", async (message) => {
   try {
+    if (message.kind === "load" && message.role === "pyannote") {
+      const sherpa = loadSherpaModule();
+      pyannote = new sherpa.OfflineSpeakerDiarization({
+        segmentation: { pyannote: { model: message.path }, numThreads: message.nThreads, debug: 0 },
+        embedding: { model: message.embeddingPath, numThreads: message.nThreads, debug: 0 },
+        clustering: { numClusters: -1, threshold: message.threshold },
+        minDurationOn: 0.2,
+        minDurationOff: 0.5,
+      });
+      if (pyannote.sampleRate !== 16000) throw new Error("Unsupported speaker model rate.");
+      process.send({ type: "t3-speech-reply", ok: true, backend: "cpu" });
+      return;
+    }
+    if (message.kind === "diarize-begin") {
+      if (pyannote) {
+        // Whole recording at once: the clustering needs every voice before it numbers them.
+        pyannote.setConfig({
+          clustering: {
+            numClusters: message.speakers ?? -1,
+            threshold: pyannote.config.clustering.threshold,
+          },
+        });
+        heardChunks = [];
+      } else {
+        await diarizeStream?.reset();
+        diarizer ??= model.createDiarizeSession(threads);
+        diarizeStream = await diarizer.stream({ family: message.family });
+      }
+      process.send({ type: "t3-speech-reply", ok: true });
+      return;
+    }
+    if (message.kind === "diarize-feed") {
+      if (pyannote) heardChunks.push(message.pcm);
+      else await diarizeStream.feed(message.pcm);
+      process.send({ type: "t3-speech-reply", ok: true });
+      return;
+    }
+    if (message.kind === "diarize-flush") {
+      let turns;
+      if (pyannote) {
+        const samples = new Float32Array(
+          heardChunks.reduce((size, chunk) => size + chunk.length, 0),
+        );
+        let at = 0;
+        for (const chunk of heardChunks) {
+          samples.set(chunk, at);
+          at += chunk.length;
+        }
+        heardChunks = undefined;
+        turns = samples.length ? pyannote.process(samples) : [];
+      } else {
+        turns = toTurns((await diarizeStream.flush()).segments);
+        diarizeStream = undefined;
+      }
+      process.send({
+        type: "t3-speech-reply",
+        ok: true,
+        turns: turns.map(({ start, end, speaker }) => ({ start, end, speaker })),
+      });
+      return;
+    }
+    // SCIENT-FORK:END
     if (message.kind === "load") {
       speech = await loadSpeechModule(message.moduleUrl);
       const { TranscribeModel, getAvailableBackends } = speech;
@@ -173,6 +246,15 @@ process.on("message", async (message) => {
       // SCIENT-FORK:START — a Silero-only process scores recording frames without ASR setup.
       if (message.role === "vad") {
         process.send({ type: "t3-speech-reply", ok: true, backend: model.backend });
+        return;
+      }
+      if (message.role === "diarize") {
+        process.send({
+          type: "t3-speech-reply",
+          ok: true,
+          backend: model.backend,
+          maxSpeakers: model.diarizeInfo.maxSpeakers,
+        });
         return;
       }
       // SCIENT-FORK:END

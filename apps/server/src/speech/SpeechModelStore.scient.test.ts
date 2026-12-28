@@ -15,6 +15,8 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import * as ServerConfig from "../config.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
@@ -157,5 +159,59 @@ it.effect("starts a fresh transfer while the last canceled transfer is cleaning 
       expect(h.requests).toHaveLength(2);
     }).pipe(Effect.ensuring(Deferred.succeed(cleaned, undefined)));
     yield* Fiber.join(cancel);
+  }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("keeps machine-local models in %LOCALAPPDATA% on Windows, one folder per profile", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    const local = path.join(config.baseDir, "Local");
+    const h = yield* harness.pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, { LOCALAPPDATA: local }),
+    );
+    h.bodies.current = () => Stream.succeed(bytes);
+    const installed = yield* h.store.download({
+      ...h.model,
+      filename: "LICENSE",
+      localName: "model.LICENSE.txt",
+      machineLocal: true,
+    });
+    const other = yield* harness.pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, { LOCALAPPDATA: local }),
+      Effect.provideService(
+        ServerConfig.ServerConfig,
+        ServerConfig.ServerConfig.of({
+          ...config,
+          baseDir: path.join(config.baseDir, "other", path.basename(config.baseDir)),
+          stateDir: path.join(
+            config.baseDir,
+            "other",
+            path.basename(config.baseDir),
+            path.basename(config.stateDir),
+          ),
+        }),
+      ),
+    );
+    expect(
+      yield* other.store.isReady({
+        ...h.model,
+        localName: "model.LICENSE.txt",
+        machineLocal: true,
+      }),
+    ).toBe(false);
+    const profile = path.dirname(path.dirname(path.dirname(installed)));
+    expect(path.dirname(profile)).toBe(
+      path.join(local, "Scient", path.basename(config.baseDir).replace(/^\./u, "")),
+    );
+    expect(installed).toBe(path.join(profile, "speech", "models", "model.LICENSE.txt"));
+    expect(
+      yield* h.store.isReady({ ...h.model, localName: "model.LICENSE.txt", machineLocal: true }),
+    ).toBe(true);
+    expect([...(yield* h.fs.readFile(installed))]).toEqual([...bytes]);
+    // Other models stay in the state folder, where they always were.
+    expect(yield* h.store.download(h.model)).toBe(h.stale);
   }).pipe(Effect.provide(dependencies)),
 );

@@ -24,6 +24,17 @@ export function windowsTranscribeFiles(arch: "x64" | "arm64") {
   ];
 }
 
+/** The unpacked libraries of sherpa-onnx-node 2.0.4's Windows x64 package, for pyannote. */
+export function windowsSherpaFiles(arch: "x64" | "arm64") {
+  if (arch !== "x64") return [];
+  return [
+    "onnxruntime.dll",
+    "onnxruntime_providers_shared.dll",
+    "sherpa-onnx-c-api.dll",
+    "sherpa-onnx.node",
+  ];
+}
+
 export function windowsCursorFiles(arch: "x64" | "arm64", linuxBackend = true) {
   const platforms = linuxBackend ? (["win32", "linux"] as const) : (["win32"] as const);
   return platforms.flatMap((platform) => {
@@ -61,6 +72,12 @@ export function windowsNativeIgnoreGlobs(arch: "x64" | "arm64", linuxBackend: bo
     `**/node_modules/**/*-win32-${otherArch}*`,
     // The Windows backend transcribes on Windows only; WSL ships its own runtime archive.
     "**/node_modules/@transcribe-cpp/linux-*",
+    // sherpa-onnx names Windows targets `win-`, which the win32 patterns above miss. Speaker
+    // finding ships for Windows x64 only, as local transcription does.
+    "**/node_modules/sherpa-onnx-win-ia32",
+    ...(arch === "x64"
+      ? ["**/node_modules/sherpa-onnx-win-arm64"]
+      : ["**/node_modules/sherpa-onnx-win-*"]),
     ...(linuxBackend
       ? [
           `**/node_modules/node-pty/prebuilds/linux-${otherArch}`,
@@ -84,11 +101,13 @@ export function unexpectedWindowsNativeFiles(
   return files.filter((file) => {
     // Both the native filenames and package/prebuild directory names encode
     // the target. Linux is valid only in the server/WSL and Cursor resources when WSL is bundled.
+    // sherpa-onnx names Windows targets `win-x64`.
     const targets = file.matchAll(
-      /(?:^|[/.-])(darwin|linux|win32|android|freebsd)-(x64|arm64|ia32|arm|riscv64|ppc64|s390x)(?=[/.-]|$)/g,
+      /(?:^|[/.-])(darwin|linux|win32|win|android|freebsd)-(x64|arm64|ia32|arm|riscv64|ppc64|s390x)(?=[/.-]|$)/g,
     );
     for (const target of targets) {
-      const [, os, cpu] = target;
+      const [, platform, cpu] = target;
+      const os = platform === "win" ? "win32" : platform;
       if (cpu !== arch || (os !== "win32" && os !== "linux")) return true;
       if (os === "linux") {
         if (!linuxBackend) return true;
@@ -106,7 +125,7 @@ export function unexpectedWindowsNativeFiles(
 
 // SCIENT-FORK:START — verify server.asar entries directly so foreign Linux packages cannot hide inside ASAR.
 const ASAR_TARGET_PATTERN =
-  /(?:^|[/._-])(darwin|linux|win32|android|freebsd)[-_](x64|arm64|ia32|arm|riscv64|ppc64|s390x)(?=[/._-]|$)/g;
+  /(?:^|[/._-])(darwin|linux|win32|win|android|freebsd)[-_](x64|arm64|ia32|arm|riscv64|ppc64|s390x)(?=[/._-]|$)/g;
 const NATIVE_BINARY_EXT = /\.(?:node|so(?:\.\d+)*|dylib|dll|exe)$/i;
 
 function isTargetAllowedInWindowsAsar(
@@ -116,7 +135,7 @@ function isTargetAllowedInWindowsAsar(
   linuxBackend: boolean,
 ): boolean {
   if (cpu !== arch) return false;
-  if (os === "win32") return true;
+  if (os === "win32" || os === "win") return true;
   return os === "linux" && linuxBackend;
 }
 
@@ -178,6 +197,11 @@ export function analyzeWindowsPayloadInventory(input: {
       name: "transcribe",
       root: "resources/server.asar.unpacked/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/",
       files: windowsTranscribeFiles(input.arch),
+    },
+    {
+      name: "speakers",
+      root: "resources/server.asar.unpacked/node_modules/sherpa-onnx-win-x64/",
+      files: windowsSherpaFiles(input.arch),
     },
   ];
   const missingFiles: string[] = [];

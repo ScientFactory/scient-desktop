@@ -248,6 +248,7 @@ const withService = <A, E>(
     const layer = serviceLayer.pipe(
       Layer.provide(
         Layer.mock(SpeechService)({
+          openSpeakerFinder: () => Promise.reject(new Error("unused")),
           openRecordingVad: () => Promise.reject(new Error("unused")),
           withRecordingWindow: () => Promise.reject(new Error("unused")),
         }),
