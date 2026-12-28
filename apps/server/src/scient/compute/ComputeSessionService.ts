@@ -4643,11 +4643,15 @@ const make = Effect.gen(function* () {
     // Subscribe before the durable read. Each subscription starts at zero,
     // including one whose initial project has no sessions to snapshot.
     const sessions = yield* listSessions({ projectId: input.projectId });
-    const snapshots = sessions.map((session) => ({
-      _tag: "session-snapshot" as const,
-      eventSequence: 0,
-      session,
-    }));
+    // A project UUID can span many roots. Do not re-resolve workspace authority
+    // for other roots' snapshots. Delivery still rechecks every matching record.
+    const snapshots = sessions
+      .filter((session) => ownsRecord(receipt, session))
+      .map((session) => ({
+        _tag: "session-snapshot" as const,
+        eventSequence: 0,
+        session,
+      }));
     return Stream.concat(Stream.fromIterable(snapshots), changes);
   });
 

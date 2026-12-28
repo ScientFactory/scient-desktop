@@ -654,12 +654,21 @@ describe("compute workspace ownership", () => {
               .listSessions({ projectId: PROJECT_ID })
               .pipe(Effect.provideService(ComputeWorkspaceAdmission, authority));
             expect(sessions.map((session) => session.sessionId)).toEqual([sessionId]);
-            const events = yield* service
-              .subscribeSessions({ projectId: PROJECT_ID })
-              .pipe(Effect.provideService(ComputeWorkspaceAdmission, authority));
+            let checks = 0;
+            const events = yield* service.subscribeSessions({ projectId: PROJECT_ID }).pipe(
+              Effect.provideService(ComputeWorkspaceAdmission, {
+                ...authority,
+                assertCurrent: Effect.sync(() => {
+                  checks++;
+                }),
+              }),
+            );
+            checks = 0;
             const initial = yield* Stream.runCollect(Stream.take(events, 1));
             expect(initial.length).toBe(1);
             expect(initial[0]).toMatchObject({ session: { sessionId } });
+            // Only this root's snapshot needs an authority check at delivery.
+            expect(checks).toBe(1);
           }
           expect(test.submitted()).toEqual([]);
         }),
