@@ -20,12 +20,12 @@ import { bytesRevision, plainTemporaryName } from "../scient/workspace/RetainedF
 const faults = vi.hoisted(() => ({
   refuse: null as (() => Promise<NodeJS.ErrnoException>) | null,
   partial: false,
-  before: null as { step: "write" | "rename"; run: () => Promise<unknown> } | null,
+  before: null as { step: "write" | "rename" | "link"; run: () => Promise<unknown> } | null,
   mount: null as { path: string; folder: string } | null,
 }));
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof NodeFSP>();
-  const reach = async (step: "write" | "rename", path: unknown) => {
+  const reach = async (step: "write" | "rename" | "link", path: unknown) => {
     const { before } = faults;
     if (before?.step !== step || !String(path).endsWith(".scient-tmp")) return;
     faults.before = null;
@@ -36,6 +36,13 @@ vi.mock("node:fs/promises", async (original) => {
       path === faults.mount?.path ? faults.mount.folder : path,
       ...rest,
     )) as typeof actual.lstat;
+  const link: typeof actual.link = async (from, to) => {
+    if (faults.before?.step === "link" && String(from).endsWith(".scient-tmp")) {
+      await reach("link", from);
+      throw Object.assign(new Error("No hard links"), { code: "ENOTSUP" });
+    }
+    return actual.link(from, to);
+  };
   const rename: typeof actual.rename = async (from, to) => {
     await reach("rename", from);
     if (faults.refuse && String(from).endsWith(".scient-tmp")) throw await faults.refuse();
@@ -54,7 +61,8 @@ vi.mock("node:fs/promises", async (original) => {
     }) as typeof handle.write;
     return handle;
   }) as typeof actual.open;
-  return { ...actual, rename, open, lstat, default: { ...actual, rename, open, lstat } };
+  const mock = { ...actual, link, rename, open, lstat };
+  return { ...mock, default: mock };
 });
 const held = async () => Object.assign(new Error("held"), { code: "EBUSY" });
 
@@ -1012,6 +1020,39 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
         }
         expect(tries).toBe(1);
         expect(await NodeFSP.readFile(target, "utf8")).toBe("old");
+      }),
+    );
+
+    it.live("rechecks inputs before fallback creation on a volume without hard links", () =>
+      plain(async (h) => {
+        const { other } = await exporting(h);
+        const target = NodePath.join(h.cwd, "first.pdf");
+        const create = async () =>
+          h.run(
+            h.methods.writeBinaryFile({
+              cwd: h.cwd,
+              relativePath: "first.pdf",
+              bytes: pdf,
+              createOnly: true,
+              expectedMutationEpoch: await other.epoch(),
+            }),
+          );
+        try {
+          faults.before = { step: "link", run: () => other.save("refs.bib", "B") };
+          await expect(create()).rejects.toMatchObject({
+            _tag: "WorkspaceFileTargetChangedError",
+            publicationOutcome: "unchanged",
+          });
+          expect(faults.before).toBeNull();
+          await expect(NodeFSP.stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+          faults.before = { step: "link", run: async () => undefined };
+          const receipt = await create();
+          expect(faults.before).toBeNull();
+          expect(receipt.publicationEpoch).toBe(await other.epoch());
+          expect(await NodeFSP.readFile(target)).toEqual(pdf);
+        } finally {
+          faults.before = null;
+        }
       }),
     );
 

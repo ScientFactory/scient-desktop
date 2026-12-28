@@ -1685,9 +1685,11 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
           await NodeFSP.link(temporary, resolved.target);
         } catch (cause) {
           if (isNodeError(cause, "EEXIST")) throw new WorkspaceFileExistsError(fields);
-          if (!linkUnsupported(cause))
-            await settlePublicationFailure(resolved.target, desired, null, cause);
-          else await writeExclusivelyInPlace(resolved.target, bytes, mode, fields);
+          if (linkUnsupported(cause)) {
+            // Inputs may have changed while the volume was refusing the link.
+            stillAdmitted();
+            await writeExclusivelyInPlace(resolved.target, bytes, mode, fields);
+          } else await settlePublicationFailure(resolved.target, desired, null, cause);
         }
       }
     } finally {
