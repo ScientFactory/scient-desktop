@@ -1,14 +1,17 @@
 import { KeyRoundIcon } from "lucide-react";
+import { cn } from "~/lib/utils";
 import { AccountLogo } from "./AccountLogo";
 import { accountIconUrl } from "./accountsView";
 
 export function StoreTitle({
   name,
   status,
+  wrapStatus = false,
   domain,
 }: {
   name: string;
   status?: string | undefined;
+  wrapStatus?: boolean;
   domain?: string | undefined;
 }) {
   const icon = accountIconUrl(domain ? [domain] : [], name);
@@ -23,7 +26,11 @@ export function StoreTitle({
       )}
       <span className="grid min-w-0 gap-1">
         <span>{name}</span>
-        {status ? <span className="truncate text-xs text-muted-foreground">{status}</span> : null}
+        {status ? (
+          <span className={cn("text-xs text-muted-foreground", !wrapStatus && "truncate")}>
+            {status}
+          </span>
+        ) : null}
       </span>
     </span>
   );

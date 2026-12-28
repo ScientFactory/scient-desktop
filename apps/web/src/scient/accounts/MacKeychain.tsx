@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { SettingsRow } from "~/components/settings/settingsLayout";
@@ -15,7 +14,6 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { toastManager } from "~/components/ui/toast";
-import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
@@ -24,14 +22,6 @@ import { StoreTitle } from "./StoreTitle";
 import { useAccountCommand } from "./useAccounts";
 
 const storeName = "macOS Keychain";
-const offerKey = (environmentId: EnvironmentId) =>
-  `scient.accounts.credentials-offer.v1:${environmentId}`;
-
-function rememberOffer(environmentId: EnvironmentId) {
-  writeLocalStorageValue(offerKey(environmentId), true, false, Schema.Boolean, {
-    keepRejected: true,
-  });
-}
 
 export function MacKeychain({
   environmentId,
@@ -57,55 +47,26 @@ export function MacKeychain({
       ? accounts?.restoreVaultCompatibility
       : undefined;
 
-  const [seen, setSeen] = useState(() =>
-    readLocalStorageValue(offerKey(environmentId), false, Schema.Boolean),
-  );
-  const offer = move && !store.developmentIdentity && !seen;
-  const dismiss = () => {
-    rememberOffer(environmentId);
-    setSeen(true);
-  };
-  const manage = () => {
-    if (offer) dismiss();
-    setOpen(true);
-  };
+  const enhancedAvailable = move && !store.developmentIdentity;
+  const status = enhancedAvailable
+    ? keychain
+      ? gt`Standard protection · Enhanced protection available`
+      : gt`Enhanced protection available`
+    : keychain
+      ? store.usesHelper
+        ? "Scient Credentials"
+        : gt`Protects Scient Accounts`
+      : undefined;
   return (
     <>
       <SettingsRow
-        title={
-          <StoreTitle
-            name={storeName}
-            domain="apple.com"
-            status={
-              keychain
-                ? store.usesHelper
-                  ? "Scient Credentials"
-                  : gt`Protects Scient Accounts`
-                : undefined
-            }
-          />
-        }
+        title={<StoreTitle name={storeName} domain="apple.com" status={status} wrapStatus />}
         control={
-          <Button size="xs" variant="outline" onClick={manage}>
+          <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
             <T>Manage</T>
           </Button>
         }
       />
-      {offer && (
-        <SettingsRow
-          title={<T>Protect your vault with Scient Credentials</T>}
-          control={
-            <>
-              <Button size="xs" variant="ghost" onClick={dismiss}>
-                <T>Dismiss</T>
-              </Button>
-              <Button size="xs" variant="outline" onClick={manage}>
-                <T>Review upgrade</T>
-              </Button>
-            </>
-          }
-        />
-      )}
       {open && (
         <KeychainDialog
           local={local}
@@ -143,8 +104,6 @@ function KeychainDialog({
   const [moving, setMoving] = useState(false);
   const switchVault = async (change: () => Promise<boolean>) => {
     setMoving(true);
-    // A restart can replace this renderer before the bridge resolves.
-    if (restore) rememberOffer(environmentId);
     try {
       if (!(await change())) setMoving(false);
     } catch {
@@ -206,8 +165,9 @@ function KeychainDialog({
             {move && (
               <p>
                 <T>
-                  Scient Credentials protects this vault with a new Keychain key. Switching restarts
-                  Scient. Older versions and the CLI can’t open the upgraded vault.
+                  With enhanced protection, Scient Credentials keeps the new Keychain key separate
+                  from the main app. Switching restarts Scient. Older versions and the CLI can’t
+                  open the vault while enhanced protection is on.
                 </T>
               </p>
             )}

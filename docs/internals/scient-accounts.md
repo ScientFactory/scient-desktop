@@ -595,8 +595,8 @@ The store lives in the server, on the machine where agents run.
   then confirm the restart and the Mac owner prompt. Do this
   only if all your readers support the new format. Older builds, standalone
   servers and the CLI (including `scient restore-model-keys`) cannot open a
-  service-backed vault. A local upgrade offer appears once under Password stores;
-  dismissing it leaves the manual option in Manage.
+  service-backed vault. Eligible local vaults show **Enhanced protection available**
+  under **macOS Keychain**. Only **Manage** offers the switch.
 - Before a downgrade, open **macOS Keychain → Manage → Use standard Keychain**
   in this release. Confirm the restart and Mac owner prompt. This restores
   compatibility, not lost keys. Previous Keychain permissions can apply again.

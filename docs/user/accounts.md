@@ -15,8 +15,9 @@ On macOS 13 or later, new vaults in the signed desktop app use **Scient Credenti
 This service protects the key to your saved accounts. It doesn’t change which accounts an
 agent may use or grant access to a browser’s Keychain items.
 
-Existing vaults stay as they are. Under **Password stores**, choose **Review upgrade** or
-**macOS Keychain → Manage → Use Scient Credentials**. Switching requires a restart and
+Existing vaults stay as they are. When **macOS Keychain** shows **Enhanced protection
+available**, choose **Manage → Use Scient Credentials** to keep the vault key separate
+from the main app. Switching requires a restart and
 confirmation on your Mac. **Check Keychain** tests access now, not after a future restart.
 
 Older builds and the command line can’t open a Scient Credentials vault. Before switching

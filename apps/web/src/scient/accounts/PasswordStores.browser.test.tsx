@@ -17,9 +17,7 @@ vi.mock("./useAccounts", () => ({
 }));
 vi.mock("~/scient/sameHost", async () => ({
   // Vitest hoists this factory before the test module's static imports.
-  sameHostEnvironmentIdsAtom: (await import("effect/reactivity")).Atom.make(
-    new Set(["synthetic", "second-local"]),
-  ),
+  sameHostEnvironmentIdsAtom: (await import("effect/reactivity")).Atom.make(new Set(["synthetic"])),
 }));
 vi.mock("~/localApi", () => ({ readLocalApi: () => ({ shell: { openExternal: test.external } }) }));
 function fixture(
@@ -55,12 +53,10 @@ const button = (name: string) => page.getByRole("button", { name, exact: true })
 const native = { protection: "keychain", credentialsHelper: true, usesHelper: true } as const;
 const legacy = { ...native, usesHelper: false } as const;
 const file = { ...legacy, protection: "file" } as const;
-const offerKey = "scient.accounts.credentials-offer.v1:synthetic";
+const standardStatus = "Standard protection · Enhanced protection available";
 
 function mockMac() {
   test.read.mockReset();
-  localStorage.removeItem(offerKey);
-  localStorage.removeItem("scient.accounts.credentials-offer.v1:second-local");
   return vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
 }
 it("checks the selected vault only on request, never treats a stale response as success", async () => {
@@ -109,14 +105,17 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
     await using screen = await render(fixture(copy));
     await expect.element(button("Move protection to keychain")).not.toBeInTheDocument();
     await screen.rerender(fixture(file));
-    await expect.element(button("Review upgrade")).toBeVisible();
+    await expect
+      .element(page.getByText("Enhanced protection available", { exact: true }))
+      .toBeVisible();
+    await expect.element(page.getByText(standardStatus)).not.toBeInTheDocument();
     // The standard move still uses the current server protocol, without restarting.
     test.read.mockClear().mockResolvedValueOnce({ ok: true });
     await button("Move protection to keychain").click();
     expect(test.read).toHaveBeenCalledWith({});
     await screen.rerender(fixture(copy));
     expect(move).not.toHaveBeenCalled();
-    await expect.element(button("Review upgrade")).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Enhanced protection available/)).not.toBeInTheDocument();
     await button("Manage").click();
     await expect.element(button("Open Keychain Access")).not.toBeInTheDocument();
     test.read.mockResolvedValueOnce({
@@ -151,14 +150,14 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
   }
 });
 
-it("offers a review once per eligible local environment and keeps Manage after dismissal", async () => {
+it("shows enhanced protection as a status only when the local vault can switch", async () => {
   const move = vi.fn().mockResolvedValue(false);
   const platform = mockMac();
   vi.stubGlobal("desktopBridge", { openExternal: test.external });
   try {
-    const review = button("Review upgrade");
+    const available = page.getByText(/Enhanced protection available/);
     await using screen = await render(fixture(legacy));
-    await expect.element(review).not.toBeInTheDocument();
+    await expect.element(available).not.toBeInTheDocument();
     vi.stubGlobal("desktopBridge", {
       openExternal: test.external,
       accounts: { moveVaultToKeychain: move },
@@ -172,30 +171,15 @@ it("offers a review once per eligible local environment and keeps Manage after d
       fixture(native),
     ]) {
       await screen.rerender(ineligible);
-      await expect.element(review).not.toBeInTheDocument();
+      await expect.element(available).not.toBeInTheDocument();
     }
+    await expect.element(page.getByText("Scient Credentials", { exact: true })).toBeVisible();
     await screen.rerender(fixture(legacy));
-    await expect.element(review).toBeVisible();
+    await expect.element(page.getByText(standardStatus)).toBeVisible();
+    await expect.element(button("Review upgrade")).not.toBeInTheDocument();
+    await expect.element(button("Dismiss")).not.toBeInTheDocument();
+    await expect.element(button("Use Scient Credentials")).not.toBeInTheDocument();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    // Merely scrolling past the offer is not a decision.
-    await screen.rerender(null);
-    await screen.rerender(fixture(legacy));
-    await expect.element(review).toBeVisible();
-    await review.click();
-    await expect.element(button("Use Scient Credentials")).toBeVisible();
-    await screen.rerender(null);
-    await screen.rerender(fixture(legacy));
-    await expect.element(review).not.toBeInTheDocument();
-
-    await screen.rerender(fixture(file, "second-local"));
-    await expect.element(review).toBeVisible();
-    await button("Dismiss").click();
-    await expect.element(review).not.toBeInTheDocument();
-    await screen.rerender(null);
-    await screen.rerender(fixture(file, "second-local"));
-    await expect.element(review).not.toBeInTheDocument();
-    await button("Manage").click();
-    await expect.element(button("Use Scient Credentials")).toBeVisible();
     expect(move).not.toHaveBeenCalled();
     expect(test.read).not.toHaveBeenCalled();
   } finally {
@@ -214,7 +198,10 @@ it("reviews a legacy vault before requesting a move and never restores during up
   const platform = mockMac();
   try {
     await using screen = await render(fixture(legacy));
-    await screen.getByRole("button", { name: "Review upgrade" }).click();
+    await screen.getByRole("button", { name: "Manage" }).click();
+    await expect
+      .element(page.getByText(/keeps the new Keychain key separate from the main app/))
+      .toBeVisible();
     await expect.element(page.getByText(/Older versions and the CLI/)).toBeVisible();
     await expect.element(button("Use standard Keychain")).not.toBeInTheDocument();
     expect(move).not.toHaveBeenCalled();
@@ -228,7 +215,7 @@ it("reviews a legacy vault before requesting a move and never restores during up
   }
 });
 
-it("restores compatibility only on request and does not offer an immediate upgrade back", async () => {
+it("restores compatibility only on request and returns to the standard status", async () => {
   const move = vi.fn();
   const restore = vi.fn().mockResolvedValue(true);
   vi.stubGlobal("desktopBridge", {
@@ -261,7 +248,8 @@ it("restores compatibility only on request and does not offer an immediate upgra
     expect(restore).toHaveBeenCalledTimes(1);
     await expect.element(standard).toBeDisabled();
     await screen.rerender(fixture(legacy));
-    await expect.element(button("Review upgrade")).not.toBeInTheDocument();
+    await expect.element(page.getByText(standardStatus)).toBeVisible();
+    await expect.element(button("Use Scient Credentials")).not.toBeInTheDocument();
     await button("Manage").click();
     await expect.element(button("Use Scient Credentials")).toBeVisible();
     expect(move).not.toHaveBeenCalled();
