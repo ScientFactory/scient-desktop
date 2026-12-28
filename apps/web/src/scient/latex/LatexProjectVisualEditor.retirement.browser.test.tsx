@@ -640,7 +640,7 @@ describe("retiring the project's recovery copy", () => {
       expect(flushVisualDraft(KEY)).toBe(true);
       checkpointRevision = readPersistedVisualDraft(KEY)?.baseRevision;
       const offer = readStartupRecovery(KEY, { source: original }).recovery!;
-      expect(offer.project).toBe(true);
+      expect(offer.source).toContain("Short.");
       expect(canApplyRecovery(offer, original, { source: original, singleFile: true })).toBe(false);
     });
     await settle(5);
@@ -706,6 +706,14 @@ describe("retiring the project's recovery copy", () => {
     expect(localStorage.getItem(SLOT)).toBeNull();
   });
 
+  /** With a longer file nobody edits, unsaved work is stored file by file, not as one text. */
+  function setAlphaAndBeta() {
+    const root = tex("Intro alpha.\n\n\\input{chapter}\n\n\\input{long}");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("chapter.tex", { source: "Opening beta.\n", revision: "c1" });
+    disk.set("long.tex", { source: "Unchanged. ".repeat(200), revision: "l1" });
+  }
+
   // regression: the draft given up for the file's version was offered as unsaved work
   it.each([
     [path, "local"],
@@ -714,8 +722,7 @@ describe("retiring the project's recovery copy", () => {
     ["chapter.tex", "disk"],
   ] as const)("offers nothing on reopening after a choice (%s, %s)", async (file, kept) => {
     await using fixture = await setup();
-    disk.set(path, { source: tex("Intro alpha.\n\n\\input{chapter}"), revision: "r1" });
-    disk.set("chapter.tex", { source: "Opening beta.\n", revision: "c1" });
+    setAlphaAndBeta();
     const sessions = [acquire(path), acquire("chapter.tex")];
     const lease = sessions[file === path ? 0 : 1]!;
     await mount(
@@ -753,8 +760,7 @@ describe("retiring the project's recovery copy", () => {
   // regression: the choice was skipped while another file was unsaved, and never made up for
   it("forgets a draft given up while another file is unsaved, and keeps that file's", async () => {
     await using fixture = await setup();
-    disk.set(path, { source: tex("Intro alpha.\n\n\\input{chapter}"), revision: "r1" });
-    disk.set("chapter.tex", { source: "Opening beta.\n", revision: "c1" });
+    setAlphaAndBeta();
     const [root, chapter] = [acquire(path), acquire("chapter.tex")];
     await mount(
       fixture,

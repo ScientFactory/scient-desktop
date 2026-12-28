@@ -155,6 +155,11 @@ describe("recovery when a document opens", () => {
       checkpointVisualDraft(KEY, book(source), "r1", [
         { path: "chapter.tex", source, baseRevision: "c1" },
       ]);
+    checkpointVisualDraft(KEY, "Tiny.", "r1", [
+      { path: "chapter.tex", source: "Tiny.", baseRevision: "c1" },
+    ]);
+    expect(flushVisualDraft(KEY)).toBe(true);
+    expect(readVisualDraft(KEY)?.source).toBe("Tiny.");
     checkpoint("First");
     expect(flushVisualDraft(KEY)).toBe(true);
     const first = localStorage.getItem(SOURCE)!;
@@ -692,13 +697,16 @@ describe("the check made when recovered work is applied", () => {
   test("never applies to a document assembled from several files", () => {
     expect(canApplyRecovery(recovery, tex("Base"), file(tex("Base"), false))).toBe(false);
 
-    // An older version stored a small book as one whole source. Removing
+    // A small book can use the original whole-source encoding. Removing
     // the include before reopening must not turn the book into a root edit.
     const revision = JSON.stringify([
       ["root.tex", "r1"],
       ["chapter.tex", "c1"],
     ]);
-    localStorage.setItem(SOURCE, JSON.stringify({ source: "Book", baseRevision: revision }));
+    checkpointVisualDraft(KEY, "Book", revision, [
+      { path: "chapter.tex", source: "Book", baseRevision: "c1" },
+    ]);
+    expect(flushVisualDraft(KEY)).toBe(true);
     const offered = readStartupRecovery(KEY, { source: "Root" }).recovery!;
     expect(offered.source).toBe("Book");
     expect(canApplyRecovery(offered, "Root", file("Root"))).toBe(false);
