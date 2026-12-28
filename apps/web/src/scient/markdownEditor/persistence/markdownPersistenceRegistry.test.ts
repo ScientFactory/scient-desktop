@@ -938,6 +938,52 @@ describe("a merge strategy per file", () => {
     },
   );
 
+  it("does not take the other window's save for its own that was never sent", async () => {
+    let disk = { source: "One.\n", revision: "r1" };
+    const { store } = durableStore();
+    let finish = () => {};
+    const openWindow = () => {
+      const io = transport(() => ({ ...disk }));
+      io.write.mockImplementation(async (intent) => {
+        await new Promise<void>((done) => (finish = done));
+        if (intent.expectedRevision !== disk.revision) throw "conflict";
+        disk = { source: intent.source, revision: "r:" + intent.source };
+        return { revision: disk.revision };
+      });
+      const registry = new MarkdownPersistenceRegistry({
+        checkpointStore: store,
+        createTransport: () => io,
+        reconcile: documentReconcileStrategy,
+        keepsCheckpoint: documentKeepsCheckpoint,
+        tracksSourceChanges: documentTracksSourceChanges,
+      });
+      return registry.open(texTarget).then((lease) => ({ lease, io }));
+    };
+    const [first, second] = [await openWindow(), await openWindow()];
+    // Both type the same. The first one's save is under way, so the second one's is not sent.
+    expect(first.lease.change("One. a\n", 0)).toBe(true);
+    const saving = first.lease.flushNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.lease.change("One. a\n", 0)).toBe(true);
+    void second.lease.flushNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.io.write).toHaveBeenCalledTimes(1);
+    expect(second.io.write).not.toHaveBeenCalled();
+    // The second takes its own back, and the first one's save lands.
+    expect(second.lease.change("One.\n", 1)).toBe(true);
+    finish();
+    expect(await saving).toBe(true);
+    for (let round = 0; round < 10; round++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      finish();
+    }
+    expect(second.io.write).not.toHaveBeenCalled();
+    expect(disk.source).toBe("One. a\n");
+    expect(second.lease.getSnapshot()).toMatchObject({ draftSource: "One. a\n", pending: false });
+    first.lease.release();
+    second.lease.release();
+  });
+
   it("saves all that two windows type without a pause", async () => {
     let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
     const { store } = durableStore();

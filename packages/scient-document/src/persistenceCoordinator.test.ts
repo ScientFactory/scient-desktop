@@ -300,6 +300,25 @@ describe("DocumentPersistenceCoordinator offering what the local text replaced",
     });
   });
 
+  it("saves an undo of a save that landed unanswered, though its next try was never sent", async () => {
+    installSaveClock();
+    const h = fixture({ neverSent: (error) => error === "unsent" });
+    const undone = h.coordinator.getSnapshot().draftSource;
+    h.write
+      .mockImplementationOnce(async (intent) => {
+        h.setDisk(intent.source);
+        throw "lost";
+      })
+      .mockRejectedValueOnce("unsent");
+    h.coordinator.change("a=2\nb=1\n");
+    void h.coordinator.flushNow();
+    await vi.waitFor(() => expect(h.write).toHaveBeenCalledTimes(2));
+    h.coordinator.change(undone);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.disk().source).toBe(undone);
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, conflict: null });
+  });
+
   it("still offers it when a further change merges after the local text landed unanswered", async () => {
     const h = await failReplacing(true);
     h.setDisk("a=mine\nb=2\n");
