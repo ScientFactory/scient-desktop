@@ -228,12 +228,14 @@ function Bar({
 function RowAction({
   label,
   description = label,
+  removesEntry,
   icon,
   onClick,
 }: {
   label: string;
   /** Names the file too, for someone who reaches the button without seeing its row. */
   description?: string;
+  removesEntry?: boolean;
   icon: ReactNode;
   onClick: (event: MouseEvent<HTMLElement>) => void;
 }) {
@@ -245,6 +247,7 @@ function RowAction({
           size="icon-xs"
           type="button"
           aria-label={description}
+          data-download-remove={removesEntry || undefined}
           onClick={onClick}
         />
       }
@@ -275,8 +278,9 @@ function DownloadRow({ download, request }: { download: BrowserDownload; request
   const remove = (event: MouseEvent<HTMLElement>) => {
     const row = event.currentTarget.closest("li");
     const next = row?.nextElementSibling ?? row?.previousElementSibling;
-    // Its own button is about to go, and keyboard focus would fall out of the list with it.
-    if (next) [...next.querySelectorAll("button")].at(-1)?.focus();
+    // Repeating Enter may remove another result, but must never cancel a live transfer.
+    const target = next?.querySelector<HTMLElement>("[data-download-remove]");
+    (target ?? row?.closest<HTMLElement>('[role="dialog"]'))?.focus();
     void request("remove", id);
   };
 
@@ -341,6 +345,7 @@ function DownloadRow({ download, request }: { download: BrowserDownload; request
       {state === "saving" ? null : (
         <RowAction
           label={arriving ? gt`Cancel download` : gt`Remove from list`}
+          removesEntry={!arriving}
           description={arriving ? gt`Cancel ${{ name }}` : gt`Remove ${{ name }} from the list`}
           icon={<X />}
           onClick={arriving ? () => void request("cancel", id) : remove}

@@ -2,6 +2,7 @@
 
 Files you download in Scient's browser go to your computer's Downloads folder. A name that is
 already taken gets a number, as in `report (1).pdf`, so nothing is replaced.
+If a Save dialog opens, the file goes where you choose.
 
 An arrow joins the browser's toolbar with your first download and shows how far it has come. Press
 it for the list, newest first. **Downloads** under **⋯** opens the same list at any time.
@@ -14,11 +15,12 @@ it for the list, newest first. **Downloads** under **⋯** opens the same list a
 - **Remove from list**, or **Clear finished** for all of them. Your files stay where they are.
 
 A download goes on when you close its tab, but not when you quit Scient. The list then says it
-stopped, and you can start it again from the site. If the connection drops, press **Resume** on its
-row. Sites that can't continue a file start it from the beginning.
+stopped, and you can start it again from the site. If the connection drops, press **Resume** when
+it appears. Some sites restart the file from the beginning. If the download fails, start it again
+from the site.
 
-If you move or delete a file, its row says so. If a file changed since it was downloaded, for
-example because you edited it, Scient shows it in its folder rather than opening it.
+If you move or delete a file, its row says so. If another file takes its place, Scient shows it
+in its folder so you can check it before opening it. Some editors replace the file when you save.
 
 Each browser profile has its own list, kept on this computer with the 100 most recent finished
 downloads. Clearing or removing the profile removes its list too, but not the files. An Incognito

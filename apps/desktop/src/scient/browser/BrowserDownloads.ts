@@ -28,7 +28,7 @@ export class BrowserDownloads extends Context.Service<
   }
 >()("@t3tools/desktop/scient/browser/BrowserDownloads") {}
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const clock = yield* Clock.Clock;
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();

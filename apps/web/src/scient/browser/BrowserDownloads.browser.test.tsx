@@ -126,4 +126,13 @@ it("keeps keyboard focus in the list when a row is removed", async () => {
   await list.button("Remove first.pdf from the list").click();
   await expect.element(list.button("Remove second.pdf from the list")).toHaveFocus();
   expect(list.request.mock.lastCall?.[0]).toMatchObject({ action: "remove", id: "first.pdf" });
+  list.become([
+    file("still.zip", { state: "paused", endedAt: null, file: null, canResume: true }),
+    file("second.pdf"),
+  ]);
+  await expect.element(list.button("Resume still.zip")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("dialog", { name: "Downloads" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(list.request.mock.lastCall?.[0]).toMatchObject({ action: "remove", id: "second.pdf" });
 });
