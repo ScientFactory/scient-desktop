@@ -22,6 +22,7 @@ import * as Command from "effect/cli/Command";
 import { vi } from "vite-plus/test";
 
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -1064,7 +1065,7 @@ it.effect("settle and unsettle organize the named thread and report its new stat
     const calls: Array<unknown> = [];
     const run = Command.runWith(threadCommand, { version: "0.0.0" });
     const toolSession = provideToolSession((tool, args) => {
-      if (tool !== "t3_thread_organize") return Effect.die(`unexpected ${tool} call`);
+      assert.strictEqual(tool, ThreadToolkit.tools.scient_thread_organize.name);
       calls.push(args);
       return Effect.succeed({ structuredContent: { sequence: calls.length } });
     });

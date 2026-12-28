@@ -14,6 +14,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+// SCIENT-FORK:START — check the fake peer against the tools Scient serves.
+import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+// SCIENT-FORK:END
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as PeerNameLookup from "../peer/PeerNameLookup.ts";
@@ -82,6 +86,13 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: s
       PeerMcpClient.PeerMcpClient.of({
         call: (input) =>
           Effect.suspend(() => {
+            // SCIENT-FORK:START — a fixture alone must not make a tool callable.
+            assert.isTrue(
+              Object.hasOwn(OrchestratorToolkit.tools, input.tool) ||
+                Object.hasOwn(ProjectToolkit.tools, input.tool),
+              `Unregistered peer tool: ${input.tool}`,
+            );
+            // SCIENT-FORK:END
             calls.push({
               environmentId: input.environmentId,
               tool: input.tool,
@@ -320,7 +331,7 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
         new OrchestratorMcpFailure({ code: "orchestration_error", message: "unreachable" }),
         { ...waited, timedOut: false, output: { branch: "fix/1" } },
       ],
-      scient_thread_read: [
+      scient_thread_inspect: [
         run("completed"),
         readPage({
           items: [
@@ -366,7 +377,7 @@ it.effect("a restarted turn there gives the result of the turn that continued it
         scient_thread_wait: [
           { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
         ],
-        scient_thread_read: [
+        scient_thread_inspect: [
           readPage({ recentRuns: history.slice(0, 50) }),
           readPage({ items: [assistant(3, "turn-2", "Done, pushed.")] }),
         ],
@@ -391,7 +402,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   Effect.gen(function* () {
     const stopped = peer({
       scient_thread_wait: [{ ...waited, timedOut: false }],
-      scient_thread_read: [run("interrupted")],
+      scient_thread_inspect: [run("interrupted")],
       scient_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
     });
     const result = yield* Effect.provide(
@@ -439,8 +450,8 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     for (const { seen, ...answers } of [
       { seen: false, scient_thread_wait: down },
       { seen: true, scient_thread_wait: [working, ...down] },
-      { seen: false, scient_thread_wait: [finished], scient_thread_read: down },
-      { seen: true, scient_thread_wait: [working, finished], scient_thread_read: down },
+      { seen: false, scient_thread_wait: [finished], scient_thread_inspect: down },
+      { seen: true, scient_thread_wait: [working, finished], scient_thread_inspect: down },
     ]) {
       const links = yield* Effect.provide(WorkflowAgentLinks.make, peer(answers).layer);
       const reading = yield* links
@@ -465,7 +476,7 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
     const page = readPage({ recentRuns: [threadRun("turn-1", "failed")], items: [failure] });
     const there = peer({
       scient_thread_wait: [{ ...waited, timedOut: false }],
-      scient_thread_read: [page, page, page],
+      scient_thread_inspect: [page, page, page],
     });
     const result = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -477,7 +488,7 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
     assert.match(result.detail, /^failed: .*Codex exited with code 1: connection reset/);
 
     // The error comes with the status read: ending the step costs no extra call.
-    assert.equal(there.calls.filter((call) => call.tool === "scient_thread_read").length, 1);
+    assert.equal(there.calls.filter((call) => call.tool === "scient_thread_inspect").length, 1);
   }),
 );
 
@@ -492,7 +503,7 @@ it.effect("a turn that ended without its result is waited past until a later tur
         // ...so the wait starts over, and that turn submits.
         { ...waited, timedOut: false, output: { head: "abc" } },
       ],
-      scient_thread_read: [
+      scient_thread_inspect: [
         run("completed"),
         readPage({ recentRuns: [threadRun("turn-2", "running", 2)] }),
         readPage({}),
@@ -520,7 +531,7 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
         { ...waited, timedOut: false },
         ...Array.from({ length: 7 }, () => ({ ...waited, timedOut: true })),
       ],
-      scient_thread_read: [
+      scient_thread_inspect: [
         run("completed"),
         // Nothing has run since the turn the step knows.
         run("completed"),

@@ -1578,7 +1578,7 @@ const makeSettlementCommand = (action: "settle" | "unsettle") =>
         yield* withThreadTools(
           flags,
           Effect.fn("cli.thread.organize")(function* (tools) {
-            yield* tools.call("t3_thread_organize", { threadId, action }, ThreadOrganized);
+            yield* tools.call("scient_thread_organize", { threadId, action }, ThreadOrganized);
             yield* flags.json
               ? printJson({ threadId, settled: action === "settle" })
               : Console.log(action === "settle" ? "Settled." : "Unsettled.");
