@@ -1,3 +1,4 @@
+import { dictationRecordingEngine } from "../voice/dictationRecordingEngine";
 import { DEFAULT_RECORDING_DEFAULTS } from "@t3tools/contracts/settings";
 import { RecordingSessionType } from "@t3tools/contracts/recordingSession";
 import { type ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -8,12 +9,7 @@ import { useGT, useLocale } from "gt-react";
 import { PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { randomUUID } from "../../lib/utils";
-import {
-  captureTalkClose,
-  dictationRecordingEngine,
-  isCapturing,
-  useCaptureUi,
-} from "./recordingCaptureStore";
+import { captureTalkClose, isCapturing, useCaptureUi } from "./recordingCaptureStore";
 import { Button } from "../../components/ui/button";
 import { getClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { readThreadShell, useProjects } from "../../state/entities";

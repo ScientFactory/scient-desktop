@@ -1,10 +1,10 @@
+import { dictationRecordingEngine } from "../voice/dictationRecordingEngine";
 import type { RecordingEngineSelection } from "@t3tools/contracts/settings";
 import type { RecordingSessionType } from "@t3tools/contracts/recordingSession";
 
 import { getClientSettings } from "../../hooks/useSettings";
 import { isTranscriptionRequestError, transcriptionCommand } from "../../rpc/transcription";
 import { readPrimaryEnvironmentId } from "../../state/environments";
-import { dictationRecordingEngine } from "./recordingCaptureStore";
 
 export type StartOutcome = "started" | "queued" | "no-engine";
 
