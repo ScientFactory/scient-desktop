@@ -2,6 +2,7 @@ import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
+import { checkGoogle } from "./googleRecovery";
 import { accountsState } from "./accountsState";
 import { runQuietly } from "./quietCommands";
 import {
@@ -15,19 +16,6 @@ const FOCUS_CHECK_GAP_MS = 5 * 60 * 1000;
 /** A signed-in Google page asks again at most this often. */
 const ACTIVITY_CHECK_GAP_MS = 60 * 1000;
 const FIRST_CHECK_DELAY_MS = 3_000;
-/** One profile's answer that hasn't come by now is no answer, so it can't hold the others. */
-const PROFILE_READ_MS = 20_000;
-
-const within = <A>(read: Promise<A>, ms: number) =>
-  new Promise<A | null>((resolve) => {
-    const timer = setTimeout(() => resolve(null), ms);
-    void read.then(
-      (value) => resolve(value),
-      () => resolve(null),
-    );
-    void read.finally(() => clearTimeout(timer)).catch(() => undefined);
-  });
-
 /**
  * Keeps Accounts in step with Google: one row per address in each browser profile, saying whether
  * Google still accepts it. It runs at startup, after a sign-in, when the app regains focus, when
@@ -59,18 +47,26 @@ export function watchGoogleSessions(
         environmentId,
         profiles.map(({ id }) => id),
       );
-      for (const { id, kind } of profiles) {
-        if (kind === "incognito") continue;
-        const generation = googleCopyGeneration(environmentId, id);
-        const sessions = await within(read(id, environmentId), PROFILE_READ_MS);
-        if (disposed) return;
-        if (generation) observeGoogleCopy(environmentId, id, generation, sessions);
-        if (sessions)
-          await runQuietly(registry, accountsState.googleSessionsSeen, environmentId, {
-            profileId: BrowserProfileId.make(id),
-            sessions,
-          });
-      }
+      // Let another profile make progress while one waits for the network.
+      // Two workers share the queue; even many profiles cannot flood Google.
+      const remaining = profiles.values();
+      const worker = async () => {
+        for (const { id, kind } of remaining) {
+          if (disposed) return;
+          if (kind === "incognito") continue;
+          const generation = googleCopyGeneration(environmentId, id);
+          const sessions = await checkGoogle(id, environmentId);
+          if (disposed) return;
+          if (generation !== googleCopyGeneration(environmentId, id)) continue;
+          if (generation) observeGoogleCopy(environmentId, id, generation, sessions);
+          if (sessions)
+            await runQuietly(registry, accountsState.googleSessionsSeen, environmentId, {
+              profileId: BrowserProfileId.make(id),
+              sessions,
+            });
+        }
+      };
+      await Promise.all([worker(), worker()]);
     } finally {
       checking = false;
       if (checkAgain && !disposed) {

@@ -514,7 +514,16 @@ stays in its profile and the note lists which profiles were denied, need a sign-
 tried. Detection and discovery errors leave the normal preview status intact;
 page text is never included in the note.
 
-Google pages are tried as accounts, not account numbers. A `/u/N` path counts only one browser's
+For an explicit Google address (`authuser=email`), profile discovery checks only
+permitted sessions for that address. The automatic retry covers ordinary HTTPS views
+listed in `googleRequest`. It skips actions, unknown parameters and sign-in redirects.
+A fresh tab without a selected login or profile can recover using another permitted
+Scient profile. It requires a matching visible account on the same origin during
+discovery and again in the reopened tab. This leaves the site default unchanged.
+Chrome tabs still require explicit selection. An imported browser name cannot
+identify a shared Chrome profile.
+
+Without an explicit address, Google pages are tried by account address. A `/u/N` path counts only one browser's
 order of its accounts, so each try drops it and names the account with `authuser=<email>`: first
 the tab's own profile's other Google accounts, then each other profile's (its signed-in Google rows
 from `ListAccounts`, oldest first, at most three). The note names only an account the page's own
@@ -2274,8 +2283,11 @@ in four cases:
 - Google lists no account while the jar still holds `SID` or `__Secure-1PSID`/`3PSID`;
 - the jar has no `accounts.google.com` cookie but still holds one of those.
 
-The watcher bounds each profile's read to 20 s, so one hung profile holds no other. It asks
-again in these cases:
+The watcher checks up to two profiles concurrently, with a 20 s deadline for each.
+It ignores answers from an earlier observed copy. **Check Google sign-in** requests
+a fresh result for one profile. It compares individual addresses and distinguishes
+a failed check from a missing session. While any address works, the dialog keeps
+replacement actions out of the way. The watcher checks again in these cases:
 
 - at startup;
 - after a sign-in, a row's Check or Check my accounts;

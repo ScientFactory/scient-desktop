@@ -8080,11 +8080,12 @@ export const layer = Layer.effect(
                     "profileId" in summary.details &&
                     summary.details.profileId === input.profileId,
                 );
-              const address = ({ summary }: StoredAccount) =>
-                summary.details.kind === "website" ? summary.details.username : undefined;
+              const sameAddress = ({ summary }: StoredAccount, email: string) =>
+                summary.details.kind === "website" &&
+                loginUserKey(summary.details.username) === loginUserKey(email);
               for (const { email } of input.sessions)
                 if (
-                  !rows().some((account) => address(account) === email) &&
+                  !rows().some((account) => sameAddress(account, email)) &&
                   !(state.removedLogins ?? []).some((marker) =>
                     removedHere(
                       marker,
@@ -8109,7 +8110,7 @@ export const layer = Layer.effect(
               const nowMs = Date.parse(at);
               for (const account of rows()) {
                 const valid = input.sessions.some(
-                  (session) => session.email === address(account) && session.valid,
+                  (session) => sameAddress(account, session.email) && session.valid,
                 );
                 const seen = valid ? ("signed-in" as const) : ("signed-out" as const);
                 const last = account.summary.signIn;
@@ -8130,7 +8131,7 @@ export const layer = Layer.effect(
                 const recorded =
                   details.kind === "website" &&
                   details.origin === undefined &&
-                  input.sessions.some((session) => session.email === address(account))
+                  input.sessions.some((session) => sameAddress(account, session.email))
                     ? { ...details, origin: "browser-session" as const }
                     : details;
                 if (

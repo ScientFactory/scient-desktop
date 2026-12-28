@@ -57,24 +57,37 @@ it("asks Google again after a signed-in Google page, and a hung profile holds no
   vi.useFakeTimers();
   state.profiles = [
     { id: "work", kind: "custom" },
+    { id: "private", kind: "incognito" },
     { id: "home", kind: "custom" },
+    { id: "lab", kind: "custom" },
   ];
   state.seen = [];
   const watching = watcher();
   try {
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(watching.reads.map((read) => read.profileId)).toEqual(["work"]);
-    // regression: one probe that never answered stalled every later check.
-    await vi.advanceTimersByTimeAsync(20_000);
     expect(watching.reads.map((read) => read.profileId)).toEqual(["work", "home"]);
+    // regression: one probe that never answered stalled every later check.
+
     watching.reads[1]!.answer.resolve([{ email: "a@example.com", valid: true }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.seen).toHaveLength(1);
+    expect(watching.reads.map((read) => read.profileId)).toEqual(["work", "home", "lab"]);
+    // A timed out read does not overwrite the next result.
+    await vi.advanceTimersByTimeAsync(20_000);
+    watching.reads[0]!.answer.resolve([]);
     await vi.advanceTimersByTimeAsync(0);
     expect(state.seen).toHaveLength(1);
 
     await vi.advanceTimersByTimeAsync(60_000);
     watching.activity();
     await vi.advanceTimersByTimeAsync(0);
-    expect(watching.reads.map((read) => read.profileId)).toEqual(["work", "home", "work"]);
+    expect(watching.reads.map((read) => read.profileId)).toEqual([
+      "work",
+      "home",
+      "lab",
+      "work",
+      "home",
+    ]);
   } finally {
     watching.dispose();
     vi.useRealTimers();

@@ -208,6 +208,12 @@ describe("AccountsService persistence", () => {
       // A look at Google's pages from elsewhere never writes its rows: Google's answer does.
       yield* service.recordCheck(after[0]!.accountId, { state: "signed-in" });
       expect((yield* rows)[0]?.signIn?.state).toBe("signed-out");
+      // The same address can come back with different capitalization.
+      yield* service.googleSessionsSeen({
+        profileId,
+        sessions: [{ email: "A@example.com", valid: true }],
+      });
+      expect((yield* rows).map(({ signIn }) => signIn?.state)).toEqual(["signed-in", "signed-out"]);
       // Another profile keeps its own row; the saved password is never touched.
       yield* service.googleSessionsSeen({
         profileId: BrowserProfileId.make("profile-home"),

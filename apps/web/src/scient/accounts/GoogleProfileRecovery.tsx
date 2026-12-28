@@ -1,0 +1,199 @@
+import { T, useGT, Var } from "gt-react";
+import { useEffect, useRef, useState } from "react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogPopup,
+  DialogHeader,
+  DialogTitle,
+  DialogPanel,
+  DialogFooter,
+} from "~/components/ui/dialog";
+import { checkGoogle, missingGoogleAddresses, type GoogleAnswer } from "./googleRecovery";
+
+interface Props {
+  environmentId: EnvironmentId;
+  name: string;
+  profileId: string;
+  addresses: readonly string[];
+  onChecked: (sessions: NonNullable<GoogleAnswer>) => void;
+  disabled: boolean;
+  connectChrome?: (() => void) | undefined;
+  signIn?: (() => void) | undefined;
+  copy?: { label: string; run: () => void } | undefined;
+}
+
+export function GoogleProfileRecovery({
+  environmentId,
+  name,
+  profileId,
+  addresses,
+  onChecked,
+  disabled,
+  connectChrome,
+  signIn,
+  copy,
+}: Props) {
+  const gt = useGT();
+  // Keep the original question visible even when the check clears the warning.
+  const [requested, setRequested] = useState<readonly string[]>([]);
+  const [answer, setAnswer] = useState<GoogleAnswer>();
+  const generation = useRef(0);
+  const check = async (emails: readonly string[]) => {
+    const id = ++generation.current;
+    setRequested(emails);
+    setAnswer(undefined);
+    const sessions = await checkGoogle(profileId, environmentId);
+    if (generation.current !== id) return;
+    setAnswer(sessions);
+    if (sessions) onChecked(sessions);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Discard the pending desktop reply when this profile leaves the screen.
+  useEffect(
+    () => () => {
+      generation.current++;
+    },
+    [],
+  );
+  const close = () => {
+    generation.current++;
+    setRequested([]);
+  };
+  const missing = missingGoogleAddresses(requested, answer ?? null);
+  const working = answer?.some((s) => s.valid);
+  const busy = answer === undefined;
+  const recover = (action: () => void) => () => {
+    close();
+    action();
+  };
+  return (
+    <>
+      {addresses.length > 0 ? (
+        <Button
+          type="button"
+          size="micro"
+          variant="link"
+          className="-my-0.5 min-w-0"
+          disabled={disabled}
+          onClick={() => void check(addresses)}
+        >
+          <span className="truncate">{gt`Check Google sign-in`}</span>
+        </Button>
+      ) : null}
+      {requested.length > 0 ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+        >
+          <DialogPopup data-accounts-dialog>
+            <DialogHeader>
+              <DialogTitle>
+                <T>
+                  Google in <Var>{name}</Var>
+                </T>
+              </DialogTitle>
+            </DialogHeader>
+            <DialogPanel>
+              <div className="space-y-3 text-sm">
+                <div role="status">
+                  {requested.map((email) => (
+                    <div
+                      key={email}
+                      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1"
+                    >
+                      <span className="break-all">{email}</span>
+                      <span className="text-muted-foreground">
+                        {busy ? (
+                          <T>Checking…</T>
+                        ) : !missing ? (
+                          <T>Couldn't check</T>
+                        ) : missing.includes(email) ? (
+                          <T>Signed out</T>
+                        ) : (
+                          <T>Signed in</T>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {!busy && (!missing || missing.length > 0) ? (
+                  <>
+                    <p className="text-muted-foreground">
+                      {!missing ? (
+                        <T>Google didn’t confirm the sign-in. Try again before replacing it.</T>
+                      ) : working ? (
+                        <T>
+                          Another Google account is signed in here. To keep it, use a separate
+                          profile for the missing account.
+                        </T>
+                      ) : (
+                        <T>
+                          This only affects Google in this Scient profile. You may still be signed
+                          in to Chrome.
+                        </T>
+                      )}
+                    </p>
+                    {connectChrome ? (
+                      <p className="text-muted-foreground">
+                        <T>
+                          To use an existing sign-in, share that Chrome profile and ask the agent to
+                          use it.
+                        </T>
+                      </p>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+            </DialogPanel>
+            <DialogFooter className="flex-wrap">
+              {!busy && missing?.length === 0 ? (
+                <Button size="sm" onClick={close}>
+                  <T>Done</T>
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || disabled}
+                    onClick={() => void check(requested)}
+                  >
+                    <T>Check again</T>
+                  </Button>
+                  {missing?.length && !working && copy ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={disabled}
+                      onClick={recover(copy.run)}
+                    >
+                      {copy.label}
+                    </Button>
+                  ) : null}
+                  {missing?.length && !working && signIn ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={disabled}
+                      onClick={recover(signIn)}
+                    >
+                      <T>New Google sign-in</T>
+                    </Button>
+                  ) : null}
+                  {connectChrome ? (
+                    <Button size="sm" disabled={disabled} onClick={recover(connectChrome)}>
+                      <T>Connect Chrome</T>
+                    </Button>
+                  ) : null}
+                </>
+              )}
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
+      ) : null}
+    </>
+  );
+}
