@@ -41,14 +41,28 @@ it("keeps decisions separate through the Accounts route with a fictional request
   await button("Confirm preference").click();
   await button("Request").click();
   await expect.element(select("Email")).toHaveValue("north");
+  await select("Receipt email").selectOptions("finance");
   await select("Email").selectOptions("bay");
   await select("Phone").selectOptions("");
   await button("Fill once").click();
   await expect.element(page.getByRole("textbox", { name: "Phone" })).not.toBeInTheDocument();
   await expect
-    .element(page.getByRole("textbox", { name: "Email" }))
+    .element(page.getByRole("textbox", { name: "Email", exact: true }))
     .toHaveValue("mira@bay.example");
   await expect.element(page.getByText("Last simulated submission")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("textbox", { name: "Receipt email", exact: true }))
+    .toHaveValue("receipts@lab.example");
+  await select("Signed in as").selectOptions("personal");
+  await expect.element(button("Simulate submit")).not.toBeInTheDocument();
+  await expect.element(select("Receipt email")).toHaveValue("");
+  await expect.element(select("Email")).toHaveValue("north");
+  await button("Preferences").click();
+  await page.getByRole("textbox", { name: "Email preference" }).fill("Use my Bay email");
+  await expect.element(page.getByText(/Replace .* with/)).toBeVisible();
+  await button("Request").click();
+  await expect.element(select("Email")).toHaveValue("north");
+  await button("Fill once").click();
   await button("Discard form").click();
   await button("New request").click();
   await expect.element(select("Email")).toHaveValue("north");
@@ -76,7 +90,7 @@ it("keeps decisions separate through the Accounts route with a fictional request
   await button("Fill once").click();
   await expect
     .element(page.getByRole("textbox", { name: "Government ID" }))
-    .toHaveValue("••••••  Protected");
+    .toHaveValue("Private entry");
   expect(document.body.innerHTML).not.toContain("FICTIONAL-ID-000");
   await select("Example task").selectOptions("billing");
   await expect.element(metadata).not.toBeChecked();

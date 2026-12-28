@@ -41,7 +41,12 @@ export function Details({ book, save }: EditorProps) {
               detail.samples[0]
             )
           }
-          status={detail.uses.map((use) => tasks[use].title).join(" · ") || "No linked tasks"}
+          status={
+            [
+              ...detail.uses.map((use) => tasks[use].title),
+              ...(detail.receipts ?? []).map((task) => tasks[task].title + " receipt"),
+            ].join(" · ") || "No linked tasks"
+          }
           control={
             <Button
               variant="outline"
@@ -89,6 +94,7 @@ export function Details({ book, save }: EditorProps) {
 function EditDetail({ detail, onSave }: { detail: Detail; onSave: (next: Detail) => void }) {
   const [value, setValue] = useState(detail.samples[0]);
   const [uses, setUses] = useState(detail.uses);
+  const [receipts, setReceipts] = useState(detail.receipts ?? []);
   const template = examples.find((item) => item.id === detail.id);
   return (
     <div className="flex flex-col items-start gap-3 py-3 text-sm">
@@ -115,17 +121,33 @@ function EditDetail({ detail, onSave }: { detail: Detail; onSave: (next: Detail)
             {tasks[use].title} · {tasks[use].recipient}
           </label>
         ))}
+        {template?.receipts?.map((task) => (
+          <label key={task} className="flex items-center gap-2">
+            <Checkbox
+              checked={receipts.includes(task)}
+              onCheckedChange={(checked) =>
+                setReceipts(
+                  checked ? [...receipts, task] : receipts.filter((item) => item !== task),
+                )
+              }
+            />
+            {tasks[task].title} receipt · {tasks[task].recipient}
+          </label>
+        ))}
       </fieldset>
       <Button
         size="sm"
         disabled={
           value === detail.samples[0] &&
+          receipts.length === (detail.receipts?.length ?? 0) &&
+          receipts.every((task) => detail.receipts?.includes(task)) &&
           uses.length === detail.uses.length &&
           uses.every((use) => detail.uses.includes(use))
         }
         onClick={() =>
           onSave({
             ...detail,
+            receipts,
             uses,
             samples: [value, ...detail.samples.filter((sample) => sample !== value)],
           })
@@ -225,10 +247,21 @@ export function Preferences({ book, save, task }: EditorProps & { task: Task }) 
               {proposed && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p>
-                    Suggest <strong>{proposed.samples[0]}</strong> for{" "}
-                    {tasks[task].title.toLowerCase()} at {tasks[task].recipient}.
+                    {current && current.id !== proposed.id && (
+                      <>
+                        Replace <strong>{current.samples[0]}</strong> with{" "}
+                      </>
+                    )}
+                    {!current && "Suggest "}
+                    {current?.id === proposed.id && "Already suggesting "}
+                    <strong>{proposed.samples[0]}</strong> for {tasks[task].title.toLowerCase()} at{" "}
+                    {tasks[task].recipient}.
                   </p>
-                  <Button size="sm" onClick={() => remember(proposed.id)}>
+                  <Button
+                    size="sm"
+                    disabled={current?.id === proposed.id}
+                    onClick={() => remember(proposed.id)}
+                  >
                     <CheckIcon /> Confirm preference
                   </Button>
                 </div>

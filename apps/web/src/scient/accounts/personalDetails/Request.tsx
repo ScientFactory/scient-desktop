@@ -7,18 +7,29 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { NativeSelect } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
-import { agentView, preview, fillOnce, type Book, type Choices, type FilledForm } from "./choices";
-import { tasks, type Task } from "./examples";
+import {
+  destination,
+  agentView,
+  preview,
+  fillOnce,
+  type Book,
+  type Choices,
+  type FilledForm,
+} from "./choices";
+import { tasks, type Profile, type Task } from "./examples";
 
 export function Request({
   task,
+  profile,
   book,
   onSubmit,
 }: {
   task: Task;
+  profile: Profile;
   book: Book;
   onSubmit: (receipt: FilledForm) => void;
 }) {
+  const [request] = useState(() => destination(book, task, profile));
   const [choices, setChoices] = useState<Choices>({});
   const [share, setShare] = useState(false);
   const [state, setState] = useState<"review" | "cancelled" | "submitted" | FilledForm>("review");
@@ -42,7 +53,10 @@ export function Request({
   }
   return (
     <>
-      <SettingsSection title="What the agent sees" icon={<LockKeyholeIcon className="size-4" />}>
+      <SettingsSection
+        title="What the simulated agent sees"
+        icon={<LockKeyholeIcon className="size-4" />}
+      >
         <SettingsRow
           compactControl
           title={<span aria-live="polite">{agent.outcome}</span>}
@@ -80,7 +94,7 @@ export function Request({
                     <Input
                       aria-label={field}
                       readOnly
-                      value={field === "Government ID" ? "••••••  Protected" : value}
+                      value={field === "Government ID" ? "Private entry" : value}
                     />
                   </div>
                 }
@@ -109,9 +123,11 @@ export function Request({
             {fields.map(({ field, detail, options, preferred, skipped }) => {
               const sensitive = field === "Government ID";
               const reason = sensitive
-                ? "Hidden from the agent, even after filling."
+                ? "Enter this privately. The demo only records your choice."
                 : skipped
-                  ? "Left blank"
+                  ? field === "Receipt email"
+                    ? "Optional · Choose a separate address for receipts."
+                    : "Left blank"
                   : detail
                     ? detail.label + (preferred === detail.id ? " · Your preference" : "")
                     : preferred && !options.some((option) => option.id === preferred)
@@ -142,7 +158,7 @@ export function Request({
                         <option value="">Skip</option>
                         {options.map((option) => (
                           <option key={option.id} value={option.id}>
-                            {sensitive ? "Include protected ID" : option.samples[0]}
+                            {sensitive ? "Enter ID privately" : option.samples[0]}
                           </option>
                         ))}
                       </NativeSelect>
@@ -153,7 +169,7 @@ export function Request({
             })}
             <SettingsRow
               title={"Fill for " + context.recipient}
-              description="Only this form receives the values. You decide whether to submit."
+              description="Filling shares these details with the form. Submission is a separate step."
               control={
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="ghost" onClick={() => finish("cancelled")}>
@@ -163,7 +179,7 @@ export function Request({
                     size="sm"
                     disabled={!ready}
                     onClick={() => {
-                      const filled = fillOnce(book, task, choices);
+                      const filled = fillOnce(request, destination(book, task, profile), choices);
                       if (filled) setState(filled);
                     }}
                   >

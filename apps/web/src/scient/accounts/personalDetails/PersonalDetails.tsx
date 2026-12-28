@@ -11,7 +11,7 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Details, Preferences } from "./ManageDetails";
 import { Request } from "./Request";
 import { initialBook, type Book, type FilledForm } from "./choices";
-import { tasks, type Task } from "./examples";
+import { profiles, tasks, type Profile, type Task } from "./examples";
 
 export default function PersonalDetails() {
   const [session, setSession] = useState(0);
@@ -28,6 +28,7 @@ export default function PersonalDetails() {
 function Demo({ reset }: { reset: () => void }) {
   const [tab, setTab] = useState("Request");
   const [task, setTask] = useState<Task>("conference");
+  const [profile, setProfile] = useState<Profile>("university");
   const [book, setBook] = useState(initialBook);
   const [previous, setPrevious] = useState<Book>();
   const [receipt, setReceipt] = useState<FilledForm>();
@@ -49,7 +50,7 @@ function Demo({ reset }: { reset: () => void }) {
           </div>
         </div>
         <p className="text-sm text-muted-foreground">
-          Fictional details only. Nothing leaves this page. Leaving resets the demo.
+          Fictional details only. The agent and the form are simulated. Leaving resets the demo.
         </p>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <ToggleGroup
@@ -108,10 +109,36 @@ function Demo({ reset }: { reset: () => void }) {
                 </div>
               }
             />
+            {tab === "Request" && (
+              <SettingsRow
+                title="Signed in as"
+                description="Switching profiles clears this request. Contact preferences stay the same."
+                descriptionSize="compact"
+                control={
+                  <NativeSelect
+                    aria-label="Signed in as"
+                    value={profile}
+                    onChange={(event) => setProfile(event.target.value as Profile)}
+                  >
+                    {Object.entries(profiles).map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                }
+              />
+            )}
           </SettingsSection>
           {/* Leaving this request discards the entire draft, metadata grant and filled form. */}
           {tab === "Request" ? (
-            <Request key={task} task={task} book={book} onSubmit={setReceipt} />
+            <Request
+              key={task + profile}
+              profile={profile}
+              task={task}
+              book={book}
+              onSubmit={setReceipt}
+            />
           ) : (
             <Preferences key={task} task={task} book={book} save={save} />
           )}
@@ -121,7 +148,7 @@ function Demo({ reset }: { reset: () => void }) {
         <SettingsSection title="Last simulated submission">
           <SettingsRow
             title={tasks[receipt.task].title}
-            description={tasks[receipt.task].recipient}
+            description={receipt.recipient + " · " + profiles[receipt.profile]}
             status={receipt.values
               .map(({ field, value }) => (field === "Government ID" ? "Protected ID" : value))
               .join(" · ")}

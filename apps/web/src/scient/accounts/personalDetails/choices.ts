@@ -1,4 +1,4 @@
-import { examples, tasks, type Detail, type Field, type Task } from "./examples";
+import { examples, tasks, type Detail, type Field, type Profile, type Task } from "./examples";
 
 export interface Book {
   readonly details: readonly Detail[];
@@ -9,7 +9,11 @@ export interface Book {
 export const initialBook: Book = { details: examples, preferredEmail: {} };
 
 function candidates(book: Book, task: Task, field: Field) {
-  return book.details.filter((detail) => detail.field === field && detail.uses.includes(task));
+  return book.details.filter((detail) =>
+    field === "Receipt email"
+      ? detail.field === "Email" && detail.receipts?.includes(task)
+      : detail.field === field && detail.uses.includes(task),
+  );
 }
 
 export type Choices = Partial<Record<Field, string>>;
@@ -17,7 +21,7 @@ export type Choices = Partial<Record<Field, string>>;
 export function resolve(book: Book, task: Task, field: Field, choices: Choices) {
   const options = candidates(book, task, field);
   const preferred = field === "Email" ? book.preferredEmail[task] : undefined;
-  const selected = choices[field] ?? preferred;
+  const selected = choices[field] ?? preferred ?? (field === "Receipt email" ? "" : undefined);
   // An explicit skip, stale choice or protected field must never fall back to another value.
   const detail =
     selected !== undefined
@@ -73,14 +77,32 @@ export function preview(book: Book, task: Task, choices: Choices) {
   return { fields, ready };
 }
 
-// Only an explicit fill makes a destination snapshot. The agent never takes it as input.
-export function fillOnce(book: Book, task: Task, choices: Choices) {
+// Each immutable book is a revision. Switching tasks, profiles or books
+// invalidates a pending request, even if the recipient looks the same.
+export function destination(book: Book, task: Task, profile: Profile) {
+  return { book, task, profile, recipient: tasks[task].recipient };
+}
+type Destination = ReturnType<typeof destination>;
+
+export function fillOnce(request: Destination, current: Destination, choices: Choices) {
+  const { book, task, profile, recipient } = request;
+  if (
+    current.book !== book ||
+    current.task !== task ||
+    current.profile !== profile ||
+    current.recipient !== recipient ||
+    recipient !== tasks[task].recipient
+  )
+    return undefined;
   const { fields, ready } = preview(book, task, choices);
   if (!ready) return undefined;
+  // A protected choice represents a private handoff. No ID enters the form model or receipt.
   const values = fields.flatMap(({ field, detail }) =>
-    detail ? [{ field, value: detail.samples[0] }] : [],
+    detail
+      ? [{ field, value: field === "Government ID" ? "Private entry" : detail.samples[0] }]
+      : [],
   );
-  return { task, values };
+  return { task, profile, recipient, values };
 }
 
 export type FilledForm = NonNullable<ReturnType<typeof fillOnce>>;

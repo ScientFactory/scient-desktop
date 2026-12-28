@@ -1,12 +1,18 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Development-only English scenario. Its sample requests, controls and local phrase matcher share one vocabulary. */
 // A task is one fixed role, recipient and purpose. No identity or permission comes from a login.
+export const profiles = {
+  university: "mira@north.example",
+  personal: "mira@mail.example",
+} as const;
+export type Profile = keyof typeof profiles;
+
 export const tasks = {
   conference: {
     title: "Conference registration",
     role: "Speaker",
     recipient: "forum.example",
     request: "Register me for the Tidewater Forum. Use my university email.",
-    fields: ["Name", "Email", "Affiliation", "Phone"],
+    fields: ["Name", "Email", "Affiliation", "Phone", "Receipt email"],
   },
   billing: {
     title: "Conference billing",
@@ -39,6 +45,8 @@ export interface Detail {
   readonly label: string;
   readonly samples: readonly [string, ...string[]];
   readonly uses: readonly Task[];
+  // Receipt choices can reuse a contact without making it a correspondence suggestion.
+  readonly receipts?: readonly Task[];
 }
 
 export const examples: readonly Detail[] = [
@@ -75,6 +83,7 @@ export const examples: readonly Detail[] = [
     field: "Email",
     label: "Finance",
     samples: ["receipts@lab.example", "grants@lab.example"],
+    receipts: ["conference"],
     uses: ["billing"],
   },
   {
@@ -82,6 +91,7 @@ export const examples: readonly Detail[] = [
     field: "Email",
     label: "Personal",
     samples: ["mira@mail.example", "vale@mail.example"],
+    receipts: ["conference"],
     uses: ["travel"],
   },
   {
