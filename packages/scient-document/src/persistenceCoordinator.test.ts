@@ -246,7 +246,7 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
 
 describe("DocumentPersistenceCoordinator offering what the local text replaced", () => {
   const theirs = "a=theirs\nb=1\n";
-  /** The local text wins over `theirs`, and the write that puts it there fails once, out loud. */
+  /** The local text wins over `theirs`, and the write that puts it there fails once. */
   async function failReplacing(landed: boolean) {
     installSaveClock();
     const h = fixture({ keepLocalOverConflicts: true });
@@ -266,47 +266,38 @@ describe("DocumentPersistenceCoordinator offering what the local text replaced",
     return h;
   }
 
+  const mine = "a=mine\nb=1\n";
+  const more = "a=more\nb=1\n";
+  const updated = "a=theirs\nb=2\n";
+  const merged = "a=mine\nb=2\n";
   it.each([
-    { landed: false, typed: null },
-    { landed: false, typed: "a=more\nb=1\n" },
-    { landed: true, typed: null },
-    { landed: true, typed: "a=more\nb=1\n" },
+    { landed: false, typed: null, disk: null, saved: mine, offered: theirs },
+    { landed: false, typed: more, disk: null, saved: more, offered: theirs },
+    { landed: true, typed: null, disk: null, saved: mine, offered: theirs },
+    { landed: true, typed: more, disk: null, saved: more, offered: theirs },
+    { landed: false, typed: null, disk: updated, saved: merged, offered: updated },
+    { landed: true, typed: null, disk: merged, saved: merged, offered: theirs },
+    { landed: false, typed: theirs, disk: null, saved: theirs, offered: null },
   ])(
-    "offers the outside version once a later try saves (landed $landed, typed $typed)",
-    async ({ landed, typed }) => {
+    "offers only displaced text after a retry (landed $landed, typed $typed, disk $disk)",
+    async ({ landed, typed, disk, saved, offered }) => {
       const h = await failReplacing(landed);
       if (typed !== null) h.coordinator.change(typed);
+      if (disk !== null) h.setDisk(disk);
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(h.disk().source).toBe(typed ?? "a=mine\nb=1\n");
+      expect(h.disk().source).toBe(saved);
       expect(h.coordinator.getSnapshot()).toMatchObject({
         pending: false,
         error: null,
-        recoverySource: theirs,
-        recoveryFromElsewhere: true,
+        recoverySource: offered,
+        recoveryFromElsewhere: offered !== null,
       });
+      // New typing clears the offer. A cancelled replacement must not resurface.
+      h.coordinator.change("a=later\nb=1\n");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.coordinator.getSnapshot().recoverySource).toBeNull();
     },
   );
-
-  it("offers the newest outside version when a further change merges before the later try", async () => {
-    const h = await failReplacing(false);
-    h.setDisk("a=theirs\nb=2\n");
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.disk().source).toBe("a=mine\nb=2\n");
-    expect(h.coordinator.getSnapshot()).toMatchObject({
-      pending: false,
-      error: null,
-      recoverySource: "a=theirs\nb=2\n",
-      recoveryFromElsewhere: true,
-    });
-  });
-
-  it("still offers it when a further change merges after the local text landed unanswered", async () => {
-    const h = await failReplacing(true);
-    h.setDisk("a=mine\nb=2\n");
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.disk().source).toBe("a=mine\nb=2\n");
-    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: theirs });
-  });
 
   it("still offers it when a further change merges into typing that went on", async () => {
     installSaveClock();
@@ -324,17 +315,6 @@ describe("DocumentPersistenceCoordinator offering what the local text replaced",
     await vi.advanceTimersByTimeAsync(1_000);
     expect(h.disk().source).toBe("a=more\nb=2\n");
     expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: theirs });
-  });
-
-  it("offers nothing when the author goes back to the outside version", async () => {
-    const h = await failReplacing(false);
-    h.coordinator.change(theirs);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.disk().source).toBe(theirs);
-    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: null });
-    h.coordinator.change("a=later\nb=1\n");
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, recoverySource: null });
   });
 });
 

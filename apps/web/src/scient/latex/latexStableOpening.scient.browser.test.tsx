@@ -2,6 +2,7 @@ import "../../index.css";
 import "./scient-latex.css";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { isMacKeyboard } from "../keyboard/keys";
 import { userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
 import { LatexVisualEditor } from "./LatexVisualEditor";
@@ -274,7 +275,7 @@ it("shows its first screen before any page is laid out, measures twice, keeps fo
     const cell = host.querySelector<HTMLElement>(".scient-latex-inline-field-content")!;
     expect(cell.textContent).toBe("Alpha");
     await userEvent.click(cell);
-    await userEvent.keyboard("{End}y");
+    await userEvent.keyboard(isMacKeyboard() ? "{Meta>}{ArrowRight}{/Meta}y" : "{End}y");
     await expect.poll(() => actual).toBe(afterProse.replace("Alpha", "Alphay"));
     expect(draft.value).toBe("Unsent");
     expect(states).toEqual([true, false]);
