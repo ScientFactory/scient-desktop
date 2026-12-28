@@ -18,6 +18,7 @@ import { ServerConfig } from "../../config.ts";
 import {
   keychainFailures,
   bundledMacVault,
+  checkOrCreateStandardItem,
   sessionLost,
   type OpenMacVault,
   type VaultCipher,
@@ -76,7 +77,7 @@ export const makeAccountKeychain = Effect.fn("AccountKeychain.make")(function* (
 
 const KEYCHAIN_SERVICE = "Scient Accounts";
 
-export const nativeKeychain: Omit<AccountKeychain, "unattendedWaitsForPerson"> = {
+const nativeKeychain: Omit<AccountKeychain, "unattendedWaitsForPerson"> = {
   read: Effect.fn("AccountKeychain.read")((account) =>
     Effect.tryPromise({
       try: async () => {
@@ -100,6 +101,14 @@ export const nativeKeychain: Omit<AccountKeychain, "unattendedWaitsForPerson"> =
       catch: unavailable,
     }),
   ),
+};
+
+export const standardMacKeychain: Omit<AccountKeychain, "unattendedWaitsForPerson"> = {
+  read: (account) =>
+    nativeKeychain
+      .read(account)
+      .pipe(Effect.tap((key) => (key === null ? checkOrCreateStandardItem(account) : Effect.void))),
+  write: checkOrCreateStandardItem,
 };
 
 export const encryptBlob = (
@@ -568,7 +577,7 @@ export const layer = layerWith(
         ? yield* bundledMacVault
         : undefined;
     return yield* makeAccountKeychain(
-      openNative ? { ...nativeKeychain, openNative } : nativeKeychain,
+      openNative ? { ...standardMacKeychain, openNative } : nativeKeychain,
     );
   }),
 );

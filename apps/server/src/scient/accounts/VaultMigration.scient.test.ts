@@ -163,6 +163,11 @@ it.effect.each([
   "legacy",
   "old-release",
   "decline-reuse",
+  "stale-proof",
+  "proof-disconnect",
+  "read-denied",
+  "duplicate-item",
+  "created-item",
   "interrupted-file",
   "denied",
   "stale",
@@ -185,9 +190,16 @@ it.effect.each([
       const path = (name: string) => NodePath.join(secretsDir, name + ".bin");
       const read = (name: string) => NodeFS.readFileSync(path(name));
       const write = (name: string, data: Uint8Array) => NodeFS.writeFileSync(path(name), data);
-      const priorRelease = scenario === "old-release" || scenario === "decline-reuse";
-      const legacy =
-        scenario === "legacy" || scenario === "other-key" || scenario === "interrupted-file";
+      const priorRelease = ["old-release", "decline-reuse", "stale-proof"].includes(scenario);
+      const legacy = [
+        "legacy",
+        "other-key",
+        "interrupted-file",
+        "read-denied",
+        "duplicate-item",
+        "created-item",
+        "proof-disconnect",
+      ].includes(scenario);
       const initial = legacy ? old : fresh;
       const check = yield* encryptBlob(initial, "accounts-vault", empty);
       write(
@@ -204,6 +216,11 @@ it.effect.each([
       write("plain", Buffer.from("unrelated"));
       if (scenario === "interrupted-file") write("accounts-master-key", Redacted.value(old));
       if (legacy) yield* migrateVault(stateDir, old, target);
+      const proofPath = NodePath.join(secretsDir, ".standard-keychain-check");
+      if (scenario === "stale-proof") {
+        NodeFS.writeFileSync(proofPath, yield* encryptBlob(old, ".standard-keychain-check", empty));
+      }
+      const priorProof = legacy ? NodeFS.readFileSync(proofPath) : undefined;
       if (scenario === "damaged") write("accounts-state", Buffer.from([1]));
       const marker = read("accounts-vault");
       const original = read("accounts-state");
@@ -235,7 +252,8 @@ it.effect.each([
           }),
           encrypt: (name, data) => encryptBlob(fresh, name, data),
           decrypt: (name, data) =>
-            scenario === "disconnect" && name === "plain"
+            (scenario === "disconnect" && name === "plain") ||
+            (scenario === "proof-disconnect" && name === ".standard-keychain-check")
               ? Effect.fail(keychainFailures.denied)
               : decryptBlob(fresh, name, data).pipe(
                   Effect.mapError(() => keychainFailures.invalid),
@@ -246,13 +264,20 @@ it.effect.each([
         Redacted.make(Buffer.from(Redacted.value(k)).toString("base64"));
       let item: Redacted.Redacted<string> | null =
         legacy || priorRelease ? encoded(scenario === "other-key" ? fresh : old) : null;
+      if (scenario === "created-item") item = null;
       const adapter = {
         ...noKeychain,
-        read: () => Effect.succeed(item && scenario === "readback" ? encoded(old) : item),
+        read: () => {
+          if (approvals === 1 && scenario === "read-denied")
+            return Effect.fail(keychainFailures.denied);
+          if (approvals === 1 && scenario === "duplicate-item") return Effect.succeed(null);
+          return Effect.succeed(item && scenario === "readback" ? encoded(old) : item);
+        },
         write: (_account: string, key: Redacted.Redacted<string>) =>
-          Effect.sync(() => {
-            expect(item).toBeNull();
+          Effect.suspend(() => {
+            if (item !== null) return Effect.fail(keychainFailures.duplicate);
             item = key;
+            return Effect.void;
           }),
       };
       let stopped = false;
@@ -279,7 +304,7 @@ it.effect.each([
       expect(approvals).toBe(Number(scenario !== "stale" && scenario !== "managed"));
       expect(reuseRequests).toBe(Number(priorRelease));
       expect(stopped).toBe(
-        ["stage", "ready", "commit", "publish", "retired-key"].includes(scenario),
+        ["created-item", "stage", "ready", "commit", "publish", "retired-key"].includes(scenario),
       );
       expect(movePending(secretsDir)).toBe(false);
       expect(NodeFS.existsSync(path("accounts-master-key"))).toBe(false);
@@ -289,6 +314,7 @@ it.effect.each([
           "new",
           "legacy",
           "old-release",
+          "stale-proof",
           "interrupted-file",
           "commit",
           "publish",
@@ -298,10 +324,16 @@ it.effect.each([
         expect(NodeFS.existsSync(failure)).toBe(true);
         expect(read("accounts-vault")).toEqual(marker);
         expect(read("accounts-state")).toEqual(original);
-        if (!["stage", "ready"].includes(scenario)) return;
-        // The first attempt already created a Keychain item. A retry must verify and reuse it.
+        if (scenario === "read-denied" || scenario === "duplicate-item") {
+          expect(NodeFS.readFileSync(proofPath)).toEqual(priorProof);
+          expect(item && Redacted.value(item)).toEqual(Redacted.value(encoded(old)));
+        }
+        if (!["stage", "ready", "read-denied", "duplicate-item", "created-item"].includes(scenario))
+          return;
+        // A retry must verify the matching item and not require unverified reuse.
         ask();
         yield* start;
+        expect(reuseRequests).toBe(0);
       }
       expect(NodeFS.existsSync(failure)).toBe(false);
       const { store, blobs } = memoryStore();

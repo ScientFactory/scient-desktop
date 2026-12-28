@@ -132,11 +132,27 @@ import CryptoKit
 import Security
 let key = SymmetricKey(size: .bits256)
 let check = try Vault.transform(Data(), named: "accounts-vault", with: key, encrypt: true)
+enum Identity { static let service = "synthetic" }
 let account = String(repeating: "a", count: 64)
 var status: OSStatus = errSecSuccess
+for result in [errSecSuccess, errSecAuthFailed, errSecUserCanceled, errSecInteractionNotAllowed, errSecItemNotFound] {
+    precondition(standardItem(account, nil, lookup: { query in
+        let fields = query as NSDictionary
+        precondition(fields[kSecReturnData] == nil && fields[kSecValueData] == nil)
+        precondition(fields[kSecAttrService] as? String == "Scient Accounts")
+        return result
+    }, insert: { _ in fatalError() }) == (result == errSecItemNotFound ? 0 : -3))
+}
+for (result, expected) in [(errSecSuccess, 0), (errSecDuplicateItem, -7), (errSecAuthFailed, -3)] {
+    let value = Data(repeating: 4, count: 32).base64EncodedData()
+    precondition(standardItem(account, value, lookup: { _ in fatalError() }, insert: { query in
+        precondition((query as NSDictionary)[kSecValueData] as? Data == value)
+        return result
+    }) == Int32(expected))
+}
 var reads = 0
 var decisions = 0
-let session = Session(keyForAccount: { id, create, silent in
+let testSession = Session(keyForAccount: { id, create, silent in
     precondition(id == account && !create && silent == (reads > 0))
     reads += 1
     try VaultFailure.check(status)
@@ -148,7 +164,7 @@ let session = Session(keyForAccount: { id, create, silent in
 })
 func call(_ op: Int32, _ bytes: Data, _ expected: Int32, id: String = account) {
     let done = DispatchSemaphore(value: 0)
-    session.perform(op, account: id, name: "accounts-vault", data: bytes) { data, code in
+    testSession.perform(op, account: id, name: "accounts-vault", data: bytes) { data, code in
         precondition(code == expected && (code == 0 ? data == Data() : data == nil))
         done.signal()
     }
@@ -180,7 +196,7 @@ precondition(reads == 7 && decisions == 6)
         "swiftc",
         "-swift-version",
         "5",
-        ...["Vault", "Protocol", "Session"].map((n) => NodePath.join(root, n + ".swift")),
+        ...["Vault", "Protocol", "Session", "Client"].map((n) => NodePath.join(root, n + ".swift")),
         source,
         "-o",
         bin,

@@ -1,4 +1,37 @@
 import Foundation
+import Security
+
+// The standard item belongs to the desktop, not the XPC service. Never fetch
+// its contents here. A failed keyring read is not evidence of absence.
+func standardItem(_ account: String, _ value: Data?,
+                  lookup: (CFDictionary) -> OSStatus = { SecItemCopyMatching($0, nil) },
+                  insert: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) }) -> Int32 {
+    guard account.count == 64, account.allSatisfy({ $0.isHexDigit }) else { return -3 }
+    var query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "Scient Accounts",
+        kSecAttrAccount as String: account
+    ]
+    if let value {
+        guard Data(base64Encoded: value)?.count == 32 else { return -1 }
+        query[kSecValueData as String] = value
+        switch insert(query as CFDictionary) {
+        case errSecSuccess: return 0
+        case errSecDuplicateItem: return -7
+        default: return -3
+        }
+    }
+    query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    return lookup(query as CFDictionary) == errSecItemNotFound ? 0 : -3
+}
+
+@_cdecl("scient_standard_item")
+public func standardItemRequest(_ account: UnsafePointer<CChar>, _ input: UnsafeRawPointer?,
+                                _ count: Int32) -> Int32 {
+    guard count == 0 || (count == 44 && input != nil) else { return -1 }
+    let data = count == 0 ? nil : input.map { Data(bytes: $0, count: Int(count)) }
+    return standardItem(String(cString: account), data)
+}
 
 // Called on Koffi workers. Serialize the connection and invalidate it after a
 // transport error so a new foreground open can establish another session.

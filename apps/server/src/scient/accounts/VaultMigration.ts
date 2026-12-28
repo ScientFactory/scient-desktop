@@ -12,7 +12,7 @@ import {
   decryptBlob,
   encryptBlob,
   helperAccount,
-  nativeKeychain,
+  standardMacKeychain,
   moveJournal as journal,
   movePending,
 } from "./AccountVault.ts";
@@ -235,8 +235,8 @@ const restoreCompatibility = Effect.fn("Accounts.restoreCompatibility")(function
   state: string,
   before: Buffer,
   open: OpenMacVault,
-  readLegacy: typeof nativeKeychain.read,
-  writeLegacy: typeof nativeKeychain.write,
+  readLegacy: typeof standardMacKeychain.read,
+  writeLegacy: typeof standardMacKeychain.write,
   step: Step,
 ) {
   const dir = NodePath.join(state, "secrets");
@@ -251,6 +251,7 @@ const restoreCompatibility = Effect.fn("Accounts.restoreCompatibility")(function
   const account = digest(Buffer.from(state));
   const existing = yield* readLegacy(account);
   const proofPath = NodePath.join(dir, priorCheck);
+  const pendingProof = proofPath + "-pending";
   const key = Redacted.make(
     existing === null
       ? NodeCrypto.randomBytes(32)
@@ -258,10 +259,30 @@ const restoreCompatibility = Effect.fn("Accounts.restoreCompatibility")(function
   );
   if (Redacted.value(key).length !== 32) return fail();
   if (existing !== null) {
-    if (NodeFS.lstatSync(proofPath, { throwIfNoEntry: false })) {
-      const proof = yield* source.decrypt(priorCheck, read(proofPath));
-      yield* decryptBlob(key, "accounts-vault", Redacted.value(proof));
-    } else {
+    // Older versions can re-upgrade the vault without replacing a previous
+    // generation's proof. Transport failures are never a reason to skip it.
+    let verified = false;
+    let mismatch = false;
+    for (const path of [proofPath, pendingProof]) {
+      if (!NodeFS.lstatSync(path, { throwIfNoEntry: false })) continue;
+      const proof = yield* source.decrypt(priorCheck, read(path)).pipe(
+        Effect.asSome,
+        Effect.catchIf(
+          (error) => error === keychainFailures.invalid,
+          () => Effect.succeedNone,
+        ),
+      );
+      if (Option.isNone(proof)) continue;
+      if (
+        yield* Effect.isSuccess(decryptBlob(key, "accounts-vault", Redacted.value(proof.value)))
+      ) {
+        verified = true;
+        break;
+      }
+      mismatch = true;
+    }
+    if (!verified) {
+      if (mismatch) return fail();
       // Earlier releases left the standard item without a check. Never overwrite
       // a backup's key or silently assume the owner trusts it for current records.
       if (!source.confirmLegacyReuse) return fail();
@@ -270,13 +291,16 @@ const restoreCompatibility = Effect.fn("Accounts.restoreCompatibility")(function
   }
   const sentinel = yield* encryptBlob(key, "accounts-vault", Redacted.make(new Uint8Array()));
   if (existing === null) {
-    // Keep retries possible even if the write succeeded but publication did not.
+    // Preserve the previous proof if a competing create wins or macOS refuses.
     const proof = yield* source.encrypt(priorCheck, Redacted.make(sentinel));
-    const temp = proofPath + "-" + NodeCrypto.randomUUID();
+    const temp = pendingProof + "-" + NodeCrypto.randomUUID();
     create(temp, proof);
-    NodeFS.renameSync(temp, proofPath);
+    NodeFS.renameSync(temp, pendingProof);
     sync(dir);
     yield* writeLegacy(account, Redacted.make(Redacted.value(key).toString("base64")));
+    step("created-item");
+    NodeFS.renameSync(pendingProof, proofPath);
+    sync(dir);
   }
   // Until the single directory rename, recovery can discard all staged data.
   const staged = NodePath.join(dir, journal + "-done");
@@ -312,8 +336,8 @@ const restoreCompatibility = Effect.fn("Accounts.restoreCompatibility")(function
 
 const runMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart")(function* (
   helper: typeof bundledMacVault,
-  readLegacy: typeof nativeKeychain.read,
-  writeLegacy: typeof nativeKeychain.write,
+  readLegacy: typeof standardMacKeychain.read,
+  writeLegacy: typeof standardMacKeychain.write,
   step: Step,
 ) {
   const config = yield* ServerConfig;
@@ -393,8 +417,8 @@ const runMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart")(function* (
 
 export const finishVaultMoveAtStart = (
   helper: typeof bundledMacVault = bundledMacVault,
-  readLegacy: typeof nativeKeychain.read = nativeKeychain.read,
-  writeLegacy: typeof nativeKeychain.write = nativeKeychain.write,
+  readLegacy: typeof standardMacKeychain.read = standardMacKeychain.read,
+  writeLegacy: typeof standardMacKeychain.write = standardMacKeychain.write,
   step: Step = () => {},
 ) =>
   runMoveAtStart(helper, readLegacy, writeLegacy, step).pipe(
