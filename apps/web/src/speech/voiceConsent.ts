@@ -46,6 +46,13 @@ function readSaveMarker(id: string | undefined) {
   }
 }
 
+// SCIENT-FORK:START — read the same confirmed grant outside React when a recording stops.
+export function readAudioChoice() {
+  const choice = readChoice();
+  return activeChoice(choice, readSaveMarker(pendingGrant(choice)?.id));
+}
+// SCIENT-FORK:END
+
 export function useAudioChoice() {
   const [choice] = useLocalStorage(AUDIO_KEY, null, AudioChoice);
   const id = pendingGrant(choice)?.id;

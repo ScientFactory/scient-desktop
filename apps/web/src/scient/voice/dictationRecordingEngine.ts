@@ -1,32 +1,38 @@
 import type { ClientSettings, RecordingEngineSelection } from "@t3tools/contracts/settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-/** The dictation engine as a recording engine, tried when no recording engine was chosen. */
+import { readEnvironmentSettings } from "../../hooks/useSettings";
+import { readAudioChoice } from "../../speech/voiceConsent";
+import { readEnvironmentProviders } from "../../state/environments";
+import { resolveChatGptConnection } from "./chatGptDictation";
+
+/** Stop and Retry use the current preference. Migration settings can still name an old account. */
 export function dictationRecordingEngine(
-  settings: Pick<
-    ClientSettings,
-    | "voiceDictationEngine"
-    | "voiceCatalogModelId"
-    | "voiceCloudSelection"
-    | "voiceChatGptInstanceId"
-  >,
+  settings: Pick<ClientSettings, "voiceChatGptInstanceId">,
   environmentId: EnvironmentId | null,
 ): RecordingEngineSelection | undefined {
-  switch (settings.voiceDictationEngine) {
-    case "local":
-      return settings.voiceCatalogModelId
-        ? { kind: "local", modelId: settings.voiceCatalogModelId }
-        : undefined;
+  const choice = readAudioChoice();
+  if (!choice || choice === "off" || !environmentId) return undefined;
+  const { destination } = choice;
+  if (destination.kind === "device" || destination.environmentId !== environmentId)
+    return undefined;
+
+  switch (destination.kind) {
+    case "engine":
+      return { kind: "cloud", engineId: destination.engineId };
+    case "environment": {
+      const { speechModelId } = readEnvironmentSettings(environmentId);
+      return speechModelId ? { kind: "local", modelId: speechModelId } : undefined;
+    }
+    case "chatgpt": {
+      const instanceId =
+        settings.voiceChatGptInstanceId ??
+        resolveChatGptConnection(readEnvironmentProviders(environmentId) ?? []).selected
+          ?.instanceId;
+      return instanceId ? { kind: "chatgpt", instanceId } : undefined;
+    }
     case "cloud":
-      return settings.voiceCloudSelection &&
-        settings.voiceCloudSelection.environmentId === environmentId
-        ? { kind: "cloud", engineId: settings.voiceCloudSelection.engineId }
-        : undefined;
-    case "chatgpt":
-      return settings.voiceChatGptInstanceId
-        ? { kind: "chatgpt", instanceId: settings.voiceChatGptInstanceId }
-        : undefined;
-    default:
+      // Provider-only destinations have no Accounts engine ID for Sessions.
       return undefined;
   }
 }
