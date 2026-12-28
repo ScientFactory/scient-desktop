@@ -46,6 +46,7 @@ import {
   type MarkdownDraftCheckpoint,
   type MarkdownDraftCheckpointStore,
   type DocumentRenameIntent,
+  recoveryCopyFailureKind,
 } from "./markdownDraftCheckpoint";
 
 export type { MarkdownPersistenceTarget } from "./markdownPersistenceTransport";
@@ -518,7 +519,12 @@ export class MarkdownPersistenceRegistry {
         return transport.write(intent);
       },
       classifyFailure: (error) =>
-        isCheckpointAdmissionError(error) ? "terminal" : transport.classifyFailure(error),
+        !isCheckpointAdmissionError(error)
+          ? transport.classifyFailure(error)
+          : recoveryCopyFailureKind(error.cause) === "owned" &&
+              this.options.keepsCheckpoint?.(getEntry().target) === false
+            ? "transient"
+            : "terminal",
       read: transport.read,
       ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
       ...(transport.resolve ? { resolve: transport.resolve } : {}),
@@ -758,6 +764,10 @@ export class MarkdownPersistenceRegistry {
       ...(draftSource === undefined ? {} : { draftSource }),
       ...this.transportIo(() => entry, transport),
       holdsUnpublishedInput,
+      // Two people who type at once each keep merging until a pause lets a save through.
+      ...(reconcile === reconcileMarkdownDocument
+        ? {}
+        : { neverSent: isCheckpointAdmissionError, mergesPerSave: 60 }),
       prepareExternalUpdate: (update) => {
         if (entry.pendingInput !== null || holdsUnpublishedInput()) return "defer";
         const prepared = [...projections.values()].map((prepare) => prepare(update));
@@ -785,6 +795,7 @@ export class MarkdownPersistenceRegistry {
       unsubscribe: coordinator.subscribe(() => this.changed(entry)),
       checkpoint: checkpointStore
         ? this.checkpointWriter(
+            target,
             () => entry,
             projectFileOperationKey(target),
             checkpointStore,
@@ -810,6 +821,7 @@ export class MarkdownPersistenceRegistry {
 
   /** A writer whose status changes reach the entry's lease subscribers while it is the entry's. */
   private checkpointWriter(
+    target: MarkdownPersistenceTarget,
     getEntry: () => RegistryEntry,
     key: string,
     store: MarkdownDraftCheckpointStore,
@@ -822,6 +834,7 @@ export class MarkdownPersistenceRegistry {
       checkpoint,
       {
         unreadable,
+        waitsForOwner: this.options.keepsCheckpoint?.(target) === false,
         onStatus: () => {
           const entry = getEntry();
           if (entry.checkpoint !== writer) return;
@@ -1224,6 +1237,7 @@ export class MarkdownPersistenceRegistry {
           return false;
         }
         const destinationWriter = this.checkpointWriter(
+          destination,
           () => entry,
           toKey,
           store,
