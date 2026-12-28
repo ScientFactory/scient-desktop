@@ -95,6 +95,27 @@ describe("accepted Source projection in Visual history", () => {
     expect(applyDocumentSourcePatches(after + "XY", group.physical![0]!.patches)).toBe(before);
   });
 
+  // regression: what was typed while a choice waited could not be undone
+  it("records an edit over a held conflict only while that conflict stays the same", () => {
+    const held = { conflict: { externalSource: "theirs", externalRevision: "r2" } };
+    const reread = { conflict: { ...held.conflict } };
+    const newer = { conflict: { externalSource: "newer", externalRevision: "r3" } };
+    const record = (from: object, to: object, taken: object) => {
+      const f = fixture();
+      f.set(from);
+      f.change(after, to);
+      f.set(taken);
+      return f.take();
+    };
+    const undo = record(held, held, reread)!.inverse!.physical![0]!;
+    expect(applyDocumentSourcePatches(after, undo.patches)).toBe(before);
+    expect(record(held, newer, newer)).toBeNull();
+    expect(record(held, held, newer)).toBeNull();
+    expect(record(held, held, { conflict: null })).toBeNull();
+    expect(record({}, {}, held)).toBeNull();
+    expect(record(held, held, { ...held, editingBlocked: true })).toBeNull();
+  });
+
   it("restores the exact text from before an edit made while the save keeps failing", () => {
     const f = fixture();
     const failing = { error: "locked" };
