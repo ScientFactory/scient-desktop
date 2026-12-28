@@ -125,6 +125,8 @@ export const ServerProviderModel = Schema.Struct({
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
   /** Provider-formatted cost labels are opaque; clients render them verbatim without server reinterpretation. */
   providerCostLabel: Schema.optional(TrimmedNonEmptyString),
+  /** What the provider wants users to know before they pick this model, in plain text. */
+  notice: Schema.optional(TrimmedNonEmptyString),
   // False when the provider can run this model in sessions but not for
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),
@@ -186,6 +188,7 @@ export const ServerProviderSkill = Schema.Struct({
 export type ServerProviderSkill = typeof ServerProviderSkill.Type;
 
 // SCIENT-FORK:START — Scient Extensions native inventory.
+import { AgentPluginIdentity } from "./scient/agentPlugin.ts";
 import { ProviderStoreApp } from "./scient/providerStore.ts";
 /** A plugin installed in a provider instance's own plugin system. Provider-owned; Scient only reports it. */
 export const ServerProviderPlugin = Schema.Struct({
@@ -203,6 +206,15 @@ export const ServerProviderPlugin = Schema.Struct({
   canSetEnabled: Schema.optional(Schema.Boolean),
   sourceLabel: Schema.optional(TrimmedNonEmptyString),
   scope: Schema.optional(TrimmedNonEmptyString),
+  /** Hook events in Claude Code's plugin format (`hooks/hooks.json`). Absent when unknown. */
+  hookEvents: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** The plugin's folder is an Agent Plugins package, with these portable hook events. */
+  agentPlugin: Schema.optional(
+    Schema.Struct({
+      ...AgentPluginIdentity.fields,
+      hookEvents: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
 });
 export type ServerProviderPlugin = typeof ServerProviderPlugin.Type;
 
@@ -336,6 +348,8 @@ export const ServerProviderVersionAdvisory = Schema.Struct({
   updateCommand: Schema.NullOr(TrimmedNonEmptyString),
   canUpdate: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   canInstallVersion: Schema.optionalKey(Schema.Boolean),
+  /** The last lookup failed, so `latestVersion` is missing or left from an earlier one. */
+  checkFailed: Schema.optionalKey(Schema.Boolean),
   checkedAt: Schema.NullOr(IsoDateTime),
   message: Schema.NullOr(TrimmedNonEmptyString),
 });
@@ -467,6 +481,16 @@ export const ServerProvider = Schema.Struct({
    * `config.toml` and Scient lists for it when a conversation starts.
    */
   usesCodexRemotePlugins: Schema.optional(Schema.Boolean),
+  /**
+   * Native Agent Plugins versions and components. Desktop offers only hooks through host roots
+   * and delivers supported skills and connectors separately, even without this report.
+   */
+  agentPlugins: Schema.optional(
+    Schema.Struct({
+      versions: Schema.Array(TrimmedNonEmptyString),
+      components: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
   /**
    * The Claude Code and Codex homes whose installed plugins this agent loads: a Claude
    * instance's own home, and for Scient Agent the homes it reads. An install reaches an agent
@@ -1363,6 +1387,12 @@ const ResetActivity = Schema.Array(
 );
 export type ResetActivity = typeof ResetActivity.Type;
 // SCIENT-FORK:END
+export const ServerUpdateRefusal = Schema.Struct({
+  targetVersion: TrimmedNonEmptyString,
+  reason: TrimmedNonEmptyString,
+});
+export type ServerUpdateRefusal = typeof ServerUpdateRefusal.Type;
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -1383,6 +1413,8 @@ export const ServerConfig = Schema.Struct({
   settings: ServerSettingsFullWire,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+  /** Releases this server refuses to install until it restarts, oldest first. */
+  refusedUpdates: Schema.optionalKey(Schema.Array(ServerUpdateRefusal)),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
@@ -1778,6 +1810,7 @@ export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  refusedUpdates: Schema.optionalKey(Schema.Array(ServerUpdateRefusal)),
 });
 export type ServerConfigDiscoveryUpdatedPayload = typeof ServerConfigDiscoveryUpdatedPayload.Type;
 
@@ -1990,6 +2023,15 @@ export const ServerSelfUpdateProgressEvent = Schema.Union([
   }),
 ]);
 export type ServerSelfUpdateProgressEvent = typeof ServerSelfUpdateProgressEvent.Type;
+
+/** Sections of docs/user/updating.md (heading anchors on scientfactory.com). */
+const UPDATING_TROUBLESHOOTING_SECTIONS = ["update-refused-old-service-launcher"] as const;
+export type UpdatingTroubleshootingSection = (typeof UPDATING_TROUBLESHOOTING_SECTIONS)[number];
+
+/** Server update refusals link here as "More info". */
+export function updatingTroubleshootingUrl(section: UpdatingTroubleshootingSection): string {
+  return `https://scientfactory.com/docs/updating/#${section}`; // SCIENT-FORK: Scient's published Help.
+}
 
 export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateError>()(
   "ServerSelfUpdateError",

@@ -9,6 +9,7 @@ import {
   beginAccountBrowserObservation,
   type AccountBrowserObservation,
 } from "~/scient/analytics/accountBrowserAnalytics";
+import { LinkPreviewsSettingsRow } from "~/scient/links/LinkPreviewsSettingsRow";
 // SCIENT-FORK:END
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
@@ -1862,6 +1863,8 @@ export function BrowserSettingsPanel() {
           <BrowserLinkTargetSetting disabled={desktopOnly} />
           <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
         </SettingsUnavailableGroup>
+        {/* SCIENT-FORK: web link cards in chats. */}
+        <LinkPreviewsSettingsRow />
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}
         <BrowserSearchEngineSetting />
         <AdvancedSettings

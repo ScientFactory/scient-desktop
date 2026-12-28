@@ -32,6 +32,10 @@ export class DesktopState extends Context.Service<
     readonly backgroundRunningInEffect: Ref.Ref<boolean | undefined>;
     // Set by DesktopUpdates.configure, which runs before the first backend start.
     readonly canInstallUpdates: Ref.Ref<boolean>;
+    /** True only while background running is on and a tray icon exists. */
+    readonly closeToTray: Ref.Ref<boolean>;
+    /** Set by DesktopTray, which depends on the window that runs this before it hides on Linux. */
+    readonly restoreTrayIcon: Ref.Ref<Effect.Effect<void>>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
   }
@@ -50,6 +54,8 @@ const make = Effect.all({
   background: Ref.make(false),
   backgroundRunningInEffect: Ref.make<boolean | undefined>(undefined),
   canInstallUpdates: Ref.make(false),
+  closeToTray: Ref.make(false),
+  restoreTrayIcon: Ref.make<Effect.Effect<void>>(Effect.void),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
 });

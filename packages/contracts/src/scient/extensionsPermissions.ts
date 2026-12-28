@@ -1,4 +1,4 @@
-import { AuthSettingsWriteScope } from "../auth.ts";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "../auth.ts";
 import { SCIENT_EXTENSION_WS_METHODS as methods } from "./extensionRpcs.ts";
 import { SCIENT_WHATSAPP_WS_METHODS as whatsapp } from "./whatsapp.ts";
 export const SCIENT_EXTENSION_GUARDED_RPC_SCOPES = {
@@ -14,6 +14,8 @@ export const SCIENT_EXTENSION_GUARDED_RPC_SCOPES = {
   [methods.extensionsConnectorImportable]: AuthSettingsWriteScope,
   [methods.extensionsConnectorUndo]: AuthSettingsWriteScope,
   [methods.extensionsConnectorExport]: AuthSettingsWriteScope,
+  // It also changes the settings entry, which holds a command every agent runs.
+  [methods.extensionsSettingsServerMove]: AuthProvidersManageScope,
   [methods.extensionsPluginInstall]: AuthSettingsWriteScope,
   [methods.extensionsPluginRemove]: AuthSettingsWriteScope,
   [methods.extensionsPluginSetEnabled]: AuthSettingsWriteScope,

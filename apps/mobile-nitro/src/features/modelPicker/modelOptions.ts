@@ -1,5 +1,9 @@
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  createProviderInstanceBadgeResolver,
+  type ProviderInstanceBadge,
+  resolveProviderInstanceDisplayName,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
@@ -22,11 +26,13 @@ export type ModelOption = {
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly providerIconUrl: string | null;
+  readonly providerBadge: ProviderInstanceBadge | undefined;
   readonly driver: string;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
   /** SCIENT-FORK: the thread's own model, kept listed though it is known not to run. */
   readonly isUnavailable?: boolean;
+  readonly notice?: string;
   readonly supportsAudioInput?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
@@ -37,6 +43,7 @@ export type ProviderGroup = {
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly providerIconUrl: string | null;
+  readonly providerBadge: ProviderInstanceBadge | undefined;
   readonly driver: string;
   readonly models: ReadonlyArray<ModelOption>;
 };
@@ -166,6 +173,7 @@ function computeModelOptions(
     provider.auth.status !== "unauthenticated" &&
     !(provider.driver === "antigravity" && provider.availability === "unavailable");
 
+  const providerBadgeFor = createProviderInstanceBadgeResolver(config);
   for (const provider of config.providers) {
     if (!usable(provider)) continue;
     const providerLabel = resolveProviderInstanceDisplayName({
@@ -173,6 +181,7 @@ function computeModelOptions(
       driver: provider.driver,
       displayName: provider.displayName,
     });
+    const providerBadge = providerBadgeFor(provider.instanceId);
     const preferences = config.settings?.providerModelPreferences?.[provider.instanceId];
     // SCIENT-FORK:START — the default among the models the person shows, in their order.
     const automaticModel = resolveInstanceAutomaticModel({
@@ -207,10 +216,12 @@ function computeModelOptions(
         providerKey: provider.instanceId,
         providerLabel,
         providerIconUrl: provider.iconUrl ?? null,
+        providerBadge,
         driver: provider.driver,
         isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
         ...(model.unavailableReason ? { isUnavailable: true } : {}), // SCIENT-FORK
+        ...(model.notice ? { notice: model.notice } : {}),
         supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
@@ -231,6 +242,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
         providerKey: option.providerKey,
         providerLabel: option.providerLabel,
         providerIconUrl: option.providerIconUrl,
+        providerBadge: option.providerBadge,
         driver: option.driver,
         models: [option],
       });

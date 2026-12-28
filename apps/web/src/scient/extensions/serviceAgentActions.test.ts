@@ -13,7 +13,7 @@ const accountServiceRoutes = (
 ) => routesWith(service, providers, inventoryRead, mSource);
 
 const telegram = ACCOUNT_SERVICES.find((service) => service.id === "telegram")!;
-const TELEGRAM = telegram.stores!.claude!;
+const imessage = ACCOUNT_SERVICES.find((service) => service.id === "imessage")!;
 
 const provider = (
   driver: string,
@@ -45,12 +45,18 @@ const scientAgent = (home: string | undefined, overrides: Partial<ServerProvider
     ...overrides,
   });
 
-const served = (providers: ReadonlyArray<ServerProvider>, primary?: ServerProvider) =>
+const served = (
+  providers: ReadonlyArray<ServerProvider>,
+  primary?: ServerProvider,
+  service = imessage,
+) =>
   [
     ...servedRouteIds(
-      accountServiceRoutes(telegram, providers),
+      accountServiceRoutes(service, providers),
       providers,
-      primary ? storeInstallKey(primary, { kind: "shared", id: TELEGRAM }, providers) : undefined,
+      primary
+        ? storeInstallKey(primary, { kind: "shared", id: service.stores!.claude! }, providers)
+        : undefined,
     ),
   ].toSorted();
 
@@ -63,6 +69,8 @@ describe("servedRouteIds", () => {
 
   it("serves every row of the page's own copy", () => {
     expect(served(shared, shared[0])).toEqual(["claude", "scient"]);
+    // Sharing a plugin home does not give Scient Agent Claude Code channels.
+    expect(served(shared, shared[0], telegram)).toEqual(["claude"]);
   });
 
   it("keeps the Scient Agent's Connect when its home is another or unknown", () => {

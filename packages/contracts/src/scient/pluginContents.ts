@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { ProviderInstanceId } from "../providerInstance.ts";
 import { TrimmedNonEmptyString } from "../baseSchemas.ts";
+import { AgentPluginIdentity } from "./agentPlugin.ts";
 import { ProviderStoreApp } from "./providerStore.ts";
 
 export const ExtensionPluginContentsInput = Schema.Struct({
@@ -82,6 +83,14 @@ export const ExtensionPluginContents = Schema.Struct({
   /** The tools agents get from a built-in Scient feature. */
   tools: Schema.optional(Schema.Array(ConnectorToolSummary).check(Schema.isMaxLength(500))),
   hooks: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(200))),
+  /** The plugin's folder is an Agent Plugins (agent-plugins.org) package. */
+  agentPlugin: Schema.optional(
+    Schema.Struct({
+      ...AgentPluginIdentity.fields,
+      /** The package's own version, which an agent may not report. */
+      version: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
   commands: Schema.Array(Schema.String).check(Schema.isMaxLength(200)),
   agents: Schema.Array(Schema.String).check(Schema.isMaxLength(200)),
 });

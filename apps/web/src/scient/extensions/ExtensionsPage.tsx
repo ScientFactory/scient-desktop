@@ -37,7 +37,7 @@ import {
 } from "./extensionsView";
 import { ExtensionVisit, useListParent } from "./extensionHistory";
 import type { ProviderInventoryView } from "./providerInventory";
-import { useProviderInventory } from "./useProviderInventory";
+import { useAgentCheckWaits, useProviderInventory } from "./useProviderInventory";
 
 export interface ExtensionsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -98,6 +98,7 @@ function ExtensionsEnvironmentProvider({
     providers,
     enabled: loadProviderInventory,
   });
+  useAgentCheckWaits({ environmentId, providers, enabled: !loadProviderInventory });
   const value: ExtensionsEnvironment = {
     environmentId,
     canWrite,

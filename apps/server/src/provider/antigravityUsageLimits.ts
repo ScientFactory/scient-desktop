@@ -75,6 +75,7 @@ const Summary = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         displayName: Schema.optional(Schema.String),
+        description: Schema.optional(Schema.Unknown),
         buckets: Schema.optional(Schema.Array(Bucket)),
       }),
     ),
@@ -490,13 +491,44 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       }
       return [...windows.values()];
     });
-    const summary = yield* fetchWindows("retrieveUserQuotaSummary", antigravitySummaryWindows);
+    let administratorOnly = false;
+    const summary = yield* fetchWindows("retrieveUserQuotaSummary", (response, requestedAt) =>
+      decodeSummary(response).pipe(
+        Effect.map((report) => {
+          const { groups } = report;
+          if (
+            groups?.every((group) => group.buckets?.length === 0) &&
+            groups.some(
+              ({ description }) =>
+                typeof description === "string" &&
+                /contact your administrator for usage details/i.test(description),
+            )
+          )
+            administratorOnly = true;
+          return summaryWindows(report, requestedAt);
+        }),
+      ),
+    );
     const windows = summary.length
       ? summary
       : yield* fetchWindows("fetchAvailableModels", (response) =>
           decodeModels(response).pipe(Effect.map(modelWindows)),
         );
     if (windows.length === 0) {
+      if (administratorOnly) {
+        return {
+          ...makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message:
+              "Google does not report remaining quota for this account. Ask your administrator for usage details.",
+          }),
+          externalUsage: {
+            label: "Antigravity quota",
+            url: "https://docs.cloud.google.com/gemini-enterprise/client/team/admin/manage-antigravity",
+          },
+        };
+      }
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",

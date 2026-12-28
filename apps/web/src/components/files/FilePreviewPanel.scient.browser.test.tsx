@@ -775,7 +775,25 @@ describe("a file that changes on disk while its editor is still attaching", () =
     expect(state.optimistic?.contents.replace("x", "")).toBe("one = 2;\n");
   });
 
-  it("does not undo the change with a step kept from when the file was open before", async () => {
+  it("types on the new disk version before attach when a closed file reopens", async () => {
+    using _settings = setup();
+    const path = "attach-reopened.ts";
+    {
+      await using _screen = await render(show(path, "one = 1;\n"));
+      await vi.waitFor(() => expect(content()?.textContent).toContain("one = 1;"));
+      await typeOnFirstLine("y");
+      await vi.waitFor(() => expect(state.optimistic?.contents).toContain("y"));
+    }
+    state.optimistic = null;
+    await using stack = new AsyncDisposableStack();
+    const disk = "one = 2;\n";
+    const file = await openWhileAttaching(stack, path, disk, disk);
+    await typeOnFirstLine("x");
+    await file.attach();
+    expect(state.optimistic).toMatchObject({ contents: "one = 2;x\n" });
+  });
+
+  it("undoes only the retained typing, keeping the outside change through a second Undo", async () => {
     using _settings = setup();
     const path = "attach-retained.ts";
     {
@@ -792,9 +810,13 @@ describe("a file that changes on disk while its editor is still attaching", () =
     content()!.focus();
     await userEvent.keyboard(undo);
     await file.attach();
-    expect(content()?.textContent).toContain("one = 1;x");
-    expect(content()?.textContent).toContain("two = 2;");
-    expect(state.optimistic).toBeNull();
+    // The first Undo belongs to the author. The appended line belongs to disk.
+    expect(content()?.textContent).toContain("one = 1;two = 2;");
+    expect(state.optimistic).toMatchObject({ contents: "one = 1;\ntwo = 2;\n" });
+    await userEvent.keyboard(undo);
+    await file.attach();
+    expect(content()?.textContent).toContain("one = 1;two = 2;");
+    expect(state.optimistic).toMatchObject({ contents: "one = 1;\ntwo = 2;\n" });
   });
 });
 

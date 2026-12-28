@@ -1,6 +1,7 @@
 import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -13,6 +14,7 @@ import type { EventSinkV2Shape } from "../EventSink.ts";
 export const subscribeDelegatedChildSettlements = Effect.fnUntraced(function* <E>(input: {
   readonly events: Pick<EventSinkV2Shape, "stream">;
   readonly afterSequence: number;
+  readonly releaseHeldWakesOnUpdate: (stored: OrchestrationV2StoredEvent) => Effect.Effect<void>;
   readonly finalize: (threadId: ThreadId) => Effect.Effect<void, E>;
 }) {
   // A roster counts when a task seen holding leaves it, since that may be one follow-up's (T3).
@@ -40,6 +42,11 @@ export const subscribeDelegatedChildSettlements = Effect.fnUntraced(function* <E
     "runtime-request.updated",
   ] as const) {
     yield* input.events.stream({ afterSequence: input.afterSequence, eventType }).pipe(
+      Stream.tap(
+        eventType === "provider-thread.updated"
+          ? input.releaseHeldWakesOnUpdate
+          : () => Effect.void,
+      ),
       Stream.filter(({ event, commandId }) => {
         switch (event.type) {
           case "subagent.updated":

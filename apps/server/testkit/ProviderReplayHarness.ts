@@ -57,6 +57,7 @@ import * as ProviderContinuationService from "../src/orchestration-v2/ProviderCo
 import * as ProviderEventIngestor from "../src/orchestration-v2/ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
+import * as AgentPullRequestEnds from "../src/orchestration-v2/AgentPullRequestEnds.ts";
 import * as ProviderRuntimeRecoveryService from "../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
 import type * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts"; // SCIENT-FORK
@@ -554,6 +555,7 @@ export function layerWithRegistry<Error>(
   }).pipe(
     Layer.provide(
       Layer.mergeAll(
+        AgentPullRequestEnds.layer,
         layerCommandOutputHubProvided,
         layerProvidedRegistry,
         layerEventSinkProvided,
@@ -747,6 +749,7 @@ export function layerWithRegistry<Error>(
     ProviderRuntimeRecoveryService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          layerDatabase,
           layerDelegateLaunches,
           layerStores,
           layerEventSinkProvided,
@@ -816,6 +819,7 @@ export function layerWithRegistry<Error>(
           Layer.provide(ProviderRuntimeRecoveryService.layer),
           Layer.provide(
             Layer.mergeAll(
+              layerDatabase,
               layerDelegateLaunches,
               layerStores,
               layerEventSinkProvided,

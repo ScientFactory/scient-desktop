@@ -1,3 +1,4 @@
+import { LaunchNotices } from "./LaunchNotices.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -149,6 +150,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(SourceControlRepositoryService)({}),
   Layer.mock(ThreadIssueService)({}),
   Layer.mock(ThreadLaunchService)({}),
+  Layer.mock(LaunchNotices)({}),
   Layer.mock(ThreadImportService)({}),
   HandoffTestkit.layerUnused,
   Layer.mock(ThreadManagementService)({}),
@@ -485,7 +487,11 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
         for (const { tool } of mcp.tools) {
           const expectedDeferred =
             SCIENT_CORE_TOOLS.includes(tool.name) || tool.name === McpToolExposure.TOOL_SEARCH;
-          const expectedProxy = expectedDeferred || tool.name === McpToolExposure.TOOL_CALL;
+          // An output request names its submit tool, so a proxying client must be able to call it.
+          const expectedProxy =
+            expectedDeferred ||
+            tool.name === McpToolExposure.TOOL_CALL ||
+            tool.name === "scient_submit_output";
           expect(exposure.isListed("session", tool.name, "deferred"), tool.name).toBe(
             expectedDeferred,
           );
@@ -503,6 +509,7 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
         const codexParams = CodexAdapter.codexThreadRuntimeParams({
           backgroundCompaction: false,
           lateBackgroundCompaction: false,
+          mcpToolRefresh: false,
           threadId: null,
           mcpSession: {
             environmentId: EnvironmentId.make("env-tool-facts"),

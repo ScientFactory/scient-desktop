@@ -1,3 +1,4 @@
+import { chooseSeparateModel } from "@t3tools/client-runtime/provider-instance-settings";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -17,12 +18,15 @@ import { useGT } from "gt-react";
 
 import { getClientSettings, mergeEnvironmentSettings } from "../../hooks/useSettings";
 import {
+  generationModelCandidates, // SCIENT-FORK
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
 } from "../../modelSelection";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
+  isProviderInstancePickerReady,
+  providerInstanceEntriesFor, // SCIENT-FORK
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import {
@@ -120,6 +124,49 @@ export function targetsLackingModel(
         ),
       );
     });
+}
+
+/** `chooseSeparateModel` over the selected environments: `preferred`, then each ready provider's. */
+export function separateModelSeed(input: {
+  readonly key: ModelSettingKey;
+  readonly targets: readonly ScopedSettingsTarget[];
+  readonly source: ScopedSettingsTarget | null;
+  readonly settings: UnifiedSettings;
+  readonly providers: readonly ServerProvider[];
+  readonly entries: readonly ProviderInstanceEntry[];
+  readonly preferred: ModelSelection;
+}): ModelSelection {
+  const { key, targets, source, settings, providers, entries, preferred } = input;
+  if (source === null) return preferred;
+  // SCIENT-FORK:START — the writer can use a shared model hidden by curation in one catalog.
+  const ready = (entries: readonly ProviderInstanceEntry[]) =>
+    new Set(entries.filter(isProviderInstancePickerReady).map((entry) => entry.instanceId));
+  const shown = ready(entries);
+  const catalogs = [
+    { settings, providers: providers.filter((provider) => shown.has(provider.instanceId)) },
+  ];
+  if (key === "sourceControlWriterModelSelection") {
+    for (const target of targets) {
+      if (target.environmentId === source.environmentId) continue;
+      const available = readEnvironmentProviders(target.environmentId) ?? [];
+      const enabled = ready(
+        providerInstanceEntriesFor(available, target.settings, target.projectId),
+      );
+      catalogs.push({
+        settings: mergeEnvironmentSettings(target.settings, settings),
+        providers: available.filter(
+          (provider) =>
+            provider.supportsTextGeneration !== false && enabled.has(provider.instanceId),
+        ),
+      });
+    }
+  }
+  return chooseSeparateModel({
+    candidates: [preferred, ...generationModelCandidates(catalogs)],
+    // SCIENT-FORK:END
+    shownTarget: source,
+    targetsLacking: (selection) => targetsLackingModel(targets, source, { [key]: selection }),
+  });
 }
 
 /** Why no selected environment can run a model. Saving skips the ones that lack it. */

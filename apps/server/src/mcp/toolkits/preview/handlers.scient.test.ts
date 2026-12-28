@@ -8,11 +8,14 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  type PreviewAutomationError,
+  PreviewAutomationExecutionError,
   PreviewAutomationTimeoutError,
   PreviewAutomationControlInterruptedError,
   type PreviewAutomationOperation,
@@ -1032,6 +1035,7 @@ it.effect(
       const { service } = yield* makeHarness();
       const sent: string[] = [];
       let clicked: object = {};
+      let changed: PreviewAutomationExecutionError | undefined;
       const dependencies = Layer.mergeAll(
         liveThreadsLayer,
         yield* previewServer("observe-test-"),
@@ -1049,8 +1053,15 @@ it.effect(
         }),
         Layer.mock(PreviewAutomationBroker)({
           invoke: <A>(request: PreviewAutomationInvokeInput) =>
-            Effect.suspend(() => {
+            Effect.suspend((): Effect.Effect<A, PreviewAutomationError> => {
               if (request.operation !== "status") sent.push(request.operation);
+              if (request.operation === "click" && changed) return Effect.fail(changed);
+              if (request.operation === "snapshot" && changed)
+                return Effect.succeed({
+                  url: "https://example.test/",
+                  title: "Form",
+                  accessibilityTree: '- button "Save item B" [ref=fresh]',
+                } as A);
               if (request.operation === "snapshot") {
                 // The page is read to fit beside the action's own result.
                 expect(request.input).toMatchObject({ otherBytes: expect.any(Number) });
@@ -1112,5 +1123,27 @@ it.effect(
       clicked = { text: "copied ".repeat(2_000) };
       yield* click;
       expect(sent).toEqual(["click", "snapshot", "click", "click"]);
+
+      // An action kept from a target that changed comes back with the reason and the page now.
+      const reason = 'The target changed from "Save item A" to "Save item B", so it was not sent.';
+      changed = new PreviewAutomationExecutionError({
+        environmentId: EnvironmentId.make("observe-environment"),
+        threadId,
+        clientId: "server-browser",
+        connectionId: "browser",
+        requestId: "request",
+        tabId: PreviewTabId.make("tab"),
+        operation: "click",
+        timeoutMs: 10_000,
+        remoteTag: "PreviewAutomationExecutionError",
+        remoteMessageLength: reason.length,
+        reason,
+        cause: { detail: { targetChanged: true } },
+      });
+      expect((yield* click).at(-1)?.result).toMatchObject({
+        interrupted: true,
+        guidance: reason,
+        snapshot: { accessibilityTree: expect.stringContaining("Save item B") },
+      });
     }).pipe(Effect.scoped),
 );

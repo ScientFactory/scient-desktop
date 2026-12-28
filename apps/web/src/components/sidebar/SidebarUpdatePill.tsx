@@ -712,6 +712,7 @@ function SidebarUpdateControl({
             placement="rail"
             servers={everything.otherServers}
             current={everything.machines}
+            report={everything}
             updateAll={updateOthers}
           />,
           railOtherUpdatesSlot,
@@ -755,6 +756,7 @@ function SidebarUpdateControl({
           placement="footer"
           servers={everything.otherServers}
           current={everything.machines}
+          report={everything}
           updateAll={updateOthers}
         />
       </>
@@ -897,6 +899,7 @@ function SidebarUpdateControl({
         <SidebarOtherUpdates
           servers={everything.otherServers}
           current={everything.machines}
+          report={everything}
           updateAll={updateOthers}
         />
       )}

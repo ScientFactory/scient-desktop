@@ -122,6 +122,7 @@ const Fill = Schema.Struct({
   tabId: DesktopPreviewTabInputSchema.fields.tabId,
   expectedOrigin: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
   username: Schema.optional(Value),
+  usernameExpected: Schema.optional(Value),
   otherUsername: Schema.optional(Value),
   password: Schema.optional(Value),
   otp: Schema.optional(Value),
@@ -1368,6 +1369,7 @@ const FormReport = Schema.Struct({
   userEdited: Schema.Boolean,
   hasPassword: Schema.Boolean,
   hasValues: Schema.Boolean,
+  prefilledUsername: Schema.optional(Value),
   boxes: Schema.Array(
     Schema.Struct({
       email: Schema.Boolean,

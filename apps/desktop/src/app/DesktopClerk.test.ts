@@ -45,6 +45,8 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+// SCIENT-FORK: background returns from a second launch.
+import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
@@ -193,11 +195,75 @@ describe("DesktopClerk", () => {
         "createClerkBridge",
       ]);
       assert.deepEqual(storageMock.mock.calls, [
-        [{ path: NodePath.join(NodePath.resolve(clerkStateDir), "clerk") }],
+        [{ path: NodePath.posix.resolve(clerkStateDir, "clerk") }],
       ]);
       assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
     },
   );
+
+  // SCIENT-FORK:START — exercise the registered second-instance handler with a hidden tray window.
+  it.effect.each([
+    { platform: "win32", args: ["Scient"], via: "second-launch" },
+    { platform: "linux", args: ["Scient"], via: "second-launch" },
+    { platform: "win32", args: ["Scient", "scient-next-dev://app/auth/callback"], via: "other" },
+  ] as const)(
+    "reports how a hidden window returns on $platform via $via",
+    ({ platform, args, via }) => {
+      storageMock.mockReturnValue(storageAdapter);
+      createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+      const listeners = new Map<string, (...args: unknown[]) => void>();
+      const window = { id: 1 };
+      const revealed = Promise.withResolvers<void>();
+      const events: unknown[] = [];
+      return Effect.gen(function* () {
+        const clerk = yield* DesktopClerk.DesktopClerk;
+        const state = yield* DesktopState.DesktopState;
+        const facts = yield* DesktopBackgroundFacts.make({
+          platform,
+          enabledByDefault: true,
+          record: (name, properties) => Effect.sync(() => void events.push([name, properties])),
+        });
+        const reveal = vi.fn((_window: unknown) =>
+          facts.windowShown.pipe(Effect.andThen(Effect.sync(() => revealed.resolve()))),
+        );
+        yield* clerk.configure().pipe(
+          Effect.provideService(DesktopBackgroundFacts.DesktopBackgroundFacts, facts),
+          Effect.provideService(ElectronWindow.ElectronWindow, {
+            currentMainOrFirst: Effect.succeedSome(window),
+            reveal,
+          } as unknown as ElectronWindow.ElectronWindow["Service"]),
+        );
+        yield* Ref.set(state.background, true);
+        yield* facts.windowlessStarted;
+        listeners.get("second-instance")!({}, args);
+        yield* Effect.promise(() => revealed.promise);
+        assert.deepEqual(reveal.mock.calls, [[window]]);
+        assert.deepEqual(events, [
+          [
+            "app.background.event",
+            {
+              kind: "window-returned",
+              platform: platform === "win32" ? "windows" : "linux",
+              via,
+              windowlessBucket: "under-1m",
+            },
+          ],
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            layerDesktopClerk(true, [], platform, undefined, undefined, listeners),
+            Layer.mock(ElectronApp.ElectronApp)({}),
+            Layer.succeed(ElectronDialog.ElectronDialog, ignoreDialog),
+            DesktopState.layer,
+            Layer.succeed(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+          ),
+        ),
+      );
+    },
+  );
+  // SCIENT-FORK:END
 
   it.effect.each(["before configure", "after configure"] as const)(
     "reveals the running window when a second instance launches %s",

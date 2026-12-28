@@ -68,7 +68,13 @@ it("keeps the task's session across host restarts only in its bound profile and 
     const original = await new PersistentBindingStore(file).bind(key, () =>
       host.bindingFor("work"),
     );
+    // regression: told to stop, the server lost its tabs with Chromium, which Playwright closes on
+    // the same signal, before it could save them.
+    const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
+    const listeners = () => signals.map((signal) => process.listenerCount(signal));
+    const before = listeners();
     const work = await host.boundContext(original);
+    expect(listeners()).toEqual(before);
     await visit(work, "/login");
     expect((await work.cookies(origin)).map((cookie) => cookie.name).sort()).toEqual([
       "session",

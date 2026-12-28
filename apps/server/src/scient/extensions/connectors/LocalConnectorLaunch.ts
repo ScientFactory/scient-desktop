@@ -69,7 +69,7 @@ export const programUnavailable = Effect.fn("LocalConnectorLaunch.programUnavail
 
 export const resolveLocalLaunch = Effect.fn("LocalConnectorLaunch.resolve")(function* (
   template: LocalLaunchTemplate,
-  secrets: Readonly<Record<string, string>>,
+  secrets: Readonly<Record<string, string>> | undefined,
   cwd: string,
 ) {
   const unavailable = yield* programUnavailable(template);
@@ -79,11 +79,14 @@ export const resolveLocalLaunch = Effect.fn("LocalConnectorLaunch.resolve")(func
   const configured: Array<{ name: string; value: string; sensitive: boolean }> = [];
   for (const [name, stored] of Object.entries(template.environment)) {
     let missing: string | undefined;
-    const value = stored.replace(SECRET_PATTERN, (_match, key: string) => {
-      const secret = secrets[key];
-      if (secret === undefined) missing = key;
-      return secret ?? "";
-    });
+    const value =
+      secrets === undefined
+        ? stored
+        : stored.replace(SECRET_PATTERN, (_match, key: string) => {
+            const secret = secrets[key];
+            if (secret === undefined) missing = key;
+            return secret ?? "";
+          });
     if (missing !== undefined) {
       return yield* new LocalLaunchError({
         message: `The key for ${missing} is missing. Remove this connector and add it again.`,

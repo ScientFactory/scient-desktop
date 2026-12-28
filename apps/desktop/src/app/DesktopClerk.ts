@@ -36,6 +36,7 @@ import * as DesktopState from "./DesktopState.ts";
 import { clerkSignInReturnPort, createClerkBridgeWithSignInReturn } from "./ClerkSignInReturn.ts";
 // SCIENT-FORK:END clerk-sign-in-return
 // SCIENT-FORK:START — a window opened while running in the background is shown once ready.
+import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK: an activation this run must keep holds off an install at launch.
@@ -237,7 +238,10 @@ export const make = Effect.gen(function* () {
       const electronDialog = yield* ElectronDialog.ElectronDialog;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
-      const { quitClosedWindows } = yield* DesktopState.DesktopState;
+      // SCIENT-FORK:START — a second launch can return to an existing tray window.
+      const { quitClosedWindows, background } = yield* DesktopState.DesktopState;
+      const facts = yield* Effect.serviceOption(DesktopBackgroundFacts.DesktopBackgroundFacts);
+      // SCIENT-FORK:END
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
       let channelSwitchPromptOpen = false;
@@ -424,10 +428,17 @@ export const make = Effect.gen(function* () {
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
-            // SCIENT-FORK: DesktopWindow shows a window awaiting its first reveal once it is ready.
+            // SCIENT-FORK:START — DesktopWindow handles the first reveal. A hidden tray window
+            // fires show during reveal, so identify ordinary launches before showing it.
             if (Option.isSome(mainWindow) && !isAwaitingFirstReveal(mainWindow.value)) {
+              if (!hasAppSchemeUrl && Option.isSome(facts) && (yield* Ref.get(background))) {
+                yield* facts.value.windowRequested.pipe(
+                  Effect.provideService(DesktopBackgroundFacts.CurrentReturnVia, "second-launch"),
+                );
+              }
               yield* electronWindow.reveal(mainWindow.value);
             }
+            // SCIENT-FORK:END
           }),
         );
       };

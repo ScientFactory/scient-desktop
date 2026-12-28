@@ -126,6 +126,36 @@ describe("snapshotBundledManagedRuntimeCatalog", () => {
     expect(catalog.providers.claudeAgent).toEqual(release);
   });
 
+  it("bundles a release without the targets its publisher no longer serves", () => {
+    const antigravity = bundled.providers.antigravity!;
+    const next: typeof antigravity = JSON.parse(
+      JSON.stringify(antigravity).replaceAll(antigravity.version, "1.999.0"),
+    );
+    const glibc = next.artifacts["linux-x64-glibc"]!;
+    const musl = {
+      ...glibc,
+      artifactName: "cli_linux_x64_musl.tar.gz",
+      url: glibc.url.replace("/cli_linux_x64", "-musl/cli_linux_x64_musl"),
+    };
+    const { catalog } = snapshotBundledManagedRuntimeCatalog({
+      bundled,
+      history: [
+        {
+          publishedAt: DAY,
+          catalog: {
+            schemaVersion: 1,
+            providers: {
+              antigravity: { ...next, artifacts: { ...next.artifacts, "linux-x64-musl": musl } },
+            },
+          },
+        },
+      ],
+      now: 10 * DAY,
+      soakMs: 3 * DAY,
+    });
+    expect(catalog.providers.antigravity).toEqual(next);
+  });
+
   it("still rejects invalid artifacts in an incomplete release", () => {
     const entry = published(1, "2.1.101");
     const release = entry.catalog.providers.claudeAgent;

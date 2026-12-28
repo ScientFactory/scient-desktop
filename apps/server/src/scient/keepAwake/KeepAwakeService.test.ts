@@ -5,7 +5,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import { KeepAwakeService, layer } from "./KeepAwakeService.ts";
@@ -27,36 +29,69 @@ const runningThread = (startedAtMs: number) =>
     pendingBackgroundTasks: [],
   }) as unknown as OrchestrationV2ThreadShell;
 
-const work = (shell: OrchestrationV2ThreadShell, sessionLive: boolean) =>
-  Effect.gen(function* () {
-    const service = yield* KeepAwakeService;
-    return yield* service.work;
-  }).pipe(
-    Effect.provide(
-      layer.pipe(
-        Layer.provide(
-          Layer.mock(ProjectionStoreV2, {
-            listActiveShellIndex: () =>
-              Effect.succeed([
-                { id: threadId, mayBeLive: true, lineage: { relationshipToParent: null } },
-              ] as never),
-            getShellSnapshot: () => Effect.succeed({ threads: [shell] } as never),
-            getThreadRecords: () =>
-              Effect.succeed({
-                providerThreads: [{ id: providerThreadId, providerSessionId: sessionId }],
-              } as never),
-          }),
-        ),
-        Layer.provide(
-          Layer.mock(ProviderSessionManagerV2, { isLive: () => Effect.succeed(sessionLive) }),
-        ),
-      ),
+const serviceLayer = (shell: OrchestrationV2ThreadShell, sessionLive: boolean, mayBeLive = true) =>
+  layer.pipe(
+    Layer.provideMerge(Sqlite.layerMemory),
+    Layer.provide(
+      Layer.mock(ProjectionStoreV2, {
+        listActiveShellIndex: () =>
+          Effect.succeed([
+            { id: threadId, mayBeLive, lineage: { relationshipToParent: null } },
+          ] as never),
+        getShellSnapshot: () => Effect.succeed({ threads: [shell] } as never),
+        getThreadRecords: () =>
+          Effect.succeed({
+            providerThreads: [{ id: providerThreadId, providerSessionId: sessionId }],
+          } as never),
+      }),
     ),
+    Layer.provide(
+      Layer.mock(ProviderSessionManagerV2, { isLive: () => Effect.succeed(sessionLive) }),
+    ),
+  );
+
+const work = (shell: OrchestrationV2ThreadShell, sessionLive: boolean) =>
+  Effect.flatMap(KeepAwakeService, (service) => service.work).pipe(
+    Effect.provide(serviceLayer(shell, sessionLive)),
   );
 
 const LONG_AGO = -60 * 60 * 1000;
 
 describe("KeepAwakeService", () => {
+  it.effect("holds an otherwise idle thread until its native subagent finishes", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* KeepAwakeService;
+      const at = "2026-12-27T00:00:00.000Z";
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (${threadId}, 'project', 'agent', 'claudeAgent', 'full-access', 'default',
+        ${at}, ${at}, '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+        subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json
+      ) VALUES ('agent', ${threadId}, 'node', 'claudeAgent', 'provider_native', 'running', ${at}, '{}')`;
+      assert.isTrue(yield* service.anyWorking);
+      assert.deepEqual((yield* service.work).working, [threadId]);
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'completed' WHERE subagent_id = 'agent'`;
+      assert.isFalse(yield* service.anyWorking);
+      assert.deepEqual((yield* service.work).working, []);
+    }).pipe(
+      Effect.provide(
+        serviceLayer(
+          {
+            ...runningThread(LONG_AGO),
+            status: "idle",
+            activityRunStatus: null,
+            activityRunStartedAt: null,
+          },
+          true,
+          false,
+        ),
+      ),
+    ),
+  );
+
   it.effect("counts a long silent run while its provider session lives", () =>
     Effect.gen(function* () {
       const result = yield* work(runningThread(LONG_AGO), true);
@@ -99,6 +134,7 @@ const observeMany = (
       effect.pipe(
         Effect.provide(
           layer.pipe(
+            Layer.provide(Sqlite.layerMemory),
             Layer.provide(
               Layer.mock(ProjectionStoreV2, {
                 listActiveShellIndex: () =>

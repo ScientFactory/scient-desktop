@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
 import {
+  connectorChangeEvents,
   connectorCredentialChanges,
   connectorFacts,
   createConnectorOutages,
@@ -92,6 +93,9 @@ describe("connectorCredentialChanges", () => {
     // Still waiting for its first sign-in, or holding no credential: nothing to count.
     expect(connectorCredentialChanges([record({})], [record({ enabled: false })])).toEqual([]);
     expect(connectorCredentialChanges([open], [{ ...open, status: "needs-auth" }])).toEqual([]);
+    // A local connector whose tools changed got no new credential.
+    const local = { ...open, local: {} as NonNullable<ConnectorRecord["local"]> };
+    expect(connectorChangeEvents([local], [{ ...local, authRevision: 2 }])).toEqual([]);
   });
 });
 
