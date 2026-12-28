@@ -19,6 +19,8 @@ import {
 } from "./latexVisualTestOwner";
 import { rememberLatexReadingPosition } from "./latexReadingPosition";
 import { waitForLatexVisualTestReadiness } from "./latexVisualTestReadiness";
+import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
+import { SourceSessionHistory } from "./sourceSessionHistory";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
 
@@ -51,14 +53,50 @@ const REOPENED = "opening-typing-reopened";
 /** A state wait bounded by the test's own budget: a slow machine takes longer, never wrongly. */
 const within = (context: TestContext) => ({ timeout: context.task.timeout });
 
+/** The Source pane beside Visual: its accepted edits and the history both share. */
+function sourcePane(source: string) {
+  const file = { documentId: "paper", path: "paper.tex" };
+  let state = { draftSource: source, editVersion: 1 };
+  const lease = {
+    documentId: file.documentId,
+    target: { relativePath: file.path },
+    getSnapshot: () => state,
+    getPendingInput: () => null,
+  } as unknown as MarkdownPersistenceLease;
+  const history = new SourceSessionHistory(lease);
+  const write = (text: string) => {
+    state = { draftSource: text, editVersion: state.editVersion + 1 };
+  };
+  return {
+    history,
+    write,
+    owner() {
+      const now = { ...file, editVersion: state.editVersion };
+      return { ...now, files: [{ ...now, contents: state.draftSource }] };
+    },
+    type(text: string) {
+      const previous = state;
+      write(text);
+      history.accepted(lease, previous as ReturnType<typeof lease.getSnapshot>, text);
+    },
+  };
+}
+
 /** Mounts Visual on `source` and returns once its first blocks show. */
-async function mountVisual(source: string, context: TestContext, key = KEY, hold = true) {
+async function mountVisual(
+  source: string,
+  context: TestContext,
+  key = KEY,
+  hold = true,
+  pane?: ReturnType<typeof sourcePane>,
+) {
   opening.hold = hold;
   await page.viewport(1000, 800);
-  const shown = { source };
+  const shown = { source, show: (_source: string) => {} };
   function Harness() {
     const [value, setValue] = useState(source);
     const owner = useLatexVisualTestOwner(value);
+    shown.show = setValue;
     return (
       <LatexVisualEditor
         draftKey={key}
@@ -68,9 +106,19 @@ async function mountVisual(source: string, context: TestContext, key = KEY, hold
         disabled={false}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
+        {...(pane && {
+          sourceOwner: pane.owner(),
+          sourceSession: pane.history,
+          liveHistory: pane.history.registerHistory,
+          readLiveProject: () => ({ editorSnapshot: owner.snapshot }) as never,
+        })}
         onEdit={(request) => {
-          const outcome = owner.edit(request);
+          // An edit from the shared history names the file it changes.
+          const patches = request.edit.physical?.[0]?.patches ?? request.edit.patches;
+          const { source } = request.edit;
+          const outcome = owner.edit({ ...request, edit: { source, patches } });
           if (outcome.accepted) {
+            pane?.write(outcome.snapshot.source);
             shown.source = outcome.snapshot.source;
             setValue(outcome.snapshot.source);
           }
@@ -140,8 +188,8 @@ function loadingAtInput(view: EditorView) {
 }
 
 /** A long document, still loading. */
-async function mountLoading(context: TestContext) {
-  const mounted = await mountVisual(LINES, context);
+async function mountLoading(context: TestContext, pane?: ReturnType<typeof sourcePane>) {
+  const mounted = await mountVisual(LINES, context, KEY, true, pane);
   expect(mounted.editor.view.dom.hasAttribute("data-latex-loading")).toBe(true);
   return mounted;
 }
@@ -313,6 +361,27 @@ describe("typing while a long document loads", () => {
     expect(view.dom.hasAttribute("data-latex-loading")).toBe(false);
     // Every line, and the title.
     expect(mounted.editor.state.doc.childCount).toBe(LINE_COUNT + 1);
+  });
+
+  it("undoes and redoes a character typed in Source", async (context) => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    const pane = sourcePane(LINES);
+    await using mounted = await mountLoading(context, pane);
+    const typed = LINES.replace("Line0000 alpha", "Line0000 qalpha");
+    await act(() => {
+      pane.type(typed);
+      mounted.shown.show(typed);
+    });
+    const { editor, shown } = mounted;
+    expect(editor.state.doc.childCount).toBe(LINE_COUNT + 1);
+    expect(editor.state.doc.textContent).toContain("Line0000 qalpha");
+
+    await act(() => expect(pane.history.replay(false)).toBe(true));
+    expect(shown.source).toBe(LINES);
+    expect(editor.state.doc.textContent).toContain("Line0000 alpha");
+    await act(() => expect(pane.history.replay(true)).toBe(true));
+    expect(shown.source).toBe(typed);
+    expect(editor.state.doc.childCount).toBe(LINE_COUNT + 1);
   });
 
   /** Drops `XYZ` at the pointed word of a reopened, still loading document. */
