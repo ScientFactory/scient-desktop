@@ -536,7 +536,8 @@ search as an icon is also the shorter search. A row in wrap mode that still
 holds on one line keeps its height. The fit runs before the frame that shows a
 content change is painted; a resize is fitted one frame later. Scrolling does
 not change the row; a search query does, through its count. Hidden commands
-remain available in More. Reader shortcuts also attach to the hosted header
+remain available in More. When the reader pane is 359px wide or narrower, a sidebar
+cannot fit, so its command is absent from both the row and More. Reader shortcuts also attach to the hosted header
 slot, so a focused header control still owns its zoom/find actions. Changing
 Split's preview returns focus to the new view switch. Diagnostics close on
 outside interaction or Escape.

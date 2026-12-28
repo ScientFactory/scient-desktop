@@ -1103,6 +1103,8 @@ export const buildAppUnderTest = (options?: {
               close: () => Effect.void,
               registerBeforeClose: () => Effect.void,
               list: () => Effect.succeed({ sessions: [], serverEpoch: "test-server", revision: 0 }),
+              // SCIENT-FORK: the server saves its tabs as it stops.
+              sessions: Effect.succeed([]),
               events: Stream.empty,
               subscribeEvents: Effect.flatMap(PubSub.unbounded<PreviewEvent>(), (pubsub) =>
                 PubSub.subscribe(pubsub),

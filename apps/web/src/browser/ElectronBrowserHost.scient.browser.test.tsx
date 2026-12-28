@@ -88,21 +88,23 @@ function openOtherWindow(stack: DisposableStack): LockManager {
 }
 
 function openTab(tabId: string) {
+  return openTabs({ tabId })[0]!;
+}
+
+function openTabs(...tabs: ReadonlyArray<{ readonly tabId: string; readonly asleep?: boolean }>) {
   reconcilePreviewServerSessions(threadRef, {
-    sessions: [
-      {
-        threadId: threadRef.threadId,
-        tabId,
-        navStatus: { _tag: "Success", url: "https://example.com/", title: "Example" },
-        canGoBack: false,
-        canGoForward: false,
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      },
-    ],
+    sessions: tabs.map((tab) => ({
+      threadId: threadRef.threadId,
+      navStatus: { _tag: "Success", url: `https://example.com/${tab.tabId}`, title: "Example" },
+      canGoBack: false,
+      canGoForward: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      ...tab,
+    })),
     serverEpoch: "server-a",
     revision: 1,
   });
-  return previewRuntimeTabId(threadRef, "server-a", tabId);
+  return tabs.map(({ tabId }) => previewRuntimeTabId(threadRef, "server-a", tabId));
 }
 
 async function showTab(stack: DisposableStack, runtimeTabId: string) {
@@ -234,4 +236,18 @@ describe("ElectronBrowserHost with several app windows", () => {
     await settled(runtimeTabId);
     expect(mocks.closeTab).not.toHaveBeenCalledWith(runtimeTabId);
   });
+});
+
+it("loads a tab asleep since a restart only once it is shown", async () => {
+  using _state = setup();
+  const [awake, asleep] = openTabs({ tabId: "tab_9" }, { tabId: "tab_a", asleep: true });
+  await using screen = await renderHost(awake!, asleep!);
+  const pages = () =>
+    [...screen.container.querySelectorAll("webview")].map((page) => page.getAttribute("src"));
+  await vi.waitFor(() => expect(pages()).toHaveLength(1));
+  await settled(awake!);
+  expect(pages()).toEqual(["https://example.com/tab_9"]);
+  using surfaces = new DisposableStack();
+  await showTab(surfaces, asleep!);
+  await vi.waitFor(() => expect(pages()).toContain("https://example.com/tab_a"));
 });

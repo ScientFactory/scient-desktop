@@ -159,6 +159,17 @@
   margin-inline: 2px;
   cursor: text;
 }
+/* Leave room for three-digit match counts without moving the page as results arrive. */
+.scient-pdf-toolbar:not(.scient-pdf-toolbar-hosted) > .scient-reader-search {
+  flex-basis: 180px;
+}
+.scient-pdf-toolbar:not(.scient-pdf-toolbar-hosted) .scient-reader-search-count {
+  min-width: 7ch;
+  text-align: center;
+}
+.scient-reader-search-count > svg {
+  margin-inline: auto;
+}
 .scient-reader-search-box {
   display: flex;
   flex-wrap: wrap;

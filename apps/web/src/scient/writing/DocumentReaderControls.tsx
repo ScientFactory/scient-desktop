@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { T, useGT, Var, plural, part } from "gt-react";
@@ -31,6 +32,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/menu";
+import { Spinner } from "~/components/ui/spinner";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { PanelTabNewWindowItem } from "../multiWindow/PanelTabNewWindowItem";
@@ -57,6 +60,27 @@ export function ReaderButton(
   );
 }
 
+/**
+ * The widest reader without a sidebar, in pixels: the `max-width` of the container queries that
+ * hide it in scientPdfReader.css and scient-latex.css.
+ */
+const SIDEBAR_HIDDEN_READER_WIDTH = 359;
+
+/** Whether the reader is wide enough to show its sidebar, and so to offer it. */
+function useSidebarFits(pane: RefObject<HTMLElement | null>): boolean {
+  const [fits, setFits] = useState(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the reader's rendered width, which CSS alone decides
+  useEffect(() => {
+    const element = pane.current;
+    if (!element) return;
+    return observeResize(element, (entries) => {
+      const entry = entries.at(-1);
+      if (entry) setFits(entry.contentRect.width > SIDEBAR_HIDDEN_READER_WIDTH);
+    });
+  }, [pane]);
+  return fits;
+}
+
 /** The row a More menu belongs to, so it can leave out what the row shows. */
 export const ReaderRowContext = createContext<HTMLElement | null>(null);
 
@@ -79,6 +103,7 @@ export interface ReaderSearch {
   /** The active result, counted from 1; 0 when there is none. */
   readonly current: number;
   readonly total: number;
+  readonly pending?: boolean;
   readonly notFound: boolean;
   /** Why nothing can be found, shown in a small card when Enter finds nothing. */
   readonly notFoundNote?: string | undefined;
@@ -162,7 +187,16 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
           <>
             <span className="scient-reader-search-navigation">
               <span className="scient-reader-search-count" aria-live="polite">
-                {props.total > 0 ? `${props.current}/${props.total}` : props.notFound ? "0/0" : ""}
+                {props.pending ? (
+                  <>
+                    <Spinner size="xs" aria-hidden="true" />
+                    <span className="sr-only">{gt`Searching…`}</span>
+                  </>
+                ) : props.total > 0 ? (
+                  `${props.current}/${props.total}`
+                ) : props.notFound ? (
+                  "0/0"
+                ) : null}
               </span>
               <button
                 type="button"
@@ -227,6 +261,8 @@ export function DocumentReaderControls(props: {
   sidebarContents?: "outline" | "pages" | "slides";
   scale: number;
   sidebarOpen: boolean;
+  /** The element whose width decides whether the sidebar shows; this bar can sit outside it. */
+  sidebarPane: RefObject<HTMLElement | null>;
   searchOpen: boolean;
   onPage: (page: number) => void;
   /** Moves focus into the document before a step disables its page button. */
@@ -254,6 +290,7 @@ export function DocumentReaderControls(props: {
   const pendingSearch = useRef<(() => void) | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [menuRow, setMenuRow] = useState<HTMLElement | null>(null);
+  const sidebarFits = useSidebarFits(props.sidebarPane);
   const searchOwnsFocus = useRef(false);
   const [previousPage, setPreviousPage] = useState(props.page);
   if (previousPage !== props.page) {
@@ -281,20 +318,22 @@ export function DocumentReaderControls(props: {
   ) : null;
   const pageControls = (
     <>
-      <ReaderButton
-        className="scient-pdf-action-sidebar"
-        label={
-          props.sidebarOpen
-            ? gt`Hide ${{ document: props.label }} sidebar`
-            : gt`Show ${{ document: props.label }} sidebar`
-        }
-        onClick={props.onToggleSidebar}
-      >
-        {props.sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
-      </ReaderButton>
+      {sidebarFits ? (
+        <ReaderButton
+          className="scient-pdf-action-sidebar"
+          label={
+            props.sidebarOpen
+              ? gt`Hide ${{ document: props.label }} sidebar`
+              : gt`Show ${{ document: props.label }} sidebar`
+          }
+          onClick={props.onToggleSidebar}
+        >
+          {props.sidebarOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
+        </ReaderButton>
+      ) : null}
       {props.pages === false ? null : (
         <>
-          <div className="scient-pdf-toolbar-separator" />
+          {sidebarFits ? <div className="scient-pdf-toolbar-separator" /> : null}
           <ReaderButton
             className="scient-pdf-action-page-step"
             label={gt`Previous page`}
@@ -429,20 +468,22 @@ export function DocumentReaderControls(props: {
               <Maximize2 /> <T>Fit width</T>
             </DropdownMenuItem>
           </IfRowHidden>
-          <IfRowHidden selector=".scient-pdf-action-sidebar">
-            <DropdownMenuItem onClick={props.onToggleSidebar}>
-              <ListTree />{" "}
-              {props.sidebarOpen
-                ? gt`Hide sidebar`
-                : props.sidebarContents === "outline"
-                  ? gt`Show outline`
-                  : props.sidebarContents === "pages"
-                    ? gt`Show pages`
-                    : props.sidebarContents === "slides"
-                      ? gt`Show slides`
-                      : gt`Show pages and outline`}
-            </DropdownMenuItem>
-          </IfRowHidden>
+          {sidebarFits ? (
+            <IfRowHidden selector=".scient-pdf-action-sidebar">
+              <DropdownMenuItem onClick={props.onToggleSidebar}>
+                <ListTree />{" "}
+                {props.sidebarOpen
+                  ? gt`Hide sidebar`
+                  : props.sidebarContents === "outline"
+                    ? gt`Show outline`
+                    : props.sidebarContents === "pages"
+                      ? gt`Show pages`
+                      : props.sidebarContents === "slides"
+                        ? gt`Show slides`
+                        : gt`Show pages and outline`}
+              </DropdownMenuItem>
+            </IfRowHidden>
+          ) : null}
           <IfRowHidden selector=".scient-reader-search, .scient-pdf-action-search">
             <DropdownMenuItem
               onClick={() => {

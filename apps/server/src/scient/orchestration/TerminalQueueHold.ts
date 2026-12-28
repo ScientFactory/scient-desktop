@@ -1,4 +1,4 @@
-import type { CommandId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { CommandId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
@@ -83,6 +83,27 @@ export function holdForStop(
   return run.queueHeld === true ? run : { ...run, queueHeld: true };
 }
 
+/** A later completion can release unattended work only if Stop no longer owns it. */
+export function heldByUserStop(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+) {
+  const userStops = new Set(
+    projection.turnItems.filter(holdsQueueForUser).map((item) => item.runId),
+  );
+  return (run: OrchestrationV2Run) =>
+    projection.runs.some((candidate) => {
+      // Stop owns these rows even if a later interrupt rewrites the request or a failed start returns to the queue.
+      if (candidate.id === run.queueStoppedByRunId) return candidate.status !== "completed";
+      // Keep the original time rule for older rows and interruptions without a user Stop.
+      return (
+        candidate.status === "interrupted" &&
+        (run.queueStoppedByRunId === undefined || !userStops.has(candidate.id)) &&
+        candidate.completedAt !== null &&
+        DateTime.isGreaterThanOrEqualTo(candidate.completedAt, run.requestedAt)
+      );
+    });
+}
+
 export function releaseQueueHold(run: OrchestrationV2Run): OrchestrationV2Run {
   return {
     ...run,
@@ -100,7 +121,7 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
   nextTurnItemOrdinal,
   writeSystemEvents,
 }: {
-  readonly projectionStore: Pick<ProjectionStoreV2["Service"], "getThreadRecords">;
+  readonly projectionStore: Pick<ProjectionStoreV2["Service"], "getThreadRecords" | "getTurnItem">;
   readonly eventStore: Pick<EventStoreV2["Service"], "latestSequence" | "read">;
   readonly commandReceipts: Pick<CommandReceiptStoreV2["Service"], "getByCommandId">;
   readonly idAllocator: Pick<IdAllocatorV2["Service"], "derive">;
@@ -234,10 +255,10 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
                 Option.isSome(receipt) &&
                 receipt.value.status === "accepted" &&
                 receipt.value.threadId === threadId &&
-                // Send and Resume release with queue.resume or queued-run.start; a
-                // direct user message releases the held queue in its own message.dispatch.
+                // Send now, Resume and a direct message can each release held work.
                 (receipt.value.commandType === "queue.resume" ||
                   receipt.value.commandType === "queued-run.start" ||
+                  receipt.value.commandType === "queued-message.promote-to-steer" ||
                   receipt.value.commandType === "message.dispatch")
                   ? receipt.value.resultSequence
                   : 0;
@@ -474,5 +495,32 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
     if (latest !== undefined) yield* holdQueueAfterTerminal(latest);
   });
 
-  return { holdQueueAfterTerminal, holdLatestTerminalBeforePromotion };
+  // Retry reuses the run id. Read only this thread's Stop and retire it in the
+  // same event batch as the new attempt so a later failure cannot inherit it.
+  const retireQueuedStop = Effect.fnUntraced(function* (
+    run: OrchestrationV2Run,
+    threadId: ThreadId,
+    nodeId: NodeId,
+    now: DateTime.Utc,
+  ) {
+    const prior = yield* projectionStore.getTurnItem({
+      threadId,
+      ownOnly: true,
+      itemId: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-request" }),
+    });
+    if (prior?.type !== "run_interrupt_request" || prior.status !== "completed") return [];
+    return [
+      {
+        type: "turn-item.updated" as const,
+        threadId,
+        runId: run.id,
+        nodeId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: { ...prior, status: "cancelled" as const, updatedAt: now },
+      },
+    ];
+  });
+
+  return { holdQueueAfterTerminal, holdLatestTerminalBeforePromotion, retireQueuedStop };
 };

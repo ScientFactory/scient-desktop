@@ -4655,7 +4655,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
    icon; the separators; the percentage; the page number. When even that is
    too wide, the row wraps onto a second line so every control stays in reach.
    The order alone decides: a save changes the row only by its messages, and a
-   control hidden while the row narrows does not come back before it widens. */
+   control hidden while the row narrows does not come back before it widens.
+   The reader omits the sidebar command entirely when its pane cannot show it. */
 /* A step hides everything its control loses at that level, earlier levels
    included, so each step holds on its own: the percentage goes with the zoom
    steps, the page number with the page arrows, both with the separators that
