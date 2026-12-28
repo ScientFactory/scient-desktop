@@ -682,6 +682,9 @@ it.effect("the agent asks without waiting, and the user links the box after its 
       });
       expect(messages[0]!.text).toContain(box.environmentId);
       expect(messages[0]!.text).toContain("auto");
+      // SCIENT-FORK:START — Scient MCP tool names.
+      expect(messages[0]!.text).toContain("scient_thread_handoff");
+      // SCIENT-FORK:END
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ type: "notification", summary: "Linked Box" });
 

@@ -607,6 +607,12 @@ export const migrationEntries = [
     () => import("./Migrations/198_RefreshMultilineInlineCodeSearchText.ts"),
   ],
   [199, "ActiveRoomIndex", () => import("./Migrations/199_ActiveRoomIndex.ts")],
+  [
+    200,
+    "SharedSessionSubagentIndexes",
+    () => import("./Migrations/200_SharedSessionSubagentIndexes.ts"),
+  ],
+  [201, "LaunchNotices", () => import("./Migrations/201_LaunchNotices.ts")],
   // SCIENT-FORK:END
 ] as const;
 

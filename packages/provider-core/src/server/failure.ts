@@ -110,6 +110,10 @@ const CODEX_PERMISSION_PROFILE_REJECTION =
 export const PROVIDER_SIGN_IN_REQUIRED_MESSAGE =
   "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.";
 // SCIENT-FORK:END
+// ACP has no error code for an agent that refuses client MCP servers, only its wording:
+// "mcpServers declarations are not supported", "does not support per-session MCP servers".
+const ACP_MCP_SERVERS_REFUSAL =
+  /\bmcp ?servers(?: \w+){0,3} (?:is|are) not supported\b|\bnot support(?: [\w-]+){0,3} mcp ?servers\b/iu;
 
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
@@ -272,7 +276,7 @@ function curatedCauseMessages(cause: unknown): {
         case "AcpRequestError": {
           const request = cause as Record<string, unknown>;
           if (
-            request.code === -32603 &&
+            (request.code === -32602 || request.code === -32603) &&
             (request.method === "session/new" ||
               request.method === "session/load" ||
               request.method === "session/resume" ||
@@ -281,10 +285,21 @@ function curatedCauseMessages(cause: unknown): {
             // The server name and diagnostic can contain private configuration.
             // Recognize the failure without echoing either into the thread.
             const details = stringField(request.data, "details");
-            if (details && /^MCP .+ initialize failed:/u.test(details)) {
+            if (request.code === -32603 && details && /^MCP .+ initialize failed:/u.test(details)) {
               return {
                 known:
                   "The agent could not initialize an MCP server. Check the agent's MCP server settings and reconnect.",
+                category: categoryMessage(),
+              };
+            }
+            if (
+              [stringField(cause, "errorMessage"), details].some(
+                (text) => text !== undefined && ACP_MCP_SERVERS_REFUSAL.test(text),
+              )
+            ) {
+              return {
+                known:
+                  "This agent does not accept the MCP servers Scient sends, so Scient cannot open a session with it. The agent has to add support for them.",
                 category: categoryMessage(),
               };
             }
@@ -367,7 +382,10 @@ function nativeOperationCode(cause: unknown): string | undefined {
 }
 // SCIENT-FORK:END
 
-function stringField(value: unknown, key: "message" | "code" | "details"): string | undefined {
+function stringField(
+  value: unknown,
+  key: "message" | "errorMessage" | "code" | "details",
+): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {
     const candidate = (value as Record<string, unknown>)[key];

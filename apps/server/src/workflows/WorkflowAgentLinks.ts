@@ -54,6 +54,9 @@ const retried = {
 
 type Service = WorkflowAgents["Service"];
 
+// SCIENT-FORK: upstream's t3_thread_read is Scient's scient_thread_inspect.
+const THREAD_INSPECT = "scient_thread_inspect";
+
 // SCIENT-FORK: the other machine is a Scient server, whose MCP tools are named `scient_*`.
 export const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
@@ -147,7 +150,7 @@ export const make = Effect.gen(function* () {
     let last: OrchestratorMcpThreadReadResult["items"][number] | undefined;
     let cursor: { beforePosition?: number; afterPosition?: number } = {};
     while (true) {
-      const read = yield* call(environment, "scient_thread_read", OrchestratorMcpThreadReadResult, {
+      const read = yield* call(environment, THREAD_INSPECT, OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
         view: "messages",
         limit: 100,
@@ -177,7 +180,7 @@ export const make = Effect.gen(function* () {
     let text = last.text ?? "";
     let textOffset = last.textTruncated ? (last.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
-      const rest = yield* call(environment, "scient_thread_read", OrchestratorMcpThreadReadResult, {
+      const rest = yield* call(environment, THREAD_INSPECT, OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
         itemId: last.itemId,
         textOffset,
@@ -286,16 +289,11 @@ export const make = Effect.gen(function* () {
         if (!waited.timedOut) return Option.none<Schema.Json>();
         left -= piece;
         if (left > 0) continue;
-        const read = yield* call(
-          environment,
-          "scient_thread_read",
-          OrchestratorMcpThreadReadResult,
-          {
-            threadId: turn.threadId,
-            limit: 1,
-            runLimit: 1,
-          },
-        );
+        const read = yield* call(environment, THREAD_INSPECT, OrchestratorMcpThreadReadResult, {
+          threadId: turn.threadId,
+          limit: 1,
+          runLimit: 1,
+        });
         const latest = read.recentRuns[0];
         if (latest === undefined || latest.runId === counted) return Option.none<Schema.Json>();
         // Quiet is counted from the thread's last turn: one under way, or one not yet counted.
@@ -303,8 +301,14 @@ export const make = Effect.gen(function* () {
         left = Duration.toMillis(quiet);
       }
     });
-    // A wait that found the turn at work makes a later wait's failure a new drop of the link.
+    // Seeing the turn at work breaks a streak of lost reads, even if the next drop is
+    // while collecting the finished turn's activity, output or reply.
     let reached = false;
+    const withProgress = Effect.mapError((error: WorkflowAgentError) =>
+      reached && error.final !== true
+        ? new WorkflowAgentError({ reason: error.reason, reached })
+        : error,
+    );
     while (true) {
       const waited = yield* call(
         environment,
@@ -315,13 +319,7 @@ export const make = Effect.gen(function* () {
           runId: turn.turnId,
           timeoutMs: Duration.toMillis(WAIT_PIECE),
         },
-      ).pipe(
-        Effect.mapError((error) =>
-          reached && error.final !== true
-            ? new WorkflowAgentError({ reason: error.reason, reached })
-            : error,
-        ),
-      );
+      ).pipe(withProgress);
       if (waited.timedOut) {
         reached = true;
         continue;
@@ -329,23 +327,23 @@ export const make = Effect.gen(function* () {
       // The wait follows restart continuations, so the run it names may be a later one.
       const turnId = waited.runId ?? turn.turnId;
       // The newest activity carries a turn's error, so a failed turn needs no second read.
-      const read = yield* call(environment, "scient_thread_read", OrchestratorMcpThreadReadResult, {
+      const read = yield* call(environment, THREAD_INSPECT, OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
         view: "activity",
         limit: 10,
         runLimit: 50,
-      });
+      }).pipe(withProgress);
       // The read lists only the newest runs; an older turn's status is the one the wait gave.
       const status = read.recentRuns.find((run) => run.runId === turnId)?.status ?? waited.status;
       if (status === "completed") {
         const output =
           waited.output !== undefined || options?.quiet === undefined
             ? Option.fromUndefinedOr(waited.output)
-            : yield* owed(turnId, options.quiet);
+            : yield* owed(turnId, options.quiet).pipe(withProgress);
         return {
           ending: "completed",
           detail: "",
-          reply: yield* reply({ ...turn, turnId }, environment),
+          reply: yield* reply({ ...turn, turnId }, environment).pipe(withProgress),
           ...(Option.isNone(output) ? {} : { output: output.value }),
         };
       }

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import { msg } from "gt-i18n";
 
@@ -23,6 +24,7 @@ import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroun
 import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.ts";
 // SCIENT-FORK:END
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { linuxTrayIconRegistered } from "./LinuxTrayHost.ts";
 
 export class DesktopTray extends Context.Service<
   DesktopTray,
@@ -113,6 +115,7 @@ export const make = Effect.gen(function* () {
     });
     if (created === null) {
       yield* facts.trayFailed("no-icon");
+      yield* Ref.set(state.closeToTray, false);
       yield* logWarning("no tray icon image is available; close to tray stays off");
       return;
     }
@@ -136,6 +139,24 @@ export const make = Effect.gen(function* () {
       ),
     ),
   );
+
+  const configureMutex = yield* Semaphore.make(1);
+  // Electron looks for a tray host only when it creates the icon, so an icon older than the host
+  // never shows up there.
+  const restoreIcon = Effect.gen(function* () {
+    if (tray === null || (yield* linuxTrayIconRegistered)) return;
+    yield* destroyTray;
+    yield* applyEnabled;
+  }).pipe(
+    configureMutex.withPermits(1),
+    Effect.catchCause((cause) =>
+      Ref.set(state.closeToTray, false).pipe(
+        Effect.andThen(logWarning("failed to restore the tray icon", { cause })),
+      ),
+    ),
+    Effect.withSpan("desktop.tray.restoreIcon"),
+  );
+  yield* Ref.set(state.restoreTrayIcon, restoreIcon);
 
   // SCIENT-FORK:START — saving the switch changes the next launch only. The server's
   // keychain policy, Quit and window closing use this same value for the whole process.

@@ -1705,6 +1705,8 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        // SCIENT-FORK: a pending Stop may still own the run when this read fails.
+        let rootOwnershipReadFailed = false;
         const promptAccepted = yield* Deferred.make<boolean>();
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
@@ -2741,9 +2743,13 @@ export const layer: Layer.Layer<
             // SCIENT-FORK:START — steering also supersedes an attempt. Only a recorded
             // Stop on this attempt targets earlier background work on the provider thread.
             const storeTurn = Effect.gen(function* () {
-              const owned = yield* shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true));
+              const ownership = yield* shouldStartProviderTurn().pipe(
+                Effect.retry({ times: 2 }),
+                Effect.exit,
+              );
               const stopped =
-                !owned &&
+                Exit.isSuccess(ownership) &&
+                !ownership.value &&
                 (yield* (
                   input.shouldFinalizeRun?.().pipe(Effect.orElseSucceed(() => false)) ??
                   Effect.succeed(false)
@@ -2757,18 +2763,21 @@ export const layer: Layer.Layer<
                   stopped: immediate,
                 });
               const stored = yield* ingestDelivered(event, deliveredEvent);
-              return { stored, owned, immediate };
+              return { stored, ownership, immediate };
             });
-            const { stored, owned, immediate } = yield* threadCommands.withLock(
+            const { stored, ownership, immediate } = yield* threadCommands.withLock(
               input.run.threadId,
               onPromptAccepted === undefined
                 ? storeTurn
                 : eventSink.withProviderBatch(
-                    Effect.tap(storeTurn, ({ owned }) => (owned ? onPromptAccepted : Effect.void)),
+                    Effect.tap(storeTurn, ({ ownership }) =>
+                      Exit.isSuccess(ownership) && ownership.value ? onPromptAccepted : Effect.void,
+                    ),
                   ),
             );
             storedEventCount = stored;
-            if (!owned) {
+            rootOwnershipReadFailed = Exit.isFailure(ownership);
+            if (!(yield* ownership)) {
               // A current Stop must also reach work left by earlier turns. Keep the adapter's
               // session-close fallback for a recorded Stop that already settled the attempt.
               const closeSession =
@@ -2776,14 +2785,21 @@ export const layer: Layer.Layer<
                 (input.session.closeSessionOnStop === true &&
                   (yield* input.loadRunInterruptReason?.() ?? Effect.undefined) !== undefined);
               // SCIENT-FORK:END
-              yield* Ref.get(latestProviderThread).pipe(
-                Effect.flatMap((providerThread) =>
-                  input.session.interruptTurn({
-                    providerThread,
-                    providerTurnId: startedRootTurn.id,
-                    ...(closeSession ? { requestRuntimeRestart: true } : {}),
-                  }),
-                ),
+              yield* Effect.gen(function* () {
+                if (!closeSession && (yield* Ref.get(terminalEvent)) !== null) return;
+                yield* input.session.interruptTurn({
+                  providerThread: yield* Ref.get(latestProviderThread),
+                  providerTurnId: startedRootTurn.id,
+                  ...(closeSession ? { requestRuntimeRestart: true } : {}),
+                });
+              }).pipe(
+                // The run is already settled, so another Stop cannot reach this turn.
+                (interrupt) =>
+                  immediate === undefined
+                    ? interrupt.pipe(
+                        Effect.retry({ times: 2, schedule: Schedule.spaced("15 seconds") }),
+                      )
+                    : interrupt,
                 // SCIENT-FORK:START — a failed immediate control must leave the durable retry eligible.
                 Effect.onExit((exit) =>
                   immediate === undefined
@@ -3139,8 +3155,19 @@ export const layer: Layer.Layer<
                     latestItemOrdinal + 1,
                     receipt?.id,
                   );
+                  // SCIENT-FORK:START — T3 settles Stop before the first receipt. Here it can
+                  // still be pending when the ownership read fails. A confirmed interrupt
+                  // honors that Stop, without hiding a native failure or a refused interrupt.
+                  const stopped =
+                    rootOwnershipReadFailed &&
+                    interrupted &&
+                    (yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false));
                   const settledTerminal = {
-                    ...(terminal ?? failedTerminal),
+                    ...(terminal ??
+                      (stopped
+                        ? { ...failedTerminal, status: "interrupted" as const, failure: null }
+                        : failedTerminal)),
+                    // SCIENT-FORK:END
                     ...(droppedPrompt ? { promptDropped: true as const } : {}),
                   };
                   const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
