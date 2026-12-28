@@ -3062,8 +3062,7 @@ function LatexSurface(
                           rootResolutionMessage={
                             resolution.pending
                               ? gt`Finding the document…`
-                              : (resolution.error ??
-                                gt`Choose the document to compile in the toolbar.`)
+                              : (resolution.error ?? gt`Choose the document to compile`)
                           }
                           onRetryRootResolution={resolution.error ? resolution.retry : undefined}
                           rootResolutionPending={resolution.pending}
