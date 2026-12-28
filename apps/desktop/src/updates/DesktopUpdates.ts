@@ -697,8 +697,17 @@ export const make = Effect.gen(function* () {
     Ref.get(updateStateRef).pipe(Effect.flatMap(broadcast)),
   );
 
+  // Later polls can select another provider even while the old archive stays ready.
+  const downloadedSourceRef = yield* Ref.make<DesktopUpdateOutcomes.UpdateSourceKind | undefined>(
+    undefined,
+  );
   const setStateLocked = (state: DesktopUpdateState) =>
-    Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state)));
+    Ref.set(updateStateRef, state).pipe(
+      Effect.andThen(
+        state.downloadedVersion === null ? Ref.set(downloadedSourceRef, undefined) : Effect.void,
+      ),
+      Effect.andThen(PubSub.publish(stateChanges, state)),
+    );
 
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
@@ -866,6 +875,14 @@ export const make = Effect.gen(function* () {
   const updateSourceKindRef = yield* Ref.make<DesktopUpdateOutcomes.UpdateSourceKind | undefined>(
     policy.feedUrl === undefined ? undefined : "administrator",
   );
+  // electron-updater retains the provider of the last offer even when a later check
+  // selected a different feed and failed. Only a new offer replaces that provider.
+  const offeredSourceRef = yield* Ref.make<DesktopUpdateOutcomes.UpdateSourceKind | undefined>(
+    undefined,
+  );
+  const downloadSource = Effect.gen(function* () {
+    return (yield* Ref.get(offeredSourceRef)) ?? (yield* Ref.get(updateSourceKindRef));
+  });
   const outcomes = yield* DesktopUpdateOutcomes.make({
     facts: yield* Effect.serviceOption(DesktopUpdateFacts.DesktopUpdateFacts),
     packageKind: DesktopUpdateOutcomes.updatePackageKind({
@@ -874,6 +891,8 @@ export const make = Effect.gen(function* () {
       debPackage: hasDebMarker,
     }),
     sourceKind: Ref.get(updateSourceKindRef),
+    downloadSource,
+    installSource: Ref.get(downloadedSourceRef),
     policyOff: policy.mode === "off",
     readySince: (version) =>
       Ref.get(readyRecordRef).pipe(
@@ -944,7 +963,7 @@ export const make = Effect.gen(function* () {
   // A download the mirror failed leaves the next checks and downloads to GitHub.
   const skipMirrorAfterDownloadFailure = Effect.gen(function* () {
     if (Option.isNone(yield* mirrorChannel)) return;
-    if ((yield* Ref.get(updateSourceKindRef)) !== "scient_mirror") return;
+    if ((yield* downloadSource) !== "scient_mirror") return;
     yield* Ref.set(mirrorSkippedRef, true);
     yield* Ref.set(gitHubCheckOwedRef, true);
     yield* logUpdaterWarning("update mirror download failed; using GitHub for this run");
@@ -1153,8 +1172,13 @@ export const make = Effect.gen(function* () {
         yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
       }
       yield* logUpdaterInfo("checking for updates", { reason });
-      // SCIENT-FORK: one outcome per check.
-      yield* outcomes.checkStarted(reason);
+      // SCIENT-FORK: a previous fallback is not necessarily where this check starts.
+      const initialSource = Option.isSome(yield* mirrorChannel)
+        ? (yield* Ref.get(mirrorSkippedRef))
+          ? "github"
+          : "scient_mirror"
+        : yield* Ref.get(updateSourceKindRef);
+      yield* outcomes.checkStarted(reason, initialSource);
 
       // The release a guarded switch cleared stays on offer until this build leaves its track.
       const switchPending =
@@ -2344,7 +2368,8 @@ export const make = Effect.gen(function* () {
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
     raw: unknown,
   ) {
-    // SCIENT-FORK: package sizes tell a full download from a differential one.
+    // SCIENT-FORK: track the provider and package sizes of the cached offer.
+    yield* Ref.set(offeredSourceRef, yield* Ref.get(updateSourceKindRef));
     yield* outcomes.updateOffered(raw);
     yield* decodeUpdateInfo(raw).pipe(
       Effect.flatMap(
@@ -2593,6 +2618,7 @@ export const make = Effect.gen(function* () {
           yield* Ref.set(downloadedFileRef, Option.fromNullishOr(info.downloadedFile));
           // SCIENT-FORK: before the state, so a summary of "downloaded" reads its first time.
           yield* rememberReady(info.version, info.downloadedFile);
+          yield* Ref.set(downloadedSourceRef, yield* downloadSource);
           yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
           yield* logUpdaterInfo("update downloaded", { version: info.version });
           // SCIENT-FORK: written after the state; electron-updater does not wait for this handler.
