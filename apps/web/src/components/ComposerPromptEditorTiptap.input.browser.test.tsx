@@ -373,7 +373,7 @@ function RecordingComposer({ cancel }: { cancel: () => void }) {
     keybindings: [],
     speech: {
       available: true,
-      state: { phase: "recording" },
+      state: { phase: "recording", error: null, errorAction: null },
       start: async () => {},
       stop: async () => {},
       bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),

@@ -46,10 +46,13 @@ export interface VoiceDraftEndpoint {
   readonly submit: () => void;
 }
 
+/** What a notice names and opens. */
+export type VoiceDraftNoticeOrigin = Pick<VoiceDraftOrigin, "title" | "open">;
+
 export type VoiceDraftNotice =
-  | { readonly kind: "added" | "not-sent"; readonly origin: VoiceDraftOrigin }
+  | { readonly kind: "added" | "not-sent"; readonly origin: VoiceDraftNoticeOrigin }
   | { readonly kind: "unavailable"; readonly text: string }
-  | { readonly kind: "failed"; readonly origin: VoiceDraftOrigin; readonly message: string };
+  | { readonly kind: "failed"; readonly origin: VoiceDraftNoticeOrigin; readonly message: string };
 
 const endpoints = new Map<string, VoiceDraftEndpoint>();
 
@@ -93,6 +96,14 @@ export interface VoiceDraftDeliveryDependencies {
 
 function showVoiceDraftNotice(notice: VoiceDraftNotice): void {
   void getMessages().then((m) => addVoiceDraftToast(notice, m));
+}
+
+/** Names the draft a transcript went to after its composer moved on, and whether it was sent. */
+export function showStoredVoiceTranscriptNotice(
+  kind: "added" | "not-sent",
+  origin: VoiceDraftNoticeOrigin,
+): void {
+  showVoiceDraftNotice({ kind, origin });
 }
 
 function addVoiceDraftToast(notice: VoiceDraftNotice, m: MessageResolver): void {
@@ -152,12 +163,23 @@ const defaultDependencies: VoiceDraftDeliveryDependencies = {
   notify: showVoiceDraftNotice,
 };
 
-// Capture at stop. An attachment can fail during transcription or after insertion,
-// before the frame that submits the message.
-export function captureVoiceDraftDelivery(origin: VoiceDraftOrigin) {
-  const generation = composerAttachmentCancelGeneration(origin.key);
-  return (text: string, send: boolean) =>
-    deliverVoiceTranscriptToDraft(origin, text, send, defaultDependencies, generation);
+/** Where a Send pressed during dictation was aimed. */
+export interface QueuedVoiceSendTarget {
+  readonly ownerKey: string;
+  readonly environmentId: EnvironmentId;
+}
+
+/**
+ * True when the composer that queued the Send still shows that draft on the same environment: a
+ * new-thread draft keeps its key when its machine changes, so the key alone does not pin it.
+ */
+export function queuedVoiceSendStillLive(
+  queued: QueuedVoiceSendTarget,
+  now: QueuedVoiceSendTarget & { readonly mounted: boolean },
+): boolean {
+  return (
+    now.mounted && now.ownerKey === queued.ownerKey && now.environmentId === queued.environmentId
+  );
 }
 
 /**

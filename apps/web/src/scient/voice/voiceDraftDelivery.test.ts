@@ -11,6 +11,7 @@ import {
 import {
   appendVoiceTranscriptToStoredDraft,
   deliverVoiceTranscriptToDraft,
+  queuedVoiceSendStillLive,
   registerVoiceDraftEndpoint,
   reportVoiceDraftFailure,
   type VoiceDraftDeliveryDependencies,
@@ -256,5 +257,27 @@ describe("appendVoiceTranscriptToStoredDraft", () => {
     const closed = DraftId.make("draft-closed");
     expect(appendVoiceTranscriptToStoredDraft(closed, "lost words")).toBe(false);
     expect(useComposerDraftStore.getState().getComposerDraft(closed)).toBeNull();
+  });
+});
+
+describe("queuedVoiceSendStillLive", () => {
+  const queued = { ownerKey: "draft:new-thread", environmentId: LOCAL };
+
+  it("sends from the composer that still shows the draft", () => {
+    expect(queuedVoiceSendStillLive(queued, { ...queued, mounted: true })).toBe(true);
+  });
+
+  it("does not send once the composer closed or shows another draft", () => {
+    expect(queuedVoiceSendStillLive(queued, { ...queued, mounted: false })).toBe(false);
+    expect(
+      queuedVoiceSendStillLive(queued, { ...queued, ownerKey: "draft:other", mounted: true }),
+    ).toBe(false);
+  });
+
+  it("does not send a new-thread draft that moved to another machine while transcribing", () => {
+    // The draft keeps its key when its machine changes; only the environment shows the move.
+    expect(
+      queuedVoiceSendStillLive(queued, { ...queued, environmentId: REMOTE, mounted: true }),
+    ).toBe(false);
   });
 });

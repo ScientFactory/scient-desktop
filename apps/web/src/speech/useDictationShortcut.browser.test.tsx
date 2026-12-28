@@ -1,39 +1,49 @@
-import {
-  compileResolvedKeybindingsConfig,
-  DEFAULT_RESOLVED_KEYBINDINGS,
-} from "@t3tools/shared/keybindings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+// SCIENT-FORK:START
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+// SCIENT-FORK:END
 import { createRef, useRef, useState, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
 import { OwnerWindowContext } from "../lib/ownerWindow";
+import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { useDictationShortcut } from "./useDictationShortcut";
 
 const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
 vi.mock("../hooks/useSettings", () => ({ useClientSettings: () => settings.mode }));
 
-// SCIENT-FORK: T3 dictation has no default shortcut while it is dormant, so bind T3's chord here.
+// SCIENT-FORK:START — Scient's default chord is mod+shift+space (mod+shift+d stays Duplicate tab);
+// these tests press T3's chord, so bind it here.
 const DICTATION_KEYBINDINGS = [
   ...DEFAULT_RESOLVED_KEYBINDINGS,
   ...compileResolvedKeybindingsConfig([
     { key: "mod+shift+d", command: "composer.dictation", when: "!terminalFocus" },
   ]),
 ];
-
+// SCIENT-FORK:END
 type ShortcutInput = Parameters<typeof useDictationShortcut>[0];
 
 function Probe({
   speech,
   targetRef,
   subscribeKeys,
+  onSubmitKey,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
+  onSubmitKey?: (event: KeyboardEvent) => void;
 }) {
+  useDictationSubmissionShortcut({
+    enabled: !!onSubmitKey,
+    onKeyDown: (event) => onSubmitKey?.(event),
+  });
   useDictationShortcut({
+    // SCIENT-FORK:START — T3's chord, bound above.
     keybindings: DICTATION_KEYBINDINGS,
+    // SCIENT-FORK:END
     speech,
     disabled: false,
     terminalOpen: false,
@@ -273,21 +283,25 @@ it("leaves Escape to an open find bar unless the terminal has focus outside it",
   }
 });
 
-// SCIENT-FORK: Scient's composer has no dictation submission shortcut, so only Escape is routed.
-it("routes pop-out Escape to dictation", async () => {
+it("routes pop-out Escape to dictation and leaves Enter to the focused editor", async () => {
   const view = window.open("about:blank", "", "popup,width=480,height=320");
   if (!view) throw new Error("expected a pop-out window");
   using _popout = { [Symbol.dispose]: () => view.close() };
+  const submit = vi.fn();
   const speech = recording();
   await using _screen = await render(
     <OwnerWindowContext value={view}>
-      <Probe speech={speech} />
+      <Probe speech={speech} onSubmitKey={submit} />
     </OwnerWindowContext>,
   );
   const field = view.document.createElement("textarea");
   view.document.body.append(field);
   const Key = (view as typeof window).KeyboardEvent;
+  view.document.body.dispatchEvent(new Key("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(1);
   field.focus();
+  field.dispatchEvent(new Key("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(1);
   const cancel = new Key("keydown", { key: "Escape", bubbles: true, cancelable: true });
   expect(field.dispatchEvent(cancel)).toBe(false);
   expect(speech.cancel).toHaveBeenCalledOnce();

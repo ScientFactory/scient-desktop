@@ -1,10 +1,12 @@
-/** The Scient recorder sends canonical mono PCM16 at 24 kHz. */
+/**
+ * The Scient recorder sends canonical mono PCM16 at 24 kHz. Length is bounded only by the
+ * request's size limit: the app cuts a long recording into pieces that each fit.
+ */
 export function readDictationWav(encoded: string): Buffer {
   const wav = Buffer.from(encoded, "base64");
   const dataBytes = wav.length - 44;
   if (
     dataBytes < 4 ||
-    dataBytes > 180 * 24_000 * 2 ||
     dataBytes % 2 !== 0 ||
     wav.toString("base64") !== encoded ||
     wav.toString("ascii", 0, 4) !== "RIFF" ||
@@ -20,7 +22,7 @@ export function readDictationWav(encoded: string): Buffer {
     wav.toString("ascii", 36, 40) !== "data" ||
     wav.readUInt32LE(40) !== dataBytes
   ) {
-    throw new Error("Expected a 24 kHz mono PCM WAV recording of at most 180 seconds.");
+    throw new Error("Expected a 24 kHz mono PCM WAV recording.");
   }
   return wav;
 }

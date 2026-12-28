@@ -25,6 +25,9 @@ import {
   pendingCloudAudioChoice,
 } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
+// SCIENT-FORK:START
+import { DictationRecovery, settleDictationRecovery } from "../scient/voice/dictationRecovery";
+// SCIENT-FORK:END
 
 const mocks = vi.hoisted(() => ({
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
@@ -52,7 +55,9 @@ const mocks = vi.hoisted(() => ({
   cleanupDraft: vi.fn(),
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
+  // SCIENT-FORK:START
   projectWords: {} as Record<string, readonly TranscriptionWord[]>,
+  // SCIENT-FORK:END
   transcripts: [] as Array<string | Error>,
   committed: vi.fn(),
   draft: "",
@@ -83,6 +88,9 @@ vi.mock("../state/clientHostEnvironment", async () => {
 });
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
+  // SCIENT-FORK:START — no ChatGPT sign-in to offer.
+  useEnvironmentProviders: () => new Map(),
+  // SCIENT-FORK:END
 }));
 vi.mock("../state/presentation", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -116,13 +124,17 @@ vi.mock("../hooks/useSettings", () => ({
     const settings = { ...DEFAULT_CLIENT_SETTINGS, ...mocks.settings };
     return selector ? selector(settings) : settings;
   },
+  // SCIENT-FORK:START — the project's Words are read through readDictationWords, below.
+  // SCIENT-FORK:END
 }));
+// SCIENT-FORK:START
 vi.mock("../scient/transcription/readDictationWords", () => ({
   readDictationWords: async (environmentId: string, projectId: string) => {
     const words = environmentId === THREAD_ENV ? (mocks.projectWords[projectId] ?? []) : [];
     return { words, hints: words.map((word) => word.preferred ?? word.term) };
   },
 }));
+// SCIENT-FORK:END
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
@@ -207,9 +219,11 @@ function mockPlatform(
       stop: async () => {},
     },
     transcriber: {
+      // SCIENT-FORK:START — options are read when recording starts and carry the Words' spelling.
       prepare: async ({ signal }: { signal: AbortSignal }) => {
         const { applySpelling, ...options } = await input.getTranscriptionOptions(signal);
         mocks.recordingOptions.push(options);
+        // SCIENT-FORK:END
         return {
           locale: "en",
           transcribe: async () => {
@@ -220,7 +234,9 @@ function mockPlatform(
             );
             const next = mocks.transcripts.shift() ?? "dictated";
             if (next instanceof Error) throw next;
+            // SCIENT-FORK:START
             return applySpelling?.(next) ?? next;
+            // SCIENT-FORK:END
           },
         };
       },
@@ -282,14 +298,25 @@ function Probe(props: {
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
+  // SCIENT-FORK:START
+  readonly disabled?: boolean;
+  readonly environmentId?: string;
+  // SCIENT-FORK:END
 }) {
   const value = useEnvironmentSpeechInput({
-    environmentId: THREAD_ENV as EnvironmentId,
+    // SCIENT-FORK:START
+    environmentId: (props.environmentId ?? THREAD_ENV) as EnvironmentId,
+    // SCIENT-FORK:END
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
     cleanup: props.cleanup,
+    // SCIENT-FORK:START — Scient's hook offers setup only where an editor asks for it.
     offerSetup: true,
+    // SCIENT-FORK:END
     ownerKey: props.ownerKey ?? "draft",
+    // SCIENT-FORK:START
+    disabled: props.disabled,
+    // SCIENT-FORK:END
     acceptsAudio: props.acceptsAudio === true,
     attachAudio: mocks.committed,
     persistentDraft: props.persistent
@@ -342,7 +369,9 @@ it.each([["nothing is configured", {}]])(
     expect(mocks.voice.available).toBe(true);
     await act(() => mocks.voice.start());
     expect(screen.router?.state.location).toMatchObject({
+      // SCIENT-FORK:START — Scient's voice settings page is Transcription.
       pathname: "/settings/transcription",
+      // SCIENT-FORK:END
       hash: "voice-transcription-destination",
     });
     expectNoAudioSent();
@@ -448,20 +477,20 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
     await act(() => mocks.voice.start());
     expect(mocks.voice.state.phase).toBe("recording");
     // The indicator stays away while the recording's own editor is on screen.
-    expect(page.getByRole("button", { name: "Finish voice input" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Stop voice input" }).query()).toBeNull();
 
     await screen.rerender(view("thread-b"));
     // One microphone: thread-b cannot start its own recording while thread-a's runs.
     expect(mocks.voice.available).toBe(!persistent);
     if (!persistent) {
       await expect
-        .element(page.getByRole("button", { name: "Finish voice input" }))
+        .element(page.getByRole("button", { name: "Stop voice input" }))
         .not.toBeInTheDocument();
       expect(mocks.transcribeCalls).toEqual([]);
       expect(mocks.storedDraft).toBe("Earlier text");
       return;
     }
-    await page.getByRole("button", { name: "Finish voice input" }).click();
+    await page.getByRole("button", { name: "Stop voice input" }).click();
 
     await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
     expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);
@@ -608,12 +637,14 @@ it("revokes across windows even before the storage event and survives stale pref
   await using _screen = await render(<Probe />);
   await act(() => mocks.voice.start());
   expect(mocks.voice.state.phase).toBe("recording");
+  // SCIENT-FORK:START — the frame's writes are undone, so later tests start from this window's state.
   const previousLocalStorage = new Map(
     Object.keys(window.localStorage).map((storageKey) => [
       storageKey,
       window.localStorage.getItem(storageKey),
     ]),
   );
+  // SCIENT-FORK:END
   const other = document.createElement("iframe");
   document.body.append(other);
   try {
@@ -640,6 +671,7 @@ it("revokes across windows even before the storage event and survives stale pref
     setDestination("env-a");
     expect(canSend()).toBe(false);
   } finally {
+    // SCIENT-FORK:START
     for (const storageKey of Object.keys(window.localStorage)) {
       if (!previousLocalStorage.has(storageKey)) {
         window.localStorage.removeItem(storageKey);
@@ -649,6 +681,7 @@ it("revokes across windows even before the storage event and survives stale pref
       if (value === null) window.localStorage.removeItem(storageKey);
       else window.localStorage.setItem(storageKey, value);
     }
+    // SCIENT-FORK:END
     other.remove();
   }
 });
@@ -703,7 +736,6 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
   await act(() => mocks.voice.stop());
   expect(mocks.cleanupCalls).toHaveLength(1);
 });
-
 // SCIENT-FORK:START — the settings model test must show what the model heard, not what a provider rewrote.
 it.each([
   { cleanup: false, authorized: true },
@@ -847,3 +879,61 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     localStorage.removeItem(key);
   }
 });
+// SCIENT-FORK:START — a failed dictation's heard text waits for its disabled composer.
+it("adds what a failed dictation kept for this draft once its composer takes text again", async () => {
+  setup();
+  mocks.draft = "Before";
+  // The composer was disabled when the dictation was dismissed, so the text waits for it.
+  const recovery = new DictationRecovery(
+    {
+      ownerKey: "draft",
+      readContext: () => ({ environmentId: THREAD_ENV }) as never,
+      readDraft: () => null,
+      commitDraft: () => {},
+      accepts: () => false,
+    },
+    "en",
+    { heard: () => "one two", release: () => {} },
+  );
+  settleDictationRecovery(recovery, "kept");
+
+  await using screen = await render(<Probe disabled />);
+  await screen.rerender(<Probe ownerKey="another-draft" />);
+  expect(mocks.committed).not.toHaveBeenCalled();
+  await screen.rerender(<Probe />);
+  await screen.rerender(<Probe disabled />);
+  await screen.rerender(<Probe />);
+
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("Before one two", {
+    start: 14,
+    end: 14,
+  });
+});
+
+it("adds what a failed dictation kept once its draft is back on that dictation's environment", async () => {
+  setup();
+  mocks.draft = "Before";
+  const recovery = new DictationRecovery(
+    {
+      ownerKey: "draft",
+      readContext: () => ({ environmentId: "env-a" }) as never,
+      readDraft: () => null,
+      commitDraft: () => {},
+      accepts: () => false,
+    },
+    "en",
+    { heard: () => "one two", release: () => {} },
+  );
+
+  // The draft is shown on another environment when the dictation is dismissed.
+  await using screen = await render(<Probe environmentId="env-b" />);
+  settleDictationRecovery(recovery, "kept");
+  expect(mocks.committed).not.toHaveBeenCalled();
+  await screen.rerender(<Probe environmentId="env-a" />);
+
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("Before one two", {
+    start: 14,
+    end: 14,
+  });
+});
+// SCIENT-FORK:END

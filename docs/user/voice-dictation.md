@@ -1,15 +1,18 @@
 # Voice dictation
 
-Scient desktop transcribes a short voice recording with a local model, ChatGPT, or a configured cloud speech engine. You can optionally ask the selected AI provider to correct the
+Scient desktop transcribes your voice with a local model, ChatGPT, Apple Speech on a Mac, or a
+cloud speech engine. You can optionally ask the selected AI provider to correct the
 resulting transcript text before Scient inserts or sends it.
 
-1. Select the microphone in the chat composer.
-2. On first use, choose a model. Scient suggests a local model for your
-   language and offers ChatGPT if you are signed in. A local model is downloaded
-   once. You can cancel and resume the download later.
+1. Select the microphone in the chat composer, or press `mod+shift+space`.
+2. On first use, if Scient Agent or Codex is signed in to ChatGPT, choose
+   **ChatGPT** or **This computer**. Otherwise Scient uses this computer and
+   offers a model for your language. A local model is downloaded once. You can
+   cancel and resume the download later.
 3. Allow microphone access if asked.
-4. While recording, choose cancel, insert the transcript, or transcribe and
-   send. `Esc` cancels and `Enter` inserts.
+4. Press the microphone or the shortcut again to insert the transcript. `Esc`
+   discards the recording. **Send** finishes the recording and sends the
+   message once the transcript is in.
 
 If access is blocked, select **Microphone settings** beside the microphone.
 You can also open **Settings → General → Permissions → Review access** to
@@ -39,7 +42,7 @@ Scient or an AI provider.
 
 If Scient Agent or Codex is signed in to ChatGPT, you can dictate with ChatGPT
 instead of a local model: choose **ChatGPT** the first time you use the
-microphone, or later in **Settings → Voice & Transcription**. Nothing is downloaded, and it
+microphone, or later under **Settings → Voice & Transcription → Dictate with**. Nothing is downloaded, and it
 works the same on any computer, however old. Each recording is uploaded with
 your ChatGPT sign-in to ChatGPT's own dictation service, the one the ChatGPT and
 Codex apps use, and the text comes back to your draft.
@@ -65,12 +68,18 @@ The card shows where audio goes. Its keys are in **Accounts & secrets**; **Keys*
 opens them.
 
 Voice dictation is available in the desktop app. The macOS voice runtime
-requires macOS 12 or newer. A recording is limited to three minutes. If no
-speech is detected, Scient leaves the draft unchanged.
+requires macOS 12 or newer. A recording has no length limit. ChatGPT and cloud
+engines receive a long recording in pieces cut at pauses, and Scient joins the
+text. If no speech is detected, Scient leaves the draft unchanged.
+
+If you switch threads while recording, the recording keeps going for the
+thread where it started. A pill at the top of the window shows it: select it to
+go back, or stop it there. The transcript goes into that thread's draft.
 
 To change models later, open **Settings → Voice & Transcription**. The page shows which model
 is recommended for your language, which model is in use, download
-progress, and removal controls.
+progress, and removal controls. Until a model is downloaded, **Dictate with**
+lists **This computer: download a model…**, which takes you to the models.
 
 ## Record a session
 

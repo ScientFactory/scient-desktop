@@ -75,6 +75,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   AssistantCitationCommentEditor,
   type AssistantCitationCommentEditorHandle,
+  type AssistantCitationSpeechTarget,
 } from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
@@ -341,6 +342,7 @@ export function AssistantCitationChip({
     mode?: "create" | "edit";
     // SCIENT-FORK:END
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
+    speechTarget?: AssistantCitationSpeechTarget | undefined;
     onOpenChange: (open: boolean) => void;
     onCancel?: () => void;
     onSave: (comment: string) => boolean;
@@ -363,6 +365,7 @@ export function AssistantCitationChip({
   }>();
   const draftCommentRef = useRef<string | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
+  const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const commentOpen = commentEditor?.open ?? false;
   const sourceAnchor = commentEditor?.sourceAnchor;
   const source = pencil ? pencil.source : sourceAnchor;
@@ -379,10 +382,7 @@ export function AssistantCitationChip({
   // SCIENT-FORK:START — the card can be moved off the text it covers.
   const draggableCard = useDraggableCard(commentPopupRef, commentOpen);
   // SCIENT-FORK:END
-  // SCIENT-FORK:START — Scient's voice comment control owns dictation (scient/voice); T3's
-  // dictation hand-off to its own speech hook does not apply.
-  const settleDraftOnClose = (reason: string): boolean => {
-    if (reason === "escape-key" && editorRef.current?.confirmDiscard()) return false;
+  const settleDraft = (reason: string): boolean => {
     const dismissal = resolveAssistantCitationCommentDismissal({
       reason,
       draft: draftCommentRef.current,
@@ -391,7 +391,19 @@ export function AssistantCitationChip({
     if (dismissal.kind === "commit") return commentEditor?.onSave(dismissal.comment) ?? true;
     return dismissal.kind !== "keep-open";
   };
-  // SCIENT-FORK:END
+  // Closing unmounts the editor, which would discard its dictation, so it stays open until that lands.
+  const settleDraftOnClose = (reason: string): boolean => {
+    if (reason === "escape-key") {
+      if (editorRef.current?.confirmDiscard()) return false;
+      editorRef.current?.cancelDictation();
+      return settleDraft(reason);
+    }
+    const finishing = editorRef.current?.finish((comment) => {
+      draftCommentRef.current = comment;
+      if (settleDraft(reason)) commentEditor?.onOpenChange(false);
+    });
+    return !finishing && settleDraft(reason);
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
     const trigger = triggerRef.current;
@@ -557,7 +569,7 @@ export function AssistantCitationChip({
       {/* SCIENT-FORK:END */}
       {commentEditor ? (
         <Popover
-          open={commentEditor.open}
+          open={commentEditor.open && !voiceSetupOpen}
           onOpenChange={(open, eventDetails) => {
             if (!open && !settleDraftOnClose(eventDetails.reason)) {
               eventDetails.cancel();
@@ -682,6 +694,8 @@ export function AssistantCitationChip({
                 // SCIENT-FORK:END
                 inputRef={commentInputRef}
                 editorRef={editorRef}
+                speechTarget={commentEditor.speechTarget}
+                onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;
                   commentEditor.onDraftChange?.(comment);

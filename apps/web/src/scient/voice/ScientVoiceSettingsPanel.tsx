@@ -1,7 +1,7 @@
 import { TranscriptionSelect } from "./TranscriptionSelect";
 import { VoiceLanguagePicker } from "./VoiceLanguagePicker";
 import { CloudDictationSettings } from "./cloudDictation";
-import { DictationChoices } from "./DictationChoices";
+import { DictationChoices, SpeechModelsSection } from "./DictationChoices";
 import { DictationInputSettings } from "../../components/settings/DictationInputSettings";
 import { ReadAloudSettingsSection } from "../../components/settings/ReadAloudSettingsSection";
 import { useAtomValue } from "@effect/atom-react";
@@ -47,6 +47,7 @@ import {
   SettingsSection,
 } from "../../components/settings/settingsLayout";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useAudioChoice } from "../../speech/voiceConsent";
 
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { andFinally } from "../../lib/compilerSafe";
@@ -113,8 +114,9 @@ export function ScientVoiceSettingsPanel(): ReactNode {
   const languagePreference = useClientSettings(
     (settings) => settings.voiceExtendedLanguagePreference ?? settings.voiceLanguagePreference,
   );
-  const engine = useClientSettings((settings) => settings.voiceDictationEngine);
-  const localDictation = engine === "local" || engine === "auto";
+  const choice = useAudioChoice();
+  const localDictation =
+    choice === null || (choice !== "off" && choice.destination.kind === "environment");
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const prepared = Option.getOrNull(usePreparedConnection(localEnvironmentId));
   const catalog = useVoiceModels(prepared);
@@ -165,14 +167,14 @@ export function ScientVoiceSettingsPanel(): ReactNode {
   };
 
   const speechModels = prepared && (
-    <SettingsSection id="voice-models" title={gt`Speech models`} variant="plain">
+    <SpeechModelsSection>
       <DictationEngineCatalog
         catalog={catalog}
         prepared={prepared}
         language={languagePreference}
         selectionPending={engineSelectionPending}
       />
-    </SettingsSection>
+    </SpeechModelsSection>
   );
   if (!client && !prepared && !environmentId) {
     return (
@@ -193,6 +195,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
         {environmentId ? (
           <DictationChoices
             catalog={catalog}
+            localPrepared={prepared}
             chatGptSignedIn={chatGptSignedIn}
             environmentId={environmentId}
             pending={engineSelectionPending}
@@ -215,6 +218,8 @@ export function ScientVoiceSettingsPanel(): ReactNode {
                 return updateClientSettings({
                   voiceLanguagePreference: fields.language ?? "auto",
                   voiceExtendedLanguagePreference: fields.extendedLanguage ?? null,
+                  // Dictation reads T3's language; Recordings read the two above.
+                  speechLanguage: language,
                 });
               }}
             />
