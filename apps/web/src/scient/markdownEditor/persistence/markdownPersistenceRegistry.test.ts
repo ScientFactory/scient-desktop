@@ -1076,6 +1076,30 @@ describe("a merge strategy per file", () => {
     crashed.release();
   });
 
+  // regression: keys typed in Visual while the choice read the file were not looked at again
+  it.each(["local", "disk"])("does not settle a %s choice over newer typing", async (kept) => {
+    const shared = shareFile("A");
+    const lease = await shared.openHeld("B", "C");
+    let typing = false;
+    const release = lease.registerUnpublishedInput!(() => typing);
+    const { externalRevision } = lease.getSnapshot().conflict!;
+    const choose = () =>
+      kept === "local" ? lease.resolveWithLocal(externalRevision) : lease.resolveWithDisk();
+    const chosen = choose();
+    typing = true;
+    expect(await chosen).toBe(false);
+    expect(lease.getSnapshot()).toMatchObject({
+      draftSource: "B",
+      conflict: { externalSource: "C" },
+    });
+    expect(lease.change("B more", lease.getSnapshot().editVersion)).toBe(true);
+    typing = false;
+    expect(await choose()).toBe(true);
+    expect(shared.file.source).toBe(kept === "local" ? "B more" : "C");
+    release();
+    lease.release();
+  });
+
   it("still asks about a held draft that the file has room for once it is reopened", async () => {
     for (const relativePath of ["refs.bib", "paper.tex"]) {
       let disk = { source: "One.\n\nTwo.\n", revision: "r1" };

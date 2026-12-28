@@ -1782,6 +1782,15 @@ export class DocumentPersistenceCoordinator<
       });
       return false;
     }
+    if (
+      (purpose.type === "disk" ||
+        (purpose.type === "local" && purpose.editVersion !== undefined)) &&
+      this.options.holdsUnpublishedInput?.()
+    ) {
+      // Typed since the choice: it was made about an older text.
+      this.publish();
+      return false;
+    }
     if (purpose.type === "disk") {
       this.ambiguousIntent = null;
       this.verificationNeeded = false;
