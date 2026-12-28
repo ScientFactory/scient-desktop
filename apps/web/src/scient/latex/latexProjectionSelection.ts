@@ -1,3 +1,4 @@
+import { diffSourceWords } from "@scientfactory/scient-document";
 import { Mark, type Fragment, type Node } from "@tiptap/pm/model";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import { Mapping, StepMap } from "@tiptap/pm/transform";
@@ -100,30 +101,9 @@ export function latexProjectionSelection(
     const newFrom = newBlocks[newIndex]?.from ?? after.content.size;
     const newTo = newBlocks[newEnd]?.from ?? after.content.size;
     if (oldEnd - oldIndex === 1 && newEnd - newIndex === 1) {
-      const oldNode = oldBlocks[oldIndex]!.node;
-      const newNode = newBlocks[newIndex]!.node;
-      if (oldNode.type === newNode.type && oldNode.isLeaf && oldNode.nodeSize === newNode.nodeSize)
-        return;
-      // Only its formatting changed: every place in it stays.
-      if (
-        oldNode.type === newNode.type &&
-        oldNode.content.size === newNode.content.size &&
-        oldNode.textContent === newNode.textContent
-      )
-        return;
-      if (oldNode.type === newNode.type && !oldNode.isLeaf) {
-        const start = shapeDiffStart(oldNode.content, newNode.content);
-        const end = shapeDiffEnd(oldNode.content, newNode.content);
-        if (start !== null && end) {
-          const overlap = start - Math.min(end.a, end.b);
-          patch(
-            from + 1 + start,
-            end.a + Math.max(0, overlap) - start,
-            end.b + Math.max(0, overlap) - start,
-          );
-        }
-        return;
-      }
+      const changes = blockChanges(oldBlocks[oldIndex]!.node, newBlocks[newIndex]!.node);
+      for (const [at, oldSize, newSize] of changes) patch(from + at, oldSize, newSize);
+      return;
     }
     patch(from, to - from, newTo - newFrom);
   };
@@ -182,18 +162,31 @@ function mapped(selection: Selection, after: Node, mapping: Mapping): Selection 
   }
 }
 
-/** The places of a block's content that a change to `a` from `b` keeps, as one replaced range. */
-function blockChange(a: Node, b: Node): [number, number, number] | null {
-  if (a.type === b.type && a.isLeaf && a.nodeSize === b.nodeSize) return null;
+/**
+ * What turns block `a` into `b`, as replaced ranges from its start: [from, old size, new size].
+ * Text between two changed words is no part of either, so a caret there stays in it.
+ */
+function blockChanges(a: Node, b: Node): (readonly [number, number, number])[] {
+  if (a.type === b.type && a.isLeaf && a.nodeSize === b.nodeSize) return [];
   // Only its formatting changed: every place in it stays.
   if (a.type === b.type && a.content.size === b.content.size && a.textContent === b.textContent)
-    return null;
-  if (a.type !== b.type || a.isLeaf) return [0, a.nodeSize, b.nodeSize];
+    return [];
+  if (a.type !== b.type || a.isLeaf) return [[0, a.nodeSize, b.nodeSize]];
+  if (a.isTextblock) {
+    // One character for each place, so that an offset in the text is one in the block.
+    const [before, after] = [a, b].map((node) =>
+      node.textBetween(0, node.content.size, undefined, "\uFFFC"),
+    );
+    if (before!.length === a.content.size && after!.length === b.content.size)
+      return diffSourceWords(before!, after!).map(
+        (patch) => [1 + patch.start, patch.removed.length, patch.replacement.length] as const,
+      );
+  }
   const start = shapeDiffStart(a.content, b.content);
   const end = shapeDiffEnd(a.content, b.content);
-  if (start === null || !end) return null;
+  if (start === null || !end) return [];
   const overlap = start - Math.min(end.a, end.b);
-  return [1 + start, end.a + Math.max(0, overlap) - start, end.b + Math.max(0, overlap) - start];
+  return [[1 + start, end.a + Math.max(0, overlap) - start, end.b + Math.max(0, overlap) - start]];
 }
 
 /**
@@ -247,10 +240,9 @@ function shownSelection(
       const inner = places.inner.get(index);
       if (inner && inner.blocks.length === child.childCount)
         level(child, old[index]! + 1, b.child(at), next[at]! + 1, inner);
-      else {
-        const change = blockChange(child, b.child(at));
-        if (change) patch(old[index]! + change[0], change[1], change[2]);
-      }
+      else
+        for (const [from, oldSize, newSize] of blockChanges(child, b.child(at)))
+          patch(old[index]! + from, oldSize, newSize);
       oldIndex = index + 1;
       newIndex = at + 1;
     }
