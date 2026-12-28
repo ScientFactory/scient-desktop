@@ -11,7 +11,7 @@
 }
 
 /* Keep compact controls beside their labels even when a settings row would stack. */
-.scient-accounts-settings .accounts-inline > div:first-child {
+:is(.scient-accounts-settings, [data-accounts-dialog]) .accounts-inline > div:first-child {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(48%);
   align-items: center;

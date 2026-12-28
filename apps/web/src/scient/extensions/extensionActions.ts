@@ -300,10 +300,15 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
       lock.run("restart", () => update({ environmentId, input: { connectorId, restart: true } })),
     setAvailability: (availability: GrantScope) =>
       lock.run("availability", () =>
-        update({ environmentId, input: { connectorId, availability } }),
+        update({
+          environmentId,
+          input: { connectorId, availability, ifUpdatedAt: connector.updatedAt },
+        }),
       ),
     setAgents: (agents: ReadonlyArray<ProviderInstanceId> | null) =>
-      lock.run("availability", () => update({ environmentId, input: { connectorId, agents } })),
+      lock.run("availability", () =>
+        update({ environmentId, input: { connectorId, agents, ifUpdatedAt: connector.updatedAt } }),
+      ),
     remove: async () => {
       if (lock.locked) return false;
       // Kept for Undo for 30 days; an older server deletes a remote one's sign-in or key at once.
