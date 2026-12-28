@@ -686,17 +686,30 @@ function quitOwnedUpdatedProcess(pid, executable, platform) {
     "Refusing to stop a PID not owned by the installed qualification app",
   );
   if (platform === "win32") {
-    // Close only the visible main window. taskkill also targets Electron's hidden windows;
-    // its zero exit code did not establish that the app ran its Quit handlers.
-    const exit = powershell(`
+    // A window close isn't Quit. Exercise the default hold-to-quit shortcut on the disposable
+    // runner and hold process handles so we can distinguish lost traces from a surviving backend.
+    const result = JSON.parse(
+      powershell(`${windowsCapture}
       $ErrorActionPreference = 'Stop'
       $app = [System.Diagnostics.Process]::GetProcessById(${pid})
       $null = $app.Handle
-      if (-not $app.CloseMainWindow()) { throw 'Could not close the updated main window' }
-      if (-not $app.WaitForExit(55000)) { throw 'Updated app did not quit' }
-      $app.ExitCode
-    `);
-    NodeAssert.equal(exit, "0", "The updated Windows app must exit cleanly");
+      $children = @(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' |
+        Where-Object { $_.CommandLine -like '*--bootstrap-fd*' -and $_.ExecutablePath -eq $app.MainModule.FileName })
+      if ($children.Count -ne 1) { throw 'Expected one local backend before Quit' }
+      $backend = [System.Diagnostics.Process]::GetProcessById($children[0].ProcessId)
+      $null = $backend.Handle
+      [ScientWindows]::Quit($app.MainWindowHandle, ${pid})
+      if (-not $app.WaitForExit(45000)) { throw 'Updated app did not quit' }
+      @{
+        exitCode = $app.ExitCode
+        backendExited = $backend.HasExited
+        backendStoppedBeforeExit = $backend.HasExited -and ($backend.ExitTime -le $app.ExitTime)
+      } | ConvertTo-Json -Compress
+    `),
+    );
+    console.log("Native Windows Quit:", result);
+    NodeAssert.equal(result.exitCode, 0, "The updated Windows app must exit cleanly");
+    NodeAssert.ok(result.backendStoppedBeforeExit, "Backend outlived the Windows main process");
     return;
   }
   process.kill(pid, "SIGTERM");
@@ -1256,6 +1269,29 @@ public static class ScientWindows {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  public static void Quit(IntPtr window, uint pid) {
+    uint owner;
+    GetWindowThreadProcessId(window, out owner);
+    if (owner != pid || !IsWindowVisible(window)) throw new Exception("No owned main window");
+    SetForegroundWindow(window);
+    if (GetForegroundWindow() != window) throw new Exception("Scient is not foreground");
+    const byte control = 0x11, q = 0x51;
+    const uint up = 2;
+    try {
+      keybd_event(control, 0, 0, UIntPtr.Zero);
+      // The Windows shortcut requires repeated keydowns, not just a delay before keyup.
+      for (int i = 0; i < 17 && GetForegroundWindow() == window; i++) {
+        keybd_event(q, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+      }
+    } finally {
+      keybd_event(q, 0, up, UIntPtr.Zero);
+      keybd_event(control, 0, up, UIntPtr.Zero);
+    }
+  }
   public static string List(uint pid) {
     SetProcessDPIAware();
     var rows = new List<string>();
@@ -1690,13 +1726,11 @@ async function qualify(options) {
       };
     } else {
       if (platform === "win32") {
-        // The uninstrumented relaunch receives a normal window close, not a menu Quit.
-        // Only in this disposable profile, opt out of close-to-tray starting at the next launch.
-        await page.evaluate(async () => {
-          await window.desktopBridge.setKeepRunningInBackground(false);
-          if (window.desktopBridge.getKeepRunningInBackground())
-            throw new Error("Close-to-tray opt-out was not saved");
-        });
+        NodeAssert.equal(
+          await page.evaluate(() => window.desktopBridge.getKeepRunningInBackground()),
+          true,
+          "The source must use the default Windows background setting",
+        );
       }
       const trace = NodePath.join(profiles.baseDir, "userdata", "logs", "desktop.trace.ndjson");
       const observation = new AbortController();
@@ -1827,8 +1861,8 @@ async function qualify(options) {
         if (platform === "win32") {
           NodeAssert.equal(
             await relaunched.page.evaluate(() => window.desktopBridge.getKeepRunningInBackground()),
-            false,
-            "The Windows upgrade must preserve the close-to-tray opt-out",
+            true,
+            "The Windows upgrade must preserve the default background setting",
           );
         }
         await requireRestoredWorkspace(relaunched.page, NodePath.basename(project));
@@ -1847,8 +1881,8 @@ async function qualify(options) {
           ...(macDownload && { download: macDownload }),
           ...(platform === "win32" && {
             windowsRelaunch: {
-              backgroundRunning: false,
-              quitMethod: "window-close",
+              backgroundRunning: true,
+              quitMethod: "hold-ctrl-q",
               exitCode: 0,
               backendShutdownConfirmed: true,
             },

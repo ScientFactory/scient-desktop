@@ -331,9 +331,10 @@ tag or release already exists.
    process's window through the operating system, quits it normally, and launches the
    installed target once more the same way to require the same reach for the restored
    project's control and the composer, an unlocked window and the target version.
-   For explicit Windows restarts, the harness turns off background running in the
-   disposable profile for the next launch so closing the restored window quits the app
-   instead of hiding it in the tray. Both quit scenarios keep the default tray setting.
+   Windows keeps its default tray setting. On the disposable runner the harness holds
+   Ctrl+Q with the restored app in front, since closing a window normally hides it.
+   It requires a clean exit, the local backend to stop before the app exits, and a
+   completed shutdown trace for that Quit.
    The disposable Linux runner permits
    unprivileged user namespaces so Chromium's sandbox can start under AppArmor.
    macOS additionally requires signature, Gatekeeper and stapling checks. Windows
