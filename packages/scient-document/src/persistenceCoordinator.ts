@@ -2003,6 +2003,10 @@ export class DocumentPersistenceCoordinator<
             settle();
             this.nextChange = { patches: exact, origin: "external", kind: "external" };
             this.update({
+              // A write can land without an answer, then another edit can reach disk.
+              // If the merge leaves nothing to write, this is our last chance to offer
+              // the version we replaced before update clears the replacement flag.
+              ...(merged.source === disk.source ? this.offerReplaced() : {}),
               baselineSource: disk.source,
               baselineRevision: disk.revision,
               draftSource: merged.source,
