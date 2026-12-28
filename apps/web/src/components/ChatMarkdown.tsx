@@ -113,6 +113,7 @@ import { MarkdownThreadLink, threadLinkOrigins } from "./chat/MarkdownThreadLink
 // SCIENT-FORK:START — a streaming answer is revealed line by line (
 // chat/useStreamingBlockEntrance.ts).
 import { useStreamingBlockEntrance } from "./chat/useStreamingBlockEntrance";
+import { LRUCache } from "../lib/lruCache";
 // SCIENT-FORK:END
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
@@ -413,7 +414,9 @@ export interface ChatMarkdownContextReference {
 
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const NO_EXTENSIONS: MarkdownExtensions = {};
-const shownStreamingIds = new Set<string>();
+// SCIENT-FORK:START — ChatMarkdown only needs recent remounts, not a window's entire history.
+const shownStreamingIds = new LRUCache<boolean>(1_024, 256 * 1024);
+// SCIENT-FORK:END
 
 const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
   document: FileTextIcon,
@@ -3132,10 +3135,14 @@ function ChatMarkdown({
   const [remounted] = useState(
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
   );
+  // SCIENT-FORK:START — only live remounts need to refresh ChatMarkdown's fade history.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {
-    if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
+    if (isStreaming && streamingId !== undefined) {
+      shownStreamingIds.set(streamingId, true, 8 + streamingId.length * 2);
+    }
   }, [isStreaming, streamingId]);
+  // SCIENT-FORK:END
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
   const canSplitStreamingBlocks =

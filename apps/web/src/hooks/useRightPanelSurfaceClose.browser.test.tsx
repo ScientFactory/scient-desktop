@@ -27,6 +27,9 @@ vi.mock("../previewStateStore", () => ({
   setActivePreviewTab: () => {},
   beginPreviewSessionClose: () => {},
   cancelPreviewSessionClose: () => {},
+  // SCIENT-FORK:START
+  onThreadPreviewCleared: () => () => {},
+  // SCIENT-FORK:END
 }));
 vi.mock("../browser/previewRuntime", () => ({ rendersServerTabNatively: () => false }));
 vi.mock("../state/primaryEnvironment", async () => {

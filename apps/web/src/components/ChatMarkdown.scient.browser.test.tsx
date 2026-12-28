@@ -232,6 +232,31 @@ it("tints each matched formula once and shows the selected formula's source", as
   expect(screen.container.querySelector("[data-thread-find-math]")).toBeNull();
 });
 
+it("keeps the fade off on recent remounts but does not retain every previously shown stream", async () => {
+  // Exercise the byte budget without mounting thousands of rows.
+  const suffix = "x".repeat(40_000);
+  const reply = (index: number, text = "Answer") => (
+    <ChatMarkdown
+      key={index}
+      cwd={undefined}
+      text={text}
+      streamingId={`remount-${index}-${suffix}`}
+      isStreaming
+    />
+  );
+  await using screen = await render(reply(0));
+  const fading = () =>
+    screen.container.querySelector(".chat-markdown")?.hasAttribute("data-streaming");
+  expect(fading()).toBe(true);
+  for (let i = 1; i <= 4; i++) await screen.rerender(reply(i));
+  await screen.rerender(reply(3));
+  expect(fading()).toBe(false);
+  await screen.rerender(reply(3, "Answer continues"));
+  expect(fading()).toBe(true);
+  await screen.rerender(reply(0));
+  expect(fading()).toBe(true);
+});
+
 function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }

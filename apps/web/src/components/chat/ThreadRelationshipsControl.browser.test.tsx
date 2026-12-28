@@ -98,10 +98,9 @@ vi.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,
   useLinkedEnvironments: (() => new Map()) as never,
 }));
-vi.mock(import("../../lib/archivedThreadsState"), () => ({
-  useArchivedThreadSnapshots: (() => ({
-    snapshots: [{ environmentId: "environment", snapshot: { threads: state.archivedThreads } }],
-  })) as never,
+// SCIENT-FORK: the panel reads only this thread's archived relationships.
+vi.mock(import("../../scient/chat/useArchivedRelationships"), () => ({
+  useArchivedRelationships: (() => state.archivedThreads) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: (() => async () =>
