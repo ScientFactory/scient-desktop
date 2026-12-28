@@ -169,6 +169,7 @@ import * as WhatsAppServiceLive from "./scient/whatsapp/WhatsAppServiceLive.ts";
 // SCIENT-FORK:END
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
+import * as SavedTabs from "./scient/browser/SavedTabs.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -725,7 +726,8 @@ const layerTerminal = TerminalManager.layer(
 const OwnedLocalEndpointRegistryLive = OwnedLocalEndpoints.layer;
 const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(PreviewTunnel.layer),
-  Layer.provideMerge(PreviewManager.layer),
+  // SCIENT-FORK: a restart keeps each conversation's browser tabs.
+  Layer.provideMerge(PreviewManager.layer.pipe(Layer.provide(SavedTabs.layer))),
   Layer.provideMerge(layerPortScanner),
 );
 
@@ -1326,6 +1328,8 @@ export const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     ServerBrowser.layer.pipe(
       Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
+      // SCIENT-FORK: a restart keeps each conversation's browser tabs.
+      Layer.provide(SavedTabs.layer),
     ),
   ),
   Layer.provide(PreviewBrowser.layer),
