@@ -62,36 +62,74 @@ it("Escape in the search field forgets the search and returns to the text", asyn
   await vi.waitFor(() => expect(visual.source).toContain("x"));
 });
 
-it.each(["Backspace", "Delete"])(
-  "%s removes a source box an arrow key selected, as its Delete button does",
-  async (key) => {
-    const original = doc("\\section{Boxes}\nBefore the box.\n\n\\mystery{*}\n\nAfter the box.");
-    await using visual = await mount(original);
-    const { editor } = visual;
-    caretAfter(editor, key === "Backspace" ? "Before the box." : "");
-    if (key === "Delete") {
-      let after = -1;
-      editor.state.doc.forEach((node, offset) => {
-        if (node.textContent === "After the box.") after = offset + 1;
-      });
-      editor.view.dispatch(
-        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, after)),
-      );
-    }
-    await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
-    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-    // A held key never deletes it.
-    editor.view.dom.dispatchEvent(
-      new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+it.each([
+  ["Backspace", String.raw`\mystery{*}`],
+  ["Delete", String.raw`\mystery{*}`],
+  ["Backspace", String.raw`\verb|sample| \mystery{*}`],
+  ["Delete", String.raw`\verb|sample| \mystery{*}`],
+])("%s removes an ordinary source box containing %s", async (key, raw) => {
+  const original = doc(`\\section{Boxes}\nBefore the box.\n\n${raw}\n\nAfter the box.`);
+  await using visual = await mount(original);
+  const { editor } = visual;
+  caretAfter(editor, key === "Backspace" ? "Before the box." : "");
+  if (key === "Delete") {
+    let after = -1;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.textContent === "After the box.") after = offset + 1;
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, after)),
     );
+  }
+  await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  // A held key never deletes it.
+  editor.view.dom.dispatchEvent(
+    new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+  );
+  expect(visual.source).toBe(original);
+  await userEvent.keyboard(`{${key}}`);
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace(raw, "")));
+  expect(editor.state.doc.textContent).not.toContain("mystery");
+  editor.commands.undo();
+  await vi.waitFor(() => expect(visual.source).toBe(original));
+});
+
+it("protects a saved verbatim block from deletion and opens its exact location in Source", async () => {
+  const saved = String.raw`\begin{SaveVerbatim}{sample}
+\begin{itemize}
+\end{SaveVerbatim}`;
+  const original = doc(`Before.\n\n${saved}\n\nAfter.`, "\\usepackage{fancyvrb}\n");
+  const onOpenSourceAt = vi.fn();
+  await using visual = await mountVisual("browser-experience", original, { onOpenSourceAt });
+  const { editor } = visual;
+  caretAfter(editor, "Before.");
+  await userEvent.keyboard("{ArrowDown}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  expect(editor.state.selection).toMatchObject({
+    node: {
+      type: { name: "latexRawBlock" },
+      attrs: { raw: saved },
+    },
+  });
+  for (const key of ["{Backspace}", "{Delete}"]) {
+    await userEvent.keyboard(key);
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
     expect(visual.source).toBe(original);
-    await userEvent.keyboard(`{${key}}`);
-    await vi.waitFor(() => expect(visual.source).toBe(original.replace("\\mystery{*}", "")));
-    expect(editor.state.doc.textContent).not.toContain("mystery");
-    editor.commands.undo();
-    await vi.waitFor(() => expect(visual.source).toBe(original));
-  },
-);
+  }
+  expect(visual.container.textContent).toContain("This edit is unavailable in Visual");
+  await page.getByRole("button", { name: "Select this LaTeX block" }).click();
+  await page.getByRole("button", { name: "View LaTeX", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
+  await expect.element(field).toHaveValue(saved);
+  await expect.element(field).toHaveAttribute("readonly");
+  await page
+    .getByRole("dialog", { name: "View LaTeX" })
+    .getByRole("button", { name: "Open Source", exact: true })
+    .click();
+  expect(onOpenSourceAt).toHaveBeenCalledWith(original.indexOf(saved));
+  expect(visual.source).toBe(original);
+});
 
 it.each([
   ["Backspace", "table", TABLE],
@@ -151,28 +189,6 @@ it("a click in a paragraph after selecting table cells puts the caret there", as
     expect(label.element().getBoundingClientRect().right).toBeLessThanOrEqual(
       footer.element().getBoundingClientRect().right,
     );
-  }
-});
-
-it("keeps a saved verbatim block read-only under keyboard deletion", async () => {
-  const original = doc(
-    "Before.\n\n\\begin{SaveVerbatim}{sample}\nAlpha\n\\end{SaveVerbatim}\n\nAfter.",
-  );
-  await using visual = await mount(original);
-  const { editor } = visual;
-  caretAfter(editor, "Before.");
-  await userEvent.keyboard("{ArrowDown}");
-  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-  expect(editor.state.selection).toMatchObject({
-    node: {
-      type: { name: "latexRawBlock" },
-      attrs: { raw: expect.stringContaining("\\begin{SaveVerbatim}") },
-    },
-  });
-  for (const key of ["{Backspace}", "{Delete}"]) {
-    await userEvent.keyboard(key);
-    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-    expect(visual.source).toBe(original);
   }
 });
 

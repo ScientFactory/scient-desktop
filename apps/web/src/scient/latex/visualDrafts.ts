@@ -341,10 +341,8 @@ function movedRevision(revisions: string, path: string, revision: string): strin
 }
 
 /**
- * The author gave up `discarded`, their draft of `path`, for the file's version at `revision`.
- * Visual's records of it go, whether or not Visual is open: `projects` starts the key of each
- * project here. Drafts of other files in the same record stay, and so does any other text. A
- * whole book stored as one text stays too: one file cannot be taken out of it.
+ * Drop only the rejected file across projects with this prefix. Split a whole book
+ * only when this window still owns its exact per-file checkpoint.
  */
 export function discardFileDraft(
   projects: string,
@@ -397,15 +395,20 @@ export function discardFileDraft(
       const stored = decodeDraft(read);
       // This window's own record may still say what was typed a moment before.
       const own = read === owned?.identity;
-      const left = without(stored, root, own);
-      if (left === stored) continue;
+      // A short book may have been encoded as one text to save space. Use
+      // its physical sources only while the stored identity is still ours.
+      const original = own ? owned.checkpoint.draft : stored;
+      const left = without(original, root, own);
+      if (left === original) continue;
       const identity = left && encodeDraft(left);
       if (localStorage.getItem(slot) !== read) continue;
       if (identity === null) removePersisted(key);
       else localStorage.setItem(slot, identity);
-      if (own && left && identity)
+      if (own && left && identity) {
         rememberWritten(key, identity, { source: null, draft: left }, left);
-      else written.delete(key);
+        // A queued edit allowed to replace the original can replace its remaining files.
+        if (superseded.get(key) === read) superseded.set(key, identity);
+      } else written.delete(key);
     } catch {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
     }

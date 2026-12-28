@@ -42,6 +42,7 @@ import {
   latexWithoutComments,
   latexPreambleEnd,
   latexDocumentBoundary,
+  latexSavedVerbatimEnd,
   maskLatexSource,
   composeLatexSourcePatches,
   latexCommentRanges as sourceCommentRanges,
@@ -3402,6 +3403,8 @@ export function parseStructuredMathEnvironment(source: string): string | null {
 
 function matchingEnvironmentEnd(source: string, from: number, depth = 0): number | null {
   if (depth > 64) return null;
+  const savedVerbatim = latexSavedVerbatimEnd(source, from);
+  if (savedVerbatim !== undefined) return savedVerbatim;
   const opening = /^\\begin\{([^}]+)\}/u.exec(source.slice(from));
   if (!opening) return null;
   const name = opening[1]!;
@@ -3429,10 +3432,12 @@ function matchingEnvironmentEnd(source: string, from: number, depth = 0): number
       if (newline < 0) return null;
       cursor = newline;
     } else if (source.startsWith(closing, cursor)) return cursor + closing.length;
-    else if (source.startsWith("\\begin{", cursor)) {
-      const end = matchingEnvironmentEnd(source, cursor, depth + 1);
+    else if (source.startsWith("\\begin", cursor)) {
+      const end = source.startsWith("\\begin{", cursor)
+        ? matchingEnvironmentEnd(source, cursor, depth + 1)
+        : latexSavedVerbatimEnd(source, cursor);
       if (end === null) return null;
-      cursor = end - 1;
+      cursor = end === undefined ? cursor + 1 : end - 1;
     } else if (source[cursor] === "\\") cursor++;
   }
   return null;
@@ -3517,6 +3522,8 @@ function nextBlockEnd(
     const end = body.indexOf("\n", from);
     return end < 0 ? body.length : end;
   }
+  const savedVerbatim = latexSavedVerbatimEnd(body, from);
+  if (savedVerbatim !== undefined) return savedVerbatim;
   const declarations = latexContentDeclarations(body.slice(from));
   if (declarations.from > 0 && Object.keys(declarations.style).length > 0) {
     const end = findDelimiter(body, "\\end{document}", from);
@@ -3671,6 +3678,8 @@ function nextBlockEnd(
       }
       if (/^\r?\n[\t ]*\r?\n/u.test(body.slice(index))) return index;
       if (body[index] === "\\" && latexHeadingSource(body, index)) return index;
+      if (body.startsWith("\\begin", index) && latexSavedVerbatimEnd(body, index) !== undefined)
+        return index;
       const structure =
         /^\\(?:begin\{|\[|maketitle\b|tableofcontents\b|newpage\b|clearpage\b|par\b|smallskip\b|medskip\b|bigskip\b|vfill\b|addcontentsline\b|(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\{)/u.exec(
           body.slice(index),

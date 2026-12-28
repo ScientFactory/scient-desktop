@@ -23,6 +23,7 @@ type VisualOptions = {
   disabled?: boolean;
   projectIncomplete?: boolean;
   captureFinish?: boolean;
+  onOpenSourceAt?: (offset: number) => void;
   renderEmptyFirst?: boolean;
   readiness?: "waitFor" | "typing";
   /** The reader controls stand in a header, as in the app, and the footer states the caret's place. */
@@ -64,6 +65,7 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
         {...(options.captureFinish && { registerFinishEditing })}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
+        {...(options.onOpenSourceAt && { onOpenSourceAt: options.onOpenSourceAt })}
         onEdit={(request) => {
           const result = owner.edit(request);
           if (result.accepted) replaceSource(result.snapshot.source, true);

@@ -758,42 +758,58 @@ describe("retiring the project's recovery copy", () => {
   });
 
   // regression: the choice was skipped while another file was unsaved, and never made up for
-  it("forgets a draft given up while another file is unsaved, and keeps that file's", async () => {
-    await using fixture = await setup();
-    setAlphaAndBeta();
-    const [root, chapter] = [acquire(path), acquire("chapter.tex")];
-    await mount(
-      fixture,
-      <>
-        <Surface lease={root} />
-        <FileRecovery lease={root} />
-      </>,
-    );
-    await settle(20);
-    for (const word of ["alpha.", "beta."])
-      await act(async () => {
-        const edit = replaceVisualText(visual.props!.source, word, `${word} MINE`);
-        visual.props!.projectRecovery!.checkpoint(expectAccepted(edit).snapshot);
+  it.each(["per file", "whole book", "queued edit"])(
+    "drops only the rejected file and keeps checkpointing the other chapter (%s)",
+    async (mode) => {
+      await using fixture = await setup();
+      setAlphaAndBeta();
+      if (mode === "whole book") disk.set("long.tex", { source: "Short.", revision: "l1" });
+      const [root, chapter] = [acquire(path), acquire("chapter.tex")];
+      await mount(
+        fixture,
+        <>
+          <Surface lease={root} />
+          <FileRecovery lease={root} />
+        </>,
+      );
+      await settle(20);
+      const editVisual = (from: string, to: string) =>
+        act(async () => {
+          const edit = replaceVisualText(visual.props!.source, from, to);
+          visual.props!.projectRecovery!.checkpoint(expectAccepted(edit).snapshot);
+        });
+      for (const word of ["alpha.", "beta."]) {
+        await editVisual(word, `${word} MINE`);
         expect(flushVisualDraft(KEY)).toBe(true);
-      });
-    const theirs = disk.get(path)!.source.replace("alpha.", "alpha. THEIRS");
-    disk.set(path, { source: theirs, revision: "outside" });
-    await act(async () => expect(await root.flushNow({ stopOnConflict: true })).toBe(false));
-    await act(async () => expect(await root.resolveWithDisk("outside")).toBe(true));
-    await settle(20);
-    expect(chapter.getSnapshot().pending).toBe(true);
-    const offered = () => {
-      const { source, projectRecovery: project } = visual.props!;
-      return readStartupRecovery(KEY, { source, project }).recovery;
-    };
-    expect(localStorage.getItem(SLOT)).toContain("beta. MINE");
-    expect(localStorage.getItem(SLOT)).not.toContain("alpha. MINE");
-    expect(offered()).toBeNull();
-    await act(() => save(chapter));
-    await settle(20);
-    expect(localStorage.getItem(SLOT)).toBeNull();
-    expect(offered()).toBeNull();
-  });
+      }
+      expect(typeof readPersistedVisualDraft(KEY)?.source === "string").toBe(mode === "whole book");
+      const queued = mode === "queued edit";
+      if (queued) await editVisual("beta. MINE", "beta. MINE queued");
+      const theirs = disk.get(path)!.source.replace("alpha.", "alpha. THEIRS");
+      disk.set(path, { source: theirs, revision: "outside" });
+      await act(async () => expect(await root.flushNow({ stopOnConflict: true })).toBe(false));
+      await act(async () => expect(await root.resolveWithDisk("outside")).toBe(true));
+      await settle(20);
+      expect(chapter.getSnapshot().pending).toBe(true);
+      const offered = () => {
+        const { source, projectRecovery: project } = visual.props!;
+        return readStartupRecovery(KEY, { source, project }).recovery;
+      };
+      expect(flushVisualDraft(KEY)).toBe(true);
+      const kept = queued ? "beta. MINE queued" : "beta. MINE";
+      expect(localStorage.getItem(SLOT)).toContain(kept);
+      expect(localStorage.getItem(SLOT)).not.toContain("alpha. MINE");
+      expect(offered()).toBeNull();
+      await editVisual(kept, "beta. NEXT");
+      expect(flushVisualDraft(KEY)).toBe(true);
+      expect(localStorage.getItem(SLOT)).toContain("beta. NEXT");
+      expect(localStorage.getItem(SLOT)).not.toContain("alpha. MINE");
+      await act(() => save(chapter));
+      await settle(20);
+      expect(localStorage.getItem(SLOT)).toBeNull();
+      expect(offered()).toBeNull();
+    },
+  );
 
   it("clears a stored copy that equals a file with nothing unsaved", async () => {
     await using fixture = await setup();

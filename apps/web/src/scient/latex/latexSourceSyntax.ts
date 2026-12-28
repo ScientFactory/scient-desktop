@@ -9,6 +9,7 @@ export {
   latexSourceArgument,
   latexSourceCommands,
   latexLexicalFacts,
+  latexSavedVerbatimEnd,
   latexCommentRanges,
   maskLatexSource,
   latexWithoutComments,
