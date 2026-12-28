@@ -1,6 +1,7 @@
 // SCIENT-FORK:START — shared interface typography preference.
 import type { InterfaceFontWeight } from "@t3tools/contracts/settings";
 import { InterfaceFontWeightSelect } from "../../scient/typography/InterfaceFontWeightSelect";
+import { WidestSelectValue } from "../../scient/typography/WidestSelectValue";
 // SCIENT-FORK:END
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -34,7 +35,7 @@ import {
 import { AdvancedSettings } from "./AdvancedSettings";
 import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./SettingsFontPreviews";
 import { discoverInstalledFonts, FontFamilyPicker, useFontEnumeration } from "./FontFamilyPicker";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { Switch } from "../ui/switch";
 import {
   SettingResetButton,
@@ -508,7 +509,7 @@ function FontFamilySettingsRow({
     fontEnumeration.status === "granted" ? (
       <FontFamilyPicker
         ariaLabel={gt`${{ title }} family`}
-        triggerWidth={weight ? "content" : "default"}
+        triggerWidth={weight ? "fluid" : "default"}
         defaultFamily={defaultFamily}
         defaultPreviewFontFamily={defaultPreviewFontFamily}
         defaultOptionLabel={defaultOptionLabel}
@@ -574,13 +575,13 @@ function FontFamilySettingsRow({
     <div
       className={
         weight
-          ? "flex w-full min-w-0 items-center gap-1.5 sm:w-auto"
-          : "flex w-full items-center gap-2 sm:w-auto"
+          ? "flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:flex-wrap"
+          : "flex w-full items-center gap-2 sm:w-auto sm:flex-wrap"
       }
     >
       <div
         className={
-          weight ? "min-w-0 flex-1 sm:w-32 sm:flex-none" : "min-w-0 flex-1 sm:w-44 sm:flex-none"
+          weight ? "min-w-0 flex-1 sm:w-48 sm:flex-initial" : "min-w-0 flex-1 sm:w-44 sm:flex-none"
         }
       >
         {familyControl}
@@ -595,13 +596,22 @@ function FontFamilySettingsRow({
           }
         }}
       >
+        {/* SCIENT-FORK:START — the size list is as wide as its longest option. */}
         <SelectTrigger
           size="sm"
-          className={weight ? "w-18 min-w-0 shrink-0" : "w-22 shrink-0"}
+          // Three lists share this row, so they drop the minimum width a settings row gives its lists.
+          className={weight ? "w-auto min-w-0! shrink-0" : "w-auto shrink-0"}
           aria-label={size.label}
         >
-          <SelectValue>{size.value} px</SelectValue>
+          <WidestSelectValue
+            value={`${size.value} px`}
+            options={Array.from(
+              { length: size.max - size.min + 1 },
+              (_, index) => `${size.min + index} px`,
+            )}
+          />
         </SelectTrigger>
+        {/* SCIENT-FORK:END */}
         <SelectPopup align="end" alignItemWithTrigger={false}>
           {Array.from({ length: size.max - size.min + 1 }, (_, index) => size.min + index).map(
             (px) => (
