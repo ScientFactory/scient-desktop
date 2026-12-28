@@ -1,10 +1,13 @@
 import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
+// SCIENT-FORK: Draft previews also include file, PDF, Office and compute quotes.
+import { composerCitationsToPlainText } from "@t3tools/shared/composerCitations";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
 
 export interface ComposerContextReference {
@@ -37,6 +40,20 @@ export function collectInlineContextIds(prompt: string): string[] {
 
 export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
+}
+
+/** The first line of an unsent prompt, with its chips as plain text; empty without any text. */
+export function draftPromptPreview(
+  prompt: string,
+  labelFor: Parameters<typeof replaceComposerContextReferences>[1],
+): string {
+  return (
+    composerCitationsToPlainText(
+      composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor)),
+    )
+      .trim()
+      .split("\n", 1)[0] ?? ""
+  );
 }
 
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;

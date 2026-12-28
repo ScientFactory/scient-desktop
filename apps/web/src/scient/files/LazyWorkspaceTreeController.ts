@@ -264,6 +264,20 @@ export class LazyWorkspaceTreeController {
    * directories. Unlike ensurePath, this does not change normal expansion;
    * the tree's temporary search projection decides what to reveal.
    */
+  async openSearchDirectory(directory: string): Promise<void> {
+    await this.primePaths([directory]);
+    // Search expands ancestors of every result. Only follow a branch the user opened.
+    for (let depth = 0; depth <= 16 && !this.#destroyed && this.#model.isSearchOpen(); depth++) {
+      if (this.#entries.get(directory)?.kind !== "directory" || !(await this.load(directory)))
+        return;
+      const children = this.#branches.get(directory)?.children;
+      if (children?.size !== 1) return;
+      const child = children.values().next().value;
+      if (!child) return;
+      directory = child;
+    }
+  }
+
   async primePaths(relativePaths: readonly string[]): Promise<void> {
     if (!(await this.load(""))) return;
 
@@ -542,7 +556,7 @@ export class LazyWorkspaceTreeController {
   }
 
   #loadExpandedBranches(): void {
-    if (this.#destroyed || this.#refreshing) return;
+    if (this.#destroyed || this.#refreshing || this.#model.isSearchOpen()) return;
     for (const relativePath of this.#unloadedDirectories) {
       const entry = this.#entries.get(relativePath);
       if (entry?.kind !== "directory") {

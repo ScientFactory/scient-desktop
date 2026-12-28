@@ -34,6 +34,7 @@ interface Props {
   home?: ReactNode;
   onShowHistory?: () => void;
   // SCIENT-FORK:END
+  openDisabled: boolean;
 }
 
 export function PreviewEmptyState({
@@ -47,6 +48,7 @@ export function PreviewEmptyState({
   onOpenUrl,
   home,
   onShowHistory,
+  openDisabled,
 }: Props) {
   const [showOtherServers, setShowOtherServers] = useState(false);
   const servers = useDiscoveredLocalServers({
@@ -110,6 +112,7 @@ export function PreviewEmptyState({
             <div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
               {groups.relevant.map((server) => (
                 <PreviewLocalServerCard
+                  disabled={openDisabled}
                   key={`${server.host}:${server.port}`}
                   threadRef={threadRef}
                   server={server}
@@ -140,6 +143,7 @@ export function PreviewEmptyState({
                   key={entry.url}
                   threadRef={threadRef}
                   entry={entry}
+                  disabled={openDisabled}
                   onOpen={() => onOpenUrl(entry.url)}
                   onRemove={() => onRemoveRecent(entry.url)}
                 />
@@ -169,6 +173,7 @@ export function PreviewEmptyState({
                 <div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
                   {otherServers.map((server) => (
                     <PreviewLocalServerCard
+                      disabled={openDisabled}
                       key={`${server.host}:${server.port}`}
                       threadRef={threadRef}
                       server={server}

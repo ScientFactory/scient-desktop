@@ -110,6 +110,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         workflowRun: _workflowRun,
         githubRuns: _githubRuns, // SCIENT-FORK: watches stay with their owner.
         handoff: _handoff,
+        movedFrom: _movedFrom,
         movedSubagentBranches: _movedSubagentBranches,
         // The source's rewind is not the fork's to wait on.
         rollbackRequestId: _rollbackRequestId,

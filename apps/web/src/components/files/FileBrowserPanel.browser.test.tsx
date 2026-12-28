@@ -321,6 +321,42 @@ describe("FileBrowserPanel", () => {
     }
   });
 
+  // SCIENT-FORK:START — exercise the upstream search case through Scient’s lazy workspace tree.
+  it("lists a folder opened during search, with its unlisted ancestors and only child", async () => {
+    setup();
+    files.directories = {
+      "": [entry("packages", "directory")],
+      packages: [entry("packages/app", "directory")],
+      "packages/app": [entry("packages/app/dist", "directory")],
+      "packages/app/dist": [entry("packages/app/dist/assets", "directory")],
+      "packages/app/dist/assets": [],
+    };
+    await using screen = await renderPanel({ cwd: "/repo-open-in-search" });
+    files.searchEntries = [{ path: "packages/app/dist", kind: "directory", ignored: true }];
+    await screen.search("dist");
+    const folder = "packages/app/dist/";
+    const listed = () =>
+      files.listDirectory.mock.calls.map(([{ input }]) => input.relativeDirectory);
+    await vi.waitFor(() => expect(treeRow(screen.container, folder)?.ariaExpanded).toBe("true"));
+    treeRow(screen.container, folder)!.click();
+    await vi.waitFor(() => expect(treeRow(screen.container, folder)?.ariaExpanded).toBe("false"));
+    expect(listed()).not.toContain("packages/app/dist");
+    treeRow(screen.container, folder)!.click();
+    await vi.waitFor(() =>
+      expect(listed()).toEqual(
+        expect.arrayContaining(["packages", "packages/app", "packages/app/dist"]),
+      ),
+    );
+    files.searchEntries = [
+      ...files.searchEntries,
+      { path: "packages/app/dist/assets", kind: "directory", ignored: true },
+    ];
+    await screen.rerender();
+    await vi.waitFor(() => expect(listed()).toContain("packages/app/dist/assets"));
+    expect(screen.searchInput().value).toBe("dist");
+  });
+  // SCIENT-FORK:END
+
   const LARGE_FOLDER_SIZE = 50_000;
   // Out of sort order, because inserting in order hides the cost of each insert.
   const largeFolder = () =>

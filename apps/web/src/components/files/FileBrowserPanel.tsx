@@ -783,17 +783,24 @@ export default function FileBrowserPanel({
             ) {
               return;
             }
+            const row = event.nativeEvent
+              .composedPath()
+              .find((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
+            const path = row instanceof HTMLElement ? row.getAttribute("data-item-path") : null;
+            if (!path) return;
+            if (path.endsWith("/")) {
+              const item = model.getItem(path);
+              if (model.isSearchOpen() && item && "isExpanded" in item && !item.isExpanded()) {
+                const directory = path.slice(0, -1);
+                const tree = treeControllerRef.current;
+                if (tree) void tree.openSearchDirectory(directory);
+              }
+              return;
+            }
             // Pierre emits no change for its sole selected row; read before the click to avoid double opens.
             const selected = model.getSelectedPaths();
-            const path = selected.length === 1 ? selected[0] : undefined;
-            if (!path || entryKindsRef.current.get(path) !== "file") return;
-            const clickedSelectedRow = event.nativeEvent
-              .composedPath()
-              .some(
-                (node) =>
-                  node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
-              );
-            if (!clickedSelectedRow) return;
+            if (selected.length !== 1 || selected[0] !== path) return;
+            if (entryKindsRef.current.get(path) !== "file") return;
             treeSelectionPathRef.current = path;
             onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}

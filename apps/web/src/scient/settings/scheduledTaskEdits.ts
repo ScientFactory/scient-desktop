@@ -44,7 +44,6 @@ const DESTINATION_GROUP: ScheduledTaskDraftGroups<DraftState> = [
   [
     "projectId",
     "threadId",
-    "savedThreadId",
     "threadMode",
     "workspaceMode",
     "baseRef",
