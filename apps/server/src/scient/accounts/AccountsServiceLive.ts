@@ -1,6 +1,7 @@
 import type { SignInFactor } from "./signInCodes.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
+import * as Context from "effect/Context";
 import * as Equal from "effect/Equal";
 import {
   type AccountCodeNotice,
@@ -85,6 +86,7 @@ import {
   fail,
   privateKeyId,
   SPEECH_KEY_OUTSIDE_PROJECT,
+  laterThan,
   typedDigest,
   type AccountKeyConsumer,
   type AccountSessionScope,
@@ -122,12 +124,17 @@ import { onSignOutSites, signedOutOfSite, withoutSignOuts, withSignOut } from ".
 import { keyNeedId, withNeedsYouSettled } from "./needsYou.ts";
 import {
   pinBinds,
+  PINNED_ELSEWHERE,
+  pinInUse,
   pinRefusal,
   taskPinIn,
   readTaskPins,
+  shownTaskPins,
   UNKNOWN_RUN,
   UNKNOWN_RUN_REFUSAL,
   UNREADABLE_PIN,
+  WAY_GONE,
+  withPinsMoved,
 } from "./taskPinRules.ts";
 import { clientProfile, issueJar, issueUnit, withSendLog, withShared } from "./sendLog.ts";
 import { capturedCredentialAnalytics, keyCredential } from "./accountCredentialAnalytics.ts";
@@ -228,6 +235,7 @@ import {
   sameLoginKey,
   type LoginKey,
 } from "@t3tools/shared/scientLoginIdentity";
+import { sameSets, setsTouched, withSorting } from "@t3tools/shared/scientAccountIdentity";
 import type { CustomModelAccountResolver } from "../../customModels.ts";
 
 const missing = () => fail("not-found", "The account no longer exists.");
@@ -640,11 +648,6 @@ const withProfileVersions = (
   });
   return changed ? { ...next, profiles } : next;
 };
-/** A row's `updatedAt` only moves forward, so two edits in one millisecond still differ. */
-const laterThan = (previous: string, at: string) =>
-  Date.parse(at) > Date.parse(previous)
-    ? at
-    : DateTime.formatIso(DateTime.makeUnsafe(Date.parse(previous) + 1));
 const APPROVAL_WAIT_MS = 10 * 60_000;
 const CARDS_KEPT = 500;
 const FALLBACK_GAP_MS = 24 * 60 * 60_000;
@@ -656,6 +659,11 @@ const RESERVE_FOR_MS = 15 * 60_000;
 const FACTOR_KEPT_MS = 7 * 24 * 60 * 60_000;
 const PENDING_LOOK_GAP = Duration.minutes(1);
 const ATTEMPTS_KEPT = 500;
+
+/** The task this fiber is editing (`withTaskEdit`). */
+const EditingTask = Context.Reference<string | undefined>("t3/scient/accounts/EditingTask", {
+  defaultValue: () => undefined,
+});
 
 /** An imported entry as the login it names: its site (its port included) and tenant address. */
 const importedLogin = (entry: { site: string; username: string; loginUrl: string }) => ({
@@ -867,13 +875,15 @@ export const layer = Layer.effect(
       string,
       { until: number; values: Map<string, Redacted.Redacted<string>> }
     >();
-    const conversationGrants = new Set<string>();
-    const grantKey = (threadId: string, target: AccountTarget) =>
+    /** The conversations the person approved, per login or profile. */
+    const conversationGrants = new Map<string, Set<string>>();
+    const grantKey = (target: AccountTarget) =>
       JSON.stringify([
-        threadId,
         target.type,
         target.type === "account" ? target.accountId : target.profileId,
       ]);
+    const grantedIn = (threadId: string, target: AccountTarget) =>
+      conversationGrants.get(grantKey(target))?.has(threadId) === true;
     const handoffs = new Map<string, AccountHandoff>();
     const attempts = new Map<string, AccountSignInAttempt>();
     const signInEnds = new Map<AccountId, AccountSignInEnd>();
@@ -1320,6 +1330,15 @@ export const layer = Layer.effect(
             : clientProfile(profile),
         ),
         ...(state.profileChoices ? { profileChoices: state.profileChoices } : {}),
+        ...(state.accountSets?.length ? { accountSets: state.accountSets } : {}),
+        ...(state.taskPins?.length
+          ? {
+              taskPins: shownTaskPins(
+                state.taskPins,
+                state.accounts.map(({ summary }) => summary),
+              ),
+            }
+          : {}),
         codeSources: state.codeSources ?? { messages: true },
         renewAutomatically: state.renewAutomatically ?? true,
         signInFactors: factorsNow(),
@@ -1685,7 +1704,9 @@ export const layer = Layer.effect(
       const revised = withRevisions(
         state,
         withNeedsYouSettled(
-          withCurrentRefusals(withRemovedInUse(withUnreadableReleased(state, historied))),
+          withCurrentRefusals(
+            withRemovedInUse(withUnreadableReleased(state, withPinsMoved(state, historied))),
+          ),
         ),
       );
       // An escrow whose row is gone goes, unless its token is held for a record that didn't read
@@ -1907,13 +1928,17 @@ export const layer = Layer.effect(
         const row = target.type === "account" ? findAccount(target.accountId)?.summary : undefined;
         return row !== undefined && row.details.kind !== "website" ? undefined : UNREADABLE_PIN;
       }
-      return pin === undefined || !pinBinds(pin, scope.projectId)
-        ? undefined
-        : pinRefusal(
-            pin,
-            target,
-            target.type === "account" ? findAccount(target.accountId)?.summary : undefined,
-          );
+      if (pin === undefined) return undefined;
+      const row = target.type === "account" ? findAccount(target.accountId)?.summary : undefined;
+      if (!pinBinds(pin, scope.projectId))
+        return row !== undefined && row.details.kind !== "website" ? undefined : PINNED_ELSEWHERE;
+      const inUse = pinInUse(pin, {
+        accounts: pin.using ? state.accounts.map(({ summary }) => summary) : [],
+        accountSets: state.accountSets,
+      });
+      if (inUse === undefined)
+        return row !== undefined && row.details.kind !== "website" ? undefined : WAY_GONE;
+      return pinRefusal(inUse, target, row);
     };
     /** `authorizeUse`'s check, for a caller already holding the lock. */
     const useRefusal = (
@@ -1938,8 +1963,7 @@ export const layer = Layer.effect(
               state.agentAccess,
               controls,
               scope,
-              scope.threadId !== undefined &&
-                conversationGrants.has(grantKey(scope.threadId, target)),
+              scope.threadId !== undefined && grantedIn(scope.threadId, target),
             ).decision === "allowed") &&
         (use?.key === undefined || (row !== undefined && keyServesUse(row.summary, use.key))) &&
         (use?.since === undefined || unchangedSince(row, use.since.updatedAt)) &&
@@ -2002,11 +2026,14 @@ export const layer = Layer.effect(
       );
     /** One pin or trigger edit at a time per scheduled task (`withTaskEdit`). */
     const taskEdits = new Map<string, Semaphore.Semaphore>();
-    const withTaskEdit = <A, E, R>(scheduledTaskId: string, effect: Effect.Effect<A, E, R>) => {
-      const lock = taskEdits.get(scheduledTaskId) ?? Semaphore.makeUnsafe(1);
-      taskEdits.set(scheduledTaskId, lock);
-      return lock.withPermits(1)(effect);
-    };
+    const withTaskEdit = <A, E, R>(scheduledTaskId: string, effect: Effect.Effect<A, E, R>) =>
+      Effect.flatMap(EditingTask, (editing) => {
+        // A save made inside an edit of the same task is part of it.
+        if (editing === scheduledTaskId) return effect;
+        const lock = taskEdits.get(scheduledTaskId) ?? Semaphore.makeUnsafe(1);
+        taskEdits.set(scheduledTaskId, lock);
+        return lock.withPermits(1)(Effect.provideService(effect, EditingTask, scheduledTaskId));
+      });
     const destinationLock = (item: string) => {
       let lock = destinationLocks.get(item);
       if (!lock) destinationLocks.set(item, (lock = Semaphore.makeUnsafe(1)));
@@ -2103,7 +2130,9 @@ export const layer = Layer.effect(
         return yield* fail("conflict", "This copy changed. Review it and try again.");
       const next = {
         ...controls,
-        ...(input.access ? { access: input.access, allowedProjects: [] } : {}),
+        ...(input.access
+          ? { access: input.access, allowedProjects: input.allowedProjects ?? [] }
+          : {}),
         ...(input.scope ? { scope: input.scope } : {}),
       };
       if (input.target.type === "account") {
@@ -2128,7 +2157,12 @@ export const layer = Layer.effect(
               ...(input.visibility ? { visibility: input.visibility } : {}),
             },
       );
+      // Off ends the approvals conversations were given: Ask after it asks them again.
+      if (input.access === "off") conversationGrants.delete(grantKey(input.target));
       yield* denyRevoked;
+      const written =
+        input.target.type === "account" ? findAccount(input.target.accountId) : undefined;
+      return written === undefined ? {} : { updatedAt: written.summary.updatedAt };
     });
     /** An agent's change, with its chat, for the person to see (AMENDMENTS 56). */
     const appendChange = Effect.fn("AccountsService.appendChange")(function* (
@@ -2924,6 +2958,14 @@ export const layer = Layer.effect(
             copies: actual.filter((source) => source.type !== "scient"),
             ...(input.details.kind === "api-key" && !isSpeech && Redacted.value(value).length > 4
               ? { hint: Redacted.value(value).slice(-4) }
+              : {}),
+            // Another key in its place may be anyone's, and its hint alone can't always say so.
+            ...(input.details.kind === "api-key"
+              ? unchanged
+                ? old?.changedAt === undefined
+                  ? {}
+                  : { changedAt: old.changedAt }
+                : { changedAt: timestamp }
               : {}),
             ...(field === "recovery"
               ? {
@@ -6121,6 +6163,17 @@ export const layer = Layer.effect(
           }),
         ),
       ),
+      sort: Effect.fn("AccountsService.sort")((input) =>
+        locked(
+          Effect.suspend(() => {
+            const { accountSets = [], ...rest } = state;
+            if (!sameSets(setsTouched(accountSets, input), input.was))
+              return fail("conflict", "These were sorted again since. Nothing was changed.");
+            const next = withSorting(accountSets, input);
+            return commit(next.length === 0 ? rest : { ...rest, accountSets: next });
+          }),
+        ),
+      ),
       // Unreadable, renewal only looks.
       renewAutomatically: locked(Effect.sync(() => state.renewAutomatically ?? true)).pipe(
         Effect.orElseSucceed(() => false),
@@ -6199,7 +6252,7 @@ export const layer = Layer.effect(
                       state.agentAccess,
                       controls,
                       scope,
-                      conversationGrants.has(grantKey(scope.threadId, target)),
+                      grantedIn(scope.threadId, target),
                     ).decision !== "allowed" ||
                     pinnedRefusal(scope, target) !== undefined
                   )
@@ -7494,30 +7547,40 @@ export const layer = Layer.effect(
         return yield* locked(Effect.sync(() => taskPinIn(state.taskPins, scheduledTaskId)));
       }),
       updateTaskPin: Effect.fn("AccountsService.updateTaskPin")((scheduledTaskId, update, opts) =>
-        locked(
-          Effect.gen(function* () {
-            const read = readTaskPins(state.taskPins);
-            const current = read.pins.find((pin) => pin.scheduledTaskId === scheduledTaskId);
-            const unreadable = read.unreadable.some(
-              (pin) => pin.scheduledTaskId === scheduledTaskId,
-            );
-            const next = update(current);
-            const drop = unreadable && (next !== undefined || opts?.dropUnreadable === true);
-            if (next === current && !drop) return;
-            // Every other stored entry stays as it is, an unreadable one included.
-            const others = (state.taskPins ?? []).filter(
-              (entry) =>
-                !(
-                  typeof entry === "object" &&
-                  entry !== null &&
-                  (entry as { scheduledTaskId?: unknown }).scheduledTaskId === scheduledTaskId
-                ),
-            );
-            yield* commit(
-              { ...state, taskPins: next === undefined ? others : [...others, next] },
-              true,
-            );
-          }),
+        // Never onto the pin a save of its task holds, in between.
+        withTaskEdit(
+          scheduledTaskId,
+          locked(
+            Effect.gen(function* () {
+              const read = readTaskPins(state.taskPins);
+              const current = read.pins.find((pin) => pin.scheduledTaskId === scheduledTaskId);
+              const unreadable = read.unreadable.some(
+                (pin) => pin.scheduledTaskId === scheduledTaskId,
+              );
+              const next = update(current);
+              const drop = unreadable && (next !== undefined || opts?.dropUnreadable === true);
+              if (next === current && !drop) return;
+              // Every other stored entry stays as it is, an unreadable one included.
+              const others = (state.taskPins ?? []).filter(
+                (entry) =>
+                  !(
+                    typeof entry === "object" &&
+                    entry !== null &&
+                    (entry as { scheduledTaskId?: unknown }).scheduledTaskId === scheduledTaskId
+                  ),
+              );
+              yield* commit(
+                {
+                  ...state,
+                  taskPins:
+                    next === undefined
+                      ? others
+                      : [...others, next === "held" ? { scheduledTaskId } : next],
+                },
+                true,
+              );
+            }),
+          ),
         ),
       ),
       mainWithdrawn: Effect.fn("AccountsService.mainWithdrawn")((sites) =>
@@ -8152,7 +8215,7 @@ export const layer = Layer.effect(
                   state.agentAccess,
                   controls,
                   scope,
-                  conversationGrants.has(grantKey(scope.threadId, target)),
+                  grantedIn(scope.threadId, target),
                 )
               : ({ decision: "denied", reason: "off" } as const);
           }),
@@ -8554,7 +8617,12 @@ export const layer = Layer.effect(
               after &&
               authorizationDecision(state.agentAccess, after, entry.scope).decision !== "denied"
             )
-              conversationGrants.add(grantKey(entry.scope.threadId, entry.approval.target));
+              conversationGrants.set(
+                grantKey(entry.approval.target),
+                new Set(conversationGrants.get(grantKey(entry.approval.target))).add(
+                  entry.scope.threadId,
+                ),
+              );
             yield* Deferred.succeed(entry.answer, decision);
           }),
         ),
@@ -9792,7 +9860,7 @@ export const layer = Layer.effect(
                         state.agentAccess,
                         controls,
                         scope,
-                        conversationGrants.has(grantKey(scope.threadId, target)),
+                        grantedIn(scope.threadId, target),
                       );
                 const audit = {
                   target,

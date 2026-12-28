@@ -1,3 +1,4 @@
+import { checkPinnedPage, pinnedPageUrl } from "./pinnedPage.ts";
 import { expect, it } from "@effect/vitest";
 import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -400,9 +401,46 @@ it.effect("a pinned task never tries another Google identity in the same profile
     expect(fake.calls.some(({ input }) => String(input.url).includes("second%40"))).toBe(false);
     expect(fake.calls.some(({ operation }) => operation === "open")).toBe(false);
     const different = browser(() => true, { signOutLink: true, identity: "second@example.com" });
-    const observed = yield* openThrough(service, different, url, true, "task");
-    expect(observed.accountsNote).toContain("couldn't verify the pinned sign-in");
-    expect(observed.accountsNote).not.toContain("second@example.com");
+    const denied = yield* Effect.flip(openThrough(service, different, url, true, "task"));
+    expect(denied.message).toContain("different account");
+    expect(denied.message).not.toContain("second@example.com");
+    const job = { ...scope, scheduledTaskId: "task", unattended: true };
+    const env = EnvironmentId.make("fallback-environment");
+    const direct = (address: string) =>
+      pinnedPageUrl(job, env, profileId, address).pipe(
+        Effect.provideService(AccountsService, service),
+      );
+    expect(yield* direct(url + "?authuser=0")).toBe(url + "?authuser=first%40example.com");
+    for (const other of [
+      "https://docs.google.com.example.org/",
+      "http://docs.google.com/",
+      "https://accounts.google.com/",
+    ])
+      expect(yield* direct(other)).toBe(other);
+    const drive = (identity: string) =>
+      checkPinnedPage(
+        job,
+        env,
+        different.status().tabs![0]!,
+        Effect.succeed({
+          finalUrl: url,
+          title: "Docs",
+          passwordField: false,
+          deniedText: false,
+          identity,
+        }),
+      ).pipe(Effect.provideService(AccountsService, service));
+    expect((yield* Effect.flip(drive("second@example.com"))).message).toContain(
+      "different account",
+    );
+    yield* drive("first@example.com");
+    yield* service.setControls({
+      target: { type: "account", accountId: first.accountId },
+      access: "off",
+    });
+    expect((yield* Effect.flip(drive("first@example.com"))).message).toContain(
+      "no longer available",
+    );
   }).pipe(Effect.scoped),
 );
 

@@ -164,7 +164,16 @@ export function ConnectorDetail({
   const send = (patch: Omit<ConnectorUpdateInput, "connectorId">) =>
     change(extensions.update, { environmentId, input: { connectorId, ...patch } });
   const updateSettings = (patch: Omit<ConnectorUpdateInput, "connectorId">, section: string) =>
-    run("update", () => send(patch), section);
+    run(
+      "update",
+      () =>
+        send(
+          patch.agents !== undefined || patch.availability !== undefined
+            ? { ...patch, ifUpdatedAt: connector.updatedAt }
+            : patch,
+        ),
+      section,
+    );
   const saveKey = async (value: string) => {
     const credentialValue = value.trim();
     if (!credentialValue) return;
