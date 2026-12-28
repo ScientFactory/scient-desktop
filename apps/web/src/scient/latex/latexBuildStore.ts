@@ -122,6 +122,7 @@ interface WatchLoop {
   watchers: number;
   timer: ReturnType<typeof setTimeout> | null;
   polling: boolean;
+  probingForBuild: boolean;
   stopped: boolean;
   /**
    * Stamped on every request this loop issues. Only the newest issue may write
@@ -202,6 +203,9 @@ async function pollStatus(
   buildOnOpen: LatexOpenBuild = "none",
 ): Promise<void> {
   if (loop.stopped) return;
+  // A binding notification can arrive while Rebuild checks for an engine.
+  // The build will read fresh status. A poll now cannot answer that request.
+  if (loop.probingForBuild) return;
   // A poll that outlives its slot must not silently drop the cadence with it.
   if (loop.polling) {
     schedulePoll(key, target, loop, LATEX_POLL_INTERVAL_MS, buildOnOpen);
@@ -320,6 +324,7 @@ export function startWatchingLatexBuild(target: LatexBuildTarget): () => void {
     watchers: 1,
     timer: null,
     polling: false,
+    probingForBuild: false,
     stopped: false,
     sequence: 0,
   };
@@ -360,6 +365,7 @@ export function requestLatexRebuild(
     pendingRebuilds.add(key);
     return;
   }
+  if (loop.probingForBuild) return;
   pendingRebuilds.delete(key);
   const entry = useLatexBuildStore.getState().entries[key] ?? EMPTY_ENTRY;
   if (
@@ -392,12 +398,17 @@ async function reprobeThenBuild(
   target: LatexBuildTarget,
   loop: WatchLoop,
 ): Promise<void> {
+  clearTimer(loop);
+  issueSequence(loop);
+  loop.probingForBuild = true;
   setRequesting(key, true);
   try {
     await pollToolchain(key, target, true);
   } finally {
-    setRequesting(key, false);
+    loop.probingForBuild = false;
   }
+  // Pass the pending state straight to the build. Closing the document
+  // already released it, and a reopened document has its own watch loop.
   if (loop.stopped) return;
   runBuild(key, target, loop);
 }

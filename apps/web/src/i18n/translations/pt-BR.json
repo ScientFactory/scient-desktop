@@ -17558,7 +17558,7 @@
   "9060708839de962f": "A compilação falhou sem diagnósticos do compilador. Verifique a cadeia de ferramentas LaTeX e recompile.",
   "22a6fd39c663984f": "Redimensionar a pré-visualização LaTeX",
   "223eb2ded1059865": "Procurando o documento…",
-  "cc77462f7b878c55": "Escolha o documento a compilar na barra de ferramentas.",
+  "e6de9458fa36e7be": "Escolha o documento a compilar",
   "9479e4ba13a6dc2e": "Instale as ferramentas LaTeX usando o aviso do documento acima para criar o PDF dele.",
   "c0be9211d8958a62": "Este documento não foi compilado",
   "ecbace0988d04291": "Escolha Recompilar PDF para criar o documento tipografado com sua instalação local do TeX.",

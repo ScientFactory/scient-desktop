@@ -17083,7 +17083,7 @@
   "9060708839de962f": "The build failed without compiler diagnostics. Check the LaTeX toolchain and rebuild.",
   "22a6fd39c663984f": "Resize LaTeX preview",
   "223eb2ded1059865": "Finding the document…",
-  "cc77462f7b878c55": "Choose the document to compile in the toolbar.",
+  "e6de9458fa36e7be": "Choose the document to compile",
   "9479e4ba13a6dc2e": "Install LaTeX tools using the document notice above to create its PDF.",
   "c0be9211d8958a62": "This document did not build",
   "ecbace0988d04291": "Choose Rebuild PDF to create the typeset document with your local TeX installation.",

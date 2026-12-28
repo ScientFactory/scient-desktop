@@ -17591,7 +17591,7 @@
   "9060708839de962f": "La compilación falló sin diagnósticos del compilador. Revisa las herramientas de LaTeX y vuelve a compilar.",
   "22a6fd39c663984f": "Cambiar el tamaño de la vista previa de LaTeX",
   "223eb2ded1059865": "Buscando el documento…",
-  "cc77462f7b878c55": "Elige en la barra de herramientas el documento que compilar.",
+  "e6de9458fa36e7be": "Elige el documento que compilar",
   "9479e4ba13a6dc2e": "Instala las herramientas de LaTeX con el aviso del documento de arriba para crear su PDF.",
   "c0be9211d8958a62": "Este documento no se compiló",
   "ecbace0988d04291": "Elige Volver a compilar el PDF para crear el documento compuesto con tu instalación local de TeX.",

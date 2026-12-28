@@ -17657,7 +17657,7 @@
   "9060708839de962f": "La compilation a échoué sans diagnostic du compilateur. Vérifiez la chaîne d’outils LaTeX et recompilez.",
   "22a6fd39c663984f": "Redimensionner l’aperçu LaTeX",
   "223eb2ded1059865": "Recherche du document…",
-  "cc77462f7b878c55": "Choisissez le document à compiler dans la barre d’outils.",
+  "e6de9458fa36e7be": "Choisissez le document à compiler",
   "9479e4ba13a6dc2e": "Installez les outils LaTeX via l’avis du document ci-dessus pour créer son PDF.",
   "c0be9211d8958a62": "Ce document n’a pas été compilé",
   "ecbace0988d04291": "Choisissez Recompiler le PDF pour créer le document composé avec votre installation TeX locale.",

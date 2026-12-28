@@ -17310,7 +17310,7 @@
   "9060708839de962f": "Bygget misslyckades utan kompilatordiagnostik. Kontrollera LaTeX-verktygskedjan och bygg om.",
   "22a6fd39c663984f": "Ändra storlek på LaTeX-förhandsvisningen",
   "223eb2ded1059865": "Söker dokumentet…",
-  "cc77462f7b878c55": "Välj dokumentet som ska kompileras i verktygsfältet.",
+  "e6de9458fa36e7be": "Välj dokumentet som ska kompileras",
   "9479e4ba13a6dc2e": "Installera LaTeX-verktyg via dokumentmeddelandet ovan för att skapa dess PDF.",
   "c0be9211d8958a62": "Det här dokumentet byggdes inte",
   "ecbace0988d04291": "Välj Bygg om PDF för att skapa det typsatta dokumentet med din lokala TeX-installation.",

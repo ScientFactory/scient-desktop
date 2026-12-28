@@ -17849,7 +17849,7 @@
   "9060708839de962f": "Der Build ist ohne Compiler-Diagnosen fehlgeschlagen. Prüfe die LaTeX-Toolchain und erstelle neu.",
   "22a6fd39c663984f": "Größe der LaTeX-Vorschau ändern",
   "223eb2ded1059865": "Dokument wird gesucht…",
-  "cc77462f7b878c55": "Wähle in der Symbolleiste das zu kompilierende Dokument.",
+  "e6de9458fa36e7be": "Wähle das zu kompilierende Dokument",
   "9479e4ba13a6dc2e": "Installiere LaTeX-Werkzeuge über den Dokumenthinweis oben, um sein PDF zu erstellen.",
   "c0be9211d8958a62": "Dieses Dokument wurde nicht gebaut",
   "ecbace0988d04291": "Wähle „PDF neu erstellen“, um das gesetzte Dokument mit deiner lokalen TeX-Installation zu erstellen.",

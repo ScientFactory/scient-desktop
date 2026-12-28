@@ -402,6 +402,27 @@ describe("latexBuildStore", () => {
     stop();
   });
 
+  it("keeps Rebuild pending across a status answer while checking for a newly installed engine", async () => {
+    readLatexBuildStatus.mockResolvedValue(snapshot("failed", { toolchain: missingProbe() }));
+    readLatexToolchain.mockResolvedValue(missingToolchain());
+    const stop = startWatchingLatexBuild(target);
+    await settle();
+    try {
+      const probe = Promise.withResolvers<Awaited<ReturnType<typeof readLatexToolchain>>>();
+      readLatexToolchain.mockReturnValueOnce(probe.promise);
+      requestLatexRebuild(target, { reprobeToolchain: true });
+      notifyLatexBindingChange(target);
+      await settle();
+      expect(readLatexBuild(target).requesting).toBe(true);
+      probe.resolve(missingToolchain());
+      await settle();
+      expect(requestLatexBuild).toHaveBeenCalledTimes(1);
+      expect(readLatexBuild(target).requesting).toBe(false);
+    } finally {
+      stop();
+    }
+  });
+
   it("re-probes before a hand-asked rebuild when this environment found no engine", async () => {
     readLatexBuildStatus.mockResolvedValue(snapshot("failed", { toolchain: missingProbe() }));
     readLatexToolchain.mockResolvedValue(missingToolchain());

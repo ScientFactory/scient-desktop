@@ -210,11 +210,17 @@ vi.mock("~/scient/wordExport/WordFileExportDialog", () => ({
 vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
+const rootCheck = vi.hoisted(() => ({ ambiguous: false, pending: false }));
 vi.mock("./useLatexDocumentResolution", () => ({
   useLatexDocumentResolution: () => ({
-    pending: false,
+    pending: rootCheck.pending,
     error: null,
-    result: { _tag: "resolved", rootRelativePath: "paper.tex" },
+    result: rootCheck.ambiguous
+      ? {
+          _tag: "ambiguous",
+          candidates: [{ rootRelativePath: "one.tex" }, { rootRelativePath: "two.tex" }],
+        }
+      : { _tag: "resolved", rootRelativePath: "paper.tex" },
   }),
 }));
 vi.mock("./latexBuildStore", () => ({
@@ -581,6 +587,24 @@ describe("the LaTeX surface on a document session", () => {
     expect(row.querySelector(".scient-latex-build-action")!.hasAttribute("data-busy")).toBe(true);
   });
 
+  it("keeps the document picker mounted while a save refreshes an ambiguous root", async () => {
+    await using screen = await setup();
+    rootCheck.ambiguous = true;
+    try {
+      await mount(screen, "source");
+      const picker = () =>
+        screen.container.querySelector('[aria-label="Choose LaTeX document to compile"]');
+      const before = picker();
+      expect(before).not.toBeNull();
+      rootCheck.pending = true;
+      await mount(screen, "source");
+      expect(picker()).toBe(before);
+    } finally {
+      rootCheck.pending = false;
+      rootCheck.ambiguous = false;
+    }
+  });
+
   // More holds the document's commands in every view, so it is always shown.
   it("shows More with the document's commands in Visual when every control fits", async () => {
     await using screen = await setup();
@@ -645,7 +669,7 @@ describe("the LaTeX surface on a document session", () => {
         expect(shown(rebuild.querySelector(".scient-latex-build-cancel-label"))).toBe(labels);
         for (const resting of [
           ".scient-latex-build-icon",
-          ".scient-latex-build-spinner",
+          "[data-build-spinner]",
           ".scient-latex-build-label",
         ])
           expect(shown(rebuild.querySelector(resting)), `${width} ${busy} ${resting}`).toBe(false);

@@ -4655,7 +4655,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
    icon; the separators; the percentage; the page number. When even that is
    too wide, the row wraps onto a second line so every control stays in reach.
    The order alone decides: a save changes the row only by its messages, and a
-   control hidden while the row narrows does not come back before it widens.
+   control stays hidden as the row narrows while the same controls are available.
    The reader omits the sidebar command entirely when its pane cannot show it. */
 /* A step hides everything its control loses at that level, earlier levels
    included, so each step holds on its own: the percentage goes with the zoom
@@ -4668,7 +4668,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-toolbar[data-fit~="sidebar"]
   .scient-pdf-action-sidebar
   + .scient-pdf-toolbar-separator,
-.scient-latex-toolbar[data-fit~="status"] .scient-latex-chip-text,
 .scient-latex-toolbar[data-fit~="status"] .scient-latex-build-action > span,
 .scient-latex-toolbar[data-fit~="split"] .scient-latex-split-modes,
 .scient-latex-toolbar:is([data-fit~="separators"], [data-fit~="percent"], [data-fit~="page-number"])
@@ -4684,6 +4683,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
    then shows a dot when the PDF is out of date (its tooltip gives the reason).
    At every width Rebuild turns during a build, and shows Cancel's cross, with
    its word while the labels show, where the pointer or focus is. */
+.scient-latex-toolbar[data-fit~="status"] .scient-latex-chip-text,
 .scient-latex-toolbar[data-fit~="messages"] [data-build-message] {
   position: absolute;
   width: 1px;
@@ -4692,15 +4692,15 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.scient-latex-build-spinner,
+[data-build-spinner],
 .scient-latex-build-cancel-icon,
 .scient-latex-build-cancel-label,
 .scient-latex-build-action[data-busy] .scient-latex-build-icon,
 .scient-latex-build-action[data-cancel]:is(:hover, :focus-visible)
-  :is(.scient-latex-build-icon, .scient-latex-build-spinner, .scient-latex-build-label) {
+  :is(.scient-latex-build-icon, [data-build-spinner], .scient-latex-build-label) {
   display: none;
 }
-.scient-latex-build-action[data-busy] .scient-latex-build-spinner,
+.scient-latex-build-action[data-busy] [data-build-spinner],
 .scient-latex-build-action[data-cancel]:is(:hover, :focus-visible) .scient-latex-build-cancel-icon {
   display: block;
 }
@@ -4708,6 +4708,21 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   .scient-latex-build-action[data-cancel]:is(:hover, :focus-visible)
   .scient-latex-build-cancel-label {
   display: inline;
+}
+/* Touch screens have no hover to reveal what a tap will do. */
+@media (hover: none) {
+  .scient-latex-build-action[data-cancel]
+    :is(.scient-latex-build-icon, [data-build-spinner], .scient-latex-build-label) {
+    display: none;
+  }
+  .scient-latex-build-action[data-cancel] .scient-latex-build-cancel-icon {
+    display: block;
+  }
+  .scient-latex-toolbar:not([data-fit~="status"])
+    .scient-latex-build-action[data-cancel]
+    .scient-latex-build-cancel-label {
+    display: inline;
+  }
 }
 .scient-latex-toolbar[data-fit~="messages"] .scient-latex-build-action[data-outdated]::after {
   content: "";
@@ -4837,12 +4852,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-toolbar[data-fit~="wrap"] .scient-latex-build-group,
 .scient-latex-toolbar[data-fit~="wrap"] .scient-latex-status {
   display: contents;
-}
-/* A sentence takes its own line, at the end; counts stay beside Rebuild. */
-.scient-latex-toolbar[data-fit~="wrap"] .scient-latex-status-label {
-  min-width: 0;
-  flex: 1 1 100%;
-  text-align: end;
 }
 .scient-latex-toolbar[data-fit~="wrap"] .scient-latex-chip {
   min-width: 0;

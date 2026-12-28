@@ -1819,10 +1819,10 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
     document:
       target !== null
         ? "found"
-        : resolution.pending
-          ? "finding"
-          : documentCandidates.length > 0
-            ? "choose"
+        : documentCandidates.length > 0
+          ? "choose"
+          : resolution.pending && resolution.result === null && resolution.error === null
+            ? "finding"
             : { none: resolution.error },
     toolchainCardShown,
     pdfOutdated,
@@ -1865,12 +1865,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       >
         {/* After a failure too: the build messages show the failure. */}
         <RotateCw className="scient-latex-build-icon size-3.5" aria-hidden="true" />
-        {status.busy ? (
-          <LoaderCircle
-            className="scient-latex-build-spinner size-3.5 animate-spin"
-            aria-hidden="true"
-          />
-        ) : null}
+        {status.busy ? <Spinner data-build-spinner="" size="sm" aria-hidden="true" /> : null}
         <span className="scient-latex-build-label">{gt`Rebuild`}</span>
         {/* During a build, what a click does shows where the pointer or focus is. */}
         {status.canCancel ? (
@@ -2623,8 +2618,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
                         rootResolutionMessage={
                           resolution.pending
                             ? gt`Finding the document…`
-                            : (resolution.error ??
-                              gt`Choose the document to compile in the toolbar.`)
+                            : (resolution.error ?? gt`Choose the document to compile`)
                         }
                         onRetryRootResolution={resolution.error ? resolution.retry : undefined}
                         rootResolutionPending={resolution.pending}
