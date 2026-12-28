@@ -429,42 +429,55 @@ describe("an open file", () => {
   });
 
   // regression: an editor that already showed the new version reported nothing to take
-  it("saves an undo after its retained text came back while it attached", async () => {
-    const onContentsChange = vi.fn();
-    const relativePath = "retained.txt";
-    const shows = (contents: string) => (
-      <Editor relativePath={relativePath} contents={contents} onContentsChange={onContentsChange} />
-    );
-    const typed = ORIGINAL.replace("one = 1", "one = 1x");
-    const closed = await render(shows(ORIGINAL), { router: false });
-    await expect.element(textbox()).toHaveAttribute("contenteditable", "true");
-    await userEvent.click(textbox(), { position: { x: 300, y: 5 } });
-    await userEvent.keyboard("x");
-    await expect.poll(() => rows()[0]).toBe("one = 1x");
-    await closed[Symbol.asyncDispose]();
-    // Pierre shares one frame between editors, so one still pending would attach this editor early.
-    const drained = vi.fn();
-    queueRender(drained);
-    await vi.waitFor(() => expect(drained).toHaveBeenCalled());
+  it.each(["before", "after"])(
+    "saves an undo %s attach when the retained text comes back",
+    async (when) => {
+      const onContentsChange = vi.fn();
+      const relativePath = `retained-${when}.txt`;
+      const shows = (contents: string) => (
+        <Editor
+          relativePath={relativePath}
+          contents={contents}
+          onContentsChange={onContentsChange}
+        />
+      );
+      const typed = ORIGINAL.replace("one = 1", "one = 1x");
+      const closed = await render(shows(ORIGINAL), { router: false });
+      await expect.element(textbox()).toHaveAttribute("contenteditable", "true");
+      await userEvent.click(textbox(), { position: { x: 300, y: 5 } });
+      await userEvent.keyboard("x");
+      await expect.poll(() => rows()[0]).toBe("one = 1x");
+      await closed[Symbol.asyncDispose]();
+      // Pierre shares one frame between editors, so one still pending would attach this editor early.
+      const drained = vi.fn();
+      queueRender(drained);
+      await vi.waitFor(() => expect(drained).toHaveBeenCalled());
 
-    const frames: FrameRequestCallback[] = [];
-    const held = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((callback) => frames.push(callback));
-    await using stack = new AsyncDisposableStack();
-    stack.defer(() => held.mockRestore());
-    const screen = stack.use(await render(shows(ORIGINAL), { router: false }));
-    await expect.element(textbox()).toBeInTheDocument();
-    await screen.rerender(shows(typed));
-    held.mockRestore();
-    await act(() => {
-      for (const frame of frames) frame(0);
-    });
-    await expect.poll(() => rows()[0]).toBe("one = 1x");
-    await userEvent.click(textbox());
-    onContentsChange.mockClear();
-    await undo();
-    await expect.poll(() => rows()[0]).toBe("one = 1");
-    expect(onContentsChange).toHaveBeenCalledExactlyOnceWith(ORIGINAL);
-  });
+      const frames: FrameRequestCallback[] = [];
+      const held = vi
+        .spyOn(window, "requestAnimationFrame")
+        .mockImplementation((callback) => frames.push(callback));
+      await using stack = new AsyncDisposableStack();
+      stack.defer(() => held.mockRestore());
+      const screen = stack.use(await render(shows(ORIGINAL), { router: false }));
+      await expect.element(textbox()).toBeInTheDocument();
+      await screen.rerender(shows(typed));
+      onContentsChange.mockClear();
+      if (when === "before") {
+        (textbox().element() as HTMLElement).focus();
+        await undo();
+      }
+      held.mockRestore();
+      await act(() => {
+        for (const frame of frames) frame(0);
+      });
+      if (when === "after") {
+        await expect.poll(() => rows()[0]).toBe("one = 1x");
+        await userEvent.click(textbox());
+        await undo();
+      }
+      await expect.poll(() => rows()[0]).toBe("one = 1");
+      expect(onContentsChange).toHaveBeenCalledExactlyOnceWith(ORIGINAL);
+    },
+  );
 });

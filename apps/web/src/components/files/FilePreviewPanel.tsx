@@ -1427,12 +1427,12 @@ export function EditableFileEditor({
   const outsideChange = viewActive && contents !== (editedContents ?? externalFile.contents);
   const updatesInPlace = createdEditor !== null && externalPersistence === undefined;
   // `onAttach` belongs to the render that created the editor, which a newer version can follow.
-  const moveToLatestSource = useStableCallback((attachedEditor: FileEditor) => {
-    moveEditorToSource(attachedEditor, contents, applyingExternal);
+  const moveToLatestSource = useStableCallback((attachedEditor: FileEditor, source = contents) => {
+    moveEditorToSource(attachedEditor, source, applyingExternal);
     // A retained editor can already show a version that came while it attached, and reports nothing.
-    if (contents !== externalFile.contents) {
-      lastEditorSource.current = { file: externalFile, contents };
-      setEditedContents(contents);
+    if (source !== externalFile.contents) {
+      lastEditorSource.current = { file: externalFile, contents: source };
+      setEditedContents(source);
     }
   });
   const noteLatestComments = useStableCallback((attachedEditor: FileEditor) =>
@@ -1449,13 +1449,22 @@ export function EditableFileEditor({
       if (!createdEditor.getFile()) return;
       controller.abort();
       noteLatestComments(createdEditor);
-      moveEditorToSource(createdEditor, contents, applyingExternal);
+      moveToLatestSource(createdEditor, contents);
     };
     for (const event of ["keydown", "beforeinput", "compositionstart", "cut", "paste", "drop"]) {
       surface.addEventListener(event, beforeInput, { capture: true, signal: controller.signal });
     }
     return () => controller.abort();
-  }, [contents, createdEditor, editor, noteLatestComments, surface, updatesInPlace, viewActive]);
+  }, [
+    contents,
+    createdEditor,
+    editor,
+    moveToLatestSource,
+    noteLatestComments,
+    surface,
+    updatesInPlace,
+    viewActive,
+  ]);
   // The version last taken from outside, in place or not; undoing back to it restores its line
   // endings.
   const [loadedSource, setLoadedSource] = useState(externalFile.contents);
