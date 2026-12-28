@@ -12674,6 +12674,7 @@ function LatexVisualEditorReady(
         sidebarContents="outline"
         scale={zoom}
         sidebarOpen={navigationOpen}
+        sidebarPane={workspaceRef}
         searchOpen={find.open}
         onPage={goToPage}
         focusDocument={() => visualScroll.current?.focus({ preventScroll: true })}

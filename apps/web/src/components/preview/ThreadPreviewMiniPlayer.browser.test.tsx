@@ -94,6 +94,12 @@ it("keeps resize handles on their compass sides and controls inside the left hal
   for (const direction of ["east", "northeast", "southeast"]) {
     expect(centreX(direction)).toBeCloseTo(frame.right, 0);
   }
+  // Each corner's cursor points along the diagonal it resizes; opposite corners share one.
+  const cursor = (direction: string) =>
+    getComputedStyle(document.querySelector(`[data-preview-mini-player-resize="${direction}"]`)!)
+      .cursor;
+  for (const direction of ["northwest", "southeast"]) expect(cursor(direction)).toBe("nwse-resize");
+  for (const direction of ["northeast", "southwest"]) expect(cursor(direction)).toBe("nesw-resize");
   const controls = document.querySelector('[role="toolbar"]')!.getBoundingClientRect();
   expect(controls.left).toBeGreaterThanOrEqual(frame.left);
   expect(controls.right).toBeLessThanOrEqual(frame.left + frame.width / 2);
