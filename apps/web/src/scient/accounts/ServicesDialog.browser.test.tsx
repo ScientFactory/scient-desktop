@@ -278,3 +278,14 @@ it("sorts, turns off and runs a task as an account, each with a way back", async
   await expect.element(group("Drive")).toBeVisible();
   expect(waysOfNoa()).toHaveLength(1);
 });
+
+it("opens Personal details from the ordinary Accounts list and returns to it", async () => {
+  using _server = accountsServer([]);
+  await using _app = await openApp("/settings/accounts");
+  await page.getByRole("button", { name: "Personal details", exact: true }).click();
+  await expect.element(page.getByRole("heading", { name: "Personal details" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to Accounts" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Personal details", exact: true }))
+    .toBeVisible();
+});

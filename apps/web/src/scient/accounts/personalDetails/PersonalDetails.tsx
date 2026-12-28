@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Development-only English scenario. Its sample requests, controls and local phrase matcher share one vocabulary. */
-import { RotateCcwIcon, Undo2Icon } from "lucide-react";
+import { ArrowLeftIcon, RotateCcwIcon, Undo2Icon } from "lucide-react";
 import { useState } from "react";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
@@ -13,19 +13,19 @@ import { Request } from "./Request";
 import { initialBook, type Book, type FilledForm } from "./choices";
 import { profiles, tasks, type Profile, type Task } from "./examples";
 
-export default function PersonalDetails() {
+export default function PersonalDetails({ onBack }: { onBack?: () => void }) {
   const [session, setSession] = useState(0);
   // Omit the real machine picker. This page has no environment to read or change.
   return (
     <EnglishInterfaceScope>
       <div dir="ltr" lang="en" className="flex-1 overflow-y-auto" data-settings-page-scroll>
-        <Demo key={session} reset={() => setSession(session + 1)} />
+        <Demo onBack={onBack} key={session} reset={() => setSession(session + 1)} />
       </div>
     </EnglishInterfaceScope>
   );
 }
 
-function Demo({ reset }: { reset: () => void }) {
+function Demo({ reset, onBack }: { reset: () => void; onBack: (() => void) | undefined }) {
   const [tab, setTab] = useState("Request");
   const [task, setTask] = useState<Task>("conference");
   const [profile, setProfile] = useState<Profile>("university");
@@ -41,6 +41,11 @@ function Demo({ reset }: { reset: () => void }) {
     <WorkspacePageContainer className="gap-5 px-3 sm:px-6">
       <header className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
+          {onBack && (
+            <Button size="icon-sm" variant="ghost" onClick={onBack} aria-label="Back to Accounts">
+              <ArrowLeftIcon />
+            </Button>
+          )}
           <h1 className="text-lg font-semibold tracking-tight">Personal details</h1>
           <Badge variant="info">Prototype</Badge>
           <div className="ms-auto">

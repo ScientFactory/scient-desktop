@@ -9,10 +9,13 @@ const PersonalDetails = import.meta.env.DEV
 
 function SettingsAccountsRoute() {
   const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   if (PersonalDetails && search.personalDetails === "demo") {
     return (
       <Suspense fallback={null}>
-        <PersonalDetails />
+        <PersonalDetails
+          onBack={() => void navigate({ search: ({ personalDetails: _demo, ...rest }) => rest })}
+        />
       </Suspense>
     );
   }

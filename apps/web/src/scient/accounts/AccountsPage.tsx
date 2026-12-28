@@ -30,6 +30,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   EllipsisIcon,
+  ContactRoundIcon,
   GraduationCapIcon,
   SmartphoneIcon,
   KeyRoundIcon,
@@ -1799,6 +1800,7 @@ function AccountsContent({
   link: AccountsLink;
 }) {
   const chromeSignIn = useChromeSignIn(environmentId);
+  const navigate = useNavigate();
   const gt = useGT();
   const messages = useMessages();
   const linked = snapshot.accounts.find(({ accountId }) => accountId === link.account) ?? null;
@@ -2044,6 +2046,8 @@ function AccountsContent({
         ]
       : []),
   ];
+  const demoTitle = import.meta.env.DEV ? gt`Personal details` : null;
+  const demoMatches = demoTitle && demoTitle.toLowerCase().includes(query);
   const codesMatch =
     supportsCodes &&
     canWrite &&
@@ -2182,12 +2186,27 @@ function AccountsContent({
         !matchingLogins.length &&
         !matchingKeys.length &&
         !servicesFound.length &&
+        !demoMatches &&
         !codesMatch &&
         !appsMatch ? (
           <EmptySearch>
             <T>No matching saved accounts, keys or secrets</T>
           </EmptySearch>
         ) : null}
+        {demoMatches && (
+          <ListRow
+            icon={<ContactRoundIcon />}
+            title={demoTitle}
+            openLabel={demoTitle}
+            detail={gt`Prototype`}
+            onOpen={() =>
+              void navigate({
+                to: "/settings/accounts",
+                search: (prev) => ({ ...prev, personalDetails: "demo" as const }),
+              })
+            }
+          />
+        )}
         {servicesFound.length ? (
           <ListRow
             id="accounts-services"
