@@ -16,6 +16,8 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import { configureSpelling } from "../scient/spelling/ipc.ts";
+// SCIENT-FORK: local Windows startup trace.
+import { WindowsStartup } from "../scient/startupTiming/WindowsStartup.ts";
 // SCIENT-FORK:START — standing dev app controller channel
 import * as DevLaunchControl from "../scient/devLaunch/DevLaunchControl.ts";
 // SCIENT-FORK:END
@@ -246,6 +248,8 @@ const startLocalBackend = Effect.gen(function* () {
   // SCIENT-FORK:END
   yield* installDesktopIpcHandlers();
   yield* logBootstrapInfo("bootstrap ipc handlers registered");
+  // SCIENT-FORK: local Windows startup trace.
+  yield* (yield* WindowsStartup).mark("ipc-ready");
 
   if (!settings.localEnvironmentEnabled) {
     yield* logBootstrapInfo("bootstrap skipping local environment (disabled in settings)");
@@ -327,6 +331,8 @@ const startLocalBackend = Effect.gen(function* () {
   if (wslOwnsHome) {
     yield* desktopWindow.showConnectingSplash;
   }
+  // SCIENT-FORK: a start request is not the backend's first successful readiness response.
+  yield* (yield* WindowsStartup).mark("backend-requested");
   yield* primaryBackend.start;
   yield* logBootstrapInfo("bootstrap backend start requested");
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));
@@ -419,7 +425,12 @@ const startup = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
 
+  // SCIENT-FORK:START — time the real shell gate, including discovery on an uncached launch.
+  const windowsStartup = yield* WindowsStartup;
+  yield* windowsStartup.mark("shell-start");
   yield* shellEnvironment.installIntoProcess;
+  yield* windowsStartup.mark("shell-ready");
+  // SCIENT-FORK:END
   const hasCommandLinePasswordStore =
     preReadyElectronOptions.linuxPasswordStoreCommandLine !== null;
   const linuxElectronOptions =
@@ -481,6 +492,8 @@ const startup = Effect.gen(function* () {
     Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
   );
   yield* logStartupInfo("app ready");
+  // SCIENT-FORK: local Windows startup trace.
+  yield* windowsStartup.mark("electron-ready");
   if (environment.platform === "linux") {
     const selectedBackend = yield* safeStorage.selectedStorageBackend;
     yield* logStartupInfo("safe storage ready", {
