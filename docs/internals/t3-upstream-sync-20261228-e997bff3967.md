@@ -133,4 +133,10 @@ Changed TypeScript lint reported three upstream warnings and no errors.
   runs overlap. Paid model evals, real sign-ins, native Windows and Linux
   installations and live mobile devices were not exercised locally.
 
+Review restored the launch and handoff instructions and public URL examples.
+Scient’s saved-summary tool now explains pagination once in the offset field.
+The tool list measures 178,097 bytes, below the prior 178,113. The queue contract
+now distinguishes steering one held message from releasing the whole queue.
+The existing linked workflow tool name mismatch is a separate repair.
+
 See PR #1695 for final checks, independent review, visual evidence and acceptance.

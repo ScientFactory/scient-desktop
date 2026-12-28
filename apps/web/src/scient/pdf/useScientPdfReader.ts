@@ -818,7 +818,6 @@ export function useScientPdfReader(input: {
       } else {
         setState((previous) => ({ ...previous, findPhase: "pending" }));
       }
-      // PDF.js can answer a repeat search synchronously.
       findInPdf(runtime, type, query, findPrevious);
     },
   );

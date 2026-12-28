@@ -39,9 +39,12 @@ the current turn finishes successfully and its finalization settles. Ordinary
 completion never requires Resume. Native Stop, interruption and failed starts
 hold delivery. Becoming idle does not resume a held queue.
 
-Three things release a held queue, and each releases every queued run:
+What **Send now** releases depends on whether a turn is running.
 
-- **Send on a row.** While the queue is held and the thread is idle, every user
+- **Send during a turn.** When steering is available, **Send now** uses
+  `queued-message.promote-to-steer` to send only the selected message to the
+  running turn. Other held messages stay held.
+- **Send while idle.** While the queue is held and the thread is idle, every user
   row offers **Send now** (on mobile too). It dispatches upstream's `queued-run.start`:
   the server starts the chosen message first, even ahead of a waiting automatic
   completion, and releases the rest in their current order. It refuses a run that
@@ -66,10 +69,10 @@ resumes the queue. Clients offer Send and leave that refusal to the server. Idle
 available, including before a provider session exists. Provider-start failure
 retains the queued message for Retry, which is Send on that message.
 Holds follow the exact attempt's original failure or interruption boundary.
-The terminal hold reaction treats a release written by `queue.resume`, `queued-run.start` or by a
-direct send's `message.dispatch` as newer than an earlier terminal, so a late
-reaction or a delayed checkpoint echo cannot hold the queue again; a failure or
-Stop after the release still holds it.
+For each released run, the terminal hold reaction recognizes the receipt from
+`queue.resume`, `queued-run.start`, `queued-message.promote-to-steer` or a
+direct send's `message.dispatch`. A delayed reaction or checkpoint from before
+the release cannot hold that run again. A later failure or Stop still can.
 Queue limits remain 20 items and 64 MiB, including actual owned attachment bytes.
 
 Pending admission previews belong only above the composer. A durable queued
