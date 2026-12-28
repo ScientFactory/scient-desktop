@@ -2967,7 +2967,9 @@ rows, the saving and the history; marked blocks in upstream files connect it:
 - `BrowserDownloads.tsx` asks for a verified local path only on an explicit preview. `PreviewView`
   opens a kept file tab for the local environment. A remote project never receives a local path.
   Files and Downloads share the native app lookup and launcher in `packages/shared/src/hostOpenWith.ts`.
-- The desktop opens only the file types in `downloadOpenPolicy.ts`, whatever the window asks for.
+- `downloadOpenPolicy.ts` uses the viewer's `filePreviewKind` for dedicated previews. It excludes
+  active content and restricts the generic text fallback to known text and data formats. The list
+  of types that can launch another app stays separate, even when Scient adds a viewer.
   Electron 44 sets no quarantine mark on macOS, so a downloaded program would run without
   Gatekeeper asking.
 

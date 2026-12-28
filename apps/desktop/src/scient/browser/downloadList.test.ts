@@ -224,6 +224,18 @@ describe("a saved file", () => {
     return { id: (await rows(list))[0]!.id, path: NodePath.join(root, "Downloads", name) };
   };
 
+  it("offers the Scient viewer and app menu for downloaded files the viewer recognizes", async () => {
+    const list = makeList();
+    for (const name of ["notes.markdown", "figure.mmd", "data.DB", "specimen.ttf"]) {
+      const { id, path } = await savedRow(list, name);
+      expect((await rows(list))[0], name).toMatchObject({ canPreview: true, canOpen: true });
+      expect((await list.request(main, { action: "preview", id })).previewPath).toBe(path);
+      expect((await list.request(main, { action: "apps", id })).offered).toEqual(offered);
+    }
+    expect(opened).not.toHaveBeenCalled();
+    expect(shown).not.toHaveBeenCalled();
+  });
+
   it("opens only as a document type, from the file that was downloaded", async () => {
     const list = makeList();
     const pdf = await savedRow(list, "notes.pdf");
@@ -411,8 +423,19 @@ describe("what opens", () => {
       "data.csv",
       "readme.txt",
       "notes.md",
+      "supplement.mdown",
+      "diagram.mermaid",
+      "font.woff2",
+      "image.jfif",
+      "slide.ppsx",
+      "sound.oga",
+      "table.parquet",
+      "data.sqlite",
+      "analysis.ipynb",
     ])
       expect(previewsFromDownloads(name), name).toBe(true);
+    // A dedicated notebook viewer does not imply permission to launch a notebook externally.
+    expect(opensFromDownloads("analysis.ipynb")).toBe(false);
     for (const name of [
       "report.pages",
       "video.avi",
@@ -426,6 +449,18 @@ describe("what opens", () => {
   it("is never a program, a page, macros or an unknown type", () => {
     for (const name of [
       "a.exe",
+      "a.jar",
+      "a.js",
+      "a.sh",
+      "a.py",
+      "a.ps1",
+      "a.cmd",
+      "a.pptm",
+      "a.ppsm",
+      "a.potm",
+      "a.xlsm",
+      "a.htm",
+      "a.unknown",
       "a.pdf.exe",
       "a.app",
       "a.command",
