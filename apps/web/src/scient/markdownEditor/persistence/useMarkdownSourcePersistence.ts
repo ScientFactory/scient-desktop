@@ -42,7 +42,8 @@ export function useMarkdownSourcePersistence(
   /**
    * Exact edits from the source editor, planned against the source it shows. Returns the new
    * accepted source, or null when refused; the editor then reloads the accepted source.
-   * `heldAt` is the source it shows when it held newer ones back during a composition.
+   * `heldAt` is the source it shows when it held newer ones back during a composition: text
+   * composed there is taken only when the newer source differs from it in line endings alone.
    */
   const onSourcePatches = (
     planned: ReadonlyArray<DocumentSourcePatch>,
@@ -52,12 +53,14 @@ export function useMarkdownSourcePersistence(
     const { draftSource, editVersion } = persistence.getSnapshot();
     const patches =
       heldAt === undefined ? planned : carrySourcePatches(planned, heldAt, draftSource);
-    const outcome = persistence.applyEdit({
-      basedOnVersion: heldAt === undefined ? appliedVersion.current! : editVersion,
-      patches,
-      ...sourceEditHistoryOptions(patches),
-    });
-    if (!outcome.accepted) {
+    const outcome =
+      patches &&
+      persistence.applyEdit({
+        basedOnVersion: heldAt === undefined ? appliedVersion.current! : editVersion,
+        patches,
+        ...sourceEditHistoryOptions(patches),
+      });
+    if (!outcome?.accepted) {
       rejectStaleProjection((version) => version + 1);
       return null;
     }
