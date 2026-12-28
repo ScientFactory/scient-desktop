@@ -467,10 +467,12 @@ Working-source acceptance, recovery checkpointing and disk acknowledgement are
 separate. Source and Visual lease the same physical-file session. An included
 `.tex` file shares its session with a standalone Source tab. Non-LaTeX includes
 retain their existing editor's owner and are read-only through Visual.
-LaTeX does not use Markdown's automatic outside-edit block merge. The shared
-coordinator defaults to saving the person's accepted text, preserving displaced
-file content in history and offering Use the other version. This is distinct
-from comparison-first startup recovery and from Overleaf's explicit conflicts.
+`documentReconcileStrategy` selects `keepBothVersions` for manuscripts and
+bibliographies. Clean sessions adopt the file. Divergent edits pause writes
+until the user chooses a version. `ScientLatexSurface` checks the compared
+external revision, local edit version and draft text again before applying
+a choice. The shared save notice handles `.bib` conflicts. Startup recovery
+and Overleaf conflicts have separate decisions.
 
 The cross-window folder flush uses `editorFlush/flushFolderEditors.ts` in
 addition to build preparation. `LatexDocumentInputs.commitWhere` commits only
@@ -674,7 +676,10 @@ content in the root editor; math, exact-source blocks, title/caption attributes
 and separately mounted table-cell editors are not a complete document-wide text
 index. Source search is the alternative for exact LaTeX.
 
-Replace is offered when editable. Replace all works from the last matching text
+Find can cross a formatting boundary but never a locked piece. In
+`useLatexVisualSearch.ts`, `replaceable` requires one non-code text run in a
+paragraph or heading. Highlighting a match alone does not permit replacement.
+Replace all works from the last matching text
 block backwards, commits one block, yields until after paint and gives each block
 its own undo step. It stops on refusal, composition, typing, undo, outside
 adoption, closing/restarting find or another semantic document change.
@@ -1171,11 +1176,14 @@ match MathLive's spelling, and writing more into an unbraced one writes its brac
 placements would nest an outer display, and the adapter refuses any changed
 formula containing one.
 
-`alignat` (its column count), `eqnarray`, a `subequations` group around exactly
-one display, any display with a real comment and any display with `\intertext`
-render locked: the node keeps `lockedSource`, the field is read-only, the reading
-view never prepares an editor for it, serialization returns that source and copy
-writes it whole. Comments are removed for drawing as TeX reads them (a control
+For supported `alignat` and `eqnarray` displays, a single display inside
+`subequations`, and rows with comments or `\intertext`, `numberingSource`
+retains the authored source while the field edits a mapped cell. Preserve
+the group, column count and non-math text. Refuse changes that cannot be
+mapped back. A structurally invalid display such as an overfull `alignat`
+can still carry `lockedSource`. Its reading view never opens an editor and
+serialization and copy keep the original source.
+Comments are removed for drawing as TeX reads them (a control
 word stays delimited); escaped `\%` is maths. `\intertext` ends a row and draws
 as its own unnumbered row. Statement formulas using commands outside the
 statement math set get `locked` instead of turning the statement raw; nested
@@ -1187,6 +1195,16 @@ inside a paragraph is a block boundary like `\[` when it closes before the
 paragraph ends. `multline` (starred too) is one equation on its last row;
 `subequations` takes one number, letters its rows and gives its outer label
 (`groupLabel`, read at parse time) the shared number.
+
+MathLive can serialize the original arguments after an edit to the expansion.
+`mathMacroEditing.ts` reads the live arguments for supported reversible calls.
+Check a direct edit and a restored field against the exact saved command.
+A changed glyph in the preview alone cannot show that the edit was saved.
+
+The Numbered switch flushes the live equation before changing its wrapper.
+For a single labelled equation, `latexLabelReferenced` blocks removal while
+the paper refers to the key. Otherwise the switch removes the label with
+`withMathReferenceLabel` before calling `withMathNumbering`.
 
 Placement converts supported inline/display forms without losing the body;
 inline-to-display splits the containing paragraph. Aligned/gathered bodies retain
@@ -1220,9 +1238,9 @@ Clipboard, save and Edit LaTeX use portable syntax.
 
 Direct math input and the contextual source panel have separate commit paths.
 The panel checks the original range and owner on Apply and returns an empty
-selection after the edit. A refused edit retains the draft. Pending equation
-input only captures a paste on the document host while the same equation
-is selected. After a move to prose the document handles the paste.
+selection after the edit. A refused edit retains the draft. While a formula opens,
+only its temporary input receives plain-text paste for later insertion.
+After a move to prose the document handles the paste.
 The clipboard unit suite and the labelled matrix cases in
 `latexCorpus.scient.browser.test.tsx` exercise these boundaries.
 
@@ -1832,12 +1850,13 @@ reference form.
 
 For external BibTeX, successful build evidence can contain a bounded generated
 `.bbl` presentation, up to 1 MB. The client parses ordinary bibliography entries
-without executing helper definitions and follows compiled citation order. When
-current evidence is absent, project Visual can read a root-adjacent `.bbl` as a
-last-compiled fallback; this does not create a saver or establish PDF currentness.
-A matching successful build supersedes it. Missing presentation asks for a
-rebuild. Generated `.bbl` is never edited by References, and BibLaTeX generated
-presentation remains unsupported.
+without executing helper definitions. `linkedBibliographyItems` uses printed
+entries when they cover the cited keys and their labels are unambiguous.
+Otherwise it can preview unique linked entries using a limited set of ordering
+rules, with key labels for unknown styles. When current evidence is absent,
+project Visual can read a root-adjacent `.bbl` as a last-compiled fallback.
+Neither path proves the PDF is current. The References panel edits the linked sources.
+An empty external list shows “No bibliography entries yet.”
 
 ### Title, settings and generated document blocks
 
@@ -1903,8 +1922,8 @@ argument is edited in place; the closing carries the signature. Outside the
 letter class these names are not read.
 
 A plain `\printbibliography` projects as an external bibliography marked
-`biblatex`: it shows the heading but no compiled entries and no rebuild prompt,
-because the compiled reader reads only `thebibliography`. With options it is a
+`biblatex`. It can use the linked catalog for a preview but ignores a compiled
+`thebibliography` list. With options it is a
 hidden document command, like `\printindex`, `\printglossary`,
 `\printglossaries`, `\printnoidxglossary` and `\printacronyms` and `\appendix`;
 options of any shape keep their bytes or the command falls back to source.
@@ -2235,10 +2254,10 @@ and recovery responsibilities before that owner can save a complete document.
 Markdown, `.tex` and `.bib` lease one shared document coordinator and save notice.
 Accepted source saves retry automatically with the current retry ladder and
 manual-save bypass; the notice offers Save a copy for a lasting failure.
-Successful local-wins publication preserves displaced content through file
-history and can offer Use the other version. Server publication is plain on
-every host; this format owner does not promise the older native retained-file
-semantics. Plain text/code still use the separate generic coordinator.
+A manuscript or bibliography conflict pauses publication for a comparison.
+Choosing disk can retain the previous draft for the session.
+The server uses plain publication on every host. The older native retained-file
+semantics do not apply. Plain text/code still use the separate generic coordinator.
 Publication-intent journal admission remains a durability requirement, so a
 storage failure can prevent a save from reaching transport even while typing
 remains available. See the saving owner for platform and publication limits.
@@ -2508,11 +2527,12 @@ budgets remain in [performance](scient-latex-visual-performance.md).
   not hover or a save-only flush.
 - Native field activation stages behind the readable preview until rendered ink
   and geometry are ready. Cancellation/context/selection/focus/readonly/disposal
-  invalidates the staging. Eligible simple key input can be buffered, but paste,
-  drop and composition payloads are suppressed before admission and cancellation
-  discards that buffer. Input retention during staging is incomplete; wait for
-  the editable field when testing ordinary input rather than treating suppression
-  as successful recovery.
+  invalidates the staging. `mathReadingNodeView` queues text and supported
+  caret movements until the click sets the insertion point. The temporary
+  receiver takes plain-text paste and completed composition text. It does not
+  queue drops or interim composition. `equationCheckpoint` records text for
+  the gesture. If placement fails, Visual offers the held text for copying. Exercise both successful
+  delivery and interrupted placement in `mathReadingNodeView.browser.test.tsx`.
 - A soft pool of eight recent fields suspends only inactive collapsed acknowledged
   models. Drafts, composition, commands and retained selections pin fields. Captures
   are field/source/macro/display scoped; outside adoption cannot revive stale data.
@@ -2582,7 +2602,7 @@ this owner records the contract a maintainer must not overstate.
 | Pagination                | Deleting the last line now replans heading placement, elastic gaps and vertical fill. Browser column transitions and explicit page breaks still approximate TeX. A matching flow plan does not prove that the PDF has the same layout.                                                                                  |
 | Footnotes                 | Whole-note allocation has no general oversized-note fragmentation; October 2026 model allocation demonstrated that limit. Minipage notes and custom counter behavior also remain incomplete.                                                                                                                            |
 | Reading continuity        | Progressive reopening and explicit zoom cancellation have prior passing Chromium evidence after `05468a46eb`; outer-scroller cancellation remains a source-only residual risk.                                                                                                                                          |
-| Input staging             | Current admission code suppresses paste/drop/IME before a native field is ready. Eligible key buffering is limited and discarded on cancellation; native payload-recovery is not established.                                                                                                                           |
+| Input staging             | The temporary equation receiver can retain typed text, plain-text paste and committed composition. Drops and unfinished composition have no such guarantee. Synthetic browser events do not qualify native input methods.                                                                                               |
 | Find                      | Root inline-model search excludes attribute fields and separately mounted cells/math/source blocks; it is not a complete search of all visible text.                                                                                                                                                                    |
 | Derived presentation      | Counters/page maps are bounded estimates, not general `.aux` reconciliation. Default/today dates are intentional. Landscape projection/presentation interactions and theme remount effects need mounted qualification before asserting a visible defect.                                                                |
 | Recovery identity         | Base/version and dirty-field checks exist. Position-keyed recovery alone does not prove wrong adoption, and same-window checks are not atomic cross-window storage. Normal editable BOM restoration is hash-proven; sessionless paths need separate investigation.                                                      |

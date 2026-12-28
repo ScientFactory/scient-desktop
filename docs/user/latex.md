@@ -206,6 +206,12 @@ Subscript, superscript and small caps are written `\textsubscript{…}`,
 Monospace apply. Clear formatting removes character styles, sizes, fonts and
 colours, and keeps links, language and direction.
 
+To copy just bold and italic, select text with one consistent style and
+choose **Text > Formatting > Copy bold and italic**. Select another stretch
+of text with one style and choose **Apply copied formatting** in the same
+menu. This adds or removes bold and italic to match the first selection.
+Other formatting stays in place.
+
 Older papers written with `{\bf …}`, `{\it …}`, `{\em …}` and the other two-letter
 switches (`\rm`, `\sc`, `\sl`, `\tt`, `\sf`) show their formatting and stay
 editable, also in table cells. Typing keeps them as written; new formatting uses the
@@ -484,6 +490,11 @@ visible field: titles, captions, table cells and other nested object fields are
 excluded. Use Source search when you need to locate commands or text in those
 fields, and check included files separately.
 
+Find can highlight words across a change of formatting. Replace works only
+within one stretch of text with the same formatting in a paragraph or
+heading. It skips inline code. If a match crosses from plain text into bold
+text, edit the two parts separately or use **Source**.
+
 Replace all works backward through one text block at a time, with each block as
 its own undo step. It stops if you type, undo, begin composition, close the bar,
 receive changed source or reach an edit that cannot be written back. A long
@@ -515,11 +526,12 @@ numbering and label controls. Quotes have no separate footer.
 
 ## Write mathematics
 
-Click a rendered formula to activate its math editor, then wait for the editing
-caret before typing, pasting or using an input method. Simple keypresses can be
-buffered during preparation, but paste, drop and composition input are not
-retained reliably before admission. A stalled editor keeps the readable formula
-and offers **Retry**.
+Click where you want to type in a formula. While the editor opens, Visual
+can hold text you type, paste as plain text or confirm with an input method.
+Wait for the caret before dragging content into the formula.
+If Visual cannot place your input, choose **View**, copy the held text,
+then click the intended spot and paste it. If the editor stalls, the
+formula stays visible and you can choose **Retry**.
 
 Once active, click a symbol to place the caret or drag to select an expression.
 Inline and display math share the top Math menu and contextual footer. New
@@ -610,9 +622,11 @@ The top **Math** menu provides placement, brackets, matrices, cases and Symbols.
 Display math and equations share a compact footer with **Edit LaTeX** and a
 **Numbered** toggle. **Label** appears only when numbering is on; its small field
 commits on Enter or blur and rejects invalid or duplicate labels. Turning numbering
-on converts an ordinary display into an equation; turning it off retains any
-existing outer label for later reuse. Existing align/gather blocks keep their row
-numbering scope. **Rows & columns** opens its small menu only when the caret is in
+on converts an ordinary display into an equation. Turning it off also removes
+the equation's label. If Visual finds a reference to that label, it keeps
+both the number and the label. Remove or redirect the reference first.
+Existing align/gather blocks keep their row numbering scope.
+**Rows & columns** opens its small menu only when the caret is in
 a matrix, cases or aligned cell. Fixed column counts, minimum sizes and imported
 row metadata restrict its actions. The source editor opens above the footer.
 Symbols, brackets and insertion actions stay in the top **Math** menu. Wide formulas
@@ -624,12 +638,16 @@ Besides `equation`, `align` and `gather`, you can edit `multline`, `multline*`,
 `flalign`, `flalign*` and `displaymath` displays. An edit changes only the
 characters you typed; spacing, line breaks and other rows stay as written. A
 `multline` can switch between numbered and unnumbered but cannot become inline
-or another kind of display. `alignat`, `eqnarray`, displays with a `%` comment
-inside, displays with `\intertext`, and a `subequations` group holding one display
-are shown with their numbers, but only Source changes them. Selecting one selects
-it for copying or deleting; it does not open the equation editor. A `subequations`
-group with more than one display stays as source. `$$ … $$` inside a paragraph
-shows as its own display when it closes in the same paragraph.
+or another kind of display.
+
+In supported `alignat` and `eqnarray` displays, you can edit a cell while
+keeping the column structure. You can also edit a single supported display
+inside `subequations`, or change the math beside a comment or `\intertext`.
+Use **Source** to change the grouping, column count, comments or intervening
+text. A display with more columns than it declares can be read-only.
+A `subequations` group with several displays stays as source.
+When both `$$` delimiters occur in one paragraph, Visual shows the math
+between them as a separate display.
 
 Supported numbered equations show their number at the right edge. A `multline`
 takes one number on its last line; `subequations` numbers its rows 2a, 2b, and
@@ -768,16 +786,22 @@ declarations from the root preamble,
 including the starred form, so `\DeclareMathOperator{\rank}{rank}` makes `\rank`
 render as an upright operator without changing the command in source. Simple
 `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareRobustCommand`, and
-undelimited `\def`/`\gdef` math definitions support required arguments. Macro
-calls generally remain single units in the formula. One-argument delimiter
-wrappers such as `\newcommand{\norm}[1]{\left\lVert #1\right\rVert}` allow
-editing inside the delimiters directly; argument edits retain `\norm{...}` in
-source. Changing the delimiters expands that occurrence into ordinary math.
-Use Edit LaTeX for arguments of other macro shapes.
+undelimited `\def`/`\gdef` math definitions support required arguments.
+
+You can edit inside some macro calls without expanding them in the file.
+For example, if you define `\newcommand{\pair}[2]{({#1, #2})}`, changing
+the second coordinate of `\pair{i}{j}` to `k` saves `\pair{i}{k}`. Visual
+also supports some fractions, square roots, delimiter pairs and calls with
+an optional argument. Changing the delimiters themselves can expand that
+occurrence into ordinary math.
+
+If a macro repeats or reorders its arguments, Visual may select the whole
+call. Choose **Edit LaTeX** to change the arguments directly. Use **Source**
+to change the definition.
+
 Preamble changes update the shared math setup without adding definitions to each
-included file. Optional/default arguments, conditional or recursive definitions,
-paired-delimiter declarations and commands requiring TeX execution remain
-controlled in Source and PDF.
+included file. For conditional or recursive definitions, paired-delimiter
+declarations and other commands that require TeX to run, check the PDF.
 
 A definition in the body, after `\begin{document}`, no longer turns the rest of
 the paper into source. This covers a line, or a run of lines, of `\newcommand`,
@@ -1352,10 +1376,13 @@ Cross-references, including `\cref` and `\Cref`, have a searchable **Target**
 menu for a reference with one key. A reference to several targets, or with a
 comment in its argument, keeps its source and has no **Target** choice. Package-specific citation styles
 remain compiler-owned. Bibliographies have no separate footer.
-`\printbibliography` shows the bibliography heading; its biblatex entries appear
-only in the PDF. With options such as `heading=none` or `title=`, it is kept for
-the compiler, like `\printindex`, `\printglossary` and `\appendix`, without a
-box of source on the page.
+
+With a plain `\printbibliography`, Visual can preview cited entries from
+linked `.bib` files. Build the PDF to check the final biblatex formatting
+and order. If `\printbibliography` has options such as `heading=none`
+or `title=`, Visual leaves the command for the compiler and hides it on the
+page, as it does for `\printindex`, `\printglossary` and `\appendix`.
+
 Open **Document > References** to search, add, edit and remove entries in a side
 panel. It reads the first 24 explicitly linked `.bib` files and existing `\bibitem` lists;
 use Source for bibliography files beyond that panel limit. These files remain
@@ -1404,11 +1431,16 @@ file/style availability and the final bibliography are resolved during compilati
 Abstract and Table of contents select an existing block in the open file instead
 of adding another one.
 
-For BibTeX documents, a successful PDF build supplies the printed bibliography
-and citation numbers in Visual. Use Document > References to edit the original
-`.bib` entries, then rebuild the PDF to refresh the bibliography. No generated
-`.bbl` file needs to be copied into the project. Older builds need one rebuild
-to supply this presentation data. Visual does not run BibTeX itself.
+Before the first build, Visual can show a preview of the cited entries from
+linked `.bib` files. Treat the numbers as provisional. For example, `unsrt`
+uses citation order and `plain` sorts by author. Some styles show citation
+keys instead. If a key is missing or appears in more than one entry, check
+the linked files in **Document > References**.
+
+For BibTeX, Visual can keep showing the last printed bibliography while it
+still covers the cited keys. After editing an entry or changing the style,
+rebuild the PDF to refresh the printed text and check the final numbers.
+You don't need to copy a generated `.bbl` file into the project.
 
 The Scient Library is a separate reference library; adding a source there does
 not by itself create a manuscript citation or synchronize an existing `.bib` file.
@@ -1603,12 +1635,20 @@ The file's version menu opens file history: saves keep copies of replaced conten
 and a rename carries that history along. History is not every keystroke or an
 independent backup; review a version before relying on it.
 
-If the file changes outside Scient while you have unsaved edits, Scient's
-ordinary save keeps your current accepted text and preserves the displaced
-version in file history. A document with no unsaved edits adopts the new file.
-Choose **Review changes** to compare the two. **Use the other version** restores the previous text. LaTeX does not use
-Markdown's automatic block merge. This automatic choice is separate from
-Overleaf sync, where conflicts stop for an explicit decision.
+If the file changes elsewhere while you have no unsaved edits, Scient
+loads the changed file. If both versions changed, saving pauses. Open
+**File changed on disk. Compare versions** to read **Your draft** and
+**On disk** side by side. Copy any text you want from both before choosing.
+
+- **Save my draft over this version** replaces the file with your draft.
+- **Use disk and keep my previous draft for this session** loads the file.
+  To bring your text back in the same session, open **Review previous draft**
+  and choose **Restore previous draft**.
+
+If either version changes while you compare them, check the latest text
+before choosing again. For a linked `.bib` file, open **Review changes**
+and choose **Keep my draft** or **Use the file**. Overleaf sync handles
+its own conflicts separately.
 
 If the current file was deleted while the editor held unsaved text, the notice
 can offer **Recreate file**. Check the intended folder before
@@ -1662,8 +1702,9 @@ Unapplied source-block text is recovered separately, including incomplete LaTeX:
 **View** and **Copy** retrieve it without replacing a whole document. Cancel
 removes only unapplied text from that interaction. After Apply accepts a block
 edit, its recovery copy is retained until the accepted source has a journal
-checkpoint. If that checkpoint fails, the source field becomes read-only; Apply,
-Cancel or Escape retries the checkpoint without applying the edit twice.
+checkpoint. If that fails, the source field becomes read-only. Choose
+**Retry checkpoint**. Cancel and Escape also retry storing the accepted
+change. They cannot undo it or apply it twice.
 
 Quitting the desktop app does not wait for these document-saving checks. Finish
 save and recovery notices, wait for pending field input to be accepted, and
