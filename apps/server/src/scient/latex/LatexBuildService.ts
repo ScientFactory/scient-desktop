@@ -1290,6 +1290,7 @@ export const make = Effect.gen(function* () {
     readonly manifest: LatexRecorderManifest | null;
     readonly engine: LatexEngine;
     readonly compileDirectory: string;
+    readonly workDirectory: string;
     readonly dependencyManifest: LatexInvocation["dependencyManifest"];
   }) {
     const inputs = input.manifest?.inputs ?? null;
@@ -1300,7 +1301,11 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.map((contents) => [
           ...inputs,
-          ...parseLatexmkSources({ contents, compileDirectory: input.compileDirectory }),
+          ...parseLatexmkSources({
+            contents,
+            compileDirectory: input.compileDirectory,
+            workDirectory: input.workDirectory,
+          }),
         ]),
         Effect.orElseSucceed(() => null),
       );
@@ -1353,6 +1358,7 @@ export const make = Effect.gen(function* () {
         manifest: manifest ?? (parsedManifest?.truncated ? parsedManifest : null),
         engine: input.engine,
         compileDirectory: input.compileDirectory,
+        workDirectory: input.workDirectory,
         dependencyManifest: input.dependencyManifest,
       });
       const nowEpochMs = yield* Clock.currentTimeMillis;

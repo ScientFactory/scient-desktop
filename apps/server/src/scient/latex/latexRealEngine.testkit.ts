@@ -231,7 +231,6 @@ export const followsInputsInAnotherProject = (options: LatexRealEngineOptions = 
       const named = `../../${NodePath.basename(other)}`;
       yield* save(other, "shared.tex", "Shared text.\n");
       yield* save(other, "bib/refs.bib", reference("One"));
-      yield* save(other, "chapters/notes.tex", "Notes.\n");
       yield* save(
         workspaceRoot,
         "paper/main.tex",
@@ -258,6 +257,9 @@ export const followsInputsInAnotherProject = (options: LatexRealEngineOptions = 
         ]);
       });
       yield* build;
+      // Linux can give a new folder the inode of the build's work folder, which is gone by now.
+      yield* fileSystem.makeDirectory(NodePath.join(other, "chapters"));
+      yield* fileSystem.writeFileString(NodePath.join(other, "chapters/notes.tex"), "Notes.\n");
       yield* save(other, "chapters/notes.tex", "Unrelated.\n");
       expect(yield* state).toBe("succeeded");
       yield* save(other, "shared.tex", "Changed text.\n");

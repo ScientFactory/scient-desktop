@@ -254,7 +254,7 @@ describe("parseTectonicMakefileRules", () => {
 });
 
 describe("parseLatexmkSources", () => {
-  it("names what BibTeX read and nothing a step made", () => {
+  it("names what BibTeX read and nothing this run made", () => {
     // From latexmk 4.88 with TinyTeX.
     const contents = [
       "# Fdb version 4",
@@ -267,10 +267,9 @@ describe("parseLatexmkSources", () => {
       "  (rewritten before read)",
       "",
     ].join("\n");
-    expect(parseLatexmkSources({ contents, compileDirectory: POSIX.compileDirectory })).toEqual([
+    expect(parseLatexmkSources({ contents, ...POSIX, workDirectory: "/out" })).toEqual([
       "/home/u/workspace/paper/../B/mystyle.bst",
       "/home/u/workspace/paper/../B/my refs.bib",
-      "/out/main.aux",
     ]);
   });
 });

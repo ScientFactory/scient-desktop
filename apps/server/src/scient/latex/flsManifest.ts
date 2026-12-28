@@ -233,13 +233,16 @@ export function parseTectonicMakefileRules(input: {
 /**
  * latexmk's own database (`.fdb_latexmk`) of what each step read. The recorder covers the engine
  * alone, so only this names the bibliographies and styles BibTeX or Biber read. Source lines are
- * indented, quoted and followed by a time; the files a step made have no time.
+ * indented, quoted and followed by a time; the files a step made have no time. What this run
+ * wrote and read back is left out, as above.
  */
 export function parseLatexmkSources(input: {
   readonly contents: string;
   readonly compileDirectory: string;
+  readonly workDirectory: string;
 }): ReadonlyArray<string> {
-  return [...input.contents.matchAll(/^[ \t]+"([^"]+)"[ \t]+\d/gmu)].map((source) =>
-    absoluteFrom(input.compileDirectory, source[1]!),
-  );
+  const workDirectory = normalizePosixPath(input.workDirectory);
+  return [...input.contents.matchAll(/^[ \t]+"([^"]+)"[ \t]+\d/gmu)]
+    .map((source) => absoluteFrom(input.compileDirectory, source[1]!))
+    .filter((file) => relativeInside(workDirectory, normalizePosixPath(file)) === null);
 }
