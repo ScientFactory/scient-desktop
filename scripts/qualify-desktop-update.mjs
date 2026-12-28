@@ -1428,7 +1428,8 @@ async function qualify(options) {
       await skipOnboarding.click();
     }
     await addProject.click();
-    await page.getByText("Local folder", { exact: true }).click();
+    // "Open folder" launches the native dialog. Use the in-app picker to type the fixture path.
+    await page.getByText("Browse in Scient", { exact: true }).click();
     // The picker fills in its starting folder once it has read it; a path typed before that is
     // merged into it (seen once on Windows), so wait for it, then require the typed path.
     const pathInput = page.getByRole("combobox");
