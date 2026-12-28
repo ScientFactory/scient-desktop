@@ -1007,6 +1007,34 @@ async function appVersion(page) {
   return (await page.evaluate(() => window.desktopBridge.getUpdateState())).currentVersion;
 }
 
+// change() arms autosave immediately, but restoreJournal() can re-arm it after insertText
+// returns if the first edit raced the initial draft read. Cover the entire unsaved-edit
+// observation, not just the keystroke. Restore normal timers before asking for a restart.
+export async function insertUnsavedEdit(page, text, observe) {
+  await page.evaluate(() => {
+    const schedule = window.setTimeout;
+    let blocked = 0;
+    window.__qualificationRestoreTimers = () => {
+      window.setTimeout = schedule;
+      delete window.__qualificationRestoreTimers;
+      return blocked;
+    };
+    window.setTimeout = (handler, delay, ...args) => {
+      if (delay !== 500) return schedule(handler, delay, ...args);
+      blocked++;
+      return 0;
+    };
+  });
+  let blocked;
+  try {
+    await page.keyboard.insertText(text);
+    await observe?.();
+  } finally {
+    blocked = await page.evaluate(() => window.__qualificationRestoreTimers());
+  }
+  NodeAssert.ok(blocked > 0, "The edit did not arm the expected autosave timer");
+}
+
 // The same reach the product's own restart receipt observes (workspaceReadiness.ts), on this
 // launch: the project's breadcrumb control and the chat composer, enabled and on top.
 async function requireRestoredWorkspace(page, projectName) {
@@ -1642,30 +1670,17 @@ async function qualify(options) {
           .filter({ hasText: "Synthetic restart qualification" })
           .first();
         await editor.waitFor({ state: "visible", timeout: TIMEOUT });
-        // Autosave (a 500 ms debounce) would save the edit by itself and hide a broken save
-        // barrier, so its timer is dropped while the edit is typed; every other timer and RPC
-        // runs normally. The barrier is then the only thing that can save this edit.
-        await page.evaluate(() => {
-          const schedule = window.setTimeout;
-          window.__qualificationRestoreTimers = () => {
-            window.setTimeout = schedule;
-          };
-          window.setTimeout = (handler, delay, ...args) =>
-            delay === 500 ? 0 : schedule(handler, delay, ...args);
-        });
         await editor.locator("[data-line]").first().click();
         await page.keyboard.press("ControlOrMeta+a");
-        await page.keyboard.insertText(editedSentinel);
-        await page.evaluate(() => window.__qualificationRestoreTimers());
-        await page
+        const editedLine = page
           .locator("[data-content] > [data-line]")
-          .filter({
-            hasText: "Unsaved edit must survive native restart.",
-          })
-          .first()
-          .waitFor({ state: "visible", timeout: TIMEOUT });
-        // Long enough for any autosave that escaped to have written the file.
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+          .filter({ hasText: "Unsaved edit must survive native restart." })
+          .first();
+        await insertUnsavedEdit(page, editedSentinel, async () => {
+          await editedLine.waitFor({ state: "visible", timeout: TIMEOUT });
+          // Long enough for any autosave that escaped to have written the file.
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+        });
         NodeAssert.equal(
           NodeFS.readFileSync(NodePath.join(project, "sentinel.txt"), "utf8"),
           sentinel,
@@ -1692,22 +1707,10 @@ async function qualify(options) {
             /Saving your work/,
             "The second edit must be made before the final save starts",
           );
-          await page.evaluate(() => {
-            const schedule = window.setTimeout;
-            window.__qualificationRestoreTimers = () => {
-              window.setTimeout = schedule;
-            };
-            window.setTimeout = (handler, delay, ...args) =>
-              delay === 500 ? 0 : schedule(handler, delay, ...args);
-          });
-          await page
-            .locator("[data-content] > [data-line]")
-            .filter({ hasText: "Unsaved edit must survive native restart." })
-            .first()
-            .click();
+          await editedLine.click();
           await page.keyboard.press("Meta+ArrowDown");
-          await page.keyboard.insertText(duringPreparation);
-          await page.evaluate(() => window.__qualificationRestoreTimers());
+          // The first save has already finished journal initialization.
+          await insertUnsavedEdit(page, duringPreparation);
         }
         await completion;
         // The settled receipt follows readiness by about a second plus a trace flush; when it

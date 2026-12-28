@@ -6,12 +6,13 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
   browserProcessId,
   createQualificationFeedHandler,
   devToolsActivePort,
   devToolsEndpoint,
+  insertUnsavedEdit,
   launchInstalled,
   linuxMainCandidates,
   payload,
@@ -22,6 +23,42 @@ import {
   verifyHandoff,
   verifyMacUpdateTransfer,
 } from "./qualify-desktop-update.mjs";
+
+test("holds a late journal autosave until the unsaved edit is checked, then restores timers", async () => {
+  const scheduled = [];
+  const schedule = (callback, delay, ...args) => scheduled.push({ callback, delay, args });
+  const save = () => {};
+  const render = () => {};
+  const page = {
+    evaluate: async (fn) => fn(),
+    keyboard: { insertText: async () => window.setTimeout(save, 500) },
+  };
+  vi.stubGlobal("window", { setTimeout: schedule });
+  try {
+    await insertUnsavedEdit(page, "first", async () => {
+      // restoreJournal finishes with pending changes after keyboard.insertText has resolved.
+      window.setTimeout(save, 500);
+      window.setTimeout(render, 16, "frame");
+    });
+    NodeAssert.deepEqual(scheduled, [{ callback: render, delay: 16, args: ["frame"] }]);
+    NodeAssert.equal(window.setTimeout, schedule);
+    await insertUnsavedEdit(page, "during preparation");
+    NodeAssert.equal(scheduled.length, 1);
+    NodeAssert.equal(window.setTimeout, schedule);
+    await NodeAssert.rejects(
+      insertUnsavedEdit(page, "failed", async () => {
+        throw new Error("editor disappeared");
+      }),
+      /editor disappeared/,
+    );
+    NodeAssert.equal(window.setTimeout, schedule);
+    page.keyboard.insertText = async () => window.setTimeout(save, 600);
+    await NodeAssert.rejects(insertUnsavedEdit(page, "changed debounce"), /did not arm/);
+    NodeAssert.equal(window.setTimeout, schedule);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test("only seeds a fresh updater cache named by the signed app", () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-update-cache-"));
