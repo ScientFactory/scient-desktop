@@ -176,6 +176,7 @@ import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -6807,6 +6808,7 @@ export interface LatexVisualEditorProps {
   readonly canEditRoot?: boolean;
   readonly sourceSession?: SourceSessionHistory | undefined;
   readonly sourceOwner?: SourceOwner | undefined;
+  readonly focusProse?: Ref<() => void>;
   readonly liveHistory?: SourceSessionHistory["registerHistory"] | undefined;
   readonly readLiveProject?: () => import("./latexProjectRanges").VisualProjectSource | null;
   /** False when the document is assembled from several files; recovery is then offered to read and copy only. */
@@ -10194,6 +10196,14 @@ function LatexVisualEditorReady(
       };
     },
   });
+
+  useImperativeHandle(
+    props.focusProse,
+    () => () => {
+      if (editor?.isEditable && !editor.isDestroyed) editor.view.focus();
+    },
+    [editor],
+  );
 
   const routeHistory = useStableCallback((redo: boolean) => {
     if (!editor || props.projectIncomplete || !props.sourceOwner) return false;

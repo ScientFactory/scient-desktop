@@ -59,10 +59,20 @@ export class SourceSessionHistory {
   }
   private route: ((redo: boolean) => boolean) | null = null;
 
-  readonly registerHistory = (route: ((redo: boolean) => boolean) | null) => {
+  readonly registerHistory = (
+    route: ((redo: boolean) => boolean) | null,
+    hasNativeSteps = false,
+  ) => {
     this.route = route;
-    if (route) this.changeOwner(true);
+    // An edit made while Visual loaded exists only in Source. Do not
+    // replace that undo stack with an empty one just because loading ended.
+    if (route && !hasNativeSteps) this.changeOwner(true);
   };
+
+  visualEdited() {
+    // From the first accepted Visual edit, native history is obsolete.
+    if (this.route) this.changeOwner(true);
+  }
 
   get ownsHistory() {
     return this.ownership.shared;

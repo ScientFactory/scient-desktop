@@ -74,7 +74,9 @@ Physical Undo and Redo reuse up to two full projections within a continuous
 history for one owner. An exact source and setup match is required. The owner
 still checks the inverse edit before the editor uses a cached projection.
 Source uses its native Undo and Redo until a Visual history owner registers for
-that session. Chapters, repeated includes and roots with extra declaration
+that session. If Source already holds undo or redo steps when Visual finishes
+loading, Source keeps them until the first accepted Visual edit. That edit
+starts shared history. Chapters, repeated includes and roots with extra declaration
 files can stay on native history. Once shared history has been claimed,
 temporary loss of the handler blocks replay to prevent stale native undo.
 If a resolved project gains a repeated include or a local declaration file,
@@ -471,8 +473,11 @@ retain their existing editor's owner and are read-only through Visual.
 bibliographies. Clean sessions adopt the file. Divergent edits pause writes
 until the user chooses a version. `ScientLatexSurface` checks the compared
 external revision, local edit version and draft text again before applying
-a choice. The shared save notice handles `.bib` conflicts. Startup recovery
-and Overleaf conflicts have separate decisions.
+a choice. The shared save notice handles `.bib` conflicts. Comparing versions
+preserves the Source caret. Choosing a version returns focus to the active
+editor. When disk wins, Source maps the caret through the replacement and
+drops the discarded native undo history. Startup recovery and Overleaf
+conflicts have separate decisions.
 
 The cross-window folder flush uses `editorFlush/flushFolderEditors.ts` in
 addition to build preparation. `LatexDocumentInputs.commitWhere` commits only
@@ -2328,7 +2333,10 @@ each pending file whose owner, version and text match the accepted snapshot.
 Both encodings take the file list from that snapshot. Adding the first
 include changes the list before the surface shows the new document.
 It uses the original assembled text if the binding is uncertain, no pending
-file is found or that encoding is smaller. One synchronous storage replacement
+file is found or a quota error forces a smaller copy. Otherwise even a short
+book keeps the file names so a choice after reload can discard just one file.
+For a single file, the comparison also recognizes a final LF or CRLF that
+assembly omitted after `\end{document}`. One synchronous storage replacement
 and readback cover the record. Confirming a compact checkpoint requires a
 matching saved baseline for every recorded file.
 

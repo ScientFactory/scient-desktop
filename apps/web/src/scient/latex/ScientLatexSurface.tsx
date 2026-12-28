@@ -61,7 +61,7 @@ import {
   type Ref,
 } from "react";
 
-import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
+import { type FileEditor, MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { MarkdownCiteHandler } from "~/scient/markdownEditor/markdownCitation";
 import { LatexVisualSourcePane, type LatexVisualSourceReveal } from "./LatexVisualSourcePane";
@@ -113,6 +113,7 @@ import {
   type LatexVisualEditRequest,
 } from "./latexSourceEditPlan";
 import { ReaderBarHostContext, type ReaderBarHost } from "../writing/readerBarHost";
+import { focusSourceCaret } from "../fileSurfaces/scientFileEditorBindings";
 import { loadProjectVisual } from "../fileSurfaces/latexSurfaceImports";
 import { initialPreviewMode, initialSplitPreview } from "./latexPreviewMode";
 import { LatexToolchainSetupCard } from "./LatexToolchainSetupCard";
@@ -1597,6 +1598,14 @@ function LatexSurface(
   const [visualOpened, setVisualOpened] = useState(showVisual);
   if (showVisual && !visualOpened) setVisualOpened(true);
 
+  const focusProse = useRef<(() => void) | null>(null);
+  const lastEditor = useRef<"visual" | "source" | null>(null);
+  const sourceEditor = useRef<FileEditor | null>(null);
+  const registerHistory: SourceSessionHistory["registerHistory"] = (route) => {
+    const editor = sourceEditor.current;
+    sourceSession?.registerHistory(route, !!editor && (editor.canUndo || editor.canRedo));
+  };
+
   // Once the root has participated in Visual history, a temporarily missing
   // projection must not resurrect an older native branch. Linked edits
   // participate only with a verified single-owner physical receipt.
@@ -2745,6 +2754,7 @@ function LatexSurface(
       {persistence && workingSnapshot?.conflict ? (
         <details
           key={workingSnapshot.conflict.externalRevision}
+          data-version-review={persistence.documentId}
           className="max-h-64 overflow-auto border-b p-2 text-sm"
         >
           <summary>{gt`File changed on disk. Compare versions`}</summary>
@@ -2785,6 +2795,12 @@ function LatexSurface(
                       localVisualDraftRef.current
                     )
                       return;
+                    // Restore the existing caret before the choice removes its own button.
+                    if (showVisual && (!showEditor || lastEditor.current === "visual")) {
+                      focusProse.current?.();
+                    } else if (showEditor && !linkedSourcePane) {
+                      focusSourceCaret(sourceEditor.current);
+                    }
                     if (
                       !(await (choice === "disk"
                         ? persistence.resolveWithDisk(revision)
@@ -2856,6 +2872,10 @@ function LatexSurface(
       <div
         className="scient-latex-content"
         ref={containerRef}
+        onFocusCapture={(event) => {
+          if (event.target.tagName === "DIFFS-CONTAINER") lastEditor.current = "source";
+          else if (event.target.closest(".ProseMirror")) lastEditor.current = "visual";
+        }}
         data-latex-split={mode === "split" || undefined}
       >
         {showEditor ? (
@@ -2992,6 +3012,9 @@ function LatexSurface(
                 citationReveal={props.citationReveal}
                 citationRootRelativePath={resolvedRootRelativePath ?? undefined}
                 persistence={persistence}
+                onEditorChange={(editor) => {
+                  sourceEditor.current = editor;
+                }}
                 nativeHistoryGeneration={nativeHistoryGeneration}
                 onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
                 isReplaying={sharedSource?.isReplaying}
@@ -3101,7 +3124,8 @@ function LatexSurface(
                           onEditingChange={ignoreVisualEditing}
                           onOpenSource={openVisualSource}
                           onOpenRoot={openVisualRoot}
-                          liveHistory={sourceSession?.registerHistory}
+                          focusProse={focusProse}
+                          liveHistory={sourceSession ? registerHistory : undefined}
                           sourceSession={sourceSession}
                           registerFinishEditing={registerFinishVisualEditing}
                           registerSaveProject={registerSaveVisualProject}

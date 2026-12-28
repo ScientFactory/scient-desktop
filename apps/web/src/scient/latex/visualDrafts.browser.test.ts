@@ -330,6 +330,35 @@ describe("Visual draft recovery", () => {
       });
     });
 
+    it("keeps file identities across reload even when the whole book is smaller", () => {
+      using _cleanup = { [Symbol.dispose]: () => clearVisualDraft(key) };
+      checkpointVisualDraft(key, main.source + chapter.source, revisions, [main, chapter]);
+      expect(flushVisualDraft(key)).toBe(true);
+      const stored = localStorage.getItem(slot)!;
+      clearVisualDraft(key);
+      localStorage.setItem(slot, stored);
+      giveUp();
+      expect(readPersistedVisualDraft(key)).toEqual({
+        source: null,
+        baseRevision: revisions.replace("r1", "r2"),
+        files: [chapter],
+      });
+    });
+
+    it("recognizes a reloaded single-file projection ending at the document boundary", () => {
+      using _cleanup = { [Symbol.dispose]: () => clearVisualDraft(key) };
+      const source = main.source + "\\end{document}";
+      const record = { source, baseRevision: JSON.stringify([[main.path, "r1"]]) };
+      for (const eol of ["\n", "\r\n"]) {
+        localStorage.setItem(slot, JSON.stringify(record));
+        discardFileDraft(projects, main.path, source + eol, "r2");
+        expect(readPersistedVisualDraft(key)).toBeNull();
+      }
+      localStorage.setItem(slot, JSON.stringify(record));
+      discardFileDraft(projects, main.path, source + " unrelated", "r2");
+      expect(readPersistedVisualDraft(key)).toEqual(record);
+    });
+
     // regression: an adopted record of the whole book went with the choice about one file
     it("leaves a whole book stored as one text, though this window adopted it", () => {
       using _cleanup = { [Symbol.dispose]: () => clearVisualDraft(key) };

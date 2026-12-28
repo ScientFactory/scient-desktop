@@ -6,8 +6,10 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
-import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
-import { MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
+import { ScientMarkdownPersistenceNotice } from "../ui/ScientMarkdownPersistenceNotice";
+import { focusSourceCaret } from "../../fileSurfaces/scientFileEditorBindings";
+import { type FileEditor, MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
+import { keepBothVersions, MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
 import { editorCompositions } from "../../editorFlush/editorComposition";
 
@@ -135,4 +137,83 @@ it("tells a folder flush while an input method composes in the source editor", a
     lease.release();
   }
   expect(editorCompositions.targets()).not.toContainEqual(target);
+});
+
+it("returns to the bibliography caret through the review popover", async () => {
+  const target = {
+    environmentId: EnvironmentId.make("bib-caret"),
+    cwd: "/bib-caret",
+    relativePath: "refs.bib",
+  };
+  const original = "@article{one,\r\n title={Paper},\r\n}";
+  let disk = { source: original, revision: "initial" };
+  const registry = new MarkdownPersistenceRegistry({
+    checkpointStore: createTestCheckpointStore(),
+    reconcile: () => keepBothVersions,
+    debounceMs: 5000,
+    createTransport: () => ({
+      write: async (intent) => {
+        expect(intent.expectedRevision).toBe(disk.revision);
+        disk = { source: intent.source, revision: disk.revision + "!" };
+        return { revision: disk.revision };
+      },
+      read: async () => disk,
+      classifyFailure: () => "conflict",
+      subscribe: () => () => {},
+      project: () => {},
+    }),
+  });
+  const lease = registry.acquire(target, {
+    relativePath: target.relativePath,
+    contents: original,
+    revision: disk.revision,
+    byteLength: original.length,
+    truncated: false,
+  })!;
+  using _lease = { [Symbol.dispose]: () => lease.release() };
+  let editor: FileEditor | null = null;
+  await using _screen = await render(
+    <div style={{ display: "flex", flexDirection: "column", width: 800, height: 500 }}>
+      <ScientMarkdownPersistenceNotice
+        persistence={lease}
+        returnToSource={() => focusSourceCaret(editor)}
+      />
+      <MarkdownSourceSurface
+        persistence={lease}
+        {...target}
+        composerDraftTarget={{
+          environmentId: target.environmentId,
+          threadId: ThreadId.make("bib-caret"),
+        }}
+        resolvedTheme="light"
+        revealRequestId={0}
+        wordWrap={false}
+        onEditorChange={(current) => {
+          editor = current;
+        }}
+        onPostRender={() => {}}
+      />
+    </div>,
+    { router: false },
+  );
+  const source = page.getByRole("textbox");
+  await expect.element(source).toHaveAttribute("contenteditable", "true");
+  await userEvent.click(source, { position: { x: 300, y: 5 } });
+  await userEvent.keyboard(" mine");
+  disk = { source: original.replace("Paper", "Other"), revision: "outside" };
+  await lease.refresh();
+  await userEvent.click(page.getByRole("button", { name: "Review changes" }));
+  await userEvent.click(page.getByRole("button", { name: "Keep my draft" }));
+  await userEvent.keyboard(" next");
+  expect(await lease.flushNow()).toBe(true);
+  expect(disk.source).toBe(original.replace("one,", "one, mine next"));
+  await userEvent.keyboard(" discard");
+  const theirs = disk.source.replace("Paper", "Other");
+  disk = { source: theirs, revision: "next" };
+  await lease.refresh();
+  await userEvent.click(page.getByRole("button", { name: "Review changes" }));
+  await userEvent.click(page.getByRole("button", { name: "Use the file" }));
+  await userEvent.keyboard(" kept");
+  expect(await lease.flushNow()).toBe(true);
+  expect(disk.source).toBe(theirs.replace("next", "next kept"));
 });

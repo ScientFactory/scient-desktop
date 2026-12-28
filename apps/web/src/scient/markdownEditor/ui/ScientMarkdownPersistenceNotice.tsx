@@ -61,6 +61,7 @@ export function ScientMarkdownPersistenceNotice({
   missingFileChoices = NO_MISSING_FILE_CHOICES,
   onOpenFile,
   onReturnToRich,
+  returnToSource,
 }: {
   readonly persistence: MarkdownPersistenceLease;
   /** Names why the last refresh read failed, when the operating system said. */
@@ -72,6 +73,7 @@ export function ScientMarkdownPersistenceNotice({
   readonly missingFileChoices?: ReadonlyArray<string>;
   readonly onOpenFile?: (relativePath: string) => void;
   readonly onReturnToRich?: () => void;
+  readonly returnToSource?: () => boolean;
 }) {
   const gt = useGT();
   const refreshCopy = givenRefreshCopy ?? {
@@ -185,6 +187,7 @@ export function ScientMarkdownPersistenceNotice({
         other={other}
         restored={restored}
         held={held?.externalRevision}
+        returnToSource={returnToSource}
         draft={snapshot.draftSource}
         elsewhere={snapshot.recoveryFromElsewhere}
       />
@@ -317,6 +320,7 @@ function DocumentVersionNotice({
   other,
   restored,
   held,
+  returnToSource,
   draft,
   elsewhere,
 }: {
@@ -325,6 +329,7 @@ function DocumentVersionNotice({
   restored: boolean;
   /** The file's revision, when it is this session's own typing that waits for the choice. */
   held: string | undefined;
+  returnToSource: (() => boolean) | undefined;
   draft: string;
   elsewhere: boolean;
 }) {
@@ -335,7 +340,11 @@ function DocumentVersionNotice({
     : elsewhere
       ? gt`Your version was saved.`
       : gt`Earlier edits available`;
-  const close = () => setReviewing(false);
+  const chose = useRef(false);
+  const close = () => {
+    chose.current = restored;
+    setReviewing(false);
+  };
   return (
     <FileNotice
       info
@@ -351,8 +360,13 @@ function DocumentVersionNotice({
       }
     >
       <FileVersionReview
+        reviewDocumentId={persistence.documentId}
         open={reviewing}
-        onOpenChange={setReviewing}
+        onOpenChange={(open) => {
+          chose.current = false;
+          setReviewing(open);
+        }}
+        finalFocus={() => !chose.current || !returnToSource?.()}
         draft={draft}
         other={other}
         otherLabel={restored ? gt`On disk now` : gt`Earlier version`}

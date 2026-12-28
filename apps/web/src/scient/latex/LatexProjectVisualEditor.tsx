@@ -1064,6 +1064,7 @@ export function LatexProjectVisualEditor(props: Props) {
       unreadable: nextUnreadable,
     });
     setStates(nextStates);
+    props.sourceSession?.visualEdited();
     setEditError(null);
     return {
       accepted: true,

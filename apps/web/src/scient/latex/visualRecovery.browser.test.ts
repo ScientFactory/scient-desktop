@@ -1,3 +1,4 @@
+import { refuseProjectFiles } from "./visualDraftQuota.testkit";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -220,11 +221,13 @@ describe("recovery when a document opens", () => {
           retainsFile: (path) => path === "chapter.tex",
         },
       );
+    using quota = refuseProjectFiles(SOURCE);
     checkpointVisualDraft(KEY, "Tiny.", "r1", [
       { path: "chapter.tex", source: "Tiny.", baseRevision: "c1" },
     ]);
     expect(flushVisualDraft(KEY)).toBe(true);
     expect(readVisualDraft(KEY)?.source).toBe("Tiny.");
+    quota.mockRestore();
     checkpoint("First", "Tiny.", "Tiny.");
     expect(flushVisualDraft(KEY)).toBe(true);
     const first = localStorage.getItem(SOURCE)!;
@@ -768,9 +771,7 @@ describe("the check made when recovered work is applied", () => {
       ["root.tex", "r1"],
       ["chapter.tex", "c1"],
     ]);
-    checkpointVisualDraft(KEY, "Book", revision, [
-      { path: "chapter.tex", source: "Book", baseRevision: "c1" },
-    ]);
+    checkpointVisualDraft(KEY, "Book", revision);
     expect(flushVisualDraft(KEY)).toBe(true);
     const offered = readStartupRecovery(KEY, { source: "Root" }).recovery!;
     expect(offered.source).toBe("Book");

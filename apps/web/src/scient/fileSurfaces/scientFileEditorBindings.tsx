@@ -25,6 +25,7 @@ import { useLatexCitationSuggestions } from "~/scient/latex/useLatexCitationSugg
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import {
   diffSourceLines,
+  diffSourceStrings,
   normalizedEditsFromSourcePatches,
   sourceStringChange,
   SourceText,
@@ -43,6 +44,34 @@ import {
   SCIENT_FILE_UNSAFE_CSS,
   type FilePostRender,
 } from "./StaticTextFileSurface";
+
+/** A review choice can unmount its own button. Restore only an actual
+ * caret, since focusing an empty selection can type at the file start. */
+export function focusSourceCaret<Annotation>(editor: Editor<"file", Annotation, undefined> | null) {
+  if (!editor?.getFile() || !editor.getViewState().selections?.length) return false;
+  editor.focus({ preventScroll: true });
+  return true;
+}
+
+// The disk version and the draft can change adjacent lines. One coarse
+// replacement moves a caret on the first line into the last. Refine small,
+// line-aligned changes so Pierre maps each caret through its own edit.
+function diskEdits(patch: ReturnType<typeof diffSourceLines>[number]) {
+  const before = patch.removed.split(/(?<=\n)/u, 65);
+  if (before.length < 2 || before.length > 64) return [patch];
+  const after = patch.replacement.split(/(?<=\n)/u, 65);
+  if (before.length !== after.length) return [patch];
+  let offset = patch.start;
+  return before.flatMap((line, index) => {
+    const start = offset;
+    offset += line.length;
+    return diffSourceStrings(line, after[index]!).map((edit) => ({
+      ...edit,
+      start: start + edit.start,
+      end: start + edit.end,
+    }));
+  });
+}
 
 /**
  * Scient behaviour of the inherited workspace file editor: external document
@@ -139,7 +168,7 @@ export function useScientFileEditorBindings<Annotation>({
     }
     const take = () => {
       takeHeldVersion.current = null;
-      const { draftSource, editVersion } = externalPersistence.getSnapshot();
+      const { draftSource, editVersion, recoverySource } = externalPersistence.getSnapshot();
       // A newer version is on its way to this view.
       if (draftSource !== outsideSource) return;
       // Changing the text now would drop what is being composed.
@@ -148,8 +177,12 @@ export function useScientFileEditorBindings<Annotation>({
         return;
       }
       const shown = readShownSource();
-      const patches = diffSourceLines(shown, outsideSource);
-      const prepared = prepareShownSourceEdits(editor, shown, shown, patches);
+      const changes = diffSourceLines(shown, outsideSource);
+      const patches = recoverySource === shown ? changes.flatMap(diskEdits) : changes;
+      const prepare = () => prepareShownSourceEdits(editor, shown, shown, patches);
+      // A discarded draft must not be reachable through the old native undo stack.
+      const prepared =
+        dropsUndo && !sharesHistory ? prepareWithoutUndo(editor, prepare) : prepare();
       if (prepared === null) return;
       applyShownSource({ applyingExternal, projectedSource }, outsideSource, prepared);
       markShown(outsideSource, editVersion);
@@ -162,6 +195,8 @@ export function useScientFileEditorBindings<Annotation>({
     take();
   }, [
     applyingExternal,
+    dropsUndo,
+    sharesHistory,
     editor,
     externalPersistence,
     markShown,

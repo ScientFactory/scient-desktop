@@ -1106,6 +1106,75 @@ describe("the LaTeX surface on a document session", () => {
     expect(stored()).toBeNull();
   });
 
+  it("continues typing at the Source caret after a conflict choice", async () => {
+    sourcePane.real = true;
+    using _reset = {
+      [Symbol.dispose]: () => {
+        sourcePane.real = false;
+      },
+    };
+    await using screen = await setup();
+    vi.useRealTimers();
+    await mount(screen, "source");
+    const textbox = page.getByRole("textbox").last();
+    await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+    await userEvent.click(textbox, { position: { x: 300, y: 5 } });
+    await userEvent.keyboard("%mine");
+    const mine = BASE.replace("{article}", "{article}%mine");
+    expect(lease.getSnapshot().draftSource).toBe(mine);
+    for (const keep of [true, false]) {
+      const theirs = BASE.replace("Base.", keep ? "Outside." : "Newer.");
+      disk = { source: theirs, revision: revisionOf(theirs) };
+      await act(async () => {
+        await lease.refresh();
+      });
+      await userEvent.click(page.getByText("File changed on disk. Compare versions"));
+      await userEvent.click(
+        page.getByRole("button", {
+          name: keep ? /Save my draft over/ : /Use disk and keep/,
+        }),
+      );
+      expect(lease.getSnapshot().conflict).toBeNull();
+      expect(screen.container.ownerDocument.activeElement?.tagName).toBe("DIFFS-CONTAINER");
+      await userEvent.keyboard(" next");
+      const source = lease.getSnapshot().draftSource;
+      if (keep) expect(source).toBe(mine.replace("%mine", "%mine next"));
+      else expect(source.replace(" next", "")).toBe(theirs);
+      expect(source).toContain(" next");
+    }
+  });
+
+  it("keeps native Undo for Source input that precedes the Visual history owner", async () => {
+    sourcePane.real = true;
+    using _reset = {
+      [Symbol.dispose]: () => {
+        sourcePane.real = false;
+      },
+    };
+    await using screen = await setup();
+    vi.useRealTimers();
+    await mount(screen, "visual");
+    await mount(screen, "source");
+    const textbox = page.getByRole("textbox").last();
+    await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+    await userEvent.click(textbox, { position: { x: 300, y: 5 } });
+    await userEvent.keyboard("q");
+    const typed = BASE.replace("{article}", "{article}q");
+    expect(lease.getSnapshot().draftSource).toBe(typed);
+    const replay = vi.fn(() => false);
+    await act(() => visual.props!.liveHistory!(replay));
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    expect(replay).not.toHaveBeenCalled();
+    expect(lease.getSnapshot().draftSource).toBe(BASE);
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+    expect(lease.getSnapshot().draftSource).toBe(typed);
+    expect(replay).not.toHaveBeenCalled();
+    await act(() => visual.props!.sourceSession!.visualEdited());
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    expect(replay).toHaveBeenCalledOnce();
+    expect(lease.getSnapshot().draftSource).toBe(typed);
+  });
+
   // regression: the step came back as a new file, whose editor opened without focus
   it("keeps typing in Source after an Undo that Visual replays", async () => {
     await using stack = new AsyncDisposableStack();

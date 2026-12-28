@@ -22,6 +22,7 @@ import {
 import {
   ScientMathSourceToolbar,
   applyShownSource,
+  focusSourceCaret,
   minimalSourceEdit,
   moveEditorToSource,
   prepareWithoutUndo,
@@ -1162,7 +1163,8 @@ const createFileEditor: EditorFactory<FileCommentAnnotationGroup, undefined> = (
   options,
   editStateKey,
 ) => new Editor(editorType, options, editStateKey);
-type FileEditor = Editor<"file", FileCommentAnnotationGroup, undefined>;
+// SCIENT-FORK: LaTeX returns focus to the same source editor after comparing versions.
+export type FileEditor = Editor<"file", FileCommentAnnotationGroup, undefined>;
 
 function editableFileContents(
   environmentId: EnvironmentId,
@@ -1456,8 +1458,16 @@ export function EditableFileEditor({
   const outsideChange = viewActive && contents !== (editedContents ?? externalFile.contents);
   // A document session can replay Undo from another view. Apply that step in
   // place, even before attachment, so it cannot close the editor during input.
+  // A disk choice replaces exactly the draft on screen. Keep the editor
+  // and map its caret through the replacement instead of reopening at byte zero.
+  const replacingDraft =
+    outsideChange &&
+    dropsUndo &&
+    editor !== null &&
+    externalPersistence?.getSnapshot().recoverySource === (editedContents ?? externalFile.contents);
   const updatesInPlace =
-    createdEditor !== null && (externalPersistence === undefined || onSessionEdit !== undefined);
+    createdEditor !== null &&
+    (externalPersistence === undefined || onSessionEdit !== undefined || replacingDraft);
   // `onAttach` belongs to the render that created the editor, which a newer version can follow.
   const moveToLatestSource = useStableCallback(
     (attachedEditor: FileEditor, source: string = contents) => {
@@ -2033,6 +2043,16 @@ export function EditableFileEditor({
       isIgnoredTarget: (event) =>
         (toolbarElementRef.current !== null &&
           event.composedPath().includes(toolbarElementRef.current)) ||
+        // SCIENT-FORK: comparison controls, including the portal, belong to this editor.
+        (externalBindings.current.externalPersistence?.documentId != null &&
+          event
+            .composedPath()
+            .some(
+              (node) =>
+                node instanceof HTMLElement &&
+                node.dataset.versionReview ===
+                  externalBindings.current.externalPersistence?.documentId,
+            )) ||
         // SCIENT-FORK: the switch the toggle starts reads the caret after this press.
         (viewToggleRef?.current != null && event.composedPath().includes(viewToggleRef.current)) ||
         (citationToolbar !== null && event.composedPath().includes(citationToolbar)),
@@ -3890,6 +3910,7 @@ function FilePreviewPanelContent({
         <ScientMarkdownPersistenceNotice
           key={documentSurfaceKey}
           persistence={markdownLease}
+          returnToSource={() => !showsRenderedMarkdown && focusSourceCaret(fileEditorRef.current)}
           onOpenFile={onOpenFile}
           {...(!showsRenderedMarkdown
             ? {

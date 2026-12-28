@@ -114,6 +114,8 @@ export function FileVersionReview({
   draft,
   other,
   otherLabel,
+  reviewDocumentId,
+  finalFocus,
   children,
 }: {
   open: boolean;
@@ -121,17 +123,27 @@ export function FileVersionReview({
   draft: string;
   other: string | null;
   otherLabel: string;
+  reviewDocumentId?: string | undefined;
+  finalFocus?: (() => boolean) | undefined;
   children: ReactNode;
 }) {
   const gt = useGT();
   return (
     <Popover modal={false} open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger
+        data-version-review={reviewDocumentId}
         disabled={other === null}
         render={<Button size="xs" variant="outline" />}
       >{gt`Review changes`}</PopoverTrigger>
       {open && other !== null ? (
-        <PopoverPopup align="end" width="sm" padding="comfortable" aria-label={gt`Review changes`}>
+        <PopoverPopup
+          finalFocus={finalFocus}
+          data-version-review={reviewDocumentId}
+          align="end"
+          width="sm"
+          padding="comfortable"
+          aria-label={gt`Review changes`}
+        >
           <div className="flex min-w-0 flex-col gap-2">
             <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
               <span>

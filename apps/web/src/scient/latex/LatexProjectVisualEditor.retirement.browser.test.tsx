@@ -1,3 +1,4 @@
+import { refuseProjectFiles } from "./visualDraftQuota.testkit";
 import { SourceSessionHistory } from "./sourceSessionHistory";
 import { render as renderScreen, act, fakeTimers } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
@@ -630,6 +631,7 @@ describe("retiring the project's recovery copy", () => {
     });
     await settle(20);
     expect(await loaded).toBe(true);
+    using _quota = refuseProjectFiles(SLOT);
     let checkpointRevision: string | undefined;
     await act(() => {
       const props = visual.props!;
@@ -778,11 +780,13 @@ describe("retiring the project's recovery copy", () => {
           const edit = replaceVisualText(visual.props!.source, from, to);
           visual.props!.projectRecovery!.checkpoint(expectAccepted(edit).snapshot);
         });
+      using quota = mode === "whole book" ? refuseProjectFiles(SLOT) : undefined;
       for (const word of ["alpha.", "beta."]) {
         await editVisual(word, `${word} MINE`);
         expect(flushVisualDraft(KEY)).toBe(true);
       }
       expect(typeof readPersistedVisualDraft(KEY)?.source === "string").toBe(mode === "whole book");
+      quota?.mockRestore();
       const queued = mode === "queued edit";
       if (queued) await editVisual("beta. MINE", "beta. MINE queued");
       const theirs = disk.get(path)!.source.replace("alpha.", "alpha. THEIRS");

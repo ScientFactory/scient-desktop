@@ -148,21 +148,6 @@ export function flushVisualDraft(key: string): boolean {
   try {
     let { draft } = checkpoint;
     let nextIdentity = encodeDraft(draft);
-    // A nearly all-dirty book may cost more as separate files. Only then
-    // encode the assembly too, and never require more quota than before. It
-    // would bring back a draft that was given up: then there is no assembly.
-    if (
-      draft.source === null &&
-      checkpoint.source !== null &&
-      nextIdentity.length > checkpoint.source.length
-    ) {
-      const full = { source: checkpoint.source, baseRevision: draft.baseRevision };
-      const encoded = encodeDraft(full);
-      if (encoded.length < nextIdentity.length) {
-        draft = full;
-        nextIdentity = encoded;
-      }
-    }
     if (occupiedByHeldDraft(key, draft)) return false;
     const identity = localStorage.getItem(storageKey(key));
     const owned = written.get(key);
@@ -176,7 +161,29 @@ export function flushVisualDraft(key: string): boolean {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
       return false;
     }
-    localStorage.setItem(storageKey(key), nextIdentity);
+    try {
+      localStorage.setItem(storageKey(key), nextIdentity);
+    } catch (error) {
+      // Keep physical ownership across reloads, even for tiny books. Only
+      // sacrifice it when the alternative is losing the checkpoint entirely.
+      if (
+        !(error instanceof DOMException && error.name === "QuotaExceededError") ||
+        draft.source !== null ||
+        checkpoint.source === null ||
+        checkpoint.source.length >= nextIdentity.length
+      )
+        throw error;
+      const full = { source: checkpoint.source, baseRevision: draft.baseRevision };
+      const encoded = encodeDraft(full);
+      if (
+        encoded.length >= nextIdentity.length ||
+        localStorage.getItem(storageKey(key)) !== identity
+      )
+        throw error;
+      localStorage.setItem(storageKey(key), encoded);
+      draft = full;
+      nextIdentity = encoded;
+    }
     // Another window's replacement is not an acknowledgement of our write.
     if (localStorage.getItem(storageKey(key)) !== nextIdentity) {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
@@ -352,10 +359,19 @@ export function discardFileDraft(
 ): void {
   const without = (draft: Draft, root: string, own: boolean): Draft | null => {
     const given = (source: string) => own || source === discarded;
-    if (draft.source !== null)
-      return root === path && !assembledRevision(draft.baseRevision) && given(draft.source)
+    if (draft.source !== null) {
+      if (root !== path || assembledRevision(draft.baseRevision)) return draft;
+      if (given(draft.source)) return null;
+      // Assembly stops at the end of the document. A reloaded Source
+      // lease still has the physical line ending that follows it.
+      const paths = visualDraftProjectPaths(draft.baseRevision);
+      return paths.length === 1 &&
+        paths[0] === path &&
+        /\\end\s*\{document\}$/u.test(draft.source) &&
+        (discarded === draft.source + "\n" || discarded === draft.source + "\r\n")
         ? null
         : draft;
+    }
     const files = draft.files.filter((file) => file.path !== path || !given(file.source));
     if (files.length === draft.files.length) return draft;
     const [first, ...others] = files;
