@@ -758,13 +758,11 @@ describe("a merge strategy per file", () => {
   });
 
   it.each([
-    { relativePath: "paper.tex", reopened: false, kept: "local" },
-    { relativePath: "paper.tex", reopened: false, kept: "disk" },
-    { relativePath: "paper.latex", reopened: true, kept: "local" },
-    { relativePath: "paper.LTX", reopened: true, kept: "disk" },
+    { relativePath: "paper.latex", kept: "local" },
+    { relativePath: "paper.LTX", kept: "disk" },
   ])(
-    "keeps both versions of $relativePath (reopened $reopened) until a fresh choice of $kept",
-    async ({ relativePath, reopened, kept }) => {
+    "keeps both versions of $relativePath until a fresh choice of $kept",
+    async ({ relativePath, kept }) => {
       let disk = { source: "A\n", revision: "r1" };
       const io = transport(() => ({ ...disk }));
       io.write.mockImplementation(async (intent) => {
@@ -781,7 +779,7 @@ describe("a merge strategy per file", () => {
           keepsCheckpoint: documentKeepsCheckpoint,
           keepLocalOverConflicts: false,
         }).open({ ...texTarget, relativePath });
-      let lease = await open();
+      const lease = await open();
       const local = "A\r\n% kept  \n";
       try {
         expect(lease.change(local, 0)).toBe(true);
@@ -790,12 +788,8 @@ describe("a merge strategy per file", () => {
         await vi.advanceTimersByTimeAsync(5000);
         expect(await lease.flushNow()).toBe(false);
         expect(io.write).toHaveBeenCalledTimes(1);
-        expect([...values.values()][0]).toMatchObject({ draftSource: local, conflict: true });
-        if (reopened) {
-          lease.release();
-          await vi.advanceTimersByTimeAsync(500);
-          lease = await open();
-        }
+        // A manuscript has its own recovery; this copy would keep every other window from saving.
+        expect(values.size).toBe(0);
         expect(lease.getSnapshot()).toMatchObject({
           draftSource: local,
           conflict: { externalSource: "external" },
@@ -908,48 +902,57 @@ describe("a merge strategy per file", () => {
     }
   });
 
-  it.each(["another paragraph", "the same place"])(
-    "keeps what two windows type at once, the second in %s",
-    async (place) => {
-      let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
-      const { store } = durableStore();
-      const openWindow = () => {
-        const io = transport(() => ({ ...disk }));
-        io.write.mockImplementation(async (intent) => {
-          if (intent.expectedRevision !== disk.revision) throw "conflict";
-          disk = { source: intent.source, revision: "r:" + intent.source };
-          return { revision: disk.revision };
-        });
-        return new MarkdownPersistenceRegistry({
-          checkpointStore: store,
-          createTransport: () => io,
-          reconcile: documentReconcileStrategy,
-          keepsCheckpoint: documentKeepsCheckpoint,
-          tracksSourceChanges: documentTracksSourceChanges,
-        }).open(texTarget);
-      };
-      const [first, second] = [await openWindow(), await openWindow()];
-      const mine = place === "the same place" ? "One. SECOND\n\nTwo.\n" : "One.\n\nTwo. SECOND\n";
-      expect(first.change("One. FIRST\n\nTwo.\n", 0)).toBe(true);
-      expect(await first.flushNow()).toBe(true);
-      expect(second.change(mine, 0)).toBe(true);
-      await vi.advanceTimersByTimeAsync(5000);
-      if (place !== "the same place") {
-        expect(disk.source).toBe("One. FIRST\n\nTwo. SECOND\n");
-        expect(second.getSnapshot()).toMatchObject({ pending: false, conflict: null });
-      } else {
-        const held = { draftSource: mine, conflict: { externalSource: "One. FIRST\n\nTwo.\n" } };
-        expect(disk.source).toBe("One. FIRST\n\nTwo.\n");
-        expect(second.getSnapshot()).toMatchObject(held);
+  it.each([
+    ["paper.tex", "another paragraph"],
+    ["paper.tex", "the same place"],
+    ["refs.bib", "the same place"],
+  ])("keeps what two windows type at once in %s, the second in %s", async (relativePath, place) => {
+    let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
+    const { store } = durableStore();
+    const openWindow = () => {
+      const io = transport(() => ({ ...disk }));
+      io.write.mockImplementation(async (intent) => {
+        if (intent.expectedRevision !== disk.revision) throw "conflict";
+        disk = { source: intent.source, revision: "r:" + intent.source };
+        return { revision: disk.revision };
+      });
+      return new MarkdownPersistenceRegistry({
+        checkpointStore: store,
+        createTransport: () => io,
+        reconcile: documentReconcileStrategy,
+        keepsCheckpoint: documentKeepsCheckpoint,
+        tracksSourceChanges: documentTracksSourceChanges,
+      }).open({ ...texTarget, relativePath });
+    };
+    const [first, second] = [await openWindow(), await openWindow()];
+    const mine = place === "the same place" ? "One. SECOND\n\nTwo.\n" : "One.\n\nTwo. SECOND\n";
+    expect(first.change("One. FIRST\n\nTwo.\n", 0)).toBe(true);
+    expect(await first.flushNow()).toBe(true);
+    expect(second.change(mine, 0)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    if (place !== "the same place") {
+      expect(disk.source).toBe("One. FIRST\n\nTwo. SECOND\n");
+      expect(second.getSnapshot()).toMatchObject({ pending: false, conflict: null });
+    } else {
+      const held = { draftSource: mine, conflict: { externalSource: "One. FIRST\n\nTwo.\n" } };
+      expect(disk.source).toBe("One. FIRST\n\nTwo.\n");
+      expect(second.getSnapshot()).toMatchObject(held);
+      if (relativePath === "refs.bib") {
         // The window closes with nothing chosen: the next one asks again.
         const reopened = await openWindow();
         expect(reopened.getSnapshot()).toMatchObject(held);
         reopened.release();
+      } else {
+        // The first window saves on while the second one waits.
+        expect(first.change("One. FIRST\n\nTwo. MORE\n", 1)).toBe(true);
+        expect(await first.flushNow()).toBe(true);
+        expect(disk.source).toBe("One. FIRST\n\nTwo. MORE\n");
+        expect(second.getSnapshot().draftSource).toBe(mine);
       }
-      first.release();
-      second.release();
-    },
-  );
+    }
+    first.release();
+    second.release();
+  });
 
   it("refuses TeX publication with full storage and keeps the working bytes", async () => {
     const io = transport(() => ({ source: "A", revision: "r1" }));
