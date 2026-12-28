@@ -222,7 +222,7 @@ export function useScientFolderActions(input: {
         />
       </>
     ),
-    /** The Connect to Overleaf and Transcribe dialogs, rendered once by the Files panel. */
+    /** The Connect to Overleaf dialog, rendered once by the Files panel. */
     dialog: (
       <>
         {canAdd &&
@@ -261,7 +261,6 @@ export function useScientFolderActions(input: {
             </Dialog>
           )}
         {overleafConnect.dialog}
-        {transcribe.dialog}
       </>
     ),
     inboxItems: (relativePath: string): ContextMenuItem[] =>

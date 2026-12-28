@@ -53,6 +53,44 @@ it("retries rate limits and emits only window bounds with the key removed", asyn
   }
 });
 
+it("keeps the speakers xAI names, as turns", async () => {
+  const key = "synthetic-credential";
+  const word = (text: string, start: number, speaker: number) => ({
+    text,
+    start,
+    end: start + 0.4,
+    speaker,
+  });
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(
+    Response.json({
+      text: "Hello there. Hi, thanks.",
+      words: [
+        word("Hello", 0, 0),
+        word("there.", 0.5, 0),
+        word("Hi,", 1, 1),
+        word("thanks.", 1.5, 1),
+      ],
+    }),
+  );
+  const engine = openCloudEngine(
+    {
+      endpoint: new URL("https://api.x.ai/v1/stt"),
+      provider: "xai",
+      model: "grok-voice-transcribe-2.0",
+      language: "en",
+      maxAudioBytes: 33_000,
+    },
+    async () => key,
+    new AbortController().signal,
+    request,
+  );
+  expect(await engine.recognize(new Float32Array(sampleRate), false)).toEqual([
+    { text: "Hello there.", start: 0, end: 0.9, speaker: "Speaker 1" },
+    { text: "Hi, thanks.", start: 1, end: 1.9, speaker: "Speaker 2" },
+  ]);
+  expect((request.mock.calls[0]![1]!.body as FormData).get("diarize")).toBe("true");
+});
+
 it("retries only classified failures and reports each retry", async () => {
   vi.useFakeTimers();
   try {
