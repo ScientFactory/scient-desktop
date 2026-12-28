@@ -1005,23 +1005,23 @@ describe("a merge strategy per file", () => {
       createTransport: () => transport(() => disk),
       reconcile: (file) => (file.relativePath.endsWith(".tex") ? conflictOnly : undefined),
     });
-    // The .tex file has no merge for one place: both versions are kept as a conflict.
+    // The .tex file never merges: both versions are kept as a conflict.
     const tex = await registry.open(texTarget);
     tex.change("Local\n\nSecond\n", 0);
-    disk.source = "Agent\n\nSecond\n";
+    disk.source = "First\n\nSecond\n\nAgent\n";
     disk.revision = "r1";
     expect(await tex.flushNow()).toBe(false);
     expect(conflictOnly).toHaveBeenCalledWith(
       "First\n\nSecond\n",
       "Local\n\nSecond\n",
-      "Agent\n\nSecond\n",
+      "First\n\nSecond\n\nAgent\n",
       expect.objectContaining({
         localPatches: [{ start: 0, end: 5, removed: "First", replacement: "Local" }],
       }),
     );
     expect(tex.getSnapshot()).toMatchObject({
       draftSource: "Local\n\nSecond\n",
-      conflict: { externalSource: "Agent\n\nSecond\n" },
+      conflict: { externalSource: "First\n\nSecond\n\nAgent\n" },
     });
     tex.release();
   });
@@ -1058,7 +1058,8 @@ describe("a merge strategy per file", () => {
     };
     const registry = new MarkdownPersistenceRegistry({
       checkpointStore: { read: async () => checkpoint, replace: async () => true },
-      createTransport: () => transport(() => ({ source: "Agent\n\nSecond\n", revision: "r1" })),
+      createTransport: () =>
+        transport(() => ({ source: "First\n\nSecond\n\nAgent\n", revision: "r1" })),
       reconcile: () => conflictOnly,
     });
     const lease = await registry.open(texTarget);
@@ -1067,7 +1068,7 @@ describe("a merge strategy per file", () => {
     expect(lease.getSnapshot()).toMatchObject({
       draftSource: "Local\n\nSecond\n",
       baselineSource: "First\n\nSecond\n",
-      conflict: { externalSource: "Agent\n\nSecond\n", externalRevision: "r1" },
+      conflict: { externalSource: "First\n\nSecond\n\nAgent\n", externalRevision: "r1" },
     });
     lease.release();
   });

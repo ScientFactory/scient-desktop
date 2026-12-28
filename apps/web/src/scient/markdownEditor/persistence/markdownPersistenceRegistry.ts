@@ -12,7 +12,6 @@ import {
   type DocumentSourceChangeSpan,
   type DocumentSourceEdit,
   type DocumentSourceEditOutcome,
-  mergeSourceText,
   type ReconcileDocument,
   type SourceText,
 } from "@scientfactory/scient-document";
@@ -71,17 +70,18 @@ const takeFile = (local: string, disk: string): DocumentPatchReconciliation => (
   })),
 });
 
-/** Both changes, wherever they are not to the same text. Null leaves two versions to choose from. */
-export const keepBothVersions: DocumentReconcileStrategy = (base, local, disk) => {
-  const merged = base === local ? disk : mergeSourceText(base, local, disk);
-  return merged === null ? null : takeFile(local, merged);
-};
+/**
+ * Never merge: an outside change over unsaved edits keeps both versions and
+ * asks. For formats that have no safe merge yet.
+ */
+export const keepBothVersions: DocumentReconcileStrategy = (base, local, disk) =>
+  base === local ? takeFile(local, disk) : null;
 
 /** Markdown's merge. */
 export const reconcileMarkdownDocument: DocumentReconcileStrategy = (base, local, disk, context) =>
   base === local ? takeFile(local, disk) : reconcileMarkdown(base, local, disk, context);
 
-/** Markdown retains its existing reconciliation; other documents merge as plain text. */
+/** Markdown retains its existing reconciliation; native documents keep both versions. */
 export function documentReconcileStrategy(
   target: MarkdownPersistenceTarget,
 ): DocumentReconcileStrategy | undefined {
