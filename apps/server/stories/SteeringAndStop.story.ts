@@ -172,6 +172,10 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(stopping, ["running", "queued"]),
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnInterrupted(stopping)),
+      // SCIENT-FORK:START — Stop holds follow-ups until the user resumes, including card answers.
+      Story.runs(stopping, ["interrupted", "queued:held"]),
+      Story.when(Thread.resumeQueue(stopping)),
+      // SCIENT-FORK:END
       Story.turnStarts(stopping, /Continue\?\nYes/),
       Story.runs(stopping, ["interrupted", "running"]),
 

@@ -372,6 +372,8 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       branch: shell.branch,
       worktreePath: shell.worktreePath,
       activeProviderThreadId: shell.activeProviderThreadId,
+      // SCIENT-FORK: Match live projections, where watches survive a foreground run.
+      ...(shell.pullRequests === undefined ? {} : { pullRequests: shell.pullRequests }),
       lineage: shell.lineage,
       forkedFrom: null,
       ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),

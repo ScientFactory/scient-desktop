@@ -52,6 +52,7 @@ const settle = Effect.yieldNow.pipe(Effect.repeat({ times: 50 }), Effect.asVoid)
 const makeHost = Effect.gen(function* () {
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(AVAILABLE_CONNECTION_STATE);
   const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
+  const entries = yield* SubscriptionRef.make(new Map());
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: new PrimaryConnectionTarget({
       environmentId,
@@ -72,6 +73,7 @@ const makeHost = Effect.gen(function* () {
       Layer.succeed(
         EnvironmentRegistry.EnvironmentRegistry,
         EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
           run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
             Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
           followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>

@@ -2736,7 +2736,7 @@ export const layerWithOptions = (
               captured = existing;
               owner.entry = existing;
               // Queryable ownership is installed in the short generation handoff,
-              // before logical removal and before restoring waiter interruption.
+              // before logical removal and before other waiters can join.
               closingSessions.set(key, owner);
               releasingRuntimes.add(existing.runtime);
               return [true, current] as const;
@@ -2825,7 +2825,9 @@ export const layerWithOptions = (
                 reason: input.reason,
                 cause: invalidation.cause,
               });
-            return yield* restore(awaitClosingEntry(owner, owner.firstRecordsAttempt));
+            // As in T3, an interrupted release waits for its own bounded close.
+            // Other callers can still detach from an already owned retirement.
+            return yield* awaitClosingEntry(owner, owner.firstRecordsAttempt);
           }),
         );
 

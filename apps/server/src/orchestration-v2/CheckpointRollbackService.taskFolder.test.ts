@@ -228,7 +228,8 @@ const layerFor = (state: State) => {
               Effect.succeed({
                 rollbackThread: (input: { readonly providerThread: unknown }) =>
                   // SCIENT-FORK:START task-folder-rewind
-                  Effect.sync(() => {
+                  Effect.gen(function* () {
+                    yield* state.onRollbackThread?.() ?? Effect.void;
                     providerRollbacks.count += 1;
                     return { providerThread: input.providerThread };
                   }),

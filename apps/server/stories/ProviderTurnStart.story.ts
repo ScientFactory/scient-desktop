@@ -587,6 +587,21 @@ describe("Regressions: Provider turn startup", () => {
         : []),
       Story.call(Provider.startTurn, { threadId: thread }),
       Story.when(Thread.stop(thread)),
+      // SCIENT-FORK:START — the retained start must confirm that no prompt was accepted.
+      Story.fail(
+        Provider.startTurn,
+        Provider.startError("Stopped before submission", { refusedBeforePrompt: true }),
+      ),
+      Story.runs(thread, answered ? ["completed", "interrupted"] : ["interrupted"]),
+      // A previous native turn also receives Stop before the resumed session is lost.
+      ...(answered
+        ? [
+            Story.call(Provider.interruptTurn, { threadId: thread }),
+            Story.succeed(Provider.interruptTurn),
+            Story.emit(Provider.streamEnded(thread)),
+          ]
+        : []),
+      // SCIENT-FORK:END
       Story.when(Thread.send(thread, "Second message")),
       Story.call(Provider.resumeThread, { threadId: thread }),
       Story.fail(

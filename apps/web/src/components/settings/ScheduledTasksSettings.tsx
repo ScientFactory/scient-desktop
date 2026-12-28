@@ -165,7 +165,7 @@ import {
   isScheduledTaskChangedElsewhere,
   scheduledTaskChangedSince,
   scheduledTaskEditRevision,
-} from "~/scient/settings/scheduledTaskEdits";
+} from "@t3tools/client-runtime/scient-scheduled-task-edits";
 import { accountsState } from "~/scient/accounts/accountsState";
 import { TaskAccountField, useTaskAccount } from "~/scient/accounts/TaskAccountField";
 // SCIENT-FORK:END
@@ -1756,7 +1756,7 @@ function ScheduledTaskEditorForm({
           ...template,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         };
-    return { task, base: opened, draft: opened };
+    return { task, reviewedTask: task, base: opened, draft: opened };
   });
   const noteChangedElsewhere = () => {
     toastManager.add(
@@ -1773,7 +1773,11 @@ function ScheduledTaskEditorForm({
   // Only a loaded list counts: while disconnected `liveTask` is the task as it was when opened.
   const updatedTask = tasksQuery.data?.tasks.find((entry) => entry.id === draft.editingId);
   if (updatedTask && updatedTask !== session.task) {
-    setSession({ task: updatedTask, ...rebaseTaskDraft(session, updatedTask) });
+    setSession({
+      ...rebaseTaskDraft(session, updatedTask),
+      task: updatedTask,
+      reviewedTask: session.reviewedTask,
+    });
   }
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
@@ -1876,9 +1880,13 @@ function ScheduledTaskEditorForm({
     )
       return;
     // SCIENT-FORK:START — a task changed since the form opened is reviewed before it saves.
-    const changedTask = scheduledTaskChangedSince(session.task ?? null, liveTask);
+    const changedTask = scheduledTaskChangedSince(session.reviewedTask ?? null, liveTask);
     if (changedTask !== null) {
-      setSession({ task: changedTask, ...rebaseTaskDraft(session, changedTask) });
+      setSession({
+        ...rebaseTaskDraft(session, changedTask),
+        task: changedTask,
+        reviewedTask: changedTask,
+      });
       noteChangedElsewhere();
       return;
     }

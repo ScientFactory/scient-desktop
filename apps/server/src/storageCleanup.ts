@@ -3446,7 +3446,7 @@ const make = Effect.gen(function* () {
           WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
         ) AS "pendingEffects"
       FROM orchestration_v2_projection_threads t
-      LEFT JOIN scient_conversation_forks fork ON fork.thread_id = t.thread_id
+      LEFT JOIN scient_conversation_forks fork ON fork.thread_id = t.thread_id AND json_valid(fork.fork_json)
       LEFT JOIN projection_projects p ON p.project_id = t.project_id
       LEFT JOIN orchestration_v2_projection_checkpoint_scopes s
         ON s.thread_id = t.thread_id AND json_valid(s.payload_json)

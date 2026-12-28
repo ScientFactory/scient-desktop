@@ -720,6 +720,8 @@ function TaskForm({
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+  // SCIENT-FORK: Live updates rebase fields, but a changed revision still needs review before saving.
+  const reviewedTask = useRef(draft.task);
   const updatedTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft lives in an atom shared with the picker routes, so a task update from the server is written there
   useEffect(() => {
@@ -816,8 +818,9 @@ function TaskForm({
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
     // SCIENT-FORK:START — a task changed since the form opened shows as it is now, with the
     // user's changes kept, before it can be saved.
-    const changedTask = scheduledTaskChangedSince(draft.task, liveTask);
+    const changedTask = scheduledTaskChangedSince(reviewedTask.current, liveTask);
     if (changedTask !== null) {
+      reviewedTask.current = changedTask;
       rebaseScheduledTaskEditor(environmentId, changedTask);
       Dialog.alert(
         gt`This task changed elsewhere`,

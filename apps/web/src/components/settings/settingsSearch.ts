@@ -2218,7 +2218,16 @@ const SETTINGS_SUBSECTIONS = {
   },
   sidebar: {
     title: msg("Sidebar"),
-    rows: ["navigation-entries", "project-grouping", "project-order", "working-shelf"],
+    rows: [
+      "navigation-entries",
+      "project-grouping",
+      "project-order",
+      "working-shelf",
+      // SCIENT-FORK
+      "automatic-thread-placement",
+      "delete-empty-sections",
+      "days-before-deleting-empty-sections",
+    ],
   },
   confirmations: {
     title: msg("Confirmations"),
@@ -2228,6 +2237,8 @@ const SETTINGS_SUBSECTIONS = {
       "delete-confirmation",
       "terminal-close-confirmation",
       "quit-confirmation",
+      // SCIENT-FORK
+      "keep-running-in-background",
     ],
   },
   display: { title: msg("Display"), rows: ["usage-limits-show-used", "language", "time-format"] },
@@ -2287,6 +2298,8 @@ const SETTINGS_SUBSECTIONS = {
       "browser-profiles",
       "browser-default-profile",
       "browser-link-target",
+      // SCIENT-FORK
+      "link-previews",
       "browser-auto-show-floating-preview",
       "browser-search-engine",
       "browser-default-viewport",
@@ -2402,13 +2415,19 @@ const SETTINGS_SUBSECTIONS = {
       "workflow-skipped-runs",
       "background-compaction-beta",
       "worktree-fast-checkout",
-      "keep-running-in-background",
       "delete-old-tool-calls",
     ],
   },
   about: {
     title: msg("App"),
-    rows: ["app-version", "update-track", "cli-command", "mobile-app"],
+    rows: [
+      "app-version",
+      "update-track",
+      // SCIENT-FORK
+      "desktop-update-track",
+      "cli-command",
+      "mobile-app",
+    ],
   },
 } satisfies Record<string, { title: string | Msg; rows: SettingsSearchItemId[] }>;
 

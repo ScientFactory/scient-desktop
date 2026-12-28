@@ -445,8 +445,8 @@ export function PreviewView({
     profileId?: string,
     keepEditableFocus = false,
   ) => {
+    if (serverInputDisabled) return null;
     if (isServerTab && serverSurfaceRef.current) {
-      if (serverInputDisabled) return null;
       serverSurfaceRef.current.navigate(resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
       return activeProfileId;
@@ -1458,6 +1458,7 @@ export function PreviewView({
             // SCIENT-FORK:START — Scient: these links open in the profile the toolbar shows.
             home={
               <BrowserHome
+                disabled={serverInputDisabled}
                 threadRef={threadRef}
                 profileId={activeProfileId}
                 incognito={incognito}
