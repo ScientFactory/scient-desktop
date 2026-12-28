@@ -27,6 +27,8 @@ import {
 import {
   rightPanelHostRef,
   selectSelectedRightPanelSurface,
+  // SCIENT-FORK
+  selectThreadRightPanelState,
   startPanelOpen,
   useRightPanelStore,
 } from "~/rightPanelStore";
@@ -156,6 +158,16 @@ export async function openUrlInPreview<E>(input: {
     rememberPreviewUrl(threadRef, input.url);
     if (input.background) {
       updatePreviewServerSnapshot(threadRef, snapshot);
+      // SCIENT-FORK:START — a desktop window lists only the tabs it added itself
+      // (followPreviewSessions), so this open adds its own, behind the current one. The tabs
+      // already shown are named too: a tab left out is closed, and their sessions may not be
+      // listed yet.
+      const panels = useRightPanelStore.getState();
+      const shown = selectThreadRightPanelState(panels.byThreadKey, threadRef).surfaces.flatMap(
+        (surface) => (surface.kind === "preview" && surface.resourceId ? [surface.resourceId] : []),
+      );
+      panels.reconcileBrowserSurfaces(threadRef, [...new Set([...shown, snapshot.tabId])]);
+      // SCIENT-FORK:END
       // Restore focus unless the user picked a tab while opening this one.
       if (
         previousActiveTabId &&

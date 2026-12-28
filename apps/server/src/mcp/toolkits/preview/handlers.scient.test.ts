@@ -321,6 +321,23 @@ it.effect(
       expect(actions).toBe(1);
       // The check reads the current tab, but an unnamed tab stays unnamed for the browser.
       expect(targets).toEqual([undefined]);
+      // Answering a dialog returns a status, which lists no other profile the agent may not use.
+      yield* service.setControls({
+        target: { type: "profile", profileId: "default" },
+        access: "off",
+      });
+      const answered = yield* run(toolkit.handle("preview_dialog", { accept: true })).pipe(
+        Effect.provide(dependencies),
+      );
+      expect(answered.at(-1)?.result).toMatchObject({
+        tabId: "work-tab",
+        profiles: [{ id: "work" }],
+        tabs: [{ tabId: "work-tab" }],
+      });
+      yield* service.setControls({
+        target: { type: "profile", profileId: "default" },
+        access: "allowed",
+      });
       for (const revoke of [
         service.setAgentAccess(false),
         service.setAgentAccess(true).pipe(
@@ -354,7 +371,7 @@ it.effect(
           tabs: expect.arrayContaining([expect.objectContaining({ profileId: "work" })]),
         });
       }
-      expect(actions).toBe(1);
+      expect(actions).toBe(2);
       expect((yield* service.snapshot).approvals).toEqual([]);
       const legacy = yield* PreviewStandardToolkit.pipe(
         Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(base))),
@@ -362,7 +379,7 @@ it.effect(
       yield* run(legacy.handle("preview_act", { action: "click", selector: "button" })).pipe(
         Effect.provide(base),
       );
-      expect(actions).toBe(2);
+      expect(actions).toBe(3);
     }).pipe(Effect.scoped),
 );
 

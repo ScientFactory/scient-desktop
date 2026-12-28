@@ -7,6 +7,8 @@ import { getClientSettings } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import { mountCodeBlockActions } from "./codeBlockActions";
 
+import { rebaseFieldText, replaceFieldText } from "../prosemirror/nestedFieldCarets";
+import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
 import { runScientMarkdownHistory } from "../prosemirror/plugins";
 import { leaveAtomEditor } from "../prosemirror/safeSelection";
 import {
@@ -42,6 +44,10 @@ class ScientRawBlockNodeView implements NodeView {
   private nestedEditor: ScientNestedCodeEditor | null = null;
   private unregisterEditor: (() => void) | undefined;
   private node: ProseMirrorNode;
+  /** The node's text the textarea's text was last taken from or written to. */
+  private fieldBase = "";
+  /** An input method is composing in the textarea; its text is not the node's to replace. */
+  private composing = false;
 
   constructor(
     node: ProseMirrorNode,
@@ -139,7 +145,12 @@ class ScientRawBlockNodeView implements NodeView {
     );
   };
 
+  private readonly handleCompositionStart = () => {
+    this.composing = true;
+  };
+
   private readonly handleInput = (event: Event) => {
+    if (event.type === "compositionend") this.composing = false;
     const sourceEditor = this.sourceEditor;
     if (
       !sourceEditor ||
@@ -152,19 +163,12 @@ class ScientRawBlockNodeView implements NodeView {
     const position = this.getPos();
     if (position === undefined) return;
     const currentNode = this.view.state.doc.nodeAt(position);
-    if (
-      !currentNode ||
-      currentNode.type !== this.node.type ||
-      sourceEditor.value === String(currentNode.attrs.source)
-    ) {
-      return;
-    }
-    this.view.dispatch(
-      this.view.state.tr.setNodeMarkup(position, undefined, {
-        ...currentNode.attrs,
-        source: sourceEditor.value,
-      }),
-    );
+    if (!currentNode || currentNode.type !== this.node.type) return;
+    const source = String(currentNode.attrs.source);
+    const current = fieldText(source);
+    rebaseFieldText(sourceEditor, this.fieldBase, current);
+    this.fieldBase = sourceEditor.value;
+    if (this.fieldBase !== current) this.replaceSource(withLineEndsOf(this.fieldBase, source));
   };
 
   private readonly handleKeyDown = (event: Event) => {
@@ -245,6 +249,7 @@ class ScientRawBlockNodeView implements NodeView {
     sourceEditor.dataset.scientMarkdownAtomEditor = "true";
     sourceEditor.readOnly = !this.view.editable;
     sourceEditor.addEventListener("input", this.handleInput);
+    sourceEditor.addEventListener("compositionstart", this.handleCompositionStart);
     sourceEditor.addEventListener("compositionend", this.handleInput);
     sourceEditor.addEventListener("keydown", this.handleKeyDown);
     this.dom.append(sourceEditor);
@@ -254,6 +259,7 @@ class ScientRawBlockNodeView implements NodeView {
 
   private removeTextareaListeners(): void {
     this.sourceEditor?.removeEventListener("input", this.handleInput);
+    this.sourceEditor?.removeEventListener("compositionstart", this.handleCompositionStart);
     this.sourceEditor?.removeEventListener("compositionend", this.handleInput);
     this.sourceEditor?.removeEventListener("keydown", this.handleKeyDown);
   }
@@ -282,6 +288,16 @@ class ScientRawBlockNodeView implements NodeView {
     );
   }
 
+  /**
+   * Also while the writer is in the field: the next key would write a stale text back. One an
+   * input method is composing in is left alone until composition ends.
+   */
+  private syncField(field: HTMLTextAreaElement, next: string): void {
+    if (this.composing && field === field.ownerDocument.activeElement) return;
+    replaceFieldText(field, next);
+    this.fieldBase = next;
+  }
+
   private render(): void {
     const source = String(this.node.attrs.source);
     const kind = String(this.node.attrs.sourceKind);
@@ -293,8 +309,7 @@ class ScientRawBlockNodeView implements NodeView {
       this.sourceEditor.setAttribute("aria-label", label);
       this.sourceEditor.rows = definition ? 1 : 3;
       this.sourceEditor.tabIndex = definition ? 0 : -1;
-      if (this.sourceEditor !== this.sourceEditor.ownerDocument.activeElement)
-        this.sourceEditor.value = source;
+      this.syncField(this.sourceEditor, fieldText(source));
     }
     this.nestedEditor?.replaceExternalCode(source, kind);
   }
