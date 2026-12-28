@@ -1,10 +1,7 @@
 import {
-  applyDocumentSourcePatches,
   diffSourceLines,
-  diffSourceWords,
   DocumentSourcePatchError,
   mapSourceOffset,
-  mergeSourceText,
   normalizeSourceLineBreaks,
   sourcePatchesFromNormalizedEdits,
   type DocumentChangeOptions,
@@ -88,16 +85,14 @@ export function sourceOffsetOfPierrePosition(
 }
 
 /**
- * Edits planned on `shown`, moved to where they belong in the newer `current`. Where both changed
- * the same text, an insertion goes after it and a replaced range that changed is kept.
+ * Edits planned on `shown`, moved to where they belong in the newer `current`. An insertion always
+ * finds a place, after text added at the same point; a replaced range that changed is kept.
  */
 export function carrySourcePatches(
   patches: ReadonlyArray<DocumentSourcePatch>,
   shown: string,
   current: string,
 ): ReadonlyArray<DocumentSourcePatch> {
-  const merged = mergeSourceText(shown, applyDocumentSourcePatches(shown, patches), current);
-  if (merged !== null) return diffSourceWords(current, merged);
   const newer = diffSourceLines(shown, current);
   return patches.map(({ start, end, replacement }) => {
     const from = mapSourceOffset(newer, start);
