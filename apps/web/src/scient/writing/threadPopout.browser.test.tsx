@@ -131,8 +131,9 @@ it("grows the table size grid as the pointer passes its edge", async () => {
 });
 
 it("leaves a press in the reader's search field to the field", async () => {
-  await using popout = await renderInPopout(() => (
+  await using popout = await renderInPopout((body) => (
     <DocumentReaderControls
+      sidebarPane={{ current: body }}
       label="PDF"
       ready
       page={1}
