@@ -906,6 +906,7 @@ describe("a merge strategy per file", () => {
     };
     return { file, store, values, record, setFile, openWindow, openHeld };
   }
+  const dies = () => new Promise<never>(() => {});
 
   it("asks whenever both sides changed, and never saves a combined text", async () => {
     // The file both started from, my text, and the other one.
@@ -985,6 +986,64 @@ describe("a merge strategy per file", () => {
     reopened.release();
     first.release();
   });
+
+  // regression: the only copy was removed a moment before the save wrote its own
+  it.each([0, 1])(
+    "keeps the chosen draft when the window dies after %i more copies",
+    async (copies) => {
+      const shared = shareFile("A", "refs.bib");
+      (await shared.openHeld("B", "C")).release();
+      let left = copies;
+      const lease = await shared.openWindow(dies, {
+        read: shared.store.read,
+        replace: (...args) => (left-- > 0 ? shared.store.replace(...args) : dies()),
+      });
+      const { externalRevision } = lease.getSnapshot().conflict!;
+      void lease.resolveWithLocal(externalRevision);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(lease.getSnapshot().conflict).toBeNull();
+      expect(shared.record()).toMatchObject({ draftSource: "B" });
+      const reopened = await shared.openWindow();
+      expect(reopened.getSnapshot()).toMatchObject({ draftSource: "B", pending: true });
+      reopened.release();
+      lease.release();
+    },
+  );
+
+  it("lets one of two windows that restored a draft use its copy", async () => {
+    const shared = shareFile("A", "refs.bib");
+    (await shared.openHeld("B", "C")).release();
+    const [first, second] = [await shared.openWindow(dies), await shared.openWindow()];
+    const { token } = shared.record()!;
+    const { externalRevision } = first.getSnapshot().conflict!;
+    void first.resolveWithLocal(externalRevision);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shared.record()).toMatchObject({ draftSource: "B", publicationIntent: { source: "B" } });
+    expect(shared.record()!.token).not.toBe(token);
+    expect(await second.resolveWithLocal(externalRevision)).toBe(false);
+    expect(recoveryCopyFailureKind((second.getSnapshot().error as Error).cause)).toBe("owned");
+    expect(shared.file.source).toBe("C");
+    first.release();
+    second.release();
+  });
+
+  it.each(["local", "disk"])(
+    "removes the held copy once the %s choice is settled",
+    async (kept) => {
+      const shared = shareFile("A", "refs.bib");
+      const lease = await shared.openHeld("B", "C");
+      const { externalRevision } = lease.getSnapshot().conflict!;
+      expect(
+        await (kept === "local"
+          ? lease.resolveWithLocal(externalRevision)
+          : lease.resolveWithDisk()),
+      ).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(shared.file.source).toBe(kept === "local" ? "B" : "C");
+      expect(shared.values.size).toBe(0);
+      lease.release();
+    },
+  );
 
   it("still asks about a held draft that the file has room for once it is reopened", async () => {
     for (const relativePath of ["refs.bib", "paper.tex"]) {
