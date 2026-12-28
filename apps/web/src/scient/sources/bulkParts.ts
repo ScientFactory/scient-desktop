@@ -2,7 +2,7 @@ import {
   SCIENT_SOURCES_BULK_SOURCE_LIMIT,
   type ScientSourcesBulkChange,
 } from "@scientfactory/scient-sources";
-import type { ScientSourcesBulkResult } from "@t3tools/contracts";
+import type { ScientSourcesBulkResult } from "@t3tools/contracts/scientSources";
 import { msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

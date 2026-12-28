@@ -4,7 +4,7 @@ import {
   defaultAccountControls,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";

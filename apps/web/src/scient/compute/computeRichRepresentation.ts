@@ -1,4 +1,4 @@
-import type { ComputeProjectedOutput } from "@t3tools/contracts";
+import type { ComputeProjectedOutput } from "@t3tools/contracts/scient-compute";
 
 import {
   computeProjectedStaticImage,

@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/crypto-random-uuid -- Plain async Electron work; expiries follow the wall clock CDP uses.
-import type { DesktopQualifyCase } from "@t3tools/contracts";
+import type { DesktopQualifyCase } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import {
   applyUnit,
   deleteCookies,

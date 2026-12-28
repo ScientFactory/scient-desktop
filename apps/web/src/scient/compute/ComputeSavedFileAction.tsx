@@ -2,9 +2,9 @@ import {
   ComputeExecutionId,
   type ComputeExecutionRecord,
   type ComputeSessionRecord,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useGT } from "gt-react";
 

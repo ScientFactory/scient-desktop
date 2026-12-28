@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { CommandId, RunId, ThreadId, type OrchestrationV2ServerCommand } from "@t3tools/contracts";
+import { CommandId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

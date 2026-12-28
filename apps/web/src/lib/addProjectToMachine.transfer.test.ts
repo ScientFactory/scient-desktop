@@ -1,14 +1,11 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import {
-  EnvironmentId,
-  ProjectId,
-  type ProjectCloneSnapshot,
-  type ProjectReadFileResult,
-  type ProjectWriteFileInput,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import type { ProjectReadFileResult, ProjectWriteFileInput } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const transport = vi.hoisted(() => ({
@@ -66,6 +63,7 @@ function setup(snapshot = readText()) {
     remoteUrl: "https://example.test/repo.git",
     destinationPath: "/target/requested",
     files: [".env"],
+    base64: false,
   };
   const clones = Atom.make<ReadonlyArray<ProjectCloneSnapshot>>([]);
   transport.clonesAtom.mockReturnValue(clones);
@@ -193,6 +191,22 @@ describe("ignored-file transfer preflight", () => {
     },
   );
 
+  it("copies binary bytes without overwriting a file created in the nested clone", async () => {
+    const bytes = new Uint8Array([0, 0x80, 0xff]);
+    const contents = btoa(String.fromCharCode(...bytes));
+    using fixture = setup(readBytes(bytes, { contents }));
+    await addProjectToMachine({ ...fixture.input, base64: true, subdirectory: "apps/web" });
+    fixture.publishClone("done");
+    await fixture.writeReceipt;
+    expect(fixture.writes[0]?.input).toEqual({
+      cwd: "/target/actual-clone/apps/web",
+      relativePath: ".env",
+      contents,
+      encoding: "base64",
+      createOnly: true,
+    });
+  });
+
   it("refuses a failed read before clone or write", async () => {
     using fixture = setup();
     transport.query.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Source changed"))));
@@ -259,7 +273,8 @@ describe("ignored-file transfer preflight", () => {
     fixture.publishClone("done");
     await fixture.writeReceipt;
     expect(fixture.writes[0]?.input).toMatchObject({
-      relativePath: "apps/web/.env",
+      cwd: "/target/actual-clone/apps/web",
+      relativePath: ".env",
       contents: "original",
       createOnly: true,
     });

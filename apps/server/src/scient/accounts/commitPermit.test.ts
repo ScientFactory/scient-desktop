@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { BrowserProfileId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { Deferred, Effect, Fiber } from "effect";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { makeHarness, memoryStore, syntheticValue, website } from "./Accounts.testkit.ts";
 import type { AccountsServiceShape, ProfileStore } from "./AccountsService.ts";

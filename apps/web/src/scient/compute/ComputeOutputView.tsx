@@ -4,9 +4,9 @@ import type {
   ComputeOutput,
   ComputeRuntimeInspection,
   ComputeSessionRecord,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages } from "gt-react";
 import { CircleAlert, Info } from "lucide-react";
 import { Link } from "@tanstack/react-router";

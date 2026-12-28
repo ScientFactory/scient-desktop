@@ -5,7 +5,8 @@ import {
   encryptShareObject,
   generateShareKey,
 } from "@scientfactory/scient-cloud/share-crypto";
-import type { ScientCloudShareBuild, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScientCloudShareBuild } from "@t3tools/contracts/scientCloud";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { shareLinkOrigin, type CloudApi } from "./cloudApi";
 import { gzipBytes } from "./cloudConversationCodec";

@@ -1,6 +1,6 @@
 import { createComputeEnvironmentAtoms } from "@t3tools/client-runtime/state/compute";
-import { Atom } from "effect/reactivity";
-import type { EnvironmentId } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { serverEnvironment } from "./server";
 
 import { connectionAtomRuntime } from "../connection/runtime";

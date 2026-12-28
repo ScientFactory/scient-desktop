@@ -1,7 +1,7 @@
 import type {
   ScientSourceImportOperation,
   ScientSourcesFileImportResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { msg, part, plural } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

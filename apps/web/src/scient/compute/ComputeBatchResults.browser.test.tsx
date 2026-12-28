@@ -9,14 +9,14 @@ import "../../index.css";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { useEffect, type ReactNode, StrictMode } from "react";
 
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   AnalysisRuntimeId,
   AnalysisSourceRevision,
   type AnalysisRunSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -57,7 +57,7 @@ vi.mock("~/state/analysis", () => ({
 }));
 
 vi.mock("~/hooks/useSettings", async () => {
-  const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts");
+  const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
   const getClientSettings = () => ({
     ...DEFAULT_CLIENT_SETTINGS,
     timestampFormat: mocks.timestampFormat,

@@ -1,6 +1,6 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
-import type { BrowserCitation } from "@t3tools/contracts";
+import type { BrowserCitation } from "@t3tools/contracts/fileCitations";
 import { mSource } from "gt-react";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import {

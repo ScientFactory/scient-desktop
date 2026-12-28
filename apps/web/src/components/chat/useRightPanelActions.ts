@@ -9,12 +9,10 @@ import { useMessages, msg } from "gt-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  type DeviceServiceState,
-  type ScopedThreadRef,
-  type PreviewSessionSnapshot,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { readThreadShell } from "../../state/entities";
@@ -212,6 +210,14 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!activeThreadRef) return;
     // SCIENT-FORK:START — settle a pending file save before closing the panel.
     runAfterPendingFileSave(null, () => {
+      // A desktop page stays mounted and focused after the panel closes, so no focus loss is seen.
+      const focusedTabId = view.document.activeElement?.getAttribute("data-preview-server-tab");
+      if (
+        focusedTabId &&
+        activeRightPanelSurface?.kind === "preview" &&
+        activeRightPanelSurface.resourceId === focusedTabId
+      )
+        requestWorkspaceContentFocus(view.document);
       closeRightPanel(activeThreadRef, activeRightPanelSurface);
     });
     // SCIENT-FORK:END

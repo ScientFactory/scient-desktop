@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
-import type { PiUsageRow, UsageDay, UsageTokenTotals } from "@t3tools/contracts";
+import type { PiUsageRow, UsageDay, UsageTokenTotals } from "@t3tools/contracts/usage";
 
 import { EMPTY_TOTALS } from "@t3tools/provider-core/server/usage";
 import { listTranscriptFiles } from "./usageTranscriptReader.ts";

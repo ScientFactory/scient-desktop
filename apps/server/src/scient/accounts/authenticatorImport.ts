@@ -4,7 +4,8 @@ import { fieldsOf } from "@t3tools/shared/scientAuthenticatorExport";
  * (about ten per QR). Each TOTP key goes on the saved login it belongs to, by issuer and account
  * name, or on a new login when the issuer names a site.
  */
-import { AccountSite, type AccountSummary, type BrowserProfileId } from "@t3tools/contracts";
+import { AccountSite, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import { loginCopies, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";

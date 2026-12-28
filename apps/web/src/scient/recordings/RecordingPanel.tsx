@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";

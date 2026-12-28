@@ -1,4 +1,6 @@
-import { GOOGLE_SITE, type EnvironmentId, type HujiClosedAt } from "@t3tools/contracts";
+import { GOOGLE_SITE } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { HujiClosedAt } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { accountSite } from "@t3tools/shared/scientBrowserSite";
 
 import { recordScientAnalyticsInContext, scientAnalyticsProductContext } from "./client";

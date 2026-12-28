@@ -1,5 +1,5 @@
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
-import { MessageId, TurnId } from "@t3tools/contracts";
+import { MessageId, TurnId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Thread } from "../types";

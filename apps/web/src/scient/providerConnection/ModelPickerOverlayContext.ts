@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { createContext, useId, useRef, useState, type RefObject } from "react";
 import { composerFloatingLayerProps } from "../../components/chat/composerEventScope";
 

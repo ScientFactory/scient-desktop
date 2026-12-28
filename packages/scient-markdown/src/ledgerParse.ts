@@ -192,7 +192,6 @@ export interface MarkdownSourceBlockFacts {
    */
   readonly definitions: ReadonlyArray<MarkdownDefinitionLabel>;
   readonly context: ReadonlyArray<string>;
-  readonly hasLinkDefinition: boolean;
   readonly direction: "open" | "close" | null;
 }
 
@@ -202,14 +201,26 @@ export interface MarkdownDefinitionLabel {
   readonly identifier: string;
   /** The label exactly as written, so a parse window can redeclare it. */
   readonly label: string;
+  /** What a link definition points to; null for a footnote. */
+  readonly target: MarkdownLinkTarget | null;
+}
+
+export interface MarkdownLinkTarget {
+  readonly url: string;
+  readonly title: string | null;
+  /** Where the definition's opening bracket is, from the start of its top-level block. */
+  readonly offset: number;
 }
 
 interface MdastDefinitionNode extends MdastValueNode {
   readonly identifier?: unknown;
   readonly label?: unknown;
+  readonly url?: unknown;
+  readonly title?: unknown;
 }
 
-function definitionLabels(node: MdastValueNode): MarkdownDefinitionLabel[] {
+/** `blockStart` is where the block starts in the parsed text. */
+function definitionLabels(node: MdastValueNode, blockStart: number): MarkdownDefinitionLabel[] {
   const labels: MarkdownDefinitionLabel[] = [];
   const visit = (current: MdastDefinitionNode): void => {
     if (
@@ -221,6 +232,14 @@ function definitionLabels(node: MdastValueNode): MarkdownDefinitionLabel[] {
         kind: current.type === "definition" ? "link" : "footnote",
         identifier: detachedSourceText(current.identifier),
         label: detachedSourceText(current.label),
+        target:
+          current.type === "definition"
+            ? {
+                url: detachedSourceText(String(current.url)),
+                title: typeof current.title === "string" ? detachedSourceText(current.title) : null,
+                offset: requiredOffset(current.position?.start, "start") - blockStart,
+              }
+            : null,
       });
     }
     current.children?.forEach(visit);
@@ -332,7 +351,6 @@ export function rawBlocksFromRoot(
       ),
     );
     const blockSource = own(source.slice(start, contentEnd));
-    const definitions = definitionLabels(value);
     blocks.push({
       block: {
         id: idFor(index, node.type, start, contentEnd),
@@ -351,9 +369,8 @@ export function rawBlocksFromRoot(
         styleTags: styleTags === "unreadable" ? styleTags : styleTags.pairs.map(detachedSourceText),
       },
       facts: {
-        definitions,
+        definitions: definitionLabels(value, start - offsetDelta),
         context: contextSources(value, source, offsetDelta),
-        hasLinkDefinition: definitions.some((definition) => definition.kind === "link"),
         direction: directionLineOf(blockSource),
       },
     });

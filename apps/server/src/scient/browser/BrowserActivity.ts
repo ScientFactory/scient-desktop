@@ -1,5 +1,8 @@
 // oxlint-disable effecttsgo/global-date -- CDP input uses Unix seconds. DOM events use the document's monotonic time origin.
-import { DESKTOP_AGENT_ACTS_PARAM, DESKTOP_INPUT_DEADLINE_PARAM } from "@t3tools/contracts";
+import {
+  DESKTOP_AGENT_ACTS_PARAM,
+  DESKTOP_INPUT_DEADLINE_PARAM,
+} from "@t3tools/contracts/desktopBrowser";
 import type { CDPSession, Frame, Page } from "playwright-core";
 import type { HumanControl } from "./HumanControl.ts";
 

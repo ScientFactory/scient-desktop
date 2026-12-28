@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { AccountId, type AccountSummary } from "@t3tools/contracts";
-import { DateTime, Schema } from "effect";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { AccountsState, emptyState } from "./AccountPersistence.ts";
 import { ATTEMPT_FOR_MS, FAILURE_WINDOW_MS, loginHours, tabHour } from "./signInHours.ts";
 

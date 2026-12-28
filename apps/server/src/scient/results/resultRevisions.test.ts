@@ -5,7 +5,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { it as effectIt } from "@effect/vitest";
-import { ComputeExecutionId, ComputeProjectId, ComputeSessionId } from "@t3tools/contracts";
+import {
+  ComputeExecutionId,
+  ComputeProjectId,
+  ComputeSessionId,
+} from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 import { makeNotebookReader } from "../notebook/notebookReader.ts";
 import { compareResultRevisions } from "./resultComparison.ts";
@@ -254,7 +258,10 @@ describe("linked result revisions", () => {
     const read = () => makeResultsReader(place.layout, "p", place.root);
     await beginResultAttempt(place.layout, saved);
     expect(await read().findPublication(saved)).toEqual({ _tag: "pending" });
-    await publishScriptRun(place.layout, successful);
+    const made = await publishScriptRun(place.layout, successful);
+    if (made._tag !== "published") throw new Error("Expected the run to publish");
+    // A later run of the same script must not be reported as this one's.
+    await publishScriptRun(place.layout, await run(place, '{"hr": 0.1}'));
     const empty = await run(place, '{"n": 2}');
     const failed = runIdentity(empty.executionId);
     await NodeFSP.rm(empty.stagingFolder, { force: true, recursive: true });
@@ -276,6 +283,7 @@ describe("linked result revisions", () => {
       _tag: "published",
       count: 4,
       counts: { values: 2, tables: 1, figures: 1, files: 0 },
+      revision: made.revision.revision,
     });
     expect(await read().findPublication({ ...saved, scriptPath: "other.py" })).toEqual({
       _tag: "unavailable",

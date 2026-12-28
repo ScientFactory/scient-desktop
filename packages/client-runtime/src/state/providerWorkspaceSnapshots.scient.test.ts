@@ -1,10 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerConfig,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import {
   recordFetchedWorkspaceInventory,
   recordFetchedWorkspaceSnapshot,

@@ -14,7 +14,7 @@ import {
   AssetGeneratedDocumentNotFoundError,
   AssetGeneratedDocumentResolutionError,
   type AssetResource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
 import * as Effect from "effect/Effect";
 
 import { issueAssetUrl } from "../assets/AssetAccess.ts";

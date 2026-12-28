@@ -1,9 +1,5 @@
-import {
-  DataViewError,
-  type DataTableQuery,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { DataViewError, type DataTableQuery } from "@t3tools/contracts/scientData";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { savedViewReferences, savedViewUnresolvedRelations } from "@t3tools/shared/savedDataView";
 import * as Schema from "effect/Schema";

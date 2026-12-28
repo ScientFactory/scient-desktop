@@ -7,8 +7,8 @@
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 

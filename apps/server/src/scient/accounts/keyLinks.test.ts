@@ -3,11 +3,11 @@ import * as NodeCrypto from "node:crypto";
 import {
   AccountId,
   AccountsError,
-  ProviderInstanceId,
   defaultAccountControls,
   type AccountKeyLink,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";

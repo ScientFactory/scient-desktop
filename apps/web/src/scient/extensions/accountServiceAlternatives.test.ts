@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { accountServiceAlternatives, ACCOUNT_SERVICES } from "./accountServices";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 const service = (id: string) => ACCOUNT_SERVICES.find((candidate) => candidate.id === id)!;
 

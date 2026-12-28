@@ -15,7 +15,7 @@ import {
   type DataViewMaterializeInput,
   type DataViewPageInput,
   type DataViewSaveInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientData";
 import {
   expandSavedViewGlobs,
   isSavedDataView,

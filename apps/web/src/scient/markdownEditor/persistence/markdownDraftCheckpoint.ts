@@ -10,7 +10,8 @@ import type {
   DocumentSaveIntent,
 } from "@scientfactory/scient-document";
 import type { MarkdownPersistenceSnapshot } from "@scientfactory/scient-markdown";
-import { EnvironmentId, ProjectFilePublicationAttention } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectFilePublicationAttention } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 
 import {

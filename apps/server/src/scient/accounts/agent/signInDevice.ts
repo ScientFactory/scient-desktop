@@ -1,5 +1,5 @@
-import { AuthPreviewOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts";
-import { Effect } from "effect";
+import { AuthPreviewOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import * as Effect from "effect/Effect";
 import { CLOUD_CONNECT_SUBJECT, type AuthenticatedSession } from "../../../auth/EnvironmentAuth.ts";
 import type { PairingGrantStore } from "../../../auth/PairingGrantStore.ts";
 import type { SignInDevice } from "./PrivateSignIns.ts";

@@ -4,20 +4,18 @@ import * as NodeCrypto from "node:crypto";
 import {
   WhatsAppError,
   type WhatsAppToolError,
-  CommandId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-  isListedThreadLineage,
-  isRuntimeModeAbove,
-  type ChatAttachment,
-  type OrchestrationV2ThreadShell,
   type WhatsAppTalkCommand,
+} from "@t3tools/contracts/scient/whatsapp";
+import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -161,12 +159,13 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
         providerRuntimeMode("full-access", provider.supportedRuntimeModes) !== "full-access"
       )
         return [];
+      const models = provider.models.filter((m) => !m.unavailableReason);
       const model =
-        provider.models.find(
+        models.find(
           (m) => provider.instanceId === preferred?.instanceId && m.slug === preferred.model,
         ) ??
-        provider.models.find((m) => m.isDefault) ??
-        provider.models.find((m) => !m.isLegacy);
+        models.find((m) => m.isDefault) ??
+        models.find((m) => !m.isLegacy);
       return model
         ? [
             {
@@ -190,7 +189,9 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
               defaultAgent: p.defaultModelSelection.instanceId,
               ...(providers
                 .find((provider) => provider.instanceId === p.defaultModelSelection?.instanceId)
-                ?.models.some((m) => m.slug === p.defaultModelSelection?.model)
+                ?.models.some(
+                  (m) => m.slug === p.defaultModelSelection?.model && !m.unavailableReason,
+                )
                 ? { defaultModel: p.defaultModelSelection.model }
                 : {}),
             }

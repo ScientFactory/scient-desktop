@@ -1,4 +1,4 @@
-import type { AccountSummary } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { beforeEach, expect, it } from "@effect/vitest";
 import { clearHolds, laneFor, nextMove, noteRefusal } from "./paperAttempt.ts";
 

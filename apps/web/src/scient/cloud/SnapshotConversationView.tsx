@@ -1,11 +1,11 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type {
-  MessageId,
   ConversationAttachment,
   ConversationMessage,
   ConversationQuestionAnswer,
   ConversationWorkLogEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
 import { shouldPreserveAssistantLineBreaks } from "@scientfactory/conversation/work-log-grouping";
 import type { CloudConversation } from "@scientfactory/scient-cloud/api";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";

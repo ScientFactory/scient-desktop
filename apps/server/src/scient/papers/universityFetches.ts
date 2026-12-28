@@ -1,4 +1,4 @@
-import type { AccountId } from "@t3tools/contracts";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

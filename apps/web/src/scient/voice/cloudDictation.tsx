@@ -1,12 +1,12 @@
 import { TranscriptionSelect } from "./TranscriptionSelect";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AccountId,
-  WS_METHODS,
-  type CloudDictationChoice,
-  type EnvironmentId,
-  type SpeechKeyCandidate,
-} from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type {
+  CloudDictationChoice,
+  SpeechKeyCandidate,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import {
   Dialog,

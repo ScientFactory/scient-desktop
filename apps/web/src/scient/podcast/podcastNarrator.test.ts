@@ -1,12 +1,12 @@
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  type CloudDictationChoice,
-  type DesktopPodcastNarrator,
-  type PodcastLanguage,
-  type ProviderConnectionAccount,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  CloudDictationChoice,
+  DesktopPodcastNarrator,
+  PodcastLanguage,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vitest";
 import {
   podcastGrokInstance,

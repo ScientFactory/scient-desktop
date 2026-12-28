@@ -3,11 +3,10 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   ComputeResultsError,
-  ComputeSessionId,
   type ComputeResultsRerunResult,
-  type NotebookFreshRun,
-  type NotebookFreshRunUpdate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import { ComputeSessionId } from "@t3tools/contracts/scient-compute";
+import type { NotebookFreshRun, NotebookFreshRunUpdate } from "@t3tools/contracts/scientNotebook";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

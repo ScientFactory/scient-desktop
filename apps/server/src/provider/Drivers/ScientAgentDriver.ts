@@ -1,21 +1,20 @@
-import {
-  supportsScientClaudePlugins,
-  ScientAgentSettings,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { supportsScientClaudePlugins } from "@t3tools/contracts/scient/extensions";
+import { ScientAgentSettings, type ServerSettings } from "@t3tools/contracts/settings";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import { makeScientAgentModelRefresh } from "../scient/ScientAgentModelRefresh.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { BackgroundPolicy } from "../../background/BackgroundPolicy.ts";
 import { ServerConfig } from "../../config.ts";
@@ -25,7 +24,6 @@ import { customModelSettingsSource, ScientServerSettings } from "../../scientSer
 import { ProviderConnectionActionError } from "../../scient/providerLifecycle/ProviderConnectionActions.ts";
 import {
   makeScientAgentConnectionActions,
-  isOfferedScientAgentAccount,
   readScientAgentAccounts,
 } from "../../scient/providerLifecycle/ScientAgentConnectionActions.ts";
 import { makeScientAgentManagedRuntimeResolution } from "../../scient/providerLifecycle/ScientAgentManagedRuntimeActions.ts";
@@ -53,7 +51,11 @@ import {
   haveProviderSnapshotSettingsChanged,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
-import { scientAgentProcessEnvironment, scientAgentTarget } from "../scient/ScientAgentTarget.ts";
+import {
+  scientAgentHelperEnvironment,
+  scientAgentProcessEnvironment,
+  scientAgentTarget,
+} from "../scient/ScientAgentTarget.ts";
 import { prepareScientAgentDevBroker } from "../scient/ScientAgentDevBroker.ts";
 import {
   SCIENT_AGENT_CONFIG_FILES_ENV,
@@ -61,6 +63,7 @@ import {
   writeScientAgentHostConfig,
 } from "../scient/ScientAgentHostConfig.ts";
 import type { ScientProviderDriver, ScientProviderInstance } from "../ScientProviderInstance.ts";
+import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import {
   makeScientAgentPluginInventory,
   runScientAgentPluginCommand,
@@ -200,6 +203,9 @@ export const ScientAgentDriver: ScientProviderDriver<
     processEnv[SCIENT_AGENT_CONFIG_FILES_ENV] = yield* writeHostConfig(false).pipe(
       Effect.mapError(failure("Could not write the Scient Agent settings Scient manages.")),
     );
+    // Sessions Scient starts on its own (titles, commit messages, probes, sign-in) run without the
+    // person's plugin hooks; conversations and voice calls keep them.
+    const helperEnv = scientAgentHelperEnvironment(processEnv);
     // A crashed server never removed its extension files, and a bootstrap
     // it left unread still holds credentials.
     yield* sweepStaleOmpExtensionFiles({
@@ -219,7 +225,7 @@ export const ScientAgentDriver: ScientProviderDriver<
     const managedRuntime = yield* makeScientAgentManagedRuntimeResolution({
       settings: effectiveConfig,
       baseDir: serverConfig.baseDir,
-      environment: processEnv,
+      environment: helperEnv,
       spawner,
       managedInstallationAllowed: serverConfig.mode === "desktop",
     });
@@ -252,14 +258,18 @@ export const ScientAgentDriver: ScientProviderDriver<
     ): ServerProvider => {
       const { accounts, checkFailure, ...draft } = snapshot;
       return {
-        // The models of an account Scient does not offer, which Scient Agent may still report.
-        ...stampIdentity({
-          ...draft,
-          models: draft.models.filter((model) => isOfferedScientAgentAccount(model.slug)),
-        }),
+        ...stampIdentity(draft),
         usesClaudePlugins: supportsScientClaudePlugins(draft.version),
         usesCodexPlugins: capabilities.codexPlugins,
         usesCodexRemotePlugins: capabilities.codexRemotePlugins,
+        ...(capabilities.agentPlugins === undefined
+          ? {}
+          : {
+              agentPlugins: {
+                versions: [...capabilities.agentPlugins.versions],
+                components: [...capabilities.agentPlugins.components],
+              },
+            }),
         pluginHomes: {
           claude: claudeHome,
           ...(capabilities.codexPlugins ? { codex: codexHome } : {}),
@@ -277,15 +287,12 @@ export const ScientAgentDriver: ScientProviderDriver<
         },
       };
     };
-    // A model account the agent signs out leaves its account list; read the list again.
-    const refreshAccounts = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    // A model account the agent signs out leaves its account list; read the list again. Every open
+    // conversation can fail on it at once, so requests during a check share the one after it.
+    const accountChecks = yield* Queue.sliding<void>(1);
     const orchestrationAdapter = yield* makeOmpAdapterV2({
       target: scientAgentTarget,
-      onAccountSignedOut: Ref.get(refreshAccounts).pipe(
-        Effect.flatten,
-        Effect.forkDetach,
-        Effect.asVoid,
-      ),
+      onAccountSignedOut: Effect.asVoid(Queue.offer(accountChecks, undefined)),
       instanceId,
       settings: launchConfig,
       homePath: root,
@@ -307,7 +314,7 @@ export const ScientAgentDriver: ScientProviderDriver<
     const textGeneration = yield* makeOmpTextGeneration(
       scientAgentTarget,
       launchConfig,
-      processEnv,
+      helperEnv,
       makeRpcClient,
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
@@ -322,7 +329,7 @@ export const ScientAgentDriver: ScientProviderDriver<
     const runPluginCommand = (cwd: string | undefined, args: ReadonlyArray<string>) =>
       runScientAgentPluginCommand(
         launchConfig.binaryPath,
-        processEnv,
+        helperEnv,
         cwd ?? serverConfig.stateDir,
         args,
       ).pipe(
@@ -332,15 +339,38 @@ export const ScientAgentDriver: ScientProviderDriver<
         Effect.provideService(Path.Path, path),
       );
     // What this build last reported it can do, so one failed runtime-info read changes nothing.
+    // After a restart that is what the saved status says: without it, a first read that fails
+    // would report no Agent Plugins support and take plugin hooks from sessions that have them.
+    // Only a known version says which build reported it: two unknown versions are not one build.
+    const saved = yield* resolveProviderStatusCachePath({
+      cacheDir: serverConfig.providerStatusCacheDir,
+      instanceId,
+    }).pipe(
+      Effect.flatMap(readProviderStatusCache),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
     const lastCapabilities = yield* Ref.make<
-      | { readonly version: string | null; readonly capabilities: ScientAgentCapabilities }
-      | undefined
-    >(undefined);
+      { readonly version: string; readonly capabilities: ScientAgentCapabilities } | undefined
+    >(
+      saved?.instanceId === instanceId && saved.driver === DRIVER_KIND && saved.version !== null
+        ? {
+            version: saved.version,
+            capabilities: {
+              ...(saved.agentPlugins === undefined ? {} : { agentPlugins: saved.agentPlugins }),
+              // Saved only together with a ChatGPT account; without one it shows nothing anyway.
+              runsApps: saved.accountAppsAvailable === true,
+              codexPlugins: saved.usesCodexPlugins === true,
+              codexRemotePlugins: saved.usesCodexRemotePlugins === true,
+            },
+          }
+        : undefined,
+    );
     const checkProvider = (cwd?: string) =>
       checkOmpProviderStatus(
         scientAgentTarget,
         launchConfig,
-        processEnv,
+        helperEnv,
         makeRpcClient,
         cwd,
         readScientAgentAccounts,
@@ -382,13 +412,17 @@ export const ScientAgentDriver: ScientProviderDriver<
                 Effect.flatMap(([skills, usageLimits, read]) =>
                   // A failed read keeps what this same build last reported.
                   Ref.modify(lastCapabilities, (last) => {
+                    const { version } = snapshot;
                     const known =
-                      read ?? (last?.version === snapshot.version ? last.capabilities : undefined);
+                      read ??
+                      (version !== null && last?.version === version
+                        ? last.capabilities
+                        : undefined);
                     return [
                       known,
-                      known === undefined
+                      known === undefined || version === null
                         ? last
-                        : { version: snapshot.version, capabilities: known },
+                        : { version, capabilities: known },
                     ];
                   }).pipe(
                     Effect.map((capabilities) =>
@@ -419,8 +453,8 @@ export const ScientAgentDriver: ScientProviderDriver<
             ? hostEnvironment.SCIENT_DEV_SIGN_IN_AGENT
             : launchConfig.binaryPath,
         env: desktopReturn
-          ? { ...processEnv, SCIENT_AGENT_DESKTOP_RETURN: desktopReturn }
-          : processEnv,
+          ? { ...helperEnv, SCIENT_AGENT_DESKTOP_RETURN: desktopReturn }
+          : helperEnv,
         extraArgs: OMP_ISOLATED_ARGS,
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -471,6 +505,10 @@ export const ScientAgentDriver: ScientProviderDriver<
           cause,
         ),
       ),
+    );
+    const { snapshot: modelSnapshot, refreshModels } = yield* makeScientAgentModelRefresh(
+      snapshot,
+      instanceId,
     );
     const native = yield* makeScientAgentPluginInventory(
       runPluginCommand,
@@ -540,7 +578,11 @@ export const ScientAgentDriver: ScientProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
-    yield* Ref.set(refreshAccounts, Effect.asVoid(snapshot.refresh));
+    yield* Queue.take(accountChecks).pipe(
+      Effect.andThen(snapshot.refresh),
+      Effect.forever,
+      Effect.forkScoped,
+    );
     const voiceDictation = yield* makeScientAgentDictation({
       binaryPath: launchConfig.binaryPath,
       environment: processEnv,
@@ -591,8 +633,9 @@ export const ScientAgentDriver: ScientProviderDriver<
       displayName,
       accentColor,
       enabled,
-      snapshot,
+      snapshot: modelSnapshot,
       snapshotForCwd: checkProvider,
+      refreshModels,
       orchestrationAdapter,
       textGeneration,
       connectionActions,

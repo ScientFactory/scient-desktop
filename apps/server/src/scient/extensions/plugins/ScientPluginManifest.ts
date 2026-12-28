@@ -3,7 +3,8 @@
  * settings pages reserved for built-ins; see docs/internals/scient-extensions.md.
  */
 import { isStrictSemver } from "@scientfactory/scient-skills";
-import { ExtensionsError, ScientPluginId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { ExtensionsError, ScientPluginId } from "@t3tools/contracts/scient/extensions";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

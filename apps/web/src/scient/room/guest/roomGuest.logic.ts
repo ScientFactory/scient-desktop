@@ -2,12 +2,12 @@ import {
   ROOM_PAGE_PARAM,
   ROOM_PARTICIPANT_PARAM,
   ROOM_ROUTE_PREFIX,
-  RoomStreamEvent,
-  type GuestThreadModel,
-  type OrchestrationV2ProjectedTurnItem,
   type RoomGuestView,
   type RoomRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import { RoomStreamEvent } from "@t3tools/contracts/scient/threadRoomStream";
+import type { GuestThreadModel } from "@t3tools/contracts/guestStream";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";

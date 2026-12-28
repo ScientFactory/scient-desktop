@@ -1,12 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { beforeEach } from "vite-plus/test";
-import {
-  ConversationSnapshotV1,
-  MessageId,
-  ThreadId,
-  TurnId,
-  type ChatAttachment,
-} from "@t3tools/contracts";
+import { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
+import { MessageId, ThreadId, TurnId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Schema from "effect/Schema";
 
 import {

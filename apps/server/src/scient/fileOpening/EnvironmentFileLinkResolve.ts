@@ -15,7 +15,7 @@ import {
   EnvironmentFilePrepareError,
   type EnvironmentFileLinkResolution,
   type EnvironmentFileLinkResolveInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileOpening";
 import * as Effect from "effect/Effect";
 
 /** Directories whose contents are never what a chat link means. */

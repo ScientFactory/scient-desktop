@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { uploadEnvironmentLatexImage } from "@t3tools/client-runtime/state/scient-latex";
 import { runtime } from "~/lib/runtime";
 import { readPreparedConnection } from "~/state/session";

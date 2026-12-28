@@ -1,12 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import {
-  CommandId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  ThreadSectionId,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId, ThreadId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";

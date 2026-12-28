@@ -2,21 +2,21 @@ import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
 import {
-  AntigravitySettings,
   CheckpointId,
   RuntimeRequestId,
-  type ChatAttachment,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -25,10 +25,10 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../../config.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS } from "../../provider/antigravity/WorkspaceInstructions.ts";
 import { makeLegacyAntigravityAdapterV2 } from "./LegacyAntigravityAdapterV2.ts";
 
@@ -350,6 +350,36 @@ it.layer(TestLayer, { excludeTestServices: true })("LegacyAntigravityAdapterV2",
         }),
       ),
   );
+  it.effect("a refused offer preserves the file-tool rule for the first sent prompt", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* setupNative("refused-offer");
+        const input = h.turnInput(1, "Never sent");
+        yield* h.runtime
+          .startTurn({
+            ...input,
+            onPromptOffer: Effect.fail(
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: input.providerThread.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                refusedBeforePrompt: true,
+              }),
+            ),
+          })
+          .pipe(Effect.flip);
+        assert.deepInclude(yield* h.terminal(), {
+          status: "failed",
+          threadDisposition: "reusable",
+        });
+        yield* h.start(2, "ECHO_PROMPT");
+        assert.deepInclude(yield* h.terminal(), { status: "completed", runOrdinal: 2 });
+        assert.include(h.textFor(2) ?? "", ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS.trim());
+      }),
+    ),
+  );
+
   it.effect("keeps the user's prompt exact and sends the file-tool rule once per process", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -556,6 +586,42 @@ it.layer(TestLayer, { excludeTestServices: true })("LegacyAntigravityAdapterV2",
         assert.equal((yield* h.fs.readFileString(h.pidPath)).trim().split("\n").length, 1);
       }),
     ),
+  );
+
+  it.effect.each(["QUOTA", "QUOTA_WITHOUT_RESULT", "QUOTA_LINK"])(
+    "reports a spent quota once, as a usage limit, when agy ends the run: %s",
+    (prompt) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Clients see links without their query.
+          const link = prompt === "QUOTA_LINK" ? "See https://example.org/quota for more. " : "";
+          const message = `Individual quota reached. ${link}Please upgrade your subscription to increase your limits. Resets in 74h30m15s.`;
+          const h = yield* setupNative(prompt.toLowerCase());
+          const before = yield* DateTime.now;
+          yield* h.start(1, prompt);
+          const terminal = yield* h.terminal();
+          assert.equal(terminal.type, "turn.terminal");
+          if (terminal.type !== "turn.terminal" || terminal.status !== "failed")
+            return yield* Effect.die("Missing failed terminal");
+          assert.include(terminal.failure, { class: "usage_limit", message });
+          const wait = Date.parse(terminal.failure.resetAt ?? "") - DateTime.toEpochMillis(before);
+          assert.isAtLeast(wait, (74 * 3600 + 30 * 60 + 15) * 1000 - 1000);
+          // The exit ends the session with the turn's own message, so the banner stays a limit.
+          const errors = () =>
+            h.recorded.flatMap((event) =>
+              event.type === "provider_session.updated" && event.providerSession.status === "error"
+                ? [event.providerSession.lastError]
+                : [],
+            );
+          if (errors().length === 0)
+            yield* h.takeUntil(
+              (event) =>
+                event.type === "provider_session.updated" &&
+                event.providerSession.status === "error",
+            );
+          assert.deepEqual([...new Set(errors())], [message]);
+        }),
+      ),
   );
 
   it.effect("rejects fabricated interactive responses and unsupported native rollback", () =>

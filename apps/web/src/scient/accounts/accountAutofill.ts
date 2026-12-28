@@ -1,21 +1,23 @@
 import {
   ACCOUNTS_PROTOCOL_12,
   ACCOUNTS_PROTOCOL_13,
-  DEFAULT_BROWSER_PROFILE_ID,
   ACCOUNTS_PROTOCOL_4,
   ACCOUNTS_PROTOCOL_6,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  ThreadId,
   type AccountId,
-  type DesktopLoginForm,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopLoginForm } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { automaticSignInOnHold, hujiTabLogin } from "@t3tools/shared/scientAccountSignIn";
 import { hujiEmail, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { readThreadPreviewState, whenPreviewTabClosed } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
@@ -450,15 +452,22 @@ export function watchAccountAutofill(
       environmentThreadShells.threadShellAtom(threadRef),
     )?.projectId;
     const matches = fillableAccounts(accounts.accounts, form.url, form.profileId);
+    // A page that already names who signs in takes that login's password, and no other's.
+    const { prefilledUsername } = form;
     const { account, otherUsername } = fillChoice(
       matches.filter(
         (match) =>
-          !agentControlsTab(tab.threadId, { automationOwner }) ||
-          (agentMayUse(match.controls, accounts.agentAccess, projectId) &&
-            match.signIn?.state !== "password-rejected" &&
-            match.signIn?.state !== "limited"),
+          (prefilledUsername === undefined ||
+            (match.details.kind === "website" &&
+              match.details.username !== undefined &&
+              match.secrets.password !== undefined &&
+              loginUserKey(match.details.username) === loginUserKey(prefilledUsername))) &&
+          (!agentControlsTab(tab.threadId, { automationOwner }) ||
+            (agentMayUse(match.controls, accounts.agentAccess, projectId) &&
+              match.signIn?.state !== "password-rejected" &&
+              match.signIn?.state !== "limited")),
       ),
-      form.boxes,
+      prefilledUsername === undefined ? form.boxes : [],
     );
     if (!account) return;
     const pageUrl = form.pageUrl ?? form.url;
@@ -471,8 +480,11 @@ export function watchAccountAutofill(
       (university.profileId !== undefined || university.universityProfiles !== undefined) &&
       (university.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== form.profileId &&
       (accounts.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_13;
+    // A page that names the login and asks only for its password may be confirming something else
+    // ("enter your password to continue"): the person sends that one.
     const mayTry =
       followUp === undefined &&
+      prefilledUsername === undefined &&
       !agentTab &&
       form.hasPassword &&
       matches.length === 1 &&
@@ -495,7 +507,13 @@ export function watchAccountAutofill(
     });
     if (values._tag !== "Success" || !(await stillShows(form.tabId, form.documentId, form.url)))
       return;
-    const { attempt, password } = values.value;
+    const { attempt, password, username } = values.value;
+    // The login may have been given another username since the snapshot chose it.
+    if (
+      prefilledUsername !== undefined &&
+      (password === undefined || loginUserKey(username) !== loginUserKey(prefilledUsername))
+    )
+      return;
     const submit = mayTry && values.value.submit === true && attempt !== undefined;
     const accountId = account.accountId;
     // A submit by itself is registered before the fill: the form coming back waits for its result.
@@ -511,7 +529,11 @@ export function watchAccountAutofill(
         documentId: form.documentId,
         automatic: true,
         ...(submit ? { submit: true } : {}),
-        ...(values.value.username === undefined ? {} : { username: values.value.username }),
+        ...(prefilledUsername !== undefined
+          ? { usernameExpected: prefilledUsername }
+          : username === undefined
+            ? {}
+            : { username }),
         ...(otherUsername === undefined ? {} : { otherUsername }),
         ...(password === undefined ? {} : { password }),
         // A code beside the password is that sign-in's own to answer, as a code step is.
@@ -529,7 +551,7 @@ export function watchAccountAutofill(
       form,
       accountId,
       password,
-      username: values.value.username,
+      username,
       attempt,
     });
   };

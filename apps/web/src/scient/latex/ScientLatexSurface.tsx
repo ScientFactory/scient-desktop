@@ -18,18 +18,19 @@ import {
   LogicalDocumentKey,
   type DocumentBindingChange,
 } from "@scientfactory/document-artifacts";
-import {
-  type EnvironmentId,
-  type ScientLatexBuildSnapshot,
-  type ScientLatexDiagnostic,
-  type ScientLatexSyncUnavailableReason,
-  type ScopedThreadRef,
-  type FileCitation,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientLatexBuildSnapshot,
+  ScientLatexDiagnostic,
+  ScientLatexSyncUnavailableReason,
+} from "@t3tools/contracts/scientLatex";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { CircleAlert, Ellipsis, LoaderCircle, RotateCw, TriangleAlert, X } from "lucide-react";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import {
   lazy,
   memo,

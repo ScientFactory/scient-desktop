@@ -1,5 +1,6 @@
 // SCIENT-OWNED: opens a link's review in the side panel, as a tab like Diff.
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useRightPanelStore } from "~/rightPanelStore";
 import { scientOverleafReviewSurface } from "~/scient/rightPanel/surfaces";

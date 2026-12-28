@@ -2,19 +2,18 @@ import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
-  ORCHESTRATION_V2_WS_METHODS,
   ThreadSectionId,
-  VcsCheckpointUnavailableError,
   MessageId,
-  ORCHESTRATION_WS_METHODS,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   RunId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { VcsCheckpointUnavailableError } from "@t3tools/contracts/vcs";
+import { ORCHESTRATION_WS_METHODS } from "@t3tools/contracts/scientOrchestrationRpcMethods";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, it } from "@effect/vitest";
 import { assertTrue } from "@effect/vitest/utils";
 import * as Deferred from "effect/Deferred";
@@ -905,6 +904,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                   ),
                 hasCheckpointRef: () => Effect.die("A running fork must capture its own baseline"),
                 // Nothing to copy from, so the capture runs and fails.
+                markCheckpointScope: () => Effect.void,
                 copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
                 restoreCheckpoint: () => Effect.die("Rejected capture must not restore a checkout"),
                 saveIndex: () => Effect.die("Rejected capture must not save an index"),

@@ -1,10 +1,11 @@
-import type { ComputeSessionRecord, EnvironmentId } from "@t3tools/contracts";
+import type { ComputeSessionRecord } from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   classifyMatlabSource,
   ComputeExecutionId,
   ComputeSessionId,
   TERMINAL_COMPUTE_SESSION_STATUSES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

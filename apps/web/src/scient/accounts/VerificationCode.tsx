@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { useGT } from "gt-react";
-import type { AccountSummary, EnvironmentId } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Button } from "~/components/ui/button";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { toastManager } from "~/components/ui/toast";

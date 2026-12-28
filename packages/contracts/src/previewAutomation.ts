@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 import { EnvironmentId, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
@@ -145,6 +145,7 @@ export const PreviewAutomationStatus = Schema.Struct({
   dialog: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
+        dialogId: Schema.optional(Schema.String),
         type: Schema.String,
         message: Schema.String,
         defaultValue: Schema.String,
@@ -201,6 +202,7 @@ export type PreviewAutomationStatus = typeof PreviewAutomationStatus.Type;
 
 export const PreviewAutomationDialogInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
+  dialogId: Schema.optional(Schema.String),
   accept: Schema.Boolean,
   promptText: Schema.optional(Schema.String),
   authChallengeId: Schema.optional(Schema.String),
@@ -590,6 +592,11 @@ export const PreviewAutomationActInput = Schema.Struct({
     // SCIENT-FORK:END
   ]),
   ...PreviewAutomationTabTargetFields,
+  // SCIENT-FORK
+  observe: Schema.optional(TrimmedNonEmptyString).annotate({
+    description:
+      "Saves a preview_snapshot after the action: 'page', or text to find as in its `query`. Skipped if the action opens a dialog, saves a file or copies long text.",
+  }),
   locator: Schema.optional(Locator),
   selector: Schema.optional(LegacySelector),
   x: Schema.optional(Schema.Finite),
@@ -616,7 +623,7 @@ export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
 
 // SCIENT-FORK:START — Long page scripts keep running past the wait, and their result stays claimable.
 /** The longest a page script may be waited for in one call. */
-export const PREVIEW_EVALUATE_MAX_TIMEOUT_MS = 600_000;
+const PREVIEW_EVALUATE_MAX_TIMEOUT_MS = 600_000;
 /** Results larger than this are written to a file and the path returned instead. */
 export const PREVIEW_EVALUATE_INLINE_MAX_BYTES = 64_000;
 
@@ -730,6 +737,11 @@ export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
 
 // pixelsRequired is false when the caller discards the screenshot; hosts that ignore it still return a PNG.
 export const PreviewAutomationSnapshotInput = Schema.Struct({
+  // SCIENT-FORK
+  query: Schema.optional(TrimmedNonEmptyString).annotate({
+    description:
+      "Return only what matches this text or role, from anywhere on the page: whole rows and cards, a heading's section, a table's rows.",
+  }),
   fullScreenshot: Schema.optional(Schema.Boolean),
   pixelsRequired: Schema.optional(Schema.Boolean),
 });

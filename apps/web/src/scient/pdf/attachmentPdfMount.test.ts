@@ -1,4 +1,5 @@
-import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 
 import { attachmentPdfMount } from "./attachmentPdfMount";

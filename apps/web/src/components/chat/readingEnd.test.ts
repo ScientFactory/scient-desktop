@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { shouldFollowArrivedPrompt } from "./readerScrollPolicy";
 import { followLimitIndex } from "./useBoundedAnswerFollow";

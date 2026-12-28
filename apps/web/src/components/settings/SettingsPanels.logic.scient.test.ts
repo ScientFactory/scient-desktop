@@ -1,12 +1,15 @@
-import { DEFAULT_UNIFIED_SETTINGS, type BackgroundActivitySettings } from "@t3tools/contracts";
+import {
+  DEFAULT_UNIFIED_SETTINGS,
+  type BackgroundActivitySettings,
+} from "@t3tools/contracts/settings";
 import {
   normalizeBackgroundActivitySettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import { backgroundActivityOverrideSettings } from "@t3tools/client-runtime/provider-advanced";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  backgroundActivityOverrideSettings,
   backgroundActivitySharedPolicySettings,
   getChangedBrowserSettingLabels,
   getChangedTypographySettingLabels,

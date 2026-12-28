@@ -1,7 +1,8 @@
 // SCIENT-OWNED: Overleaf in Settings. Synced folders ▸ Overleaf holds the token
 // and every linked folder on this computer, by project; Project Settings ▸
 // Overleaf holds one project's links.
-import type { EnvironmentId, ScientOverleafUnreadableRecord } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientOverleafUnreadableRecord } from "@t3tools/contracts/scientOverleaf";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";

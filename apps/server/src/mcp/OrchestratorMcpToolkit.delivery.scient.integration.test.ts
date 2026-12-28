@@ -1,6 +1,6 @@
-import { CommandId } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
-import { McpServer } from "effect/ai";
+import * as McpServer from "effect/ai/McpServer";
 import * as Effect from "effect/Effect";
 
 import {

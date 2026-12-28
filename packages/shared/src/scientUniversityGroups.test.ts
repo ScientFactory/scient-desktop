@@ -2,7 +2,7 @@ import {
   defaultBrowserProfileRecord,
   type AccountSummary,
   type BrowserProfileRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   browsingUniversities,

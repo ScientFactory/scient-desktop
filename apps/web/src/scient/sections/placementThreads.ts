@@ -3,7 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { sortActiveThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 export function automaticPlacementThreads(
   threads: readonly EnvironmentThreadShell[],
@@ -11,8 +11,9 @@ export function automaticPlacementThreads(
   now: string,
   delegatedUnderParent: ReadonlySet<string>,
 ) {
+  const visible = filterVisibleThreadListThreads(threads, { delegatedUnderParent });
   return sortActiveThreadsByOrderKey(
-    filterVisibleThreadListThreads(threads, { delegatedUnderParent }).filter((thread) => {
+    visible.filter((thread) => {
       const capabilities = serverConfigs.get(thread.environmentId)?.environment.capabilities;
       return (
         thread.pinnedAt == null &&
@@ -20,5 +21,8 @@ export function automaticPlacementThreads(
         !(capabilities?.threadSnooze && effectiveSnoozed(thread, { now }))
       );
     }),
+    undefined,
+    // A group's settled or snoozed first member still holds its place.
+    visible,
   );
 }

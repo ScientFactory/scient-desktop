@@ -1,9 +1,7 @@
 import { msg, useMessages } from "gt-react";
 import { useRef, useState } from "react";
-import type {
-  ComputeLanguageRuntimeInventory,
-  ScientificComputingLanguageSettings,
-} from "@t3tools/contracts";
+import type { ComputeLanguageRuntimeInventory } from "@t3tools/contracts/scient-compute";
+import type { ScientificComputingLanguageSettings } from "@t3tools/contracts/settings";
 
 import type { ComputeManagedRuntimeController } from "./ComputeManagedRuntimeControls";
 import { selectExistingComputeInstallation } from "./computeInstallationSettingsModel";

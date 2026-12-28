@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import { msg, T, useGT, useMessages } from "gt-react";

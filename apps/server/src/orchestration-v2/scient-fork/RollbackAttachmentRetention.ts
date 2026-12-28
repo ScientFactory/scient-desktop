@@ -1,11 +1,8 @@
 /** Rollback attachment pruning: which candidate attachments are still referenced
  * by a record the rollback does not release, so pruning keeps them. */
-import {
-  type OrchestrationV2ThreadProjection,
-  type RunId,
-  type ScientConversationFork,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientConversationFork } from "@t3tools/contracts/scientConversationFork";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { readConversationFork } from "./ConversationForkRecords.ts";

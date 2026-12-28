@@ -12,13 +12,13 @@ import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
-  type EnvironmentMachineKind,
-  isThreadMoveMessage,
   type MessageId,
-  type OrchestrationV2LinkedSender,
   type ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import {
   resolveUserMessageDelivery,
@@ -107,12 +107,16 @@ import {
   OwnerMessageAuthorContext,
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
+import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
+  LONE_VIDEO_LIMITS,
+  readVideoSize,
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
+  writeVideoSize,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -272,13 +276,19 @@ function UserFileCards({
 function UserVideoAttachment({
   file,
   standalone = false,
+  lone = false,
   cornerClassName,
 }: {
   readonly file: ChatFileAttachment;
   readonly standalone?: boolean;
+  readonly lone?: boolean;
   readonly cornerClassName?: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
+  const [natural, setNatural] = useState<{
+    readonly width: number;
+    readonly height: number;
+  } | null>(() => (lone ? readVideoSize(file.id) : null));
   // Row updates rebuild attachment objects, so the asset follows only the
   // fields it reads.
   const { downloadable, id, mimeType, name } = file;
@@ -291,12 +301,14 @@ function UserVideoAttachment({
   const assetUrl = useAssetUrlState(ctx.activeThreadEnvironmentId, resource);
   const refreshAssetUrl = useAssetUrlRefresh(ctx.activeThreadEnvironmentId, resource);
   const src = assetUrl._tag === "Success" ? assetUrl.url : (file.previewUrl ?? null);
+  const frame = lone && natural ? loneVideoFrame(natural, LONE_VIDEO_LIMITS) : null;
 
   if (asset === null && src === null) {
     return (
       <div
         className={cn(
           "flex aspect-[4/3] w-full items-center justify-center bg-black px-2 py-3 text-center text-2xs text-white/70",
+          lone && "w-80 max-w-full",
           standalone
             ? cn(MEDIA_EDGE_CLASS_NAME, "rounded-2xl", cornerClassName)
             : "rounded-lg border border-border/80",
@@ -319,9 +331,22 @@ function UserVideoAttachment({
         const preview = buildAttachmentVideoPreview(ctx.activeThreadEnvironmentId, file);
         if (preview) ctx.onImageExpand(preview);
       }}
-      className="block aspect-[4/3] w-full"
+      onNaturalDimensions={
+        lone
+          ? (dimensions) => {
+              setNatural((current) =>
+                current?.width === dimensions.width && current.height === dimensions.height
+                  ? current
+                  : dimensions,
+              );
+              writeVideoSize(file.id, dimensions);
+            }
+          : undefined
+      }
+      className={cn("block", frame ? "size-full" : "aspect-[4/3] w-full")}
       videoClassName={cn(
         "aspect-auto size-full",
+        frame && "bg-transparent object-scale-down",
         !standalone && "rounded-lg border border-border/80",
       )}
       stateClassName={cn(
@@ -333,7 +358,24 @@ function UserVideoAttachment({
     />
   );
   return standalone ? (
-    <div className={cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", cornerClassName)}>
+    <div
+      className={cn(
+        MEDIA_EDGE_CLASS_NAME,
+        "overflow-hidden rounded-2xl",
+        cornerClassName,
+        lone && (frame ? "max-w-full" : "w-80 max-w-full"),
+      )}
+      style={
+        frame
+          ? {
+              width: frame.width,
+              aspectRatio: `${frame.width} / ${frame.height}`,
+              minWidth: LONE_VIDEO_LIMITS.minSide,
+              minHeight: LONE_VIDEO_LIMITS.minSide,
+            }
+          : undefined
+      }
+    >
       {player}
     </div>
   ) : (
@@ -491,7 +533,7 @@ function AutomationMessageRow({
       </div>
       {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
       {expanded ? (
-        <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
+        <div className={cn("flex w-full max-w-[80%] justify-end pe-1", ACTIONS_REVEAL_CLASS_NAME)}>
           <div className="flex shrink-0 items-center gap-2">
             {scheduledTaskId ? (
               <Link
@@ -755,6 +797,12 @@ function UserTimelineRow({
     !mediaOnly &&
     regularImages.length + userVideos.length > 0;
   const standaloneMedia = mediaOnly || mediaAboveText;
+  const loneVideo = standaloneMedia && regularImages.length === 0 && userVideos.length === 1;
+  // Corners that touch the bubble or a neighbouring message tighten, like the bubble's.
+  const mediaCornerClassName = cn(
+    row.groupedWithPrevious && "rounded-se-md",
+    (mediaAboveText || row.groupedWithNext) && "rounded-ee-md",
+  );
   // Files sent without words show as cards, not as a bubble around a name chip.
   const fileCardsOnly =
     !folded &&
@@ -941,9 +989,21 @@ function UserTimelineRow({
           onCopySnapshot={copySnapshot}
         />
         {userVideos.length > 0 && (
-          <div className={cn("grid max-w-[420px] grid-cols-2 gap-2", !standaloneMedia && "mb-2")}>
+          <div
+            className={cn(
+              loneVideo ? "block min-w-0 max-w-full" : "grid max-w-[420px] grid-cols-2 gap-2",
+              !standaloneMedia && "mb-2",
+            )}
+          >
             {userVideos.map((file) => (
-              <UserVideoAttachment key={file.id} file={file} standalone={standaloneMedia} />
+              <UserVideoAttachment
+                // The sent copy gets a new id; a lone video keeps its measured frame through that swap.
+                key={loneVideo ? "lone" : file.id}
+                file={file}
+                standalone={standaloneMedia}
+                lone={loneVideo}
+                cornerClassName={loneVideo ? mediaCornerClassName : undefined}
+              />
             ))}
           </div>
         )}
@@ -1287,8 +1347,9 @@ function UserTimelineRow({
   );
 }
 
+// An open tooltip sets aria-describedby on its trigger; hovering its portaled popup ends group-hover.
 const ACTIONS_REVEAL_CLASS_NAME =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-describedby]]:opacity-100";
 
 function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();

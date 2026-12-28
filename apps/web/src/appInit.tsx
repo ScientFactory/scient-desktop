@@ -3,7 +3,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -17,6 +17,7 @@ import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
 import { startClientErrorReporting } from "./lib/clientErrorReporting";
+import { startFollowingWorkspaceDefaults } from "./lib/followWorkspaceDefaults";
 import { startTelemetry } from "./lib/telemetryFleet";
 import {
   dismissChatOverlays,
@@ -41,6 +42,8 @@ import { startAccountWatchers } from "./scient/accounts/accountWatchers";
 import { startTabTransfers } from "./scient/multiWindow/tabTransfer";
 import { applyPanelTabWindowRequest } from "./scient/multiWindow/panelTabWindow";
 // SCIENT-FORK:END
+import { navigateHistory, skipEmbeddedPages } from "./navigationHistory";
+import { registerMenuAction } from "./shortcuts/dispatcher";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
@@ -87,6 +90,9 @@ import {
   threadEnvironment,
 } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
+import { msg } from "gt-react";
+import { ensureClientSettingsHydrated } from "./hooks/useSettings";
+import { isLocalEnvironmentDisabled } from "./localEnvironment";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
@@ -303,7 +309,12 @@ export function startAppServices(): AppRouter {
   // SCIENT-FORK:END
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
-  const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+  const router = getRouter(
+    skipEmbeddedPages(isElectron ? createHashHistory() : createBrowserHistory()),
+  );
+  // The desktop app sends these for macOS swipe gestures.
+  registerMenuAction("navigation.back", () => navigateHistory("back"));
+  registerMenuAction("navigation.forward", () => navigateHistory("forward"));
 
   if (isElectron) {
     startTabTransfers(router, ticket);
@@ -325,6 +336,17 @@ export function startAppServices(): AppRouter {
   subscribeClientSettings(applyLanguageSetting);
   applyLanguageSetting();
   // SCIENT-FORK:END
+  if (isElectron && !isLocalEnvironmentDisabled()) {
+    const writeConnectionLabel = async () => {
+      await whenLocaleReady();
+      const panel = document.getElementById("boot-shell-progress");
+      if (!panel) return;
+      const m = await getMessages();
+      panel.dataset.connecting = m(msg("Connecting to environment"));
+    };
+    void writeConnectionLabel();
+    void ensureClientSettingsHydrated().then(writeConnectionLabel, () => undefined);
+  }
   void whenLocaleReady().then(() => startDocumentTitle(router));
   startKeybindingsUpdateToasts();
   startThreadNotifications(appAtomRegistry, router);
@@ -349,6 +371,7 @@ export function startAppServices(): AppRouter {
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
   startClientWordsMigration();
+  startFollowingWorkspaceDefaults();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();

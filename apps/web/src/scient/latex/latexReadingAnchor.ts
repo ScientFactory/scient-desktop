@@ -404,7 +404,8 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
           };
           // Right after scrolling an opening slice into view, Chromium can hit the
           // paragraph but report offset zero for every word until its next paint.
-          // Render the pointed block for both hit tests, before and after loading.
+          // Render the pointed block until the next frame: the browser places a press's caret, and
+          // ProseMirror reads a drop, only after this listener and its microtasks have run.
           const revealTarget = (event: Event) => {
             if (!view.dom.hasAttribute("data-latex-loading")) return;
             let block = event.target instanceof Element ? event.target : null;
@@ -413,7 +414,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             if (!block || block === view.dom || block.hasAttribute("data-latex-measure")) return;
             const target = block;
             unobserved(() => target.setAttribute("data-latex-measure", ""));
-            queueMicrotask(() => {
+            requestAnimationFrame(() => {
               if (!disposed && target.parentElement === view.dom)
                 unobserved(() => target.removeAttribute("data-latex-measure"));
             });

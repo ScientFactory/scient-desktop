@@ -9,7 +9,7 @@ import {
   ComputeSessionRecord,
   type ComputeExecutionId,
 } from "@scientfactory/compute";
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, type Vitest } from "@effect/vitest";
 import type * as Digest from "effect/crypto/Digest";
 import type * as Mac from "effect/crypto/Mac";

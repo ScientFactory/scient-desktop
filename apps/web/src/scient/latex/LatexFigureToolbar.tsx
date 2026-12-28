@@ -1,7 +1,7 @@
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Editor } from "@tiptap/core";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Input } from "~/components/ui/input";
 import { MenuItemLabel, MenuSeparator } from "~/components/ui/menu";
 import {

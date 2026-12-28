@@ -1,6 +1,9 @@
 // SCIENT-OWNED: what the Overleaf screens say, decided from the server's fixed
 // categories. Pure functions, so every line a person sees is tested here.
-import { overleafFilesystemRefusalText, overleafNameProblem } from "@t3tools/contracts";
+import {
+  overleafFilesystemRefusalText,
+  overleafNameProblem,
+} from "@t3tools/contracts/scientOverleaf";
 import { msg, plural, part, select, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -16,7 +19,7 @@ import type {
   ScientOverleafDiffFile,
   ScientOverleafUndoResult,
   ScientOverleafUnreadableRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 
 /** Overleaf's own page for a project. */
 export function overleafProjectUrl(projectId: string): string {

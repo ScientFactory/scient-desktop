@@ -6,11 +6,10 @@ import { useId, useRef, useState } from "react";
 import {
   ACCOUNTS_PROTOCOL_10,
   ACCOUNTS_PROTOCOL_11,
-  ThreadId,
   type AccountsSnapshot,
   type AccountSummary,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowRightIcon,

@@ -3,13 +3,12 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import { ompWarmingStopped, withOmpPromptCacheExpiry } from "../provider/omp/OmpPromptCache.ts";
@@ -165,6 +164,7 @@ describe("Scient Agent idle compaction", () => {
   it("compacts a one-hour cache 25 minutes after the last reply, before the session is released", () => {
     expect(idleCompactionWindow(scientRecords(promptCache("long", HOUR_MS)), NOW_MS)).toEqual({
       runId,
+      hasNativeBackgroundWork: false,
       startMs: NOW_MS + 25 * MINUTE_MS,
       endMs: NOW_MS + 30 * MINUTE_MS,
     });
@@ -195,6 +195,7 @@ describe("Scient Agent idle compaction", () => {
     };
     expect(idleCompactionWindow(scientRecords(short, { stop }), stop.stoppedAtMs)).toEqual({
       runId,
+      hasNativeBackgroundWork: false,
       startMs: stop.stoppedAtMs,
       endMs: NOW_MS + 30 * MINUTE_MS,
     });

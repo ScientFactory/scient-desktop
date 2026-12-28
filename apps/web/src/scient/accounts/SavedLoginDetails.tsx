@@ -1,9 +1,6 @@
 import { T, useGT, useMessages } from "gt-react";
-import {
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { CopyIcon, EyeIcon, EyeOffIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";

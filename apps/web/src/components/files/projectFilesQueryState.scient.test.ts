@@ -1,7 +1,8 @@
-import type { ProjectReadFileResult } from "@t3tools/contracts";
-import { EnvironmentId, ProjectReadFileError } from "@t3tools/contracts";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const registryTasks = vi.hoisted(() => new Set<() => void>());

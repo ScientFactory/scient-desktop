@@ -7,12 +7,14 @@ import { parseConversationMarkdown } from "@scientfactory/conversation";
 import {
   CONVERSATION_SNAPSHOT_FORMAT,
   ConversationSnapshotV1,
+  type Sha256Digest,
+} from "@t3tools/contracts/scientConversationExport";
+import {
   SCIENT_CONVERSATION_MARKDOWN_FORMAT,
   SCIENT_MARKDOWN_DOCUMENT_FORMAT,
   type ConversationImportId,
   type ScientConversationImportPreview,
-  type Sha256Digest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 

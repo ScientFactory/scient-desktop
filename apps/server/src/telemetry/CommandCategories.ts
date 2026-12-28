@@ -1,5 +1,5 @@
 import type { CommandCategory } from "@scientfactory/analytics";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 
 /**
  * What kind of program an agent ran in its own terminal, read on this computer. Only the closed

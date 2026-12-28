@@ -3,7 +3,7 @@ import {
   projectComputeOutputs,
   type ComputeNotebookOutputsInput,
   type ComputeNotebookOutputsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";

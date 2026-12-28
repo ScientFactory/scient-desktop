@@ -3,13 +3,13 @@
  * `wacli sync --follow` while linked. Linking, cancelling and unlinking are serialized; the link
  * and the connection run as fibers of this layer. See docs/internals/scient-whatsapp.md.
  */
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type WhatsAppLinkState,
   type WhatsAppStatus,
   WhatsAppError,
   WhatsAppToolError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/whatsapp";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";

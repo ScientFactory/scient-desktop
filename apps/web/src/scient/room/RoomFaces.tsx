@@ -1,4 +1,4 @@
-import type { RoomPerson } from "@t3tools/contracts";
+import type { RoomPerson } from "@t3tools/contracts/scient/threadRoom";
 
 import { cn } from "~/lib/utils";
 import { roomPersonClass } from "./RoomMessageRow";

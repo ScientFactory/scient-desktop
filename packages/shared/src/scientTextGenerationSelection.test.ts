@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProjectId,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { fallbackScientTextGenerationModelSelection } from "./scientTextGenerationSelection.ts";

@@ -1,4 +1,4 @@
-import type { ComputeVariableSnapshot } from "@t3tools/contracts";
+import type { ComputeVariableSnapshot } from "@t3tools/contracts/scient-compute";
 import { T, useGT } from "gt-react";
 import { LoaderCircle, RefreshCw, Table2 } from "lucide-react";
 import type { ReactNode } from "react";

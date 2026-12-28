@@ -1,6 +1,6 @@
 import "../../index.css";
 
-import { type DataTableColumn, type DataTablePage, type DataTableQuery } from "@t3tools/contracts";
+import type { DataTableColumn, DataTablePage, DataTableQuery } from "@t3tools/contracts/scientData";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

@@ -5,7 +5,7 @@ import {
   type ComputeExecutionRecord,
   type ComputeOutput,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import { describe, expect, it } from "vite-plus/test";
 
 import { computeFeedEntries } from "./computeFeedModel";

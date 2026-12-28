@@ -1,6 +1,7 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { EnvironmentId, type ProjectFileFailure } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectFileFailure } from "@t3tools/contracts/project";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

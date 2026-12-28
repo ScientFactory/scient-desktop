@@ -1,11 +1,8 @@
 import { useLayoutEffect } from "react";
 import type { FileTree, FileTreeRowDecorationRenderer } from "@pierre/trees";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  ProjectDirectoryEntry,
-  ProjectDirectoryView,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectDirectoryEntry, ProjectDirectoryView } from "@t3tools/contracts/project";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { msg } from "gt-react";

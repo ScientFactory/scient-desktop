@@ -1,12 +1,13 @@
+import { chooseSeparateModel } from "@t3tools/client-runtime/provider-instance-settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DROID_DEFAULT_MODEL,
   OMP_DEFAULT_TEXT_GENERATION_MODEL,
   PI_DEFAULT_TEXT_GENERATION_MODEL,
   SCIENT_DEFAULT_TEXT_GENERATION_MODEL,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -19,7 +20,7 @@ import {
   getDefaultProviderInstanceModel,
 } from "./providerInstances";
 import {
-  dedicatedModelSeed,
+  generationModelCandidates,
   getAppModelOptionsForInstance,
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
@@ -28,6 +29,18 @@ import {
   resolveAppModelSelectionState,
   resolveEffectiveDefaultModelSelection,
 } from "./modelSelection";
+
+function dedicatedModelSeed(
+  catalogs: Parameters<typeof generationModelCandidates>[0],
+  preferred: ModelSelection,
+  usable: (selection: ModelSelection) => boolean,
+) {
+  return chooseSeparateModel({
+    candidates: [preferred, ...generationModelCandidates(catalogs)],
+    shownTarget: "shown",
+    targetsLacking: (selection) => (usable(selection) ? [] : ["shown"]),
+  });
+}
 
 function provider(input: {
   provider?: ProviderDriverKind;

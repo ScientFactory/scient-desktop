@@ -7,18 +7,19 @@ import {
   CustomModelError,
   DEDICATED_CUSTOM_MODEL_KEY_MESSAGE,
   requiresDedicatedCustomModelKey,
-  type AccountId,
   type CustomModelConnection,
-  DEFAULT_SERVER_SETTINGS,
   type CustomModelSaveInput,
   type CustomModelsSettings,
-  type ProjectId,
-  type ProviderDriverKind,
-  ProviderInstanceId,
+} from "@t3tools/contracts/customModels";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
+import {
+  DEFAULT_SERVER_SETTINGS,
   resolveProviderInstanceEnabled,
   type ServerSettings,
   type ServerSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { fallbackScientTextGenerationModelSelection } from "@t3tools/shared/scientTextGenerationSelection";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

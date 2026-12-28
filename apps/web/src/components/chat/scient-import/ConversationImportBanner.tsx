@@ -1,8 +1,8 @@
 import type {
   OrchestrationConversationImport,
   OrchestrationConversationImportOmission,
-  OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationOrigin";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import { importTimesShiftedNotice } from "@scientfactory/conversation";
 import { mSource, msg, T, useMessages, Var, plural, part } from "gt-react";
 import { ImportIcon } from "lucide-react";

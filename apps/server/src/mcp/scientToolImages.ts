@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 interface ToolImage {
   readonly mediaType: string;

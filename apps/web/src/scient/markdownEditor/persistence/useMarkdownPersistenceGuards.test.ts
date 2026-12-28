@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import { describe, expect, it, vi } from "vite-plus/test";
 

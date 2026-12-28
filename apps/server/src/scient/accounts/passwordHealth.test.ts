@@ -1,4 +1,4 @@
-import { AccountId, type AccountSummary } from "@t3tools/contracts";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { healthFindings, passwordFacts, pwnedSuffixes } from "./passwordHealth.ts";

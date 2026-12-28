@@ -1,5 +1,6 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { EnvironmentId, ScientPandocToolStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientPandocToolStatus } from "@t3tools/contracts/scientPandoc";
 import { useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 

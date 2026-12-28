@@ -3,12 +3,13 @@ import type {
   ComputeExecutionRecord,
   ComputeRuntimeInspection,
   ComputeSessionId,
-  EnvironmentId,
-  NotebookCellView,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { NotebookCellView } from "@t3tools/contracts/scientNotebook";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { T, useGT } from "gt-react";
 import { CircleAlert } from "lucide-react";
 import { useEffect, useState, type ComponentProps } from "react";

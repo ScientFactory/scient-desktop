@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { resolveAutomaticModel, resolveSelectableModel } from "./model.ts";
 
 describe("known unavailable models", () => {

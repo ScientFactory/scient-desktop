@@ -1,14 +1,15 @@
 import {
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  GOOGLE_SITE,
   INCOGNITO_BROWSER_PROFILE_ID,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type DesktopChromeSignInResult,
-  type DesktopGoogleCopyCheck,
-  type SessionCookie,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { GOOGLE_SITE, type SessionCookie } from "@t3tools/contracts/scient/accounts";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import type {
+  DesktopChromeSignInResult,
+  DesktopGoogleCopyCheck,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as Electron from "electron";
 import { setCookies } from "@t3tools/shared/scientSessionCookies";

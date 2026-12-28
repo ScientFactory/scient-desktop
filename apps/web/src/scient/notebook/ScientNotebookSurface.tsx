@@ -2,11 +2,10 @@ import {
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   type ComputeExecutionRecord,
   type ComputeSessionRecord,
-  type EnvironmentId,
-  type NotebookCellType,
-  type NotebookFreshRunInput,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { NotebookCellType, NotebookFreshRunInput } from "@t3tools/contracts/scientNotebook";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { BookOpen, ListTree, Plus, Square, Variable } from "lucide-react";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";

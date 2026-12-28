@@ -1,4 +1,4 @@
-import type { ScientPdfRegionAnchor } from "@t3tools/contracts";
+import type { ScientPdfRegionAnchor } from "@t3tools/contracts/scientAnnotations";
 
 import { pdfPageGeometry, pdfPageView } from "../pdf/anchors/pdfTextLayer";
 import type { ScientPdfRuntime } from "../pdf/pdfRuntime";

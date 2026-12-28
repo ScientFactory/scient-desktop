@@ -3,7 +3,7 @@ import {
   scientDocumentReadinessRejection,
   ScientDocumentPageReadiness,
   type ScientDocumentPageInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 

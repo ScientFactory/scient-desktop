@@ -6,9 +6,11 @@ import * as NodePath from "node:path";
 import type {
   ComputeResultParameter,
   ComputeResultRevision,
+} from "@t3tools/contracts/scientComputeResults";
+import type {
   ResultHandoffExportProgress,
   ResultHandoffManifest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientResultHandoff";
 
 import { sha256File, type ResultsReader } from "../resultRevisions.ts";
 import { crateMetadata } from "./crateMetadata.ts";

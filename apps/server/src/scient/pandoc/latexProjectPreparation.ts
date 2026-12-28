@@ -4,7 +4,7 @@
  * unsupported inputs become visible placeholders and notes.
  */
 import { parse } from "@unified-latex/unified-latex-util-parse";
-import type { DocumentWarning } from "@t3tools/contracts";
+import type { DocumentWarning } from "@t3tools/contracts/scientConversationExport";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

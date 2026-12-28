@@ -1,8 +1,5 @@
-import type {
-  ProviderAuthState,
-  ProviderConnectionFailureReason,
-  ProviderSetupError,
-} from "@t3tools/contracts";
+import type { ProviderAuthState, ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ProviderConnectionFailureReason } from "@t3tools/contracts/providerLifecycle";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

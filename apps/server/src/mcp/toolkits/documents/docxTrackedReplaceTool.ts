@@ -1,6 +1,8 @@
 import { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
-import { ProjectFilePublicationOutcome, ScientPdfBuildInput } from "@t3tools/contracts";
-import { Tool, Toolkit } from "effect/ai";
+import { ProjectFilePublicationOutcome } from "@t3tools/contracts/project";
+import { ScientPdfBuildInput } from "@t3tools/contracts/htmlPdfBuild";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";

@@ -2,11 +2,9 @@ import "~/index.css";
 import "./accounts.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  type DesktopChromeSignInResult,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopChromeSignInResult } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { act, render, stubGlobal } from "../../../test/render";
 import { useChromeSignIn } from "./ChromeSignIn";
 

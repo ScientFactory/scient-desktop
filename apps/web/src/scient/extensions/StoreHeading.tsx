@@ -1,4 +1,5 @@
-import type { ProviderStoreEntry, ServerProvider } from "@t3tools/contracts";
+import type { ProviderStoreEntry } from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, useGT } from "gt-react";
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import type { MessageResolver } from "../../i18n/messages";

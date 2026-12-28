@@ -2,9 +2,9 @@ import {
   AccountId,
   agentsMayUseEverywhere,
   type AccountSummary,
-  type EnvironmentId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useGT } from "gt-react";
 import { ApiKeyAccountPicker, keyOptions } from "./ApiKeyAccountPicker";
 import { accountsState } from "./accountsState";

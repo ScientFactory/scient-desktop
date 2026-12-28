@@ -3,13 +3,11 @@ import { act, render } from "../../../../test/render";
 import { type ComponentProps } from "react";
 
 import { expect, it, vi } from "vite-plus/test";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type OrchestrationV2ArchivedShellSnapshot,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ArchivedShellSnapshot,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { makeThreadFixture } from "../../../test-fixtures";
 

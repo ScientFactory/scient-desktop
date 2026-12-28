@@ -7,19 +7,20 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert } from "@effect/vitest";
 import {
   EnvironmentId,
-  type ModelSelection,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type Project,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
-  type ServerProvider,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -29,7 +30,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import { makeProviderRegistryMock } from "../src/provider/testUtils/providerRegistryMock.ts";
 import type {
@@ -292,6 +293,7 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly replacementRequested?: Deferred.Deferred<void>;
     readonly checkReplacement?: Effect.Effect<void>;
+    readonly pluginHooksChanged?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly closeSession?: (id: ProviderSessionId) => Effect.Effect<void>;
     readonly interruptSession?: (
@@ -394,6 +396,9 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
         ...(options.replacementRequested === undefined
           ? {}
           : { replacementRequested: options.replacementRequested }),
+        ...(options.pluginHooksChanged === undefined
+          ? {}
+          : { pluginHooksChanged: options.pluginHooksChanged }),
         ...(options.checkReplacement === undefined
           ? {}
           : { checkReplacement: options.checkReplacement }),
@@ -483,6 +488,7 @@ function makeTestLayer(input: {
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly replacementRequested?: Deferred.Deferred<void>;
   readonly checkReplacement?: Effect.Effect<void>;
+  readonly pluginHooksChanged?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly closeSession?: (id: ProviderSessionId) => Effect.Effect<void>;
   readonly interruptSession?: (
@@ -529,6 +535,9 @@ function makeTestLayer(input: {
     ...(input.replacementRequested === undefined
       ? {}
       : { replacementRequested: input.replacementRequested }),
+    ...(input.pluginHooksChanged === undefined
+      ? {}
+      : { pluginHooksChanged: input.pluginHooksChanged }),
     ...(input.checkReplacement === undefined ? {} : { checkReplacement: input.checkReplacement }),
     ...(input.hasPendingBackgroundWorkForThread === undefined
       ? {}

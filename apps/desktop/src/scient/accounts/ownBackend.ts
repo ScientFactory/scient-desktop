@@ -3,10 +3,10 @@ import {
   ACCOUNTS_DESKTOP_WRITE_CHECK_PATH,
   DesktopPasswordImportReply,
   DesktopWriteCheckResult,
-  ExecutionEnvironmentDescriptor,
   type DesktopWriteCheckInput,
   type PasswordImportInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
@@ -33,11 +33,10 @@ const call = Effect.fn("DesktopAccounts.ownBackend")(
       body === undefined
         ? HttpClientRequest.get(url)
         : HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe(body));
-    const response = yield* http.execute(
-      request.pipe(HttpClientRequest.bearerToken(yield* auth.getBearerToken)),
-    );
+    const token = yield* auth.getBearerToken;
+    const response = yield* http.execute(request.pipe(HttpClientRequest.bearerToken(token)));
     if (response.status === 401) {
-      yield* auth.forgetBearerToken;
+      yield* auth.forgetBearerToken(token);
       return null;
     }
     const decoded: S["Type"] = yield* HttpClientResponse.schemaBodyJson(schema)(

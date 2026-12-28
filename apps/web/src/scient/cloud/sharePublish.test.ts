@@ -1,6 +1,7 @@
 import { decodeShareKey, decryptShareObject } from "@scientfactory/scient-cloud/share-crypto";
 import { ShareRecord } from "@scientfactory/scient-cloud/api";
-import { EnvironmentId, ThreadId, type ScientCloudShareBuild } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientCloudShareBuild } from "@t3tools/contracts/scientCloud";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

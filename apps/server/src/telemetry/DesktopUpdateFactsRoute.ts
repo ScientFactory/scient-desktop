@@ -3,13 +3,18 @@
  * Only the desktop's own bootstrap session may post; paired clients hold the scopes, not that
  * subject. The response lists the ids the outbox holds, which the desktop may then forget.
  */
-import { DESKTOP_UPDATE_FACTS_HTTP_PATH, DesktopUpdateFactsHttpRequest } from "@t3tools/contracts";
+import {
+  DESKTOP_UPDATE_FACTS_HTTP_PATH,
+  DesktopUpdateFactsHttpRequest,
+} from "@t3tools/contracts/resourceTelemetry";
 import { feedbackInstallationId } from "@t3tools/shared/scientFeedbackInstallation";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";

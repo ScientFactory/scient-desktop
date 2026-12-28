@@ -50,6 +50,9 @@ import {
   scientWslBackendEnv,
   WSL_CANDIDATE_ENV_NAMES,
 } from "./scientBackendLaunch.ts";
+import * as Result from "effect/Result";
+import { msg } from "gt-i18n";
+import { m } from "../i18n/messages.ts";
 // SCIENT-FORK:END
 
 export class DesktopBackendObservabilitySettingsReadError extends Schema.TaggedError<DesktopBackendObservabilitySettingsReadError>()(
@@ -440,10 +443,10 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     allowBuild: input.allowBuild,
     nodeEngineRange: serverPackageJson.engines.node,
   };
-  const failedNodePty = (result: FailedNodePtyResult) =>
+  const failedNodePty = (result: FailedNodePtyResult, timeoutPrefix = "") =>
     ({
       _tag: "Failed",
-      reason: `WSL node-pty unavailable: ${result.reason}`,
+      reason: `${timeoutPrefix}WSL node-pty unavailable: ${result.reason}`,
       fatal: result.fatal,
       ...(result.retryLimit === undefined ? {} : { retryLimit: result.retryLimit }),
     }) as const;
@@ -464,14 +467,16 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         fatal: true,
       } as const;
     }
-    const mountedAppRoot = yield* wslEnv.windowsToWslPath(runningDistro, serverTree.root);
-    return Option.isNone(mountedAppRoot)
-      ? ({
-          ok: false,
-          reason: `wslpath conversion failed for ${serverTree.root}`,
-          fatal: false,
-        } as const)
-      : ({ ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.value } as const);
+    const mountedAppRoot = yield* wslEnv
+      .windowsToWslPath(runningDistro, serverTree.root)
+      .pipe(Effect.result);
+    if (Result.isSuccess(mountedAppRoot) && Option.isSome(mountedAppRoot.success)) {
+      return { ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.success.value } as const;
+    }
+    const reason = Result.isFailure(mountedAppRoot)
+      ? m(msg("wslpath timed out waiting for WSL to respond."))
+      : `wslpath conversion failed for ${serverTree.root}`;
+    return { ok: false, reason, fatal: false } as const;
   });
 
   // SCIENT-FORK:START — retain the original staged failure without inventing a cache identity.
@@ -523,7 +528,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         failure: {
           _tag: "Failed",
           reason: `WSL runtime unavailable: ${runtime.reason}`,
-          fatal: true,
+          fatal: !runtime.timedOut,
         },
       };
       // SCIENT-FORK:END
@@ -534,12 +539,14 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     }
   }
 
+  const timeoutPrefix =
+    stagedFailure?.failure.fatal === false ? `${stagedFailure.failure.reason}\n` : "";
   const mounted = yield* resolveMountedAppRoot;
   if (!mounted.ok) {
     // SCIENT-FORK:START — prefer the staged diagnostic only when the fallback is also fatal.
     return stagedFailure && mounted.fatal
       ? stagedFailure.failure
-      : ({ _tag: "Failed", reason: mounted.reason, fatal: mounted.fatal } as const);
+      : ({ _tag: "Failed", reason: timeoutPrefix + mounted.reason, fatal: mounted.fatal } as const);
     // SCIENT-FORK:END
   }
 
@@ -553,7 +560,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     // SCIENT-FORK:START — a transient mounted failure must remain retryable.
     return stagedFailure && nodePtyResult.fatal
       ? stagedFailure.failure
-      : failedNodePty(nodePtyResult);
+      : failedNodePty(nodePtyResult, timeoutPrefix);
     // SCIENT-FORK:END
   }
 

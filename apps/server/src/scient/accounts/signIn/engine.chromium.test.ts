@@ -2,17 +2,17 @@
 import * as NodeFS from "node:fs";
 import {
   AccountId,
-  BrowserProfileId,
-  EnvironmentId,
-  PreviewAutomationTimeoutError,
-  ProjectId,
-  ProviderInstanceId,
   SAVED_KEY_CODE_ID,
-  ThreadId,
   defaultBrowserProfileRecord,
   type AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  PreviewAutomationTimeoutError,
   type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

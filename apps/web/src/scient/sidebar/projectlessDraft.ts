@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 /** Chats without a project live in the hidden scratch project, so their drafts carry its id. */
 export function isProjectlessDraft(

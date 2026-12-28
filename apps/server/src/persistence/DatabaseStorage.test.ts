@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -81,6 +82,77 @@ it.effect.each([false, true])("returns freed pages online without losing data (f
   }).pipe(Effect.provide(storageLayer(file))),
 );
 
+it.effect("ends a pass on a slow disk after its time budget", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const storage = yield* DatabaseStorage.DatabaseStorage;
+    yield* sql`CREATE TABLE discarded (value BLOB)`;
+    yield* sql`INSERT INTO discarded VALUES (zeroblob(6291456))`;
+    yield* sql`DROP TABLE discarded`;
+    const before = yield* freePages;
+    let nanos = 0n;
+    yield* storage.reclaim.pipe(
+      Effect.provideService(Clock.Clock, {
+        ...(yield* Clock.Clock),
+        // Each reading is 10 ms after the last, so every batch looks slow.
+        monotonicTimeNanos: Effect.sync(() => (nanos += 10_000_000n)),
+        sleep: () => Effect.yieldNow,
+      }),
+    );
+    const freed = before - (yield* freePages);
+    assert.isAbove(freed, 0);
+    assert.isBelow(freed, 1024);
+    assert.equal(freed % 4, 0);
+  }).pipe(Effect.provide(storageLayer(false))),
+);
+
+it.effect("stops shrinking while the WAL is over its limit, then carries on", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    let walBytes = Sqlite.WAL_SIZE_LIMIT_BYTES + 1;
+    const pinned = FileSystem.FileSystem.of({
+      ...fs,
+      stat: (target) =>
+        fs
+          .stat(target)
+          .pipe(
+            Effect.map((info) =>
+              target.endsWith("-wal") ? { ...info, size: ByteSize.bytes(walBytes) } : info,
+            ),
+          ),
+    });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const storage = yield* DatabaseStorage.DatabaseStorage;
+      yield* sql`CREATE TABLE discarded (value BLOB)`;
+      yield* sql`INSERT INTO discarded VALUES (zeroblob(1048576))`;
+      yield* sql`DROP TABLE discarded`;
+      const reclaim = storage.reclaim.pipe(
+        Effect.provideService(Clock.Clock, {
+          ...(yield* Clock.Clock),
+          sleep: () => Effect.yieldNow,
+        }),
+      );
+      const before = yield* freePages;
+      yield* reclaim;
+      assert.equal(before - (yield* freePages), 4);
+      walBytes = Sqlite.WAL_SIZE_LIMIT_BYTES;
+      yield* reclaim;
+      assert.equal(yield* freePages, 0);
+    }).pipe(
+      Effect.provide(
+        DatabaseStorage.layer.pipe(
+          Layer.provide(Layer.succeed(FileSystem.FileSystem, pinned)),
+          Layer.provide(ProjectionMaintenance.layer),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provideMerge(Sqlite.layerConfig),
+          Layer.provideMerge(testConfig),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 // NONE is a database from before automatic shrinking, which the repair converts.
 const reclaimLayer = (
   restart: Effect.Effect<void> | null,
@@ -125,7 +197,7 @@ it.effect(
             Effect.flip,
             Effect.provide(reclaimLayer(restart, autoVacuum)),
           );
-          assert.include(refused.reason, "already shrinks");
+          assert.include(refused.reason, "shrinks on its own");
         }
         yield* fs.writeFileString(failure, "an earlier failure");
         return yield* Effect.gen(function* () {

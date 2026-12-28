@@ -1,11 +1,10 @@
-import {
-  MessageId,
-  ModelSelection,
-  RunId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurnTokenUsage,
-} from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurnTokenUsage,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 
 import { PROVIDER_SESSION_IDLE_TIMEOUT_MS } from "../ProviderSessionManager.ts";

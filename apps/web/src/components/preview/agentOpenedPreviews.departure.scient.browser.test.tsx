@@ -1,10 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  PreviewTabId,
-  ThreadId,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId, type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import {
   createMemoryHistory,
   createRootRoute,

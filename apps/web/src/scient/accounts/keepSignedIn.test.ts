@@ -3,7 +3,7 @@ import {
   defaultAccountControls,
   type AccountSignInState,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import { expect, it } from "vite-plus/test";
 import { nextQuietVisit, sessionEnded, type QuietVisits } from "./keepSignedIn";
 

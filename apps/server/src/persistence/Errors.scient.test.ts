@@ -1,5 +1,5 @@
+import * as SqlError from "effect/sql/SqlError";
 import { assert, it } from "@effect/vitest";
-import { classifySqliteError, SqlError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "./Errors.ts";
 
@@ -10,7 +10,7 @@ it.each([{ errno: 1555, code: "SQLITE_CONSTRAINT_PRIMARYKEY" }, { errno: 1 }])(
       name: "SQLiteError",
       ...condition,
     });
-    const cause = new SqlError({ reason: classifySqliteError(driver) });
+    const cause = new SqlError.SqlError({ reason: SqlError.classifySqliteError(driver) });
     const error = toPersistenceSqlError("AuthSessionRepository.create:query")(cause);
 
     assert.equal(

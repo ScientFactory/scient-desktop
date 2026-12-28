@@ -5,7 +5,7 @@
 import {
   overleafFilesystemRefusalText,
   ScientOverleafFilesystemRefusalReason,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 import * as Schema from "effect/Schema";
 
 export function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoException {

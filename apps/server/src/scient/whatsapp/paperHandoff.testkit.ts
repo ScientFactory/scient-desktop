@@ -1,12 +1,11 @@
-import {
-  AccountId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  PreviewTabId,
-  type ProjectId,
-  defaultAccountControls,
-} from "@t3tools/contracts";
-import { Deferred, Effect, FileSystem, Stream } from "effect";
+import { AccountId, defaultAccountControls } from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Stream from "effect/Stream";
 import {
   PreviewAutomationBroker,
   type PreviewAutomationInvokeInput,

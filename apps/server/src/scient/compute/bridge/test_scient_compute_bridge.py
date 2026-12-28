@@ -8,6 +8,7 @@ protection -- rather than Jupyter's.
 """
 
 import asyncio
+import codecs
 import contextlib
 import hashlib
 import io
@@ -1249,6 +1250,30 @@ class TestBridgeExecute(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(message["metadata"]["scient"]["tracebackFilename"].startswith("<scient-compute-source:"))
             self.assertEqual(message["content"]["code"], code)
 
+    async def test_saved_file_with_a_byte_order_mark_runs(self):
+        # Windows editors and PowerShell write UTF-8 with a BOM. The server reads the file as
+        # text, which drops the mark, so the submitted code and its hash never include it.
+        code = "print('caf\u00e9')\r\n"
+        with tempfile.TemporaryDirectory() as directory:
+            with open(os.path.join(directory, "main.py"), "wb") as stream:
+                stream.write(codecs.BOM_UTF8 + code.encode("utf-8"))
+            self.b._working_directory = os.path.realpath(directory)
+            await self.b._handle_execute(
+                {
+                    "code": code,
+                    "sourceContext": {
+                        "kind": "file",
+                        "filePath": "main.py",
+                        "sourceBytesHash": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+                        "saved": True,
+                    },
+                },
+                "bom-1",
+            )
+            self.assertEqual(
+                [message["content"]["code"] for message in self.client.source_messages], [code]
+            )
+
     async def test_dirty_selection_hash_is_provenance_only(self):
         code = "print('selection')\n"
         await self.b._handle_execute(
@@ -2176,6 +2201,61 @@ class TestRunLoop(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(running.done())
             b._request_stop()
             self.assertEqual(await asyncio.wait_for(running, timeout=5), 0)
+
+    async def _stop_while_the_kernel_hangs(self, alive_after_kill):
+        waiting = asyncio.Event()
+
+        class HungClient(FakeKernelClient):
+            def start_channels(self):
+                pass
+
+            async def wait_for_ready(self, timeout=None):
+                waiting.set()
+                await asyncio.Event().wait()
+
+        class HungManager(FakeKernelManager):
+            provisioner = types.SimpleNamespace(pid=4321)
+
+            async def start_kernel(self, **_kwargs):
+                pass
+
+            def client(self):
+                return HungClient()
+
+            async def shutdown_kernel(self, now=False):
+                self.shutdowns.append(now)
+                self.alive = alive_after_kill
+
+        manager = HungManager()
+        hello = {
+            "protocolVersion": 1,
+            "type": "hello",
+            "sessionId": "s-1",
+            "generation": 1,
+            "requestId": None,
+            "sequence": 0,
+            "payload": {
+                "ownerToken": "tok",
+                "frameLimit": bridge.MAX_FRAME,
+                "requiredCapabilities": ["execute"],
+            },
+        }
+        start = {**hello, "type": "start-kernel", "sequence": 1, "payload": {}}
+        b = bridge.ScientBridge(self._script(hello, start), io.BytesIO(), io.StringIO())
+        b._make_kernel_manager = lambda *_args: manager
+        running = asyncio.create_task(b.run())
+        await asyncio.wait_for(waiting.wait(), timeout=5)
+        b._request_stop()
+        return manager, await asyncio.wait_for(running, timeout=5)
+
+    async def test_a_stop_request_ends_a_kernel_that_hangs_while_starting(self):
+        manager, exit_code = await self._stop_while_the_kernel_hangs(alive_after_kill=False)
+        self.assertEqual(manager.shutdowns, [True])
+        self.assertEqual(exit_code, 0)
+
+    async def test_the_exit_code_admits_a_kernel_that_would_not_stop(self):
+        _, exit_code = await self._stop_while_the_kernel_hangs(alive_after_kill=True)
+        self.assertEqual(exit_code, 1)
 
 
 class TestProcessExit(unittest.TestCase):

@@ -2,7 +2,7 @@ import {
   ScientSourcesBulkChange,
   type ScientSourcesBulkChange as BulkChange,
 } from "@scientfactory/scient-sources";
-import type { ScientSourcesBulkResult } from "@t3tools/contracts";
+import type { ScientSourcesBulkResult } from "@t3tools/contracts/scientSources";
 import * as Schema from "effect/Schema";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";

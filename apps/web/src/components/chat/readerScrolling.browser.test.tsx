@@ -8,7 +8,7 @@ import { waitForTestReceipt } from "../../../test/receipt";
 import { advanceTestClock } from "../../../test/testClock";
 import { randomUUID } from "~/lib/utils";
 import "../../index.css";
-import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { LegendListRef } from "@legendapp/list/react";
 import { createRef } from "react";
 

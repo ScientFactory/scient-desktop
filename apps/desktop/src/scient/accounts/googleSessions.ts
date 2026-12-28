@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- Electron's session fetch runs outside Effect.
-import type { DesktopGoogleSession } from "@t3tools/contracts";
+import type { DesktopGoogleSession } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import type { Session } from "electron";
 
 /** The list Chrome itself reads: every Google account this browser knows, and which still work. */

@@ -6,8 +6,12 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, ExtensionCategory, WS_METHODS } from "@t3tools/contracts";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ExtensionCategory } from "@t3tools/contracts/scient/extensions";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -183,6 +187,11 @@ export function createExtensionsAtoms<R, E>(
       tag: WS_METHODS.extensionsConnectorAdd,
       ...mutationLane,
     }),
+    moveSettingsServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:extensions:move-settings-server",
+      tag: WS_METHODS.extensionsSettingsServerMove,
+      ...mutationLane,
+    }),
     updateConnector: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:extensions:update-connector",
       tag: WS_METHODS.extensionsConnectorUpdate,
@@ -294,6 +303,24 @@ export function extensionItemOperationKey(environmentId: EnvironmentId, item: st
   return JSON.stringify([environmentId, item]);
 }
 
+/**
+ * Per agent of one environment, when the wait for its own plugins and servers ends (epoch ms), or
+ * 0 once it ended: its check failed or the time passed. One wait covers both fields, since
+ * whatever is still missing at its end is unavailable. For pages that scan no inventory.
+ */
+export const agentCheckWaits = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<ReadonlyMap<string, number>>(new Map<string, number>()).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`extensions:agent-check-waits:${environmentId}`),
+  ),
+);
+
+/**
+ * How long an agent's check may stay unanswered. The server gives an agent's own read up to 30
+ * seconds, so one still silent after this has failed, or the reply was lost.
+ */
+export const AGENT_CHECK_WAIT_MS = 40_000;
+
 const extensionsAtoms = createExtensionsAtoms(connectionAtomRuntime);
 
 export const extensionsChanges = extensionsAtoms.changes;
@@ -304,6 +331,7 @@ export const extensionsDiscoverCatalog = extensionsAtoms.discoverCatalog;
 export const extensionsDiscoverEntry = extensionsAtoms.discoverEntry;
 export const extensionsDiscoverPage = extensionsAtoms.discoverPage;
 export const addConnector = extensionsAtoms.addConnector;
+export const moveSettingsServer = extensionsAtoms.moveSettingsServer;
 export const updateConnector = extensionsAtoms.updateConnector;
 export const removeConnector = extensionsAtoms.removeConnector;
 export const undoConnector = extensionsAtoms.undoConnector;

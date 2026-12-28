@@ -3,10 +3,13 @@ import * as NodeCrypto from "node:crypto";
 import {
   BrowserProfileId,
   BROWSER_PROFILE_NAME_MAX_LENGTH,
-  type AccountSignInLinkInput,
-  type AccountSignInLinkResult,
-} from "@t3tools/contracts";
-import { DateTime, Effect } from "effect";
+} from "@t3tools/contracts/browserProfile";
+import type {
+  AccountSignInLinkInput,
+  AccountSignInLinkResult,
+} from "@t3tools/contracts/scient/accounts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import type { ServerBrowser } from "../../../preview/ServerBrowser.ts";
 import type { AccountsServiceShape } from "../AccountsService.ts";
 import { signInSite } from "../../browser/IsolatedSignIn.ts";

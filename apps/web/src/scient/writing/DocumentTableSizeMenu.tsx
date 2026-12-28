@@ -12,6 +12,7 @@ import { msg, T, useGT, useMessages, plural, part, select } from "gt-react";
 import { Table as TableIcon } from "lucide-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { MenuSub, MenuSubPopup, MenuSubTrigger } from "~/components/ui/menu";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { DockCommandItem as MenuItem } from "./dockChrome";
 import {
   DEFAULT_SCIENT_MARKDOWN_TABLE_DIMENSIONS,
@@ -199,6 +200,7 @@ export function DocumentGridSizeMenu({
   const m = useMessages();
   const [open, setOpen] = useState(false);
   const ownerId = useId();
+  const { document: ownerDocument } = useOwnerWindow();
   const [activeSize, setActiveSize] = useState<ScientMarkdownTableDimensions>(
     DEFAULT_SCIENT_MARKDOWN_TABLE_DIMENSIONS,
   );
@@ -354,9 +356,9 @@ export function DocumentGridSizeMenu({
       setVisibleSize(nextVisibleDimensions);
     };
 
-    document.addEventListener("pointermove", continueFromPointer, { passive: true });
-    return () => document.removeEventListener("pointermove", continueFromPointer);
-  }, [open, opensToLeft, pickerElement]);
+    ownerDocument.addEventListener("pointermove", continueFromPointer, { passive: true });
+    return () => ownerDocument.removeEventListener("pointermove", continueFromPointer);
+  }, [open, opensToLeft, ownerDocument, pickerElement]);
 
   const updateActiveSize = (dimensions: ScientMarkdownTableDimensions) => {
     activeSizeRef.current = dimensions;

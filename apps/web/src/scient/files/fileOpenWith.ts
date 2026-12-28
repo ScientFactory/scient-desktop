@@ -1,6 +1,7 @@
 // SCIENT-OWNED: the Files menu's Open With lists every app the computer offers
 // for an entry (as Finder does), beside the code editors Scient already knows.
-import type { ContextMenuItem, WorkspaceOpenWithApps } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { WorkspaceOpenWithApps } from "@t3tools/contracts/scient/workspaceEntryChanges";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

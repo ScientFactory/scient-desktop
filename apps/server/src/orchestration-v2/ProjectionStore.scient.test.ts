@@ -2,20 +2,21 @@ import {
   EventId,
   GuestMessageId,
   GuestShareId,
-  IDLE_COMPACTION_TEXT,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
-  RoomParticipantId,
   RunId,
   ThreadId,
-  ThreadRoomId,
   ThreadSectionId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IDLE_COMPACTION_TEXT,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RoomParticipantId, ThreadRoomId } from "@t3tools/contracts/scient/threadRoom";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -552,13 +553,21 @@ it.effect("reads history estimates on a reader and sees pending items inside a w
         yield* store.apply(
           turnItemUpdatedEvent("event:estimate:item", makeDynamicToolItem(threadId, id, NOW)),
         );
-        const pending = yield* store.getNativeHistoryEstimates(threadId);
-        expect(pending.map((item) => item.id)).toEqual([id]);
+        const pending = yield* store.sumNativeHistoryEstimates(threadId, (item) => {
+          expect(item.id).toEqual(id);
+          return 1;
+        });
+        expect(pending).toBe(1);
       }),
     );
     const { queries, trace } = traceSqlRouting();
-    const committed = yield* store.getNativeHistoryEstimates(threadId).pipe(trace);
-    expect(committed.map((item) => item.id)).toEqual([id]);
+    const committed = yield* store
+      .sumNativeHistoryEstimates(threadId, (item) => {
+        expect(item.id).toEqual(id);
+        return 1;
+      })
+      .pipe(trace);
+    expect(committed).toBe(1);
     expect(new Set(queries.map((query) => query.connection))).toEqual(new Set(["reader"]));
   }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
 );

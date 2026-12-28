@@ -2,7 +2,8 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { type ComponentProps, type ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 const mocks = vi.hoisted(() => ({ runFile: vi.fn(), runPrimary: vi.fn() }));
 vi.mock("~/components/files/FilePreviewPanel", () => ({

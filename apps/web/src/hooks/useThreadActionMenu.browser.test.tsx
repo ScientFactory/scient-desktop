@@ -1,11 +1,6 @@
 import { render as _fixtureRender, type Screen, act } from "../../test/render";
-import {
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  TurnId,
-  type ScientCompletedAnswer,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, TurnId } from "@t3tools/contracts/baseSchemas";
+import type { ScientCompletedAnswer } from "@t3tools/contracts/scientAnswerAttention";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createElement, useEffect } from "react";

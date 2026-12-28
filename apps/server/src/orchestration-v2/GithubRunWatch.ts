@@ -1,10 +1,9 @@
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   GithubRunWatch,
-  SourceControlProviderKind,
-  ThreadId,
   type OrchestrationV2Notification,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";

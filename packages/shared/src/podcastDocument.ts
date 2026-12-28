@@ -1,10 +1,10 @@
+import { MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts/project";
 import {
-  MAX_PODCAST_AUDIO_BYTES,
   PhononPodcastVoice,
   PODCAST_LANGUAGES,
   type PodcastLanguage,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   readDesktopPodcastVoices,
   type DesktopPodcastVoiceSelection,

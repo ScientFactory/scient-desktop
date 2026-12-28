@@ -5,8 +5,8 @@ import {
   isOfficeCitation,
   isPdfCitation,
   type FileCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { openBrowserQuote } from "~/scient/chat/browserQuote";
 import {
   formatFileCitationHref,

@@ -1,4 +1,4 @@
-import type { AccountSummary } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
   libraryLink,
   universityDetails,
@@ -7,7 +7,7 @@ import {
 } from "@t3tools/shared/scientPaperLinks";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { searchUniversities, type University } from "../papers/universityDirectory.ts";
 import { AccountsService } from "./AccountsService.ts";
 

@@ -1,16 +1,15 @@
-import {
-  EventId,
-  MessageId,
-  ProviderInstanceId,
-  ThreadId,
-  TurnId,
-  type ChatAttachment,
-  type ConversationSnapshotSelection,
-  type ConversationSnapshotV1,
-  type OrchestrationMessage,
-  type OrchestrationThread,
-  type OrchestrationThreadActivity,
-} from "@t3tools/contracts";
+import { EventId, MessageId, ThreadId, TurnId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  ConversationSnapshotSelection,
+  ConversationSnapshotV1,
+} from "@t3tools/contracts/scientConversationExport";
+import type {
+  OrchestrationMessage,
+  OrchestrationThreadActivity,
+} from "@t3tools/contracts/scientConversationView";
+import type { OrchestrationThread } from "@t3tools/contracts/scientOrchestrationSnapshot";
 import * as DateTime from "effect/DateTime";
 
 import {

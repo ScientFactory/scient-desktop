@@ -1,10 +1,10 @@
 import {
   ComputeResultRevisionId,
-  ProviderInstanceId,
-  ThreadId,
   type ComputeResultParameterValues,
   type ComputeResultRevision,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

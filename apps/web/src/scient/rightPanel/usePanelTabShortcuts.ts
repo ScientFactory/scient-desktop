@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import type { ChatShortcutCommands } from "~/components/chat/useChatShortcuts";

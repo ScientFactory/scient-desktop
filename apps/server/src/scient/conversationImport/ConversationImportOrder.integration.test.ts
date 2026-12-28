@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { ConversationSnapshotV1, EventId } from "@t3tools/contracts";
+import { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
+import { EventId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";

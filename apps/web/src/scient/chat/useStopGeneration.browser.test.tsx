@@ -2,14 +2,8 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { useLayoutEffect } from "react";
 
 import { expect, it, vi } from "vite-plus/test";
-import {
-  MessageId,
-  NodeId,
-  RunAttemptId,
-  RunId,
-  TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { MessageId, NodeId, RunAttemptId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { useStopGeneration } from "./useStopGeneration";
@@ -263,6 +257,18 @@ it("reads a durable Stop after remount and clears it once its result is recorded
     status: "interrupted",
     title: "Interrupted",
   };
+  _fixture.input = {
+    ..._fixture.input,
+    projection: { ...base, turnItems: [{ ...request, status: "cancelled" }] },
+  };
+  await render(_fixture);
+  expect(_fixture.controller.isStopping).toBe(false);
+  _fixture.input = {
+    ..._fixture.input,
+    projection: { ...base, turnItems: [request, { ...result, status: "cancelled" }] },
+  };
+  await render(_fixture);
+  expect(_fixture.controller.isStopping).toBe(true);
   _fixture.input = { ..._fixture.input, projection: { ...base, turnItems: [request, result] } };
   await render(_fixture);
   expect(_fixture.controller.isStopping).toBe(false);

@@ -1,12 +1,9 @@
-import type { DictationVocabulary } from "@t3tools/contracts";
+import type { DictationVocabulary } from "@t3tools/contracts/transcriptionWords";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import type {
-  EnvironmentId,
-  VoiceDictationEngine,
-  VoiceLanguagePreference,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { VoiceDictationEngine, VoiceLanguagePreference } from "@t3tools/contracts/voice";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { randomUUID } from "../../lib/utils.ts";

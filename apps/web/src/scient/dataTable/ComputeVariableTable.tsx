@@ -2,9 +2,9 @@ import type {
   ComputeSessionGeneration,
   ComputeSessionId,
   ComputeVariableSnapshot,
-  DataTableQuery,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { DataTableQuery } from "@t3tools/contracts/scientData";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";

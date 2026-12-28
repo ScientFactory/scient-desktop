@@ -9,6 +9,7 @@ import {
   NumberFieldIncrement,
   NumberFieldInput,
 } from "~/components/ui/number-field";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import {
   FONT_GROUPS,
   FONT_SIZE_MAX,
@@ -46,9 +47,10 @@ export function FontControls(props: {
   // field would otherwise keep showing it and apply it over the preset on Enter or blur.
   const [sizeField, setSizeField] = useState(0);
   const refocusSize = useRef(false);
+  const ownerWindow = useOwnerWindow();
   // The size drawn when the text has no explicit size, measured while the selection is still in the page.
   const [defaultSize, setDefaultSize] = useState(() =>
-    props.size === null ? measureSelectionSize() : null,
+    props.size === null ? measureSelectionSize(ownerWindow) : null,
   );
   const shownSize = props.sizeMixed ? null : (props.size ?? defaultSize);
   const needle = query.trim().toLowerCase();
@@ -59,7 +61,8 @@ export function FontControls(props: {
   // A choice keeps the panel and its list open, so the result can be seen and another tried.
   const choose = (family: string | null) => props.onFamily(family);
   const chooseSize = (size: number) => {
-    refocusSize.current = document.activeElement?.hasAttribute("data-font-size-input") ?? false;
+    refocusSize.current =
+      ownerWindow.document.activeElement?.hasAttribute("data-font-size-input") ?? false;
     setSizeField((field) => field + 1);
     props.onSize(size);
   };
@@ -74,12 +77,12 @@ export function FontControls(props: {
         // takes focus back so the panel stays open.
         if (
           event.key === "Enter" &&
-          event.target instanceof HTMLInputElement &&
+          isElementOfAnyWindow(event.target) &&
           event.target.hasAttribute("data-font-size-input")
         ) {
           // Without this, Enter would also reach the editor and replace the selected text.
           event.preventDefault();
-          const input = event.target;
+          const input = event.target as HTMLInputElement;
           input.blur();
           input.focus();
         }
@@ -171,7 +174,7 @@ export function FontControls(props: {
                 ? 1
                 : details.reason === "decrement-press"
                   ? -1
-                  : details.reason === "keyboard" && details.event instanceof KeyboardEvent
+                  : details.reason === "keyboard" && "key" in details.event
                     ? ({ ArrowUp: 1, ArrowDown: -1 }[details.event.key] ?? 0)
                     : 0;
             if (direction === 0) return;
@@ -209,7 +212,7 @@ export function FontControls(props: {
                   className="ms-auto flex h-6.5 w-5 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground disabled:opacity-50"
                   onClick={() => {
                     props.onSize(null);
-                    requestAnimationFrame(() => setDefaultSize(measureSelectionSize()));
+                    requestAnimationFrame(() => setDefaultSize(measureSelectionSize(ownerWindow)));
                   }}
                 >
                   <RotateCcwIcon className="size-3" />

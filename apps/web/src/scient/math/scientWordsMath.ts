@@ -116,7 +116,7 @@ export function scientWordsFormula(svg: Element, source: string): Element {
   const formula: Element = {
     type: "element",
     tagName: "code",
-    properties: { dataScientMathSource: authored },
+    properties: { dataScientMathSource: authored, ariaLabel: tex },
     children: [text(tex)],
     position: svg.position,
   };
@@ -141,7 +141,13 @@ function setextUnderline(source: string, end: number): Formula["underline"] {
   return { line: found[1]!, continued: /^[ \t>]*\S/.test(source.slice(after, after + 256)) };
 }
 
+interface PlacedFormula {
+  readonly svg: Element;
+  readonly searchText: string;
+}
+
 export interface ScientWordsMathRestore {
+  readonly mathSearch: boolean;
   /** A one-line preview, where every formula shows inline. */
   readonly preview: boolean;
   /** The message. */
@@ -164,7 +170,7 @@ export interface ScientWordsMathRestore {
  */
 export function restoreScientWordsMath(
   tree: Root,
-  placed: ReadonlyMap<string, Element>,
+  placed: ReadonlyMap<string, PlacedFormula>,
   options: ScientWordsMathRestore,
 ) {
   const { source, toOriginal } = options;
@@ -180,7 +186,11 @@ export function restoreScientWordsMath(
         )
       : source.slice(node.position!.start.offset, node.position!.end.offset);
 
-  const mathElement = (code: Element, parentTag: string, mathAllowed: boolean): ElementContent => {
+  const mathElement = (
+    { svg: code, searchText }: PlacedFormula,
+    parentTag: string,
+    mathAllowed: boolean,
+  ): ElementContent => {
     const formula = formulas.get(code)!;
     // Words read an insight block's rewritten source; Find needs the message's own.
     const authored =
@@ -188,6 +198,7 @@ export function restoreScientWordsMath(
         ? written(code)
         : String(code.properties.dataScientMathSource);
     if (!mathAllowed) return text(authored);
+    const search = options.mathSearch ? { dataThreadFindMath: searchText } : {};
     // Read aloud tints the formula whose words it is saying by its message range; a formula Words
     // read from a rewritten block (a list item's reparse) has positions in that text, not the reply.
     const inMessage = (offset: number) => (toOriginal ? toOriginal(offset) : offset);
@@ -218,7 +229,7 @@ export function restoreScientWordsMath(
       const element: Element = {
         type: "element",
         tagName: "pre",
-        properties: formula.literal ? {} : { dataScientMathSource: authored, ...range },
+        properties: formula.literal ? {} : { dataScientMathSource: authored, ...range, ...search },
         children: [
           {
             type: "element",
@@ -241,6 +252,7 @@ export function restoreScientWordsMath(
         className: [MATH_CODE_CLASS_NAME, "math-inline"],
         dataScientMathSource: authored,
         ...range,
+        ...search,
         // A one-line preview keeps it as math (wordsHast's flattenPreview).
         ...(options.preview ? { dataMarkdownMath: "inline" } : {}),
       },
@@ -275,14 +287,14 @@ export function restoreScientWordsMath(
    */
   const underlinedFormula = (
     heading: Element,
-  ): [ElementContent[], Element, NonNullable<Formula["underline"]>] | undefined => {
+  ): [ElementContent[], PlacedFormula, NonNullable<Formula["underline"]>] | undefined => {
     const content = heading.children as ElementContent[];
     let last = content.length - 1;
     while (last >= 0 && isBlank(content[last])) last--;
     const final = content[last];
     const id = final?.type === "element" ? final.properties.id : undefined;
     const code = typeof id === "string" ? placed.get(id.replace(/^user-content-/, "")) : undefined;
-    const underline = code ? formulas.get(code)?.underline : undefined;
+    const underline = code ? formulas.get(code.svg)?.underline : undefined;
     return code && underline ? [content.slice(0, last), code, underline] : undefined;
   };
 
@@ -405,10 +417,11 @@ function splitAroundDisplays(paragraph: Element, displays: WeakSet<Element>) {
   return blocks;
 }
 
-/** The source a math element was written as, so Find indexes what the user wrote. */
-export function scientMathNodeSource(node: Element | undefined, tex: string): string {
+/** Find matches T3's normalized text and shows the original TeX beside the selected formula. */
+export function scientMathFind(node: Element | undefined) {
   const source = node?.properties?.dataScientMathSource;
-  return typeof source === "string" ? source : tex;
+  const text = node?.properties?.dataThreadFindMath;
+  return typeof source === "string" && typeof text === "string" ? { source, text } : undefined;
 }
 
 /** Where a math element was written in its message, for read aloud. */

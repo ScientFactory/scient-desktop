@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { ACCOUNTS_DESKTOP_PASSWORDS_PATH } from "@t3tools/contracts";
+import { ACCOUNTS_DESKTOP_PASSWORDS_PATH } from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/http/HttpClient";
@@ -37,7 +37,7 @@ describe("a browser's passwords go from the desktop to its own backend (round 6f
         } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
         Layer.succeed(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
           getBearerToken: Effect.succeed("desktop-session"),
-          forgetBearerToken: Effect.void,
+          forgetBearerToken: () => Effect.void,
         }),
         Layer.succeed(
           HttpClient.HttpClient,

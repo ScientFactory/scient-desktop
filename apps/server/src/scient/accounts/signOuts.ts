@@ -1,8 +1,8 @@
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   type BrowserProfileId,
-  type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { inSignOutTarget, siteUnder } from "@t3tools/shared/scientSiteMatch";
 import * as Effect from "effect/Effect";
 import { effectiveProfile } from "./AccountDecisions.ts";

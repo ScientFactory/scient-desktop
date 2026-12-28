@@ -1,4 +1,4 @@
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { resolveSourceCitation } from "~/scient/fileSurfaces/sourceCitation";
 import { sourcePosition } from "~/scient/math/input/sourceAdapter";
 

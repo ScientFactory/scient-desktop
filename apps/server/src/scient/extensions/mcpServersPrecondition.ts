@@ -1,9 +1,9 @@
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
 import {
-  type McpServerConfig,
   type ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 

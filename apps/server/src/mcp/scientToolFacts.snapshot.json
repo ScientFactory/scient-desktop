@@ -683,6 +683,15 @@
     "openWorld": true,
     "destructive": false
   },
+  "scient_compute_save": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
   "scient_compute_sessions": {
     "effect": "read",
     "approval": "none",

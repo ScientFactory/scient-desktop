@@ -2,7 +2,7 @@ import {
   DesktopPodcastNarrator,
   supportsPodcastLanguage,
   type PodcastLanguage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
 
 export const DESKTOP_PODCAST_VOICES: Record<DesktopPodcastNarrator, Record<string, string>> = {
   pocket: { alba: "Alba", michael: "Michael", anna: "Anna", liat: "Liat", omer: "Omer" },

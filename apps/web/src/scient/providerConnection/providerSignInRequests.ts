@@ -3,7 +3,8 @@
  * in session storage, so a renderer reload keeps them, until released or
  * expired. Also the change signal every sign-in hook subscribes to.
  */
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useSyncExternalStore } from "react";
 
 import { onboardingForRequest } from "./onboardingSignIn";

@@ -1,13 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
-  type ProviderAuthState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -17,7 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeMuseAuth, readMuseDeviceInteraction, usesMuseApiKey } from "./MuseAuth.ts";
 import * as Coordinator from "./ProviderLifecycleCoordinator.ts";

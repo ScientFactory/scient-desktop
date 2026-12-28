@@ -1,8 +1,9 @@
 import "~/index.css";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { EnvironmentId, defaultBrowserProfileRecord } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { defaultBrowserProfileRecord } from "@t3tools/contracts/scient/accounts";
 import { render, stubGlobal } from "../../../test/render";
 import { ChromeProfiles } from "./ChromeProfiles";
 

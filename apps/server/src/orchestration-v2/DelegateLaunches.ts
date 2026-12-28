@@ -1,11 +1,8 @@
-import type {
-  OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  RunAttemptId,
-  ServerProvider,
-  ServerProviderUsageWindow,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import {
   type UsageReport,
@@ -14,6 +11,9 @@ import {
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
 import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+// SCIENT-FORK:START
+import { OPENROUTER_SPENDING_LIMIT_CODE } from "@t3tools/shared/usageLimits";
+// SCIENT-FORK:END
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -55,6 +55,7 @@ const pressureCodes = new Set([
   "api_error_529",
   "overloaded",
   "rate_limit",
+  "provider.rate-limit",
 ]);
 
 type LimitSignal =
@@ -75,6 +76,9 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<str
   if (item.status !== "failed") timedRetries?.delete(key);
   if (item.status !== "failed" && !(item.status === "running" && item.retry)) return;
   const { failure } = item;
+  // SCIENT-FORK:START — OpenRouter's own limit says nothing about this instance's other accounts.
+  if (failure.code === OPENROUTER_SPENDING_LIMIT_CODE) return;
+  // SCIENT-FORK:END
   if (
     !rateLimited &&
     failure.class !== "usage_limit" &&

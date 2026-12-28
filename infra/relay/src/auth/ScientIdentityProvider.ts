@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as RelayConfiguration from "../Config.ts";
+import * as ClerkHttpClient from "./ClerkHttpClient.ts";
 import * as ClerkInstances from "./ClerkInstances.ts";
 import * as IdentityProvider from "./IdentityProvider.ts";
 
@@ -15,6 +16,7 @@ const providerFor = (
   IdentityProvider.IdentityProvider.pipe(
     Effect.provide(
       IdentityProvider.layerClerk.pipe(
+        Layer.provide(ClerkHttpClient.layer),
         Layer.provide(
           Layer.succeed(RelayConfiguration.RelayConfiguration, {
             ...config,

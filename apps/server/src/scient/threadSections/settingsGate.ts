@@ -1,11 +1,10 @@
+import type { EnvironmentId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import type {
-  EnvironmentId,
-  OrchestrationV2ServerCommand,
   ServerSettings,
   ServerSettingsError,
   ServerSettingsPatch,
-  ThreadSectionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { catalogWithOccupiedSection } from "@t3tools/shared/threadSectionCatalog";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

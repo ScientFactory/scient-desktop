@@ -1,5 +1,6 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { MessageId, OrchestrationV2RunStatus } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ChatMessage } from "../../types";
 import { shouldFollowArrivedPrompt } from "./readerScrollPolicy";

@@ -3,7 +3,12 @@
  * database so no upstream migration is needed. It is also the lease guard's source: a thread
  * another computer continued is listed in `moved` and takes no new turns here.
  */
-import { EnvironmentId, IsoDateTime, NonNegativeInt, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  NonNegativeInt,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -1,4 +1,4 @@
-import { ComputeLanguageId } from "@t3tools/contracts";
+import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

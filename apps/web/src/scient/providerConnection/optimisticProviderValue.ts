@@ -1,8 +1,8 @@
 import type {
   ProviderManagedRuntimeAction,
   ProviderRuntimeSummary,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 export interface OptimisticProviderValue<T> {
   readonly baseProvider: ServerProvider;

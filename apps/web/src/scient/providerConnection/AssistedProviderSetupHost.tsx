@@ -1,10 +1,8 @@
 import { msg, useGT, useMessages } from "gt-react";
-import type {
-  EnvironmentId,
-  ProviderConnectionAccount,
-  ProviderDriverKind,
-  ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { LoaderIcon, LogOutIcon, PowerIcon, TriangleAlertIcon } from "lucide-react";
 import {
   type ComponentProps,

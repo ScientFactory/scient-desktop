@@ -4,7 +4,7 @@ import {
   ProducingOperationId,
 } from "@scientfactory/document-artifacts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Base64Url from "effect/encoding/Base64Url";
 import { getMessages, msg } from "gt-react";
 

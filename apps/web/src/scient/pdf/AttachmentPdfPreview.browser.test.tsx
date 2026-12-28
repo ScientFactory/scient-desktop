@@ -4,7 +4,7 @@ import type {
   PdfSourceResolution,
   PdfSourceResolver,
 } from "@scientfactory/document-artifacts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 

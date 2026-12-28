@@ -1,5 +1,5 @@
 import { it as effectIt } from "@effect/vitest";
-import { McpServerName } from "@t3tools/contracts";
+import { McpServerName } from "@t3tools/contracts/agentTools";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 

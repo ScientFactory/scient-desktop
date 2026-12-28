@@ -1,4 +1,4 @@
-import { isExtensionIconDataUri } from "@t3tools/contracts";
+import { isExtensionIconDataUri } from "@t3tools/contracts/scient/extensions";
 
 export function extensionIconData(bytes: Uint8Array, contentType?: string) {
   if (!bytes.length || bytes.length > 256 * 1024) return undefined;

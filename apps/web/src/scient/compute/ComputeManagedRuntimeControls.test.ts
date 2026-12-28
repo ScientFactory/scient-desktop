@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ComputeManagedRuntimeStatus } from "@t3tools/contracts";
+import type { ComputeManagedRuntimeStatus } from "@t3tools/contracts/scient-compute";
 
 import { reconcileManagedRuntimeCommandSnapshot } from "./ComputeManagedRuntimeControls";
 

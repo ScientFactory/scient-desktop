@@ -3,8 +3,8 @@ import type {
   EditorFlushFileFailure,
   EditorFlushFileLocation,
   EditorFlushResponse,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/editorFlush";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { getMessages } from "gt-react";
 

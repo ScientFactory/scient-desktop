@@ -1,4 +1,4 @@
-import type { OrchestrationV2SubagentPresentation } from "@t3tools/contracts";
+import type { OrchestrationV2SubagentPresentation } from "@t3tools/contracts/orchestrationV2";
 
 type Usage = NonNullable<OrchestrationV2SubagentPresentation["usage"]>;
 

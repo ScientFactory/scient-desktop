@@ -1,4 +1,4 @@
-import { RunId } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { hasCommittedConversationMessages } from "./composerModelPickerFork";
@@ -12,7 +12,7 @@ describe("model picker conversation history", () => {
       hasCommittedConversationMessages({
         messages: [{ runId: queuedRunId }],
         runs: [{ id: queuedRunId, status: "queued" }],
-        items: [{ type: "user_message", runId: queuedRunId }],
+        rows: [{ item: { type: "user_message", runId: queuedRunId } }],
       }),
     ).toBe(false);
   });
@@ -22,11 +22,11 @@ describe("model picker conversation history", () => {
       hasCommittedConversationMessages({
         messages: [],
         runs: [],
-        items: [{ type: "assistant_message", runId: null }],
+        rows: [{ item: { type: "assistant_message", runId: null } }],
       }),
     ).toBe(true);
     expect(
-      hasCommittedConversationMessages({ messages: [{ runId: null }], runs: [], items: [] }),
+      hasCommittedConversationMessages({ messages: [{ runId: null }], runs: [], rows: [] }),
     ).toBe(true);
   });
 
@@ -35,7 +35,7 @@ describe("model picker conversation history", () => {
       hasCommittedConversationMessages({
         messages: [],
         runs: [],
-        items: [{ type: "reasoning", runId: sentRunId }],
+        rows: [{ item: { type: "reasoning", runId: sentRunId } }],
       }),
     ).toBe(false);
   });

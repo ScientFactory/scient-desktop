@@ -1,7 +1,8 @@
 import { T, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
 import { MoreHorizontalIcon } from "lucide-react";
-import type { ComputeLanguageId, EnvironmentId } from "@t3tools/contracts";
+import type { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";

@@ -1,3 +1,4 @@
+import * as SqlError from "effect/sql/SqlError";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Logger from "effect/Logger";
@@ -6,37 +7,37 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
-  ChatAttachmentId,
-  ChatFileAttachment,
   CommandId,
   ContextHandoffId,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2CheckpointScope,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  ServerSettingsError,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2CheckpointScope,
+  OrchestrationV2ContextHandoff,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2StoredEvent,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Exit from "effect/Exit";
@@ -52,7 +53,6 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
-import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -570,7 +570,7 @@ it("routes only exact same-thread background items inherited from settled runs",
   };
   const initial = RunExecutionService.makeProviderEventRoutingState({
     identity,
-    inheritedBackgroundTurnItems: [{ id: itemId, runId: priorRunId }],
+    inheritedBackgroundTurnItems: [{ id: itemId, runId: priorRunId, nodeId: null }],
     providerTurnId: null,
   });
   const inheritedRunning = {
@@ -752,6 +752,7 @@ it("selects only live background items from non-completed settled prior runs", (
     ({
       id,
       threadId: itemThreadId,
+      nodeId: NodeId.make(id),
       runId,
       providerThreadId,
       type,
@@ -820,9 +821,9 @@ it("selects only live background items from non-completed settled prior runs", (
   });
 
   assert.deepEqual(selected, [
-    { id: inheritedItemId, runId: interruptedRunId },
-    { id: failedItemId, runId: failedRunId },
-    { id: cancelledItemId, runId: cancelledRunId },
+    { id: inheritedItemId, nodeId: NodeId.make(inheritedItemId), runId: interruptedRunId },
+    { id: failedItemId, nodeId: NodeId.make(failedItemId), runId: failedRunId },
+    { id: cancelledItemId, nodeId: NodeId.make(cancelledItemId), runId: cancelledRunId },
   ]);
 });
 
@@ -2043,7 +2044,9 @@ it.effect("seeds inherited background items before their next update", () =>
       ],
       {
         loadInheritedBackgroundTurnItems: () =>
-          Effect.succeed([{ id: TurnItemId.make(`turn-item:${key}`), runId: priorRunId }]),
+          Effect.succeed([
+            { id: TurnItemId.make(`turn-item:${key}`), runId: priorRunId, nodeId: null },
+          ]),
       },
     );
 
@@ -2855,8 +2858,8 @@ it.effect.each(["failure", "defect", "interrupt-failure", "ownership-lost"] as c
             providerSessionId: ProviderSessionId.make(`session:${failureMode}`),
             eventCount: 1,
             cause: toPersistenceSqlError("OrchestrationEventStore.appendAgentEvents:insert")(
-              new SqlError({
-                reason: classifySqliteError(
+              new SqlError.SqlError({
+                reason: SqlError.classifySqliteError(
                   Object.assign(new Error("unable to open database file"), { errcode: 14 }),
                 ),
               }),
@@ -3102,6 +3105,9 @@ it.effect("interrupts a provider turn that starts after Stop settled its attempt
       initialProviderTurnId: null,
       shouldFinalizeRun: () => Ref.get(stopped).pipe(Effect.map((value) => !value)),
       shouldStartProviderTurn: () => Ref.get(stopped).pipe(Effect.map((value) => !value)),
+      // SCIENT-FORK: a Stop signal for the run cannot authorize a hard Stop after attempt loss.
+      hasUnpairedRunInterruptRequest: () => Effect.succeed(true),
+      loadRunInterruptReason: () => Effect.succeed("Stopped by the user"),
       // Stop commits while the provider accepts the prompt.
       startTurn: () =>
         Ref.set(stopped, true).pipe(Effect.andThen(Deferred.succeed(accepted, undefined))),
@@ -3140,6 +3146,7 @@ it.effect("interrupts a provider turn that starts after Stop settled its attempt
     const call = yield* Deferred.await(interrupted);
     assert.equal(call.providerTurnId, ids.rootProviderTurnId);
     assert.equal(call.providerThread.id, ids.providerThreadId);
+    assert.isUndefined(call.requestRuntimeRestart); // SCIENT-FORK
   }),
 );
 
@@ -4337,7 +4344,7 @@ function runBackgroundItemScenario(
       providerThread: OrchestrationV2ProviderThread,
     ) => Effect.Effect<boolean>;
     readonly loadInheritedBackgroundTurnItems?: () => Effect.Effect<
-      ReadonlyArray<{ readonly id: TurnItemId; readonly runId: RunId }>
+      ReadonlyArray<RunExecutionService.InheritedBackgroundTurnItemRoute>
     >;
     readonly onSubscribe?: Effect.Effect<void>;
     readonly onFinalization?: (

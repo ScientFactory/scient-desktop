@@ -1,10 +1,7 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 
-import {
-  EnvironmentId,
-  ThreadId,
-  type ScientConversationExportPreparation,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientConversationExportPreparation } from "@t3tools/contracts/scientConversationExport";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 

@@ -2,9 +2,10 @@ import type {
   EditorFlushRequest,
   EditorFlushResponse,
   EditorFlushStreamEvent,
-  EnvironmentId,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/scient/editorFlush";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 /**
  * Answer only on the request's still-current connection; discard late replaced-connection replies.

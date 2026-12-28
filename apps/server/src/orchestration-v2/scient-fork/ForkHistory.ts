@@ -5,13 +5,12 @@ import { shownTurnMetadataSql } from "./ContextHistorySql.ts";
  * change the fork. Point directly to item owners for one-level reads; copy in-flight items and
  * plans. Clear inherited provider/run references while preserving original identity.
  */
-import {
-  TurnItemId,
-  ThreadId,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { TurnItemId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -693,16 +692,6 @@ export const readLiveToolPageReferences = (sql: SqlClient.SqlClient, ids: Readon
             OR instr(lower((SELECT body.body FROM scient_read_history_bodies AS body WHERE body.hash =
               unhex(json_extract(frozen.item_json, '$.scientSummaryBody')))), wanted.id) > 0)
       `.pipe(Effect.map((rows) => new Set(rows.map((row) => row.id))));
-
-/** Files attached to the thread's own submitted question answers. */
-export const readQuestionAnswerFileIds = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
-  sql<{ readonly id: string | null }>`
-    SELECT DISTINCT json_extract(file.value, '$.id') AS id
-    FROM orchestration_v2_projection_turn_items AS item,
-      json_each(item.payload_json, '$.questionAnswer.attachmentsByQuestionId') AS answer,
-      json_each(answer.value) AS file
-    WHERE item.thread_id = ${threadId} AND item.type = 'user_input_request'
-  `.pipe(Effect.map((rows) => rows.flatMap((row) => (row.id === null ? [] : [row.id]))));
 
 /** Shown tool items that may name a stored page or app document. */
 export const readForkShownToolPayloads = (

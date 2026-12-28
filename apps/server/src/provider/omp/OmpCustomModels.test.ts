@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Redacted from "effect/Redacted";
-import {
-  ProviderInstanceId,
-  type CustomModel,
-  type CustomModelConnection,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { CustomModel, CustomModelConnection } from "@t3tools/contracts/customModels";
 
 import type { ResolvedModelConnection } from "../../customModels.ts";
 import { buildOmpCustomModelPayload } from "./OmpCustomModels.ts";

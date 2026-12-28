@@ -1,4 +1,4 @@
-import type { ComputeOutput, ComputeProjectedOutput } from "@t3tools/contracts";
+import type { ComputeOutput, ComputeProjectedOutput } from "@t3tools/contracts/scient-compute";
 
 import { projectComputeFigureOutputs } from "./computeResultPresentation";
 

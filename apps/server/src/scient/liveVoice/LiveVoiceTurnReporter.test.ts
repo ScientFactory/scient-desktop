@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import { makeLiveVoiceTurnReporter } from "./LiveVoiceTurnReporter.ts";

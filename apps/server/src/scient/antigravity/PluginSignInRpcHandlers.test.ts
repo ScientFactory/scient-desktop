@@ -1,19 +1,14 @@
 import { expect, it } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthProvidersManageScope,
-  type OrchestrationV2ProviderThread,
-  ProviderSessionId,
-  ProviderThreadId,
-  RpcScopeAuthorization,
-  ThreadId,
-  WS_METHODS,
-  WsPluginSignInOpenRpc,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderSessionId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RpcScopeAuthorization, WS_METHODS } from "@t3tools/contracts/rpc";
+import { WsPluginSignInOpenRpc } from "@t3tools/contracts/scient/pluginSignIn";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { RpcGroup, RpcTest } from "effect/rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcTest from "effect/rpc/RpcTest";
 
 import type * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import type * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";

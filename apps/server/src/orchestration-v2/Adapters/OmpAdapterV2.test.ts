@@ -5,25 +5,25 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { OmpSettings } from "@t3tools/contracts/settings";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  OmpSettings,
-  ChatAttachmentId,
   CheckpointId,
   EnvironmentId,
   MessageId,
   NodeId,
-  McpServerName,
-  ProviderInstanceId,
   ProviderSessionId,
   ProjectId,
   RunId,
   RunAttemptId,
   ThreadId,
-  type ChatAttachment,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2TurnItem,
-  type ResolvedMcpServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { McpServerName, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ompProcessEnvironment } from "../../provider/omp/OmpEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -39,9 +39,10 @@ import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 import type { OmpRpcNotification } from "effect-omp-rpc/client";
 import { OMP_KNOWN_EVENT_TYPES, type OmpRpcResponse } from "effect-omp-rpc/schema";
@@ -64,9 +65,10 @@ import {
   scientAgentTarget,
   scientAgentProcessEnvironment,
 } from "../../provider/scient/ScientAgentTarget.ts";
-import type {
-  ProviderAdapterEvent,
-  ProviderAdapterError,
+import {
+  ProviderAdapterTurnStartError,
+  type ProviderAdapterEvent,
+  type ProviderAdapterError,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 const decodeOmpSettings = Schema.decodeEffect(OmpSettings);
 
@@ -1491,6 +1493,208 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
+  const missingSignInWording =
+    "Scient Agent couldn't use this model's account. Its sign-in may have expired. Try again, or check the account in Settings › Providers.";
+  const refusedPrompt =
+    "No API key found for test.\n\nUse /login, set an API key environment variable, or create /tmp/agent.db";
+  const failedRun = (errorMessage: string, error: Record<string, unknown>) => (id: unknown) => {
+    const message = { role: "assistant", content: [], stopReason: "error", errorMessage };
+    return [
+      { type: "agent_start" },
+      { type: "message_end", messageId: "refused", message },
+      { type: "agent_end", messages: [message], isTerminal: true, yielded: true },
+      {
+        type: "prompt_result",
+        id,
+        agentInvoked: true,
+        status: "error",
+        sessionSettled: true,
+        error: { message: errorMessage, retryable: false, ...error },
+      },
+    ];
+  };
+  it.effect.each([
+    {
+      caseTitle: "a refused prompt",
+      frames: (id: unknown) => [
+        { type: "response", id, command: "prompt", success: false, error: refusedPrompt },
+      ],
+      expected: { code: "prompt_command_failed", message: missingSignInWording, reads: 1 },
+    },
+    {
+      caseTitle: "a run whose failure has no kind",
+      frames: failedRun("No API key for provider: test", {}),
+      expected: { code: "prompt_result_error", message: missingSignInWording, reads: 1 },
+    },
+    {
+      caseTitle: "but not a failure with another cause",
+      frames: failedRun("No API key for provider: test", { httpStatus: 429 }),
+      expected: { code: "http_429", message: "No API key for provider: test", reads: 0 },
+    },
+  ])(
+    // The agent says the same when a sign-in could not be renewed for a moment.
+    "reads the accounts again, without signing one out, when the agent finds no key: $caseTitle",
+    ({ frames, expected }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const peer = scriptedOmpRpc({
+            models: [],
+            initial: { provider: "test", id: "selected" },
+          });
+          const reads = yield* Ref.make(0);
+          const h = yield* harness(false, {
+            makeProcess: peer.makeProcess,
+            target: scientAgentTarget,
+            onAccountSignedOut: Ref.update(reads, (count) => count + 1),
+          });
+          yield* h.runtime.startTurn(h.input);
+          yield* peer.promptDelivered();
+          yield* peer.emit(frames(peer.state.frames.find((frame) => frame.type === "prompt")?.id));
+          const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+          if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+          assert.equal(terminal.failure?.code, expected.code);
+          assert.equal(terminal.failure?.message, expected.message);
+          // A later model change passes through the same inbox after all turn-end account events.
+          peer.state.model = { provider: "test", id: "after-failure" };
+          yield* peer.emit([{ type: "model_changed" }]);
+          yield* h.takeUntil(
+            (event) =>
+              event.type === "provider_session.updated" &&
+              event.providerSession.model === "test/after-failure",
+          );
+          assert.isFalse(h.recorded.some((event) => event.type === "authentication.invalidated"));
+          assert.equal(yield* Ref.get(reads), expected.reads);
+        }),
+      ),
+  );
+
+  it.effect.each([
+    {
+      caseTitle: "one that never resets",
+      status: 403,
+      detail:
+        "403 Workspace lifetime budget of $1.00 exceeded. Contact your org admin. $1.47 of $1.00 used; does not reset.",
+      expected: {
+        class: "usage_limit",
+        code: "openrouter_spending_limit",
+        message: "OpenRouter spending limit reached ($1.47 of $1.00 used).",
+        resetAt: undefined,
+      },
+    },
+    {
+      caseTitle: "one that resets",
+      status: 403,
+      detail:
+        "403 Budget limit exceeded (weekly limit). Contact your org admin. $52.00 of $50.00 used; resets 2099-10-12T00:00:00.000Z.",
+      expected: {
+        class: "usage_limit",
+        code: "openrouter_spending_limit",
+        resetAt: "2099-10-12T00:00:00.000Z",
+      },
+    },
+    {
+      // Without a status, only the limit itself says the sign-in is fine.
+      caseTitle: "one that carries no status",
+      status: undefined,
+      detail:
+        "Workspace lifetime budget of $1.00 exceeded. Contact your org admin. $1.47 of $1.00 used; does not reset.",
+      expected: { class: "usage_limit", code: "openrouter_spending_limit" },
+    },
+  ])(
+    "reports an OpenRouter spending limit as a limit, not a sign-in failure: $caseTitle",
+    (testCase) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const peer = scriptedOmpRpc({
+            models: [],
+            initial: { provider: "test", id: "selected" },
+          });
+          const h = yield* harness(false, {
+            makeProcess: peer.makeProcess,
+            target: scientAgentTarget,
+          });
+          yield* h.runtime.startTurn(h.input);
+          yield* peer.promptDelivered();
+          peer.state.model = { provider: "openrouter", id: "openai/gpt-6.2-sol" };
+          yield* peer.emit([{ type: "model_changed" }]);
+          yield* h.takeUntil(
+            (event) =>
+              event.type === "provider_session.updated" &&
+              event.providerSession.model?.startsWith("openrouter/") === true,
+          );
+          const id = peer.state.frames.find((frame) => frame.type === "prompt")?.id;
+          yield* peer.emit(
+            failedRun(testCase.detail, {
+              ...(testCase.status === undefined ? {} : { httpStatus: testCase.status }),
+              kinds: ["auth-failed"],
+            })(id),
+          );
+          const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+          if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+          const failure: Record<string, unknown> = { ...terminal.failure };
+          for (const [key, value] of Object.entries(testCase.expected))
+            assert.equal(failure[key], value);
+          // A later model change passes through the same inbox after all turn-end account events.
+          peer.state.model = { provider: "test", id: "after-failure" };
+          yield* peer.emit([{ type: "model_changed" }]);
+          yield* h.takeUntil(
+            (event) =>
+              event.type === "provider_session.updated" &&
+              event.providerSession.model === "test/after-failure",
+          );
+          assert.isFalse(h.recorded.some((event) => event.type === "authentication.invalidated"));
+        }),
+      ),
+  );
+
+  it.effect("explains a missing sign-in in the retry and fallback it causes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        const h = yield* harness(false, {
+          makeProcess: peer.makeProcess,
+          target: scientAgentTarget,
+        });
+        yield* h.runtime.startTurn(h.input);
+        yield* peer.promptDelivered();
+        const missing = "No API key for provider: test";
+        yield* peer.emit([
+          { type: "agent_start" },
+          {
+            type: "retry_fallback_applied",
+            from: "test/first",
+            to: "test/second",
+            reason: `Request failed: ${missing}`,
+          },
+          { type: "auto_retry_start", attempt: 1, maxAttempts: 2, errorMessage: missing },
+          { type: "auto_retry_end", success: false, attempt: 1, finalError: missing },
+        ]);
+        yield* h.takeUntil(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.status === "failed",
+        );
+        const shown = h.recorded.flatMap((event) =>
+          event.type !== "turn_item.updated"
+            ? []
+            : event.turnItem.type === "error"
+              ? [event.turnItem.failure.message]
+              : event.turnItem.type === "system_notice"
+                ? [event.turnItem.message]
+                : [],
+        );
+        assert.deepEqual(
+          [...new Set(shown)],
+          [
+            `Scient Agent switched from test/first to test/second: ${missingSignInWording}`,
+            missingSignInWording,
+          ],
+        );
+      }),
+    ),
+  );
+
   it.effect("reports a model account's sign-in as working after a turn on it succeeds", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1983,6 +2187,40 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           assert.deepEqual(h.peer.state.model, { provider: "vendor", id: "a" });
         }),
       ),
+  );
+
+  it.effect("a failed prompt offer restores the model and leaves the next OMP turn usable", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* modelHarness();
+        const input = h.input;
+        yield* h.runtime
+          .startTurn({
+            ...input,
+            modelSelection: { ...input.modelSelection, model: "vendor/b" },
+            onPromptOffer: Effect.fail(
+              new ProviderAdapterTurnStartError({
+                driver: input.providerThread.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                refusedBeforePrompt: true,
+              }),
+            ),
+          })
+          .pipe(Effect.flip);
+        assert.deepInclude(yield* h.terminal(), {
+          status: "failed",
+          threadDisposition: "reusable",
+        });
+        assert.isEmpty(h.peer.state.prompts);
+        assert.deepEqual(h.peer.state.model, { provider: "vendor", id: "a" });
+        yield* h.start(2, "vendor/a");
+        yield* h.peer.finish();
+        assert.deepInclude(yield* h.terminal(), { status: "completed", runOrdinal: 2 });
+        assert.lengthOf(h.peer.state.prompts, 1);
+      }),
+    ),
   );
 
   it.effect(

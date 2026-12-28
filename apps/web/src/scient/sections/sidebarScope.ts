@@ -1,4 +1,4 @@
-import type { ThreadSectionProjectRef } from "@t3tools/contracts";
+import type { ThreadSectionProjectRef } from "@t3tools/contracts/settings";
 
 /**
  * The sidebar's selected project, for section creation outside the sidebar

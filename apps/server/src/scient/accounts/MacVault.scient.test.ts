@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { AccountsError } from "@t3tools/contracts";
-import { Effect, Redacted } from "effect";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { decryptBlob, encryptBlob, makeAccountVault } from "./AccountVault.ts";
 import { memoryStore, noKeychain, syntheticValue } from "./Accounts.testkit.ts";
 import {

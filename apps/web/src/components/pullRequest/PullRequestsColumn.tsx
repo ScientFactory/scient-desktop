@@ -1,4 +1,4 @@
-import type { PullRequestInvolvement, PullRequestListState } from "@t3tools/contracts";
+import type { PullRequestInvolvement, PullRequestListState } from "@t3tools/contracts/pullRequest";
 // SCIENT-FORK:START — the title moved to CodeReviewTitle, which owns its own <T>.
 import { useGT, useMessages } from "gt-react";
 // SCIENT-FORK:END

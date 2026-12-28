@@ -1,13 +1,7 @@
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import type {
-  EnvironmentId,
-  ForkOptions,
-  MessageId,
-  RunId,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ForkOptions } from "@t3tools/contracts/scientConversationFork";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   useEffect,
   useLayoutEffect,
@@ -226,7 +220,7 @@ export function createForkConversationCommand(input: {
 export function deriveForkTimelineBaseline(input: {
   readonly turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   readonly activeThread: Thread | null | undefined;
-  readonly serverVisibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>;
+  readonly inheritedAssistantMessageId: MessageId | null;
   readonly isGitRepo: boolean;
   readonly forkDialogOpen: boolean;
   readonly forkCommandTarget: ForkCommandTarget | null;
@@ -236,7 +230,7 @@ export function deriveForkTimelineBaseline(input: {
   const {
     turnDiffSummaries,
     activeThread,
-    serverVisibleTurnItems,
+    inheritedAssistantMessageId,
     isGitRepo,
     forkDialogOpen,
     forkCommandTarget,
@@ -251,14 +245,8 @@ export function deriveForkTimelineBaseline(input: {
   const forkOriginThreadId =
     activeThread?.source.forkLineage?.originThreadId ??
     (hasForkBaseline ? (activeThread?.lineage.parentThreadId ?? undefined) : undefined);
-  const forkBaselineAssistantMessageId = (() => {
-    const recorded = activeThread?.source.forkLineage?.baselineAssistantMessageId;
-    if (recorded != null) return recorded;
-    const inherited = serverVisibleTurnItems.findLast(
-      (row) => row.visibility === "inherited" && row.item.type === "assistant_message",
-    )?.item;
-    return inherited?.type === "assistant_message" ? inherited.messageId : null;
-  })();
+  const forkBaselineAssistantMessageId =
+    activeThread?.source.forkLineage?.baselineAssistantMessageId ?? inheritedAssistantMessageId;
   const forkWorktreeAvailability: ForkWorktreeAvailability = (() => {
     if (!isGitRepo) {
       return { available: false, reason: "no-git-repository" };

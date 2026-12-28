@@ -1,4 +1,7 @@
-import type { ScientAnalyticsStatus, ScientAnalyticsUiEvent } from "@t3tools/contracts";
+import type {
+  ScientAnalyticsStatus,
+  ScientAnalyticsUiEvent,
+} from "@t3tools/contracts/scientAnalytics";
 
 const UNAVAILABLE: ScientAnalyticsStatus = { available: false, consent: "off" };
 const MAX_IN_FLIGHT = 20;

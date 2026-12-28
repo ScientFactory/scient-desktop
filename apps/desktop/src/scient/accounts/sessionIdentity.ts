@@ -2,7 +2,7 @@ import {
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
 import type { Session } from "electron";
 import * as Schema from "effect/Schema";
 

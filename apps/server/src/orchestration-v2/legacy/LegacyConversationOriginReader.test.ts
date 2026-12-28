@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { OrchestrationConversationImport, MessageId, ThreadId } from "@t3tools/contracts";
+import { OrchestrationConversationImport } from "@t3tools/contracts/scientConversationOrigin";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

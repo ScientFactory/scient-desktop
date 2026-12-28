@@ -3,15 +3,14 @@ import "../../index.css";
 import { DRIVER_OPTIONS } from "../../components/settings/providerDriverMeta";
 import { mSource } from "gt-react";
 
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionMethod,
-  type ProviderConnectionOperation,
-  type ProviderRuntimeOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderConnectionMethod,
+  ProviderConnectionOperation,
+  ProviderRuntimeOperation,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useContext, useState } from "react";
 import { OnboardingSignInContext } from "./onboardingSignIn";
 
@@ -589,23 +588,32 @@ it("starts Claude subscription login on install and keeps its code card availabl
   await expect.element(page.getByRole("dialog")).toBeVisible();
 });
 
-it("opens model account choice after installing Scient Agent with no sign-in methods", async () => {
+const UNUSABLE_MODEL = {
+  slug: "apple/on-device",
+  name: "Apple",
+  isCustom: false,
+  capabilities: null,
+  unavailableReason: "Its context window is too small.",
+};
+it.each([
+  ["no model", [], false],
+  ["only a model that cannot run", [UNUSABLE_MODEL], false],
+  ["a connected account but no usable model", [UNUSABLE_MODEL], true],
+])("opens model setup after installing Scient Agent with %s", async (_case, models, connected) => {
   setup();
   const view = (p: ServerProvider) =>
     runtimeSurface("onboarding", {
       ...p,
-      driver: ProviderDriverKind.make("scient-agent"),
+      driver: ProviderDriverKind.make("scient"),
+      instanceId: ProviderInstanceId.make("scient"),
+      status: "warning",
+      auth: { status: "unknown", required: false },
+      models,
       connection: {
         ...p.connection!,
         methods: [],
         accounts: [
-          {
-            id: "chatgpt",
-            name: "ChatGPT",
-            kind: "account",
-            connected: false,
-            canDisconnect: false,
-          },
+          { id: "chatgpt", name: "ChatGPT", kind: "account", connected, canDisconnect: connected },
         ],
       },
     });

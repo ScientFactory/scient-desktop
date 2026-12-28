@@ -4,8 +4,8 @@ import {
   liveScientAnnotations,
   scientAnnotationQuote,
   type ScientPdfAnnotation,
-  type ScientSourceCitationKeyResolution,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
+import type { ScientSourceCitationKeyResolution } from "@t3tools/contracts/scientSources";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

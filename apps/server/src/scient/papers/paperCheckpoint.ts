@@ -1,6 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- digests of the project path and exact queue bytes.
 import * as NodeCrypto from "node:crypto";
-import { Effect, FileSystem, Option, Path } from "effect";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import { ServerConfig } from "../../config.ts";
 
 /** Write beside the old file, then replace it with a whole file. */

@@ -16,6 +16,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { preferenceKey } from "./ScientSkillEffectivePolicy.ts";
 import * as ServerConfig from "../../config.ts";
 
 const MAX_POLICY_BYTES = 1024 * 1024;
@@ -174,16 +175,10 @@ function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoExcepti
   return error instanceof Error && "code" in error && error.code === code;
 }
 
-function releaseIdentity(release: SkillReleaseRef): string {
-  // User preference follows the stable logical skill within one trusted
-  // origin. Runtime delivery still resolves and authorizes an exact release.
-  return `${release.origin}:${release.id}`;
-}
-
 function normalizeSnapshot(snapshot: ScientSkillPolicySnapshot): ScientSkillPolicySnapshot {
   const userSkills = new Map<string, UserSkillActivation>();
   for (const activation of snapshot.userSkills) {
-    userSkills.set(releaseIdentity(activation.release), activation);
+    userSkills.set(preferenceKey(activation.release), activation);
   }
   const trustedProjects = new Map<string, ProjectSkillTrustReceipt>();
   for (const trust of snapshot.trustedProjects) trustedProjects.set(trust.rootPath, trust);
@@ -194,7 +189,7 @@ function normalizeSnapshot(snapshot: ScientSkillPolicySnapshot): ScientSkillPoli
   return Object.freeze({
     userSkills: Object.freeze(
       [...userSkills.values()]
-        .sort((a, b) => releaseIdentity(a.release).localeCompare(releaseIdentity(b.release)))
+        .sort((a, b) => preferenceKey(a.release).localeCompare(preferenceKey(b.release)))
         .map((activation) =>
           Object.freeze({
             ...activation,
@@ -375,7 +370,7 @@ const make = Effect.fn("ScientSkillPolicy.make")(function* () {
           ...current,
           userSkills: [
             ...current.userSkills.filter(
-              (entry) => releaseIdentity(entry.release) !== releaseIdentity(release),
+              (entry) => preferenceKey(entry.release) !== preferenceKey(release),
             ),
             { release, active, invocationPolicy },
           ],

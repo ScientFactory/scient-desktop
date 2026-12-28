@@ -6,17 +6,19 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   ORCHESTRATION_V2_WS_METHODS,
-  ProviderInstanceId,
-  RoomParticipantId,
-  ThreadId,
-  ThreadRoomId,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  RoomParticipantId,
+  ThreadRoomId,
   type ThreadRoom,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

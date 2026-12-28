@@ -1,17 +1,19 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The pure native-context evidence fingerprint retains its persisted identity.
 /** Destination capacity, scoped to the selected provider instance and model. */
-import {
-  ModelSelection,
-  ServerSettings,
-  type NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderThread,
-  type ProviderSessionId,
-  type ProviderThreadId,
-  type RunAttemptId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ServerSettings } from "@t3tools/contracts/settings";
+import type {
+  NodeId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";

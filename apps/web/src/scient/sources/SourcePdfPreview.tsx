@@ -1,6 +1,7 @@
 import { T } from "gt-react";
 import type { PdfMaterial, PdfSourceResolver } from "@scientfactory/document-artifacts";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { FileText, LoaderCircle } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 

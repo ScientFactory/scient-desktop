@@ -1,4 +1,4 @@
-import type { ThreadRoom } from "@t3tools/contracts";
+import type { ThreadRoom } from "@t3tools/contracts/scient/threadRoom";
 
 /** People are in the thread once someone opened their invite and can still use it. */
 export const roomHasPeople = (room: ThreadRoom | null, nowMs: number): room is ThreadRoom =>

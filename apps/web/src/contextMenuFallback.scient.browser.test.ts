@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import { expect, it } from "vite-plus/test";
 
 import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";

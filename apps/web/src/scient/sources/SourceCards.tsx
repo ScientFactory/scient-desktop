@@ -1,4 +1,4 @@
-import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { msg, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";

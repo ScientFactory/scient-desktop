@@ -1,6 +1,12 @@
 import { expect, it } from "@effect/vitest";
-import { SourceControlProviderKind, WS_METHODS } from "@t3tools/contracts";
-import { Deferred, Effect, Fiber, Layer, Option, Redacted } from "effect";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import { SourceControlProviderRegistry } from "../../sourceControl/SourceControlProviderRegistry.ts";
 import { GitHubSourceControlCredential } from "../extensions/connectors/GitHubSourceControlCredential.ts";
 import { makeAccountsRpcHandlers } from "./AccountsRpcHandlers.ts";

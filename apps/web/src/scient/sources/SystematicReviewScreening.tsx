@@ -11,7 +11,7 @@ import type {
   ScientSourceDetailResult,
   ScientSystematicReviewRecord,
   ScientSystematicReviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 

@@ -2,13 +2,11 @@ import * as Speech from "./SpeechService.ts";
 import { RateLimited } from "../transcription/job.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { dictationPcm, readDictationWav } from "./dictationAudio.ts";
-import {
-  DictationError,
-  ProjectId,
-  ProviderInstanceId,
-  voiceLanguageRequestFields,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { DictationError } from "@t3tools/contracts/scient/chatGptDictation";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { voiceLanguageRequestFields } from "@t3tools/contracts/voice";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";

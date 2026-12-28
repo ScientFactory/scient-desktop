@@ -3,7 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import type { ServerProviderPlugin } from "@t3tools/contracts";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -194,7 +194,7 @@ describe("Codex provider store", () => {
     ),
   );
 
-  it.effect("uses Codex featured order before paging without changing text search", () =>
+  it.effect("uses Codex featured order before paging and among equal search matches", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fixture = clientFixture([plugin("app-a"), plugin("app-b"), plugin("app-c")]);
@@ -205,6 +205,7 @@ describe("Codex provider store", () => {
         );
         const first = yield* store.search({ limit: 1 });
         expect(first.entries[0]?.id).toBe("app-c");
+        expect(first.order).toBe("featured");
         expect(
           (yield* store.search({ cursor: first.nextCursor! })).entries.map((x) => x.id),
         ).toEqual(["app-a", "app-b"]);
@@ -213,9 +214,12 @@ describe("Codex provider store", () => {
           "app-a",
         ]);
         expect((yield* store.search({ query: "app" })).entries.map((x) => x.id)).toEqual([
+          "app-c",
           "app-a",
           "app-b",
-          "app-c",
+        ]);
+        expect((yield* store.search({ query: "app b" })).entries.map((x) => x.id)).toEqual([
+          "app-b",
         ]);
         fixture.state.installed.add("app-c");
         yield* TestClock.adjust("31 seconds");

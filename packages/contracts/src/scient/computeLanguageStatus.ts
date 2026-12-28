@@ -90,9 +90,7 @@ export function computeLanguageAbsent(language: ComputeLanguageRuntimeInventory)
 }
 
 /** No session, no file route and nowhere to send anyone. A fact about Scient, not this computer. */
-export function computeLanguageComingSoon(
-  runtime: ComputeLanguageRuntimeInventory | undefined,
-): boolean {
+function computeLanguageComingSoon(runtime: ComputeLanguageRuntimeInventory | undefined): boolean {
   return (
     runtime === undefined ||
     (computeLanguageAbsent(runtime) &&
@@ -242,14 +240,12 @@ const LANGUAGE_DOWNLOADS: Readonly<Record<string, string>> = {
 };
 
 /** Where to get a language that is not on this computer. */
-export function computeLanguageDownloadUrl(
-  language: ComputeLanguageRuntimeInventory,
-): string | undefined {
+function computeLanguageDownloadUrl(language: ComputeLanguageRuntimeInventory): string | undefined {
   return language.descriptor.setup?.url ?? LANGUAGE_DOWNLOADS[language.descriptor.languageId];
 }
 
 /** The line under a language's name: what it runs on when ready, otherwise what it needs. */
-export function computeLanguageDetail(
+function computeLanguageDetail(
   language: ComputeLanguageRuntimeInventory,
   summary: ComputeCurrentRuntimeSummary,
   preference: ScientificComputingLanguageSettings,

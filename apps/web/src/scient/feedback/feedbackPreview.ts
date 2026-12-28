@@ -3,7 +3,7 @@ import type {
   FeedbackErrorContext,
   FeedbackScreen,
   FeedbackSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/feedback";
 import { msg, plural, part, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

@@ -7,15 +7,12 @@ import { lookUpPodcastEpisode, podcastEpisode, retainPodcastEpisode } from "./po
 import { formatPodcastDocument } from "./podcastDocument";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type PodcastJobState,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PodcastJobState } from "@t3tools/contracts/project";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { tagPodcastRecording } from "@t3tools/shared/podcastRecording";
-import { type Atom, AsyncResult } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";

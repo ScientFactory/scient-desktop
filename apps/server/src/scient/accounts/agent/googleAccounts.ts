@@ -1,4 +1,4 @@
-import { GOOGLE_SITE, type AccountSummary } from "@t3tools/contracts";
+import { GOOGLE_SITE, type AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 
 /** Accounts one profile tries for a Google page; a profile rarely holds more that matter. */

@@ -5,7 +5,8 @@
  * Claude replaces a native server when a client registers the same name, so a connector gives way to
  * a server the user configured. Only the running CLI knows those.
  */
-import type { ExtensionDeliverySkipReason, ThreadId } from "@t3tools/contracts";
+import type { ExtensionDeliverySkipReason } from "@t3tools/contracts/scient/extensions";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   McpConnectorRegistrationReporter,
   McpProviderSessionConfig,

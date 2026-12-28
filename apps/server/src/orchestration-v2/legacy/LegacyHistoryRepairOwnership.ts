@@ -1,5 +1,5 @@
 /** Historical repair guards reread persisted ownership inside the native event transaction. */
-import type { MessageId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 export const readLegacyCitationRepairSource = (

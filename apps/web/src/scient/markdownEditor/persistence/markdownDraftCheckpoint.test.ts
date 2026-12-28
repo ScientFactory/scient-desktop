@@ -1,7 +1,7 @@
 import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import "fake-indexeddb/auto";
 import { reconcileMarkdown } from "@scientfactory/scient-markdown";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   CHECKPOINT_RETRY_FIRST_MS,

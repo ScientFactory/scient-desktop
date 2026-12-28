@@ -1,11 +1,8 @@
 import { piModelSettings } from "./PiCustomModelsTestHelpers.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, expect } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderInstanceId,
-  ServerSettingsError,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as PubSub from "effect/PubSub";
 import type { ResolvedModelConnection } from "../../customModels.ts";
@@ -13,7 +10,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";
 import * as Redacted from "effect/Redacted";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import { makePiCustomModelsClientFactory } from "./PiCustomModels.ts";
 import type { PiRpcClient, PiRpcSpawnOptions } from "@t3tools/provider-pi/server/rpcClient";
 

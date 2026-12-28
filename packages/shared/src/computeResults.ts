@@ -1,4 +1,7 @@
-import type { ComputeResultResolution, ComputeResultSummary } from "@t3tools/contracts";
+import type {
+  ComputeResultResolution,
+  ComputeResultSummary,
+} from "@t3tools/contracts/scientComputeResults";
 
 /**
  * Manuscript references to linked results: `[0.72](scient-result:<revision>/values.json#/hr)` for a

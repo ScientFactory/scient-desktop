@@ -2,7 +2,8 @@
 // the linked copy, where the marks and files are: for Ask the agent and for opening a file in
 // its normal editor.
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 import type { useNewThreadHandler } from "~/hooks/useHandleNewThread";

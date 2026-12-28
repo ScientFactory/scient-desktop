@@ -8,7 +8,8 @@ import {
   placePinnedGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
-import type { ThreadSection, ThreadSectionId } from "@t3tools/contracts";
+import type { ThreadSection } from "@t3tools/contracts/settings";
+import type { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 

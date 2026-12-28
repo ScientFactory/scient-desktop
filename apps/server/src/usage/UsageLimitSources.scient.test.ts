@@ -1,10 +1,10 @@
 import { expect, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  UsageLimitSourceId,
-  type ServerProviderUsageWindow,
-  type UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
 import * as DateTime from "effect/DateTime";
 
 import * as UsageLimitSources from "./UsageLimitSources.ts";

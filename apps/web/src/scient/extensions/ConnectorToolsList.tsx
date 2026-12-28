@@ -1,4 +1,5 @@
-import type { ConnectorToolSummary, EnvironmentId } from "@t3tools/contracts";
+import type { ConnectorToolSummary } from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, Var } from "gt-react";
 import { ChevronDownIcon, WrenchIcon } from "lucide-react";
 import { useState } from "react";

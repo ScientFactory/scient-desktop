@@ -1,13 +1,11 @@
 import {
   type DeletedThreadSection,
-  OrchestratorMcpFailure,
-  type ProjectId,
   type ServerSettings,
-  type ThreadId,
-  ThreadSectionId,
   type ThreadSectionsPrecondition,
   threadSectionCatalogsEqual,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { type ProjectId, type ThreadId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import {
   GENERAL_SECTION_GROUP_ID,
   catalogWithCreatedSection,

@@ -1,4 +1,4 @@
-import { AssetResource, type AssetResource as AssetResourceType } from "@t3tools/contracts";
+import { AssetResource, type AssetResource as AssetResourceType } from "@t3tools/contracts/assets";
 import * as Schema from "effect/Schema";
 
 const PREVIEW_STATIC_IMAGE_MEDIA_TYPES = [

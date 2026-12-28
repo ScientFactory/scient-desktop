@@ -1,10 +1,7 @@
-import {
-  ProviderCitationPresentationSource,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type RuntimeCitationSource,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { ProviderCitationPresentationSource } from "@t3tools/contracts/providerCitationPresentation";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeCitationSource } from "@t3tools/contracts/providerRuntime";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";

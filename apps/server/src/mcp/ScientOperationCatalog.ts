@@ -4,7 +4,7 @@ import { ScientPodcastsToolkit } from "./toolkits/podcasts/tools.ts";
 import { ScientAccountsToolkit } from "../scient/accounts/agent/tools.ts";
 // SCIENT-FORK:END
 import { makeOperationRegistry } from "@scientfactory/operations";
-import type { Tool } from "effect/ai";
+import type * as Tool from "effect/ai/Tool";
 
 import { operationDefinitionForTool } from "./ScientOperationTool.ts";
 import { ScientAnnotationsToolkit } from "./toolkits/annotations/tools.ts";

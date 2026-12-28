@@ -1,4 +1,5 @@
-import type { SpeechTranscriptionOptions, TranscriptionWord } from "@t3tools/contracts";
+import type { SpeechTranscriptionOptions } from "@t3tools/contracts/speech";
+import type { TranscriptionWord } from "@t3tools/contracts/transcriptionWords";
 import {
   dictationSpelling,
   legacyDictationVocabulary,

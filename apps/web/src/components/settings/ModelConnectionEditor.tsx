@@ -1,10 +1,7 @@
 import { CustomModelSavedKeyPicker } from "./CustomModelSavedKeyPicker";
-import {
-  requiresDedicatedCustomModelKey,
-  type AccountId,
-  type AccountsSnapshot,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { requiresDedicatedCustomModelKey } from "@t3tools/contracts/customModels";
+import type { AccountId, AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -15,10 +12,9 @@ import {
   type CustomModelProtocol,
   type CustomModelSaveInput,
   type CustomModelsSettings,
-  type ModelReasoningMetadata,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import type { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Redacted from "effect/Redacted";
 import { ChevronRightIcon } from "lucide-react";
 import type { MessageResolver } from "~/i18n/messages";

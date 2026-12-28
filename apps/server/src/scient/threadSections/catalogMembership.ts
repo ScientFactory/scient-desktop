@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId, ThreadSectionId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
 
 import type { ActiveShellIndexEntry } from "../../orchestration-v2/ProjectionStore.ts";

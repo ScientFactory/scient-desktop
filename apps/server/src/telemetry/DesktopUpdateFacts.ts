@@ -5,7 +5,7 @@
  *
  * @module DesktopUpdateFacts
  */
-import type { DesktopUpdateFact } from "@t3tools/contracts";
+import type { DesktopUpdateFact } from "@t3tools/contracts/resourceTelemetry";
 import * as Effect from "effect/Effect";
 
 import type { RecordedAnalyticsIngest } from "./ScientAnalytics.ts";

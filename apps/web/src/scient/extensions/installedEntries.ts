@@ -1,4 +1,4 @@
-import type { DiscoverEntry } from "@t3tools/contracts";
+import type { DiscoverEntry } from "@t3tools/contracts/scient/extensions";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { useExtensionsEnvironment } from "./ExtensionsPage";

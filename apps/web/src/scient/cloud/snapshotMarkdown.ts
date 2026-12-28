@@ -1,4 +1,7 @@
-import { CONVERSATION_REFERENCE_URL_PREFIX, type ConversationMessage } from "@t3tools/contracts";
+import {
+  CONVERSATION_REFERENCE_URL_PREFIX,
+  type ConversationMessage,
+} from "@t3tools/contracts/scientConversationExport";
 import { importedMessageMarkdown } from "@scientfactory/conversation";
 
 export interface SnapshotRepository {

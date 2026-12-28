@@ -1,11 +1,7 @@
 import { mSource } from "gt-react";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import {
-  EnvironmentId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 
 import {
   type ComposerFileAttachment,

@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectListEntriesResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectListEntriesResult } from "@t3tools/contracts/project";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 

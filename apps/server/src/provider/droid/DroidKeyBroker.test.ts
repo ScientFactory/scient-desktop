@@ -11,7 +11,8 @@ import * as NodeZlib from "node:zlib";
 
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { ProviderInstanceId, type CustomModelProtocol } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";

@@ -1,6 +1,6 @@
 import { render, act } from "../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { ScientDocumentPageInput } from "@t3tools/contracts";
+import type { ScientDocumentPageInput } from "@t3tools/contracts/scientDocumentExport";
 import { MermaidRenderError, type RenderedMermaidDiagram } from "../diagrams/mermaidRuntime";
 import * as katex from "../math/katexRuntime";
 import { DocumentPageTracker } from "./documentPageReadiness";

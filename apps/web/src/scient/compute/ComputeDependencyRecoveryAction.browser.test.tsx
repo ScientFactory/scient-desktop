@@ -7,12 +7,12 @@ import {
   ComputeSessionGeneration,
   ComputeSessionId,
   ComputeToolkitId,
-  EnvironmentId,
   type ComputeRuntimeInspection,
   type ComputeSessionRecord,
   ComputeExecutionId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   add: vi.fn(),

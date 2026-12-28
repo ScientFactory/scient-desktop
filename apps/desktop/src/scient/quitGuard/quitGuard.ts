@@ -2,9 +2,8 @@
 import {
   AUTOMATIC_UPDATE_PATH,
   AutomaticUpdateReadiness,
-  COMPUTE_ACTIVE_WORK_PATH,
-  ComputeActiveWork,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientKeepAwake";
+import { COMPUTE_ACTIVE_WORK_PATH, ComputeActiveWork } from "@t3tools/contracts/scient-compute";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -39,9 +38,10 @@ const readPrimary = Effect.fn("scient.quitGuard.readPrimary")(function* (
     http.execute(
       HttpClientRequest.get(new URL(path, httpBaseUrl)).pipe(HttpClientRequest.bearerToken(token)),
     );
-  let response = yield* request(yield* auth.getBearerToken);
+  const token = yield* auth.getBearerToken;
+  let response = yield* request(token);
   if (response.status === 401) {
-    yield* auth.forgetBearerToken;
+    yield* auth.forgetBearerToken(token);
     response = yield* request(yield* auth.getBearerToken);
   }
   if (response.status < 200 || response.status >= 300) {
