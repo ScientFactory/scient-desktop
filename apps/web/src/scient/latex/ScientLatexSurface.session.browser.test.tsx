@@ -12,7 +12,7 @@ import type {
 import type { ScientLatexBuildSnapshot } from "@t3tools/contracts/scientLatex";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -154,8 +154,9 @@ vi.mock("./LatexProjectVisualEditor", async () => {
     // When asked to, draws its reader controls into the header row, as the real editor does.
     LatexProjectVisualEditor: (props: NonNullable<typeof visual.props>) => {
       visual.props = props;
+      const pane = useRef<HTMLDivElement>(null);
       return (
-        <div data-testid="visual-editor">
+        <div ref={pane} data-testid="visual-editor">
           {visual.hosts ? (
             <DocumentReaderControls
               label="Visual"
@@ -163,6 +164,7 @@ vi.mock("./LatexProjectVisualEditor", async () => {
               page={1}
               pageCount={1}
               scale={1}
+              sidebarPane={pane}
               sidebarOpen={false}
               searchOpen={false}
               onPage={() => {}}
