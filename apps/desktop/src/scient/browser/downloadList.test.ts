@@ -236,6 +236,34 @@ describe("a saved file", () => {
     expect(shown).not.toHaveBeenCalled();
   });
 
+  it("keeps VP8 in Scient and routes Theora to the system player, including after restart", async () => {
+    const list = makeList();
+    for (const [name, codec] of [
+      ["sample.ogv", "OVP80"],
+      ["movie.OGV", "\x80theora"],
+    ] as const) {
+      const transfer = download(list, name);
+      NodeFS.writeFileSync(transfer.staged, "OggS" + "\0".repeat(24) + codec, "latin1");
+      await transfer.finish();
+    }
+    await list.settled();
+    for (const current of [list, makeList()]) {
+      const { downloads } = await current.request(main, { action: "view" });
+      const vp8 = downloads.find((row) => row.name === "sample.ogv")!;
+      const theora = downloads.find((row) => row.name === "movie.OGV")!;
+      expect(vp8.canPreview).toBe(true);
+      expect(theora).toMatchObject({ canPreview: false, canOpen: true });
+      expect((await current.request(main, { action: "preview", id: vp8.id })).previewPath).toBe(
+        NodePath.join(root, "Downloads", vp8.name),
+      );
+      expect(
+        (await current.request(main, { action: "preview", id: theora.id })).previewPath,
+      ).toBeUndefined();
+      await current.request(main, { action: "open", id: theora.id });
+      expect(opened).toHaveBeenLastCalledWith(NodePath.join(root, "Downloads", theora.name));
+    }
+  });
+
   it("opens only as a document type, from the file that was downloaded", async () => {
     const list = makeList();
     const pdf = await savedRow(list, "notes.pdf");
@@ -440,6 +468,9 @@ describe("what opens", () => {
       "report.pages",
       "video.avi",
       "clip.MOV",
+      "sound.AIFF",
+      "recording.m2t",
+      "recording.m2ts",
       String.raw`\\server\share\notes.pdf`,
     ]) {
       expect(previewsFromDownloads(name), name).toBe(false);

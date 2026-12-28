@@ -11,7 +11,8 @@ it for the list, newest first. **Downloads** under **⋯** opens the same list a
   without a project. You can read PDFs and Markdown, browse SQLite tables, view Mermaid
   diagrams and preview fonts without installing them. If Scient can't preview the file type or
   your project runs on another computer, the file opens in your usual app when allowed.
-  Scient shows installers, scripts and unknown file types in their folder.
+  For example, AIFF audio, MPEG transport streams and Ogg videos identified as Theora open
+  in your usual player. Scient shows installers, scripts and unknown file types in their folder.
 - **Show a file in its folder** with the folder button on its row.
 - **Choose another app** from **⋯ → Open with** when available. On macOS, choose from the
   apps Finder offers. On Windows, choose **Other App…** for the system picker. On Linux, you can

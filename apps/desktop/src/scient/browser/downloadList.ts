@@ -81,6 +81,8 @@ interface Row {
   path: string | null;
   identity: string | null;
   file: BrowserDownload["file"];
+  /** Only Ogg video needs a codec check. Recompute on first view after a restart. */
+  theora?: boolean;
   problem: BrowserDownload["problem"];
   seen: boolean;
   /** Set until Electron is done with the transfer. */
@@ -141,6 +143,25 @@ async function fileIdentity(path: string): Promise<string | null> {
     return null;
   }
 }
+
+// OGV can contain playable VP8 or unsupported Theora. Look for the Theora identification
+// packet among the opening stream headers, without reading the entire video.
+const needsVideoCheck = (path: string) => /\.ogv$/i.test(path) && previewsFromDownloads(path);
+
+async function hasTheoraHeader(path: string): Promise<boolean> {
+  try {
+    await using file = await NodeFSP.open(path, "r");
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(4096));
+    const header = buffer.toString("latin1", 0, bytesRead);
+    return header.startsWith("OggS") && header.includes("\x80theora");
+  } catch {
+    // A failed probe should never trigger an external launch.
+    return false;
+  }
+}
+
+const canPreview = (row: Row) =>
+  row.path !== null && !row.theora && previewsFromDownloads(row.path);
 
 /** The files people download in Scient Browser on this computer, one list per profile. */
 export class DownloadList {
@@ -356,7 +377,7 @@ export class DownloadList {
     const path = row.path;
     const original = row.file === "present";
     const external = original && opensFromDownloads(path);
-    if (action === "preview" && original && previewsFromDownloads(path))
+    if (action === "preview" && original && canPreview(row))
       return { done: true, previewPath: path };
     if (action === "copyPath") {
       await this.#options.copyPath(path);
@@ -391,7 +412,12 @@ export class DownloadList {
     const identity = await fileIdentity(row.path);
     const file =
       identity === null ? "missing" : identity === row.identity ? "present" : ("changed" as const);
-    if (file === row.file) return;
+    let changed = file !== row.file;
+    if (file === "present" && row.theora === undefined && needsVideoCheck(row.path)) {
+      row.theora = await hasTheoraHeader(row.path);
+      changed ||= row.theora;
+    }
+    if (!changed) return;
     row.file = file;
     this.#notify();
   }
@@ -419,6 +445,7 @@ export class DownloadList {
     row.name = NodePath.basename(path);
     row.identity = await fileIdentity(path);
     row.file = row.identity === null ? "missing" : "present";
+    if (row.file === "present" && needsVideoCheck(path)) row.theora = await hasTheoraHeader(path);
     this.#end(owner, row, "saved");
   }
 
@@ -552,7 +579,7 @@ const view = (row: Row): BrowserDownload => ({
   endedAt: row.endedAt,
   canResume:
     (row.state === "paused" || row.state === "interrupted") && (row.item?.canResume() ?? false),
-  canPreview: row.path !== null && previewsFromDownloads(row.path),
+  canPreview: canPreview(row),
   canOpen: row.path !== null && opensFromDownloads(row.path),
   file: row.file,
   problem: row.problem,

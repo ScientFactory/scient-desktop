@@ -27,9 +27,9 @@ export const opensFromDownloads = (path: string): boolean => EXTERNAL.has(extens
 
 /** Follow the same format detection as the viewer, independently of external application support. */
 export function previewsFromDownloads(path: string): boolean {
-  // The workspace reader declines UNC paths outside a project. Chromium does not advertise
-  // AVI or QuickTime playback. Leave these to the operating system.
-  if (isNetworkPath(path) || /\.(avi|mov)$/i.test(path)) return false;
+  // The workspace reader declines UNC paths outside a project. The built-in media player
+  // cannot reliably play AVI, QuickTime, AIFF or MPEG transport streams.
+  if (isNetworkPath(path) || /\.(avi|mov|aiff|m2t|m2ts)$/i.test(path)) return false;
   // Some recognized previews are also executable archives, disk images, pages with active
   // content or macro-enabled presentations. Keep those downloads reveal-only.
   if (/\.(jar|dmg|svg|docm|xlsm|pptm|ppsm|potm)$/i.test(path)) return false;
