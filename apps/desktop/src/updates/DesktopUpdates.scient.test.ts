@@ -166,8 +166,83 @@ describe("DesktopUpdates outcomes", () => {
       ).pipe(Effect.provide(harness.layer));
     });
 
+    it.effect(
+      "attributes a retained download to the offering mirror when both rechecks fail",
+      () => {
+        const { harness, outcomes, layer } = recordingHarness({
+          ...realFeeds,
+          metered: true,
+          checkForUpdates: failCheck(missingFeed),
+          downloadUpdate: Effect.fail(
+            new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+              channel: "latest",
+              cause: new Error("net::ERR_CONNECTION_RESET"),
+            }),
+          ),
+        });
+        return Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            harness.emit("update-available", { version: "1.2.4" });
+            yield* flushCallbacks;
+            assert.isFalse((yield* updates.download).completed);
+            assert.deepEqual(harness.feedUrls().at(-1), github);
+            assert.deepEqual(
+              outcomes("download").map(({ outcome, sourceKind }) => [outcome, sourceKind]),
+              [
+                ["started", "scient_mirror"],
+                ["failed", "scient_mirror"],
+              ],
+            );
+            // A failed cached mirror download must also move the next check to GitHub.
+            const before = harness.checkCount();
+            yield* updates.check("menu");
+            assert.equal(harness.checkCount() - before, 1);
+            assert.equal(outcomes("check").at(-1)?.sourceKind, "github");
+          }),
+        ).pipe(Effect.provide(layer));
+      },
+    );
+
+    it.effect(
+      "keeps the archive's source after failed rechecks and another provider's offer",
+      () => {
+        const { harness, outcomes, layer } = recordingHarness({
+          ...realFeeds,
+          metered: true,
+          checkForUpdates: failCheck(missingFeed),
+          downloadUpdate: Effect.suspend(() => {
+            harness.emit("update-downloaded", { version: "1.2.4" });
+            return flushCallbacks;
+          }),
+        });
+        return Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            harness.emit("update-available", { version: "1.2.4" });
+            yield* flushCallbacks;
+            assert.isTrue((yield* updates.download).completed);
+            assert.deepEqual(harness.feedUrls().at(-1), github);
+            assert.include(outcomes("download").at(-1), {
+              outcome: "completed",
+              sourceKind: "scient_mirror",
+            });
+            harness.emit("update-available", { version: "1.2.4" });
+            yield* flushCallbacks;
+            yield* updates.noteAutomaticInstallSkipped("work-running");
+            assert.include(outcomes("install").at(-1), {
+              outcome: "skipped",
+              sourceKind: "scient_mirror",
+            });
+          }),
+        ).pipe(Effect.provide(layer));
+      },
+    );
+
     it.effect("updates from GitHub for the rest of the run after a mirror download fails", () => {
-      const { harness, layer } = recordingHarness({
+      const { harness, outcomes, layer } = recordingHarness({
         ...realFeeds,
         downloadUpdate: Effect.fail(
           new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
@@ -188,6 +263,19 @@ describe("DesktopUpdates outcomes", () => {
           yield* updates.check("menu");
           assert.equal(harness.checkCount() - before, 1);
           assert.deepEqual(harness.feedUrls().at(-1), github);
+          assert.deepEqual(
+            outcomes("check")
+              .slice(-2)
+              .map((event) => event.sourceKind),
+            ["github", "github"],
+          );
+          // The new GitHub offer automatically retries even if the version is unchanged.
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* flushCallbacks;
+          assert.deepEqual(
+            outcomes("download").map((event) => event.sourceKind),
+            ["scient_mirror", "scient_mirror", "github", "github"],
+          );
           // A track switch keeps the run on GitHub.
           yield* updates.setChannel("beta");
           assert.deepEqual(harness.feedUrls().at(-1), { ...github, repo: "scient-desktop-beta" });
