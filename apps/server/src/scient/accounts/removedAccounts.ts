@@ -57,9 +57,6 @@ export const readRemovedAccounts = (
 export const unexpired = (removed: RemovedAccounts, now: number) =>
   removed.filter(({ until }) => until > now);
 
-/** Remembered removals stop here; the oldest are forgotten first. */
-const REMOVED_LOGINS_KEPT = 1_000;
-
 /**
  * The logins a removed website row stood for, one per site, by the one login identity. A login
  * with no saved address names no tenant: its removal covers any page.
@@ -78,13 +75,13 @@ export const removedLoginsOf = (row: StoredAccount): ReadonlyArray<RemovedLogin>
 const markerKey = (entry: RemovedLogin) =>
   JSON.stringify([entry.site, entry.tenant, loginUserKey(entry.username), entry.profileId]);
 
+/** Never forgotten by itself: a forgotten removal would let an import bring the login back. */
 export const withRemovedLogins = (
   removed: ReadonlyArray<RemovedLogin> | undefined,
   added: ReadonlyArray<RemovedLogin>,
-) =>
-  [
-    ...new Map([...(removed ?? []), ...added].map((entry) => [markerKey(entry), entry])).values(),
-  ].slice(-REMOVED_LOGINS_KEPT);
+) => [
+  ...new Map([...(removed ?? []), ...added].map((entry) => [markerKey(entry), entry])).values(),
+];
 
 /** Forgets the removals Undo brought back. */
 export const withoutRemovedLogins = (

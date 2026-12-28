@@ -109,6 +109,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.accountsMoveVaultToKeychain]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetAgentAccess]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetRenewAutomatically]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsSort]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsPinTask]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsSaveTask]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileUpdate]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileRemove]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfilesStoreDone]: AuthSettingsWriteScope,
@@ -295,6 +298,9 @@ export function clientRpcRequiredScopes(
   // SCIENT-FORK: remote chat both changes settings and operates conversations.
   if (method === WS_METHODS.whatsappTalk)
     return [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+  // SCIENT-FORK: it saves a scheduled task too, which `scheduledTasksUpsert` needs this for.
+  if (method === WS_METHODS.accountsSaveTask)
+    return [AuthSettingsWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.projectsFolderCopyWrite)
     return [AuthFilesystemWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.voiceSavedKeys)

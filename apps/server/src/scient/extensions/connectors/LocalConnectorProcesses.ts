@@ -104,6 +104,8 @@ export interface LocalStart {
  * session and sends the call once more.
  */
 export interface LocalSignInHandler {
+  /** Who a scheduled run is set to be. A program started for another never serves this one. */
+  readonly runsAs?: string | undefined;
   readonly expired: (
     generation: number | undefined,
   ) => Effect.Effect<
@@ -1319,12 +1321,21 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     signIn: LocalSignInHandler | undefined,
     single: boolean,
   ) {
-    if (agent.opening) return yield* Deferred.await(agent.opening);
-    const running = copies.get(agent.id);
-    if (running) return running;
-    // Its session was closed while this request waited: a copy started now could not be reached.
-    if (agents.get(agent.id) !== agent)
-      return yield* Effect.fail({ message: `${agent.identity.displayName} was closed.` });
+    // Both starting and stopping can outlive the agent. Recheck ownership after either wait
+    // before using a copy or preparing a replacement with this run's sign-in.
+    for (;;) {
+      const provider = agent.identity.providerSessionId;
+      if (agents.get(agent.id) !== agent || (provider !== undefined && ended.has(provider)))
+        return yield* Effect.fail({ message: `${agent.identity.displayName} was closed.` });
+      if (agent.opening) {
+        if ((yield* Deferred.await(agent.opening)) === undefined) return undefined;
+        continue;
+      }
+      const running = copies.get(agent.id);
+      if (!running) break;
+      if (running.signIn?.runsAs === signIn?.runsAs) return running;
+      yield* stopProcess(running, `${agent.identity.displayName} was closed for another run.`);
+    }
     const opening = Deferred.makeUnsafe<Session | undefined, StartFailure>();
     agent.opening = opening;
     const launch = Effect.gen(function* () {
@@ -1459,8 +1470,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
           return jsonResponse(200, Array.isArray(parsed.value) ? [answer] : answer);
         }
       }
-      if (requests.length === 0 && !copies.has(agent.id)) {
-        // Stale replies and cancellations belong to the old process. Remember only the handshake.
+      const copy = copies.get(agent.id);
+      if (requests.length === 0 && (!copy || copy.signIn?.runsAs !== signIn?.runsAs)) {
+        // Stale replies and cancellations belong to the old process, and another run's program
+        // takes none of this one's. Remember only the handshake.
         const note = messages.find((message) => message.method === "notifications/initialized");
         if (note) agent.initializedNote = note;
         return new Response(null, { status: 202 });
