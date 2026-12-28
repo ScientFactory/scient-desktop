@@ -20,6 +20,14 @@ function same(a: SourceOwner | undefined, b: SourceOwner) {
   return a?.documentId === b.documentId && a.editVersion === b.editVersion && a.path === b.path;
 }
 
+type Conflict = ReturnType<MarkdownPersistenceLease["getSnapshot"]>["conflict"] | undefined;
+
+/** Typing goes on while a choice waits: the same conflict changes nothing about the draft. */
+function sameConflict(a: Conflict, b: Conflict) {
+  if (!a || !b) return !a && !b;
+  return a.externalRevision === b.externalRevision && a.externalSource === b.externalSource;
+}
+
 // A single-use receipt between Pierre's accepted lease change and PM's
 // projection. Never a second undo stack, and never a source of write authority.
 export class SourceSessionHistory {
@@ -74,7 +82,7 @@ export class SourceSessionHistory {
   }
 
   private pending?:
-    | { from: SourceOwner; before: string; to: SourceOwner; after: string }
+    | { from: SourceOwner; before: string; to: SourceOwner; after: string; conflict: Conflict }
     | undefined;
   private writer: MarkdownPersistenceLease | undefined;
   constructor(private readonly source: MarkdownPersistenceLease) {}
@@ -91,20 +99,22 @@ export class SourceSessionHistory {
     const prior = this.pending;
     this.pending = undefined;
     if (
-      old.conflict ||
       old.editingBlocked ||
       this.source.target.environmentId !== lease.target.environmentId ||
       this.source.target.cwd !== lease.target.cwd ||
       (path === this.source.target.relativePath && lease.documentId !== this.source.documentId) ||
       next.editVersion !== old.editVersion + 1 ||
       next.draftSource !== text ||
-      next.conflict ||
+      !sameConflict(old.conflict, next.conflict) ||
       next.editingBlocked ||
       lease.getPendingInput()
     )
       return;
     const base =
-      prior && same(prior.to, from) && prior.after === old.draftSource
+      prior &&
+      same(prior.to, from) &&
+      prior.after === old.draftSource &&
+      sameConflict(prior.conflict, old.conflict)
         ? prior
         : { from, before: old.draftSource };
     this.writer = lease;
@@ -113,6 +123,7 @@ export class SourceSessionHistory {
       before: base.before,
       to: { ...from, editVersion: next.editVersion },
       after: text,
+      conflict: next.conflict,
     };
   };
 
@@ -168,7 +179,7 @@ export class SourceSessionHistory {
     if (
       state.editVersion !== receipt.to.editVersion ||
       state.draftSource !== after ||
-      state.conflict ||
+      !sameConflict(state.conflict, receipt.conflict) ||
       state.editingBlocked ||
       writer.getPendingInput() ||
       writer.target.relativePath !== receipt.to.path ||

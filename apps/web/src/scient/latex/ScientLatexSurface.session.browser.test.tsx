@@ -20,6 +20,7 @@ import type { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
 
 vi.mock("~/scient/analytics/client", () => ({
   useScientAnalyticsView: vi.fn(),
+  beginScientUiOperation: () => () => {},
   scientAnalyticsProductContext: () => "current-context",
   recordScientAnalyticsInContext: vi.fn(),
 }));
@@ -886,9 +887,8 @@ describe("the LaTeX surface on a document session", () => {
     expect(draft()).toBe(BASE);
   });
 
-  // regression: a bibliography still being read counted as an unsaved reference
-  it("undoes what was typed in Source beside Visual, before and after its .bib is read", async () => {
-    await using stack = new AsyncDisposableStack();
+  /** The real Source beside the real Visual, on files kept here; a linked .bib is still being read. */
+  async function openSplit(stack: AsyncDisposableStack, cwd: string) {
     sourcePane.real = visual.real = true;
     bibliography.source = null;
     stack.defer(() => {
@@ -898,7 +898,6 @@ describe("the LaTeX surface on a document session", () => {
     });
     localStorage.setItem(LATEX_SPLIT_PREVIEW_STORAGE_KEY, JSON.stringify("visual"));
     await page.viewport(1200, 800);
-    const cwd = "/synthetic-split-undo";
     // No class, whose local file this fixture would wait for.
     const paper =
       "Head.\n\\begin{document}\nBase \\cite{known}.\n\n\\bibliography{refs}\n\\end{document}\n";
@@ -908,38 +907,85 @@ describe("the LaTeX surface on a document session", () => {
         const source = files.get(target.relativePath)!;
         return { source, revision: revisionOf(source) };
       },
-      write: async ({ source }) => {
+      write: async ({ source, expectedRevision }) => {
+        if (expectedRevision !== revisionOf(files.get(target.relativePath)!)) throw "conflict";
         files.set(target.relativePath, source);
         return { revision: revisionOf(source) };
       },
-      classifyFailure: () => "terminal",
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "terminal"),
       subscribe: () => () => {},
       project: () => {},
     }));
     const document = acquire(stack, cwd, relativePath, paper);
     const screen = await openScreen(stack, <Host lease={document} mode="split" />);
-    const draft = () => document.getSnapshot().draftSource;
     await vi.waitFor(() => expect(visual.props?.sourceSession?.ownsHistory).toBe(true));
     const pane = page.elementLocator(
       screen.container.querySelector<HTMLElement>('[aria-label="LaTeX source"]')!,
     );
-    const typeAndUndo = async (text: string) => {
-      await userEvent.click(pane.getByText(/^Head/).first());
-      await userEvent.keyboard(`{End}${text}`);
-      expect(draft()).toBe(paper.replace("Head.", `Head.${text}`));
-      await userEvent.keyboard("{Control>}z{/Control}");
-      expect(draft()).toBe(paper);
-      expect(screen.container.textContent).not.toContain("History unavailable");
+    const head = (text: string) => paper.replace("Head.", `Head.${text}`);
+    return {
+      files,
+      document,
+      screen,
+      head,
+      draft: () => document.getSnapshot().draftSource,
+      /** Types at the end of the first line. */
+      type: async (text: string) => {
+        await userEvent.click(pane.getByText(/^Head/).first());
+        await userEvent.keyboard(`{End}${text}`);
+      },
+      undo: () => userEvent.keyboard("{Control>}z{/Control}"),
     };
-    await typeAndUndo("%");
+  }
+
+  // regression: a bibliography still being read counted as an unsaved reference
+  it("undoes what was typed in Source beside Visual, before and after its .bib is read", async () => {
+    await using stack = new AsyncDisposableStack();
+    const split = await openSplit(stack, "/synthetic-split-undo");
+    const typeAndUndo = async () => {
+      await split.type("%");
+      expect(split.draft()).toBe(split.head("%"));
+      await split.undo();
+      expect(split.draft()).toBe(split.head(""));
+      expect(split.screen.container.textContent).not.toContain("History unavailable");
+    };
+    await typeAndUndo();
     await act(() => {
       const read = "@article{known,\n  title = {Known},\n}\n";
-      files.set("refs.bib", read);
+      split.files.set("refs.bib", read);
       bibliography.source = read;
       for (const listener of bibliography.listeners) listener();
     });
-    await expect.poll(() => screen.container.textContent).toContain("Known");
-    await typeAndUndo("%");
+    await expect.poll(() => split.screen.container.textContent).toContain("Known");
+    await typeAndUndo();
+  });
+
+  // regression: what was typed in Source while a choice waited could not be undone
+  it("undoes Source typing from before and during a held conflict, until the file is used", async () => {
+    await using stack = new AsyncDisposableStack();
+    const { files, document, head, draft, type, undo } = await openSplit(stack, "/held-undo");
+    await type("%");
+    const theirs = files.get(relativePath)!.replace("Base", "Theirs");
+    files.set(relativePath, theirs);
+    await act(async () => expect(await document.flushNow()).toBe(false));
+    const conflict = { externalSource: theirs, externalRevision: revisionOf(theirs) };
+    expect(document.getSnapshot()).toMatchObject({ draftSource: head("%"), conflict });
+
+    await type("!");
+    expect(draft()).toBe(head("%!"));
+    await undo();
+    expect(draft()).toBe(head("%"));
+    await undo();
+    expect(draft()).toBe(head(""));
+    expect(document.getSnapshot().conflict).toEqual(conflict);
+    expect(Object.keys(localStorage).filter((key) => key.includes(":recovered:"))).toEqual([]);
+
+    await type("?");
+    await act(async () =>
+      expect(await document.resolveWithDisk(conflict.externalRevision)).toBe(true),
+    );
+    await undo();
+    expect(draft()).toBe(theirs);
   });
 });
 
