@@ -248,14 +248,20 @@ it("finds from the chat PDF header and hides stale matches while the next query 
   expect(document.activeElement).toBe(
     screen.container.querySelector('input[aria-label="Search PDF"]'),
   );
-  await userEvent.keyboard("southern");
-  const count = screen.container.querySelector(".scient-reader-search-count");
-  expect(count?.textContent).toBe("Searching…");
-  const next = screen.container.querySelector<HTMLButtonElement>('[aria-label="Next result"]')!;
-  expect(next.disabled).toBe(true);
   const input = screen.container.querySelector('input[aria-label="Search PDF"]')!;
-  const field = input.getBoundingClientRect();
-  const arrow = next.getBoundingClientRect();
-  expect(arrow.top).toBeLessThan(field.bottom);
-  expect(arrow.bottom).toBeGreaterThan(field.top);
+  const checkRow = (status: string, disabled: boolean) => {
+    expect(screen.container.querySelector(".scient-reader-search-count")?.textContent).toBe(status);
+    const next = screen.container.querySelector<HTMLButtonElement>('[aria-label="Next result"]')!;
+    expect(next.disabled).toBe(disabled);
+    const field = input.getBoundingClientRect();
+    const arrow = next.getBoundingClientRect();
+    expect(arrow.top).toBeLessThan(field.bottom);
+    expect(arrow.bottom).toBeGreaterThan(field.top);
+  };
+  await userEvent.keyboard("southern");
+  checkRow("Searching…", true);
+  reader.state.findPhase = "found";
+  reader.state.findCount = { current: 123, total: 456 };
+  await userEvent.keyboard("{Backspace}");
+  checkRow("123/456", false);
 });
