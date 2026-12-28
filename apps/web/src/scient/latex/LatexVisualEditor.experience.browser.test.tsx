@@ -59,36 +59,65 @@ it("Escape in the search field forgets the search and returns to the text", asyn
   await vi.waitFor(() => expect(visual.source).toContain("x"));
 });
 
-it.each(["Backspace", "Delete"])(
-  "%s removes a source box an arrow key selected, as its Delete button does",
-  async (key) => {
-    const original = doc("\\section{Boxes}\nBefore the box.\n\n\\mystery{*}\n\nAfter the box.");
-    await using visual = await mount(original);
-    const { editor } = visual;
-    caretAfter(editor, key === "Backspace" ? "Before the box." : "");
-    if (key === "Delete") {
-      let after = -1;
-      editor.state.doc.forEach((node, offset) => {
-        if (node.textContent === "After the box.") after = offset + 1;
-      });
-      editor.view.dispatch(
-        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, after)),
-      );
-    }
-    await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
-    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-    // A held key never deletes it.
-    editor.view.dom.dispatchEvent(
-      new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+it.each([
+  ["Backspace", String.raw`\mystery{*}`],
+  ["Delete", String.raw`\mystery{*}`],
+  ["Backspace", String.raw`\verb|sample| \mystery{*}`],
+  ["Delete", String.raw`\verb|sample| \mystery{*}`],
+])("%s removes an ordinary source box containing %s", async (key, raw) => {
+  const original = doc(`\\section{Boxes}\nBefore the box.\n\n${raw}\n\nAfter the box.`);
+  await using visual = await mount(original);
+  const { editor } = visual;
+  caretAfter(editor, key === "Backspace" ? "Before the box." : "");
+  if (key === "Delete") {
+    let after = -1;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.textContent === "After the box.") after = offset + 1;
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, after)),
     );
+  }
+  await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  // A held key never deletes it.
+  editor.view.dom.dispatchEvent(
+    new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+  );
+  expect(visual.source).toBe(original);
+  await userEvent.keyboard(`{${key}}`);
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace(raw, "")));
+  expect(editor.state.doc.textContent).not.toContain("mystery");
+  editor.commands.undo();
+  await vi.waitFor(() => expect(visual.source).toBe(original));
+});
+
+it("protects a saved verbatim block from the keys and removes only that block on explicit deletion", async () => {
+  const saved = String.raw`\begin{SaveVerbatim}{sample}
+\begin{itemize}
+\end{SaveVerbatim}`;
+  const original = doc(`Before.\n\n${saved}\n\nAfter.`, "\\usepackage{fancyvrb}\n");
+  await using visual = await mount(original);
+  const { editor } = visual;
+  caretAfter(editor, "Before.");
+  await userEvent.keyboard("{ArrowDown}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  expect(editor.state.selection).toMatchObject({
+    node: {
+      type: { name: "latexRawBlock" },
+      attrs: { raw: saved },
+    },
+  });
+  for (const key of ["{Backspace}", "{Delete}"]) {
+    await userEvent.keyboard(key);
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
     expect(visual.source).toBe(original);
-    await userEvent.keyboard(`{${key}}`);
-    await vi.waitFor(() => expect(visual.source).toBe(original.replace("\\mystery{*}", "")));
-    expect(editor.state.doc.textContent).not.toContain("mystery");
-    editor.commands.undo();
-    await vi.waitFor(() => expect(visual.source).toBe(original));
-  },
-);
+  }
+  await page.getByRole("button", { name: "Delete source block" }).click();
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace(saved, "")));
+  editor.commands.undo();
+  await vi.waitFor(() => expect(visual.source).toBe(original));
+});
 
 it("Escape cancels an open source box's draft from its field or from the text", async () => {
   const original = doc("Before the box.\n\n\\mystery{*}\n\nAfter the box.");

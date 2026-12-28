@@ -139,3 +139,41 @@ describe("lossless native lexical boundaries", () => {
     expect(composed).toEqual([{ start: 5, end: 5, expected: "", replacement: "ONEtwo" }]);
   });
 });
+
+it.each([
+  [
+    "a complete document",
+    String.raw`\begin{document}
+\input{only-an-example}
+\end{document}`,
+  ],
+  [
+    "an unfinished example and a quoted end marker",
+    String.raw`\begin{itemize}
+\end{figure} \end{SaveVerbatim}
+\input{only-an-example}
+\end{document}`,
+  ],
+])("keeps the active text after a saved example containing %s", (_label, example) => {
+  const saved = String.raw`\begin{SaveVerbatim}{example}
+${example}
+\end{SaveVerbatim}`;
+  const source = String.raw`\documentclass{article}
+\usepackage{fancyvrb}
+\begin{document}
+${saved}
+
+Actual ending.
+\end{document}`;
+  expect(latexDocumentBoundary(source)?.bodyTo).toBe(source.lastIndexOf("\\end{document}"));
+  expect(latexSourceCommands(source).some((c) => c.name === "input")).toBe(false);
+  const projection = projectLatexVisualDocument(source);
+  expect(projection.blocks.map((block) => block.source)).toEqual([saved, "Actual ending."]);
+  const copy = structuredClone(projection.content);
+  const last = copy.content!.at(-1)!;
+  expect(last.type).toBe("paragraph");
+  last.content![0]!.text = "New ending.";
+  expect(applyLatexVisualDocumentChange(source, projection, copy)?.source).toBe(
+    source.replace("Actual ending.", "New ending."),
+  );
+});
