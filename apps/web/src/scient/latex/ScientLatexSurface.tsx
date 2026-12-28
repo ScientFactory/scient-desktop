@@ -1601,9 +1601,22 @@ function LatexSurface(
   const focusProse = useRef<(() => void) | null>(null);
   const lastEditor = useRef<"visual" | "source" | null>(null);
   const sourceEditor = useRef<FileEditor | null>(null);
+  // Pierre retains native history across mode switches. Visual can finish
+  // loading while the Source pane that owns those steps is unmounted.
+  const retainedNative = useRef<SourceSessionHistory | undefined>(undefined);
+  const onSourceEditorChange = (editor: FileEditor | null) => {
+    const previous = sourceEditor.current;
+    if (!editor && previous) {
+      retainedNative.current = previous.canUndo || previous.canRedo ? sourceSession : undefined;
+    }
+    sourceEditor.current = editor;
+  };
   const registerHistory: SourceSessionHistory["registerHistory"] = (route) => {
     const editor = sourceEditor.current;
-    sourceSession?.registerHistory(route, !!editor && (editor.canUndo || editor.canRedo));
+    sourceSession?.registerHistory(
+      route,
+      editor ? editor.canUndo || editor.canRedo : retainedNative.current === sourceSession,
+    );
   };
 
   // Once the root has participated in Visual history, a temporarily missing
@@ -2796,9 +2809,13 @@ function LatexSurface(
                     )
                       return;
                     // Restore the existing caret before the choice removes its own button.
-                    if (showVisual && (!showEditor || lastEditor.current === "visual")) {
+                    if (showVisual && lastEditor.current === "visual") {
                       focusProse.current?.();
-                    } else if (showEditor && !linkedSourcePane) {
+                    } else if (
+                      showEditor &&
+                      lastEditor.current === "source" &&
+                      (!linkedSourceReveal || linkedSourceReveal.path === props.relativePath)
+                    ) {
                       focusSourceCaret(sourceEditor.current);
                     }
                     if (
@@ -2963,6 +2980,7 @@ function LatexSurface(
           >
             {linkedSourcePane ? (
               <LatexVisualSourcePane
+                onEditorChange={onSourceEditorChange}
                 nativeHistoryGeneration={nativeHistoryGeneration}
                 onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
                 isReplaying={sharedSource?.isReplaying}
@@ -3012,9 +3030,7 @@ function LatexSurface(
                 citationReveal={props.citationReveal}
                 citationRootRelativePath={resolvedRootRelativePath ?? undefined}
                 persistence={persistence}
-                onEditorChange={(editor) => {
-                  sourceEditor.current = editor;
-                }}
+                onEditorChange={onSourceEditorChange}
                 nativeHistoryGeneration={nativeHistoryGeneration}
                 onSessionEdit={historyState?.shared ? sharedSource?.accepted : undefined}
                 isReplaying={sharedSource?.isReplaying}

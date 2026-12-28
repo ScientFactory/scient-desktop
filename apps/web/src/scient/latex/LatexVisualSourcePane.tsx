@@ -67,6 +67,7 @@ export function LatexVisualSourcePane(
     | "wordWrap"
     | "threadRef"
     | "onCite"
+    | "onEditorChange"
     | "onSessionEdit"
     | "isReplaying"
     | "nativeHistoryGeneration"

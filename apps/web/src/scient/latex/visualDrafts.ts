@@ -362,13 +362,13 @@ export function discardFileDraft(
     if (draft.source !== null) {
       if (root !== path || assembledRevision(draft.baseRevision)) return draft;
       if (given(draft.source)) return null;
-      // Assembly stops at the end of the document. A reloaded Source
-      // lease still has the physical line ending that follows it.
+      // Assembly stops at the document boundary. Source can still include
+      // whitespace, comments or editor settings beyond the projected text.
       const paths = visualDraftProjectPaths(draft.baseRevision);
       return paths.length === 1 &&
         paths[0] === path &&
         /\\end\s*\{document\}$/u.test(draft.source) &&
-        (discarded === draft.source + "\n" || discarded === draft.source + "\r\n")
+        discarded.startsWith(draft.source)
         ? null
         : draft;
     }

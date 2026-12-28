@@ -349,13 +349,13 @@ describe("Visual draft recovery", () => {
       using _cleanup = { [Symbol.dispose]: () => clearVisualDraft(key) };
       const source = main.source + "\\end{document}";
       const record = { source, baseRevision: JSON.stringify([[main.path, "r1"]]) };
-      for (const eol of ["\n", "\r\n"]) {
+      for (const tail of ["\n", "\r\n", "\n\n", "  % note", "\n%%% Local Variables:\n"]) {
         localStorage.setItem(slot, JSON.stringify(record));
-        discardFileDraft(projects, main.path, source + eol, "r2");
+        discardFileDraft(projects, main.path, source + tail, "r2");
         expect(readPersistedVisualDraft(key)).toBeNull();
       }
       localStorage.setItem(slot, JSON.stringify(record));
-      discardFileDraft(projects, main.path, source + " unrelated", "r2");
+      discardFileDraft(projects, main.path, "unrelated " + source, "r2");
       expect(readPersistedVisualDraft(key)).toEqual(record);
     });
 

@@ -37,6 +37,7 @@ import {
   pierrePosition,
   pierreText,
   sourceEditHistoryOptions,
+  sourceOffsetOfPierrePosition,
 } from "~/scient/markdownEditor/host/sourceLineEndings";
 
 import {
@@ -71,6 +72,29 @@ function diskEdits(patch: ReturnType<typeof diffSourceLines>[number]) {
       end: start + edit.end,
     }));
   });
+}
+
+// With no line-by-line match, the end of a replacement may be in a
+// different paragraph. Anchor a single caret inside it to the last common
+// prefix. Leave ranges, multiple cursors and unaffected lines to Pierre.
+function diskCaret(
+  selections: readonly EditorSelection[] | undefined,
+  shown: string,
+  patches: ReturnType<typeof diffSourceLines>,
+) {
+  if (selections?.length !== 1) return null;
+  const { start, end } = selections[0]!;
+  if (start.line !== end.line || start.character !== end.character) return null;
+  const offset = sourceOffsetOfPierrePosition(SourceText.from(shown), start);
+  if (offset === null) return null;
+  let delta = 0;
+  for (const patch of patches) {
+    if (offset < patch.start) break;
+    if (offset < patch.end && (/[\r\n]/u.test(patch.removed) || /[\r\n]/u.test(patch.replacement)))
+      return patch.start + delta;
+    delta += patch.replacement.length - patch.removed.length;
+  }
+  return null;
 }
 
 /**
@@ -178,7 +202,11 @@ export function useScientFileEditorBindings<Annotation>({
       }
       const shown = readShownSource();
       const changes = diffSourceLines(shown, outsideSource);
-      const patches = recoverySource === shown ? changes.flatMap(diskEdits) : changes;
+      const choosingDisk = recoverySource === shown;
+      const patches = choosingDisk ? changes.flatMap(diskEdits) : changes;
+      const anchor = choosingDisk
+        ? diskCaret(editor.getViewState().selections, shown, patches)
+        : null;
       const prepare = () => prepareShownSourceEdits(editor, shown, shown, patches);
       // A discarded draft must not be reachable through the old native undo stack.
       const prepared =
@@ -186,10 +214,12 @@ export function useScientFileEditorBindings<Annotation>({
       if (prepared === null) return;
       applyShownSource({ applyingExternal, projectedSource }, outsideSource, prepared);
       markShown(outsideSource, editVersion);
-      // Only the writer's own Undo or Redo takes the caret to the change.
-      const change = sourceEditHistoryOptions(patches).selectionAfter;
-      if (replayedVersion.current !== editVersion || !change) return;
-      const caret = pierrePosition(SourceText.from(outsideSource), change.head);
+      const offset =
+        replayedVersion.current === editVersion
+          ? sourceEditHistoryOptions(patches).selectionAfter?.head
+          : anchor;
+      if (offset == null) return;
+      const caret = pierrePosition(SourceText.from(outsideSource), offset);
       editor.setViewState({ selections: [{ start: caret, end: caret, direction: 0 }] });
     };
     take();
