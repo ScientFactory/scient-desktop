@@ -447,10 +447,15 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
 });
 
 const handlers = {
-  preview_dialog: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("dialog", input),
-  ),
   // SCIENT-FORK:START — Scient Accounts: enforce profile grants before opening the resolved profile.
+  preview_dialog: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const status = yield* invokeTargeted<PreviewAutomationStatus>("dialog", input);
+      return yield* withPreviewAccounts(Effect.succeed(status), (scope) =>
+        filterPreviewProfiles(scope, status),
+      );
+    }),
+  ),
   preview_status: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const status = yield* invokeTargeted<PreviewAutomationStatus>("status", input ?? {});
