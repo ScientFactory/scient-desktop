@@ -96,8 +96,7 @@ export function carrySourcePatches(
   shown: string,
   current: string,
 ): ReadonlyArray<DocumentSourcePatch> {
-  const typed = applyDocumentSourcePatches(shown, patches);
-  const merged = mergeSourceText(shown, typed, current, { insideWords: true });
+  const merged = mergeSourceText(shown, applyDocumentSourcePatches(shown, patches), current);
   if (merged !== null) return diffSourceWords(current, merged);
   const newer = diffSourceLines(shown, current);
   return patches.map(({ start, end, replacement }) => {
