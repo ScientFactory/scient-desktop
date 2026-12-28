@@ -1484,6 +1484,22 @@ export function EditableFileEditor({
       controller.abort();
       noteLatestComments(createdEditor);
       moveToLatestSource(createdEditor, contents);
+      // Shared Source can take input a frame before onAttach. Acknowledge
+      // only the exact live projection, before Pierre delivers that edit.
+      const lease = externalBindings.current.externalPersistence;
+      if (!lease || editorRef.current !== null) return;
+      const current = lease.getSnapshot();
+      if (
+        current.editingBlocked ||
+        lease.getPendingInput() !== null ||
+        current.draftSource !== contents ||
+        normalizeSourceLineBreaks(createdEditor.getText()) !== normalizeSourceLineBreaks(contents)
+      )
+        return;
+      editorRef.current = createdEditor;
+      lastEditorSource.current = { file: externalFileRef.current, contents };
+      projectionReady.current = true;
+      projectionAppliedRef.current?.(contents);
     };
     for (const event of ["keydown", "beforeinput", "compositionstart", "cut", "paste", "drop"]) {
       surface.addEventListener(event, beforeInput, { capture: true, signal: controller.signal });

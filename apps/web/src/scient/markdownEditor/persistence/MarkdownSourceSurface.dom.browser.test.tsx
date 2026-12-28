@@ -1,6 +1,7 @@
-import { render as _fixtureRender, type Screen, act } from "../../../../test/render";
+import { render as _fixtureRender, type Screen, act, stubGlobal } from "../../../../test/render";
 import "../../../index.css";
 
+import { queueRender } from "@pierre/diffs";
 import { EditStateManager, type Editor } from "@pierre/diffs/edit";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -1203,6 +1204,41 @@ describe("Markdown source persistence integration", () => {
       shown: () => fixture.container.querySelector("diffs-container")!.shadowRoot!.textContent,
     };
   }
+
+  it("keeps the first keystroke in shared LaTeX Source before attachment", async () => {
+    await using fixture = _createFixture();
+    await new Promise<void>((resolve) => queueRender(() => resolve()));
+    const frames: FrameRequestCallback[] = [];
+    const advance = () => {
+      for (const frame of frames.splice(0)) frame(Number(document.timeline.currentTime ?? 0));
+    };
+    using _clock = stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      frames.push(frame),
+    );
+    try {
+      const opening = openSource(fixture, "First line.\n", true);
+      await vi.waitFor(() => {
+        const content = () =>
+          fixture.container
+            ?.querySelector("diffs-container")
+            ?.shadowRoot?.querySelector('[contenteditable="true"]');
+        if (!content()) advance();
+        expect(content()).toBeTruthy();
+      });
+      const tex = await opening;
+      expect(mocks.attached).not.toHaveBeenCalled();
+      await userEvent.keyboard("X");
+      expect(tex.draft()).toBe("First line.X\n");
+      expect(tex.sessionEdit).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        advance();
+        expect(mocks.attached).toHaveBeenCalled();
+      });
+      expect(tex.draft()).toBe("First line.X\n");
+    } finally {
+      advance();
+    }
+  });
 
   // regression: LaTeX took a clean outside change as a new file, whose editor opened without focus
   it("keeps the caret and the focus in a .tex Source when the file changes elsewhere", async () => {
