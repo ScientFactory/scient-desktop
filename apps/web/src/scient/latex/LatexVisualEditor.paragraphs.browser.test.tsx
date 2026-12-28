@@ -314,6 +314,28 @@ it("keeps the space just typed when another paragraph changes outside, and only 
   await vi.waitFor(() => expect(visual.source).toContain("\n\nResults\n\nResult follows."));
 });
 
+it("typing goes on in its place while words on both sides of it change outside", async () => {
+  await using visual = await mountVisual("browser-paragraphs", doc("one $x$ two three $y$ four."));
+  caretAfter(visual.editor, "two");
+  for (const [key, before, after] of [
+    ["X", "one $x$", "Once $x$"],
+    ["Y", "three $y$", "Threes $y$"],
+    ["Z", "Once $x$", "one more $x$"],
+  ] as const) {
+    await userEvent.keyboard(key);
+    await vi.waitFor(() => expect(visual.source).toContain(key));
+    // Both sides of the caret change in one save of the other program.
+    visual.replaceSource(visual.source.replace(before, after).replace(/\.$/mu, "!."));
+    await vi.waitFor(() =>
+      expect(visual.editor.state.doc.textContent.match(/!/gu)).toHaveLength("XYZ".indexOf(key) + 1),
+    );
+  }
+  await userEvent.keyboard("s");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("one more $x$ twoXYZs Threes $y$ four!!!.")),
+  );
+});
+
 describe("a pending paragraph keeps its place through each separate outside change", () => {
   const containers = {
     "at the top level": ["First.\n\n  Second.", "First."],
