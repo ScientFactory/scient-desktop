@@ -513,6 +513,36 @@ it("never fills a password for another username than the one in the username box
   expect(password.value).toBe(secret);
 });
 
+it("sees whose form a password box is in when the page keeps the box outside its form", () => {
+  using f = fixture(
+    '<form id="entry"><input type="email" value="bob@example.com"><button>Create account</button></form><input type="password" form="entry">',
+  );
+  const [email, password] = f.inputs as [HTMLInputElement, HTMLInputElement];
+  using _button = vi
+    .spyOn(document.querySelector("button")!, "getClientRects")
+    .mockReturnValue({ length: 1 } as DOMRectList);
+  using _detection = {
+    [Symbol.dispose]: installLoginFormDetection(
+      () => true,
+      () => undefined,
+    ),
+  };
+  const ada = { username: "ada@example.com", password: NodeCrypto.randomUUID() };
+  const fill = () =>
+    window.eval(
+      loginFillScript(ada, location.origin, {
+        documentId: loginDocumentState()!.documentId,
+        automatic: true,
+      }),
+    );
+  expect(fill()).toBe(false);
+  expect([email.value, password.value]).toEqual(["bob@example.com", ""]);
+  // Empty, it is a sign-in form like any other: both go in.
+  email.value = "";
+  expect(fill()).toBe(true);
+  expect([email.value, password.value]).toEqual([ada.username, ada.password]);
+});
+
 it("submits only a complete sign-in, and only when asked", () => {
   using f = fixture();
   const form = document.querySelector("form")!;
