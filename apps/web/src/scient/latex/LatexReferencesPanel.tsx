@@ -38,7 +38,10 @@ export interface BibliographyDocument {
   source: string;
   kind: "bibitem" | "bibtex";
   readOnly: boolean;
+  /** Its text is still being read or saved. */
   pending?: boolean;
+  /** It has changes that are not in the file yet. */
+  unsaved?: boolean;
   error?: string | null;
   persistence?: MarkdownPersistenceLease | null;
   apply: (expected: string, next: string) => boolean | Promise<boolean>;
@@ -147,11 +150,12 @@ function BibliographyFile(props: {
       kind: "bibtex",
       readOnly,
       pending: loading,
+      unsaved: pending,
       error,
       persistence: lease,
       apply,
     });
-  }, [update, path, source, readOnly, loading, error, lease, apply]);
+  }, [update, path, source, readOnly, loading, pending, error, lease, apply]);
   return null;
 }
 
@@ -349,7 +353,8 @@ export function LatexReferencesPanel(props: {
     else referenceDrafts.delete(props.draftKey);
   }, [props.draftKey, draft, dirty]);
   const draftReporter = props.onDraftChange;
-  const filePending = Object.values(files).some((file) => file.pending);
+  // Reading a file is not an unsaved reference: nothing has to wait for it.
+  const filePending = Object.values(files).some((file) => file.unsaved);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports pending state to the parent through its imperative callback until unmount
   useEffect(() => {
     draftReporter(dirty || saving || filePending);

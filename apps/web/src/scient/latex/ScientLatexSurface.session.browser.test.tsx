@@ -37,7 +37,14 @@ const {
   build,
   sync,
   reader,
+  bibliography,
 } = vi.hoisted(() => ({
+  // A linked .bib while its read is held open, then with its source.
+  bibliography: {
+    source: undefined as string | null | undefined,
+    listeners: new Set<() => void>(),
+    refresh: () => {},
+  },
   notifyLatexBindingChange: vi.fn(),
   requestLatexRebuild: vi.fn(),
   requestManagedLatexInstall: vi.fn(),
@@ -53,7 +60,10 @@ const {
       onPdfExport: () => void;
     },
   },
-  visual: { props: null as null | React.ComponentProps<typeof LatexProjectVisualEditor> },
+  visual: {
+    props: null as null | React.ComponentProps<typeof LatexProjectVisualEditor>,
+    real: false,
+  },
   build: {
     snapshot: null as unknown,
     toolchain: null as unknown,
@@ -94,7 +104,41 @@ vi.mock("~/components/files/FilePreviewPanel", async (importOriginal) => {
       if (sourcePane.real) return <RealSource {...props} />;
       return <div data-testid="source-pane" data-line="3" />;
     },
-    useFileLineReveal: () => ({ onPostRender: () => {}, move: () => {} }),
+    useFileLineReveal: () => ({ onPostRender: () => () => {}, move: () => {} }),
+  };
+});
+vi.mock("~/components/files/projectFilesQueryState", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/components/files/projectFilesQueryState")>();
+  const { useSyncExternalStore } = await import("react");
+  return {
+    ...actual,
+    useProjectFileQuery: (...args: Parameters<typeof actual.useProjectFileQuery>) => {
+      const read = actual.useProjectFileQuery(...args);
+      const source = useSyncExternalStore(
+        (listener) => {
+          bibliography.listeners.add(listener);
+          return () => bibliography.listeners.delete(listener);
+        },
+        () => bibliography.source,
+      );
+      if (source === undefined || !args[2]?.endsWith(".bib")) return read;
+      return {
+        ...read,
+        authoritativeData:
+          source === null
+            ? null
+            : {
+                relativePath: args[2],
+                contents: source,
+                revision: "bib-1",
+                byteLength: source.length,
+                truncated: false,
+              },
+        isPending: source === null,
+        error: null,
+        refresh: bibliography.refresh,
+      };
+    },
   };
 });
 vi.mock("~/scient/markdownEditor/persistence/markdownPersistenceTransport", () => ({
@@ -111,7 +155,8 @@ vi.mock("~/scient/pdf/ScientPdfReader", () => ({
   },
 }));
 vi.mock("~/scient/pdf/usePdfSaveCopy", () => ({ usePdfSaveCopy: () => savePdfCopy }));
-vi.mock("../writing/dockChrome", () => ({
+vi.mock("../writing/dockChrome", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../writing/dockChrome")>()),
   DockMenu: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   DockCommandItem: ({ children, onClick }: { children: React.ReactNode; onClick: () => void }) => (
     <button onClick={onClick}>{children}</button>
@@ -149,12 +194,20 @@ vi.mock("../documentExport/DocumentExportMenuItems", () => ({
     return null;
   },
 }));
-vi.mock("./LatexProjectVisualEditor", () => ({
-  LatexProjectVisualEditor: (props: NonNullable<typeof visual.props>) => {
-    visual.props = props;
-    return <div data-testid="visual-editor" />;
-  },
-}));
+vi.mock("./LatexProjectVisualEditor", async (importOriginal) => {
+  const { lazy } = await import("react");
+  const RealVisual = lazy(async () => ({
+    default: (await importOriginal<typeof import("./LatexProjectVisualEditor")>())
+      .LatexProjectVisualEditor,
+  }));
+  return {
+    LatexProjectVisualEditor: (props: NonNullable<typeof visual.props>) => {
+      visual.props = props;
+      if (visual.real) return <RealVisual {...props} />;
+      return <div data-testid="visual-editor" />;
+    },
+  };
+});
 vi.mock("./useLatexAutoBuild", () => ({ useLatexAutoBuild: () => {} }));
 vi.mock("./client", () => ({
   readLatexBuildStatus,
@@ -227,6 +280,7 @@ import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/pers
 import { resolveShortcutCommand } from "~/keybindings";
 
 import { latexDocumentInputs } from "./latexDocumentInputs";
+import { LATEX_SPLIT_PREVIEW_STORAGE_KEY } from "./latexPreviewMode";
 import { ScientLatexSurface } from "./ScientLatexSurface";
 import { flushVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
 
@@ -830,6 +884,62 @@ describe("the LaTeX surface on a document session", () => {
     await act(() => textbox.element().dispatchEvent(key));
     expect(replay).toHaveBeenCalledTimes(2);
     expect(draft()).toBe(BASE);
+  });
+
+  // regression: a bibliography still being read counted as an unsaved reference
+  it("undoes what was typed in Source beside Visual, before and after its .bib is read", async () => {
+    await using stack = new AsyncDisposableStack();
+    sourcePane.real = visual.real = true;
+    bibliography.source = null;
+    stack.defer(() => {
+      sourcePane.real = visual.real = false;
+      bibliography.source = undefined;
+      localStorage.clear();
+    });
+    localStorage.setItem(LATEX_SPLIT_PREVIEW_STORAGE_KEY, JSON.stringify("visual"));
+    await page.viewport(1200, 800);
+    const cwd = "/synthetic-split-undo";
+    // No class, whose local file this fixture would wait for.
+    const paper =
+      "Head.\n\\begin{document}\nBase \\cite{known}.\n\n\\bibliography{refs}\n\\end{document}\n";
+    const files = new Map([[relativePath, paper]]);
+    vi.mocked(createMarkdownPersistenceTransport).mockImplementation((target) => ({
+      read: async () => {
+        const source = files.get(target.relativePath)!;
+        return { source, revision: revisionOf(source) };
+      },
+      write: async ({ source }) => {
+        files.set(target.relativePath, source);
+        return { revision: revisionOf(source) };
+      },
+      classifyFailure: () => "terminal",
+      subscribe: () => () => {},
+      project: () => {},
+    }));
+    const document = acquire(stack, cwd, relativePath, paper);
+    const screen = await openScreen(stack, <Host lease={document} mode="split" />);
+    const draft = () => document.getSnapshot().draftSource;
+    await vi.waitFor(() => expect(visual.props?.sourceSession?.ownsHistory).toBe(true));
+    const pane = page.elementLocator(
+      screen.container.querySelector<HTMLElement>('[aria-label="LaTeX source"]')!,
+    );
+    const typeAndUndo = async (text: string) => {
+      await userEvent.click(pane.getByText(/^Head/).first());
+      await userEvent.keyboard(`{End}${text}`);
+      expect(draft()).toBe(paper.replace("Head.", `Head.${text}`));
+      await userEvent.keyboard("{Control>}z{/Control}");
+      expect(draft()).toBe(paper);
+      expect(screen.container.textContent).not.toContain("History unavailable");
+    };
+    await typeAndUndo("%");
+    await act(() => {
+      const read = "@article{known,\n  title = {Known},\n}\n";
+      files.set("refs.bib", read);
+      bibliography.source = read;
+      for (const listener of bibliography.listeners) listener();
+    });
+    await expect.poll(() => screen.container.textContent).toContain("Known");
+    await typeAndUndo("%");
   });
 });
 
