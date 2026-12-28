@@ -6,6 +6,7 @@ import {
   signInAddress,
   type IdentityConnector,
 } from "@t3tools/shared/scientAccountIdentity";
+import { pageIdentityContradicts } from "@t3tools/shared/scientAccountSignIn";
 import { sitesNest, siteUnder } from "@t3tools/shared/scientSiteMatch";
 import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import type {
@@ -192,6 +193,18 @@ export function connectorIsSomeoneElse(
         const set = accountSets?.find(({ ways }) => ways.some(({ way }) => is(way)));
         return set ? [{ set, is }] : [];
       });
+  // Source Control tells us its login even before anyone sorts this connector.
+  // A handle and an email are not comparable. For those the explicit sorting below decides.
+  if (connector.auth.type === "source-control") {
+    if (!inUse) return true;
+    const current = accounts.find(({ accountId }) => accountId === inUse.accountId);
+    if (!stillPinned(inUse, current)) return true;
+    if (
+      servicesOf([current]).includes(connectorService(connector)) &&
+      pageIdentityContradicts(inUse.username, connector.auth.account)
+    )
+      return true;
+  }
   if (said.length === 0) return false;
   if (pin === "unreadable") return true;
   const row = accounts.find(({ accountId }) => accountId === pin.accountId);

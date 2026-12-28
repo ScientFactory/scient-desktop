@@ -197,6 +197,11 @@ export function TaskAccountField({
           </ComboboxList>
         </ComboboxPopup>
       </Combobox>
+      {value !== ANY && (
+        <p className="text-xs text-muted-foreground">
+          <T>Each run can use one browser profile and one saved website login across all sites.</T>
+        </p>
+      )}
     </div>
   );
 }

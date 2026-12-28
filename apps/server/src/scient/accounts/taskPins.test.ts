@@ -133,6 +133,22 @@ describe("connectorIsSomeoneElse", () => {
     authRevision: 3,
     enabled: true,
   } as unknown as IdentityConnector;
+  it("uses Source Control's reported login at the pinned service even before sorting", () => {
+    const website = row({}, { sites: ["github.com"], username: "Ada" });
+    const task = pinFor("task:source", website, "env-here", PROJECT)!;
+    const refuses = (account: string, host = "github.com") =>
+      connectorIsSomeoneElse(
+        task,
+        { accounts: [website], accountSets: undefined },
+        {
+          ...drive,
+          auth: { type: "source-control", host, account },
+        },
+      );
+    expect(refuses("bob")).toBe(true);
+    expect(refuses("ada")).toBe(false);
+    expect(refuses("bob", "other.test")).toBe(false);
+  });
   const noa = row({ accountId: "acc_noa000001" }, { username: "noa@example.test" });
   const elsewhere = row(
     { accountId: "acc_else00001" },

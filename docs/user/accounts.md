@@ -324,7 +324,9 @@ Scient won't sign it back in by itself; point at its status to see why, such as 
 a password that works" or when it tries again.
 
 A scheduled task can run as one account. Choose it under **Runs as** when you edit the task, or ask
-an agent to pin the task. **Any account** leaves the choice to the task. Before each run Scient
+an agent to pin the task. **Any account** leaves the choice to the task.
+Choosing an account limits the whole run to one browser profile and one saved website login,
+even if the task visits several sites. Other sessions may already be open in that profile. Before each run Scient
 checks that the sign-in you chose still works in its profile on this computer, signing back in by
 itself when it can. When it doesn't work, the run uses another saved sign-in into the same account,
 if one is signed in and you allow agents to use it and its profile. That is the same username at the
@@ -332,9 +334,10 @@ same site saved in another profile, or a sign-in you marked **Same account as…
 session kept without a password isn't switched to: only Google can say who it is. If you also keep another account with
 that username at the same site, such as one for each organization, only the sign-in you chose is used, until you say they are one account.
 **Only** one sign-in keeps the task to that one. A sign-in or profile set to **Ask me** isn't used,
-because nobody is there to answer: allow it for the task's project, or everywhere. No run ever uses
-someone else's session: when the profile you chose is signed in as another person, the task stops
-and tells you. The run also can't use a connector you said is another account there, or one you sorted
+because nobody is there to answer: allow it for the task's project, or everywhere. If the sign-in check shows another person, the task stops.
+When a page names a different account at that site, Scient refuses the browser action.
+A page that hides its account can still be ambiguous. Use a separate profile for those sites.
+Scient also refuses a Source Control connector reporting a different username there. The run also can't use a connector you said is another account there, or one you sorted
 and then signed in again or gave another key: choose **Same account as…** for it once more. **Services** lists the tasks under
 the account they run as.
 

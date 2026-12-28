@@ -265,6 +265,13 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
     await vi.waitFor(() => expect(state.saveAs).toHaveBeenCalledOnce());
     // The form stays open on it, as the person filled it in.
     await expect.element(page.getByLabelText("Runs as")).toHaveTextContent("ada · Journal");
+    await expect
+      .element(
+        page.getByText(
+          "Each run can use one browser profile and one saved website login across all sites.",
+        ),
+      )
+      .toBeVisible();
     await save();
     await expect.element(page.getByRole("button", { name: "Save task" })).not.toBeInTheDocument();
     expect(state.saveAs.mock.lastCall?.[1]?.input).toMatchObject({
