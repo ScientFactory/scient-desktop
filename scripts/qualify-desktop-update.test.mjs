@@ -15,14 +15,52 @@ import {
   insertUnsavedEdit,
   launchInstalled,
   linuxMainCandidates,
+  matchesWindowsProductVersion,
   payload,
   prepareMacUpdateCache,
   qualifyTiming,
   requireGracefulQuit,
+  requireWindowsShutdown,
   timingEvents,
   verifyHandoff,
   verifyMacUpdateTransfer,
 } from "./qualify-desktop-update.mjs";
+
+test("Windows window close needs a completed shutdown from that same Quit", () => {
+  const quit = JSON.stringify({
+    name: "desktop.lifecycle.beforeQuit",
+    spanId: "quit",
+    exit: { _tag: "Success" },
+    events: [{ name: "before-quit received" }],
+  });
+  const shutdown = (parentSpanId, result) =>
+    JSON.stringify({
+      name: "desktop.lifecycle.requestShutdownAndWait",
+      parentSpanId,
+      exit: { _tag: result },
+    });
+  const complete = `${shutdown("quit", "Success")}\n${quit}\n`;
+  requireWindowsShutdown(complete);
+  NodeAssert.throws(() => requireWindowsShutdown(quit), /backend shutdown/);
+  NodeAssert.throws(() => requireWindowsShutdown(shutdown("quit", "Success")), /before-quit/);
+  for (const other of [shutdown("old", "Success"), shutdown("quit", "Failure")]) {
+    NodeAssert.throws(() => requireWindowsShutdown(`${other}\n${quit}`), /backend shutdown/);
+  }
+  NodeAssert.throws(() =>
+    requireWindowsShutdown(
+      `${complete}{"name":"desktop main process exiting before shutdown completed"}`,
+    ),
+  );
+});
+
+test("recognizes the Windows revision suffix without accepting an old or different build", () => {
+  for (const installed of ["0.0.215", "0.0.215.0", "0.0.215.0+build"]) {
+    NodeAssert.equal(matchesWindowsProductVersion(installed, "0.0.215"), true);
+  }
+  for (const installed of ["0.0.214.0", "0.0.215.1", "0.0.215.0.0", "0.0.215-beta", ""]) {
+    NodeAssert.equal(matchesWindowsProductVersion(installed, "0.0.215"), false);
+  }
+});
 
 test("holds a late journal autosave until the unsaved edit is checked, then restores timers", async () => {
   const scheduled = [];

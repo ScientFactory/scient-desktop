@@ -330,7 +330,11 @@ tag or release already exists.
    the app, from any AppImage mount, counts) and the old process's exit, captures that
    process's window through the operating system, quits it normally, and launches the
    installed target once more the same way to require the same reach for the restored
-   project's control and the composer, an unlocked window and the target version. The disposable Linux runner permits
+   project's control and the composer, an unlocked window and the target version.
+   For explicit Windows restarts, the harness turns off background running in the
+   disposable profile for the next launch so closing the restored window quits the app
+   instead of hiding it in the tray. Both quit scenarios keep the default tray setting.
+   The disposable Linux runner permits
    unprivileged user namespaces so Chromium's sandbox can start under AppArmor.
    macOS additionally requires signature, Gatekeeper and stapling checks. Windows
    requires valid Authenticode signatures, except that the workflow passes
@@ -350,9 +354,9 @@ tag or release already exists.
    has an owner the app does not trust, so no install below it can save.
    The two rehearsals must build the same product code (only the harness and docs
    may differ), because the installed source runs consent, saving and handoff. The
-   harness drops only the editor's 500 ms autosave timer while typing the edit, so
-   the restart's save barrier is the only thing that can save it, and requires the
-   saved file to be newer than the consent receipt. On macOS, once the consent save
+   harness blocks 500 ms timers while typing and checking the unsaved edit, including
+   autosave rearmed when the draft finishes loading. It restores timers before consent
+   and requires the saved file to be newer than the consent receipt. On macOS, once the consent save
    has written that edit while the app still prepares, it types a second edit that
    only the final save before shutdown can save. It requires the old app to
    exit, and the recovery cases accept only their injected fault (a checksum
