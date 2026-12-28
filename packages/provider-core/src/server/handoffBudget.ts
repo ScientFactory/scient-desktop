@@ -180,6 +180,7 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
 interface HistorySelectionMessage {
   readonly kind: string;
   readonly usageLimitResume?: boolean | undefined;
+  readonly automatedPrompt?: boolean | undefined;
   readonly compactionCommand?: boolean | undefined;
   readonly role?: OrchestrationV2HistoricalMessage["role"] | undefined;
   readonly text?: string | undefined;
@@ -250,6 +251,10 @@ export function historicalMessage(
     providerThreadId: item.providerThreadId,
     status: item.status,
     kind: item.type,
+    ...(item.type === "user_message" &&
+    (item.createdBy !== "user" || item.scheduledTaskId !== undefined)
+      ? { automatedPrompt: true }
+      : {}),
     // History drops attachments, so classify now; a /compact with files is an ordinary prompt.
     ...(item.type === "user_message" &&
     isCompactionCommandMessage({ role: "user", text: item.text })
@@ -490,14 +495,20 @@ function historySelectionBatches(messages: ReadonlyArray<HistorySelectionMessage
   // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
   const isInstruction = (message: HistorySelectionMessage) =>
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
+  const isUserInstruction = (message: HistorySelectionMessage) =>
+    !message.automatedPrompt && isInstruction(message);
+  const latestUser = messages.findLastIndex(isUserInstruction);
+  const latest = messages.findLastIndex(isInstruction);
   const newestFirst = Array.from(
     { length: messages.length },
     (_, index) => messages.length - index - 1,
   );
   const priority = new Set(
     [
-      messages.findLastIndex(isInstruction),
+      latestUser,
+      ...(latest !== latestUser ? [messages.findIndex(isUserInstruction), latest] : []),
       messages.findLastIndex((message) => message.kind === "assistant_message"),
+      messages.findIndex(isUserInstruction),
       messages.findIndex(isInstruction),
       messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
       messages.findLastIndex((message) => message.kind === "file_change"),

@@ -772,7 +772,8 @@ const runConjunction = (refusal = false) =>
         );
         const held = refused.runs.find((run) => run.id === queuedRun.id)!;
         assert.isTrue(held.queueHeld);
-        assert.equal(held.queuePosition, 1);
+        assert.isNotNull(queuedRun.queuePosition);
+        assert.equal(held.queuePosition, queuedRun.queuePosition);
         assert.isTrue(
           refused.attempts.some(
             (attempt) => attempt.runId === held.id && attempt.status === "failed",

@@ -3884,7 +3884,14 @@ it.effect("a click that opens a dialog returns it, so nothing reads the blocked 
       Object.assign(page, { mouse: { move: async () => {}, click } });
       expect(
         yield* broker.invoke({ scope, tabId, operation: "click", input: { x: 5, y: 5 } }),
-      ).toEqual({ dialog: { type: "confirm", message: "Delete it?", defaultValue: "" } });
+      ).toEqual({
+        dialog: {
+          dialogId: expect.stringMatching(/.+/),
+          type: "confirm",
+          message: "Delete it?",
+          defaultValue: "",
+        },
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );
