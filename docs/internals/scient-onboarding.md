@@ -15,6 +15,12 @@ workspace, which owns draft creation and the empty state. Setup never sends a me
 **Settings → General → Getting started** reopens the connection card without resetting
 providers or projects.
 
+On the local Mac desktop, **Set up access** opens the same optional review as
+**Accounts & secrets → Password managers**. Opening Getting Started alone doesn’t
+read the vault or import browser data. Skipping the review returns to the card.
+Only an explicit selection opens the browser importer; the owner still chooses
+profiles and approves any macOS prompts.
+
 Only **Settings → General → Your work** opens the optional work, field and role questions.
 Setup never reads or writes these answers. Older `preferences` and `start` records
 remain readable. Provider readiness determines whether to show Connect.

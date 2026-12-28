@@ -589,14 +589,14 @@ The store lives in the server, on the machine where agents run.
   without prompting and authenticates the check record. Success applies now.
   It cannot predict whether macOS will ask again after restart.
 - Existing file vaults (marker 0) and legacy Keychain vaults (1) retain their
-  original readers. **Scient → Manage → Standard → Move protection to keychain** keeps
+  original readers. **Scient → Manage → Advanced → Standard → Move protection to keychain** keeps
   the same key and format compatible with older versions. To rotate the key instead,
-  choose **Scient → Manage → Enhanced → Continue** on the local Mac,
+  choose **Scient → Manage → Advanced → Enhanced → Continue** on the local Mac,
   then confirm the restart and the Mac owner prompt. Do this
   only if all your readers support the new format. Older builds, standalone
   servers and the CLI (including `scient restore-model-keys`) cannot open a
   service-backed vault. The separate **macOS Keychain** row is for individual items.
-- Before a downgrade, open **Scient → Manage → Standard → Continue**
+- Before a downgrade, open **Scient → Manage → Advanced → Standard → Continue**
   in this release. Confirm the restart and Mac owner prompt. This restores
   compatibility, not lost keys. Previous Keychain permissions can apply again.
   The move verifies each record, commits the staged directory and publishes the
@@ -604,7 +604,7 @@ The store lives in the server, on the machine where agents run.
   saved on upgrade. A mismatch stops the move. If an earlier release left a
   standard key without a check, reusing it needs separate Mac owner approval.
   Keep the current app and all Keychain items. After restart, verify **Check
-  open vault** succeeds with standard protection before quitting and running
+  access** succeeds with standard protection before quitting and running
   `scient restore-model-keys`. Managed development identities do not support this move.
 - At startup, under the server ownership lock, the server creates a fresh
   Keychain item and checks each re-encrypted record against the original.

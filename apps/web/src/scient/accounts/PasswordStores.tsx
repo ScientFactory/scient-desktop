@@ -23,6 +23,7 @@ import { useAccountCommand } from "./useAccounts";
 import { readImageQr } from "./imageQr";
 import { ControlsMenu } from "./AccountControls";
 import { MenuItem } from "~/components/ui/menu";
+import { AccessSetupButton } from "./AccessSetupButton";
 import { MacKeychain } from "./MacKeychain";
 import { ScientVault } from "./ScientVault";
 import { StoreTitle } from "./StoreTitle";
@@ -120,7 +121,15 @@ export function PasswordStores({
   const secretProviders = useHasSecretProvidersEnvironment();
   const gt = useGT();
   return (
-    <SettingsSection title={gt`Password managers`} id="accounts-password-stores">
+    <SettingsSection
+      title={gt`Password managers`}
+      id="accounts-password-stores"
+      titleAction={
+        canWrite && snapshot.stores.keychain.platform === "macos" ? (
+          <AccessSetupButton key={environmentId} environmentId={environmentId} />
+        ) : undefined
+      }
+    >
       <ScientVault
         key={JSON.stringify([
           environmentId,

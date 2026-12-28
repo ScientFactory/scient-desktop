@@ -346,7 +346,7 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
 - For protected sync on macOS, update both checkouts to protocol 4. In a
   fresh candidate run `SCIENT_DEV_IDENTITY=off pnpm dev:app:start`. Open
   Accounts & secrets. If the vault uses a file or legacy key, choose **Password managers →
-  Scient → Manage → Enhanced → Continue**. You can do the same in the identity home.
+  Scient → Manage → Advanced → Enhanced → Continue**. You can do the same in the identity home.
   Each protected vault has a separate key. Older checkouts cannot open it.
   The identity home and its copies omit the standard Keychain move because
   identity sync cannot use that format.

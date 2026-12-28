@@ -34,6 +34,7 @@ function fixture(
         snapshot={
           {
             accountsProtocol: 6,
+            agentAccess: true,
             stores: {
               scient,
               keychain: { platform: "macos", available: scient.protection === "keychain" },
@@ -53,8 +54,12 @@ const button = (name: string) => page.getByRole("button", { name, exact: true })
 const native = { protection: "keychain", credentialsHelper: true, usesHelper: true } as const;
 const legacy = { ...native, usesHelper: false } as const;
 const file = { ...legacy, protection: "file" } as const;
-const standardStatus = "Built-in · Standard protection";
+const encryptedStatus = "Built-in · Encrypted";
 const vault = () => button("Manage Scient vault");
+const advanced = async () => {
+  await vault().click();
+  await page.getByText("Advanced").click();
+};
 const standard = () => page.getByRole("radio", { name: /^Standard/ });
 const enhanced = () => page.getByRole("radio", { name: /^Enhanced/ });
 
@@ -91,16 +96,42 @@ it("keeps Apple password storage separate from Scient vault protection", async (
     vi.unstubAllGlobals();
   }
 });
+it("shows agent status and requests no vault change when Advanced is collapsed", async () => {
+  const move = vi.fn();
+  vi.stubGlobal("desktopBridge", {
+    openExternal: test.external,
+    accounts: { moveVaultToKeychain: move },
+  });
+  const platform = mockMac();
+  try {
+    await using _screen = await render(fixture(legacy));
+    await vault().click();
+    await expect.element(page.getByText("Enabled", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Not checked")).toBeVisible();
+    await expect.element(page.getByText(/To revoke access/)).not.toBeVisible();
+    await expect.element(page.getByText(/Scient Credentials runs on your Mac/)).not.toBeVisible();
+    const more = page.getByText("Advanced");
+    await more.click();
+    await enhanced().click();
+    await expect.element(button("Continue")).toBeVisible();
+    await more.click();
+    await expect.element(button("Continue")).not.toBeInTheDocument();
+    await button("Done").click();
+    expect(test.read).not.toHaveBeenCalled();
+    expect(move).not.toHaveBeenCalled();
+  } finally {
+    platform.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
 it("checks the selected vault only on request, never treats a stale response as success", async () => {
   vi.stubGlobal("desktopBridge", { openExternal: test.external });
   const platform = mockMac();
   try {
     await using screen = await render(fixture(native));
-    await vault().click();
+    await advanced();
     expect(test.read).not.toHaveBeenCalled();
     await expect.element(standard()).not.toBeInTheDocument();
-    await expect.element(page.getByText(/To revoke access/)).not.toBeVisible();
-    await page.getByText("Advanced").click();
     await button("Open Keychain Access").click();
     expect(test.external).toHaveBeenCalledWith("scient-accounts://keychain");
     test.read.mockResolvedValueOnce({
@@ -114,12 +145,12 @@ it("checks the selected vault only on request, never treats a stale response as 
     await button("Check access").click();
     await expect.element(page.getByText(/Couldn’t verify/)).toBeVisible();
     await screen.rerender(fixture({ protection: "file", credentialsHelper: true }, "remote"));
-    await vault().click();
+    await advanced();
     await expect.element(page.getByText(/This vault uses a private file/)).toBeVisible();
     await expect.element(button("Open Keychain Access")).not.toBeInTheDocument();
     await expect.element(page.getByText(/Couldn’t verify/)).not.toBeInTheDocument();
     await screen.rerender(fixture({ protection: "keychain" }, "remote"));
-    await vault().click();
+    await advanced();
     await expect.element(button("Check access")).not.toBeInTheDocument();
   } finally {
     platform.mockRestore();
@@ -136,12 +167,12 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
   try {
     const copy = { ...file, developmentIdentity: true };
     await using screen = await render(fixture(copy));
-    await vault().click();
+    await advanced();
     await expect.element(standard()).not.toBeInTheDocument();
     await button("Done").click();
     await screen.rerender(fixture(file));
-    await expect.element(page.getByText(standardStatus)).not.toBeInTheDocument();
-    await vault().click();
+    await expect.element(page.getByText(encryptedStatus)).not.toBeInTheDocument();
+    await advanced();
     await expect.element(page.getByRole("radio", { name: /^Local file/ })).toBeChecked();
     await standard().click();
     expect(test.read).not.toHaveBeenCalled();
@@ -151,7 +182,7 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
     expect(test.read).toHaveBeenCalledWith({});
     await screen.rerender(fixture(copy));
     expect(move).not.toHaveBeenCalled();
-    await vault().click();
+    await advanced();
     await expect.element(standard()).not.toBeInTheDocument();
     await expect.element(button("Open Keychain Access")).not.toBeInTheDocument();
     test.read.mockResolvedValueOnce({
@@ -165,7 +196,7 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
     await button("Continue").click();
     expect(move).toHaveBeenCalledTimes(1);
     await screen.rerender(fixture(native));
-    await vault().click();
+    await advanced();
     test.read.mockResolvedValueOnce({
       ok: true,
       value: { stores: { scient: { ...native, verified: true, keychainCheck: "interaction" } } },
@@ -174,12 +205,12 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
     await expect.element(page.getByText(/needs approval for a new session/)).toBeVisible();
     await screen.rerender(fixture({ ...file, protection: "keychain" }));
     await expect.element(button("Move protection to keychain")).not.toBeInTheDocument();
-    await vault().click();
+    await advanced();
     await expect.element(enhanced()).toBeVisible();
     await expect.element(page.getByText(/Older versions and the CLI/)).not.toBeInTheDocument();
     await screen.rerender(fixture(file, "remote"));
     await expect.element(button("Move protection to keychain")).not.toBeInTheDocument();
-    await vault().click();
+    await advanced();
     await expect.element(enhanced()).not.toBeInTheDocument();
     await expect.element(standard()).not.toBeInTheDocument();
   } finally {
@@ -194,7 +225,7 @@ it("does not offer a switch without the matching local bridge and permission", a
   vi.stubGlobal("desktopBridge", { openExternal: test.external });
   try {
     await using screen = await render(fixture(legacy));
-    await vault().click();
+    await advanced();
     await expect.element(enhanced()).not.toBeInTheDocument();
     await button("Done").click();
     vi.stubGlobal("desktopBridge", {
@@ -208,7 +239,7 @@ it("does not offer a switch without the matching local bridge and permission", a
       fixture({ protection: "keychain", credentialsHelper: true }),
     ]) {
       await screen.rerender(ineligible);
-      await vault().click();
+      await advanced();
       await expect.element(enhanced()).not.toBeInTheDocument();
       await button("Done").click();
     }
@@ -230,11 +261,11 @@ it("reviews a legacy vault before requesting a move and never restores during up
   const platform = mockMac();
   try {
     await using screen = await render(fixture(legacy));
-    await expect.element(screen.getByText(standardStatus)).toBeVisible();
-    await vault().click();
+    await expect.element(screen.getByText(encryptedStatus)).toBeVisible();
+    await advanced();
     await expect.element(standard()).toBeChecked();
     await expect.element(page.getByText(/Older versions and the CLI/)).not.toBeInTheDocument();
-    await expect.element(page.getByText(/A separate service unlocks/)).toBeVisible();
+    await expect.element(page.getByText(/Scient Credentials runs on your Mac/)).toBeVisible();
     await enhanced().click();
     await expect.element(page.getByText(/Older versions and the CLI/)).toBeVisible();
     await button("Cancel").click();
@@ -262,13 +293,13 @@ it("restores compatibility only on request and returns to the standard status", 
   const platform = mockMac();
   try {
     await using screen = await render(fixture(native, "remote"));
-    await vault().click();
+    await advanced();
     await expect.element(standard()).not.toBeInTheDocument();
     await screen.rerender(fixture({ ...native, credentialsHelper: false }));
-    await vault().click();
+    await advanced();
     await expect.element(standard()).not.toBeInTheDocument();
     await screen.rerender(fixture(native, "synthetic", false));
-    await vault().click();
+    await advanced();
     await expect.element(standard()).not.toBeInTheDocument();
     await screen.rerender(fixture({ ...native, developmentIdentity: true }));
     await expect.element(standard()).not.toBeInTheDocument();
@@ -286,9 +317,10 @@ it("restores compatibility only on request and returns to the standard status", 
     expect(restore).toHaveBeenCalledTimes(1);
     await expect.element(button("Continue")).toBeDisabled();
     await screen.rerender(fixture(legacy));
-    await expect.element(page.getByText(standardStatus)).toBeVisible();
+    await expect.element(page.getByText(encryptedStatus)).toBeVisible();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    await vault().click();
+    await advanced();
+    await expect.element(standard()).toBeChecked();
     await expect.element(enhanced()).toBeVisible();
     expect(move).not.toHaveBeenCalled();
   } finally {

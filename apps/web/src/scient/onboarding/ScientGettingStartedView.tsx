@@ -12,6 +12,7 @@ import { SidebarInset } from "../../components/ui/sidebar";
 import { ScientSymbol } from "../../components/ScientSymbol";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import type { ProviderInstanceEntry } from "../../providerInstances";
+import { AccessSetupButton } from "../accounts/AccessSetupButton";
 import { OnboardingSetupContext } from "./useOnboardingSignInQueue";
 import { useOnboardingBrowser } from "./OnboardingBrowser";
 import { OnboardingSignInContext } from "../providerConnection/onboardingSignIn";
@@ -299,13 +300,14 @@ function AgentChoices(
         />
       ) : null}
       {props.control}
-      {props.canContinue ? (
-        <div className="mt-1 flex justify-end">
-          <Button onClick={props.onContinue} size="sm" type="button">
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 empty:hidden">
+        <AccessSetupButton environmentId={props.environmentId} />
+        {props.canContinue && (
+          <Button className="ms-auto" onClick={props.onContinue} size="sm" type="button">
             <T>Continue</T>
           </Button>
-        </div>
-      ) : null}
+        )}
+      </div>
     </div>
   );
 }

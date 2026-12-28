@@ -390,16 +390,19 @@ export function BrowserImportDialog({
   environmentId,
   canWrite,
   snapshot,
+  setupBrowsers,
   onClose,
 }: {
   environmentId: EnvironmentId;
   canWrite: boolean;
   snapshot: AccountsSnapshot;
+  setupBrowsers?: ReadonlyArray<"chrome" | "safari">;
   onClose: () => void;
 }) {
   const messages = useMessages();
   const [sources, setSources] = useState<ReturnType<typeof mergeSourceProfiles>>([]);
-  const [passwords, setPasswords] = useState(true);
+  // Access setup asks for sign-ins only. Copying saved passwords is a separate choice.
+  const [passwords, setPasswords] = useState(!setupBrowsers);
   // Only the local desktop can read another browser's saved passwords.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const readPasswords =
@@ -473,7 +476,10 @@ export function BrowserImportDialog({
       previewBridge?.listBrowserImportSources() ?? [],
       window.desktopBridge?.accounts?.sourceProfiles().catch(() => []) ?? [],
     ]);
-    return mergeSourceProfiles(sources, details);
+    const merged = mergeSourceProfiles(sources, details);
+    return setupBrowsers
+      ? merged.filter((source) => setupBrowsers.some((id) => id === source.id))
+      : merged;
   };
   const permission = usePermissionStatus(
     async () => {

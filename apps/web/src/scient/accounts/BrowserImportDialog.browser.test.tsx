@@ -8,20 +8,31 @@ import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
 import type { BrowserImportSource } from "@t3tools/contracts/browserImport";
 import { render, stubGlobal } from "../../../test/render";
 import { BrowserImportDialog } from "./BrowserProfiles";
+import AccessSetup from "./AccessSetup";
 
 const state = vi.hoisted(() => ({
   sources: [] as BrowserImportSource[],
   importCookies: vi.fn(),
   toast: vi.fn(),
-  command: vi.fn(async () => ({ ok: true, value: { created: 2, updated: 1, skipped: 1 } })),
+  command: vi.fn(async (): Promise<{ ok: boolean; value?: unknown }> => ({
+    ok: true,
+    value: { created: 2, updated: 1, skipped: 1 },
+  })),
   intoMain: vi.fn(),
+  writable: true,
+  discover: vi.fn(),
 }));
 vi.mock("./mainFill", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./mainFill")>()),
   chromeSignInIntoMain: state.intoMain,
 }));
 vi.mock("~/components/preview/previewBridge", () => ({
-  previewBridge: { listBrowserImportSources: async () => state.sources },
+  previewBridge: {
+    listBrowserImportSources: async () => {
+      state.discover();
+      return state.sources;
+    },
+  },
 }));
 vi.mock("~/components/settings/IntegrationsSettings", () => ({
   importBrowserCookiesIntoTarget: state.importCookies,
@@ -37,6 +48,18 @@ vi.mock("~/components/ui/toast", async (importOriginal) => ({
 }));
 vi.mock("./useAccounts", () => ({
   useAccountCommand: () => state.command,
+  useAccounts: () => ({
+    canWrite: state.writable,
+    data: {
+      ...snapshot,
+      agentAccess: false,
+      stores: {
+        ...snapshot.stores,
+        scient: { protection: "keychain", credentialsHelper: true, usesHelper: true },
+        keychain: { available: true, platform: "macos" },
+      },
+    },
+  }),
   toastAccountFailure: () => undefined,
 }));
 const snapshot: AccountsSnapshot = {
@@ -52,6 +75,97 @@ const snapshot: AccountsSnapshot = {
     onePassword: { state: "not-connected" },
   },
 };
+const setupId = EnvironmentId.make(PRIMARY_LOCAL_ENVIRONMENT_ID);
+const setupButton = (name: string) => page.getByRole("button", { name, exact: true });
+
+it("keeps setup optional, read-only when restricted, and discards edits on skip", async () => {
+  const close = vi.fn();
+  state.command.mockClear();
+  state.discover.mockClear();
+  state.writable = false;
+  try {
+    await using screen = await render(<AccessSetup environmentId={setupId} onClose={close} />);
+    await expect.element(page.getByText("Read only on this device")).toBeVisible();
+    await expect.element(page.getByRole("switch")).not.toBeInTheDocument();
+    state.writable = true;
+    await screen.rerender(<AccessSetup environmentId={setupId} onClose={close} />);
+    const agents = page.getByRole("switch", { name: "Agent access" });
+    await expect.element(agents).not.toBeChecked();
+    await expect.element(setupButton("Set up selected access")).toBeDisabled();
+    await agents.click();
+    await page.getByRole("checkbox", { name: "Safari" }).click();
+    await expect.element(page.getByText(/Safari import requires/)).toBeVisible();
+    await setupButton("Skip for now").click();
+    expect(close).toHaveBeenCalledOnce();
+    expect(state.command).not.toHaveBeenCalled();
+    expect(state.discover).not.toHaveBeenCalled();
+  } finally {
+    state.writable = true;
+  }
+});
+
+it("checks the vault separately and only applies a requested agent change", async () => {
+  const close = vi.fn();
+  state.command
+    .mockClear()
+    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValueOnce({ ok: false });
+  state.discover.mockClear();
+  await using _screen = await render(<AccessSetup environmentId={setupId} onClose={close} />);
+  await setupButton("Check access").click();
+  await expect.element(page.getByText(/Couldn’t verify access/)).toBeVisible();
+  expect(state.command).toHaveBeenCalledWith({ omitExternalIdentities: true, verifyVault: true });
+  await page.getByRole("switch", { name: "Agent access" }).click();
+  await setupButton("Set up selected access").click();
+  expect(close).not.toHaveBeenCalled();
+  await setupButton("Set up selected access").click();
+  expect(state.command).toHaveBeenLastCalledWith({ enabled: true });
+  expect(close).toHaveBeenCalledOnce();
+  expect(state.discover).not.toHaveBeenCalled();
+});
+
+it("reviews only selected browsers, without importing sign-ins or opting into passwords", async () => {
+  const close = vi.fn();
+  const passwords = vi.fn();
+  state.sources = [
+    {
+      id: "chrome",
+      name: "Chrome",
+      profiles: [{ name: "Home", directory: "Default", cookieCount: 9 }],
+    },
+    { id: "safari", name: "Safari", profiles: [], unavailable: "needsFullDiskAccess" },
+    { id: "firefox", name: "Firefox", profiles: [{ name: "Work", directory: "Other" }] },
+  ];
+  state.command.mockClear();
+  state.importCookies.mockClear();
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentBootstraps: () => [],
+    getClientPlatform: () => "darwin",
+    accounts: {
+      sourceProfiles: async () => [
+        { sourceId: "chrome", directory: "Default", name: "Home", passwordCount: 5 },
+      ],
+      importBrowserPasswords: passwords,
+    },
+  });
+  await using _screen = await render(<AccessSetup environmentId={setupId} onClose={close} />);
+  await page.getByRole("checkbox", { name: "Chrome" }).click();
+  await expect.element(page.getByText(/For Chrome, Always Allow/)).toBeVisible();
+  await setupButton("Set up selected access").click();
+  const home = page.getByRole("checkbox", { name: "Home · Chrome" });
+  await expect.element(home).not.toBeChecked();
+  await expect.element(page.getByText("Safari")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Work")).not.toBeInTheDocument();
+  await home.click();
+  await expect
+    .element(page.getByRole("checkbox", { name: "Also import saved passwords (5)" }))
+    .not.toBeChecked();
+  await setupButton("Cancel").click();
+  expect(close).toHaveBeenCalledOnce();
+  expect(state.command).not.toHaveBeenCalled();
+  expect(state.importCookies).not.toHaveBeenCalled();
+  expect(passwords).not.toHaveBeenCalled();
+});
 it("lists running-browser metadata, imports the selection only after quit and recheck, and says what it brought", async () => {
   state.sources = [
     { id: "chrome", name: "Chrome", profiles: [], unavailable: "browserRunning" },

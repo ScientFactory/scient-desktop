@@ -1684,6 +1684,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "accounts-password-stores",
     searchTerms: [
       "password stores",
+      msg("Set up access"),
       "vault",
       "protection",
       "Scient Credentials",

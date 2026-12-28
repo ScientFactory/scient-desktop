@@ -21,6 +21,7 @@ import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
 import { accountsState } from "./accountsState";
 import { StoreTitle } from "./StoreTitle";
 import { useAccountCommand } from "./useAccounts";
+import { useVaultCheck, VaultCheckResult } from "./VaultAccess";
 
 type VaultProps = {
   environmentId: EnvironmentId;
@@ -37,9 +38,7 @@ export function ScientVault(props: VaultProps) {
       ? store.developmentIdentity
         ? gt`Development copy · private file`
         : gt`Encryption key in a local file`
-      : store.usesHelper
-        ? gt`Built-in · Enhanced protection`
-        : gt`Built-in · Standard protection`;
+      : gt`Built-in · Encrypted`;
   return (
     <>
       <SettingsRow
@@ -77,10 +76,8 @@ function VaultDialog({
   const accounts =
     localMac && canWrite && store.credentialsHelper ? window.desktopBridge?.accounts : undefined;
   const moveFile = useAccountCommand(accountsState.moveVaultToKeychain, environmentId);
-  const read = useAccountCommand(accountsState.readSnapshot, environmentId);
-  const [test, setTest] = useState<"idle" | "checking" | "passed" | "failed">("idle");
+  const { status, check, checking } = useVaultCheck(environmentId, store);
   const keychain = store.protection === "keychain";
-  const [fresh, setFresh] = useState<typeof store.keychainCheck>();
   const [moving, setMoving] = useState(false);
   const current = keychain ? (store.usesHelper ? "enhanced" : "standard") : "file";
   const [choice, setChoice] = useState<"enhanced" | "standard" | "file">(current);
@@ -100,7 +97,7 @@ function VaultDialog({
       ? choice
       : current;
   const apply = selected !== current;
-  const busy = moving || test === "checking";
+  const busy = moving || checking;
   const switchVault = async () => {
     setMoving(true);
     try {
@@ -120,22 +117,6 @@ function VaultDialog({
       });
     }
   };
-  const check = async () => {
-    setFresh(undefined);
-    setTest("checking");
-    const result = await read({ omitExternalIdentities: true, verifyVault: true });
-    const checked = result.ok ? result.value.stores.scient : undefined;
-    if (checked?.usesHelper && checked.verified && checked.protection === store.protection)
-      setFresh(checked.keychainCheck);
-    setTest(
-      checked?.verified &&
-        checked.usesHelper === store.usesHelper &&
-        checked.protection === store.protection &&
-        checked.credentialsHelper === store.credentialsHelper
-        ? "passed"
-        : "failed",
-    );
-  };
   return (
     <Dialog
       open
@@ -154,140 +135,149 @@ function VaultDialog({
             <p>
               <T>Scient encrypts the passwords and API keys you save here.</T>
             </p>
-            <div className="grid gap-3">
-              <h3 className="font-medium">{gt`Protection`}</h3>
-              <RadioGroup
-                aria-label={gt`Protection`}
-                value={selected}
-                disabled={busy || !(enhance || restore || canMoveFile)}
-                onValueChange={(value) => {
-                  if (value === "file" || value === "standard" || value === "enhanced")
-                    setChoice(value);
-                }}
-              >
-                {(store.usesHelper || enhance) && (
-                  <label className="flex items-start gap-3">
-                    <Radio value="enhanced" />
-                    <span className="grid gap-1">
-                      <span className="font-medium">
-                        <T>Enhanced</T>{" "}
-                        <span className="text-xs font-normal text-muted-foreground">
-                          {" "}
-                          · <T>Recommended</T>
-                        </span>
-                      </span>
-                      <span className="text-muted-foreground">
-                        <T>
-                          A separate service unlocks saved items without giving Scient the vault
-                          key.
-                        </T>
-                      </span>
-                    </span>
-                  </label>
-                )}
-                {(current === "standard" || restore || canMoveFile) && (
-                  <label className="flex items-start gap-3">
-                    <Radio value="standard" />
-                    <span className="grid gap-1">
-                      <span className="font-medium">
-                        <T>Standard</T>
-                      </span>
-                      <span className="text-muted-foreground">
-                        <T>Scient reads the vault key directly from the system keychain.</T>
-                      </span>
-                    </span>
-                  </label>
-                )}
-                {!keychain && (
-                  <label className="flex items-start gap-3">
-                    <Radio value="file" />
-                    <span className="grid gap-1">
-                      <span className="font-medium">
-                        <T>Local file</T>
-                      </span>
-                      <span className="text-muted-foreground">
-                        {store.developmentIdentity ? (
-                          <T>
-                            This development copy keeps its key in a private file. Anyone with both
-                            files can read your saved passwords.
-                          </T>
-                        ) : (
-                          <T>
-                            This vault uses a private file. Testing it won’t request Keychain
-                            access.
-                          </T>
-                        )}
-                      </span>
-                    </span>
-                  </label>
-                )}
-              </RadioGroup>
-            </div>
-            {apply && (
-              <p role="status">
-                {selected === "enhanced" ? (
-                  <T>
-                    Scient will restart. Older versions and the CLI can’t open this vault with
-                    enhanced protection.
-                  </T>
-                ) : keychain ? (
-                  <T>Scient will restart. Previous Keychain permissions may apply again.</T>
-                ) : (
-                  <T>
-                    Scient will move the key to the system keychain and remove the local key file.
-                  </T>
-                )}
-              </p>
-            )}
+            <dl className="grid gap-2">
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">
+                  <T>Vault access</T>
+                </dt>
+                <dd>
+                  {status === "idle" ? (
+                    <T>Not checked</T>
+                  ) : status === "checking" ? (
+                    <T>Checking…</T>
+                  ) : status === "unverified" ? (
+                    <T>Not verified</T>
+                  ) : (
+                    <T>Open</T>
+                  )}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">
+                  <T>Agent access</T>
+                </dt>
+                <dd>{snapshot.agentAccess ? <T>Enabled</T> : <T>Off</T>}</dd>
+              </div>
+            </dl>
+            {!apply && <VaultCheckResult status={status} />}
             {store.moveFailed && (
               <p role="alert">
                 <T>The move did not finish. Your original vault is still in use.</T>
               </p>
             )}
-            {keychain && mac && (
-              <details className="text-muted-foreground">
-                <summary className="cursor-pointer">
-                  <T>Advanced</T>
-                </summary>
-                <div className="mt-2 grid justify-items-start gap-2">
-                  <p>
-                    {store.usesHelper ? (
+            <details
+              onToggle={(event) => {
+                if (!event.currentTarget.open) setChoice(current);
+              }}
+            >
+              <summary className="cursor-pointer text-muted-foreground">
+                <T>Advanced</T>
+              </summary>
+              <div className="mt-3 grid gap-3">
+                <h3 className="font-medium">{gt`Protection`}</h3>
+                <RadioGroup
+                  aria-label={gt`Protection`}
+                  value={selected}
+                  disabled={busy || !(enhance || restore || canMoveFile)}
+                  onValueChange={(value) => {
+                    if (value === "file" || value === "standard" || value === "enhanced")
+                      setChoice(value);
+                  }}
+                >
+                  {(store.usesHelper || enhance) && (
+                    <label className="flex items-start gap-3">
+                      <Radio value="enhanced" />
+                      <span className="grid gap-1">
+                        <span className="font-medium">
+                          <T>Enhanced</T>{" "}
+                          <span className="text-xs font-normal text-muted-foreground">
+                            {" "}
+                            · <T>Recommended</T>
+                          </span>
+                        </span>
+                        <span className="text-muted-foreground">
+                          <T>
+                            Scient Credentials runs on your Mac. It unlocks saved items without
+                            sharing the vault key with the main app.
+                          </T>
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                  {(current === "standard" || restore || canMoveFile) && (
+                    <label className="flex items-start gap-3">
+                      <Radio value="standard" />
+                      <span className="grid gap-1">
+                        <span className="font-medium">
+                          <T>Standard</T>
+                        </span>
+                        <span className="text-muted-foreground">
+                          <T>Scient reads the vault key directly from the system keychain.</T>
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                  {!keychain && (
+                    <label className="flex items-start gap-3">
+                      <Radio value="file" />
+                      <span className="grid gap-1">
+                        <span className="font-medium">
+                          <T>Local file</T>
+                        </span>
+                        <span className="text-muted-foreground">
+                          {store.developmentIdentity ? (
+                            <T>
+                              This development copy keeps its key in a private file. Anyone with
+                              both files can read your saved passwords.
+                            </T>
+                          ) : (
+                            <T>
+                              This vault uses a private file. Testing it won’t request Keychain
+                              access.
+                            </T>
+                          )}
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                </RadioGroup>
+                {apply && (
+                  <p role="status">
+                    {selected === "enhanced" ? (
                       <T>
-                        To revoke access, quit Scient and remove Scient Credentials from the item’s
-                        Access Control in Keychain Access. Keep the key.
+                        Scient will restart. Older versions and the CLI can’t open this vault with
+                        enhanced protection.
                       </T>
+                    ) : keychain ? (
+                      <T>Scient will restart. Previous Keychain permissions may apply again.</T>
                     ) : (
                       <T>
-                        To revoke access, quit Scient. In Keychain Access, open Scient Accounts and
-                        remove the app from Access Control. Keep the key.
+                        Scient will move the key to the system keychain and remove the local key
+                        file.
                       </T>
                     )}
                   </p>
-                  {localMac && <OpenKeychainAccess />}
-                </div>
-              </details>
-            )}
-            {store.credentialsHelper !== undefined && test !== "idle" && !apply && (
-              <div role="status">
-                {test === "passed" ? (
-                  fresh === "verified" ? (
-                    <T>The vault is open. Keychain allowed a fresh read without prompting.</T>
-                  ) : fresh === "interaction" ? (
-                    <T>The vault is open. Keychain needs approval for a new session.</T>
-                  ) : fresh === "missing" ? (
-                    <T>The vault is open, but its Keychain item is missing.</T>
-                  ) : fresh ? (
-                    <T>The vault is open, but Keychain access could not be verified.</T>
-                  ) : (
-                    <T>Verified access to the open vault.</T>
-                  )
-                ) : test === "failed" ? (
-                  <T>Couldn’t verify access. Reopen Scient and try again.</T>
-                ) : (
-                  <T>Checking…</T>
+                )}
+                {keychain && mac && !apply && (
+                  <div className="grid justify-items-start gap-2 text-xs text-muted-foreground">
+                    <p>
+                      {store.usesHelper ? (
+                        <T>
+                          To revoke access, quit Scient and remove Scient Credentials from the
+                          item’s Access Control in Keychain Access. Keep the key.
+                        </T>
+                      ) : (
+                        <T>
+                          To revoke access, quit Scient. In Keychain Access, open Scient Accounts
+                          and remove the app from Access Control. Keep the key.
+                        </T>
+                      )}
+                    </p>
+                    {localMac && <OpenKeychainAccess />}
+                  </div>
                 )}
               </div>
-            )}
+            </details>
           </div>
         </DialogPanel>
         <DialogFooter>
@@ -308,7 +298,7 @@ function VaultDialog({
             <>
               {store.credentialsHelper !== undefined && (
                 <Button variant="outline" disabled={busy} onClick={check}>
-                  {test === "checking" ? <T>Checking…</T> : <T>Check access</T>}
+                  {checking ? <T>Checking…</T> : <T>Check access</T>}
                 </Button>
               )}
               <Button disabled={moving} onClick={onClose}>
