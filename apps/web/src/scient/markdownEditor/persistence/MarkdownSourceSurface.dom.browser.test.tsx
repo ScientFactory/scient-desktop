@@ -1165,6 +1165,7 @@ describe("Markdown source persistence integration", () => {
       truncated: false,
     })!;
     fixture.cleanup.defer(() => lease.release());
+    const sessionEdit = vi.fn();
     const show = () =>
       fixture.root0.rerender(
         <MarkdownSourceSurface
@@ -1175,7 +1176,7 @@ describe("Markdown source persistence integration", () => {
           revealRequestId={0}
           wordWrap={false}
           onPostRender={() => {}}
-          {...(shared ? { onSessionEdit: () => {}, isReplaying: () => false } : {})}
+          {...(shared ? { onSessionEdit: sessionEdit, isReplaying: () => false } : {})}
         />,
       );
     await show();
@@ -1184,6 +1185,7 @@ describe("Markdown source persistence integration", () => {
     await userEvent.click(textbox, { position: { x: 300, y: 5 } });
     return {
       show,
+      sessionEdit,
       draft: () => lease.getSnapshot().draftSource,
       save: () =>
         act(async () => {
@@ -1245,20 +1247,37 @@ describe("Markdown source persistence integration", () => {
     expect(tex.draft()).toBe("A\nBXYC\r\n");
   });
 
-  // regression: an edit from Visual reloaded Source and dropped the text being composed
-  it("keeps the text being composed when another view edits the document", async () => {
+  // regression: text composed while the document changed was put at a guessed place
+  it("refuses text composed while another view edits the document", async () => {
     await using _fixture = _createFixture();
     const tex = await openSource(_fixture, "First line.\n\nLast line.\n", true);
     const input = cdp() as { send(method: string, options: object): Promise<unknown> };
     const composing = { text: "ni", selectionStart: 2, selectionEnd: 2 };
     await input.send("Input.imeSetComposition", composing);
-    await tex.elsewhere("Added.\n\nFirst line. MORE\n\nLast line.\n");
+    const newer = "Added.\n\nFirst line. MORE\n\nLast line.\n";
+    await tex.elsewhere(newer);
+    tex.sessionEdit.mockClear();
     await input.send("Input.imeSetComposition", { ...composing, text: "nih" });
     await input.send("Input.insertText", { text: "你" });
-    await expect.poll(tex.draft).toBe("Added.\n\nFirst line. MORE你\n\nLast line.\n");
-    await expect.poll(tex.shown).toContain("First line. MORE你");
+    await expect.poll(tex.shown).toContain("First line. MORE");
+    expect(tex.shown()).not.toContain("你");
+    expect(tex.draft()).toBe(newer);
+    expect(tex.sessionEdit).not.toHaveBeenCalled();
     await userEvent.keyboard("!");
-    expect(tex.draft()).toBe("Added.\n\nFirst line. MORE你!\n\nLast line.\n");
+    expect(tex.draft()).toBe("Added.\n\nFirst line. MORE!\n\nLast line.\n");
+  });
+
+  it("keeps the text being composed when only the line endings change", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openSource(_fixture, "First line.\n\nLast line.\n", true);
+    const input = cdp() as { send(method: string, options: object): Promise<unknown> };
+    const composing = { text: "ni", selectionStart: 2, selectionEnd: 2 };
+    await input.send("Input.imeSetComposition", composing);
+    await tex.elsewhere(tex.draft().replaceAll("\n", "\r\n"));
+    await input.send("Input.insertText", { text: "你" });
+    await expect.poll(tex.draft).toBe("First line.你\r\n\r\nLast line.\r\n");
+    await userEvent.keyboard("!");
+    expect(tex.draft()).toBe("First line.你!\r\n\r\nLast line.\r\n");
   });
 
   // regression: undo that no longer fits the file locked Source, which has no other view to edit in

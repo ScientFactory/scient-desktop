@@ -1,13 +1,12 @@
 import {
-  diffSourceLines,
   DocumentSourcePatchError,
-  mapSourceOffset,
+  normalizedEditsFromSourcePatches,
   normalizeSourceLineBreaks,
   sourcePatchesFromNormalizedEdits,
   type DocumentChangeOptions,
   type DocumentSelection,
   type DocumentSourcePatch,
-  type SourceText,
+  SourceText,
 } from "@scientfactory/scient-document";
 
 /**
@@ -85,23 +84,22 @@ export function sourceOffsetOfPierrePosition(
 }
 
 /**
- * Edits planned on `shown`, moved to where they belong in the newer `current`. An insertion always
- * finds a place, after text added at the same point; a replaced range that changed is kept.
+ * Edits planned on `shown`, for the newer `current`. Null when more than its line endings changed:
+ * where the text belongs is then not known.
  */
 export function carrySourcePatches(
   patches: ReadonlyArray<DocumentSourcePatch>,
   shown: string,
   current: string,
-): ReadonlyArray<DocumentSourcePatch> {
-  const newer = diffSourceLines(shown, current);
-  return patches.map(({ start, end, replacement }) => {
-    const from = mapSourceOffset(newer, start);
-    const to = start === end ? from : mapSourceOffset(newer, end, -1);
-    if (current.slice(from, to) === shown.slice(start, end))
-      return { start: from, end: to, replacement };
-    const after = mapSourceOffset(newer, end);
-    return { start: after, end: after, replacement };
-  });
+): ReadonlyArray<DocumentSourcePatch> | null {
+  if (normalizeSourceLineBreaks(shown) !== normalizeSourceLineBreaks(current)) return null;
+  return sourcePatchesFromNormalizedEdits(
+    SourceText.from(current),
+    normalizedEditsFromSourcePatches(
+      SourceText.from(shown),
+      patches.map((patch) => ({ ...patch, removed: shown.slice(patch.start, patch.end) })),
+    ),
+  );
 }
 
 /**

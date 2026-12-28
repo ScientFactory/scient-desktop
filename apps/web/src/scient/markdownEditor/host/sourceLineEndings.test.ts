@@ -50,17 +50,11 @@ describe("Pierre source changes", () => {
     ).toBeNull();
   });
 
-  it("carries an edit of the shown text into a newer one", () => {
-    const carry = (start: number, end: number, replacement: string, newer: string) =>
-      applyDocumentSourcePatches(
-        newer,
-        carrySourcePatches([{ start, end, replacement }], "one two", newer),
-      );
-    expect(carry(7, 7, "!", "zero one two")).toBe("zero one two!");
-    expect(carry(7, 7, "!", "one two three")).toBe("one two three!");
-    expect(carry(4, 7, "2", "one, two")).toBe("one, 2");
-    // The words it replaced are no longer there: both texts stay.
-    expect(carry(4, 7, "2", "one six")).toBe("one six2");
+  it("carries an edit to a source that differs only in line endings", () => {
+    const patches = [{ start: 4, end: 6, replacement: "\nX" }];
+    const carried = carrySourcePatches(patches, "a\nb\ncd", "a\r\nb\r\ncd")!;
+    expect(applyDocumentSourcePatches("a\r\nb\r\ncd", carried)).toBe("a\r\nb\r\n\r\nX");
+    expect(carrySourcePatches(patches, "a\nb\ncd", "a\nb\ncd more")).toBeNull();
   });
 
   it("writes Pierre's text with its one line ending", () => {
