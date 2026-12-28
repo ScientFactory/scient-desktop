@@ -168,6 +168,15 @@ export function RecordingView({
   const part = parts.find(({ id }) => id === partId) ?? parts[0]!;
   const partIndex = parts.indexOf(part);
   const partRevisions = revisions.filter(({ job }) => job.source === part.source);
+  // A saved version must identify its engine even after the account is disconnected.
+  const versionEngine = ({ job, modelName }: RecordingStatus) => {
+    if (modelName || job.transcriptOnly) return modelName;
+    const { engine, model } = job.settings;
+    if (engine === "chatgpt") {
+      return model === "chatgpt" ? `${gt`ChatGPT`} · ${gt`Transcribe`}` : model;
+    }
+    return model;
+  };
   const completed = partRevisions.filter(({ state }) => state.stage === "completed");
   const [chosen, setChosen] = useState<{ partId: string; id: string } | undefined>(
     match ? { partId, id: match.version } : undefined,
@@ -876,7 +885,7 @@ export function RecordingView({
                 <dd className="break-all">{fileName(part.source)}</dd>
                 <dt className="text-muted-foreground">{gt`Engine`}</dt>
                 <dd className="break-all">
-                  {current.modelName ??
+                  {versionEngine(current) ??
                     `${current.job.settings.engine} · ${current.job.settings.model}`}
                 </dd>
                 <dt className="text-muted-foreground">{gt`Language`}</dt>
@@ -1197,7 +1206,7 @@ export function RecordingView({
                     label: [
                       gt`Version ${{ number: completed.length - index }}`,
                       item.created ? formatVersionTime.format(item.created) : undefined,
-                      item.modelName,
+                      versionEngine(item),
                     ]
                       .filter(Boolean)
                       .join(" · "),
