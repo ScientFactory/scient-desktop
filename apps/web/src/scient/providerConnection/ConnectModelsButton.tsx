@@ -1,6 +1,7 @@
 import { T, useGT } from "gt-react";
 import { lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { PlugIcon } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import {

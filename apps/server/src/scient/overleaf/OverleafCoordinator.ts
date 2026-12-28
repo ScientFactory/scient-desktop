@@ -9,7 +9,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { ScientOverleafDiffResult } from "@t3tools/contracts";
+import type { ScientOverleafDiffResult } from "@t3tools/contracts/scientOverleaf";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

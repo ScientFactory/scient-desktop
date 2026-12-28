@@ -1,6 +1,7 @@
 import { it, expect } from "@effect/vitest";
-import { AccountId, AccountsError } from "@t3tools/contracts";
-import { Effect, Redacted } from "effect";
+import { AccountId, AccountsError } from "@t3tools/contracts/scient/accounts";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
   makeHarness,
   memoryStore,

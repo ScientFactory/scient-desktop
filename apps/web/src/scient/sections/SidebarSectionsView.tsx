@@ -28,11 +28,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  type EnvironmentMachineKind,
-  type ScopedThreadRef,
-  ThreadSectionId,
-} from "@t3tools/contracts";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, EllipsisIcon, PlusIcon, SquarePenIcon } from "lucide-react";
 import {

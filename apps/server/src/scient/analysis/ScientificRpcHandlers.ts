@@ -5,7 +5,7 @@
  *
  * @module ScientificRpcHandlers
  */
-import { WS_METHODS, WsRepositoryRpcGroup, WsScientificRpcGroup } from "@t3tools/contracts";
+import { WS_METHODS, WsRepositoryRpcGroup, WsScientificRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -126,7 +126,11 @@ export const makeScientificRpcHandlers = ({
         computeGateway.cancelManagedRuntime(input),
       ),
     [WS_METHODS.computeAddPythonLibrary]: (input) =>
-      computeRpc(WS_METHODS.computeAddPythonLibrary, computeGateway.addPythonLibrary(input)),
+      computeRpc(
+        WS_METHODS.computeAddPythonLibrary,
+        // The app needs only success; what was installed is for agents.
+        computeGateway.addPythonLibrary(input).pipe(Effect.asVoid),
+      ),
     [WS_METHODS.computeStartSession]: (input) =>
       computeRpc(WS_METHODS.computeStartSession, computeGateway.startSession(input)),
     [WS_METHODS.computeListSessions]: (input) =>

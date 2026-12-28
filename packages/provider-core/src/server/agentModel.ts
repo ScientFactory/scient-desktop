@@ -1,4 +1,4 @@
-import type { ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 
 /**
  * Pure model-name plumbing for providers that identify models as

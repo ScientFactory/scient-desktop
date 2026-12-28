@@ -1,6 +1,6 @@
-import type { AnalysisRunSummary } from "@t3tools/contracts";
+import type { AnalysisRunSummary } from "@t3tools/contracts/scientAnalysis";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

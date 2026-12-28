@@ -2,12 +2,11 @@ import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react";
 import {
   BROWSER_PROFILE_MAX_COUNT,
   resolveBrowserProfiles,
-  type AccountHandoff,
-  type AccountSignInLinkResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { AccountHandoff, AccountSignInLinkResult } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { T, useGT } from "gt-react";
 import { useContext, useState } from "react";
 

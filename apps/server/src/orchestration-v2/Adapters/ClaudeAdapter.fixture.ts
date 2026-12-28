@@ -1,16 +1,18 @@
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import {
-  ClaudeSettings,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderThread,
   ProjectId,
-  ProviderInstanceId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import {

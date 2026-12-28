@@ -1,6 +1,6 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
-import type { ScientLatexToolchainReport } from "@t3tools/contracts";
+import type { ScientLatexToolchainReport } from "@t3tools/contracts/scientLatex";
 
 import {
   declaredLatexCompiler,

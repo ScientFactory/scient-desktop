@@ -6,8 +6,11 @@
  */
 import * as NodeCrypto from "node:crypto";
 
-import type { ScientPandocInstallState, ScientPandocToolStatus } from "@t3tools/contracts";
-import { ScientPandocInstallFailureReason } from "@t3tools/contracts";
+import type {
+  ScientPandocInstallState,
+  ScientPandocToolStatus,
+} from "@t3tools/contracts/scientPandoc";
+import { ScientPandocInstallFailureReason } from "@t3tools/contracts/scientPandoc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

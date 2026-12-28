@@ -595,7 +595,7 @@ settles earlier sends, lists and restores kept copies, and undoes an accepted se
   empty one, is used exactly as given. The rule is judged again at every
   capture and never remembered: build leftovers, hidden files (any path
   segment starting with `.`, the file's own name included), Scient's own
-  `AGENTS.md` and `PROJECT.md` (under any letter case or Unicode spelling,
+  `AGENTS.md`, `PROJECT.md`, `PROGRESS.md` and `MEMORY.md` (under any letter case or Unicode spelling,
   compared by collision key) when the linked folder is the checkout's top,
   and files over 50,000,000 bytes. A file too large is never read, not even a
   prefix: the opened file's type and size are checked again before its first

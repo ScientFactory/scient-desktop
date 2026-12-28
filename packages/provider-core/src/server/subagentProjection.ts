@@ -3,8 +3,14 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type {
   EventId,
   MessageId,
-  ModelSelection,
   NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
   OrchestrationV2AppThread,
   OrchestrationV2Actor,
   OrchestrationV2ConversationMessage,
@@ -14,12 +20,8 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 // SCIENT-FORK:START derived-thread-fields
 import { SCIENT_DERIVED_THREAD_RESETS } from "./scientDerivedThread.ts";
 // SCIENT-FORK:END
@@ -29,7 +31,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
-import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
+import {
+  isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
+} from "@t3tools/contracts/orchestrationV2";
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -109,6 +114,7 @@ export function makeSubagentChildThread(input: {
     autoSettleDisabledAt: null,
     // A guest link belongs to the thread it was made for.
     guestShare: null,
+    lastResultAt: null,
     lastVisitedAt: null,
     deletedAt: null,
   };
@@ -241,7 +247,12 @@ export function subagentStopNotice(
       OrchestrationV2TurnItem,
       { readonly type: "system_notice" | "run_interrupt_result" }
     > =>
-      ids.includes(item.id) &&
+      (ids.includes(item.id) ||
+        // The adapter raises a blocked call's notice to a warning when the run ends on it.
+        (run.permissionDenied === true &&
+          item.runId === run.id &&
+          item.type === "system_notice" &&
+          item.level === "warning")) &&
       item.status !== "cancelled" &&
       (item.type === "system_notice" || item.type === "run_interrupt_result"),
   );

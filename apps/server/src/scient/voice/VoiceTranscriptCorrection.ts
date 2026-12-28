@@ -1,10 +1,10 @@
+import { isProviderAvailable } from "@t3tools/contracts/server";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  isProviderAvailable,
-  ProviderDriverKind,
   type VoiceTranscriptionLanguage,
   VoiceTranscriptCorrectionError,
   type VoiceTranscriptCorrectionResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voice";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

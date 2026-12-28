@@ -3,7 +3,8 @@
  * answer, and the repository web URL with the commit file mentions link to.
  */
 import type { SnapshotSidecar } from "@scientfactory/scient-cloud/api";
-import type { ConversationSnapshotV1, ThreadId } from "@t3tools/contracts";
+import type { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

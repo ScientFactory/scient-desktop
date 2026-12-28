@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Content identities and owner PIDs guard private preview state.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
-import type { ScientLatexArtworkResult } from "@t3tools/contracts";
+import type { ScientLatexArtworkResult } from "@t3tools/contracts/scientLatex";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

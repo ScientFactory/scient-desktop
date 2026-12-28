@@ -1,7 +1,9 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, type WhatsAppLinkState, type WhatsAppStatus } from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppLinkState, WhatsAppStatus } from "@t3tools/contracts/scient/whatsapp";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

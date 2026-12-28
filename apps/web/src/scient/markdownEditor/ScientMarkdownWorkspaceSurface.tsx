@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -13,7 +13,8 @@ import {
 
 import type { MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
-import type { FileCitation, LocalApi } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
+import type { LocalApi } from "@t3tools/contracts/ipc";
 import { MarkdownCitationActions } from "./MarkdownCitationActions";
 import type { MarkdownCitationSource, MarkdownCiteHandler } from "./markdownCitation";
 import { MarkdownResults, type MarkdownResultsHandle } from "../results/MarkdownResults";

@@ -3,7 +3,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 // SCIENT-FORK:START — keep the computer awake until a thread is done.
 import { handleKeepAwakeMenuAction, readKeepAwakeChosen } from "../scient/keepAwake/threadChoice";
 // SCIENT-FORK:END
@@ -23,7 +24,7 @@ import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
 import { draftEnvironmentsSettledAtom } from "~/scient/drafts/draftEnvironmentsSettled";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import {
   DndContext,
@@ -51,6 +52,7 @@ import {
 import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
+  filterVisibleThreadListThreads,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
@@ -67,6 +69,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
   pinnedThreadsByGroup,
+  threadGroupDestinations,
   threadGroupPinTargets,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
@@ -90,13 +93,11 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  type ContextMenuSource,
-  type ScopedThreadRef,
-  type ThreadGroup,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
 
@@ -141,7 +142,6 @@ import { scientHostedThreadOrigin } from "@t3tools/shared/scientThreadLinks";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
-  isSubfolderOfRepositoryGroup,
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -194,6 +194,7 @@ import {
   useQuietThreadShells,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
+import { usePagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
@@ -248,8 +249,6 @@ import {
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
-  planSidebarGroupMove,
-  threadGroupDestinations,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
@@ -327,7 +326,10 @@ import {
 import { useSidebarSections } from "../scient/sections/useSidebarSections";
 import { useWhatsAppSidebar, WhatsAppSidebarView } from "../scient/extensions/WhatsAppSidebar";
 import {
+  planStatusGroupMove,
   planStatusThreadDrop,
+  savedStatusOrders,
+  statusDropPlacements,
   statusDropOrderReleased,
 } from "../scient/sidebar/statusAutomaticPlacement";
 import { useStatusAutomaticPlacement } from "../scient/sidebar/useStatusAutomaticPlacement";
@@ -385,6 +387,9 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { ListFilterIcon, XIcon } from "lucide-react";
+import { projectDisplayNamesByKey } from "@t3tools/client-runtime/state/project-grouping";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -970,10 +975,11 @@ function sidebarSectionsOrder(input: {
 // SCIENT-FORK:END
 
 // SCIENT-FORK:START — status placement moves single threads, so a thread group's members gather
-// again at the highest one. A hook, so the sidebar reads the regrouped list as a frozen value.
+// again at the highest one, above ungrouped threads as in the default order. A hook, so the
+// sidebar reads the regrouped list as a frozen value.
 function useGroupedStatusPlacement(input: Parameters<typeof useStatusAutomaticPlacement>[0]) {
   const placement = useStatusAutomaticPlacement(input);
-  return { ...placement, activeThreads: adjacentGroupMembers(placement.activeThreads) };
+  return { ...placement, activeThreads: adjacentGroupMembers(placement.activeThreads, true) };
 }
 // SCIENT-FORK:END
 
@@ -1074,19 +1080,13 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
-  const projectDisplayNameByKey = new Map(
-    projectGroups.flatMap((group) =>
-      group.memberProjectRefs.map((ref) => {
-        const key = `${ref.environmentId}:${ref.projectId}` as const;
-        const project = projectByKey.get(key);
-        return [
-          key,
-          project && isSubfolderOfRepositoryGroup(group.projectKey, project)
-            ? project.title
-            : group.displayName,
-        ] as const;
-      }),
-    ),
+  const projectDisplayNameByKey = projectDisplayNamesByKey(
+    projects,
+    projectGroups.map((group) => ({
+      key: group.projectKey,
+      label: group.displayName,
+      memberProjectRefs: group.memberProjectRefs,
+    })),
   );
   return {
     environments,
@@ -1283,6 +1283,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const clearSearchHistoryRef = useRef<HTMLButtonElement>(null);
+  const projectScopeTriggerRef = useRef<HTMLButtonElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
@@ -1354,6 +1355,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
+  const pagePanelRef = usePagePanelRef();
+  const shortcutPanelRef = routeThreadRef ?? pagePanelRef;
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
@@ -1366,27 +1369,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
-  // SCIENT-FORK:START — the Favorites row lists starred threads beside the chosen projects.
-  const { favorites: chosenFavoritesScope, projectKeys: persistedProjectOnlyScopeKeys } =
-    splitFavoritesScope(persistedProjectScopeKeys);
-  const favoriteThreadKeys = useFavoriteThreadKeys();
-  // SCIENT-FORK:END
-  const {
-    projectScopeKeys: chosenProjectScopeKeys,
-    projectGroups: chosenProjectGroups,
-    scopedProjectKeys: chosenProjectOnlyScopeKeys,
-  } = resolveSidebarProjectScope({
-    groups: projectGroups,
-    keys: persistedProjectOnlyScopeKeys,
-    settings: projectGroupingSettings,
-    canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
-  });
-  // SCIENT-FORK:START — Favorites alone lists no project's threads but the starred ones.
-  const chosenScopeProjectKeys = chosenFavoritesScope
-    ? (chosenProjectOnlyScopeKeys ?? EMPTY_SCOPE_KEYS)
-    : chosenProjectOnlyScopeKeys;
-  const chosenScopeThreadKeys = chosenFavoritesScope ? favoriteThreadKeys : null;
-  // SCIENT-FORK:END
+  const favoriteThreadKeys = useFavoriteThreadKeys(); // SCIENT-FORK
+  const resolveProjectScope = (scopeKeys: readonly string[]) => {
+    // SCIENT-FORK:START — the Favorites row lists starred threads beside the chosen projects.
+    const { favorites, projectKeys: keys } = splitFavoritesScope(scopeKeys);
+    // SCIENT-FORK:END
+    const scope = resolveSidebarProjectScope({
+      groups: projectGroups,
+      keys,
+      settings: projectGroupingSettings,
+      canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
+    });
+    // SCIENT-FORK:START — Favorites alone lists no project's threads but the starred ones.
+    return {
+      ...scope,
+      favorites,
+      scopedProjectKeys: favorites
+        ? (scope.scopedProjectKeys ?? EMPTY_SCOPE_KEYS)
+        : scope.scopedProjectKeys,
+      scopedThreadKeys: favorites ? favoriteThreadKeys : null,
+    };
+    // SCIENT-FORK:END
+  };
+  const chosenProjectScope = resolveProjectScope(persistedProjectScopeKeys);
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
@@ -1426,13 +1431,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // scrolled away; a remount starts at the top, so each mount scrolls to the open
   // thread once. Render decides the widening, so the first frame of the new route
   // already lists the row; the active row's ref callback scrolls to it.
-  const { widensScope: revealWidensScope } = resolveSidebarRouteReveal({
+  const { hiddenThread: revealHiddenThread } = resolveSidebarRouteReveal({
     reveal: routeReveal,
     routeKey: routeRevealKey,
     routeKeyInPlace,
     isSearching: !showThreadList,
-    scopedProjectKeys: chosenScopeProjectKeys,
-    scopedThreadKeys: chosenScopeThreadKeys,
+    scopedProjectKeys: chosenProjectScope.scopedProjectKeys,
+    scopedThreadKeys: chosenProjectScope.scopedThreadKeys, // SCIENT-FORK
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
     findThread: (key) =>
@@ -1440,12 +1445,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? threads.find((candidate) => threadShellKey(candidate) === key)
         : undefined,
   });
-  const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
-  // SCIENT-FORK:START
-  const favoritesInScope = chosenFavoritesScope && !revealWidensScope;
-  const scopedThreadKeys = revealWidensScope ? null : chosenScopeThreadKeys;
+  const revealProjectGroup =
+    revealHiddenThread === null
+      ? undefined
+      : scopeGroups.find((group) =>
+          group.memberProjectRefs.some(
+            (ref) =>
+              ref.environmentId === revealHiddenThread.environmentId &&
+              ref.projectId === revealHiddenThread.projectId,
+          ),
+        );
+  // A thread of an archived or missing project has no scope to add, so all projects show.
+  const widenedProjectScopeKeys =
+    revealHiddenThread === null
+      ? null
+      : revealProjectGroup === undefined
+        ? []
+        : [...persistedProjectScopeKeys, revealProjectGroup.projectKey];
+  const {
+    projectScopeKeys,
+    projectGroups: scopedProjectGroups,
+    scopedProjectKeys,
+    // SCIENT-FORK:START
+    favorites: favoritesInScope,
+    scopedThreadKeys,
+    // SCIENT-FORK:END
+  } = widenedProjectScopeKeys === null
+    ? chosenProjectScope
+    : resolveProjectScope(widenedProjectScopeKeys);
   const projectScopeKey = JSON.stringify([projectScopeKeys, favoritesInScope, excludedIds]);
-  // SCIENT-FORK:END
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
     const keys = filterSidebarProjectScopeKeysByEnvironment({
       groups: projectGroups,
@@ -1487,10 +1515,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // navigation handler can make the write.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes a route reveal's widened project scope back to the persisted sidebar scope and clears selection
   useEffect(() => {
-    if (!revealWidensScope) return;
+    if (widenedProjectScopeKeys === null) return;
     clearSelection();
-    setPersistedProjectScopeKeys([]);
-  }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+    setPersistedProjectScopeKeys(widenedProjectScopeKeys);
+  }, [clearSelection, widenedProjectScopeKeys, setPersistedProjectScopeKeys]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {
@@ -1501,9 +1529,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
-  const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
-  const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -1790,7 +1816,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       renamingThreadKey !== null,
     optimisticOrder: optimisticDrop?.section === "active" ? optimisticDrop.order : null,
   });
-  const { activeThreads, canonicalActiveOrder } = statusPlacement;
+  const { activeThreads } = statusPlacement;
   const activeKeys = activeThreads.map(threadShellKey);
   const statusOrderedThreadKeys = [
     ...pinnedThreads,
@@ -1860,8 +1886,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ? filterSearchableThreads(searchableThreads)
     : searchableThreads;
   const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
-    const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
-    return project && !project.isScratch ? project.title : null;
+    const key = `${thread.environmentId}:${thread.projectId}` as const;
+    const project = projectByKey.get(key);
+    return project && !project.isScratch
+      ? (projectDisplayNameByKey.get(key) ?? project.title)
+      : null;
   };
   const searchEnvironmentLabelOf =
     environmentLabelById.size > 1
@@ -2972,6 +3001,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
+  // SCIENT-FORK:START
+  const unscopedThreads =
+    dragState === null
+      ? EMPTY_THREADS
+      : filterVisibleThreadListThreads(threads, { delegatedUnderParent });
+  const threadGroupByKey = new Map(
+    (dragState === null ? EMPTY_THREADS : threads).map(
+      (thread) => [threadShellKey(thread), thread.group?.id ?? null] as const,
+    ),
+  );
+  const placementContext =
+    statusPlacement.canonicalActiveThreads === undefined
+      ? undefined
+      : {
+          placementOrder: statusPlacement.placementOrder ?? [],
+          groupOf: (key: string) => threadGroupByKey.get(key) ?? null,
+          savedAfter: savedStatusOrders(statusPlacement.canonicalActiveThreads, unscopedThreads),
+        };
+  // SCIENT-FORK:END
   const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
     // SCIENT-FORK:START — the Sections view keeps its own drag state. Without every key, a drop
     // there would write a new one for each row of the section.
@@ -2979,9 +3027,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // SCIENT-FORK:END
     threads: listedThreads,
     // SCIENT-FORK:START — drag keys follow the canonical Active order, not the status placement.
-    activeThreads: canonicalActiveThreads,
+    // With placement on, that order spans the whole inbox, so rows a filter hides need keys too.
+    activeThreads: statusPlacement.canonicalActiveThreads ?? canonicalActiveThreads,
+    visibleThreads:
+      statusPlacement.canonicalActiveThreads === undefined ? visibleThreads : unscopedThreads,
     // SCIENT-FORK:END
-    visibleThreads,
     workingShelfEnabled,
     inboxReturnAt,
     draggableThreadKeys,
@@ -3002,9 +3052,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (order.every((key, index) => key === current[index])) return null;
       // Unpinned members of a pinned group follow its pinned members and hold no place of their own.
       const members = outline.members.filter((member) => !pinned || member.pinnedAt != null);
-      const assignments = planSidebarGroupMove({
+      const assignments = planStatusGroupMove({
         members: members.map(threadShellKey),
         target,
+        placement: placementContext,
         keysById: pinned ? pinnedKeysById : activeKeysById,
         reorderableKeys,
       });
@@ -3015,6 +3066,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         thread,
         source: outline.section,
         group: undefined,
+        savedGroup: outline.group.id,
         plan: pinned
           ? ({ kind: "reorder-pinned", order, assignments } as const)
           : ({
@@ -3032,18 +3084,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
+    const from = thread.group?.id ?? null;
+    const to = target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
+    // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
+    const group =
+      to === undefined ||
+      target.group === from ||
+      (listed !== "pinned" && listed !== "active") ||
+      !reorderableKeys.has(activeKey) ||
+      !readEnvironmentThreadGroupsEnabled(thread.environmentId)
+        ? undefined
+        : { from, to };
     const plan = planStatusThreadDrop({
       activeKey,
       activeSection: source,
       activePinned: thread.pinnedAt != null,
       activeSettled: thread.settledOverride === "settled",
       supportsSettlement: serverConfigs.has(thread.environmentId),
-      target,
+      // SCIENT-FORK: the group the saved thread is in, which a shelved thread keeps.
+      target: { ...target, group: group === undefined ? from : target.group },
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
       reorderableKeys,
       activeOrder: activeKeys,
-      canonicalActiveOrder,
+      placement: placementContext,
       activeKeysById,
       // SCIENT-FORK:START
       activeReorderableKeys: statusPlacement.reorderableKeys,
@@ -3056,17 +3120,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       plan.orderKey === undefined
     )
       return null;
-    const from = thread.group?.id ?? null;
-    const to = target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
-    // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
-    const group =
-      to === undefined ||
-      target.group === from ||
-      (listed !== "pinned" && listed !== "active") ||
-      !reorderableKeys.has(activeKey) ||
-      !readEnvironmentThreadGroupsEnabled(thread.environmentId)
-        ? undefined
-        : { from, to };
     if (plan.kind === "none") {
       // No plan also means the order could not be written. Only a drop that keeps the order and
       // leaves the group's first place alone can change the group with no key write.
@@ -3081,7 +3134,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return null;
     }
-    return { target, thread, source, group, plan };
+    return {
+      target,
+      thread,
+      source,
+      group,
+      plan,
+      savedGroup: group === undefined ? from : target.group,
+    };
   };
   const dndCollisionDetection =
     draggedKey === undefined
@@ -3146,7 +3206,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : pinnedKeysById,
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
       // SCIENT-FORK:START — shell echoes can precede the awaited command result.
-      presentationPending: canonicalActiveOrder !== undefined && plan.kind === "move-active",
+      presentationPending: placementContext !== undefined && plan.kind === "move-active",
       // SCIENT-FORK:END
       ...(group ? { group } : {}),
     };
@@ -3242,7 +3302,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       // SCIENT-FORK:START — acknowledge the visual slot only after every order write succeeds.
       if (plan.kind === "move-active" && plan.order !== null) {
-        statusPlacement.onManualPlacement(activeKey, plan.order, drop.assignedKeys);
+        statusPlacement.onManualPlacements(
+          statusDropPlacements({
+            keys: groupOutlines.get(String(event.active.id))?.members.map(threadShellKey) ?? [
+              activeKey,
+            ],
+            target: { ...target, group: planned.savedGroup },
+            heir: planned.source === "active" ? target.heir : undefined,
+            placementOrder: placementContext?.placementOrder ?? [],
+            groupOf: placementContext?.groupOf ?? (() => null),
+          }),
+          drop.assignedKeys,
+        );
         setOptimisticDrop((current) =>
           current === drop ? { ...current, presentationPending: false } : current,
         );
@@ -4076,7 +4147,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           capture
             ? threadTraversalDirectionFromCommand(candidate) !== null
             : threadJumpIndexFromCommand(candidate) !== null,
-        readContext: () => threadShortcutContext(routeThreadRef),
+        readContext: () => threadShortcutContext(shortcutPanelRef),
       });
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
@@ -4124,11 +4195,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
-    routeThreadRef,
+    shortcutPanelRef,
     threadByKey,
   ]);
 
-  const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
+  const showJumpHints = useThreadJumpHintsVisible(keybindings, shortcutPanelRef);
   const draftJumpLabelById = showJumpHints
     ? new Map(
         listedDraftIds.flatMap((id) => {
@@ -4426,6 +4497,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
                 <SidebarProjectScopeMenu
+                  triggerRef={projectScopeTriggerRef}
                   environments={environments}
                   excludedEnvironmentIds={excludedEnvironmentIds}
                   onChangeEnvironmentFilter={changeEnvironmentFilter}
@@ -4459,6 +4531,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            {scopedProjectGroups.length > 0 && !showEmptyState ? (
+              <div className="mt-1 flex px-2">
+                <SharedTooltipTrigger
+                  label={<T>Show all projects</T>}
+                  render={
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      className="max-w-full"
+                      onClick={(event) => {
+                        setProjectScopeKeys([]);
+                        // Clearing unmounts this button; keyboard clicks (detail 0) keep focus in the header.
+                        if (event.detail === 0) projectScopeTriggerRef.current?.focus();
+                      }}
+                    />
+                  }
+                >
+                  <span className="sr-only">
+                    <T>Show all projects</T>
+                  </span>
+                  <ListFilterIcon aria-hidden />
+                  <span className="truncate" dir="auto">
+                    {scopedProjectGroups.map((project) => project.displayName).join(", ")}
+                  </span>
+                  <XIcon aria-hidden />
+                </SharedTooltipTrigger>
+              </div>
+            ) : null}
             {/* SCIENT-FORK:START — New thread gets its own labelled row below search. */}
             <SidebarNewThreadRow
               onNewThread={handleNewThreadRowClick}

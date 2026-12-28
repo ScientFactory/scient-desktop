@@ -3,7 +3,7 @@ import "../../../index.css";
 import "../scient-markdown-editor.css";
 
 import type { MarkdownExternalUpdate } from "@scientfactory/scient-markdown";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mSource } from "gt-react";
 import { TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";

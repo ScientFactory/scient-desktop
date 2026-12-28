@@ -2,8 +2,8 @@ import type {
   ConnectorAddInput,
   ConnectorSummary,
   DiscoverEntry,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import { installableRemotes } from "./extensionsView";
 

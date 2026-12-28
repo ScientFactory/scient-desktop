@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import * as attachmentTools from "./toolkits/attachment/tools.ts";
 import * as computeTools from "./toolkits/compute/tools.ts";

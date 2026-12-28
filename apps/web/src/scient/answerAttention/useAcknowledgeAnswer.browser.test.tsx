@@ -4,8 +4,9 @@ import { RegistryContext } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import { EnvironmentId, MessageId, NodeId, RunId } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { EnvironmentId, MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { useAcknowledgeAnswer } from "./useAcknowledgeAnswer";
 

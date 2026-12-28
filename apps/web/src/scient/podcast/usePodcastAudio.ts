@@ -2,15 +2,16 @@ import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_PHONON_PODCAST_VOICES,
-  MAX_PODCAST_TRANSCRIPT_CHARACTERS,
   DESKTOP_PODCAST_NARRATOR_NAMES,
-  WS_METHODS,
-  type EnvironmentId,
-  type PodcastJobState,
   type PodcastLanguage,
-  type ProjectId,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import {
+  MAX_PODCAST_TRANSCRIPT_CHARACTERS,
+  type PodcastJobState,
   type ProjectPodcastJobInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   createEnvironmentRpcCommand,
   runAtomCommand,
@@ -18,7 +19,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent } from "react";
 import { useStore } from "zustand";

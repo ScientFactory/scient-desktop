@@ -2,9 +2,9 @@ import {
   ROOM_MESSAGE_MAX_ATTACHMENTS,
   ROOM_MESSAGE_MAX_ATTACHMENT_BYTES,
   ROOM_MESSAGE_MAX_LENGTH,
-  type OrchestrationV2TurnItem,
   type RoomAuthor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";

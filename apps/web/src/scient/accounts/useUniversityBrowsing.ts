@@ -1,9 +1,7 @@
 import { useEffect, useEffectEvent } from "react";
-import {
-  type AccountsSnapshot,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { articleUniversities } from "@t3tools/shared/scientAccountSignIn";
 import { accountsState } from "./accountsState";
 import { useAccountCommand } from "./useAccounts";

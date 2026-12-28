@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type FileCitation } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { expect, it } from "vite-plus/test";
 import { serializeComposerCitation } from "./composerCitations.ts";
 import { searchableMessageSegments } from "./threadFindText.ts";

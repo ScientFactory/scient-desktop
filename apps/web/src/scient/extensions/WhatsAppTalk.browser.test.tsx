@@ -1,11 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   WhatsAppError,
   type WhatsAppTalkCommand,
   type WhatsAppTalkStatus,
-} from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/scient/whatsapp";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

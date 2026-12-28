@@ -17,7 +17,7 @@ import {
   type SkillInvocationPolicy,
   type SkillRelease,
 } from "@scientfactory/scient-skills";
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { isSkillDisabled } from "@t3tools/shared/agentTools";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -53,6 +53,7 @@ export const SCIENT_SKILL_DELIVERY = {
   cursor: "mcp",
   droid: "mcp",
   fx: "mcp",
+  githubCopilot: "mcp",
   kiro: "mcp",
   muse: "mcp",
   opencode: "mcp",

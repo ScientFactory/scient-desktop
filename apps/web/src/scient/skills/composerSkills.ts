@@ -1,19 +1,16 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { resolvePromptLinkModelSelection } from "@t3tools/client-runtime/prompt-links";
-import { AuthOrchestrationOperateScope, type ServerProvider } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  ServerProviderSkill,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { scientManagedSkillReleaseKey } from "@t3tools/client-runtime/providerSkills";
 
 import { useRightPanelStore } from "~/rightPanelStore";

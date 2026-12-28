@@ -5,19 +5,20 @@
  */
 import {
   CONVERSATION_SNAPSHOT_FORMAT,
-  ChatAttachment,
-  type ProviderCitationPresentation,
   type ConversationAttachment,
   type ConversationMessage,
   type ConversationSnapshotSelection,
   type ConversationSnapshotV1,
   type ConversationSnapshotWarning,
-  MessageId,
-  type OrchestrationMessage,
-  type OrchestrationThread,
-  type OrchestrationThreadActivity,
-  type TurnId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ProviderCitationPresentation } from "@t3tools/contracts/providerCitationPresentation";
+import { MessageId, type TurnId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationMessage,
+  OrchestrationThreadActivity,
+} from "@t3tools/contracts/scientConversationView";
+import type { OrchestrationThread } from "@t3tools/contracts/scientOrchestrationSnapshot";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";

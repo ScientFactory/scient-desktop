@@ -7,7 +7,7 @@ import {
   sourceIdentifierRegistryName,
   type ScientSourceIdentifierAddItem,
 } from "@scientfactory/scient-sources";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { LoaderCircle } from "lucide-react";
 import { useState, type ReactNode } from "react";
 

@@ -6,11 +6,11 @@ import {
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   type ComputeExecutionRecord,
   type ComputeRuntimeInspection,
-  type ComputeResultsPublicationResult,
   type ComputeSessionRecord,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { ComputeResultsPublicationResult } from "@t3tools/contracts/scientComputeResults";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";

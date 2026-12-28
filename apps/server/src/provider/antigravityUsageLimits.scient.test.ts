@@ -9,7 +9,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   decodeGoKeyringSecret,
@@ -510,6 +512,33 @@ describe("Antigravity subscription limits", () => {
           resetsAt: "2026-11-14T08:41:35.000Z",
         }),
       ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("distinguishes managed accounts from unexplained empty quota readings", () =>
+    Effect.gen(function* () {
+      const managed = yield* fixture({
+        authMethod: "oauth-business",
+        summary: {
+          groups: [
+            { description: "Contact your administrator for usage details.", buckets: [] },
+            { buckets: [] },
+          ],
+        },
+      });
+      expect(yield* managed.probe).toMatchObject({
+        windows: [],
+        unavailable: { reason: "unsupported", message: expect.stringContaining("administrator") },
+        externalUsage: {
+          label: "Antigravity quota",
+          url: "https://docs.cloud.google.com/gemini-enterprise/client/team/admin/manage-antigravity",
+        },
+      });
+      const empty = yield* fixture({ summary: { groups: [] } });
+      const limits = yield* empty.probe;
+      expect(limits.windows).toEqual([]);
+      expect(limits.unavailable?.reason).toBe("probeFailed");
+      expect(limits.externalUsage).toBeUndefined();
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

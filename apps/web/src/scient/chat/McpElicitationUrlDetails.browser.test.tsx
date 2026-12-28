@@ -1,5 +1,5 @@
 import "~/index.css";
-import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ContextType } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

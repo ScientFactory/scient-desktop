@@ -2,11 +2,10 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   AccountId,
-  EnvironmentId,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { render } from "../../../test/render";
 import { accountsState } from "./accountsState";

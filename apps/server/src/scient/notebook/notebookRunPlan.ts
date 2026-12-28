@@ -1,8 +1,5 @@
-import type {
-  ComputeResultParameter,
-  NotebookRevisionSource,
-  NotebookView,
-} from "@t3tools/contracts";
+import type { ComputeResultParameter } from "@t3tools/contracts/scientComputeResults";
+import type { NotebookRevisionSource, NotebookView } from "@t3tools/contracts/scientNotebook";
 import {
   notebookOverrideAllowed,
   notebookParameterJson,

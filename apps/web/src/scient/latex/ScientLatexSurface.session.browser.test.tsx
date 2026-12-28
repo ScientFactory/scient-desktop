@@ -2,14 +2,13 @@ import { render, type Screen, fakeTimers, act } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
 import { sha256 } from "@noble/hashes/sha2";
-import {
-  EnvironmentId,
-  ProjectReadFileError,
-  type ProjectReadFileResult,
-  type ScientLatexManagedInstallState,
-  type ScientLatexToolchainReport,
-} from "@t3tools/contracts";
-import type { ScientLatexBuildSnapshot } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
+import type {
+  ScientLatexManagedInstallState,
+  ScientLatexToolchainReport,
+} from "@t3tools/contracts/scientLatex";
+import type { ScientLatexBuildSnapshot } from "@t3tools/contracts/scientLatex";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { useSyncExternalStore } from "react";

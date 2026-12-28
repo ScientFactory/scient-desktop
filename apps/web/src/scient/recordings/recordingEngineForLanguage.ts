@@ -1,4 +1,4 @@
-import type { RecordingEngineSelection, ServerSettings } from "@t3tools/contracts";
+import type { RecordingEngineSelection, ServerSettings } from "@t3tools/contracts/settings";
 
 export function recordingEngineForLanguage(
   defaults: ServerSettings["recordingDefaults"],

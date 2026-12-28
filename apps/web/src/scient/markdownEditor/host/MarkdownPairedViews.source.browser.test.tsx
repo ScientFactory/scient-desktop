@@ -2,7 +2,7 @@ import { render } from "../../../../test/render";
 import "../../../index.css";
 
 import { VirtualizedFile } from "@pierre/diffs";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
@@ -21,6 +21,7 @@ import type {
   MarkdownViewRequestOptions,
   MarkdownViewSwitch,
 } from "./markdownViewSwitch";
+import { typeInOneBurst } from "./typeInOneBurst.testkit";
 
 /** The whole of `text`, as Source draws it, is in Source's viewport. */
 function textInView(text: string): boolean {
@@ -211,16 +212,6 @@ function sourceEditor() {
 /** The text the Source editor shows, read from the editor itself. */
 function shownText() {
   return sourceEditor().element().textContent ?? "";
-}
-
-/**
- * Types `keys` as one burst, as a writer does: the history clock stands still
- * until the document has them, so a slow machine cannot split the word.
- */
-async function typeInOneBurst(lease: MarkdownPersistenceLease, keys: string, expected: string) {
-  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
-  await userEvent.keyboard(keys);
-  await expect.poll(() => lease.getSnapshot().draftSource).toBe(expected);
 }
 
 /** Mod+Z (Shift for redo) as a non-Latin layout sends it: the typed letter is not "z". */
@@ -844,7 +835,8 @@ describe("unpaired Markdown Source", () => {
     expect(signal!.aborted).toBe(true);
     expect(document.querySelector("[data-markdown-switch-status]")).toBeNull();
     expect(document.querySelector("[data-markdown-switch-announcement]")?.textContent).toBe("");
-    // The writer is back where they were typing.
+    // Pierre can focus the textbox in its shadow root after Stop has disappeared.
+    await vi.waitFor(() => expect(editor.element().matches(":focus")).toBe(true));
     await userEvent.keyboard("y");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("alpha\nxy");
   });

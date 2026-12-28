@@ -1,9 +1,9 @@
-import {
-  PHONON_VOICE_CATALOGUE,
-  type DesktopPodcastNarrator,
-  type EnvironmentId,
-  type PhononPodcastVoice,
-} from "@t3tools/contracts";
+import { PHONON_VOICE_CATALOGUE } from "@t3tools/contracts/scient/phononVoiceCatalogue";
+import type {
+  DesktopPodcastNarrator,
+  PhononPodcastVoice,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DESKTOP_PODCAST_VOICES, pocketVoiceLanguage } from "@t3tools/shared/desktopPodcastVoices";
 import { useEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";

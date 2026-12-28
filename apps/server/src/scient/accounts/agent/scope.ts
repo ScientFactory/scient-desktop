@@ -1,10 +1,9 @@
-import {
-  AccountsError,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";

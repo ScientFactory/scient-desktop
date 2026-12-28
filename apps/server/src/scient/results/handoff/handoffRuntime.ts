@@ -2,7 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import { ExecutionRunId } from "@scientfactory/execution";
-import type { ResultHandoffManifest, ResultHandoffVerification } from "@t3tools/contracts";
+import type {
+  ResultHandoffManifest,
+  ResultHandoffVerification,
+} from "@t3tools/contracts/scientResultHandoff";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { RESULTS_FOLDER_VARIABLE } from "@t3tools/shared/computeResults";
 import * as Duration from "effect/Duration";

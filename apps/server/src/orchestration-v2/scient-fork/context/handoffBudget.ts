@@ -3,8 +3,8 @@
  * meaningful. Resolve capacity from the selected destination instance/model, never source
  * telemetry; unknown windows use 128k. The environment cap still overrides the preset.
  */
-import type { ForkContextHandoffSize } from "@t3tools/contracts";
-import { FORK_CONTEXT_HANDOFF_TOKEN_CAPS } from "@t3tools/contracts";
+import type { ForkContextHandoffSize } from "@t3tools/contracts/scientForkSettings";
+import { FORK_CONTEXT_HANDOFF_TOKEN_CAPS } from "@t3tools/contracts/scientForkSettings";
 import * as Config from "effect/Config";
 
 export const scientHandoffTokenCapOverride = Config.Int("T3CODE_CONTEXT_HANDOFF_TOKEN_CAP").pipe(

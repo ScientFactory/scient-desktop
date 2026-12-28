@@ -1,6 +1,5 @@
 import {
   isProviderNativeSubagentThread,
-  ProviderThreadId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2InternalCommand,
   type OrchestrationV2ThreadProjection,
@@ -9,10 +8,9 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderThread,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderThreadId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as DateTime from "effect/DateTime";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 

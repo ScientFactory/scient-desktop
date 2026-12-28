@@ -1,4 +1,5 @@
-import { compareProviderDriverKinds, ProviderDriverKind } from "@t3tools/contracts";
+import { compareProviderDriverKinds } from "@t3tools/contracts/model";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 export type ProviderPickerKind = ProviderDriverKind;
 

@@ -1,13 +1,13 @@
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourceZoteroRefreshField,
   ScientSourceZoteroRefreshResult,
   ZoteroConnection,
   ZoteroGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { LoaderCircle } from "lucide-react";
 import { useRef, useState } from "react";
 

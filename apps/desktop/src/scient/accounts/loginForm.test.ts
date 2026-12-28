@@ -65,6 +65,202 @@ it("fills through native setters and input/change events while refusing a change
   expect(events).toEqual(["input", "change", "input", "change", "input", "change"]);
 });
 
+it("fills the empty password beside the username the page already holds, and only that one", () => {
+  // Microsoft's password step: the email in a text box moved out of sight, the password on show.
+  using f = fixture(
+    '<form><div aria-hidden="true"><input type="text" name="loginfmt" tabindex="-1"></div><input type="password" name="passwd" autocomplete="current-password"><button type="submit">Sign in</button></form>',
+  );
+  using _detection = {
+    [Symbol.dispose]: installLoginFormDetection(
+      () => true,
+      () => {},
+    ),
+  };
+  const [email, password] = f.inputs as [HTMLInputElement, HTMLInputElement];
+  const secret = NodeCrypto.randomUUID();
+  const page = "Ada@Example.com";
+  const report = () => window.eval(loginFormReportScript);
+  const fill = (usernameExpected: string) =>
+    window.eval(
+      loginFillScript({ usernameExpected, password: secret }, location.origin, {
+        documentId: loginDocumentState()!.documentId,
+        automatic: true,
+      }),
+    );
+  // Nothing filled in, or a password already there: no username to match.
+  expect(report()).not.toHaveProperty("prefilledUsername");
+  email.value = page;
+  password.value = "typed";
+  expect(report()).not.toHaveProperty("prefilledUsername");
+  password.value = "";
+  expect(report()).toMatchObject({ hasValues: true, prefilledUsername: page });
+  // The page names someone else by the time the password arrives: it gets nothing.
+  email.value = "bob@example.com";
+  expect(fill(page)).toBe(false);
+  expect(password.value).toBe("");
+  email.value = page;
+  let touched = 0;
+  email.addEventListener("input", () => touched++);
+  expect(fill(page)).toBe(true);
+  expect([email.value, password.value === secret, touched]).toEqual([page, true, 0]);
+  // Once per box, however it was emptied: not even asked for again.
+  password.value = "";
+  expect(report()).not.toHaveProperty("prefilledUsername");
+  expect(fill(page)).toBe(false);
+});
+
+it("takes a page's own username only from one plain sign-in form, when reported and when filled", () => {
+  using _rects = vi
+    .spyOn(HTMLElement.prototype, "getClientRects")
+    .mockReturnValue({ length: 1 } as DOMRectList);
+  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
+  const secret = NodeCrypto.randomUUID();
+  const ada = "ada@example.com";
+  const show = (html: string) => {
+    document.body.innerHTML = html;
+    const stop = installLoginFormDetection(
+      () => true,
+      () => {},
+    );
+    return {
+      named: () => window.eval(loginFormReportScript)?.prefilledUsername,
+      fill: () =>
+        window.eval(
+          loginFillScript(
+            { usernameExpected: ada, password: secret, otp: "123456" },
+            location.origin,
+            { documentId: loginDocumentState()!.documentId, automatic: true },
+          ),
+        ),
+      holdsSecret: () =>
+        [...document.querySelectorAll("input")].some((input) =>
+          [secret, "123456"].includes(input.value),
+        ),
+      type: (selector: string) => {
+        const event = new Event("input", { bubbles: true });
+        Object.defineProperty(event, "isTrusted", { value: true });
+        document.querySelector(selector)!.dispatchEvent(event);
+      },
+      [Symbol.dispose]: stop,
+    };
+  };
+  const signIn = `<form action="/login"><input name="username" value="${ada}"><input type="password"><button>Sign in</button></form>`;
+  const profile = `<form action="/profile"><input type="email" value="${ada}"><button>Save</button></form>`;
+  // Another form's email is no sign-in's username: each password goes only with its own form's.
+  {
+    using tab = show(
+      `${profile}<form action="/login"><input name="username" id="bob" value="bob"><input type="password"><button>Sign in</button></form>`,
+    );
+    expect(tab.named()).toBe("bob");
+    expect(tab.fill()).toBe(false);
+    tab.type("#bob");
+    expect(tab.named()).toBeUndefined();
+    expect(tab.fill()).toBe(false);
+    expect(tab.holdsSecret()).toBe(false);
+  }
+  // Who signs in, or what the password is for, isn't plain: the person fills it.
+  for (const html of [
+    `<form><input type="email" value="${ada}"><input type="email" value="bob@example.com"><input type="password"></form>`,
+    `<form><input type="email" value="${ada}"><input name="team" value="bob"><input type="password"></form>`,
+    `<div><input type="email" value="${ada}"></div><div><input name="login" value="bob"><input type="password"></div>`,
+    `${signIn}<form><input name="login" value="bob"><input type="password"></form>`,
+    `<form><input name="username" value="${ada}"><input type="password" autocomplete="current-password"><input type="password" autocomplete="new-password"></form>`,
+    `<form action="/signup"><input type="email" value="${ada}"><input type="password"><button>Create account</button></form>`,
+    `<form aria-label="Register"><input type="email" value="${ada}"><input type="password"><button>Continue</button></form>`,
+    `<form id="entry"><input type="email" value="${ada}"><input type="password"></form><button form="entry">Create account</button>`,
+    `<form action="/login"><input type="email" value="${ada}"><input type="password"><button formaction="/register">Continue</button></form>`,
+    `<form><input type="email" value="${ada}"><input type="password"><button type="button">Show</button><button type="button">Sign up</button></form>`,
+    // Nothing that also says it signs in makes up for one word of signing up.
+    signIn.replace("</form>", "<button>Create account</button></form>"),
+    ...[
+      'type="button">Sign in with Google',
+      'type="reset">Back to sign in',
+      ">Sign in",
+      "><span>Sign\n in with</span><span>Google</span>",
+      ">Sign in with Google (passwordless)",
+    ].map(
+      (other) =>
+        `<form action="/register"><input name="username" value="${ada}"><button ${other}</button><input type="password"><button>Register</button></form>`,
+    ),
+    `<form><input type="email" value="${ada}"><input type="password"><button name="action" value="account">Create</button></form>`,
+    `<form><input type="email" value="${ada}"><input type="password"><button name="action" value="account"><u>C</u>reate</button></form>`,
+    // Any part of an address says it, not only the last.
+    ...['action="/register/session"><button', '><button formaction="/register/session"'].map(
+      (address) =>
+        `<form ${address}>Continue</button><input type="email" value="${ada}"><input type="password"></form>`,
+    ),
+    // Markup breaks a label's words over lines and elements, and sites word it their own way.
+    ...[
+      "Sign\n  up",
+      "Create\n an  account",
+      "Create your account",
+      "Create a new account",
+      "Register and sign\n in",
+      "<span>Register</span><span>now</span>",
+      "Register<b>now</b>",
+      "<span>Reg</span>ister<br>now",
+      'Sign <span style="display:none">in</span><span>up</span>',
+    ].map(
+      (label) =>
+        `<form><input type="email" value="${ada}"><input type="password"><button>${label}</button></form>`,
+    ),
+  ]) {
+    using tab = show(html);
+    expect([html, tab.named(), tab.fill(), tab.holdsSecret()]).toEqual([
+      html,
+      undefined,
+      false,
+      false,
+    ]);
+  }
+  // Nor on a sign-up page, by its address or its title, whatever its form says.
+  {
+    const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+    const before = location.href;
+    using _url = { [Symbol.dispose]: () => happy.setURL(before) };
+    happy.setURL(new URL("/register/session", before).href);
+    for (const html of [signIn, signIn.replace("Sign in", "Continue").replace("/login", "/next")]) {
+      using tab = show(html);
+      expect([tab.named(), tab.fill(), tab.holdsSecret()]).toEqual([undefined, false, false]);
+    }
+  }
+  {
+    using _title = { [Symbol.dispose]: () => (document.title = "") };
+    document.title = "Create your account";
+    using titled = show(signIn);
+    expect([titled.named(), titled.fill()]).toEqual([undefined, false]);
+    document.title = "Sign in to your account";
+    expect(titled.named()).toBe(ada);
+  }
+  // Only its own form's "Remember me" is ticked.
+  {
+    const remember = '<label><input type="checkbox">Remember me</label>';
+    using tab = show(
+      `<form>${remember}</form>${signIn.replace("<button>", `${remember}<button>`)}`,
+    );
+    expect(tab.fill()).toBe(true);
+    const boxes = [...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    expect(boxes.map((box) => box.checked)).toEqual([false, true]);
+  }
+  // The same document changes after it was reported: the late password goes nowhere.
+  for (const change of [
+    (form: HTMLFormElement) =>
+      form.insertAdjacentHTML("beforeend", '<input type="password" autocomplete="new-password">'),
+    (form: HTMLFormElement) =>
+      form.insertAdjacentHTML("afterbegin", '<input type="email" value="bob@example.com">'),
+    (form: HTMLFormElement) => {
+      form.querySelector("input[type=password]")!.outerHTML =
+        '<input name="code" autocomplete="one-time-code">';
+    },
+    (form: HTMLFormElement) => form.setAttribute("aria-label", "Create account"),
+  ]) {
+    using tab = show(signIn.replace("Sign in", "Continue").replace("/login", "/next"));
+    expect(tab.named()).toBe(ada);
+    change(document.querySelector("form")!);
+    expect([String(change), tab.fill(), tab.holdsSecret()]).toEqual([String(change), false, false]);
+  }
+});
+
 it("captures trusted submit controls and Enter once, after guest permission and a nonempty password", () => {
   using f = fixture();
   let permitted = false;

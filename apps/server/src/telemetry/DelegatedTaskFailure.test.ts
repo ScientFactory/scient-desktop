@@ -1,15 +1,11 @@
-import {
-  NodeId,
-  ProviderDriverKind,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { NodeId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { assert, describe, it } from "@effect/vitest";
@@ -77,6 +73,7 @@ function orchestrator(records: {
               : { type: "node", nodeId: records.forkedFromNode },
         },
         runs: records.runs,
+        messages: [],
         providerTurns: records.providerTurns ?? [],
         turnItems: records.turnItems ?? [],
       }) as never,

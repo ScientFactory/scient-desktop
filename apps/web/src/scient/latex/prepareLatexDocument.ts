@@ -13,7 +13,7 @@ import { type VisualProjectFile } from "./latexProjectVisual";
 import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
 import { latexWithoutComments } from "./latexSourceSyntax";
 import { latexDocumentInputs, type LatexDocumentInputs } from "./latexDocumentInputs";
-import { ProjectReadFileError } from "@t3tools/contracts";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";

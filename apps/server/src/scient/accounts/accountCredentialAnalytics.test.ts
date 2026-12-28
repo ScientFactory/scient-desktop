@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { deliveredCopies, endedCopies, receivedStages } from "./accountCredentialAnalytics.ts";
-import type { ProfileSendLog, ProfileReceived } from "@t3tools/contracts";
+import type { ProfileSendLog, ProfileReceived } from "@t3tools/contracts/scient/accounts";
 
 const log = (fields: Partial<ProfileSendLog>) =>
   ({ head: 0, units: [], ...fields }) as unknown as ProfileSendLog;

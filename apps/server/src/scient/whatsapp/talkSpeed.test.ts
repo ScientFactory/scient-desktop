@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import type { ProviderOptionDescriptor } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { fastOption, replyOptions } from "./talkSpeed.ts";
 
 const descriptors: ProviderOptionDescriptor[] = [

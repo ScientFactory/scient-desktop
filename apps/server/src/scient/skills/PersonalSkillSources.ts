@@ -17,12 +17,20 @@ import {
   SKILL_DOCUMENT_FILE,
   skillNameFrom,
 } from "@scientfactory/scient-skills";
-import { type PersonalSkillFailure, ScientSkillManagementError } from "@t3tools/contracts";
+import {
+  type PersonalSkillFailure,
+  ScientSkillManagementError,
+} from "@t3tools/contracts/scientSkills";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { openZipArchive } from "../../zipArchive.ts";
+import {
+  AGENT_PLUGIN_MANIFEST_FILE,
+  agentPluginIdentity,
+} from "../extensions/plugins/AgentPluginPackage.ts";
 import {
   findSkillFolders,
   materialFiles,
@@ -304,6 +312,15 @@ const fromArchive = Effect.fn("PersonalSkillSources.fromArchive")(function* (
   return yield* fromFolder(yield* archiveRoot(target));
 });
 
+/** A root `plugin.json` that names an Agent Plugins `$schema`; another app's file does not count. */
+const agentPluginAt = (folder: string) =>
+  Effect.promise(() =>
+    NodeFSP.readFile(NodePath.join(folder, AGENT_PLUGIN_MANIFEST_FILE)).then(
+      agentPluginIdentity,
+      () => undefined,
+    ),
+  );
+
 /** A file or folder on this computer. */
 export const fromPath = Effect.fn("PersonalSkillSources.fromPath")(function* (
   path: string,
@@ -316,7 +333,14 @@ export const fromPath = Effect.fn("PersonalSkillSources.fromPath")(function* (
   const source: SkillSourceRecord = { kind: "file", label: NodePath.basename(path) };
   const done = (candidates: ReadonlyArray<StagedCandidate>): SkillSourceResult =>
     candidates.length === 0 ? NONE : { kind: "skills", source, candidates };
-  if (stat.isDirectory()) return done(yield* fromFolder(path));
+  if (stat.isDirectory()) {
+    // The plugin installer takes folders only, so a plugin in an archive still offers its skills.
+    const plugin = yield* agentPluginAt(path);
+    if (plugin?.unsupported !== undefined)
+      return yield* sourceError(plugin.unsupported, "nothing-found");
+    if (plugin !== undefined) return NONE;
+    return done(yield* fromFolder(path));
+  }
   const base = NodePath.basename(path);
   if (base === SKILL_DOCUMENT_FILE) {
     return done([yield* fromSkillFolder("0", NodePath.dirname(path))]);

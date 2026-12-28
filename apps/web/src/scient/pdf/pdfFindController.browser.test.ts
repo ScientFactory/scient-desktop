@@ -44,6 +44,7 @@ describe("PDF search across lines", () => {
   });
 
   it.each([
+    ["Wi-\nFi", "wi-fi", ["Wi-Fi"]],
     ["Wi-Fi only", "wi\u2011fi", ["Wi-Fi"]],
     ["Wi\u2011Fi only", "wi-fi", ["Wi\u2011Fi"]],
     ["foo-\n-\nbar", "foo--bar", ["foo--bar"]],

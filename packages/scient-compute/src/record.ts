@@ -32,6 +32,7 @@ import {
   Sequence,
   ShortText,
   StreamText,
+  ThreadReference,
 } from "./primitives.ts";
 
 /**
@@ -91,13 +92,21 @@ export type ComputeExecutionSource = typeof ComputeExecutionSource.Type;
 /** What a session belongs to: a file tab, or an agent's own session in a thread. */
 export const ComputeSessionOwner = Schema.Union([
   Schema.TaggedStruct("file", { path: ShortText }),
-  Schema.TaggedStruct("agent", { threadId: EntityId }),
+  Schema.TaggedStruct("agent", { threadId: ThreadReference }),
 ]);
 export type ComputeSessionOwner = typeof ComputeSessionOwner.Type;
 
 /** Who submitted an execution. Absent means the user. */
-export const ComputeExecutionActor = Schema.TaggedStruct("agent", { threadId: EntityId });
+export const ComputeExecutionActor = Schema.TaggedStruct("agent", { threadId: ThreadReference });
 export type ComputeExecutionActor = typeof ComputeExecutionActor.Type;
+
+/**
+ * Who asked for a session: a person, or an agent acting for one. The owner cannot say it, since an
+ * agent also starts a notebook's or a script's session. The agent tools state it; the default is a
+ * person.
+ */
+export const ComputeRequester = Schema.Literals(["person", "agent"]);
+export type ComputeRequester = typeof ComputeRequester.Type;
 
 export const ComputeSessionStorage = Schema.Struct({
   status: Schema.Literals(["retained", "metadata-only"]),
@@ -139,8 +148,12 @@ export const ComputeSessionRecord = Schema.Struct({
   label: Label,
   /** Absent on sessions from before ownership was recorded. */
   owner: Schema.optional(ComputeSessionOwner),
+  /** Absent on sessions from before it was recorded. */
+  requester: Schema.optional(ComputeRequester),
   /** Absent on historical and persistent sessions. Fresh is a lifetime, not a sandbox. */
   lifetime: Schema.optional(Schema.Literal("fresh")),
+  /** The run a one-run session exists for, known before its runtime starts. Absent on older records. */
+  runOnceExecutionId: Schema.optional(ComputeExecutionId),
   languageId: ComputeLanguageId,
   transportKind: ComputeTransportKind,
   workingDirectory: ShortText,

@@ -97,6 +97,31 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `Edge did not request the page within 45 s` or `Error: Test timed out in 120000ms.` with no page request in the Edge window abort logs.     | [PR on 2026-11-14](https://github.com/ScientFactory/scient-desktop/actions/runs/43543762156) (1), [PR on 11-30](https://github.com/ScientFactory/scient-desktop/actions/runs/46507323217/job/142161488845) (2, first request after F5, attempt 2 passed). Closed on 12-07. [Queue on 12-11](https://github.com/ScientFactory/scient-desktop/actions/runs/48810540234/job/150072724507) removed #1229 (3).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Listed. Two page loads after the stall probe make the first launch inconclusive. #1366 removes the reload and second launch and retains the same 45 s limit as Chrome. Startup delay unresolved. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `AssertionError: expected [] to deeply equal [ [ '127.0.0.1' ] ]` on `outcome.units` after `outcome.outcome` was `read`                     | 11-28, PR run [46133493187](https://github.com/ScientFactory/scient-desktop/actions/runs/46133493187/job/140943715286), passed on the same head on attempt 2 (1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Listed. Cause open. The test reached the read assertion and got no units. Trace the cookie read and the test page's requests on the next occurrence. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
+### December 28, 2026
+
+- Test Web 7 and 5 › Test › `composerDraftSync.sessionPictures.test.ts` and `composerDraftSync.sessions.test.ts`.
+  Tests exceed 15 s. Six PR runs since 2026-12-27, four of them on #1676. Two passed on the same commit:
+  [52063993365](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160983593757)
+  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160987833731)) and
+  [52147229036](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161249685968)
+  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161254778568)). CI owns finding what is slow.
+- Lint › Test CI selection and workflow coverage.
+  The step hung until the 10-minute limit in PR runs
+  [51509562246](https://github.com/ScientFactory/scient-desktop/actions/runs/51509562246/job/159187463343) and
+  [52171143890](https://github.com/ScientFactory/scient-desktop/actions/runs/52171143890/job/161326306725).
+  Both jobs left an `unzip` process behind. CI owns finding why it does not end.
+
+### December 24, 2026
+
+- Lint › Check › `vpr check`.
+  The [queue job for #1629](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159672437553) hit its 10-minute limit during this step. GitHub retained the timeout annotation but no job log.
+  The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159681000874) passed on the same queue commit (`3f948f5a5a8`). The step took 2 min 46 s and the full job took 6 min 43 s.
+  From 2026-12-23 to 12-27 twelve jobs in eleven runs stopped in this step and lost their runner, two of them in the queue. The latest is
+  [PR run 52082673408](https://github.com/ScientFactory/scient-desktop/actions/runs/52082673408/job/161042886908). On 2026-12-28 the step used
+  13.6 to 14.7 GB of the runner's 16 in [four healthy runs](https://github.com/ScientFactory/scient-desktop/actions/runs/52229990667), and two of them used 1.5 GB of swap or more.
+  Linting `apps/web` and the rest in two passes [peaked at 11.2 to 12.1 GB](https://github.com/ScientFactory/scient-desktop/actions/runs/52230747674) without swap.
+  Running out of memory is the likely cause, not yet proven. CI owns the split.
+
 ### December 18, 2026
 
 - Test Web 7 › Test › `LatexSourcePieceDraft.browser.test.tsx` › keeps an unapplied draft when the source changes before its paragraph.
@@ -116,11 +141,9 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   [50005281625](https://github.com/ScientFactory/scient-desktop/actions/runs/50005281625/job/154141271586) (cancelled later)
   and [50006972674](https://github.com/ScientFactory/scient-desktop/actions/runs/50006972674/job/154147461181).
   The latter [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50006972674/job/154173050639).
+  It failed again in [52073103041](https://github.com/ScientFactory/scient-desktop/actions/runs/52073103041/job/161012409056) on 2026-12-27 and
+  [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52073103041/job/161017880024).
   Files owns tracing the refusal, the missing and binary reads and the notice shown.
-- Test Web 4 › Test › `LatexVisualEditor.openingTyping.browser.test.tsx` › types where a click placed the caret, though blocks load above it.
-  The source lacked `Line0146 XYZalpha` in [one PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/50122116371/job/154547374871).
-  [Web 4 passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50122116371/job/154560935925).
-  Visual owns tracing click position and selection while loading. The separate Web 10 failure persisted.
 
 ### December 16, 2026
 
@@ -158,6 +181,29 @@ Seven distinct runs with the pack error, nine with the object. The object is the
 the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not establish corruption.
 
 ## Fixed
+
+### December 28, 2026
+
+- Test Web 3 › Test › `latexReadingAnchor.browser.test.tsx` › stays still while a formula above it on its page is drawn late.
+  The written line moved 0.74 to 1.07 px where the test allows 0.51. Seven runs from 2026-12-26 to 12-27: two in the queue
+  ([1](https://github.com/ScientFactory/scient-desktop/actions/runs/52060062499/job/160970980848), [2](https://github.com/ScientFactory/scient-desktop/actions/runs/52072495229/job/161010455488)) and five on pull requests
+  ([1](https://github.com/ScientFactory/scient-desktop/actions/runs/52022510753/job/160849990831), [2](https://github.com/ScientFactory/scient-desktop/actions/runs/52072178371/job/161009469660),
+  [3](https://github.com/ScientFactory/scient-desktop/actions/runs/52074496034/job/161016892732), [4](https://github.com/ScientFactory/scient-desktop/actions/runs/52149723957/job/161258434311),
+  [5](https://github.com/ScientFactory/scient-desktop/actions/runs/52171091386/job/161326269011)).
+  The fault was in the test. It measured from before the key, but only the key makes the editor hold the written line.
+  A layout pass still due at that point moved the line by 0.3 px first. In [40 traced shard runs](https://github.com/ScientFactory/scient-desktop/actions/runs/52230662267)
+  five failed this way, and each held the line within 0.46 px of its place at the key.
+  The three tests that watch the written line now measure from the key, with the same limit. A forced move before the key
+  failed the old tests 5 of 12 times and the new ones none of 12. Removing the hold still fails all three.
+
+### December 26, 2026
+
+- Test Web 2 › Test › `ChatView.previewState.scient.browser.test.tsx` › recovers again when a retry reuses the run and its ending is missed too.
+  After the Stop button disappeared, line 263 expected three subscriptions to `reply-retried` and saw two in the [queue run for #1650](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159586069327).
+  The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159600003446) passed on the same merge commit (`d942775f68b`), as did all ten tests in the file on three local Chromium runs.
+  The [PR #1668 run](https://github.com/ScientFactory/scient-desktop/actions/runs/51889162191/job/160426346483) failed with `No live subscription for reply-then-queued`.
+  Stop can appear from the sidebar before the chat subscribes. Delaying registration by 750 ms reproduced both failures and the held-message case.
+  All three now wait for the first answer from the chat before publishing updates. The same delay passed with the subscription counts unchanged.
 
 ### December 24, 2026
 

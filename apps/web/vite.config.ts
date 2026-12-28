@@ -19,6 +19,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { scientOcrAssets } from "./scripts/scientOcrAssets";
 import { scientPdfAssets } from "./scripts/scientPdfAssets";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
+import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
@@ -521,6 +522,20 @@ export default defineConfig(({ command, mode }) => {
           command: "effect-tsgo tsrs --noEmit",
           cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
         },
+        test: {
+          // SCIENT-FORK: Include the shared unit-pure project in the full test run.
+          command: "vp test run --passWithNoTests",
+          cache: {
+            // Vitest reads and rewrites these caches while running otherwise unchanged tests.
+            input: [
+              { auto: true },
+              "!**/node_modules/.vite/**",
+              "!**/node_modules/.vitest-cache/**",
+            ],
+            output: [],
+            untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+          },
+        },
       },
     },
     assetsInclude: ["**/*.wasm"],
@@ -748,6 +763,7 @@ export default defineConfig(({ command, mode }) => {
     },
     worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
     test: {
+      ...testWorkerLimit(),
       projects: [
         // SCIENT-FORK:START — the unit project is split in two.
         ...(namesUnitTest === false

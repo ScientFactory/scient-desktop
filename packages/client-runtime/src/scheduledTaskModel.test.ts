@@ -1,11 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderInstanceId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 
 import { scheduledTaskDefaultModel } from "./scheduledTaskModel.ts";
 
@@ -53,6 +51,23 @@ describe("scheduledTaskDefaultModel", () => {
     expect(scheduledTaskDefaultModel(overridden, { id: projectId })).toEqual(projectSelection);
   });
 
+  // SCIENT-FORK:START — a listed model can be known not to run.
+  it("skips models that cannot run, saved or listed", () => {
+    const providers = [
+      provider(codex, [
+        { slug: "environment-model", name: "Environment", unavailableReason: "Signed out." },
+        { slug: "other-model", name: "Other", unavailableReason: "Signed out." },
+        { slug: "usable-model", name: "Usable" },
+      ]),
+    ];
+    const source = { ...config, providers } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(source, null)).toEqual({
+      instanceId: codex,
+      model: "usable-model",
+    });
+  });
+  // SCIENT-FORK:END
+
   it("keeps a default model saved as the alias of the provider's default", () => {
     const antigravity = ProviderInstanceId.make("antigravity");
     const saved = { instanceId: antigravity, model: ANTIGRAVITY_DEFAULT_MODEL };
@@ -95,5 +110,41 @@ describe("scheduledTaskDefaultModel", () => {
       instanceId: codex,
       model: "listed",
     });
+  });
+
+  it("skips a saved default the user hid, unless it is a custom model", () => {
+    const withSavedDefault = (isCustom: boolean) =>
+      ({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultModelSelection: { instanceId: codex, model: "hidden" },
+          providerModelPreferences: { [codex]: { hiddenModels: ["hidden"], modelOrder: [] } },
+        },
+        providers: [
+          provider(claude, [{ slug: "other-provider", isDefault: true }]),
+          provider(codex, [
+            { slug: "hidden", isCustom },
+            { slug: "listed", isDefault: true },
+          ]),
+        ],
+      }) as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(withSavedDefault(true), null)?.model).toBe("hidden");
+    expect(scheduledTaskDefaultModel(withSavedDefault(false), null)?.model).toBe("listed");
+  });
+
+  it("keeps a hidden default saved as a custom model before the provider reports it", () => {
+    const customModels = ["gpt-team"];
+    const beforeRefresh = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: { instanceId: codex, model: "gpt-team" },
+        providerModelPreferences: { [codex]: { hiddenModels: ["gpt-team"], modelOrder: [] } },
+        providerInstances: {
+          [codex]: { driver: "codex", enabled: true, config: { customModels } },
+        },
+      },
+      providers: [provider(codex, [{ slug: "gpt-other", isDefault: true }])],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(beforeRefresh, null)?.model).toBe("gpt-team");
   });
 });

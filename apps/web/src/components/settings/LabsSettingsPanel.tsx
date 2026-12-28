@@ -8,7 +8,7 @@ import { TriangleAlertIcon, XIcon } from "lucide-react";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -56,15 +56,13 @@ export function LabsSettingsPanel() {
         <ThreadGroupTintRow />
         <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
+        <FoldBackgroundUpdatesRow />
         {/* SCIENT-FORK:START — guests arrive through Scient Connect; builds without it offer no guest links. */}
-        {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : null}
         {/* SCIENT-FORK:END */}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
-        {/* SCIENT-FORK: no MCP gateway row; Scient keeps it off (ScientMcpGatewayGate). */}
-        <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <DeleteOldToolCallsRow />
       </SettingsSection>
@@ -241,6 +239,27 @@ function ThreadPopoutWindowsRow() {
   );
 }
 
+function FoldBackgroundUpdatesRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("fold-background-updates")}
+      devicePreference
+      description={gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
+      control={
+        <Switch
+          checked={settings.foldBackgroundUpdates}
+          onCheckedChange={(checked) => updateSettings({ foldBackgroundUpdates: Boolean(checked) })}
+          aria-label={gt`Fold background updates`}
+        />
+      }
+    />
+  );
+}
+
 /** Signed out of T3 Connect, the row offers to sign in instead of its switch. */
 function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
@@ -407,49 +426,8 @@ function BackgroundCompactionRow() {
     />
   );
 }
-function SimlockHostsRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("simlock-hosts")}
-      settingKeys={["simlockDeviceHostsEnabled"]}
-      description={
-        <T>
-          Let the Device panel lease simulators and emulators from your own{" "}
-          <a
-            href="https://incubator.callstack.com/simlock/"
-            target="_blank"
-            rel="noreferrer"
-            className="underline underline-offset-2"
-          >
-            Simlock
-          </a>{" "}
-          pool, added in{" "}
-          <Link to="/settings/devices" className="underline underline-offset-2">
-            Devices
-          </Link>
-          . An alpha that may change or break. Scient never installs Simlock.
-        </T>
-      }
-      control={
-        <ScopedSwitch
-          settingKeys={["simlockDeviceHostsEnabled"]}
-          checked={settings.simlockDeviceHostsEnabled}
-          onCheckedChange={(checked) =>
-            updateSettings({ simlockDeviceHostsEnabled: Boolean(checked) })
-          }
-          aria-label={gt`Simlock device hosts`}
-        />
-      }
-    />
-  );
-}
 
-/** Shows only when every machine in scope is a Mac, since only macOS servers honor it. */
+/** Shows only when every machine in scope honors it; older Windows and Linux servers do not. */
 function FastWorktreeCheckoutRow() {
   const searchableSetting = useSearchableSetting();
   const { scope, connectedEnvironments } = useSettingsScope();
@@ -471,7 +449,7 @@ function FastWorktreeCheckoutRow() {
       serverScoped
       {...searchableSetting("worktree-fast-checkout")}
       settingKeys={["fastWorktreeCheckout"]}
-      description={gt`On a Mac, clone new worktrees from a checkout cached in the Scient home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
+      description={gt`On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.`}
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}

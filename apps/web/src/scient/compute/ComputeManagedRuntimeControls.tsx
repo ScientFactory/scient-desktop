@@ -15,8 +15,8 @@ import type {
   ComputeManagedRuntimeStatus,
   ComputeToolkitId,
   ComputeManagedToolkitChange,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { computeEnvironment } from "~/state/compute";
 import { useEnvironmentQuery } from "~/state/query";

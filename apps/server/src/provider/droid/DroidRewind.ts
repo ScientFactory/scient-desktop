@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type OrchestrationV2ProviderTurn } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

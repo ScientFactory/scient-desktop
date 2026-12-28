@@ -4,7 +4,7 @@
  *
  * @module ProviderStatusCoalescing
  */
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Stream from "effect/Stream";
 

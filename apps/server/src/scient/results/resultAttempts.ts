@@ -6,10 +6,12 @@ import * as NodePath from "node:path";
 import {
   ComputeExecutionId,
   ComputeProjectId,
+  ComputeSessionId,
+} from "@t3tools/contracts/scient-compute";
+import {
   ComputeResultLastAttempt,
   ComputeResultParameter,
-  ComputeSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import * as Schema from "effect/Schema";
 
 import { computeResultsStagingFolder } from "../compute/LocalComputeStore.ts";

@@ -10,7 +10,7 @@ import {
   type ComputeSessionRecord,
   ComputeSessionId,
   INITIAL_COMPUTE_SESSION_GENERATION,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 
 import type { PreviewStaticImageSurfaceDescriptor } from "~/previewStaticImageSurface";
 

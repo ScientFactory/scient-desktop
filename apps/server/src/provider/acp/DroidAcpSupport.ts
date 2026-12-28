@@ -1,10 +1,8 @@
-import {
-  DROID_DEFAULT_MODEL,
-  type DroidSettings,
-  type RuntimeMode,
-  type ServerProviderModel,
-  type ModelConnectionReadiness,
-} from "@t3tools/contracts";
+import { DROID_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { DroidSettings } from "@t3tools/contracts/settings";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ModelConnectionReadiness } from "@t3tools/contracts/customModels";
 import { createModelCapabilities, preferredReasoningLevel } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

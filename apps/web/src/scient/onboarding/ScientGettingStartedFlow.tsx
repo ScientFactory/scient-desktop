@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 import { DesktopWorkspaceReadiness } from "../../components/desktop/DesktopWorkspaceReadiness";
 import { DRIVER_OPTIONS } from "../../components/settings/providerDriverMeta";
-import { resolvePrimaryOperateAccess } from "../../components/settings/ProviderSettingsPanel.logic";
+import { resolvePrimaryOperateAccess } from "../../providerOperateAccess";
 import {
   deriveProviderInstanceEntries,
   isProviderInstancePickerReady,

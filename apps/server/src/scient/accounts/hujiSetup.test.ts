@@ -1,11 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Synthetic one-use test seals.
 import * as NodeCrypto from "node:crypto";
-import { AccountId, AccountsError, ThreadId } from "@t3tools/contracts";
+import { AccountId, AccountsError } from "@t3tools/contracts/scient/accounts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";
 import { it, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { TOTP } from "otpauth";
 import { consumeHujiCapture, reportHujiFailure, matchedHujiKey, prepareHuji } from "./hujiSetup.ts";
 import { HujiTrial, observeHujiTrial } from "./hujiDiagnostics.ts";

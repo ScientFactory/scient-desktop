@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
-import type { SessionCookie } from "@t3tools/contracts";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 import { readJar } from "@t3tools/shared/scientSessionCookies";
 
 /*

@@ -5,7 +5,7 @@
  *
  * @module DocumentPdfRpcHandlers
  */
-import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts";
+import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import type { ServerBrowser } from "../../preview/ServerBrowser.ts";
 

@@ -18,7 +18,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { ChevronDown, Ellipsis } from "lucide-react";
 import { type MouseEvent, type ReactNode, useContext, useRef, useState } from "react";
 
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { readLocalApi } from "~/localApi";
 import { withoutBidiControls } from "~/textDirection";

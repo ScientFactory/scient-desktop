@@ -20,12 +20,12 @@ import {
   visiblePreviewSessions,
   withPreviewAccounts,
 } from "../../../scient/accounts/agent/previewProfileAccess.ts";
+import type { AccountsError } from "@t3tools/contracts/scient/accounts";
 import type {
-  AccountsError,
   PreviewAutomationError,
   PreviewAutomationStatus,
-  PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 
 /** The sessions this agent session may see (its profiles, no sign-in under way); all without Accounts. */
 const visibleSessions = (sessions: ReadonlyArray<PreviewSessionSnapshot>) =>

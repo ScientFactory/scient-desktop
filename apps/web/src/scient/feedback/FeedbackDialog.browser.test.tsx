@@ -1,9 +1,5 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  type DesktopFeedbackBridge,
-  type FeedbackAppDetails,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopFeedbackBridge, FeedbackAppDetails } from "@t3tools/contracts/scient/feedback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

@@ -1,4 +1,4 @@
-import type { PreviewTabId } from "@t3tools/contracts";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 

@@ -1,6 +1,6 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { Dispatch, SetStateAction, RefObject } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Download, FileText } from "lucide-react";
 import { useRef, useState } from "react";
 

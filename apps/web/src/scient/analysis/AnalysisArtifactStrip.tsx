@@ -4,10 +4,10 @@ import type {
   AnalysisArtifact,
   AnalysisRunSnapshot,
   AnalysisRunSummary,
-  AssetResource,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { makeClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
@@ -45,6 +45,8 @@ it.effect.each([false, true])(
         assert.include(text, "<runtime_info>");
         assert.equal(text?.includes("watch_pull_request"), connected);
         assert.equal(text?.includes("watch_workflow_run"), connected);
+        assert.equal(text?.includes("unlink_pull_request"), connected);
+        assert.equal(text?.includes("scient_thread_organize unsettle"), connected);
         assert.equal(text?.includes("link_issue"), connected);
       }
       if (connected) {

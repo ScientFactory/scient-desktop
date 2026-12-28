@@ -2,12 +2,15 @@
  * Require import scope on every endpoint. Only authorized createUpload issues the single-use signed
  * URL that admits the exact upload bytes.
  */
-import { EnvironmentHttpApi, SCIENT_CONVERSATION_IMPORT_REQUIRED_SCOPE } from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { SCIENT_CONVERSATION_IMPORT_REQUIRED_SCOPE } from "@t3tools/contracts/scientConversationImport";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import {

@@ -1,4 +1,5 @@
-import { questionAnswerMessageId, type OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import { questionAnswerMessageId } from "@t3tools/contracts/scientQuestionAnswer";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 
 function httpUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || value.trim().length === 0) return undefined;

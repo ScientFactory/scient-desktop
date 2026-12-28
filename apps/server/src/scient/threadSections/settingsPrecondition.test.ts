@@ -1,4 +1,5 @@
-import { DEFAULT_SERVER_SETTINGS, ThreadSectionId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyThreadSectionsPrecondition } from "./settingsPrecondition.ts";

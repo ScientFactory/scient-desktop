@@ -14,21 +14,23 @@ import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ThreadShell,
   type ServerSettings,
   type StorageCleanupReport,
   type StorageCleanupSettings,
   type WorktreeKeepWhen,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
@@ -44,6 +46,8 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "./orchestration-v2/EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { withComputeWorkspaceReservation } from "./scient/compute/ComputeWorkspaceLifetime.ts";
 import {
   CheckoutBarrier,
@@ -58,12 +62,11 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
-  type OrchestrationV2ServerCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
@@ -319,6 +322,10 @@ const cleanupFixture = (
                 : []),
           ),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
+      Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      Effect.provideService(EventSink.EventSinkV2, {
+        write: () => Effect.succeed([]),
+      } as unknown as EventSink.EventSinkV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamReactorEvents: () => Stream.suspend(() => events),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
@@ -1290,13 +1297,10 @@ describe("storage cleanup reports and local file policies (Scient)", () => {
             Effect.provideService(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make((command) => {
-                if (
-                  command._tag !== "StandardCommand" ||
-                  command.args.at(-2) !== "__remove-worktree-contents"
-                ) {
-                  return spawner.spawn(command);
-                }
-                const isolated = command.args.at(-1);
+                if (command._tag !== "StandardCommand") return spawner.spawn(command);
+                const worker = command.args.indexOf("__remove-worktree-contents");
+                if (worker === -1) return spawner.spawn(command);
+                const isolated = command.args[worker + 1];
                 if (typeof isolated !== "string") return spawner.spawn(command);
                 expect(isolated).toContain(".scient-cleanup-");
                 expect(path.basename(isolated)).toBe("checkout");

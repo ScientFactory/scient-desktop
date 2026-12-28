@@ -15,14 +15,16 @@ import { waitForWritableDrain } from "./waitForWritableDrain.ts";
 
 import {
   ConversationImportRejectionReason,
-  ConversationSnapshotV1,
   SCIC_FORMAT_MAJOR_VERSION,
   SCIC_FORMAT_MINOR_VERSION,
   SCIC_MEDIA_TYPE,
   type ConversationImportId,
   type ConversationImportWarning,
+} from "@t3tools/contracts/scientConversationImport";
+import {
+  ConversationSnapshotV1,
   type Sha256Digest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
 import { snapshotAttachments } from "@scientfactory/conversation";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

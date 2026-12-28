@@ -3,7 +3,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
@@ -32,7 +34,9 @@ const approvalRequiredThreads = Effect.gen(function* () {
   };
 });
 
-/** Archives a thread as an outside agent does: `t3_thread_organize` on the server's MCP endpoint. */
+// SCIENT-FORK:START — Scient MCP tool name.
+/** Archives a thread as an outside agent does: `scient_thread_organize` on the server's MCP endpoint. */
+// SCIENT-FORK:END
 const archiveOverMcp = Effect.fn("scenario.archiveOverMcp")(function* (
   baseUrl: string,
   threadId: string,
@@ -83,7 +87,9 @@ const archiveOverMcp = Effect.fn("scenario.archiveOverMcp")(function* (
   const result = yield* send({
     id: 2,
     method: "tools/call",
-    params: { name: "t3_thread_organize", arguments: { threadId, action: "archive" } },
+    // SCIENT-FORK:START — Scient MCP tool name.
+    params: { name: "scient_thread_organize", arguments: { threadId, action: "archive" } },
+    // SCIENT-FORK:END
   });
   if (result.includes('"isError":true')) {
     return yield* new ScenarioError({ message: `Archive failed: ${result}` });

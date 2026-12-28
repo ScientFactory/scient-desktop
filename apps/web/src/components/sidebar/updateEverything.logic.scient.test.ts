@@ -1,4 +1,5 @@
-import { EnvironmentId, type DesktopUpdateState } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
 import { installDesktopUpdateNow } from "~/scient/desktopUpdate/updateReadyNotice";

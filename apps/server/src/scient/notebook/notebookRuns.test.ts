@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ComputeExecutionRecord } from "@t3tools/contracts";
+import type { ComputeExecutionRecord } from "@t3tools/contracts/scient-compute";
 
 import { mergedReads } from "./notebookRuns.ts";
 

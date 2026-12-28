@@ -2,7 +2,7 @@ import { render } from "../../../../test/render";
 import "../../../index.css";
 
 import { EditStateManager, type Editor } from "@pierre/diffs/edit";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { StrictMode, useEffect } from "react";
 import { describe, expect, it } from "vite-plus/test";
 

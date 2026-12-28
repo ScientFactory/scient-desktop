@@ -1,21 +1,18 @@
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ChatAttachment,
-  ModelSelection,
   OrchestrationV2ThreadProjection,
-  ThreadTokenUsageSnapshot,
   OrchestrationV2ContextHandoff,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import {
   isCompactionCommandMessage,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-  TurnItemId,
   withMessageSenderNote,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderThreadId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 
 import * as Config from "effect/Config";
 
@@ -117,6 +114,19 @@ export function handoffByteCap(tokenCap: number): number {
   return Math.min(HANDOFF_BYTE_CAP, tokenCap * 4);
 }
 
+/** The tokens a handoff shares with the native session. None are left once that session fills it. */
+export function handoffWindow(input: {
+  readonly providerThread: Pick<OrchestrationV2ProviderThread, "contextUsage">;
+  readonly modelContextWindow?: number | undefined;
+}): number {
+  const usage = input.providerThread.contextUsage;
+  return Math.min(
+    input.modelContextWindow ?? usage?.maxTokens ?? 128_000,
+    usage?.maxTokens ?? Infinity,
+    usage?.autoCompactThreshold ?? Infinity,
+  );
+}
+
 // One UTF-8 byte per remaining token keeps the native context window reservation pessimistic.
 export function handoffBudget(input: {
   readonly tokenCap: number | null;
@@ -131,11 +141,7 @@ export function handoffBudget(input: {
   readonly modelContextWindow?: number | undefined;
 }): number {
   const usage = input.providerThread.contextUsage;
-  const window = Math.min(
-    input.modelContextWindow ?? usage?.maxTokens ?? 128_000,
-    usage?.maxTokens ?? Infinity,
-    usage?.autoCompactThreshold ?? Infinity,
-  );
+  const window = handoffWindow(input);
   const native = usage?.usedTokens ?? input.nativeContextEstimate;
   // SCIENT-FORK:START — convert token allowances to the selector's serialized-byte units.
   const bytesPerToken = input.bytesPerToken ?? 1;
@@ -174,6 +180,7 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
 interface HistorySelectionMessage {
   readonly kind: string;
   readonly usageLimitResume?: boolean | undefined;
+  readonly automatedPrompt?: boolean | undefined;
   readonly compactionCommand?: boolean | undefined;
   readonly role?: OrchestrationV2HistoricalMessage["role"] | undefined;
   readonly text?: string | undefined;
@@ -244,6 +251,10 @@ export function historicalMessage(
     providerThreadId: item.providerThreadId,
     status: item.status,
     kind: item.type,
+    ...(item.type === "user_message" &&
+    (item.createdBy !== "user" || item.scheduledTaskId !== undefined)
+      ? { automatedPrompt: true }
+      : {}),
     // History drops attachments, so classify now; a /compact with files is an ordinary prompt.
     ...(item.type === "user_message" &&
     isCompactionCommandMessage({ role: "user", text: item.text })
@@ -264,7 +275,8 @@ function renderHistoricalMessage(
   const source = sameRun
     ? "same thread and run"
     : `thread=${message.threadId}; run=${message.runId ?? "imported"}; provider-thread=${message.providerThreadId ?? "none"}`;
-  return `[Historical ${message.role}; ${message.kind}; ${source}; item=${message.itemId}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
+  const attached = `${message.attachedComments === undefined ? "" : `\n${message.attachedComments}`}${message.attachedExcerpts === undefined ? "" : `\n${message.attachedExcerpts}`}`;
+  return `[Historical ${message.role}; ${message.kind}; ${source}; item=${message.itemId}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}${attached}`;
 }
 
 export function historyResponseItems(
@@ -310,6 +322,11 @@ export function historyCost(
   );
 }
 
+export type HistoricalAttachedContext = Pick<
+  OrchestrationV2HistoricalMessage,
+  "attachedComments" | "attachedExcerpts"
+>;
+
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 // These carry only a name and an item ID, so they never stand in for the newest outcome.
@@ -340,11 +357,19 @@ interface HistorySelectionInput<Message> {
   readonly omittedItems?: number;
   readonly omittedItemIds?: ReadonlyArray<string>;
   readonly budget: number;
+  /** Comments and excerpts for the message at an index, asked only of messages that were selected. */
+  readonly attached?: (
+    index: number,
+    message: OrchestrationV2HistoricalMessage,
+  ) => HistoricalAttachedContext | undefined;
 }
 
 export function selectHistory(input: HistorySelectionInput<OrchestrationV2HistoricalMessage>) {
   const selection = createHistorySelection(input);
-  for (const index of selection.order) selection.tryAdd(index, input.messages[index]!);
+  for (const batch of selection.batches) {
+    for (const index of batch) selection.tryAdd(index, input.messages[index]!);
+    selection.addAttached();
+  }
   return selection.finish();
 }
 
@@ -383,9 +408,37 @@ export function createHistorySelection<ItemId extends string>(
     input.budget -
     // Reserve both counters and the ID list at maximum width so the final context cannot exceed the budget.
     historyCost([], contextFor(messages.length, maxOmitted, widestIds, true));
+  const expand = (index: number, context: HistoricalAttachedContext, added: string) => {
+    // Both delivery forms escape the added text the same way, so its own size is the whole cost.
+    const extra = jsonByteLength(`\n${added}`) - 2;
+    if (extra > remaining) return false;
+    selected.set(index, { ...selected.get(index)!, ...context });
+    remaining -= extra;
+    return true;
+  };
+  const unasked: Array<number> = [];
+  const excerpts: Array<readonly [index: number, attachedExcerpts: string]> = [];
+  // What the user attached goes in before later picks can take its room: no read recovers it,
+  // unlike an omitted item. It is added to a message that already has its place, never weighed
+  // with it. Within a batch every comment comes before any excerpt.
+  const addAttached = () => {
+    for (const index of unasked.splice(0)) {
+      const { attachedComments, attachedExcerpts } =
+        input.attached?.(index, selected.get(index)!) ?? {};
+      // An excerpt is no use without the comment made on it.
+      if (attachedComments !== undefined && !expand(index, { attachedComments }, attachedComments))
+        continue;
+      if (attachedExcerpts !== undefined) excerpts.push([index, attachedExcerpts]);
+    }
+    for (const [index, attachedExcerpts] of excerpts.splice(0)) {
+      expand(index, { attachedExcerpts }, attachedExcerpts);
+    }
+  };
   // SCIENT-FORK:START — callers choose how to fetch each body. Only admitted messages stay live.
   return {
-    order: historySelectionOrder(messages),
+    batches: historySelectionBatches(messages),
+    addAttached,
+    expand,
     canRead(candidate?: {
       readonly itemId: string;
       readonly kind: string;
@@ -411,6 +464,7 @@ export function createHistorySelection<ItemId extends string>(
       );
       if (cost > remaining) return false;
       selected.set(index, message);
+      if (input.attached !== undefined) unasked.push(index);
       remaining -= cost;
       return true;
     },
@@ -434,29 +488,37 @@ export function createHistorySelection<ItemId extends string>(
 }
 // SCIENT-FORK:END
 
-function historySelectionOrder(messages: ReadonlyArray<HistorySelectionMessage>): Array<number> {
+function historySelectionBatches(messages: ReadonlyArray<HistorySelectionMessage>) {
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: { readonly kind: string }) => CONVERSATION_KINDS.has(message.kind);
   // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
   const isInstruction = (message: HistorySelectionMessage) =>
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
+  const isUserInstruction = (message: HistorySelectionMessage) =>
+    !message.automatedPrompt && isInstruction(message);
+  const latestUser = messages.findLastIndex(isUserInstruction);
+  const latest = messages.findLastIndex(isInstruction);
   const newestFirst = Array.from(
     { length: messages.length },
     (_, index) => messages.length - index - 1,
   );
+  const priority = new Set(
+    [
+      latestUser,
+      ...(latest !== latestUser ? [messages.findIndex(isUserInstruction), latest] : []),
+      messages.findLastIndex((message) => message.kind === "assistant_message"),
+      messages.findIndex(isUserInstruction),
+      messages.findIndex(isInstruction),
+      messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
+      messages.findLastIndex((message) => message.kind === "file_change"),
+    ].filter((index) => index >= 0),
+  );
+  const rest = newestFirst.filter((index) => !priority.has(index));
   return [
-    ...new Set(
-      [
-        messages.findLastIndex(isInstruction),
-        messages.findLastIndex((message) => message.kind === "assistant_message"),
-        messages.findIndex(isInstruction),
-        messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
-        messages.findLastIndex((message) => message.kind === "file_change"),
-        ...newestFirst.filter((index) => isTurn(messages[index]!)),
-        ...newestFirst,
-      ].filter((index) => index >= 0),
-    ),
+    [...priority],
+    rest.filter((index) => isTurn(messages[index]!)),
+    rest.filter((index) => !isTurn(messages[index]!)),
   ];
 }
 

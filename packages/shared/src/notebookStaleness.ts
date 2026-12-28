@@ -1,6 +1,7 @@
-import type { ComputeExecutionRecord, NotebookCellRun } from "@t3tools/contracts";
+import type { ComputeExecutionRecord } from "@t3tools/contracts/scient-compute";
+import type { NotebookCellRun } from "@t3tools/contracts/scientNotebook";
 
-import type { NotebookCellView } from "@t3tools/contracts";
+import type { NotebookCellView } from "@t3tools/contracts/scientNotebook";
 
 /** A short hash, so a cell can tell whether its outputs came from the code it shows now. */
 /** What a notebook keeps about a finished run, so it can tell later if the cell has changed. */

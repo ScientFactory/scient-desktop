@@ -1,5 +1,6 @@
 import { modelKey } from "@scientfactory/analytics";
-import type { ServerProvider, TurnTokenUsage } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 
 import { catalogModelLabel } from "./ProviderDimensions.ts";
 

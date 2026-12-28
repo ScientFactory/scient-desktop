@@ -1,4 +1,5 @@
-import { type CodexSettings, VoiceTranscriptCorrectionError } from "@t3tools/contracts";
+import type { CodexSettings } from "@t3tools/contracts/settings";
+import { VoiceTranscriptCorrectionError } from "@t3tools/contracts/voice";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

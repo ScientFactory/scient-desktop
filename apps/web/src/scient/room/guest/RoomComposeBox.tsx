@@ -1,4 +1,4 @@
-import { ROOM_MESSAGE_MAX_LENGTH } from "@t3tools/contracts";
+import { ROOM_MESSAGE_MAX_LENGTH } from "@t3tools/contracts/scient/threadRoom";
 import { useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, PaperclipIcon, XIcon } from "lucide-react";
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useRef, useState } from "react";

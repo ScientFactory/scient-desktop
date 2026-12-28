@@ -1,10 +1,10 @@
 import { PDF_TEXT_PROFILE } from "@scientfactory/document-artifacts";
-import {
-  EnvironmentId,
-  type ScientAnnotationMutationRequest,
-  type ScientPdfAnnotation,
-  type ScientSourceDetailResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientAnnotationMutationRequest,
+  ScientPdfAnnotation,
+} from "@t3tools/contracts/scientAnnotations";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 import { PDFDocument, PDFName } from "pdf-lib";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

@@ -1,4 +1,4 @@
-import { type ThreadSection, threadSectionCatalogsEqual } from "@t3tools/contracts";
+import { type ThreadSection, threadSectionCatalogsEqual } from "@t3tools/contracts/settings";
 
 import { readThreadSections, type SectionLayout } from "@t3tools/shared/threadSectionCatalog";
 

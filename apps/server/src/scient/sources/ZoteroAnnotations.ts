@@ -4,7 +4,7 @@ import {
   type ScientSourceStoreLocation,
 } from "@scientfactory/scient-sources/library-root";
 import { sourceAttachmentAbsolutePath } from "@scientfactory/scient-sources/store";
-import { ScientUnplacedAnnotation } from "@t3tools/contracts";
+import { ScientUnplacedAnnotation } from "@t3tools/contracts/scientAnnotations";
 import * as Schema from "effect/Schema";
 
 import {

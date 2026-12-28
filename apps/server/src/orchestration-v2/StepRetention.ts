@@ -1,10 +1,11 @@
-import { OrchestrationV2TurnItemJson } from "@t3tools/contracts";
+import type * as Statement from "effect/sql/Statement";
+import { OrchestrationV2TurnItemJson } from "@t3tools/contracts/orchestrationV2";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { Fragment } from "effect/sql/Statement"; // SCIENT-FORK
+// SCIENT-FORK
 
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./ProjectionStore.ts";
 // SCIENT-FORK:START
@@ -38,7 +39,10 @@ export const expiredOutputMark = (threadId: string) => `expired-output:${threadI
 export const shownThreads = (
   sql: SqlClient.SqlClient,
   // SCIENT-FORK:START — Scient forks and handoffs show their sources through their own tables.
-  scient: { readonly seeds: Fragment; readonly steps: Fragment } = { seeds: sql``, steps: sql`` },
+  scient: { readonly seeds: Statement.Fragment; readonly steps: Statement.Fragment } = {
+    seeds: sql``,
+    steps: sql``,
+  },
   // SCIENT-FORK:END
 ) => sql`shown(thread_id) AS (
     SELECT CASE WHEN json_valid(payload_json)
@@ -56,10 +60,17 @@ export const shownThreads = (
       AND target.deleted_at IS NULL
     ${scient.seeds /* SCIENT-FORK */}
     UNION
-    SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+    SELECT CASE WHEN json_valid(fork.payload_json)
+      THEN CASE WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+        THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
+      -- A damaged fork row no longer names its source, but the transfer that made the fork does.
+      ELSE (
+        SELECT transfer.source_thread_id
+        FROM orchestration_v2_projection_context_transfers AS transfer
+        WHERE transfer.type = 'fork' AND transfer.target_thread_id = fork.thread_id
+      ) END
     FROM shown
     JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-    WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
     ${scient.steps /* SCIENT-FORK */}
   )`;
 
@@ -72,7 +83,9 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   // Both rules check this again in their write, since a pass runs for hours beside new forks.
   const protectedThread = sql`(
     -- Restoring files checks a side chat's steps to learn whether it touched them.
-    json_extract(thread.payload_json, '$.lineage.sideChat') IS 1
+    -- A damaged row may be a side chat.
+    CASE WHEN json_valid(thread.payload_json)
+      THEN json_extract(thread.payload_json, '$.lineage.sideChat') IS 1 ELSE 1 END
     OR thread.thread_id IN (
       WITH RECURSIVE ${shownThreads(sql)}
       SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
@@ -99,7 +112,9 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   const unread = sql`status IN ('completed', 'interrupted', 'cancelled')
     AND inline_work_output = 0
     AND NOT (type = 'dynamic_tool'
-      AND COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop')`;
+      AND CASE WHEN json_valid(payload_json)
+        THEN COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop'
+        ELSE 1 END)`;
 
   const deleteIdleSteps = Effect.fnUntraced(function* (
     now: DateTime.Utc,
@@ -117,11 +132,18 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
         SELECT thread.rowid AS row_id, thread.thread_id, thread.updated_at,
           thread.deleted_at IS NULL
             AND thread.updated_at <= CASE
-              WHEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                OR json_type(thread.payload_json, '$.delegatedFrom') = 'object'
+              WHEN CASE WHEN json_valid(thread.payload_json)
+                THEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                  OR json_type(thread.payload_json, '$.delegatedFrom') = 'object' END
               THEN ${idleSince(SUBAGENT_IDLE_DAYS)} ELSE ${idleSince(THREAD_IDLE_DAYS)}
             END
-            AND NOT ${protectedThread} AND NOT ${working} AS idle
+            AND NOT ${protectedThread} AND NOT ${working}
+            -- Most idle threads were emptied by an earlier pass; do not open a write for them.
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items
+                INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+              WHERE thread_id = thread.thread_id AND type IN ${stepTypes} AND ${unread}
+            ) AS idle
         FROM orchestration_v2_projection_threads AS thread
         WHERE thread.rowid > ${cursor}
         ORDER BY thread.rowid LIMIT ${THREAD_PAGE_SIZE}
@@ -277,9 +299,8 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   });
 
   /**
-   * A finished step's node repeats its item, so `withStepNodes` in ProjectionStore rebuilds it for
-   * clients. A run's node goes only under its last attempt, where the rebuild puts it, and only
-   * once the run is over: a steer can still start another attempt of a running one.
+   * `withStepNodes` in ProjectionStore rebuilds a run's finished steps as direct children of the
+   * last attempt's root. Wait until the run is over because a steer can still start another attempt.
    */
   const deleteStepNodes = Effect.fnUntraced(function* (betweenPages: Effect.Effect<void>) {
     const rebuilt = sql`
@@ -298,6 +319,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
           WHERE run.run_id = node.run_id
             AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
         )
+        AND node.parent_node_id = node.root_node_id
         AND node.root_node_id = (
           SELECT root_node_id FROM orchestration_v2_projection_run_attempts AS attempt
           WHERE attempt.run_id = node.run_id

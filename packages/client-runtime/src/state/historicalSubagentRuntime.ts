@@ -1,4 +1,5 @@
-import { classifyTaskAgentKind, OrchestrationThreadActivity } from "@t3tools/contracts";
+import { classifyTaskAgentKind } from "@t3tools/contracts/providerRuntime";
+import { OrchestrationThreadActivity } from "@t3tools/contracts/scientConversationView";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

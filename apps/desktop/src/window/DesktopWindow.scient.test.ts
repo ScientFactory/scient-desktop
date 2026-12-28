@@ -105,6 +105,7 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
     getZoomFactor: vi.fn(() => 1),
     isDestroyed: vi.fn(() => false),
     isLoadingMainFrame: vi.fn(() => false),
+    mainFrame: { isDestroyed: () => false, visibilityState: "visible" },
     on: vi.fn(),
     once: vi.fn(),
     openDevTools: vi.fn(),

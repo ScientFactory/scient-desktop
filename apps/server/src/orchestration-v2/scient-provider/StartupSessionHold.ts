@@ -1,4 +1,4 @@
-import type { ProviderSessionId } from "@t3tools/contracts";
+import type { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import type * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";

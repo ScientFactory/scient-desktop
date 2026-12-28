@@ -9,7 +9,7 @@ import {
   type RecordingSessionCommand,
   type RecordingSessionPart,
   type RecordingSessionResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/recordingSession";
 import * as Schema from "effect/Schema";
 import { atomicWrite, type Segment } from "./ledger.ts";
 import { listRecordingNoteFiles } from "./RecordingNoteFiles.ts";

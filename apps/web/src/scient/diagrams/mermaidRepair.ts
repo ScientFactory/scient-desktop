@@ -2,9 +2,9 @@ import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   type AssistantCitation,
-  type MessageId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { captureAssistantTextRange } from "~/lib/assistantTextSelection";

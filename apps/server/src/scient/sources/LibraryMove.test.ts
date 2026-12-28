@@ -32,7 +32,7 @@ import {
   importScientSource,
   listScientSourceRecords,
 } from "@scientfactory/scient-sources/store";
-import type { ScientSourcesMoveStatus } from "@t3tools/contracts";
+import type { ScientSourcesMoveStatus } from "@t3tools/contracts/scientSources";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

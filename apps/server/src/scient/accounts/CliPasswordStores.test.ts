@@ -2,9 +2,10 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { Effect, Redacted } from "effect";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expect, it } from "@effect/vitest";
-import type { CliPasswordSource, CliPasswordStore } from "@t3tools/contracts";
+import type { CliPasswordSource, CliPasswordStore } from "@t3tools/contracts/scient/accounts";
 import { makeHarness, website } from "./Accounts.testkit.ts";
 import { makeCliPasswordStores } from "./CliPasswordStores.ts";
 

@@ -1,45 +1,31 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 
-import type { NativeSessionUpdate } from "../../orchestration-v2/Adapters/NativeSessionAdapterV2.ts";
-import { ompPlanMode, ompProposedPlan, parseOmpPlanCommand, runOmpPlanTurn } from "./OmpPlan.ts";
-
-/** A `/plan` message against an agent that answers `plan` with `refusal`, if given. */
-const planTurn = (text: string, refusal?: string) =>
-  Effect.gen(function* () {
-    const sent: Array<unknown> = [];
-    const updates: Array<NativeSessionUpdate["type"]> = [];
-    const notices: Array<string> = [];
-    const command = parseOmpPlanCommand(text);
-    if (command === null) throw new Error(`not a plan command: ${text}`);
-    const answered = yield* runOmpPlanTurn({
-      client: {
-        command: (body) => {
-          sent.push(body.op);
-          return refusal === undefined
-            ? Effect.succeed({ type: "response" as const, command: "plan", success: true })
-            : Effect.fail(new OmpRpcCommandError({ command: "plan", detail: refusal }));
-        },
-      },
-      command,
-      nativeTurnId: "turn-1",
-      runtime: { accepted: () => Effect.void },
-      onUpdate: (update) => Effect.sync(() => void updates.push(update.type)),
-      notice: (message) => Effect.sync(() => void notices.push(message)),
-      redact: (value) => value,
-    });
-    return { answered, sent, updates, notices };
-  });
+import {
+  applyOmpPlanCommand,
+  ompPlanMode,
+  ompProposedPlan,
+  parseOmpPlanCommand,
+} from "./OmpPlan.ts";
 
 it.effect("turns plan mode on and leaves the task to be sent as the prompt", () =>
   Effect.gen(function* () {
-    assert.deepEqual(parseOmpPlanCommand("/plan  compare the two models "), {
-      type: "enter",
-      task: "compare the two models",
-    });
-    const turn = yield* planTurn("/plan compare the two models");
-    assert.deepEqual(turn, { answered: false, sent: ["enter"], updates: [], notices: [] });
+    const sent: Array<unknown> = [];
+    const command = parseOmpPlanCommand("/plan  compare the two models ");
+    assert.deepEqual(command, { type: "enter", task: "compare the two models" });
+    if (command === null) return;
+    const answer = yield* applyOmpPlanCommand(
+      {
+        command: (body) => {
+          sent.push(body.op);
+          return Effect.succeed({ type: "response" as const, command: "plan", success: true });
+        },
+      },
+      command,
+      (value) => value,
+    );
+    assert.deepEqual(answer, { answer: undefined, refused: false });
+    assert.deepEqual(sent, ["enter"]);
   }),
 );
 

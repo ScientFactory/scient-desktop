@@ -5,9 +5,9 @@
  */
 import {
   DEFAULT_FORK_CONTEXT_HANDOFF_SIZE,
-  type EnvironmentId,
   type ForkContextHandoffSize,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientForkSettings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";

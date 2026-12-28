@@ -1,5 +1,6 @@
 import "../../index.css";
-import type { EnvironmentId, ScientSourcesOrganizeResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourcesOrganizeResult } from "@t3tools/contracts/scientSources";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

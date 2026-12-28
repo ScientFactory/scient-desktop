@@ -2,12 +2,14 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import "~/index.css";
+import { removeLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { syncDocumentWindowControlsOverlayClass } from "~/lib/windowControlsOverlay";
 import { getRouter } from "~/router";
@@ -117,5 +119,38 @@ it.each([
     document.documentElement.dir = dir;
     await expect.element(page.getByRole("button", { name: landmark, exact: true })).toBeVisible();
     await vi.waitFor(() => expect(controlsUnderButtons(side)).toEqual([]));
+  },
+);
+
+it.each([
+  [400, "ltr"],
+  [720, "ltr"],
+  [400, "rtl"],
+  [930, "ltr"],
+  [930, "rtl"],
+] as const)(
+  "keeps the thread breadcrumb clear of the sidebar toggle at %ipx (%s)",
+  async (width, dir) => {
+    await page.viewport(width, 800);
+    using _direction = readingDirection(dir);
+    using _overlay = { [Symbol.dispose]: stubOverlay(dir === "ltr" ? "left" : "right") };
+    // At desktop widths the collapsed icon rail takes part of the titlebar inset.
+    const sidebarKey = "chat_thread_sidebar_open";
+    if (width === 930) setLocalStorageItem(sidebarKey, false, Schema.Boolean);
+    using _sidebar = { [Symbol.dispose]: () => removeLocalStorageItem(sidebarKey) };
+    const { environment, app } = await renderAt("thread");
+    using _environment = environment;
+    await using _app = app;
+    document.documentElement.dir = dir;
+    const toggle = page.getByRole("button", { name: "Toggle main sidebar", exact: true });
+    const breadcrumb = page.getByRole("navigation", { name: "Thread breadcrumb" });
+    await expect.element(toggle).toBeVisible();
+    await expect.element(breadcrumb).toBeVisible();
+    if (width === 930)
+      expect(document.querySelector("[data-sidebar-nav-rail-collapsed]")).toBeVisible();
+    const button = toggle.element().getBoundingClientRect();
+    const title = breadcrumb.element().getBoundingClientRect();
+    if (dir === "ltr") expect(title.left).toBeGreaterThanOrEqual(button.right);
+    else expect(title.right).toBeLessThanOrEqual(button.left);
   },
 );

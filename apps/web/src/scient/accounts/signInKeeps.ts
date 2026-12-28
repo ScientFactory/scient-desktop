@@ -1,10 +1,8 @@
-import {
-  ACCOUNTS_PROTOCOL_1,
-  ThreadId,
-  type DesktopCapturedSignIn,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import { ACCOUNTS_PROTOCOL_1 } from "@t3tools/contracts/scient/accounts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopCapturedSignIn } from "@t3tools/contracts/scient/desktopAccountsBridge";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { runtimeTab } from "./accountAutofill";
 import { accountsState } from "./accountsState";

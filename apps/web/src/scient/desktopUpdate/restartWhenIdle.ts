@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { isHostedByThisApp } from "~/components/sidebar/useUpdateEverything";
 import { useStableCallback } from "~/hooks/useStableCallback";

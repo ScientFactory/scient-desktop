@@ -2,19 +2,19 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
+import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { RecordingSessionId } from "@t3tools/contracts/recordingSession";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  CommandId,
-  RecordingSessionId,
-  ModelSelection,
-  ThreadId,
   isProviderAvailable,
   isProviderTextGenerationCapable,
-  resolveProjectProviderInstanceEnabled,
-  type ProjectId,
-  type RuntimeMode,
   type ServerProvider,
+} from "@t3tools/contracts/server";
+import {
+  resolveProjectProviderInstanceEnabled,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Clock from "effect/Clock";
 import {
   pickModelSelection,

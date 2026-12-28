@@ -1,14 +1,14 @@
+import { type ChatAttachment, ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { CommandId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2GetTurnItemResult,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  type ChatAttachment,
-  ChatAttachmentId,
-  CommandId,
-  MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2CommandOutputFrame,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2GetTurnItemResult,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2TurnItem,
   ROOM_ACCESS_DURATION_MS,
   ROOM_PAGE_PARAM,
   ROOM_PAGE_PATH,
@@ -22,12 +22,10 @@ import {
   type RoomPostRequest,
   type RoomPresence,
   type RoomPresenceInput,
-  type RoomStreamEvent,
-  ThreadId,
   ThreadRoomId,
   type ThreadRoom,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import type { RoomStreamEvent } from "@t3tools/contracts/scient/threadRoomStream";
 import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";

@@ -1,4 +1,4 @@
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 
 import { preferredScientSubscriptionModels } from "./scientModel.ts";
 

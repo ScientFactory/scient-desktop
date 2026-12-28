@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
-import type { MessageId, RunId } from "@t3tools/contracts";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import { returnToLiveFollow } from "./liveFollowOffset";
@@ -94,7 +94,7 @@ export function useSaveReadingPosition({
   listIdentityKey,
   anchorMessageId,
   contentInsetEndAdjustment,
-  paintedExpandedRunIds,
+  paintedRunFolds,
   paintedExpandedWorkGroupIds,
   paintedExpandedAttemptIds,
   workGroupViewState,
@@ -116,7 +116,7 @@ export function useSaveReadingPosition({
   listIdentityKey: string;
   anchorMessageId: MessageId | null;
   contentInsetEndAdjustment: number;
-  paintedExpandedRunIds: ReadingDisclosures["runs"];
+  paintedRunFolds: ReadingDisclosures["runs"];
   paintedExpandedWorkGroupIds: ReadingDisclosures["workGroups"];
   paintedExpandedAttemptIds: ReadingDisclosures["attempts"];
   workGroupViewState: ReadingDisclosures["workGroupState"];
@@ -156,7 +156,7 @@ export function useSaveReadingPosition({
       ...(following ? { followingPromptId: following } : {}),
       ...(anchorMessageId ? { anchorMessageId } : {}),
       disclosures: {
-        runs: paintedExpandedRunIds,
+        runs: paintedRunFolds,
         workGroups: paintedExpandedWorkGroupIds,
         attempts: paintedExpandedAttemptIds,
         workGroupState: workGroupViewState,

@@ -8,12 +8,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import {
-  isCodexRemoteCatalogPlugin,
-  type ServerProviderMcpServer,
-  type ServerProviderMcpServerStatus,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+import { isCodexRemoteCatalogPlugin } from "@t3tools/contracts/scient/extensions";
+import type {
+  ServerProviderMcpServer,
+  ServerProviderMcpServerStatus,
+  ServerProviderPlugin,
+} from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -31,6 +31,7 @@ import type * as CodexSchema from "effect-codex-app-server/schema";
 
 import { sharedPluginDisplayName } from "../scient/extensions/SharedPluginStore.ts";
 import { makeCodexProviderStore } from "../scient/extensions/CodexProviderStore.ts";
+import { readAgentPluginRow } from "../scient/extensions/LocalPluginContents.ts";
 import { nextInventoryReadSequence, nonEmptyText, uniqueBy } from "./ProviderNativeInventory.ts";
 import type {
   ProviderMcpSignInAttempt,
@@ -190,8 +191,38 @@ const requestCodexInstalled = Effect.fn("requestCodexInstalled")(function* (
   return response;
 });
 
-const requestCodexInstalledPlugins = (client: CodexAppServerClient, cwds?: ReadonlyArray<string>) =>
-  requestCodexInstalled(client, cwds).pipe(Effect.map(parseCodexInstalledPlugins));
+/** Installed plugins, saying which are Agent Plugins packages from the folders Codex keeps. */
+const withAgentPlugins = Effect.fn("withAgentPlugins")(function* (
+  plugins: ReadonlyArray<ServerProviderPlugin>,
+  roots: ReadonlyArray<ProviderPluginRoot>,
+) {
+  return yield* Effect.forEach(
+    plugins,
+    (plugin) => {
+      const root = roots.find((entry) => entry.id === plugin.id)?.root;
+      return root === undefined
+        ? Effect.succeed(plugin)
+        : Effect.promise(() => readAgentPluginRow(root)).pipe(
+            Effect.map((agentPlugin) =>
+              agentPlugin === undefined ? plugin : { ...plugin, agentPlugin },
+            ),
+          );
+    },
+    { concurrency: 8 },
+  );
+});
+
+const requestCodexInstalledPlugins = Effect.fn("requestCodexInstalledPlugins")(function* (
+  client: CodexAppServerClient,
+  pluginCacheRoot: string | undefined,
+  cwds?: ReadonlyArray<string>,
+) {
+  const response = yield* requestCodexInstalled(client, cwds);
+  return yield* withAgentPlugins(
+    parseCodexInstalledPlugins(response),
+    yield* codexInstalledPluginRoots(response, pluginCacheRoot),
+  );
+});
 
 /** A single path segment: never a separator, `.` or `..`, so a cache path cannot leave its slot. */
 const pathSegment = (value: string) =>
@@ -202,6 +233,21 @@ const directoryRealPath = (path: string) =>
     (real) => NodeFSP.stat(real).then((info) => (info.isDirectory() ? real : undefined)),
     () => undefined,
   );
+
+/**
+ * A plugin's own folder in the cache, spelled as the disk spells it. The marketplace's folder and
+ * the plugin's must be ordinary folders: a link there could lead to another plugin's folder. The
+ * listing's spelling is not compared, since a disk may ignore case.
+ */
+const ownCacheFolder = async (cacheRoot: string, store: string, folder: string) => {
+  const marketplace = NodePath.join(cacheRoot, store);
+  const slot = NodePath.join(marketplace, folder);
+  for (const path of [marketplace, slot]) {
+    const info = await NodeFSP.lstat(path).catch(() => undefined);
+    if (!info?.isDirectory()) return undefined;
+  }
+  return directoryRealPath(slot);
+};
 
 /**
  * Each installed plugin's own folder: a local plugin's source, or the version Codex unpacked into
@@ -222,24 +268,30 @@ export const codexInstalledPluginRoots = Effect.fn("codexInstalledPluginRoots")(
       if (!plugin.installed || !id || !name) return [];
       const version = nonEmptyText(plugin.localVersion) ?? nonEmptyText(plugin.version);
       const segments = [marketplace.name, name, version ?? ""].map(pathSegment);
-      const cached =
-        plugin.source.type !== "local" && realCacheRoot && segments.every(Boolean)
-          ? NodePath.join(realCacheRoot, ...(segments as string[]))
+      const [store, folder, unpacked] = segments;
+      // The plugin's own folder in the cache, which holds one folder per version.
+      const slot =
+        plugin.source.type !== "local" && realCacheRoot && store && folder && unpacked
+          ? { cacheRoot: realCacheRoot, store, folder }
           : undefined;
-      const root = plugin.source.type === "local" ? plugin.source.path : cached;
-      return [{ id, name, enabled: plugin.enabled, root, cached: cached !== undefined }];
+      const root =
+        plugin.source.type === "local"
+          ? plugin.source.path
+          : slot && unpacked && NodePath.join(slot.cacheRoot, slot.store, slot.folder, unpacked);
+      return [{ id, name, enabled: plugin.enabled, root, slot }];
     }),
   );
   return yield* Effect.forEach(
     uniqueBy(candidates, (plugin) => plugin.id),
-    ({ root, cached, ...plugin }) =>
+    ({ root, slot, ...plugin }) =>
       Effect.promise(async () => {
         if (!root || !NodePath.isAbsolute(root)) return undefined;
         const real = await directoryRealPath(root);
-        // A cache entry must still resolve inside the cache, through any links.
-        return real && (!cached || real.startsWith(`${realCacheRoot}${NodePath.sep}`))
-          ? real
-          : undefined;
+        if (!real || !slot) return real;
+        // A cache entry must still resolve inside its own plugin's folder, through any links: one
+        // that leads to another plugin's folder would pass that plugin off under this one's name.
+        const own = await ownCacheFolder(slot.cacheRoot, slot.store, slot.folder);
+        return own && real.startsWith(`${own}${NodePath.sep}`) ? real : undefined;
       }).pipe(
         Effect.map((found): ProviderPluginRoot => (found ? { ...plugin, root: found } : plugin)),
       ),
@@ -444,7 +496,10 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       const sequence = yield* nextInventoryReadSequence;
       yield* Effect.all(
         [
-          optionalCodexInventory("plugin listing", requestCodexInstalledPlugins(client)).pipe(
+          optionalCodexInventory(
+            "plugin listing",
+            requestCodexInstalledPlugins(client, pluginCacheRoot),
+          ).pipe(
             Effect.flatMap((plugins) =>
               plugins ? publishMachine("plugins", { plugins, sequence }) : Effect.void,
             ),
@@ -540,7 +595,7 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
                         const sequence = yield* nextInventoryReadSequence;
                         const plugins = yield* optionalCodexInventory(
                           "workspace plugin listing",
-                          requestCodexInstalledPlugins(client, [cwd]),
+                          requestCodexInstalledPlugins(client, pluginCacheRoot, [cwd]),
                         );
                         if (plugins) {
                           yield* publish({ cwd, plugins, sequence });
@@ -637,8 +692,8 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
             client,
             cwd === undefined ? undefined : [cwd],
           );
-          yield* rememberPluginRoots(cwd, generation, response);
-          const plugins = parseCodexInstalledPlugins(response);
+          const roots = yield* rememberPluginRoots(cwd, generation, response);
+          const plugins = yield* withAgentPlugins(parseCodexInstalledPlugins(response), roots);
           if (first !== undefined && plugins.length && !(yield* Ref.get(latestMachineRef)).plugins)
             yield* publishMachine("plugins", { plugins, sequence: first });
           // The machine listing's own answer stands in for the store's installed read.

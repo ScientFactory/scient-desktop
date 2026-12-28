@@ -1,9 +1,9 @@
-import {
-  EnvironmentId,
-  type ScientLatexBuildSnapshot,
-  type ScientLatexManagedInstallState,
-  type ScientLatexToolchainStatus,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientLatexBuildSnapshot,
+  ScientLatexManagedInstallState,
+  ScientLatexToolchainStatus,
+} from "@t3tools/contracts/scientLatex";
 import {
   ArtifactAuthority,
   ArtifactId,

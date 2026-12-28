@@ -1,7 +1,8 @@
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { OTPField } from "@base-ui/react/otp-field";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, WhatsAppTalkCommand, WhatsAppTalkStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppTalkCommand, WhatsAppTalkStatus } from "@t3tools/contracts/scient/whatsapp";
 import { T, useGT, useMessages } from "gt-react";
 import {
   TriangleAlertIcon,

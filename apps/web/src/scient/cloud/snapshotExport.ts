@@ -1,4 +1,4 @@
-import type { ConversationSnapshotV1 } from "@t3tools/contracts";
+import type { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
 import {
   buildConversationDocument,
   exportFileName,

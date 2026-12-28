@@ -1,7 +1,7 @@
 import { act, render, type Screen } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 vi.mock("~/scient/voice/ScientVoiceCommentControl", () => ({
   ScientVoiceCommentControl: ({

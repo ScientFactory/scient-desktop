@@ -11,7 +11,7 @@ import {
   type DocumentAsset,
   type DocumentMarkdownProfile,
   type DocumentWarning,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
 import * as Predicate from "effect/Predicate";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 

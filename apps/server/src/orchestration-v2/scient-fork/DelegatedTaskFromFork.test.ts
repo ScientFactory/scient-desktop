@@ -4,12 +4,11 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2AppThread,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -93,6 +92,7 @@ const helperFields = {
   activeOrderKey: "reset",
   activeOrderAt: "reset",
   tags: "inherited",
+  lastResultAt: "reset",
   lastVisitedAt: "reset",
   opens: "reset",
   titleRenamed: "reset",
@@ -141,6 +141,7 @@ it.effect("starts a delegated task from a forked conversation as a plain helper"
         title: "Remote parent",
       },
       unsettledAt: now,
+      lastResultAt: now,
       lastSnoozeWakeAt: now,
       activeOrderKey: "a0",
       rollbackRequestId: rollbackId,

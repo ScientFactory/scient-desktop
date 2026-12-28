@@ -5,22 +5,26 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
+  type CommandId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2TurnItemJson,
-  type CommandId,
-  type ScientConversationFork,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
-  type RunId,
-  type ChatAttachment,
-  type ThreadForkAttachmentCopy,
-  type UserInputAttachmentAnswerPayload,
-  questionAnswerMessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ScientConversationFork,
+  ThreadForkAttachmentCopy,
+} from "@t3tools/contracts/scientConversationFork";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { UserInputAttachmentAnswerPayload } from "@t3tools/contracts/providerPolicy";
+import { questionAnswerMessageId } from "@t3tools/contracts/scientQuestionAnswer";
 import { resolveForkInitialization } from "@t3tools/shared/orchestrationV2ForkInitialization";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

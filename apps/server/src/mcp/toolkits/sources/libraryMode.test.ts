@@ -25,7 +25,8 @@ import {
   readScientSourceRecord,
 } from "@scientfactory/scient-sources/store";
 import { writeScientSourceFullText } from "@scientfactory/scient-sources/full-text-store";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

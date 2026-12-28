@@ -1,8 +1,6 @@
-import type {
-  ContextMenuItem,
-  ConversationExportFormat,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ConversationExportFormat } from "@t3tools/contracts/scientConversationExport";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { msg } from "gt-react";
 

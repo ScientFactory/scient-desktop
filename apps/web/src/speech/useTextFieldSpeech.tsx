@@ -2,7 +2,7 @@ import { cn } from "~/lib/utils";
 import { VoiceWaveform } from "~/components/chat/VoiceInputPill";
 import { isElectron } from "~/env";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import {
@@ -43,7 +43,7 @@ export function useTextFieldSpeech(input: {
     ownerKey: input.ownerKey,
     label: input.label,
     persistentDraft: input.persistentDraft,
-    disabled: input.disabled || isElectron,
+    disabled: input.disabled,
     offerSetup: false,
     readDraft: () => {
       const field = latest.current.textareaRef.current;

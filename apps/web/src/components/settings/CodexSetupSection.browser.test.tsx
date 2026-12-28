@@ -5,14 +5,10 @@ import {
   act,
 } from "../../../test/render";
 import { userEvent } from "vite-plus/test/browser";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import type { ComponentProps } from "react";
 
@@ -65,15 +61,18 @@ vi.mock("./settingsLayout", () => ({
     title,
     description,
     control,
+    children,
   }: {
     title: string;
     description?: import("react").ReactNode;
     control?: import("react").ReactNode;
+    children?: import("react").ReactNode;
   }) => (
     <div>
       {title}
       {description}
       {control}
+      {children}
     </div>
   ),
 }));
@@ -82,6 +81,7 @@ vi.mock("../../state/environments", () => ({
   useEnvironmentHttpBaseUrl: () => "https://remote.example",
   usePrimaryEnvironmentId: () => null,
   useEnvironment: () => null,
+  useEnvironments: () => ({ environments: [] }),
 }));
 vi.mock("../../state/server", async () => {
   const Atom = await import("effect/reactivity/Atom");

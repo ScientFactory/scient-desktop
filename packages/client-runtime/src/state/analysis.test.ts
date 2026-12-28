@@ -1,4 +1,7 @@
-import type { AnalysisRunSnapshot, AnalysisRunStreamEvent } from "@t3tools/contracts";
+import type {
+  AnalysisRunSnapshot,
+  AnalysisRunStreamEvent,
+} from "@t3tools/contracts/scientAnalysis";
 import { describe, expect, it } from "@effect/vitest";
 
 import { applyAnalysisRunStreamEvent } from "./analysis.ts";

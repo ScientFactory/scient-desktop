@@ -8,14 +8,9 @@ import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts"
 import { userRunInvocation } from "../accounts/checkAccounts.ts";
 import { BrowserTabNoteBoard, BrowserTabNotes } from "../../telemetry/BrowserTabNotes.ts";
 import { fetchFromPage } from "./paperFetch.ts";
-import {
-  AccountId,
-  EnvironmentId,
-  PreviewTabId,
-  RunId,
-  ThreadId,
-  type PaperQueueSummary,
-} from "@t3tools/contracts";
+import { AccountId, type PaperQueueSummary } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,7 +18,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { vi } from "vite-plus/test";
 import { AccountsService } from "../accounts/AccountsService.ts";

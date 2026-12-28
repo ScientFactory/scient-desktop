@@ -1,9 +1,9 @@
 import { mSource, msg, type Msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourceDetailResult,
   ScientSourceMetadataUpdateRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { AlertCircle, ChevronLeft, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 

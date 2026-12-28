@@ -1,7 +1,7 @@
 import { render } from "../../../../test/render";
 import "../../../index.css";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
@@ -258,15 +258,15 @@ describe("one Markdown document open in the side panel and the file dialog", () 
     const document_ = openDocument("closing", "alpha\n\nSecond paragraph.\n");
     await using panel = await openPanel(document_, "panel", "rendered");
     const dialog = await openPanel(document_, "dialog", "source");
-    await typeInSource(dialog, " typed");
+    await typeInSource(dialog, "x");
     await dialog.close();
     const draft = () => panel.lease.getSnapshot().draftSource;
-    expect(draft()).toBe("alpha typed\n\nSecond paragraph.\n");
+    expect(draft()).toBe("alphax\n\nSecond paragraph.\n");
     await expect.poll(() => document_.disk.source, { timeout: 5_000 }).toBe(draft());
     await typeInRendered(panel, "!");
-    await expect.poll(draft).toBe("alpha typed!\n\nSecond paragraph.\n");
+    await expect.poll(draft).toBe("alphax!\n\nSecond paragraph.\n");
     await undo();
-    await expect.poll(draft).toBe("alpha typed\n\nSecond paragraph.\n");
+    await expect.poll(draft).toBe("alphax\n\nSecond paragraph.\n");
     await undo();
     await expect.poll(draft).toBe("alpha\n\nSecond paragraph.\n");
     await expect.poll(() => document_.disk.source, { timeout: 5_000 }).toBe(draft());

@@ -1,7 +1,6 @@
 import {
   DEFAULT_PROVIDER_STARTING_MESSAGE,
   ProviderConnectionError,
-  ProviderDriverKind,
   publishedProviderConnectionOperation,
   type ProviderConnectionCancelInput,
   type ProviderConnectionFailureReason,
@@ -11,9 +10,9 @@ import {
   type ProviderConnectionSubmitAuthorizationCodeInput,
   type ProviderSignInPageClaimInput,
   type ProviderSignInPageClaimResult,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

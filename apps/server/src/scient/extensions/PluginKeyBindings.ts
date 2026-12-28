@@ -1,11 +1,11 @@
 import {
   ExtensionsError,
-  type AccountsSnapshot,
   type PluginKeyBinding,
   type PluginKeyIdentity,
   type PluginKeyState,
   type PluginKeyTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -180,7 +180,10 @@ export const makePluginKeyBindings = Effect.fn("PluginKeyBindings.make")(functio
   const checkBindings = Effect.fn("PluginKeyBindings.checkBindings")(function* (
     target: PluginKeyTarget,
     requiredKeys: ReadonlyArray<string> | undefined,
-    expected: ReadonlyMap<string, import("@t3tools/contracts").VaultSecretRef | undefined>,
+    expected: ReadonlyMap<
+      string,
+      import("@t3tools/contracts/scient/secrets").VaultSecretRef | undefined
+    >,
   ) {
     const state = yield* store.read;
     return (

@@ -9,7 +9,8 @@ import {
   PdfTarget,
   type PdfDocumentIdentity,
 } from "@scientfactory/document-artifacts";
-import { EnvironmentId, ThreadId, type PdfCitation } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PdfCitation } from "@t3tools/contracts/fileCitations";
 import { mSource } from "gt-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 

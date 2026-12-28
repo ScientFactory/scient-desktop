@@ -3,7 +3,8 @@
  * cannot observe. Order each machine/workspace scope by read start time, preventing slow reads from
  * replacing newer results; never persist this overlay in the status cache.
  */
-import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 

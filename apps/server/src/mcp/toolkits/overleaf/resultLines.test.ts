@@ -1,4 +1,4 @@
-import type { ScientOverleafUndoResult } from "@t3tools/contracts";
+import type { ScientOverleafUndoResult } from "@t3tools/contracts/scientOverleaf";
 import { describe, expect, it } from "@effect/vitest";
 
 import { undoLines } from "./resultLines.ts";

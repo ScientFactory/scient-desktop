@@ -1,11 +1,10 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type BrowserProfile,
-  type DesktopPreviewTabDefaults,
-  type PreviewAppearancePreference,
-  type PreviewViewportSetting,
-  type PreviewZoomFactor,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID, type BrowserProfile } from "@t3tools/contracts/browserProfile";
+import type { DesktopPreviewTabDefaults } from "@t3tools/contracts/ipc";
+import type {
+  PreviewAppearancePreference,
+  PreviewViewportSetting,
+  PreviewZoomFactor,
+} from "@t3tools/contracts/preview";
 
 import {
   ensureClientSettingsHydrated,

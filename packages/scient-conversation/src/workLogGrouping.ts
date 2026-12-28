@@ -2,7 +2,7 @@
  * Export grouping is turn-keyed and only approximates run-keyed chat folds; chat does not use it,
  * so parity must not be assumed.
  */
-import type { TurnId } from "@t3tools/contracts";
+import type { TurnId } from "@t3tools/contracts/baseSchemas";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 
 export interface GroupingMessage {

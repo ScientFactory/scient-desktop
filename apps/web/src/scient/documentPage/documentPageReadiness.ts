@@ -6,7 +6,7 @@ import {
   type ScientDocumentPageInput,
   type ScientDocumentPageReadiness,
   type ScientDocumentPageWarningCode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 
 /** How long the page waits for diagrams and images before reporting them unfinished. */
 const DOCUMENT_PAGE_SETTLE_TIMEOUT_MS = 45_000;

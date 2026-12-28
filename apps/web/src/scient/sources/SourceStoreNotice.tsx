@@ -1,4 +1,4 @@
-import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 
 import type { SourcesActivityItem } from "./sourcesFeedback";
 

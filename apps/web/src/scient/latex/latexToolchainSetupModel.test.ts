@@ -1,4 +1,4 @@
-import type { ScientLatexManagedInstallState } from "@t3tools/contracts";
+import type { ScientLatexManagedInstallState } from "@t3tools/contracts/scientLatex";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 

@@ -6,8 +6,6 @@ import * as NodePath from "node:path";
 
 import {
   NotebookError,
-  type ComputeNotebookOutputsInput,
-  type ComputeNotebookOutputsResult,
   type NotebookCellRun,
   type NotebookCellView,
   type NotebookEdit,
@@ -19,7 +17,11 @@ import {
   type NotebookReadOutputInput,
   type NotebookRecordRunInput,
   type NotebookView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientNotebook";
+import type {
+  ComputeNotebookOutputsInput,
+  ComputeNotebookOutputsResult,
+} from "@t3tools/contracts/scient-compute";
 import { readNotebookParameters } from "@t3tools/shared/notebookParameters";
 import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 import * as Context from "effect/Context";

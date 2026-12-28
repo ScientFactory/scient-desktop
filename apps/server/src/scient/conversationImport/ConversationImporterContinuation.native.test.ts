@@ -2,17 +2,16 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
   NodeId,
   EventId,
   CommandId,
   MessageId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -38,6 +37,7 @@ import {
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
+  offerNativePrompt,
   NativeSessionOperationError,
   type NativeSession,
 } from "../../orchestration-v2/Adapters/NativeSessionAdapterV2.ts";
@@ -199,6 +199,7 @@ const withImporter = <A, E, R>(
                   interrupt: publish({ type: "terminal", status: "cancelled" }),
                   send: (turn) =>
                     Effect.gen(function* () {
+                      yield* offerNativePrompt(turn);
                       prompts.push(turn.message.text);
                       sends.push(turn);
                       yield* options.beforeSend?.() ?? Effect.void;
@@ -271,7 +272,7 @@ const continueImport = Effect.fn("test.nativeImport.continue")(function* (
   threadId: ThreadId,
   messageId: MessageId,
   text: string,
-  modelSelection?: import("@t3tools/contracts").ModelSelection,
+  modelSelection?: import("@t3tools/contracts/modelSelection").ModelSelection,
 ) {
   const orchestrator = yield* OrchestratorV2;
   yield* orchestrator.dispatch({

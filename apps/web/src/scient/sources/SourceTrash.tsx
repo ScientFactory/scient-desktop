@@ -1,10 +1,10 @@
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourceRestoreResult,
   ScientSourceTrashListing,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { LoaderCircle } from "lucide-react";
 import { useState, type RefObject } from "react";
 

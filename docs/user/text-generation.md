@@ -10,7 +10,8 @@ request. A **text generator** — a model API that only writes text — is usual
 
 ## Add a text generator
 
-Go to **Settings → Providers → Text generators** and choose **Add generator**:
+Go to **Settings → Providers → Text generators** and choose **Add generator**, or **Add text
+generator** on mobile:
 
 - **OpenAI** or **Anthropic** — enter an API key.
 - **OpenRouter** — enter an OpenRouter key to use any model it serves.
@@ -30,7 +31,8 @@ Scient lists the service's models to check the connection, then shows the model 
 text task so you can switch any of them to the new generator, or keep what they use. **Test** next
 to a picker has the chosen model answer a tiny prompt, which proves the key works; some services
 list their models without checking it. **Show models** in the generator's menu lists its models
-and refreshes the list after the service adds some.
+and refreshes the list after the service adds some. On mobile, **Test** and **Models** are on the
+generator's own page; pull the list down to refresh it.
 
 Each request sends the API what the task needs, such as the staged diff for a commit message.
 

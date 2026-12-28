@@ -1,8 +1,9 @@
 import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2PendingBackgroundTask,
-  type ThreadId,
-} from "@t3tools/contracts";
+  type OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -13,6 +14,7 @@ import type { EventSinkV2Shape } from "../EventSink.ts";
 export const subscribeDelegatedChildSettlements = Effect.fnUntraced(function* <E>(input: {
   readonly events: Pick<EventSinkV2Shape, "stream">;
   readonly afterSequence: number;
+  readonly releaseHeldWakesOnUpdate: (stored: OrchestrationV2StoredEvent) => Effect.Effect<void>;
   readonly finalize: (threadId: ThreadId) => Effect.Effect<void, E>;
 }) {
   // A roster counts when a task seen holding leaves it, since that may be one follow-up's (T3).
@@ -37,13 +39,28 @@ export const subscribeDelegatedChildSettlements = Effect.fnUntraced(function* <E
     "subagent.updated",
     "provider-thread.updated",
     "provider-turn.updated",
+    "runtime-request.updated",
   ] as const) {
     yield* input.events.stream({ afterSequence: input.afterSequence, eventType }).pipe(
-      Stream.filter(({ event }) => {
+      Stream.tap(
+        eventType === "provider-thread.updated"
+          ? input.releaseHeldWakesOnUpdate
+          : () => Effect.void,
+      ),
+      Stream.filter(({ event, commandId }) => {
         switch (event.type) {
           case "subagent.updated":
           case "provider-turn.updated":
             return !isOrchestrationV2WorkActive(event.payload.status);
+          case "runtime-request.updated":
+            return (
+              !String(commandId).startsWith("command:runtime-reconcile:") &&
+              event.payload.kind === "user_input" &&
+              (event.payload.status === "cancelled" ||
+                event.payload.status === "expired" ||
+                (event.payload.status === "resolved" &&
+                  (event.payload.decision === "cancel" || event.payload.decision === "decline")))
+            );
           case "provider-thread.updated":
             return settlesBackgroundWork(event.payload.id, event.payload.pendingBackgroundTasks);
           default:

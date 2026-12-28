@@ -1,14 +1,12 @@
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  AuthPreviewOperateScope,
-  type DesktopPreviewBridge,
-  type DesktopPreviewOpenLinkEvent,
-  type EnvironmentId,
-  FILL_PREVIEW_VIEWPORT,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopPreviewBridge, DesktopPreviewOpenLinkEvent } from "@t3tools/contracts/ipc";
+import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts/preview";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { type ComponentProps, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
@@ -29,6 +27,7 @@ import { onLocaleChange } from "gt-react";
 import { readAnnotationLabels, readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
 import { useBrowserPointerStore } from "./browserPointerStore";
+import { useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
@@ -37,7 +36,7 @@ import { previewRuntimeTabId } from "./previewRuntimeTabId";
 import { hostsPreviewTab, PreviewWindowHost } from "../scient/multiWindow/PreviewWindowHost";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained.
-import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts";
+import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts/ipc";
 import { noteGoogleSignInBlocked, noteTabState } from "../scient/accounts/googleSignInBlocked";
 // SCIENT-FORK:END
 
@@ -177,7 +176,15 @@ export function ElectronBrowserHost() {
   const previewByThreadKey = useActivePreviewSessions();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
-  const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
+  // SCIENT-FORK:START — Scient Browser: a tab asleep since a restart loads once it is shown. The
+  // server wakes the ones an agent uses.
+  const shown = useBrowserSurfaceStore(
+    useShallow(({ byTabId }) => Object.keys(byTabId).filter((id) => byTabId[id]!.visible)),
+  );
+  const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId).filter(
+    ({ snapshot, runtimeTabId }) => !snapshot.asleep || shown.includes(runtimeTabId),
+  );
+  // SCIENT-FORK:END
 
   if (!isElectron) return null;
   return (

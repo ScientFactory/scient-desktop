@@ -1,4 +1,5 @@
-import { type AccountSummary, keyServesUse, type LibraryKeyUse } from "@t3tools/contracts";
+import { type AccountSummary, keyServesUse } from "@t3tools/contracts/scient/accounts";
+import type { LibraryKeyUse } from "@t3tools/contracts/scient/sourcesSettings";
 
 import { anySiteMatches } from "./scientSiteMatch.ts";
 

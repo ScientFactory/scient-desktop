@@ -4,13 +4,13 @@ import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   SCIENT_CHUNKED_UPLOAD_CHUNK_BYTES,
   SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX,
   SCIENT_CHUNKED_UPLOAD_SESSION_IDLE_MS,
-  ATTACHMENT_UPLOAD_URL_TTL_MS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chunkedAttachmentUpload";
+import { ATTACHMENT_UPLOAD_URL_TTL_MS } from "@t3tools/contracts/assets";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -27,7 +27,9 @@ import * as References from "effect/References";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import {

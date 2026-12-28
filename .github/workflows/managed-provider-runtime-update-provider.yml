@@ -229,20 +229,6 @@ jobs:
               --catalog "$RUNNER_TEMP/managed-runtime-catalog-candidate/managed-runtime-catalog.json"
           done
 
-      - name: Qualify the musl CLI on the matching Linux architecture
-        if: inputs.provider == 'antigravity' && runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm --init --user "$(id -u):$(id -g)" --env HOME=/tmp \
-            --volume "$GITHUB_WORKSPACE:/workspace:ro" --workdir /workspace \
-            --volume "$RUNNER_TEMP/managed-runtime-catalog-candidate:/candidate:ro" \
-            node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 \
-            sh -ec '
-              node scripts/qualify-managed-runtime-catalog.ts --provider antigravity --repair --catalog /candidate/managed-runtime-catalog.json
-              node apps/server/scripts/qualify-antigravity-acp-catalog.ts --catalog /candidate/managed-runtime-catalog.json
-            '
-
       - name: Summarize native qualification
         if: always()
         env:

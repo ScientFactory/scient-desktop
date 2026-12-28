@@ -1,4 +1,5 @@
-import type { AssetResource, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { joinWorkspaceImagePath } from "~/scient/images/inlineWorkspaceImage";
 

@@ -4,7 +4,7 @@
  *
  * @module ProjectFileErrorReason
  */
-import type { ProjectFileErrorReason } from "@t3tools/contracts";
+import type { ProjectFileErrorReason } from "@t3tools/contracts/project";
 
 /** The operating system's error code for a failed file operation, when it gave one. */
 export function projectFileOsErrorCode(cause: unknown): string | undefined {

@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import type { DesktopChromeSetup } from "@t3tools/contracts";
+import type { DesktopChromeSetup } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { standaloneChromeRoot } from "@t3tools/shared/scientChromeRelay";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";

@@ -1,4 +1,4 @@
-import type { RuntimeCitationSource } from "@t3tools/contracts";
+import type { RuntimeCitationSource } from "@t3tools/contracts/providerRuntime";
 
 import {
   CODEX_CITATION_MARKER_PREFIX,

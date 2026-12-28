@@ -1,6 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import { AccountsError, VaultSecretRef } from "@t3tools/contracts";
-import { Context, Effect, Layer, Option, Redacted } from "effect";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { ConnectorCredentialStore } from "../extensions/connectors/ConnectorCredentialStore.ts";
 import { AccountVault, decryptBlob, encryptBlob, makeAccountVault } from "./AccountVault.ts";

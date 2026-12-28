@@ -5,10 +5,10 @@ import { page } from "vite-plus/test/browser";
 import {
   AccountId,
   defaultAccountControls,
-  EnvironmentId,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { render, stubGlobal } from "../../../test/render";
 import { VerificationCode } from "./VerificationCode";
 import { AccountDialog } from "./AccountDialog";

@@ -1,5 +1,5 @@
 import { pandocCitationItems } from "@scientfactory/scient-sources";
-import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 

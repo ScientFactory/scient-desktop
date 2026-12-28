@@ -1,4 +1,7 @@
-import type { ModelSelection, ProjectId, ServerProvider, ServerSettings } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   type LegacyProjectSettingsFields,
   resolveProjectSettings,

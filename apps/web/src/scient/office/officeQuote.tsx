@@ -3,8 +3,8 @@ import type {
   OfficeCellsCitation,
   OfficeRowsCitation,
   OfficeCitation,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   formatOfficeCitationHref,
   officeCitationPlaceLabel,

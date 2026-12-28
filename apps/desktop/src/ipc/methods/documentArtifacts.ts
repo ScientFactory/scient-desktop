@@ -2,7 +2,7 @@ import {
   DesktopAssetCopyRequestSchema,
   DesktopAssetCopyResultSchema,
   DesktopPdfBytesCopyRequestSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as Schema from "effect/Schema";
 
 import * as DesktopAssetCopy from "../../scient/documentArtifacts/AssetCopy.ts";

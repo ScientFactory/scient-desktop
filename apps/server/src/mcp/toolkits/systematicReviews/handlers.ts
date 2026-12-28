@@ -6,7 +6,7 @@ import {
   type ScientSystematicReviewAction,
 } from "@scientfactory/scient-sources";
 import { listScientSourceRecords } from "@scientfactory/scient-sources/store";
-import type { ScientSourceLibraryMatch } from "@t3tools/contracts";
+import type { ScientSourceLibraryMatch } from "@t3tools/contracts/scientSources";
 import * as Effect from "effect/Effect";
 
 import {

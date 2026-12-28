@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { BrowserProfileId, ThreadId } from "@t3tools/contracts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { withThreadChoice } from "./profileChoices.ts";
 

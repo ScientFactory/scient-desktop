@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { resolveScientAgentArtifactPolicy } from "@scientfactory/provider-runtime";
-import { ScientAgentSettings } from "@t3tools/contracts";
+import { ScientAgentSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

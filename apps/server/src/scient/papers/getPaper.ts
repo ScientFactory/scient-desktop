@@ -1,18 +1,18 @@
 import { nestedStorage, scientProjectRootFor } from "@scientfactory/scient-sources/project-files";
 import {
   AccountsError,
-  DEFAULT_BROWSER_PROFILE_ID,
   type AccountPaperForSourceInput,
   type AccountId,
-  type EnvironmentId,
   type PaperAsked,
   type PaperItemState,
   type PaperQueueContinueInput,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import { consumeAgentWorkspace } from "../operations/AgentWorkspaceScope.ts";
 import { readScientSourceRecord } from "@scientfactory/scient-sources/store";

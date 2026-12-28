@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionAccount,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -196,6 +193,17 @@ describe("scientAgentSignedOutAccount", () => {
       "openai-codex",
     );
     expect(scientAgentSignedOutAccount(provider, "anthropic/claude-opus-5-5")).toBeUndefined();
+    // The agent lists local servers as accounts whose key is optional.
+    const ollama = entry("ollama", { name: "Ollama (Local OpenAI-compatible)", kind: "key" });
+    expect(
+      scientAgentSignedOutAccount(
+        withAccounts([{ ...ollama, signInOptional: true }]),
+        "ollama/qwen3:4b",
+      ),
+    ).toBeUndefined();
+    expect(scientAgentSignedOutAccount(withAccounts([ollama]), "ollama/qwen3:4b")?.id).toBe(
+      "ollama",
+    );
     // A custom model, or Scient Agent's sibling Oh My Pi, has no account here.
     expect(scientAgentSignedOutAccount(provider, "ollama/qwen")).toBeUndefined();
     expect(

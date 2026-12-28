@@ -3,11 +3,11 @@ import {
   DesktopPodcastNarrator,
   PODCAST_LANGUAGES,
   type CloudDictationChoice,
-  type EnvironmentId,
   type PodcastLanguage,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { canNarrateWithGrok } from "@t3tools/shared/podcastDocument";
 import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 

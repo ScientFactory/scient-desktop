@@ -1,7 +1,8 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CliPasswordStoreRow } from "./CliPasswordStores";
 import { type RefObject, useState } from "react";
-import { ACCOUNTS_PROTOCOL_6, type AccountsSnapshot, type EnvironmentId } from "@t3tools/contracts";
+import { ACCOUNTS_PROTOCOL_6, type AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
 import { Button } from "~/components/ui/button";

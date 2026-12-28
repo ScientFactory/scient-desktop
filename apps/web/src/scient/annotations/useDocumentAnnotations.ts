@@ -1,9 +1,9 @@
 import type { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
-import {
-  EnvironmentId,
-  type ScientAnnotationAlternative,
-  type ScientPdfAnnotation,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientAnnotationAlternative,
+  ScientPdfAnnotation,
+} from "@t3tools/contracts/scientAnnotations";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import {

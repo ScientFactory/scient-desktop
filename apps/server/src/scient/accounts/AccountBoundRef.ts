@@ -1,5 +1,7 @@
-import { AccountId, VaultSecretRef } from "@t3tools/contracts";
-import { Option, Schema } from "effect";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 const BoundRef = Schema.String.check(Schema.isPattern(/^account:acc_[A-Za-z0-9_-]{8,64}:token$/));
 const decodeRef = Schema.decodeUnknownOption(BoundRef);

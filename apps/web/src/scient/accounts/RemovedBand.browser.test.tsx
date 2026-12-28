@@ -1,6 +1,7 @@
 import "../../index.css";
 
-import { AccountId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

@@ -1,9 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  INCOGNITO_BROWSER_PROFILE_ID,
-  type PreviewEvent,
-  type PreviewNavStatus,
-} from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { PreviewEvent, PreviewNavStatus } from "@t3tools/contracts/preview";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

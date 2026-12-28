@@ -6,8 +6,8 @@ import {
   type DataTableQuery,
   type DataTableRow,
   type DataTableSort,
-  type OfficeRowsCitation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientData";
+import type { OfficeRowsCitation } from "@t3tools/contracts/fileCitations";
 import { msg, useGT, useMessages, plural, part } from "gt-react";
 import { ArrowDown, ArrowUp, Ellipsis, Search } from "lucide-react";
 import {

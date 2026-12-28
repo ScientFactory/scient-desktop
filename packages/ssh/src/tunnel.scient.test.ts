@@ -7,7 +7,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { captureLauncher, runLauncher } from "./launcherTestHarness.ts";
 import * as SshTunnel from "./tunnel.ts";
@@ -132,7 +133,7 @@ server.listen(Number(flag("--port")), "127.0.0.1", () => {
       startedAt: new Date().toISOString(),
     }),
   );
-  console.log(port);
+  console.log(String(port));
 });
 `;
 

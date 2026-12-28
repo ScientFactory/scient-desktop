@@ -1,15 +1,15 @@
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
-  type ModelSelection,
-  type NodeId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   ThreadId,
-  withMessageSenderNote,
-} from "@t3tools/contracts";
+  type NodeId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -34,8 +34,9 @@ import { ScientSkillSessionPlanner } from "../scient/skills/ScientSkillSession.t
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ServerConfig } from "../config.ts";
 import {
-  makeInterruptPendingStart,
-  type InterruptPendingStart,
+  ImmediateStartInterrupts,
+  makePendingStartInterruptResolver,
+  type ResolvePendingStartInterrupt,
 } from "./scient-fork/PendingStartInterrupt.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -68,7 +69,7 @@ export { ProviderRunInterruptError } from "./scient-fork/PendingStartInterrupt.t
 
 export interface ProviderTurnControlServiceV2Shape {
   // SCIENT-FORK:START — interrupt a run whose native start receipt is pending.
-  readonly interruptPendingStart: InterruptPendingStart;
+  readonly resolvePendingStartInterrupt: ResolvePendingStartInterrupt;
   // SCIENT-FORK:END
   readonly interrupt: (input: {
     readonly subagent?: {
@@ -386,7 +387,15 @@ export const layer: Layer.Layer<
       }),
       interrupt,
       // SCIENT-FORK:START — interrupt a run whose native start receipt is pending.
-      interruptPendingStart: makeInterruptPendingStart({ projections, interrupt }),
+      resolvePendingStartInterrupt: makePendingStartInterruptResolver({
+        projections,
+        immediate: yield* ImmediateStartInterrupts,
+        awaitConfirmation: (threadId, target, response) =>
+          awaitSettled(threadId, target).pipe(
+            Effect.andThen(quiescence.waiting(response)),
+            Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT),
+          ),
+      }),
       // SCIENT-FORK:END
       interruptAndAwaitTerminal: Effect.fn("ProviderTurnControlService.interruptAndAwaitTerminal")(
         function* (input) {
@@ -552,6 +561,9 @@ export const layer: Layer.Layer<
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
+                ...(message.delegatedCompletion === undefined
+                  ? {}
+                  : { delegatedCompletion: message.delegatedCompletion }),
                 ...(message.scheduledTaskId === undefined
                   ? {}
                   : { scheduledTaskId: message.scheduledTaskId }),
@@ -617,4 +629,4 @@ export const layer: Layer.Layer<
       ),
     });
   }),
-);
+).pipe(Layer.provide(ImmediateStartInterrupts.layer)); // SCIENT-FORK

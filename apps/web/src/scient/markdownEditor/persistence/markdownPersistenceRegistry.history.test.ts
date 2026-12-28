@@ -1,4 +1,5 @@
-import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { reconcileMarkdown, type MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { applyExactSourcePatches, type DocumentSourceChange } from "@scientfactory/scient-document";

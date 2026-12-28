@@ -98,6 +98,9 @@ quitting can apply that update even if you postpone the restart or turn off
 automatic installation afterwards. Changing tracks or replacing an already-authorized native update waits
 until that operation ends or you restart Scient.
 
+If an older Mac version did not reopen after an update, open Scient from
+**Applications** and add it to the Dock again.
+
 If the app restarts on its old version, Scient tells you the update did not
 apply. It does not install that version again on its own, even when another
 device asks. Use the update control on that machine to retry.
@@ -118,6 +121,16 @@ release feed. On Linux they additionally require running the AppImage. If the
 updater is unavailable, download the current installer from the
 [official Scient download page](https://scientfactory.com/download/).
 
+## On your phone
+
+Open **Settings → Environments** to update a connected computer or its
+providers. In **Settings → Providers**, open an account and choose the
+computer to update just that installation.
+
+On iPhone or iPad, **Settings → About** can offer a newer App Store
+release. You can also rate Scient there. For Android, download the latest
+APK from [Scient for mobile](https://scientfactory.com/mobile/).
+
 ## Update other machines and providers
 
 Updates for connected machines and providers have their own control: a small
@@ -128,6 +141,9 @@ desktop apps on connected machines, provider CLIs Scient can update in one step,
 and Scient-managed provider runtimes. Updates Scient can't run itself are
 listed in Settings instead. Hover, focus, or click the circle to open its card;
 a click keeps the card open.
+
+If Scient cannot check a machine, it retries and tells you which checks failed.
+A server that has already refused a version skips that update.
 
 Each row names the item, its machine when that is not this one, and the version
 change. Choose **Update** on a row, or **Update all**. Neither restarts this
@@ -253,6 +269,58 @@ release, the service can stay down after a crash or reboot until you run
 Only one server can use a Scient data directory at a time. If startup reports
 that another server owns it, stop that server before retrying, or use a separate
 data directory and pair with the running server.
+
+### Update refused: old service launcher
+
+An app update replaces the server, but the background service's launcher keeps running until the
+service itself restarts. An old launcher can damage the database if an update has to be rolled back.
+When Scient finds one, or cannot tell its version, it refuses the update and leaves everything
+running.
+
+If the message gives a `scient service restart` command, run it on the server machine, with its
+`--base-dir` if one is shown. Wait for the server to reconnect, then update from the app again.
+Nothing else is needed.
+
+Otherwise, update by hand on the server machine. **This path makes no automatic backup**, so do not
+skip step 4. The steps use Scient's default data folder, `~/.scient-next`
+(`$HOME\.scient-next` in PowerShell). If your service uses another folder,
+`scient service status` shows it; use that one instead.
+
+1. In every desktop app connected to this server over SSH, disconnect it and keep it disconnected
+   until you finish. Otherwise Scient can start a second server on the same database. Ordinary SSH
+   terminals can stay open.
+2. Stop the service, but keep it installed:
+   - **Linux**: `systemctl --user stop scient.service`
+   - **macOS**: `launchctl bootout gui/$(id -u)/com.scientfactory.scient.service`
+   - **Windows**: in Task Scheduler, find the task `scient-<domain>-<user>`, **Disable** it, then
+     **End** it.
+   - A launcher you started in a terminal: press `Ctrl-C` there.
+3. Check that it has fully stopped:
+   - **Linux**: `systemctl --user status scient.service` shows it as inactive.
+   - **macOS**: `launchctl print gui/$(id -u)/com.scientfactory.scient.service` says it could not
+     find the service.
+   - **Windows**: no Scient server process for this folder is left in Task Manager.
+4. Copy the database together with its `-wal` and `-shm` files. Use a new folder name if
+   `scient-backup` already exists.
+
+   On Linux or macOS:
+
+   ```sh
+   mkdir -m 700 ~/scient-backup && cp ~/.scient-next/userdata/statev2.sqlite* ~/scient-backup/
+   ```
+
+   In PowerShell:
+
+   ```powershell
+   New-Item -ItemType Directory "$HOME\scient-backup" -ErrorAction Stop | Out-Null
+   Copy-Item "$HOME\.scient-next\userdata\statev2.sqlite*" "$HOME\scient-backup\" -ErrorAction Stop
+   ```
+
+5. Open a new terminal outside Scient and run `scient update --yes --base-dir ~/.scient-next`. In
+   PowerShell, use `"$HOME\.scient-next"`.
+6. Run `scient service status --base-dir ~/.scient-next`. If the service is stopped, disabled or
+   missing, run `scient service install --base-dir ~/.scient-next`. Once it is running, reconnect
+   the desktop apps from step 1.
 
 ## If the desktop app does not start
 

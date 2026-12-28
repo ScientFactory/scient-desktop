@@ -1,4 +1,5 @@
-import type { ComputeResultParameter, NotebookAlternatives } from "@t3tools/contracts";
+import type { ComputeResultParameter } from "@t3tools/contracts/scientComputeResults";
+import type { NotebookAlternatives } from "@t3tools/contracts/scientNotebook";
 import {
   findMarkdownResultReferences,
   formatResultValueMarkdown,

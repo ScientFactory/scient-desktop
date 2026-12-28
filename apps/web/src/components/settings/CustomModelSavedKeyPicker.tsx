@@ -5,9 +5,9 @@ import {
   isCustomModelAccountOrigin,
   type AccountId,
   type AccountsSnapshot,
-  type CustomModelProtocol,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AccountDialog } from "~/scient/accounts/AccountDialog";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";

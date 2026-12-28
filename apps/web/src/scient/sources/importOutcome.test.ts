@@ -1,7 +1,10 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ScientSourceImportOperation, ScientSourcesPreflightResult } from "@t3tools/contracts";
+import type {
+  ScientSourceImportOperation,
+  ScientSourcesPreflightResult,
+} from "@t3tools/contracts/scientSources";
 
 import {
   completedImportCounts,

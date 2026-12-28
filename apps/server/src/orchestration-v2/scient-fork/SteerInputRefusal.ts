@@ -4,11 +4,13 @@ import {
   CommandId,
   TurnItemId,
   type MessageId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2InternalCommand,
-  type OrchestrationV2ThreadProjection,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2InternalCommand,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";

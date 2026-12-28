@@ -1,12 +1,12 @@
+import { COMPUTE_LANGUAGE_CATALOG } from "@t3tools/contracts/scient/computeLanguages";
 import {
-  COMPUTE_LANGUAGE_CATALOG,
   COMPUTE_RUN_TABLE,
   COMPUTE_SESSION_FILE_EXTENSIONS,
-  ComputeLanguageId,
   computeRunRouteForPath,
   computeRunRoutesForPath,
   type ComputeRunRoute,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/computeRunTable";
+import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 
 export interface ComputeSourceLanguage {
   readonly languageId: ComputeLanguageId;

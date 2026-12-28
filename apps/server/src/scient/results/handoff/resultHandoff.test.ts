@@ -6,11 +6,11 @@ import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 
 import type { ExecutionProcessPort } from "@scientfactory/execution";
+import { ComputeProjectId } from "@t3tools/contracts/scient-compute";
 import {
-  ComputeProjectId,
   ResultHandoffManifest,
   type ResultHandoffExportProgress,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientResultHandoff";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";

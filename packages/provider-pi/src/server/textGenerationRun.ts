@@ -2,7 +2,9 @@
  * One-shot text generation must carry no workspace instructions, skills, tools, extensions, or
  * persisted session. Apply model/effort natively, consume ordered events, and bound total duration.
  */
-import { ProviderDriverKind, TextGenerationError, type ModelSelection } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   brokenVersionDetail,
   type ProviderCompatibilityLookup,

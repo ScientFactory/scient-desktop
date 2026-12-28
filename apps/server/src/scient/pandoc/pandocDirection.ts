@@ -2,7 +2,7 @@
  * Pandoc derives RTL from dir, not lang alone. Mark block direction explicitly while preserving LTR
  * table column order with RTL cell text; expected mixed direction is not a conversion warning.
  */
-import type { DocumentDirection } from "@t3tools/contracts";
+import type { DocumentDirection } from "@t3tools/contracts/scientConversationExport";
 
 import {
   attr,

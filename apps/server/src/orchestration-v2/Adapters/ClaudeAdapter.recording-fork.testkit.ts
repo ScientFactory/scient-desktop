@@ -1,5 +1,6 @@
 import { forkSession, type SDKAssistantMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ProviderReplayEntry, type ModelSelection } from "@t3tools/contracts";
+import { ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import {
   RecordingPromptQueue,

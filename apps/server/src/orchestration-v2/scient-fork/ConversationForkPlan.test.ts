@@ -1,22 +1,24 @@
 import { assert, it } from "@effect/vitest";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
-  ComposerContextId,
   EventId,
   MessageId,
   NodeId,
   PlanId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-  questionAnswerMessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { questionAnswerMessageId } from "@t3tools/contracts/scientQuestionAnswer";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

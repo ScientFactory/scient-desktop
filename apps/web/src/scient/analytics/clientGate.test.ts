@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { ScientAnalyticsStatus, ScientAnalyticsUiEvent } from "@t3tools/contracts";
+import type {
+  ScientAnalyticsStatus,
+  ScientAnalyticsUiEvent,
+} from "@t3tools/contracts/scientAnalytics";
 import { createAnalyticsClientGate } from "./clientGate";
 
 const event: ScientAnalyticsUiEvent = {

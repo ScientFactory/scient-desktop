@@ -1,10 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ProjectId,
-  ThreadId,
-  defaultAccountControls,
-  type AccountSummary,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { defaultAccountControls, type AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
   applyApprovalDecision,
   authorizationDecision,

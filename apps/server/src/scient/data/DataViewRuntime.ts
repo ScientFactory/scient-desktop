@@ -4,7 +4,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { DataTableTotals } from "@scientfactory/compute";
-import { DataViewError, type DataTableQuery, type DataViewFilter } from "@t3tools/contracts";
+import {
+  DataViewError,
+  type DataTableQuery,
+  type DataViewFilter,
+} from "@t3tools/contracts/scientData";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

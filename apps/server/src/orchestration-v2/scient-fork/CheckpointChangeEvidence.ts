@@ -3,7 +3,7 @@
  * rewinds without asking only on this evidence; a diff that failed or had nothing to compare with
  * also leaves `files` empty.
  */
-import type { OrchestrationV2Checkpoint } from "@t3tools/contracts";
+import type { OrchestrationV2Checkpoint } from "@t3tools/contracts/orchestrationV2";
 
 export function withChangesKnown(
   checkpoint: OrchestrationV2Checkpoint,

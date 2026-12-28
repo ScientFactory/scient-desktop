@@ -5,7 +5,7 @@ import {
   type ArtifactRevisionId,
 } from "@scientfactory/document-artifacts";
 import * as Effect from "effect/Effect";
-import { ScientPdfEditError } from "@t3tools/contracts";
+import { ScientPdfEditError } from "@t3tools/contracts/scientPdfEdits";
 import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 import { GeneratedDocumentStore } from "../documentArtifacts/GeneratedDocumentStore.ts";
 import { revisionForBytes } from "../workspace/WorkspaceFileMutations.ts";

@@ -1,3 +1,4 @@
+import { LaunchNotices } from "./LaunchNotices.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.scient.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -8,34 +9,36 @@ import {
   EnvironmentId,
   IsoDateTime,
   MessageId,
-  type ModelSelection,
   type NodeId,
+  ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   OrchestratorMcpCreateThreadsResult,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpThreadInterruptResult,
-  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadReadPage,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
+} from "@t3tools/contracts/orchestratorMcp";
+import {
   type OrchestrationV2DelegatedCompletionDelivery,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderOptionDescriptor,
-  ProviderThreadId,
-  ProviderTurnId,
-  type ScheduledTask,
-  ScheduledTaskId,
-  type ScheduledTaskUpsertInput,
-  type ServerProvider,
-  ThreadId,
-  TurnItemId,
   withMessageSenderNote,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -54,9 +57,9 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { McpSchema } from "effect/ai";
-import type { McpServer } from "effect/ai";
-import { HttpServer } from "effect/http";
+import * as McpSchema from "effect/ai/McpSchema";
+import type * as McpServer from "effect/ai/McpServer";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -160,7 +163,7 @@ export const decodeThreadInterruptResult = Schema.decodeUnknownEffect(
 );
 export const decodeThreadSendResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
 export const decodeThreadWaitResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadWaitResult);
-export const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
+export const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadPage);
 const decodeDelegateTaskResult = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTaskResult);
 /** Delegation in these scenarios always runs its child locally. */
 export const decodeLocalDelegateTaskResult = (input: unknown) =>
@@ -943,6 +946,7 @@ const makeLayerTest = (state: FixtureState) => {
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(layerOrchestration),
+    Layer.provide(SqlitePersistence.layerMemory),
     Layer.provideMerge(credentialRegistryLayer),
     Layer.provide(state.layerRegistry),
     Layer.provide(layerProviderRegistry),
@@ -951,6 +955,7 @@ const makeLayerTest = (state: FixtureState) => {
     Layer.provide(layerGit),
     Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
     Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+    Layer.provide(Layer.mock(LaunchNotices)({})),
     Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
     Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
     Layer.provide([

@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { cssFontFamilyName } from "../../appearanceFonts";
 
 export const DEFAULT_FONT_VALUE = "__default__";
@@ -19,15 +20,11 @@ export function getFontPickerItems(input: {
   readonly defaultFamily: string;
   readonly defaultOptionLabel: string;
 }): string[] {
-  const query = input.query.trim().toLowerCase();
-  const defaultSearchText = `${input.defaultOptionLabel} ${input.defaultFamily}`.toLowerCase();
+  const needle = foldSearchText(input.query.trim());
+  const matches = (text: string) => needle.length === 0 || foldSearchText(text).includes(needle);
   const items: string[] = [];
-  if (query.length === 0 || defaultSearchText.includes(query)) items.push(DEFAULT_FONT_VALUE);
-  items.push(
-    ...input.families.filter(
-      (family) => query.length === 0 || family.toLowerCase().includes(query),
-    ),
-  );
+  if (matches(`${input.defaultOptionLabel} ${input.defaultFamily}`)) items.push(DEFAULT_FONT_VALUE);
+  items.push(...input.families.filter(matches));
   return items;
 }
 

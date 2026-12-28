@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   resultHandoffOutcome,
-  type EnvironmentId,
   type ResultHandoffOutputFinding,
   type ResultHandoffVerifyResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientResultHandoff";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";

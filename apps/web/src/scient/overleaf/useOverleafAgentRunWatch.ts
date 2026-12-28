@@ -2,7 +2,7 @@
 // review tab or a file's chip is on screen. The server has no push for that, so the run
 // settling is the signal: every settled run of a thread working in this folder reads the
 // links' status again, which drops a review another sync made outdated.
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect } from "react";
 
 import { useProjects, useQuietThreadShells } from "~/state/entities";

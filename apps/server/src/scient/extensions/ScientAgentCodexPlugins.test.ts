@@ -1,6 +1,9 @@
 import { expect, it } from "@effect/vitest";
-import { Context, Effect, Layer } from "effect";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type {
   ProviderPluginActionFailure,

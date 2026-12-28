@@ -1,5 +1,5 @@
 import { paintPdfAnnotations } from "../annotations/pdfAnnotationPaint";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { workspacePdfSource } from "./pdfSource";
 import { pdfDocumentIdentity, pdfTextTarget } from "./anchors/pdfTextTarget";
 import { locatePdfQuote } from "./anchors/pdfQuoteReveal";
