@@ -8310,11 +8310,19 @@ function LatexVisualEditorReady(
   );
 
   const projectCheckpoint = useRef<VisualCheckpoint | null>(null);
-  const checkpointSource = useStableCallback((snapshot: LatexEditorSourceSnapshot) => {
-    projectCheckpoint.current = props.projectRecovery
-      ? props.projectRecovery.checkpoint(snapshot)
-      : checkpointVisualDraft(draftKeyRef.current, snapshot.source, sourceRevision.current);
-  });
+  const checkpointSource = useStableCallback(
+    (snapshot: LatexEditorSourceSnapshot, previousSource: string) => {
+      projectCheckpoint.current = props.projectRecovery
+        ? props.projectRecovery.checkpoint(snapshot)
+        : checkpointVisualDraft(
+            draftKeyRef.current,
+            snapshot.source,
+            sourceRevision.current,
+            undefined,
+            { source: previousSource },
+          );
+    },
+  );
 
   const flushSourceEdit = useStableCallback(() => {
     cancelSourcePublish.current?.();
@@ -8337,7 +8345,7 @@ function LatexVisualEditorReady(
       }
       queuedSourceHistory.current = [];
       adoptAcceptedProjection(change, outcome, pending.document, snapshot);
-      checkpointSource(outcome.snapshot);
+      checkpointSource(outcome.snapshot, snapshot.source);
       setUnsynced(false);
       return true;
     }
@@ -9098,7 +9106,7 @@ function LatexVisualEditorReady(
         snapshot,
         nativeEdit?.physical?.[0]?.documentId,
       );
-      checkpointSource(outcome.snapshot);
+      checkpointSource(outcome.snapshot, snapshot.source);
       setUnsynced(false);
       setNotice(change?.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);
     } else refusedChanges.current++;
@@ -10427,6 +10435,11 @@ function LatexVisualEditorReady(
         props.draftKey,
         currentSource.current,
         projectCheckpoint.current,
+        {
+          source: props.source,
+          matchesProject: props.projectRecovery?.matches,
+          projectPaths: props.projectRecovery?.paths,
+        },
       );
       if (checkpoint && checkpoint.source !== props.source)
         setRecovery(
@@ -13126,11 +13139,8 @@ function LatexVisualEditorReady(
         );
         return;
       }
-      const edit = latexVisualBlockSourceEdit(
-        currentSource.current,
-        { from, to, source: original },
-        draft,
-      );
+      const expected = currentSource.current;
+      const edit = latexVisualBlockSourceEdit(expected, { from, to, source: original }, draft);
       if (
         !edit ||
         !(piece !== null
@@ -13141,7 +13151,7 @@ function LatexVisualEditorReady(
         return;
       }
       // Do not retire unapplied input until the accepted source has a durable copy.
-      checkpointSource(currentSnapshot.current);
+      checkpointSource(currentSnapshot.current, expected);
       rawInputAccepted.current = true;
       setRawCheckpointPending(true);
       if (!finishRawCheckpoint.current())

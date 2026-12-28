@@ -39,7 +39,7 @@ export function useLatexSourceRecovery(
       recovery: readStartupRecovery(key, { source: previous.draftSource }).recovery,
     });
     let ownDraft: { source: string; baseRevision: string } | null = null;
-    const checkpoint = (previousSource?: string) => {
+    const checkpoint = (previousSource: string) => {
       const snapshot = lease.getSnapshot();
       // Undo can return to the disk text while a different version is being
       // published. That undo is still an unsaved edit if the write lands.
@@ -55,12 +55,16 @@ export function useLatexSourceRecovery(
         }
         return;
       }
-      const predecessor =
-        ownDraft?.source === previousSource && !snapshot.conflict ? ownDraft : null;
       ownDraft = { source: snapshot.draftSource, baseRevision: snapshot.baselineRevision };
-      checkpointVisualDraft(key, ownDraft.source, ownDraft.baseRevision, undefined, predecessor);
+      checkpointVisualDraft(
+        key,
+        ownDraft.source,
+        ownDraft.baseRevision,
+        undefined,
+        snapshot.conflict ? undefined : { source: previousSource },
+      );
     };
-    checkpoint();
+    checkpoint(previous.draftSource);
     const stop = lease.subscribe(() => {
       const next = lease.getSnapshot();
       const before = previous;

@@ -169,10 +169,8 @@ export function ScientMarkdownPersistenceNotice({
   if (!issue) {
     // Markdown settles a conflict by itself, and a LaTeX paper asks in its own surface.
     const { relativePath } = persistence.target;
-    const held =
-      !isScientMarkdownDocumentPath(relativePath) && !isLatexManuscript(relativePath)
-        ? snapshot.conflict
-        : null;
+    if (snapshot.conflict && isLatexManuscript(relativePath)) return null;
+    const held = !isScientMarkdownDocumentPath(relativePath) ? snapshot.conflict : null;
     const restored = snapshot.restoredDraft || held !== null;
     const other = restored
       ? (snapshot.conflict?.externalSource ?? snapshot.baselineSource)
@@ -346,7 +344,7 @@ function DocumentVersionNotice({
         held !== undefined
           ? undefined
           : restored
-            ? gt`This is an unsaved draft from an earlier session, and the file has changed since.`
+            ? gt`This is an unsaved draft, and the file has changed since.`
             : elsewhere
               ? gt`This file also changed elsewhere. Your version was saved.`
               : gt`Your earlier edits can still be restored.`

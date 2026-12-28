@@ -37,8 +37,11 @@ import {
 
 import {
   asRecoveryCopyFailure,
+  CHECKPOINT_RETRY_FIRST_MS,
+  CHECKPOINT_RETRY_MAX_MS,
   checkpointHoldsNothing,
   indexedDbMarkdownDrafts,
+  isRecoveryCopyFailure,
   MarkdownDraftCheckpointWriter,
   type RecoveryCopyFailure,
   type RecoveryCopyFailureKind,
@@ -244,13 +247,13 @@ interface RegistryEntry {
   readonly unpublishedInputs: Set<() => boolean>;
   readonly unsubscribe: () => void;
   checkpoint: MarkdownDraftCheckpointWriter | undefined;
-  /**
-   * A draft waited for a choice, or was recovered with newer text than its save: the stored copy
-   * then follows every version until nothing is unsaved.
-   */
+  /** A draft asked about, or opened from the copy, stays in it until it is saved or dropped. */
   keepsDraft: boolean;
   renameIntent: DocumentRenameIntent | null;
+  /** Clearing a landed rename's receipt, or waiting to try that again. */
   settlingRename: boolean;
+  /** The wait before the next such try; 0 until one fails. */
+  settleRenameDelay: number;
   pendingInput: DocumentPendingInput | null;
   pendingInputOwner: object | null;
   pendingInputOwnerLease: object | null;
@@ -374,6 +377,17 @@ function landedAt(intent: DocumentRenameIntent, key: string): boolean {
   );
 }
 
+/**
+ * A landed rename's receipt is still to be cleared here. An unfinished rename is not kept this
+ * way: only reopening its document from the recovery copy can replay it.
+ */
+function awaitsReceiptCleanup(entry: RegistryEntry): boolean {
+  return (
+    entry.renameIntent !== null &&
+    landedAt(entry.renameIntent, projectFileOperationKey(entry.target))
+  );
+}
+
 export class MarkdownPersistenceRegistry {
   readonly generation = REGISTRY_GENERATION;
   private readonly entries = new Map<string, RegistryEntry>();
@@ -434,8 +448,6 @@ export class MarkdownPersistenceRegistry {
 
   private checkpointSnapshot(entry: RegistryEntry): MarkdownPersistenceSnapshot {
     const snapshot = entry.coordinator.getSnapshot();
-    if (snapshot.conflict !== null) entry.keepsDraft = true;
-    else if (!snapshot.pending) entry.keepsDraft = false;
     if (
       entry.renameIntent ||
       snapshot.authorizedCurrentReview !== null ||
@@ -522,12 +534,28 @@ export class MarkdownPersistenceRegistry {
         }
         return transport.write(intent);
       },
-      classifyFailure: (error) =>
-        isCheckpointAdmissionError(error) ? "terminal" : transport.classifyFailure(error),
-      read: transport.read,
+      classifyFailure: (error) => {
+        if (isCheckpointAdmissionError(error)) return "terminal";
+        // The copy could not be looked up before a read was compared: tried again, never guessed.
+        return isRecoveryCopyFailure(error) ? "transient" : transport.classifyFailure(error);
+      },
+      read: () => {
+        const { checkpoint, coordinator } = getEntry();
+        const reading = transport.read();
+        // Only unsaved text is compared with what is read.
+        if (checkpoint === undefined || !coordinator.getSnapshot().pending) return reading;
+        return reading.then(async (disk) => {
+          await checkpoint.noticeTaken();
+          return disk;
+        });
+      },
       ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
       ...(transport.resolve ? { resolve: transport.resolve } : {}),
-      ...(transport.describeOutcome ? { describeOutcome: transport.describeOutcome } : {}),
+      // A save refused admission here was never sent.
+      describeOutcome: (error) =>
+        isCheckpointAdmissionError(error)
+          ? "unchanged"
+          : (transport.describeOutcome?.(error) ?? null),
     };
   }
 
@@ -649,15 +677,9 @@ export class MarkdownPersistenceRegistry {
           let conflict: MarkdownExternalConflict | undefined;
           const renameAtDestination =
             checkpoint?.renameIntent != null && landedAt(checkpoint.renameIntent, key);
-          const checkpointAttention =
-            checkpoint?.attention &&
-            (!renameAtDestination ||
-              checkpoint.publicationIntent ||
-              checkpoint.attentionMutationId !== checkpoint.renameIntent?.mutationId);
           if (
             checkpoint &&
-            (checkpointAttention ||
-              checkpoint.publicationIntent ||
+            (checkpoint.publicationIntent ||
               (checkpoint.renameIntent && !renameAtDestination) ||
               currentMissing)
           ) {
@@ -674,15 +696,13 @@ export class MarkdownPersistenceRegistry {
             !checkpointHoldsNothing(checkpoint) &&
             !checkpoint.publicationIntent &&
             (!checkpoint.renameIntent || renameAtDestination) &&
-            !checkpointAttention &&
             checkpoint.draftSource !== initial.contents
           ) {
             // The same strategy that will own the file once it is open.
             const reconcile = this.strategyFor(target);
             const combined =
-              // A draft that waited for a choice still does, whatever the file says now.
-              checkpoint.conflict && reconcile !== reconcileMarkdownDocument
-                ? undefined
+              checkpoint.conflict === true
+                ? undefined // A choice still open stays open, whatever the file holds by now.
                 : checkpoint.baselineSource === initial.contents ||
                     checkpoint.publicationSource === initial.contents
                   ? checkpoint.draftSource
@@ -718,7 +738,7 @@ export class MarkdownPersistenceRegistry {
       }
     }
     const lease = this.acquire(target, null, undefined, owner);
-    if (lease === null) throw new Error("The Markdown document could not be opened for editing.");
+    if (lease === null) throw new Error("This file could not be opened for editing.");
     lease.noteFreshnessHint("reopen");
     return lease;
   }
@@ -799,12 +819,10 @@ export class MarkdownPersistenceRegistry {
             unreadableCheckpoint,
           )
         : undefined,
-      keepsDraft:
-        checkpoint !== undefined &&
-        checkpoint.draftSource !==
-          (checkpoint.publicationIntent?.source ?? checkpoint.baselineSource),
+      keepsDraft: checkpoint !== undefined,
       renameIntent: checkpoint?.renameIntent ?? null,
       settlingRename: false,
+      settleRenameDelay: 0,
       pendingInput: null,
       pendingInputOwner: null,
       pendingInputOwnerLease: null,
@@ -833,9 +851,10 @@ export class MarkdownPersistenceRegistry {
       checkpoint,
       {
         unreadable,
-        onStatus: () => {
+        onStatus: (status) => {
           const entry = getEntry();
           if (entry.checkpoint !== writer) return;
+          if (status === "owned") entry.coordinator.yieldToOtherEditor();
           for (const listener of entry.inputListeners) {
             try {
               listener();
@@ -1350,41 +1369,55 @@ export class MarkdownPersistenceRegistry {
     }
   }
 
+  /** A landed rename's receipt has done its work once nothing is left to save at the new path. */
+  private async settleLandedRename(
+    entry: RegistryEntry,
+    checkpoint: MarkdownDraftCheckpointWriter,
+    release: () => void,
+  ): Promise<void> {
+    const intent = entry.renameIntent;
+    if (intent === null) return release();
+    entry.settlingRename = true;
+    try {
+      await checkpoint.clearRename(this.checkpointSnapshot(entry), intent.mutationId);
+      entry.renameIntent = null;
+      entry.settlingRename = false;
+      entry.settleRenameDelay = 0;
+    } catch {
+      // Releasing the hold reports a change, so trying again there would never pause.
+      entry.settleRenameDelay = Math.min(
+        CHECKPOINT_RETRY_MAX_MS,
+        entry.settleRenameDelay * 2 || CHECKPOINT_RETRY_FIRST_MS,
+      );
+      setTimeout(() => {
+        entry.settlingRename = false;
+        this.changed(entry);
+      }, entry.settleRenameDelay);
+    }
+    release();
+    this.changed(entry);
+  }
+
   private changed(entry: RegistryEntry): void {
     if (this.entries.get(projectFileOperationKey(entry.target)) !== entry) return;
     const snapshot = entry.coordinator.getSnapshot();
+    entry.keepsDraft =
+      snapshot.pending &&
+      (snapshot.conflict !== null || snapshot.restoredDraft || entry.keepsDraft);
     entry.checkpoint?.update(
       this.checkpointSnapshot(entry),
       entry.coordinator.pendingOnlyForRename(),
     );
     if (
-      entry.renameIntent &&
-      landedAt(entry.renameIntent, projectFileOperationKey(entry.target)) &&
+      awaitsReceiptCleanup(entry) &&
       !entry.settlingRename &&
       entry.checkpoint &&
       !snapshot.pending &&
       !snapshot.reading &&
       snapshot.error === null
     ) {
-      const intent = entry.renameIntent;
-      entry.settlingRename = true;
       const release = entry.coordinator.holdForRename();
-      if (release === null) entry.settlingRename = false;
-      else {
-        void entry.checkpoint
-          .clearRename(this.checkpointSnapshot(entry), intent.mutationId)
-          .then(
-            () => {
-              if (entry.renameIntent === intent) entry.renameIntent = null;
-            },
-            (cause: unknown) => entry.coordinator.noteMutationFailure(cause, intent.mutationId),
-          )
-          .finally(() => {
-            entry.settlingRename = false;
-            release();
-            this.changed(entry);
-          });
-      }
+      if (release !== null) void this.settleLandedRename(entry, entry.checkpoint, release);
     }
     try {
       entry.transport.project(snapshot);
@@ -1438,6 +1471,7 @@ export class MarkdownPersistenceRegistry {
         return (
           candidate.leases.size === 0 &&
           candidate.pendingInput === null &&
+          !awaitsReceiptCleanup(candidate) &&
           !value.pending &&
           !value.currentMissing &&
           !value.reading &&
@@ -1460,6 +1494,7 @@ export class MarkdownPersistenceRegistry {
     if (
       entry.leases.size !== 0 ||
       entry.pendingInput !== null ||
+      awaitsReceiptCleanup(entry) ||
       snapshot.pending ||
       snapshot.currentMissing ||
       !entry.coordinator.dispose()

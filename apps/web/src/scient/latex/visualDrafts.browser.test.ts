@@ -53,6 +53,34 @@ function clearTestState() {
 }
 
 describe("Visual draft recovery", () => {
+  it("keeps checkpointing an edited chapter when a different chapter changes", () => {
+    using _cleanup = { [Symbol.dispose]: clearTestState };
+    const key = "multiple";
+    const chapter = (source: string) => ({ path: "chapter.tex", source, baseRevision: "r1" });
+    const revision = JSON.stringify([
+      ["intro.tex", "r1"],
+      ["chapter.tex", "r1"],
+    ]);
+    checkpointVisualDraft(key, before + "one", revision, [chapter("one")]);
+    expect(flushVisualDraft(key)).toBe(true);
+
+    const edit = (intro: string, from: string, to: string) =>
+      checkpointVisualDraft(key, intro + to, revision, [chapter(to)], {
+        source: intro + from,
+        matchesProject: (draft) =>
+          draft.files.every((file) => file.path === "chapter.tex" && file.source === from),
+        retainsFile: (path) => path === "chapter.tex",
+      });
+    edit(after, "one", "two");
+    edit(afterBoth, "two", "three");
+    expect(flushVisualDraft(key)).toBe(true);
+    expect(readPersistedVisualDraft(key)).toMatchObject({ files: [chapter("three")] });
+
+    edit(afterBoth, "unrelated", "four");
+    expect(flushVisualDraft(key)).toBe(false);
+    expect(readPersistedVisualDraft(key)).toMatchObject({ files: [chapter("three")] });
+  });
+
   it("finds a queued checkpoint without taking an unrelated view's stored record", () => {
     using _cleanup = { [Symbol.dispose]: clearTestState };
     const slot = "scient:latex-visual-draft:source:pending";
@@ -307,7 +335,7 @@ describe("Visual draft recovery", () => {
       using _cleanup = { [Symbol.dispose]: () => clearVisualDraft(key) };
       const book = { source: "Main, mine. Chapter, mine.", baseRevision: revisions };
       localStorage.setItem(slot, JSON.stringify(book));
-      adoptPersistedVisualDraft(key, book);
+      adoptPersistedVisualDraft(key, book.source, book);
       giveUp();
       expect(readPersistedVisualDraft(key)).toEqual(book);
     });

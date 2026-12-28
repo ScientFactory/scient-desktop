@@ -568,7 +568,8 @@ blocks. On an ordinary live conflict that cannot merge, the default
 revision; the server keeps replaced bytes in history and the notice offers
 **Use the other version**. The old explicit keep-local/use-disk dialog is not the
 ordinary document-save UI. A restored earlier-session draft is held for
-**Keep my draft / Use the file**; typing counts as keeping it.
+**Keep my draft / Use the file**; typing counts as keeping it, except in a draft that
+waited for another window ([Saving workspace files](scient-file-saving.md#in-the-editor)).
 
 Large drafts require a bounded proof of independent edits. Ambiguous changes
 or an exhausted work budget use the same live conflict policy. Extending the

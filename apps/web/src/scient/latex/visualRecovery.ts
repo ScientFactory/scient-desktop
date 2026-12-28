@@ -6,6 +6,7 @@ import {
   adoptPersistedVisualDraft,
   checkpointVisualDraft,
   flushVisualDraft,
+  flushVisualDraftForSource,
   holdPersistedVisualDraft,
   isProjectDraft,
   type ProjectDraft,
@@ -15,6 +16,7 @@ import {
   releasePersistedVisualDraft,
   removePersistedVisualDraft,
   storeVisualDraftInFreeSlot,
+  visualDraftMatchesSource,
 } from "./visualDrafts";
 import {
   discardTypingDraft,
@@ -50,6 +52,7 @@ export interface LatexVisualRecovery {
 
 export interface ProjectRecovery {
   readonly checkpoint: (snapshot: { id: string; source: string }) => VisualCheckpoint | null;
+  readonly paths?: readonly string[];
   /** Match the open files themselves, even when an include hides a change. */
   readonly matches: (draft: ProjectDraft) => boolean;
   readonly compare: (draft: ProjectDraft) => string | null;
@@ -231,15 +234,13 @@ function offered(
 function readQueue(key: string) {
   try {
     const raw = localStorage.getItem(parkedKey(key));
-    const stored: unknown = JSON.parse(raw ?? "[]");
-    if (!Array.isArray(stored)) return null;
-    const entries = stored
-      .filter(isParkedEntry)
-      .map((entry) => ({ entry, identity: serialize(entry) }));
-    // An entry this version cannot read is carried through every rewrite as it
-    // was stored, so the readable ones beside it can still be settled.
-    const unread = stored.filter((entry) => !isParkedEntry(entry)).map((e) => JSON.stringify(e));
-    return { entries, expected: raw, unread };
+    const decoded: unknown = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(decoded)) return null;
+    const records: readonly unknown[] = decoded;
+    const entries = records.flatMap((entry, index) =>
+      isParkedEntry(entry) ? [{ entry, index, identity: serialize(entry) }] : [],
+    );
+    return { raw, count: records.length, entries };
   } catch {
     return null;
   }
@@ -249,16 +250,51 @@ function readParked(key: string) {
   return readQueue(key)?.entries ?? [];
 }
 
+/** Slice the values of an already validated JSON array without re-encoding them. */
+function parkedRecordText(raw: string): string[] {
+  const records: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  // Consume escapes before looking for quotes, including escaped backslashes.
+  for (const token of raw.matchAll(/\\.|["{},[\]]/g)) {
+    const kind = token[0];
+    if (kind === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (kind === "[" || kind === "{") {
+      if (depth === 0) start = token.index + 1;
+      depth++;
+    } else if (kind === "]" || kind === "}") {
+      depth--;
+      if (depth === 0) {
+        records.push(raw.slice(start, token.index));
+        break;
+      }
+    } else if (kind === "," && depth === 1) {
+      records.push(raw.slice(start, token.index));
+      start = token.index + 1;
+    }
+  }
+  return records;
+}
+
 function writeParked(
   key: string,
-  expected: string | null | undefined,
-  identities: readonly string[],
-  unread: readonly string[] = [],
+  queue: NonNullable<ReturnType<typeof readQueue>>,
+  change: { prepend?: string; remove?: readonly (string | undefined)[] },
 ): boolean {
   try {
-    const all = [...identities, ...unread];
-    const value = all.length === 0 ? null : `[${all.join(",")}]`;
-    if (expected === undefined || localStorage.getItem(parkedKey(key)) !== expected) return false;
+    const records = queue.raw === null || queue.count === 0 ? [] : parkedRecordText(queue.raw);
+    if (records.length !== queue.count) return false;
+    const removed = new Set(
+      queue.entries
+        .filter(({ identity }) => change.remove?.includes(identity))
+        .map(({ index }) => index),
+    );
+    const remaining = records.filter((_, index) => !removed.has(index));
+    if (change.prepend !== undefined) remaining.unshift(change.prepend);
+    const value = remaining.length === 0 ? null : `[${remaining.join(",")}]`;
+    if (localStorage.getItem(parkedKey(key)) !== queue.raw) return false;
     if (value === null) localStorage.removeItem(parkedKey(key));
     else localStorage.setItem(parkedKey(key), value);
     return localStorage.getItem(parkedKey(key)) === value;
@@ -281,12 +317,7 @@ function park(key: string, entry: ParkedEntry): boolean {
     )
   )
     return true;
-  return writeParked(
-    key,
-    queue.expected,
-    [identity, ...existing.map((item) => item.identity)],
-    queue.unread,
-  );
+  return writeParked(key, queue, { prepend: identity });
 }
 
 /** A typing snapshot holds editor content over an older source; recover it as source when possible. */
@@ -352,10 +383,14 @@ export function readStartupRecovery(
       else unparkedTyping = offered(entry, LIVE_TYPING + identity, false);
     }
   }
-  const draft = readStartupVisualDraft(key, current.source);
-  const accepted =
-    draft?.source === null ? current.project?.matches(draft) : draft?.source === current.source;
-  if (draft && accepted) adoptPersistedVisualDraft(key, draft);
+  const incoming = {
+    source: current.source,
+    matchesProject: current.project?.matches,
+    projectPaths: current.project?.paths,
+  };
+  const draft = readStartupVisualDraft(key, incoming);
+  const accepted = draft && visualDraftMatchesSource(draft, incoming);
+  if (draft && accepted) adoptPersistedVisualDraft(key, current.source, draft);
   if (draft && !accepted) {
     const entry: ParkedEntry = {
       origin: "source",
@@ -365,8 +400,9 @@ export function readStartupRecovery(
       baseRevision: draft.baseRevision,
       snapshot: null,
     };
-    if (park(key, entry)) removePersistedVisualDraft(key, draft);
-    else {
+    if (park(key, entry)) {
+      if (removePersistedVisualDraft(key, draft)) flushVisualDraftForSource(key, incoming);
+    } else {
       // Offered from its slot, which this window's checkpoints must not replace.
       holdPersistedVisualDraft(key, draft);
       unparkedSource = offered(entry, LIVE_SOURCE + JSON.stringify(draft), false, current.project);
@@ -529,12 +565,12 @@ export function parkUnconvertedInput(
   const entry: ParkedEntry = { origin: "typing", source: null, text, baseRevision: null, snapshot };
   const identity = serialize(entry);
   const queue = readQueue(key);
-  const remaining = (queue?.entries ?? [])
-    .map((item) => item.identity)
-    .filter((item) => item !== identity && item !== previous?.identity);
-  if (!writeParked(key, queue?.expected, [identity, ...remaining], queue?.unread)) {
+  if (
+    !queue ||
+    !writeParked(key, queue, { prepend: identity, remove: [identity, previous?.identity] })
+  ) {
     window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
-    return offered(entry, UNSTORED + serialize(entry), false);
+    return offered(entry, UNSTORED + identity, false);
   }
   return offered(entry, identity, true);
 }
@@ -588,14 +624,8 @@ export function removeRecovery(key: string, recovery: LatexVisualRecovery): bool
   if (recovery.parked) {
     const queue = readQueue(key);
     if (!queue) return false;
-    const identities = queue.entries.map((item) => item.identity);
-    if (!identities.includes(recovery.identity)) return true;
-    return writeParked(
-      key,
-      queue.expected,
-      identities.filter((identity) => identity !== recovery.identity),
-      queue.unread,
-    );
+    if (!queue.entries.some(({ identity }) => identity === recovery.identity)) return true;
+    return writeParked(key, queue, { remove: [recovery.identity] });
   }
   if (recovery.identity.startsWith(UNSTORED)) return true;
   if (recovery.identity.startsWith(LIVE_TYPING))
@@ -619,7 +649,7 @@ export function journalAppliedRecovery(
   const inSourceSlot = !recovery.parked && recovery.identity.startsWith(LIVE_SOURCE);
   if (inSourceSlot) {
     if (recovery.baseRevision !== null)
-      adoptPersistedVisualDraft(key, {
+      adoptPersistedVisualDraft(key, recovery.source, {
         source: recovery.source,
         baseRevision: recovery.baseRevision,
       });
