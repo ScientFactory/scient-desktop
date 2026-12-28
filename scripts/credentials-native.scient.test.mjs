@@ -141,9 +141,10 @@ let session = Session(keyForAccount: { id, create, silent in
     reads += 1
     try VaultFailure.check(status)
     return key
-}, confirmMove: { reply in
+}, confirmMove: { approval, reply in
     decisions += 1
-    reply(decisions == 2)
+    precondition(approval == (decisions <= 2 ? .upgrade : decisions <= 4 ? .restore : .reuse))
+    reply(decisions.isMultiple(of: 2))
 })
 func call(_ op: Int32, _ bytes: Data, _ expected: Int32, id: String = account) {
     let done = DispatchSemaphore(value: 0)
@@ -155,6 +156,10 @@ func call(_ op: Int32, _ bytes: Data, _ expected: Int32, id: String = account) {
 }
 call(6, Data(), -6)
 call(6, Data(), 0)
+call(7, Data(), -6)
+call(7, Data(), 0)
+call(8, Data(), -6)
+call(8, Data(), 0)
 precondition(reads == 0)
 call(0, Data(), 0)
 call(3, check, -3, id: "malformed")
@@ -168,7 +173,7 @@ for (error, expected) in [(errSecInteractionNotAllowed, -5), (errSecItemNotFound
 }
 status = errSecSuccess
 call(5, Data(), -1)
-precondition(reads == 7 && decisions == 2)
+precondition(reads == 7 && decisions == 6)
 `,
       );
       NodeChildProcess.execFileSync("/usr/bin/xcrun", [

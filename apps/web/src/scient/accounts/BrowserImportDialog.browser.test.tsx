@@ -128,6 +128,7 @@ it("imports a Chromium profile's saved passwords through the Accounts importer, 
       name: "Chrome",
       profiles: [{ directory: "Default", name: "Personal", cookieCount: 1200 }],
     },
+    { id: "firefox", name: "Firefox", profiles: [{ directory: "Default", name: "Work" }] },
   ];
   state.importCookies.mockReset().mockResolvedValue({
     kind: "imported",
@@ -145,6 +146,7 @@ it("imports a Chromium profile's saved passwords through the Accounts importer, 
   const handed: unknown[] = [];
   using _bridge = stubGlobal("desktopBridge", {
     getLocalEnvironmentBootstraps: () => [],
+    getClientPlatform: () => "darwin",
     accounts: {
       sourceProfiles: async () => [
         { sourceId: "chrome", directory: "Default", name: "Personal", passwordCount: 7 },
@@ -165,12 +167,25 @@ it("imports a Chromium profile's saved passwords through the Accounts importer, 
     />,
   );
   await expect.element(page.getByText("Chrome · 1,200 cookies", { exact: true })).toBeVisible();
-  await page.getByRole("checkbox", { name: "Personal · Chrome" }).click();
+  const notice = page.getByText(/macOS may ask for Keychain access/);
+  const firefox = page.getByRole("checkbox", { name: "Work · Firefox" });
+  const chrome = page.getByRole("checkbox", { name: "Personal · Chrome" });
+  await firefox.click();
+  await expect.element(notice).not.toBeInTheDocument();
+  await chrome.click();
+  await expect.element(notice).toBeVisible();
+  await chrome.click();
+  await expect.element(notice).not.toBeInTheDocument();
+  await firefox.click();
+  await chrome.click();
+  await expect.element(notice).toBeVisible();
+  expect(state.importCookies).not.toHaveBeenCalled();
   await expect
     .element(page.getByRole("checkbox", { name: "Also import saved passwords (7)" }))
     .toBeChecked();
   await page.getByRole("button", { name: "Import (1)", exact: true }).click();
   await expect.element(page.getByRole("status")).toHaveTextContent("Importing saved passwords…");
+  await expect.element(notice).toBeVisible();
   passwords.resolve({ result: { created: 3, updated: 0, skipped: 1 }, skipped: 3 });
   await expect.element(page.getByRole("status")).not.toBeInTheDocument();
   await vi.waitFor(() =>

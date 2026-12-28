@@ -47,7 +47,7 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
 } from "~/components/ui/menu";
-import { QuitStep } from "~/components/settings/BrowserImportWizard";
+import { BrowserImportFooter, QuitStep } from "~/components/settings/BrowserImportWizard";
 import { usePermissionStatus } from "~/components/permissions/usePermissionStatus";
 import { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "~/components/ui/collapsible";
 import { DiscoveryList, DiscoveryListRow } from "~/components/ui/discovery-list";
@@ -57,7 +57,6 @@ import {
   DialogHeader,
   DialogTitle,
   DialogPanel,
-  DialogFooter,
 } from "~/components/ui/dialog";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import {
@@ -493,15 +492,24 @@ export function BrowserImportDialog({
     !busy && (!loaded || sources.some((source) => source.unavailable === "needsFullDiskAccess")),
   );
   const selectedProfiles = sources.flatMap((source) =>
-    source.profiles.filter((profile) =>
-      selected.has(JSON.stringify([source.id, profile.directory])),
-    ),
+    source.profiles
+      .filter((profile) => selected.has(JSON.stringify([source.id, profile.directory])))
+      .map((profile) => ({ source, profile })),
   );
   // Chromium profiles carry a count; other browsers' passwords come from their CSV exports.
-  const withPasswords = selectedProfiles.filter((profile) => profile.passwordCount !== undefined);
+  const withPasswords = selectedProfiles.filter(
+    ({ profile }) => profile.passwordCount !== undefined,
+  );
   const selectedPasswordCount = withPasswords.length
-    ? withPasswords.reduce((sum, profile) => sum + (profile.passwordCount ?? 0), 0)
+    ? withPasswords.reduce((sum, { profile }) => sum + (profile.passwordCount ?? 0), 0)
     : undefined;
+  const importSources = selectedProfiles
+    .filter(
+      ({ source, profile }) =>
+        !isImported(source, profile) ||
+        (passwords && readPasswords && profile.passwordCount !== undefined),
+    )
+    .map(({ source }) => source);
   const runImport = async (loaded = sources, ready = connectReady) => {
     if (!canWrite || !previewBridge) return;
     if (importRunning) {
@@ -934,7 +942,7 @@ export function BrowserImportDialog({
                 </p>
               ) : null}
             </DialogPanel>
-            <DialogFooter>
+            <BrowserImportFooter sources={importSources}>
               <Button variant="outline" onClick={close}>
                 {busy || brought.size ? gt`Close` : gt`Cancel`}
               </Button>
@@ -946,7 +954,7 @@ export function BrowserImportDialog({
                   Import (<Var>{selected.size}</Var>)
                 </T>
               </Button>
-            </DialogFooter>
+            </BrowserImportFooter>
           </>
         )}
         {chromeSignIn.dialog}

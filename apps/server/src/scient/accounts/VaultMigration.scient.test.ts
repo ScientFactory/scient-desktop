@@ -159,6 +159,171 @@ describe("Keychain migration at exclusive startup", () => {
 });
 
 it.effect.each([
+  "new",
+  "legacy",
+  "old-release",
+  "decline-reuse",
+  "interrupted-file",
+  "denied",
+  "stale",
+  "other-key",
+  "readback",
+  "disconnect",
+  "damaged",
+  "stage",
+  "ready",
+  "commit",
+  "publish",
+  "retired-key",
+  "managed",
+])("restores CLI compatibility safely: %s", (scenario) =>
+  Effect.gen(function* () {
+    const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "vault-restore-"));
+    try {
+      const secretsDir = NodePath.join(stateDir, "secrets");
+      NodeFS.mkdirSync(secretsDir);
+      const path = (name: string) => NodePath.join(secretsDir, name + ".bin");
+      const read = (name: string) => NodeFS.readFileSync(path(name));
+      const write = (name: string, data: Uint8Array) => NodeFS.writeFileSync(path(name), data);
+      const priorRelease = scenario === "old-release" || scenario === "decline-reuse";
+      const legacy =
+        scenario === "legacy" || scenario === "other-key" || scenario === "interrupted-file";
+      const initial = legacy ? old : fresh;
+      const check = yield* encryptBlob(initial, "accounts-vault", empty);
+      write(
+        "accounts-vault",
+        legacy
+          ? Buffer.from([scenario === "interrupted-file" ? 0 : 1, ...check])
+          : Buffer.from([2, ...new Uint8Array(16), ...check]),
+      );
+      write("accounts-state", yield* encryptBlob(initial, "accounts-state", value));
+      write(
+        "custom-model-test",
+        Buffer.from([255, ...(yield* encryptBlob(initial, "custom-model-test", value))]),
+      );
+      write("plain", Buffer.from("unrelated"));
+      if (scenario === "interrupted-file") write("accounts-master-key", Redacted.value(old));
+      if (legacy) yield* migrateVault(stateDir, old, target);
+      if (scenario === "damaged") write("accounts-state", Buffer.from([1]));
+      const marker = read("accounts-vault");
+      const original = read("accounts-state");
+      const hash = NodeCrypto.createHash("sha256").update(marker).digest("hex");
+      const request = NodePath.join(stateDir, ".move-accounts-request");
+      const failure = NodePath.join(stateDir, ".move-accounts-failed");
+      const now = yield* Clock.currentTimeMillis;
+      const ask = () =>
+        NodeFS.writeFileSync(
+          request,
+          `${now + (scenario === "stale" ? -1 : 120000)} ${hash} standard`,
+        );
+      ask();
+      if (scenario === "managed")
+        NodeFS.writeFileSync(NodePath.join(stateDir, "dev-identity.json"), "{}");
+      let approvals = 0;
+      let reuseRequests = 0;
+      const open: OpenMacVault = (account, create, silent, confirm) => {
+        expect(account).toBe(helperAccount(stateDir, marker.subarray(1, 17)));
+        expect([create, silent, confirm]).toEqual([false, false, true]);
+        approvals++;
+        if (scenario === "denied") return Effect.fail(keychainFailures.denied);
+        return Effect.succeed({
+          confirmLegacyReuse: Effect.suspend(() => {
+            reuseRequests++;
+            return scenario === "decline-reuse"
+              ? Effect.fail(keychainFailures.denied)
+              : Effect.void;
+          }),
+          encrypt: (name, data) => encryptBlob(fresh, name, data),
+          decrypt: (name, data) =>
+            scenario === "disconnect" && name === "plain"
+              ? Effect.fail(keychainFailures.denied)
+              : decryptBlob(fresh, name, data).pipe(
+                  Effect.mapError(() => keychainFailures.invalid),
+                ),
+        });
+      };
+      const encoded = (k: typeof old) =>
+        Redacted.make(Buffer.from(Redacted.value(k)).toString("base64"));
+      let item: Redacted.Redacted<string> | null =
+        legacy || priorRelease ? encoded(scenario === "other-key" ? fresh : old) : null;
+      const adapter = {
+        ...noKeychain,
+        read: () => Effect.succeed(item && scenario === "readback" ? encoded(old) : item),
+        write: (_account: string, key: Redacted.Redacted<string>) =>
+          Effect.sync(() => {
+            expect(item).toBeNull();
+            item = key;
+          }),
+      };
+      let stopped = false;
+      const start = finishVaultMoveAtStart(
+        Effect.succeed(open),
+        adapter.read,
+        adapter.write,
+        (phase) => {
+          if (!stopped && scenario === phase) {
+            stopped = true;
+            throw new Error("synthetic interruption");
+          }
+        },
+      ).pipe(
+        Effect.provideService(ServerConfig, {
+          stateDir,
+          secretsDir,
+          mode: "desktop",
+          desktopBackgroundRunning: false,
+          ...(scenario === "managed" ? { devUrl: new URL("http://localhost/") } : {}),
+        } as ServerConfig["Service"]),
+      );
+      yield* start;
+      expect(approvals).toBe(Number(scenario !== "stale" && scenario !== "managed"));
+      expect(reuseRequests).toBe(Number(priorRelease));
+      expect(stopped).toBe(
+        ["stage", "ready", "commit", "publish", "retired-key"].includes(scenario),
+      );
+      expect(movePending(secretsDir)).toBe(false);
+      expect(NodeFS.existsSync(path("accounts-master-key"))).toBe(false);
+      expect(read("plain").toString()).toBe("unrelated");
+      if (
+        ![
+          "new",
+          "legacy",
+          "old-release",
+          "interrupted-file",
+          "commit",
+          "publish",
+          "retired-key",
+        ].includes(scenario)
+      ) {
+        expect(NodeFS.existsSync(failure)).toBe(true);
+        expect(read("accounts-vault")).toEqual(marker);
+        expect(read("accounts-state")).toEqual(original);
+        if (!["stage", "ready"].includes(scenario)) return;
+        // The first attempt already created a Keychain item. A retry must verify and reuse it.
+        ask();
+        yield* start;
+      }
+      expect(NodeFS.existsSync(failure)).toBe(false);
+      const { store, blobs } = memoryStore();
+      blobs.set("accounts-vault", read("accounts-vault"));
+      const cli = yield* makeAccountVault(store, stateDir, adapter);
+      expect(yield* cli.protection).toBe("keychain");
+      expect(yield* cli.verify).toBe(true);
+      for (const name of ["accounts-state", "custom-model-test"]) {
+        const sealed = name === "custom-model-test";
+        const bytes = read(name);
+        if (sealed) expect(bytes[0]).toBe(255);
+        expect(
+          Buffer.from(Redacted.value(yield* cli.decrypt(name, bytes.subarray(sealed ? 1 : 0)))),
+        ).toEqual(Redacted.value(value));
+      }
+    } finally {
+      NodeFS.rmSync(stateDir, { recursive: true, force: true });
+    }
+  }),
+);
+
+it.effect.each([
   "legacy",
   "file",
   "stale",

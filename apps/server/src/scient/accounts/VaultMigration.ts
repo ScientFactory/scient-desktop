@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
+import type { AccountsError } from "@t3tools/contracts/scient/accounts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -9,15 +10,23 @@ import * as Option from "effect/Option";
 import { ServerConfig } from "../../config.ts";
 import {
   decryptBlob,
+  encryptBlob,
   helperAccount,
   nativeKeychain,
   moveJournal as journal,
   movePending,
 } from "./AccountVault.ts";
-import { bundledMacVault, type OpenMacVault } from "./MacVault.ts";
+import {
+  bundledMacVault,
+  keychainFailures,
+  type OpenMacVault,
+  type VaultCipher,
+} from "./MacVault.ts";
 
 const check = "accounts-vault.bin";
 const fileKey = "accounts-master-key.bin";
+// A service-authenticated check, never a copy of the standard Keychain key.
+const priorCheck = ".standard-keychain-check";
 
 const encodeManifest = (entries: Map<string, string>) =>
   Buffer.from(JSON.stringify(Object.fromEntries(entries)));
@@ -63,18 +72,30 @@ export function recoverMove(dir: string, step: Step = () => {}) {
     return;
   }
   if (current[0] !== 2) fail();
-  // After the sentinel rename, complete publication even without Keychain access.
+  // A return to standard Keychain commits the entire staged directory first.
+  // Publish its legacy marker LAST: older readers do not understand this journal.
+  const reverse = NodePath.join(staged, "restore");
+  const restoring = NodeFS.existsSync(reverse);
+  if (restoring && read(reverse).toString() !== digest(current)) fail();
+  const nextCheck = NodePath.join(staged, check);
+  const next = restoring ? read(nextCheck) : current;
+  if (restoring && (next[0] !== 1 || next.length !== 30)) fail();
   const manifest: unknown = JSON.parse(read(NodePath.join(staged, "manifest")).toString());
   if (
     !manifest ||
     typeof manifest !== "object" ||
     Array.isArray(manifest) ||
-    Reflect.get(manifest, check) !== digest(current)
+    Reflect.get(manifest, check) !== digest(next)
   )
     return fail();
   for (const [file, hash] of Object.entries(manifest)) {
     if (file === check) continue;
-    if (!/^[^/\\\0]+\.bin$/u.test(file) || file === fileKey || typeof hash !== "string") fail();
+    if (
+      (file !== priorCheck && !/^[^/\\\0]+\.bin$/u.test(file)) ||
+      file === fileKey ||
+      typeof hash !== "string"
+    )
+      fail();
     const src = NodePath.join(staged, file),
       dst = NodePath.join(dir, file);
     if (NodeFS.existsSync(src)) {
@@ -84,7 +105,11 @@ export function recoverMove(dir: string, step: Step = () => {}) {
     } else if (digest(read(dst)) !== hash) fail();
   }
   sync(dir);
-  NodeFS.rmSync(NodePath.join(dir, fileKey), { force: true });
+  if (restoring) {
+    NodeFS.renameSync(nextCheck, NodePath.join(dir, check));
+  } else {
+    NodeFS.rmSync(NodePath.join(dir, fileKey), { force: true });
+  }
   sync(dir);
   step("retired-key");
   clean(dir);
@@ -121,6 +146,39 @@ export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
   NodeFS.mkdirSync(staged, { mode: 0o700 });
   sync(dir);
   step("journal");
+  const entries = yield* stageRecords(
+    dir,
+    staged,
+    (name, data) => decryptBlob(source, name, data).pipe(Effect.option),
+    target,
+    step,
+  );
+  // An interrupted file-to-standard move may already have stored this key.
+  const proof = yield* target.encrypt(priorCheck, Redacted.make(before.subarray(1)));
+  create(NodePath.join(staged, priorCheck), proof);
+  entries.set(priorCheck, digest(proof));
+  const sentinel = yield* target.encrypt("accounts-vault", Redacted.make(new Uint8Array()));
+  if (!target.probe || sentinel.length !== 29) return fail();
+  yield* target.probe(sentinel);
+  const updated = Buffer.concat([Buffer.from([2]), generation, sentinel]);
+  prepareCommit(dir, staged, entries, before, updated);
+  step("ready");
+  NodeFS.renameSync(NodePath.join(staged, check), NodePath.join(dir, check));
+  sync(dir);
+  step("commit");
+  recoverMove(dir, step);
+});
+
+const stageRecords = Effect.fn("Accounts.stageRecords")(function* (
+  dir: string,
+  staged: string,
+  decrypt: (
+    name: string,
+    data: Uint8Array,
+  ) => Effect.Effect<Option.Option<Redacted.Redacted<Uint8Array>>, AccountsError>,
+  target: VaultCipher,
+  step: Step,
+) {
   const entries = new Map<string, string>();
   for (const file of NodeFS.readdirSync(dir).sort()) {
     if (file === check || file === fileKey || !file.endsWith(".bin")) continue;
@@ -129,7 +187,7 @@ export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
     const sealed = data[0] === 255;
     const blob = sealed ? data.subarray(1) : data;
     // Authenticate every candidate using its name. Never silently skip a damaged known record.
-    const decrypted = yield* decryptBlob(source, name, blob).pipe(Effect.option);
+    const decrypted = yield* decrypt(name, blob);
     if (Option.isNone(decrypted)) {
       if (
         (protectedName.test(name) && (!name.startsWith("connector-") || data[0] === 1)) ||
@@ -152,10 +210,16 @@ export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
     entries.set(file, digest(saved));
     step("stage");
   }
-  const sentinel = yield* target.encrypt("accounts-vault", Redacted.make(new Uint8Array()));
-  if (!target.probe || sentinel.length !== 29) return fail();
-  yield* target.probe(sentinel);
-  const updated = Buffer.concat([Buffer.from([2]), generation, sentinel]);
+  return entries;
+});
+
+function prepareCommit(
+  dir: string,
+  staged: string,
+  entries: Map<string, string>,
+  before: Buffer,
+  updated: Buffer,
+) {
   create(NodePath.join(staged, check), updated);
   entries.set(check, digest(updated));
   create(NodePath.join(staged, "manifest"), encodeManifest(entries));
@@ -165,8 +229,82 @@ export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
     !read(NodePath.join(staged, check)).equals(updated)
   )
     fail();
+}
+
+const restoreCompatibility = Effect.fn("Accounts.restoreCompatibility")(function* (
+  state: string,
+  before: Buffer,
+  open: OpenMacVault,
+  readLegacy: typeof nativeKeychain.read,
+  writeLegacy: typeof nativeKeychain.write,
+  step: Step,
+) {
+  const dir = NodePath.join(state, "secrets");
+  if (
+    before.length !== 46 ||
+    !NodeFS.lstatSync(dir).isDirectory() ||
+    NodeFS.lstatSync(NodePath.join(dir, fileKey), { throwIfNoEntry: false })
+  )
+    return fail();
+  const source = yield* open(helperAccount(state, before.subarray(1, 17)), false, false, true);
+  yield* source.decrypt("accounts-vault", before.subarray(17));
+  const account = digest(Buffer.from(state));
+  const existing = yield* readLegacy(account);
+  const proofPath = NodePath.join(dir, priorCheck);
+  const key = Redacted.make(
+    existing === null
+      ? NodeCrypto.randomBytes(32)
+      : Buffer.from(Redacted.value(existing), "base64"),
+  );
+  if (Redacted.value(key).length !== 32) return fail();
+  if (existing !== null) {
+    if (NodeFS.lstatSync(proofPath, { throwIfNoEntry: false })) {
+      const proof = yield* source.decrypt(priorCheck, read(proofPath));
+      yield* decryptBlob(key, "accounts-vault", Redacted.value(proof));
+    } else {
+      // Earlier releases left the standard item without a check. Never overwrite
+      // a backup's key or silently assume the owner trusts it for current records.
+      if (!source.confirmLegacyReuse) return fail();
+      yield* source.confirmLegacyReuse;
+    }
+  }
+  const sentinel = yield* encryptBlob(key, "accounts-vault", Redacted.make(new Uint8Array()));
+  if (existing === null) {
+    // Keep retries possible even if the write succeeded but publication did not.
+    const proof = yield* source.encrypt(priorCheck, Redacted.make(sentinel));
+    const temp = proofPath + "-" + NodeCrypto.randomUUID();
+    create(temp, proof);
+    NodeFS.renameSync(temp, proofPath);
+    sync(dir);
+    yield* writeLegacy(account, Redacted.make(Redacted.value(key).toString("base64")));
+  }
+  // Until the single directory rename, recovery can discard all staged data.
+  const staged = NodePath.join(dir, journal + "-done");
+  NodeFS.mkdirSync(staged, { mode: 0o700 });
+  create(NodePath.join(staged, "restore"), Buffer.from(digest(before)));
+  const entries = yield* stageRecords(
+    dir,
+    staged,
+    (name, data) =>
+      source.decrypt(name, data).pipe(
+        Effect.asSome,
+        Effect.catchIf(
+          (error) => error === keychainFailures.invalid,
+          () => Effect.succeedNone,
+        ),
+      ),
+    {
+      encrypt: (name, data) => encryptBlob(key, name, data),
+      decrypt: (name, data) => decryptBlob(key, name, data),
+    },
+    step,
+  );
+  const verified = yield* readLegacy(account);
+  if (!verified || Redacted.value(verified) !== Redacted.value(key).toString("base64"))
+    return fail();
+  prepareCommit(dir, staged, entries, before, Buffer.from([1, ...sentinel]));
   step("ready");
-  NodeFS.renameSync(NodePath.join(staged, check), NodePath.join(dir, check));
+  NodeFS.renameSync(staged, NodePath.join(dir, journal));
   sync(dir);
   step("commit");
   recoverMove(dir, step);
@@ -175,6 +313,8 @@ export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
 const runMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart")(function* (
   helper: typeof bundledMacVault,
   readLegacy: typeof nativeKeychain.read,
+  writeLegacy: typeof nativeKeychain.write,
+  step: Step,
 ) {
   const config = yield* ServerConfig;
   const dir = config.secretsDir;
@@ -202,14 +342,35 @@ const runMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart")(function* (
     if (!NodeFS.existsSync(result)) create(result, new Uint8Array());
     return;
   }
+  const [expires, fingerprint, direction] = intent.value.split(" ");
+  const restoring = direction === "standard";
   const move = Effect.gen(function* () {
     const marker = read(NodePath.join(dir, check));
-    const [expires, fingerprint] = intent.value.split(" ");
     const ttl = Number(expires) - (yield* Clock.currentTimeMillis);
-    if (!(ttl > 0 && ttl <= 120000) || digest(marker) !== fingerprint || marker[0] === 2)
+    if (
+      !(ttl > 0 && ttl <= 120000) ||
+      digest(marker) !== fingerprint ||
+      (marker[0] === 2) !== restoring
+    )
       return fail();
     const open = yield* helper;
     if (!open) return fail();
+    if (restoring) {
+      if (
+        config.devUrl !== undefined &&
+        (NodeFS.existsSync(NodePath.join(config.stateDir, "dev-identity.json")) ||
+          NodeFS.existsSync(NodePath.join(config.stateDir, "..", "dev-identity-home.json")))
+      )
+        return fail();
+      return yield* restoreCompatibility(
+        config.stateDir,
+        marker,
+        open,
+        readLegacy,
+        writeLegacy,
+        step,
+      );
+    }
     let source: Uint8Array;
     if (marker[0] === 0) source = read(NodePath.join(dir, fileKey));
     else if (marker[0] === 1) {
@@ -222,7 +383,7 @@ const runMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart")(function* (
   const outcome = yield* Effect.exit(move);
   if (outcome._tag === "Failure") {
     recoverMove(dir);
-    if (read(NodePath.join(dir, check))[0] !== 2) {
+    if (read(NodePath.join(dir, check))[0] !== (restoring ? 1 : 2)) {
       if (!NodeFS.existsSync(result)) create(result, new Uint8Array());
       return;
     }
@@ -233,8 +394,10 @@ const runMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart")(function* (
 export const finishVaultMoveAtStart = (
   helper: typeof bundledMacVault = bundledMacVault,
   readLegacy: typeof nativeKeychain.read = nativeKeychain.read,
+  writeLegacy: typeof nativeKeychain.write = nativeKeychain.write,
+  step: Step = () => {},
 ) =>
-  runMoveAtStart(helper, readLegacy).pipe(
+  runMoveAtStart(helper, readLegacy, writeLegacy, step).pipe(
     Effect.catchDefect(() =>
       Effect.logWarning(
         "Accounts migration could not finish. Any pending vault will remain closed until recovery succeeds.",

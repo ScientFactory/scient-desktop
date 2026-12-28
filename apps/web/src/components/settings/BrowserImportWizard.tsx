@@ -193,6 +193,57 @@ export function BrowserImportWizard({
   );
 }
 
+// SCIENT-FORK:START — Both import dialogs explain macOS browser key access before the read.
+const usesMacKeychain: Readonly<Record<BrowserImportSource["id"], boolean>> = {
+  chrome: true,
+  chromium: true,
+  edge: true,
+  brave: true,
+  vivaldi: true,
+  opera: true,
+  arc: true,
+  helium: true,
+  firefox: false,
+  zen: false,
+  safari: false,
+};
+
+export function BrowserImportFooter({
+  sources,
+  children,
+}: {
+  readonly sources: ReadonlyArray<BrowserImportSource>;
+  readonly children: React.ReactNode;
+}) {
+  const explainKeychain =
+    window.desktopBridge?.getClientPlatform?.() === "darwin" &&
+    sources.some((source) => usesMacKeychain[source.id]);
+  return (
+    <>
+      {explainKeychain ? (
+        <p className="mx-6 mb-4 max-h-[20dvh] shrink-0 overflow-y-auto text-sm text-muted-foreground [@media(max-height:30rem)]:text-xs">
+          <T>
+            macOS may ask for Keychain access. “Allow” grants access once. “Always Allow” gives the
+            app named in the prompt ongoing access to that item. Deny unexpected prompts.
+          </T>
+        </p>
+      ) : null}
+      <DialogFooter>
+        {/* In a short window, keep room for a profile row above the notice. */}
+        <div
+          className={cn(
+            "contents",
+            explainKeychain && "justify-end gap-2 [@media(max-height:30rem)]:flex",
+          )}
+        >
+          {children}
+        </div>
+      </DialogFooter>
+    </>
+  );
+}
+// SCIENT-FORK:END
+
 // SCIENT-FORK:START — Scient Accounts shares the browser import quit step.
 export function QuitStep({
   source,
@@ -446,7 +497,9 @@ function ConfigureStep({
           </p>
         ) : null}
       </DialogPanel>
-      <DialogFooter>
+      {/* SCIENT-FORK:START — Keep the notice above Import even when profiles scroll. */}
+      <BrowserImportFooter sources={[source]}>
+        {/* SCIENT-FORK:END */}
         <Button variant="outline" onClick={onCancel}>
           <T>Cancel</T>
         </Button>
@@ -456,7 +509,9 @@ function ConfigureStep({
         >
           {gt({ context: "verb" })`Import`}
         </Button>
-      </DialogFooter>
+        {/* SCIENT-FORK:START */}
+      </BrowserImportFooter>
+      {/* SCIENT-FORK:END */}
     </>
   );
 }

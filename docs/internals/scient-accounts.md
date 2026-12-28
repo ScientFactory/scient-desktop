@@ -578,9 +578,11 @@ The store lives in the server, on the machine where agents run.
   **macOS Keychain**. A file-backed vault keeps its encryption
   key in an owner-only file. Anyone with both files can recover the contents.
   **Check open vault** verifies a check record without reading a password.
-- New Keychain vaults start in the format older releases and the CLI can read.
-  On macOS 13 and later, a team-signed desktop offers an optional switch to
-  **Scient Credentials**. This embedded service checks the caller's user and
+- On macOS 13 and later, a signed desktop with the bundled service uses
+  **Scient Credentials** for new vaults. Managed development identities retain
+  their existing setup. Creation verifies a fresh Keychain read before publishing
+  the vault. A failed check never falls back to a file or a standard key.
+  The embedded service checks the caller's user and
   parent app. Both peers verify signing team and identifier. The service holds
   the 32-byte key, while the server handles individual decrypted records and
   enforces account permissions. **Check Keychain** also reads the item again
@@ -593,7 +595,18 @@ The store lives in the server, on the machine where agents run.
   then confirm the restart and the Mac owner prompt. Do this
   only if all your readers support the new format. Older builds, standalone
   servers and the CLI (including `scient restore-model-keys`) cannot open a
-  service-backed vault. Restore keys for a downgrade before switching.
+  service-backed vault. A local upgrade offer appears once under Password stores;
+  dismissing it leaves the manual option in Manage.
+- Before a downgrade, open **macOS Keychain → Manage → Use standard Keychain**
+  in this release. Confirm the restart and Mac owner prompt. This restores
+  compatibility, not lost keys. Previous Keychain permissions can apply again.
+  The move verifies each record, commits the staged directory and publishes the
+  standard marker last. An existing standard key must match the encrypted check
+  saved on upgrade. A mismatch stops the move. If an earlier release left a
+  standard key without a check, reusing it needs separate Mac owner approval.
+  Keep the current app and all Keychain items. After restart, verify **Check
+  open vault** succeeds with standard protection before quitting and running
+  `scient restore-model-keys`. Managed development identities do not support this move.
 - At startup, under the server ownership lock, the server creates a fresh
   Keychain item and checks each re-encrypted record against the original.
   The item account binds the server state directory to a random generation.
@@ -2661,6 +2674,8 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
 ### Custom models downgrade window
 
 The release that migrates Custom models keys keeps a sealed escrow for the previous build. Live Custom models and Accounts readers use the Accounts binding. Accounts persistence writes exact origins separately from the site list the previous build understands. An origin the previous build cannot describe is omitted from its site list. It is never widened to a domain.
+
+If the vault uses Scient Credentials, switch to standard Keychain and verify the open vault in the current desktop app first.
 
 Before downgrading, quit Scient and stop the server for the affected profile. Run the migrating release's server binary with `restore-model-keys --base-dir <profile-base-dir>`. Use the same profile flags as the server normally uses. Then start the previous release. The command restores an unchanged key to its original legacy slot and writes the legacy slot ID to the connection. It skips removed keys, replaced keys, and changed endpoints. Reconnect skipped connections in the previous release. If an older release edits Accounts, it may discard the new origin metadata. Check the connection after upgrading again.
 

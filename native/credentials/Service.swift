@@ -30,10 +30,18 @@ import LocalAuthentication
         let development = Identity.client != "com.scientfactory.scient"
         connection.exportedObject = Session(keyForAccount: { account, create, silent in
             try Vault.key(account: account, create: create, silent: silent, development: development)
-        }, confirmMove: { done in
+        }, confirmMove: { approval, done in
             let context = LAContext()
-            context.evaluatePolicy(.deviceOwnerAuthentication,
-                localizedReason: "Move this Scient vault to a new Keychain key") { allowed, _ in
+            let reason: String
+            switch approval {
+            case .upgrade:
+                reason = "Move this Scient vault to a new Keychain key"
+            case .restore:
+                reason = "Allow older Scient apps and the CLI to open this vault using standard Keychain access"
+            case .reuse:
+                reason = "Reuse an existing standard key that Scient cannot verify for this vault. Anyone with that key and the vault files could read your accounts. Cancel if unsure."
+            }
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { allowed, _ in
                 done(allowed)
                 context.invalidate()
             }

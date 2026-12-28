@@ -350,6 +350,9 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   Each protected vault has a separate key. Older checkouts cannot open it.
   The identity home and its copies omit the standard Keychain move because
   identity sync cannot use that format.
+  A signed candidate started with identity off can now create a protected
+  vault on first use. Automatic identity copying won’t overwrite that vault.
+  Use the explicit trust and sync steps below instead.
 - Stop the candidate with `pnpm dev:app:stop` there. From the registered
   identity checkout run `pnpm dev:identity trust /path/to/candidate`, then
   `pnpm dev:identity sync /path/to/candidate`. Check the destination in the

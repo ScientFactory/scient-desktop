@@ -186,6 +186,9 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
       | { native: false; protection: "file" | "keychain"; key: Redacted.Redacted<Uint8Array> }
     );
   let loaded: Opened | undefined;
+  // A native session accepts only one create. A retry after a failed probe or
+  // marker write must reopen that same, still unpublished generation.
+  let unpublished: Uint8Array | undefined;
   // Losing a transport does not change the vault format shown in Settings.
   let helperVault = false;
   const localCipher = (
@@ -274,8 +277,7 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
             message: ACCOUNTS_AWAIT_PERSON,
           });
         }
-        // Only an approved migration changes format. Keep new profiles readable
-        // by previous releases and by the downgrade CLI.
+        // Existing markers always win, including on first launch after an update.
         if (keychain.openNative && existing && sentinel.value[0] === 2) {
           const cipher = yield* keychain.openNative(
             helperAccount(stateDirectory, sentinel.value.subarray(1, 17)),
@@ -300,6 +302,26 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
           // Keychain read or write. Existing file vaults are still readable above.
           if (keychain.openNative && read._tag === "Failure") return yield* unavailable();
           yield* checkUnmarkedRecords();
+          if (keychain.openNative && !info.developmentIdentity) {
+            // Publish the generation only after an independent Keychain read authenticates
+            // it. A rejected creation or failed probe must not select another adapter.
+            const generation = unpublished ?? NodeCrypto.randomBytes(16);
+            const cipher = yield* keychain.openNative(
+              helperAccount(stateDirectory, generation),
+              unpublished === undefined,
+            );
+            unpublished = generation;
+            const check = yield* cipher.encrypt(SENTINEL, Redacted.make(new Uint8Array()));
+            if (!cipher.probe || check.length !== 29) return yield* unavailable();
+            yield* cipher.probe(check);
+            yield* store
+              .create(SENTINEL, Uint8Array.from([2, ...generation, ...check]))
+              .pipe(Effect.mapError(unavailable));
+            unpublished = undefined;
+            helperVault = true;
+            loaded = { ...cipher, native: true, protection: "keychain" };
+            return loaded;
+          }
           key = NodeCrypto.randomBytes(32);
           const written =
             read._tag === "Success"

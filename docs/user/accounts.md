@@ -9,6 +9,23 @@ a key. Search also finds apps and connected GitHub accounts. Browser profiles ar
 separately. Search stays on this device and skips secret values and notes. Open **Saved passwords**
 or **API keys** to see the matches. Clearing the search in either list shows all its entries.
 
+## Protecting your vault on a Mac
+
+On macOS 13 or later, new vaults in the signed desktop app use **Scient Credentials**.
+This service protects the key to your saved accounts. It doesn’t change which accounts an
+agent may use or grant access to a browser’s Keychain items.
+
+Existing vaults stay as they are. Under **Password stores**, choose **Review upgrade** or
+**macOS Keychain → Manage → Use Scient Credentials**. Switching requires a restart and
+confirmation on your Mac. **Check Keychain** tests access now, not after a future restart.
+
+Older builds and the command line can’t open a Scient Credentials vault. Before switching
+to one of those, choose **Use standard Keychain** in **Manage** and confirm on your Mac.
+Older Keychain permissions may apply again. If Scient can’t verify an old key, your Mac
+asks separately before reusing it. Cancel if unsure. After restart, make sure **Check open vault**
+succeeds with standard protection before downgrading. If the move fails, keep the current app
+and the original Keychain items. Switching requires a working vault and cannot recover a lost key.
+
 ## Keys and passwords
 
 For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter

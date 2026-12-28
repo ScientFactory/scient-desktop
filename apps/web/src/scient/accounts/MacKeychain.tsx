@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { SettingsRow } from "~/components/settings/settingsLayout";
@@ -14,6 +15,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { toastManager } from "~/components/ui/toast";
+import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
@@ -22,6 +24,14 @@ import { StoreTitle } from "./StoreTitle";
 import { useAccountCommand } from "./useAccounts";
 
 const storeName = "macOS Keychain";
+const offerKey = (environmentId: EnvironmentId) =>
+  `scient.accounts.credentials-offer.v1:${environmentId}`;
+
+function rememberOffer(environmentId: EnvironmentId) {
+  writeLocalStorageValue(offerKey(environmentId), true, false, Schema.Boolean, {
+    keepRejected: true,
+  });
+}
 
 export function MacKeychain({
   environmentId,
@@ -35,6 +45,30 @@ export function MacKeychain({
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const keychain = store.protection === "keychain";
+  const local =
+    useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId) &&
+    window.desktopBridge?.openExternal !== undefined &&
+    isMacPlatform(navigator.platform);
+  const accounts =
+    local && canWrite && store.credentialsHelper ? window.desktopBridge?.accounts : undefined;
+  const move = store.usesHelper === false ? accounts?.moveVaultToKeychain : undefined;
+  const restore =
+    keychain && store.usesHelper && !store.developmentIdentity
+      ? accounts?.restoreVaultCompatibility
+      : undefined;
+
+  const [seen, setSeen] = useState(() =>
+    readLocalStorageValue(offerKey(environmentId), false, Schema.Boolean),
+  );
+  const offer = move && !store.developmentIdentity && !seen;
+  const dismiss = () => {
+    rememberOffer(environmentId);
+    setSeen(true);
+  };
+  const manage = () => {
+    if (offer) dismiss();
+    setOpen(true);
+  };
   return (
     <>
       <SettingsRow
@@ -52,14 +86,31 @@ export function MacKeychain({
           />
         }
         control={
-          <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
+          <Button size="xs" variant="outline" onClick={manage}>
             <T>Manage</T>
           </Button>
         }
       />
+      {offer && (
+        <SettingsRow
+          title={<T>Protect your vault with Scient Credentials</T>}
+          control={
+            <>
+              <Button size="xs" variant="ghost" onClick={dismiss}>
+                <T>Dismiss</T>
+              </Button>
+              <Button size="xs" variant="outline" onClick={manage}>
+                <T>Review upgrade</T>
+              </Button>
+            </>
+          }
+        />
+      )}
       {open && (
         <KeychainDialog
-          canWrite={canWrite}
+          local={local}
+          move={move}
+          restore={restore}
           environmentId={environmentId}
           store={store}
           onClose={() => setOpen(false)}
@@ -72,28 +123,38 @@ export function MacKeychain({
 function KeychainDialog({
   environmentId,
   store,
-  canWrite,
+  local,
+  move,
+  restore,
   onClose,
 }: {
   environmentId: EnvironmentId;
-  canWrite: boolean;
+  local: boolean;
+  move: (() => Promise<boolean>) | undefined;
+  restore: (() => Promise<boolean>) | undefined;
   store: AccountsSnapshot["stores"]["scient"];
   onClose: () => void;
 }) {
-  const local =
-    useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId) &&
-    window.desktopBridge?.openExternal !== undefined &&
-    isMacPlatform(navigator.platform);
   const m = useMessages();
   const read = useAccountCommand(accountsState.readSnapshot, environmentId);
   const [test, setTest] = useState<"idle" | "checking" | "passed" | "failed">("idle");
   const keychain = store.protection === "keychain";
   const [fresh, setFresh] = useState<typeof store.keychainCheck>();
   const [moving, setMoving] = useState(false);
-  const move =
-    local && canWrite && store.credentialsHelper && store.usesHelper === false
-      ? window.desktopBridge?.accounts?.moveVaultToKeychain
-      : undefined;
+  const switchVault = async (change: () => Promise<boolean>) => {
+    setMoving(true);
+    // A restart can replace this renderer before the bridge resolves.
+    if (restore) rememberOffer(environmentId);
+    try {
+      if (!(await change())) setMoving(false);
+    } catch {
+      setMoving(false);
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not open the password store")),
+      });
+    }
+  };
   const check = async () => {
     setFresh(undefined);
     setTest("checking");
@@ -150,7 +211,15 @@ function KeychainDialog({
                 </T>
               </p>
             )}
-            {store.moveFailed && !store.usesHelper && (
+            {restore && (
+              <p>
+                <T>
+                  Standard Keychain lets older versions and the CLI open this vault after you
+                  confirm on your Mac and Scient restarts. Previous access grants may apply again.
+                </T>
+              </p>
+            )}
+            {store.moveFailed && (
               <p role="alert">
                 <T>The move did not finish. Your original vault is still in use.</T>
               </p>
@@ -217,6 +286,15 @@ function KeychainDialog({
                 <T>Open Keychain Access</T>
               </Button>
             )}
+            {restore && (
+              <Button
+                variant="outline"
+                disabled={moving || test === "checking"}
+                onClick={() => switchVault(restore)}
+              >
+                <T>Use standard Keychain</T>
+              </Button>
+            )}
             {store.credentialsHelper !== undefined && (
               <Button
                 variant={move ? "outline" : "default"}
@@ -233,21 +311,7 @@ function KeychainDialog({
               </Button>
             )}
             {move && (
-              <Button
-                disabled={moving || test === "checking"}
-                onClick={async () => {
-                  setMoving(true);
-                  try {
-                    if (!(await move())) setMoving(false);
-                  } catch {
-                    setMoving(false);
-                    toastManager.add({
-                      type: "error",
-                      title: m(msg("Could not open the password store")),
-                    });
-                  }
-                }}
-              >
+              <Button disabled={moving || test === "checking"} onClick={() => switchVault(move)}>
                 <T>Use Scient Credentials</T>
               </Button>
             )}

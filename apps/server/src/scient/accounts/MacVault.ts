@@ -28,6 +28,7 @@ export const keychainFailures = {
   }),
 };
 export type VaultCipher = {
+  readonly confirmLegacyReuse?: Effect.Effect<void, AccountsError>;
   readonly probe?: (check: Uint8Array) => Effect.Effect<void, AccountsError>;
   readonly encrypt: (
     name: string,
@@ -109,12 +110,16 @@ function makeMacVault(path: string): OpenMacVault {
         catch: (reason) => (isAccountsError(reason) ? reason : unavailable()),
       });
     const cipher: VaultCipher = {
+      confirmLegacyReuse: request(8, "", new Uint8Array()).pipe(Effect.asVoid),
       probe: (check) => request(5, "", check).pipe(Effect.asVoid),
       encrypt: (name, value) => request(2, name, Redacted.value(value)),
       decrypt: (name, value) => request(3, name, value).pipe(Effect.map(Redacted.make)),
     };
     const open = request(silent ? 4 : create ? 1 : 0, "", new Uint8Array()).pipe(Effect.as(cipher));
-    return authorizeMigration ? request(6, "", new Uint8Array()).pipe(Effect.andThen(open)) : open;
+    // Owner authorization must name the direction, even if the on-disk request was forged.
+    return authorizeMigration
+      ? request(create ? 6 : 7, "", new Uint8Array()).pipe(Effect.andThen(open))
+      : open;
   };
 }
 
