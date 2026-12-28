@@ -1,5 +1,6 @@
 import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import {
+  DEFAULT_RECORDING_DEFAULTS,
   DEFAULT_SERVER_SETTINGS,
   ServerSettings,
   ServerSettingsPatch,
@@ -20,6 +21,30 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 
 describe("serverSettings helpers", () => {
+  it("clears the previous recording model when selecting Transcribe or Automatic", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const transcribe = { kind: "chatgpt" as const, instanceId };
+    const previous = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      recordingDefaults: {
+        ...DEFAULT_RECORDING_DEFAULTS,
+        language: "he",
+        skipWords: true,
+        models: { he: "old-local" },
+        engines: { auto: { ...transcribe, model: "gpt-6.3-astra" }, he: transcribe },
+      },
+    });
+    const next = { ...DEFAULT_RECORDING_DEFAULTS, engines: { auto: transcribe } };
+    const changed = applyServerSettingsPatch(previous, { recordingDefaults: next });
+    expect(changed.recordingDefaults).toEqual(next);
+    const automatic = { ...DEFAULT_RECORDING_DEFAULTS, engines: {} };
+    expect(
+      applyServerSettingsPatch(changed, { recordingDefaults: automatic }).recordingDefaults,
+    ).toEqual(automatic);
+    expect(applyServerSettingsPatch(previous, {}).recordingDefaults).toEqual(
+      previous.recordingDefaults,
+    );
+  });
+
   // regression: 89974f96b6 fix(alignment): preserve Scient provider and lifecycle behavior
   it.each([
     ["codex", true],
