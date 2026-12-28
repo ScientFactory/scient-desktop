@@ -200,6 +200,12 @@ from your computer before repeating the task. Connecting to Scient through a
 relay or tunnel does not by itself expose that page. Scient's built-in browser
 preview uses its own browser session.
 
+## Default reasoning effort
+
+For new threads and delegated tasks, Codex uses the reasoning level you choose or
+save in Scient. Otherwise it uses `model_reasoning_effort` from the selected
+instance’s `config.toml` if the model supports it, or the model’s own default.
+
 ## Let Codex work longer
 
 Choose **Persistent** under **Reasoning** in the model picker to let Codex work

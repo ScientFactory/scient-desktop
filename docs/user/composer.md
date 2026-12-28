@@ -169,6 +169,10 @@ add new ones as needed. Sending from this edit mode saves the replacement in pla
 send a new message. **Cancel** leaves the queued message unchanged and returns to your ordinary
 draft. If saving fails, the edit stays in the composer so you can resolve the error or retry.
 
+If a restart interrupts `/compact` and **Continue threads after restarts** is on,
+Scient retries the command. After it succeeds, messages waiting for compaction
+send in order. Messages you paused earlier stay paused.
+
 ## Queue messages offline on mobile
 
 In the retained mobile client (not yet a public Scient release), tap **+** for **Photo Library**
@@ -225,9 +229,11 @@ unlisted model a display name and define its options. Only options supported by 
 affect turns; declaring an option does not add a new provider capability. Antigravity uses the
 account's catalog rather than custom model entries.
 
-Scient remembers the last provider, model, and model options you selected and reuses that
-selection for new threads. A model configured in a project's settings overrides the remembered
-selection for that project; resetting the project setting returns it to the remembered selection.
+New threads use the project’s default model. If it has none or its provider is off,
+Scient uses the machine’s default. Set either in **Settings → Threads**.
+Without a default, desktop and web use the current thread’s model or your last choice.
+Mobile uses your last choice for a new thread. If there’s no previous choice, Scient
+picks a model automatically. Scient remembers the options you chose for each model.
 
 Model options shown as provider defaults remain display values until you choose them in Scient.
 Scient only sends options you selected explicitly, so an unset reasoning level can still come from

@@ -2394,6 +2394,9 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
       );
       expect(wake.text).toContain(box.environmentId);
       expect(wake.text).toContain(remoteThreadId);
+      // SCIENT-FORK:START — Scient MCP tool names.
+      expect(wake.text).toContain("scient_pending_request");
+      // SCIENT-FORK:END
       expect(wake.notification?.sourceRunId).toBe(parentRunId);
       expect(wake.notification?.source).toMatchObject({
         kind: "delegated_task",

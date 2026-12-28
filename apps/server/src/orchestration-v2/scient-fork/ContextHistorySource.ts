@@ -487,6 +487,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         kind: message.kind,
         role: message.role,
         minimumBytes: Buffer.byteLength(message.text),
+        ...(message.automatedPrompt ? { automatedPrompt: true } : {}),
         ...(message.usageLimitResume ? { usageLimitResume: true } : {}),
         ...(message.compactionCommand === true ? { compactionCommand: true } : {}),
         read: () => Effect.succeed(message as OrchestrationV2HistoricalMessage | null),
@@ -510,6 +511,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       readonly item_id: string;
       readonly kind: string | null;
       readonly usage_limit_resume: number | null;
+      readonly automated_prompt: number | null;
       readonly compaction_command: number | null;
     }>`${
       // Selection order needs upstream's usage-limit resume mark before any body is read.
@@ -519,6 +521,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         ? sql`SELECT message.position, message.text_bytes AS bytes, body.bytes AS raw_bytes,
             message.item_id, CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.kind')
               ELSE (SELECT message_kind FROM scient_history_frames WHERE hash=body.hash AND offset=0) END AS kind,
+            CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.automatedPrompt') END AS automated_prompt,
             CASE WHEN typeof(body.body)='text' AND json_extract(body.body, '$.usageLimitResume') = 1
               THEN 1 WHEN message.role = 'user' AND ${storedResumeSql(sql, sql`message.item_id`)}
               THEN 1 ELSE 0 END AS usage_limit_resume,
@@ -529,6 +532,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
           WHERE message.source_id = ${source.id} ORDER BY message.position`
         : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id,
             json_extract(payload_json, '$.kind') AS kind,
+            json_extract(payload_json, '$.automatedPrompt') AS automated_prompt,
             CASE WHEN json_extract(payload_json, '$.usageLimitResume') = 1 THEN 1
               WHEN role = 'user' AND ${storedResumeSql(sql, sql`item_id`)} THEN 1
               ELSE 0 END AS usage_limit_resume,
@@ -548,6 +552,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         itemId: row.item_id,
         kind: row.kind ?? "",
         ...(row.usage_limit_resume === 1 ? { usageLimitResume: true } : {}),
+        ...(row.automated_prompt === 1 ? { automatedPrompt: true } : {}),
         ...(row.compaction_command === 1 ? { compactionCommand: true } : {}),
         minimumBytes: row.bytes,
         read: Effect.fn("ContextHistorySource.read")(function* () {
@@ -581,6 +586,10 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
           + octet_length(COALESCE(json_extract(${payload}, '$.providerThreadId'), 'none'))
         END
       + octet_length(json_extract(${payload}, '$.status')) AS minimum_bytes,
+      CASE WHEN json_extract(${payload}, '$.type') = 'user_message'
+        AND (json_extract(${payload}, '$.createdBy') IS NOT 'user'
+          OR json_extract(${payload}, '$.scheduledTaskId') IS NOT NULL)
+        THEN 1 ELSE 0 END AS automated_prompt,
       -- Upstream marks a run's own message when the run resumes after a usage limit. Those run
       -- fields never change, so delivery reads them instead of storing a copy. A run status
       -- means the run was known at capture, which is when upstream marks the message. Fork
@@ -647,6 +656,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         : ("assistant" as const),
     runStatus: row.run_status,
     ...(row.usage_limit_resume === 1 ? { usageLimitResume: true } : {}),
+    ...(row.automated_prompt === 1 ? { automatedPrompt: true } : {}),
     ...(row.compaction_command === 1 ? { compactionCommand: true } : {}),
     minimumBytes: row.minimum_bytes ?? 0,
     row,
@@ -663,6 +673,7 @@ interface CapturedItem {
   readonly body_id: string | null;
   readonly run_status: string | null;
   readonly usage_limit_resume: number;
+  readonly automated_prompt: number;
   readonly compaction_command: number;
   readonly has_context: number;
   readonly bytes: number | null;
