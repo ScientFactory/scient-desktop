@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- This is the server-owned immutable artifact filesystem boundary.
 import { pdfValidationWorkerUrl } from "./pdfValidationWorkerUrl.ts";
+import { pinNativeCanvas } from "./pinNativeCanvas.ts";
 import {
   ArtifactAuthority,
   ArtifactId,
@@ -833,6 +834,10 @@ export const make = Effect.fn("GeneratedDocumentStore.make")(function* (
     yield* lock.withPermit(ensureActiveProduction(input));
     const ownedBytes =
       input.bytes.byteLength > PDF_VALIDATION_MAX_BYTES ? input.bytes : input.bytes.slice();
+    const unpinned = pinNativeCanvas();
+    if (unpinned !== undefined) {
+      yield* Effect.logWarning("Unable to keep the PDF canvas module loaded.", { cause: unpinned });
+    }
     const validation = yield* Effect.promise(() =>
       validator.validate(ownedBytes, input.validationProfile ?? "producer-registration"),
     );
