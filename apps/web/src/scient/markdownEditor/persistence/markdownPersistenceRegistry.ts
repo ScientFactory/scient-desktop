@@ -244,8 +244,11 @@ interface RegistryEntry {
   readonly unpublishedInputs: Set<() => boolean>;
   readonly unsubscribe: () => void;
   checkpoint: MarkdownDraftCheckpointWriter | undefined;
-  /** The version of a draft that waited for a choice: its stored copy stays until that is settled. */
-  heldVersion: number | null;
+  /**
+   * A draft waited for a choice, or was recovered with newer text than its save: the stored copy
+   * then follows every version until nothing is unsaved.
+   */
+  keepsDraft: boolean;
   renameIntent: DocumentRenameIntent | null;
   settlingRename: boolean;
   pendingInput: DocumentPendingInput | null;
@@ -431,15 +434,14 @@ export class MarkdownPersistenceRegistry {
 
   private checkpointSnapshot(entry: RegistryEntry): MarkdownPersistenceSnapshot {
     const snapshot = entry.coordinator.getSnapshot();
-    if (snapshot.conflict !== null) entry.heldVersion = snapshot.editVersion;
-    else if (!snapshot.pending || snapshot.confirmedEditVersion >= (entry.heldVersion ?? 0))
-      entry.heldVersion = null;
+    if (snapshot.conflict !== null) entry.keepsDraft = true;
+    else if (!snapshot.pending) entry.keepsDraft = false;
     if (
       entry.renameIntent ||
       snapshot.authorizedCurrentReview !== null ||
       snapshot.attention !== null ||
       snapshot.currentMissing ||
-      entry.heldVersion !== null ||
+      entry.keepsDraft ||
       this.options.keepsCheckpoint?.(entry.target) !== false
     )
       return snapshot;
@@ -797,7 +799,10 @@ export class MarkdownPersistenceRegistry {
             unreadableCheckpoint,
           )
         : undefined,
-      heldVersion: null,
+      keepsDraft:
+        checkpoint !== undefined &&
+        checkpoint.draftSource !==
+          (checkpoint.publicationIntent?.source ?? checkpoint.baselineSource),
       renameIntent: checkpoint?.renameIntent ?? null,
       settlingRename: false,
       pendingInput: null,
