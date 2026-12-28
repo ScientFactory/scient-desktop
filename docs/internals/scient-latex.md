@@ -103,19 +103,20 @@ checks. Each fresh save still verifies the current binding and source revision.
 
 A paper can read files outside its workspace (`\input{../shared/macros}`), which are known
 only once the engine has run. LaTeX builds, PDF exports and SyncTeX navigation use the
-same record of these reads. Scient rejects a build if a relevant save occurred while the
-engine ran. Later saves make its PDF stale and stop its export. Other exporters without
-a record of their inputs still count every save.
+same record of these reads. Scient rejects a build if a relevant save occurs between
+the initial preamble scan and the end of compilation, including package installation
+and retries. Later relevant saves make the PDF stale and stop its export. Other
+exporters without a record of their inputs still count every save.
 
 The LaTeX tool compares the PDF write receipt with the current workspace state
 before reporting success. If a relevant save overtook the write, the file can already
 be on disk. The tool reports `partial-publication` and skips opening it. Rebuild
 before using that copy.
 
-| What the run left behind                                                                                               | Changes outside the workspace that count                                                                                             |
-| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| A complete record                                                                                                      | Any save into a folder it read from, and any file added, moved or deleted in any project. Edits to other existing files don't count. |
-| Missing or incomplete recorder, missing or unreadable latexmk database, unidentified input folder, or any LuaLaTeX run | Every save in any project.                                                                                                           |
+| What the run left behind                                                                                                        | Changes outside the workspace that count                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| A complete record                                                                                                               | Any save into a folder it read from, and any file added, moved or deleted in any project. Edits to other existing files don't count. |
+| Missing or incomplete recorder, missing or unreadable latexmk database, unidentified input folder, or a XeLaTeX or LuaLaTeX run | Every save in any project.                                                                                                           |
 
 - Added, moved and deleted files count everywhere because a paper can look for a file that
   isn't there (`\IfFileExists`, or the extensions `\includegraphics` tries), and no engine
@@ -124,7 +125,9 @@ before using that copy.
   For latexmk, its database (`.fdb_latexmk`) must also name the root. This is
   the only record of what BibTeX and Biber read.
   An empty, incomplete or unrecognized database triggers the same fallback as a
-  missing one. Lua can read files without recording them.
+  missing one. Neither record reliably lists fonts XeLaTeX loads by path or files
+  Lua reads directly. These engines therefore count every save. Tectonic uses
+  its own dependency record.
 - A folder or fallback once learned stays for every document in the workspace, even when a
   later build no longer needs it. A restart forgets all of it, and also leaves every earlier
   PDF stale until it is rebuilt.

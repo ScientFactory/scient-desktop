@@ -1285,8 +1285,8 @@ export const make = Effect.gen(function* () {
 
   /**
    * Every file the finished run read, or `null` when that can't be known. The recorder names what
-   * TeX opened and latexmk's database what BibTeX or Biber did. LuaTeX leaves out files Lua reads
-   * by itself (`io.lines`), so what a LuaLaTeX run read is never fully known.
+   * TeX opened and latexmk's database what BibTeX or Biber did. Neither reliably records
+   * fonts XeTeX loads by path or files Lua reads directly.
    */
   const filesRead = Effect.fn("LatexBuildService.filesRead")(function* (input: {
     readonly manifest: LatexRecorderManifest | null;
@@ -1299,7 +1299,7 @@ export const make = Effect.gen(function* () {
   }) {
     const inputs = input.manifest?.inputs ?? null;
     if (inputs === null || input.dependencyManifest.format === "makefile") return inputs;
-    if (input.engine === "lualatex") return null;
+    if (input.engine !== "pdflatex") return null;
     return yield* fileSystem
       .readFileString(input.dependencyManifest.path.replace(/\.fls$/u, ".fdb_latexmk"))
       .pipe(
@@ -1642,6 +1642,9 @@ export const make = Effect.gen(function* () {
         yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY);
         return;
       }
+      // A linked preamble may be in another project. Cover engine selection,
+      // package installation and all retries with the same observation.
+      const outsideReads = yield* workspaceFiles.watchOutsideReads({ cwd: entry.workspaceRoot });
       const preamble = yield* readPreambleHeads(rootAbsolutePath);
       const selection = selectLatexBuildEngine(preamble ?? { rootText: "" }, defaultToolchain.kind);
       const requiredCompiler = selection.driver ?? selection.engine;
@@ -1781,9 +1784,6 @@ export const make = Effect.gen(function* () {
           yield* fileSystem.remove(outputPath, { force: true });
         }
 
-        // Saves outside the workspace don't reach its epoch, and which files out there matter is
-        // known only once the engine has read them.
-        const outsideReads = yield* workspaceFiles.watchOutsideReads({ cwd: entry.workspaceRoot });
         const outcome = yield* runProcess({
           key,
           generation,

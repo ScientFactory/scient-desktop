@@ -892,7 +892,14 @@ describe("LatexBuildService", () => {
       during: "refs.bib",
     },
     {
+      reason: "a font that XeLaTeX can omit from its records",
+      source: `% !TEX program = xelatex\n${SOURCE}`,
+      fdb: () => "# Fdb version 4\n" + engineRecord.replace("pdflatex", "xelatex"),
+      during: "font.otf",
+    },
+    {
       reason: "any file for LuaLaTeX, which records only some reads",
+      fdb: () => "# Fdb version 4\n" + engineRecord.replace("pdflatex", "lualatex"),
       source: `% !TEX program = lualatex\n${SOURCE}`,
       during: "notes.tex",
     },
