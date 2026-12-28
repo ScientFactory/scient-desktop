@@ -225,6 +225,18 @@ export function discardVisualDraft(key: string, discarded: Draft): boolean {
   return clearMatching(key, (draft) => same(draft, discarded));
 }
 
+// Whole-source records (including older versions) use the same revision
+// vector as compact ones. A book can reopen with just its root remaining.
+export function assembledRevision(revision: string | null): boolean {
+  if (!revision?.startsWith("[[")) return false;
+  try {
+    const files: unknown = JSON.parse(revision);
+    return Array.isArray(files) && files.length > 1 && files.every(Array.isArray);
+  } catch {
+    return false;
+  }
+}
+
 /** `revisions` of a project, `[[path, revision], …]`, with the one of `path` moved on. */
 function movedRevision(revisions: string, path: string, revision: string): string {
   try {
@@ -241,7 +253,8 @@ function movedRevision(revisions: string, path: string, revision: string): strin
 /**
  * The author gave up `discarded`, their draft of `path`, for the file's version at `revision`.
  * Visual's records of it go, whether or not Visual is open: `projects` starts the key of each
- * project here. Drafts of other files in the same record stay, and so does any other text.
+ * project here. Drafts of other files in the same record stay, and so does any other text. A
+ * whole book stored as one text stays too: one file cannot be taken out of it.
  */
 export function discardFileDraft(
   projects: string,
@@ -251,7 +264,10 @@ export function discardFileDraft(
 ): void {
   const without = (draft: Draft, root: string, own: boolean): Draft | null => {
     const given = (source: string) => own || source === discarded;
-    if (draft.source !== null) return root === path && given(draft.source) ? null : draft;
+    if (draft.source !== null)
+      return root === path && !assembledRevision(draft.baseRevision) && given(draft.source)
+        ? null
+        : draft;
     const files = draft.files.filter((file) => file.path !== path || !given(file.source));
     if (files.length === draft.files.length) return draft;
     const [first, ...others] = files;
@@ -282,21 +298,23 @@ export function discardFileDraft(
         superseded.delete(key);
       } else if (left !== waiting.draft) drafts.set(key, { source: null, draft: left });
     }
-    const stored = held.has(key) ? null : readPersistedVisualDraft(key);
-    if (!stored) continue;
+    if (held.has(key)) continue;
+    const slot = storageKey(key);
     try {
+      // Decided from one read. Another window may store newer work meanwhile: that stays.
+      const read = localStorage.getItem(slot);
+      if (read === null) continue;
+      const stored = decodeDraft(read);
       // This window's own record may still say what was typed a moment before.
-      const own = localStorage.getItem(storageKey(key)) === owned?.identity;
+      const own = read === owned?.identity;
       const left = without(stored, root, own);
       if (left === stored) continue;
-      written.delete(key);
-      if (left === null) {
-        removePersisted(key);
-        continue;
-      }
-      const identity = encodeDraft(left);
-      localStorage.setItem(storageKey(key), identity);
-      if (own) written.set(key, { identity, draft: left });
+      const identity = left && encodeDraft(left);
+      if (localStorage.getItem(slot) !== read) continue;
+      if (identity === null) removePersisted(key);
+      else localStorage.setItem(slot, identity);
+      if (own && left && identity) written.set(key, { identity, draft: left });
+      else written.delete(key);
     } catch {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
     }

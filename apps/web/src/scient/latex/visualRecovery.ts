@@ -2,6 +2,7 @@ import { heldKeys, retireHeldKey, type HeldKey } from "./equationCheckpoint";
 import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
+  assembledRevision,
   adoptPersistedVisualDraft,
   checkpointVisualDraft,
   flushVisualDraft,
@@ -195,18 +196,6 @@ const serialize = (entry: ParkedEntry) =>
     snapshot: entry.snapshot,
     project: entry.project,
   });
-
-// Whole-source records (including older versions) use the same revision
-// vector as compact ones. A book can reopen with just its root remaining.
-function assembledRevision(revision: string | null): boolean {
-  if (!revision?.startsWith("[[")) return false;
-  try {
-    const files: unknown = JSON.parse(revision);
-    return Array.isArray(files) && files.length > 1 && files.every(Array.isArray);
-  } catch {
-    return false;
-  }
-}
 
 function offered(
   entry: ParkedEntry,
