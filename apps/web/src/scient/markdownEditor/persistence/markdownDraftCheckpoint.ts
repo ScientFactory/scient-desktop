@@ -800,8 +800,6 @@ export class MarkdownDraftCheckpointWriter {
   private writing: Promise<void> | undefined;
   private disabled = false;
   private retired = false;
-  /** The stored copy was emptied after a save, and is held a little longer before it goes. */
-  private emptied = false;
   /** A stored copy that could not be read: nothing is written until it is accounted for. */
   private blocked: RecoveryCopyFailure | undefined;
   /** The wait before the next background retry; 0 while the last write succeeded. */
@@ -879,13 +877,9 @@ export class MarkdownDraftCheckpointWriter {
       this.latest = undefined;
       return;
     }
-    // Empty the copy behind any active write as soon as the source is clean: a fresh renderer
-    // can reopen it before the next typing deadline, and must restore nothing old.
+    // Queue removal behind any active write as soon as the source is clean.
+    // A fresh renderer can reopen it before the next typing deadline.
     if (!keep && !this.strictReviewWriting) {
-      if (this.emptied && this.writing === undefined && this.timer !== undefined) {
-        this.latest = undefined;
-        return;
-      }
       clearTimeout(this.timer);
       this.timer = undefined;
       void this.drain();
@@ -1106,7 +1100,7 @@ export class MarkdownDraftCheckpointWriter {
       return this.writing ?? Promise.resolve();
     const { snapshot, keep } = this.latest;
     this.latest = undefined;
-    return this.persist(snapshot, keep, !keep && !this.emptied).catch((error: unknown) => {
+    return this.persist(snapshot, keep).catch((error: unknown) => {
       const streak = this.retryDelay > 0;
       if (!streak) console.error("Markdown recovery checkpoint failed:", error);
       const failure = asRecoveryCopyFailure(error);
@@ -1145,45 +1139,32 @@ export class MarkdownDraftCheckpointWriter {
     }, this.retryDelay);
   }
 
-  /**
-   * `emptyFirst`: a copy no longer needed is emptied now and removed after a short hold. Another
-   * window that has not heard of this save yet is refused until then, or it would save over it.
-   */
-  private persist(
-    snapshot: MarkdownPersistenceSnapshot,
-    keep: boolean,
-    emptyFirst = false,
-  ): Promise<void> {
-    const copy: MarkdownDraftCheckpoint = {
-      token: randomUUID(),
-      baselineSource: snapshot.baselineSource,
-      baselineRevision: snapshot.baselineRevision,
-      draftSource: snapshot.draftSource,
-      publicationSource: snapshot.publicationSource,
-      conflict: snapshot.conflict !== null,
-      attention: snapshot.attention,
-      publicationIntent: snapshot.publicationIntent,
-      publicationAttention: snapshot.publicationAttention,
-      publicationOutcome: snapshot.publicationOutcome,
-      attentionMutationId: snapshot.attentionMutationId,
-      currentMissing: snapshot.currentMissing,
-      authorizedCurrentReview: snapshot.authorizedCurrentReview,
-      renameIntent: this.renameIntent,
-      ...(this.genericSaveState === undefined ? {} : { genericSaveState: this.genericSaveState }),
-    };
-    const keeps = keep || this.extensionsHoldRecovery();
-    const empties =
-      emptyFirst && !keeps && this.token !== undefined && checkpointHoldsNothing(copy);
-    const next = keeps || empties ? copy : undefined;
-    const wasEmptied = this.emptied;
-    this.emptied = empties;
+  private persist(snapshot: MarkdownPersistenceSnapshot, keep: boolean): Promise<void> {
+    const next =
+      keep || this.extensionsHoldRecovery()
+        ? {
+            token: randomUUID(),
+            baselineSource: snapshot.baselineSource,
+            baselineRevision: snapshot.baselineRevision,
+            draftSource: snapshot.draftSource,
+            publicationSource: snapshot.publicationSource,
+            conflict: snapshot.conflict !== null,
+            attention: snapshot.attention,
+            publicationIntent: snapshot.publicationIntent,
+            publicationAttention: snapshot.publicationAttention,
+            publicationOutcome: snapshot.publicationOutcome,
+            attentionMutationId: snapshot.attentionMutationId,
+            currentMissing: snapshot.currentMissing,
+            authorizedCurrentReview: snapshot.authorizedCurrentReview,
+            renameIntent: this.renameIntent,
+            ...(this.genericSaveState === undefined
+              ? {}
+              : { genericSaveState: this.genericSaveState }),
+          }
+        : undefined;
     const write = Promise.resolve().then(async () => {
       if (this.token !== undefined || next !== undefined) {
-        let replaced = await this.store.replace(this.key, this.token, next);
-        // A window opening the file clears an empty copy it finds: nobody owns the file by that.
-        if (!replaced && wasEmptied)
-          replaced = next === undefined || (await this.store.replace(this.key, undefined, next));
-        if (!replaced) {
+        if (!(await this.store.replace(this.key, this.token, next))) {
           this.disabled = true;
           this.report("owned");
           throw recoveryCopyFailure("owned");
@@ -1198,15 +1179,6 @@ export class MarkdownDraftCheckpointWriter {
         this.writing = undefined;
         this.retryDelay = 0;
         if (!this.disabled) this.report(null);
-        if (this.emptied && !this.disabled && !this.retired && !this.latest?.keep) {
-          this.latest = undefined;
-          this.timer ??= setTimeout(() => {
-            this.timer = undefined;
-            this.latest ??= { snapshot, keep: false };
-            void this.drain();
-          }, 200);
-          return;
-        }
         if (this.latest && !this.disabled && !this.retired && !this.strictReviewWriting)
           void this.drain();
       },
