@@ -102,21 +102,29 @@ or compile. Unfinished, ambiguous, or unattributed journals retain their recover
 checks. Each fresh save still verifies the current binding and source revision.
 
 A paper can read files outside its workspace (`\input{../shared/macros}`), which are known
-only once the engine has run. After the run, and for as long as the server process lives,
-these changes made through Scient's saves count for that workspace, including its other
-exports, which share the epoch. They refuse the build if they came after the engine started,
-and otherwise make its PDF stale and stop its export:
+only once the engine has run. LaTeX builds, PDF exports and SyncTeX navigation use the
+same record of these reads. Scient rejects a build if a relevant save occurred while the
+engine ran. Later saves make its PDF stale and stop its export. Other exporters without
+a record of their inputs still count every save.
 
-| What the run left behind                                                                                                   | Changes outside the workspace that count                                                                                             |
-| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| A complete record                                                                                                          | Any save into a folder it read from, and any file added, moved or deleted in any project. Edits to other existing files don't count. |
-| No recorder or no `.fdb_latexmk`, a record that doesn't name the root, a recorded folder that is gone, or any LuaLaTeX run | Every save in any project.                                                                                                           |
+The LaTeX tool compares the PDF write receipt with the current workspace state
+before reporting success. If a relevant save overtook the write, the file can already
+be on disk. The tool reports `partial-publication` and skips opening it. Rebuild
+before using that copy.
+
+| What the run left behind                                                                                               | Changes outside the workspace that count                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| A complete record                                                                                                      | Any save into a folder it read from, and any file added, moved or deleted in any project. Edits to other existing files don't count. |
+| Missing or incomplete recorder, missing or unreadable latexmk database, unidentified input folder, or any LuaLaTeX run | Every save in any project.                                                                                                           |
 
 - Added, moved and deleted files count everywhere because a paper can look for a file that
   isn't there (`\IfFileExists`, or the extensions `\includegraphics` tries), and no engine
   records that.
-- latexmk's `.fdb_latexmk` alone names what BibTeX and Biber read. Lua can read files
-  unrecorded.
+- The recorder must name the compiled root even above the evidence limit.
+  For latexmk, its database (`.fdb_latexmk`) must also name the root. This is
+  the only record of what BibTeX and Biber read.
+  An empty, incomplete or unrecognized database triggers the same fallback as a
+  missing one. Lua can read files without recording them.
 - A folder or fallback once learned stays for every document in the workspace, even when a
   later build no longer needs it. A restart forgets all of it, and also leaves every earlier
   PDF stale until it is rebuilt.

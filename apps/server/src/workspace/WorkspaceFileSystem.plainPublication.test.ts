@@ -12,18 +12,37 @@ import {
 } from "../scient/workspace/fileExchange.testkit.ts";
 import { bytesRevision, plainTemporaryName } from "../scient/workspace/RetainedFileMutation.ts";
 
-/** Faults for a save: `refuse` answers the rename, `partial` fails a write through the file. */
+/**
+ * Faults for a save: `refuse` answers the rename, `partial` fails a write through the file,
+ * `before` runs once ahead of a step, and `mount` is a folder's second path, as a bind mount
+ * would give it.
+ */
 const faults = vi.hoisted(() => ({
   refuse: null as (() => Promise<NodeJS.ErrnoException>) | null,
   partial: false,
+  before: null as { step: "write" | "rename"; run: () => Promise<unknown> } | null,
+  mount: null as { path: string; folder: string } | null,
 }));
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof NodeFSP>();
+  const reach = async (step: "write" | "rename", path: unknown) => {
+    const { before } = faults;
+    if (before?.step !== step || !String(path).endsWith(".scient-tmp")) return;
+    faults.before = null;
+    await before.run();
+  };
+  const lstat = ((path: string, ...rest: []) =>
+    actual.lstat(
+      path === faults.mount?.path ? faults.mount.folder : path,
+      ...rest,
+    )) as typeof actual.lstat;
   const rename: typeof actual.rename = async (from, to) => {
+    await reach("rename", from);
     if (faults.refuse && String(from).endsWith(".scient-tmp")) throw await faults.refuse();
     return actual.rename(from, to);
   };
   const open = (async (...args: Parameters<typeof actual.open>) => {
+    await reach("write", args[0]);
     const handle = await actual.open(...args);
     if (!faults.partial || typeof args[1] !== "number") return handle;
     const write = handle.write.bind(handle) as (...args: unknown[]) => Promise<unknown>;
@@ -35,7 +54,7 @@ vi.mock("node:fs/promises", async (original) => {
     }) as typeof handle.write;
     return handle;
   }) as typeof actual.open;
-  return { ...actual, rename, open, default: { ...actual, rename, open } };
+  return { ...actual, rename, open, lstat, default: { ...actual, rename, open, lstat } };
 });
 const held = async () => Object.assign(new Error("held"), { code: "EBUSY" });
 
@@ -652,7 +671,7 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
         ).rejects.toMatchObject({ _tag: "WorkspaceFileTargetChangedError" });
         // A save under a nested root advances the enclosing root's epoch too.
         await NodeFSP.mkdir(NodePath.join(h.cwd, "chapter"));
-        const outer = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+        const outer = await h.run(h.methods.getMutationEpoch({ scope: "declared", cwd: h.cwd }));
         await h.run(
           h.methods.writeFile({
             cwd: NodePath.join(h.cwd, "chapter"),
@@ -660,25 +679,32 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
             contents: "One",
           }),
         );
-        expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).not.toBe(outer);
+        expect(await h.run(h.methods.getMutationEpoch({ scope: "declared", cwd: h.cwd }))).not.toBe(
+          outer,
+        );
         // And one through the enclosing root advances the nested root's.
         const inner = await h.run(
-          h.methods.getMutationEpoch({ cwd: NodePath.join(h.cwd, "chapter") }),
+          h.methods.getMutationEpoch({ scope: "declared", cwd: NodePath.join(h.cwd, "chapter") }),
         );
         await h.run(
           h.methods.writeFile({ cwd: h.cwd, relativePath: "chapter/two.tex", contents: "Two" }),
         );
         expect(
-          await h.run(h.methods.getMutationEpoch({ cwd: NodePath.join(h.cwd, "chapter") })),
+          await h.run(
+            h.methods.getMutationEpoch({ scope: "declared", cwd: NodePath.join(h.cwd, "chapter") }),
+          ),
         ).not.toBe(inner);
       }),
   );
 
   /** Another workspace beside `h.cwd`, and what its saves do to `h.cwd`'s epoch and fence. */
-  const beside = async (h: Parameters<Parameters<typeof plain>[0]>[0]) => {
+  const beside = async (
+    h: Parameters<Parameters<typeof plain>[0]>[0],
+    scope: { readonly scope?: "declared" } = { scope: "declared" },
+  ) => {
     const cwd = NodePath.join(h.root, "other");
     await NodeFSP.mkdir(cwd);
-    const epoch = () => h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+    const epoch = () => h.run(h.methods.getMutationEpoch({ cwd: h.cwd, ...scope }));
     const save = (relativePath: string, contents: string) =>
       h.run(h.methods.writeFile({ cwd, relativePath, contents }));
     return {
@@ -704,7 +730,17 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
     };
   };
 
-  it.live("leaves a workspace's epoch alone for every kind of change in another", () =>
+  // An HTML page or a Word file names no inputs, and one may have a second path elsewhere.
+  it.live("makes an export that declared no reads stale with any save in the app", () =>
+    plain(async (h) => {
+      const other = await beside(h, {});
+      await other.save("x.tex", "X");
+      expect(await other.admits(() => other.save("x.tex", "Y"))).toBe(false);
+      expect(await other.admits(async () => undefined)).toBe(true);
+    }),
+  );
+
+  it.live("leaves a declared epoch alone for every kind of change in another workspace", () =>
     plain(async (h) => {
       const other = await beside(h);
       expect(await other.admits(() => other.save("x.tex", "X"))).toBe(true);
@@ -771,9 +807,11 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
       plain(async (h) => {
         const alias = NodePath.join("/System/Volumes/Data", h.cwd);
         expect(await NodeFSP.realpath(alias)).toBe(alias);
-        const before = await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }));
+        const before = await h.run(h.methods.getMutationEpoch({ scope: "declared", cwd: h.cwd }));
         await h.run(h.methods.writeFile({ cwd: alias, relativePath: "x.tex", contents: "X" }));
-        expect(await h.run(h.methods.getMutationEpoch({ cwd: h.cwd }))).not.toBe(before);
+        expect(await h.run(h.methods.getMutationEpoch({ scope: "declared", cwd: h.cwd }))).not.toBe(
+          before,
+        );
       }),
   );
 
@@ -894,6 +932,154 @@ describe.each(modes)("plain publication with %s", (_name, wrap) => {
       expect(await other.admits(() => other.save("sub/shared.tex", "C"))).toBe(false);
     }),
   );
+
+  it.live("follows a folder inside the workspace to a second path outside it", () =>
+    plain(async (h) => {
+      const other = await beside(h);
+      const chart = NodePath.join(h.cwd, "figures", "chart.png");
+      await NodeFSP.mkdir(NodePath.dirname(chart));
+      await NodeFSP.writeFile(chart, "A");
+      await other.save("chart.png", "A");
+      await other.save("deeper/notes.tex", "A");
+      faults.mount = { path: other.cwd, folder: NodePath.dirname(chart) };
+      try {
+        const during = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+        await other.save("chart.png", "B");
+        expect(await h.run(during.settle([chart]))).toBe(false);
+        expect(await other.admits(() => other.save("chart.png", "C"))).toBe(false);
+        expect(await other.admits(() => other.save("deeper/notes.tex", "B"))).toBe(true);
+        // If a new build cannot identify a folder, its aliases cannot be ruled out.
+        faults.mount = { path: NodePath.dirname(chart), folder: NodePath.join(h.root, "missing") };
+        const unknown = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+        expect(await h.run(unknown.settle([chart]))).toBe(true);
+        expect(await other.admits(() => other.save("deeper/notes.tex", "C"))).toBe(false);
+      } finally {
+        faults.mount = null;
+      }
+    }),
+  );
+
+  describe("an export admitted before another change lands", () => {
+    const pdf = Buffer.from("%PDF-1.7\0new");
+    /** `h.cwd` built from `other/refs.bib` and exports over an earlier `main.pdf`. */
+    const exporting = async (h: Parameters<Parameters<typeof plain>[0]>[0]) => {
+      const other = await beside(h);
+      await other.save("refs.bib", "A");
+      await other.save("deeper/notes.tex", "A");
+      const target = NodePath.join(h.cwd, "main.pdf");
+      await NodeFSP.writeFile(target, "old");
+      const reads = await h.run(h.methods.watchOutsideReads({ cwd: h.cwd }));
+      expect(await h.run(reads.settle([NodePath.join(other.cwd, "refs.bib")]))).toBe(true);
+      const expectedMutationEpoch = await other.epoch();
+      const intent = {
+        cwd: h.cwd,
+        relativePath: "main.pdf",
+        bytes: pdf,
+        mutationId: "export",
+        expectedMutationEpoch,
+      };
+      return { other, target, publish: () => h.run(h.methods.writeBinaryFile(intent)) };
+    };
+
+    it.live("is refused with the file untouched when the change lands before its own", () =>
+      plain(async (h) => {
+        const { other, target, publish } = await exporting(h);
+        faults.before = { step: "write", run: () => other.save("refs.bib", "B") };
+        await expect(publish()).rejects.toMatchObject({
+          _tag: "WorkspaceFileTargetChangedError",
+          publicationOutcome: "unchanged",
+        });
+        expect(faults.before).toBeNull();
+        expect(await NodeFSP.readFile(target, "utf8")).toBe("old");
+        expect(await leftovers(h.cwd)).toEqual([]);
+      }),
+    );
+
+    it.live("is refused when the change lands while a program holds the file", () =>
+      plain(async (h) => {
+        const { other, target, publish } = await exporting(h);
+        let tries = 0;
+        faults.refuse = async () => {
+          faults.refuse = null;
+          tries += 1;
+          await other.save("refs.bib", "B");
+          return held();
+        };
+        try {
+          await expect(publish()).rejects.toMatchObject({ publicationOutcome: "unchanged" });
+        } finally {
+          faults.refuse = null;
+        }
+        expect(tries).toBe(1);
+        expect(await NodeFSP.readFile(target, "utf8")).toBe("old");
+      }),
+    );
+
+    it.live("never answers with an epoch that covers a change made during its own", () =>
+      plain(async (h) => {
+        const { other, target, publish } = await exporting(h);
+        faults.before = { step: "rename", run: () => other.save("refs.bib", "B") };
+        const receipt = await publish();
+        expect(faults.before).toBeNull();
+        expect(await NodeFSP.readFile(target)).toEqual(pdf);
+        const current = await other.epoch();
+        expect(receipt.publicationEpoch).toEqual(expect.any(String));
+        expect(receipt.publicationEpoch).not.toBe(current);
+        // A second file guarded by the receipt is refused too.
+        await expect(
+          h.run(
+            h.methods.writeBinaryFile({
+              cwd: h.cwd,
+              relativePath: "second.pdf",
+              bytes: pdf,
+              expectedMutationEpoch: receipt.publicationEpoch!,
+            }),
+          ),
+        ).rejects.toMatchObject({ _tag: "WorkspaceFileTargetChangedError" });
+        // Asking again gets the same answer and writes nothing.
+        await NodeFSP.writeFile(target, "later");
+        expect(await publish()).toEqual(receipt);
+        expect(await NodeFSP.readFile(target, "utf8")).toBe("later");
+        expect(await other.epoch()).toBe(current);
+      }),
+    );
+
+    it.live("answers with a stale epoch once a change already under way lands", () =>
+      plain(async (h) => {
+        const { other, publish } = await exporting(h);
+        let receipt: Awaited<ReturnType<typeof publish>> | undefined;
+        // The export is admitted and done between the save's two counts.
+        faults.before = {
+          step: "rename",
+          run: async () => {
+            const expectedMutationEpoch = await other.epoch();
+            receipt = await h.run(
+              h.methods.writeBinaryFile({
+                cwd: h.cwd,
+                relativePath: "main.pdf",
+                bytes: pdf,
+                expectedMutationEpoch,
+              }),
+            );
+            expect(receipt.publicationEpoch).toBe(await other.epoch());
+          },
+        };
+        await other.save("refs.bib", "B");
+        expect(receipt!.publicationEpoch).not.toBe(await other.epoch());
+      }),
+    );
+
+    it.live("answers with the current epoch when the change can't have reached it", () =>
+      plain(async (h) => {
+        const { other, target, publish } = await exporting(h);
+        faults.before = { step: "rename", run: () => other.save("deeper/notes.tex", "B") };
+        const receipt = await publish();
+        expect(faults.before).toBeNull();
+        expect(await NodeFSP.readFile(target)).toEqual(pdf);
+        expect(receipt.publicationEpoch).toBe(await other.epoch());
+      }),
+    );
+  });
 
   it.live("counts every save for a build whose reads are unknown", () =>
     plain(async (h) => {

@@ -1113,8 +1113,10 @@ export const make = Effect.gen(function* () {
       const sourceStillAdmitted = Effect.gen(function* () {
         if (yield* isSuperseded(input.key, input.generation)) return false;
         if (
-          (yield* workspaceFiles.getMutationEpoch({ cwd: input.workspaceRoot })) ===
-          input.mutationEpoch
+          (yield* workspaceFiles.getMutationEpoch({
+            cwd: input.workspaceRoot,
+            scope: "declared",
+          })) === input.mutationEpoch
         )
           return true;
         yield* recordFailure({
@@ -1616,7 +1618,7 @@ export const make = Effect.gen(function* () {
       // time spent queued or coalesced behind another build.
       const mutationEpoch = entry.mutationEpoch;
       const admissionEpoch = yield* workspaceFiles
-        .getMutationEpoch({ cwd: entry.workspaceRoot })
+        .getMutationEpoch({ cwd: entry.workspaceRoot, scope: "declared" })
         .pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
@@ -1756,7 +1758,10 @@ export const make = Effect.gen(function* () {
         );
         if (yield* isSuperseded(key, generation)) return;
         if (
-          (yield* workspaceFiles.getMutationEpoch({ cwd: entry.workspaceRoot })) !== mutationEpoch
+          (yield* workspaceFiles.getMutationEpoch({
+            cwd: entry.workspaceRoot,
+            scope: "declared",
+          })) !== mutationEpoch
         ) {
           yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY);
           return;
@@ -1910,7 +1915,10 @@ export const make = Effect.gen(function* () {
         const outsideUnchanged = yield* outsideReads.settle(read);
         if (
           !outsideUnchanged ||
-          (yield* workspaceFiles.getMutationEpoch({ cwd: entry.workspaceRoot })) !== mutationEpoch
+          (yield* workspaceFiles.getMutationEpoch({
+            cwd: entry.workspaceRoot,
+            scope: "declared",
+          })) !== mutationEpoch
         ) {
           yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY, diagnostics);
           return;
@@ -2156,7 +2164,10 @@ export const make = Effect.gen(function* () {
       observe: () => Effect.Effect<A, LatexBuildError>,
       expectedMutationEpoch?: string,
     ) {
-      const mutationEpoch = yield* workspaceFiles.getMutationEpoch({ cwd: input.workspaceRoot });
+      const mutationEpoch = yield* workspaceFiles.getMutationEpoch({
+        cwd: input.workspaceRoot,
+        scope: "declared",
+      });
       const changed = () =>
         new LatexBuildError({
           operation,
@@ -2178,7 +2189,12 @@ export const make = Effect.gen(function* () {
                 }),
               ),
       );
-      if ((yield* workspaceFiles.getMutationEpoch({ cwd: input.workspaceRoot })) !== mutationEpoch)
+      if (
+        (yield* workspaceFiles.getMutationEpoch({
+          cwd: input.workspaceRoot,
+          scope: "declared",
+        })) !== mutationEpoch
+      )
         return yield* changed();
       return { value, mutationEpoch };
     },
