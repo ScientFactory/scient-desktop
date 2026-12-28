@@ -99,6 +99,12 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ### December 28, 2026
 
+- Build and Typecheck › Checkout. After fetch succeeded, `git checkout --progress --force -B`
+  stalled until the job was canceled after ten minutes with `The operation was canceled.`
+  [Queue attempt 1](https://github.com/ScientFactory/scient-desktop/actions/runs/52316527154/job/161800458593)
+  skipped typecheck and build. [Attempt 2](https://github.com/ScientFactory/scient-desktop/actions/runs/52316527154/job/161808318013)
+  passed checkout, typecheck and build on the same queue commit `9bc346db89` (one occurrence).
+  CI owns investigating the checkout stall. The cause is unknown.
 - Test Web 7 and 5 › Test › `composerDraftSync.sessionPictures.test.ts` and `composerDraftSync.sessions.test.ts`.
   Tests exceed 15 s. Six PR runs since 2026-12-27, four of them on #1676. Two passed on the same commit:
   [52063993365](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160983593757)
