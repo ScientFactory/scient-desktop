@@ -32,6 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/menu";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { Spinner } from "~/components/ui/spinner";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -146,7 +147,7 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
       data-searching={searching ? "" : undefined}
       onMouseDown={(event) => {
         // The whole field takes the click, not only the text.
-        if (event.target instanceof Element && event.target.closest("input, button")) return;
+        if (isElementOfAnyWindow(event.target) && event.target.closest("input, button")) return;
         event.preventDefault();
         input.current?.focus();
       }}

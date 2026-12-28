@@ -473,11 +473,9 @@ export function DockOverflowRow(props: {
     if (!dock || dock.clientWidth === 0) return;
     // Measure the full labels first, including widths cached for hidden groups.
     dock.removeAttribute("data-dock-compact-labels");
-    for (const element of dock.querySelectorAll("[data-dock-group]")) {
+    for (const element of dock.querySelectorAll<HTMLElement>("[data-dock-group]")) {
       const id = element.getAttribute("data-dock-group");
-      if (id !== null && element instanceof HTMLElement) {
-        widthsRef.current.set(id, element.offsetWidth);
-      }
+      if (id !== null) widthsRef.current.set(id, element.offsetWidth);
     }
     const reservedWidth = Array.from(
       dock.querySelectorAll<HTMLElement>("[data-dock-reserved]"),
