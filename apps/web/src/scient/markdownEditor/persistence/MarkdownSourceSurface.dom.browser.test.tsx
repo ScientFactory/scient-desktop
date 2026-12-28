@@ -1205,41 +1205,50 @@ describe("Markdown source persistence integration", () => {
     };
   }
 
-  it("keeps the first keystroke in shared LaTeX Source before attachment", async () => {
-    await using fixture = _createFixture();
-    await new Promise<void>((resolve) => queueRender(() => resolve()));
-    const frames: FrameRequestCallback[] = [];
-    const advance = () => {
-      for (const frame of frames.splice(0)) frame(Number(document.timeline.currentTime ?? 0));
-    };
-    try {
-      using _clock = stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
-        frames.push(frame),
-      );
-      const opening = openSource(fixture, "First line.\n", true);
-      await vi.waitFor(() => {
-        const content = () =>
-          fixture.container
-            ?.querySelector("diffs-container")
-            ?.shadowRoot?.querySelector('[contenteditable="true"]');
-        if (!content()) advance();
-        expect(content()).toBeTruthy();
-      });
-      const tex = await opening;
-      expect(mocks.attached).not.toHaveBeenCalled();
-      await userEvent.keyboard("X");
-      expect(tex.draft()).toBe("First line.X\n");
-      expect(tex.sessionEdit).toHaveBeenCalledTimes(1);
-      await vi.waitFor(() => {
+  it.each([true, false])(
+    "keeps typing before LaTeX Source attaches (shared history %s)",
+    async (shared) => {
+      await using fixture = _createFixture();
+      await new Promise<void>((resolve) => queueRender(() => resolve()));
+      const frames: FrameRequestCallback[] = [];
+      const advance = () => {
+        for (const frame of frames.splice(0)) frame(Number(document.timeline.currentTime ?? 0));
+      };
+      try {
+        using _clock = stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+          frames.push(frame),
+        );
+        const opening = openSource(fixture, "First line.\n", shared);
+        await vi.waitFor(() => {
+          const content = () =>
+            fixture.container
+              ?.querySelector("diffs-container")
+              ?.shadowRoot?.querySelector('[contenteditable="true"]');
+          if (!content()) advance();
+          expect(content()).toBeTruthy();
+        });
+        const tex = await opening;
+        expect(mocks.attached).not.toHaveBeenCalled();
+        await userEvent.keyboard("X");
+        expect(tex.draft()).toBe("First line.X\n");
+        if (shared) expect(tex.sessionEdit).toHaveBeenCalledTimes(1);
+        if (shared) {
+          await tex.elsewhere("First line.X\nOutside.\n");
+          await userEvent.keyboard("Y");
+          expect(tex.draft()).toBe("First line.XY\nOutside.\n");
+        }
+        await vi.waitFor(() => {
+          advance();
+          expect(mocks.attached).toHaveBeenCalled();
+        });
+        expect(tex.draft()).toBe(shared ? "First line.XY\nOutside.\n" : "First line.X\n");
+        expect(tex.shown()).toContain(shared ? "First line.XY" : "First line.X");
+      } finally {
+        // Restore real frames before draining Pierre’s shared render queue.
         advance();
-        expect(mocks.attached).toHaveBeenCalled();
-      });
-      expect(tex.draft()).toBe("First line.X\n");
-    } finally {
-      // Restore real frames before draining Pierre’s shared render queue.
-      advance();
-    }
-  });
+      }
+    },
+  );
 
   // regression: LaTeX took a clean outside change as a new file, whose editor opened without focus
   it("keeps the caret and the focus in a .tex Source when the file changes elsewhere", async () => {

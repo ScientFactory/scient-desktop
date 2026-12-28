@@ -1477,17 +1477,26 @@ export function EditableFileEditor({
   // and applying both versions would unnecessarily discard the writer's undo.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- guard the first editable frame before Pierre attaches
   useLayoutEffect(() => {
-    if (!updatesInPlace || !viewActive || editor !== null || !surface) return;
+    if (
+      !createdEditor ||
+      (!updatesInPlace && !dropsUndo) ||
+      !viewActive ||
+      editor !== null ||
+      !surface
+    )
+      return;
     const controller = new AbortController();
     const beforeInput = () => {
       if (!createdEditor.getFile()) return;
       controller.abort();
       noteLatestComments(createdEditor);
-      moveToLatestSource(createdEditor, contents);
-      // Shared Source can take input a frame before onAttach. Acknowledge
+      // Source with native history waits for onAttach to rebase retained
+      // text. It can still take input early if it already shows the draft.
+      if (updatesInPlace) moveToLatestSource(createdEditor, contents);
+      // Source can take input a frame before onAttach. Acknowledge
       // only the exact live projection, before Pierre delivers that edit.
       const lease = externalBindings.current.externalPersistence;
-      if (!lease || editorRef.current !== null) return;
+      if (!lease || (editorRef.current !== null && editorRef.current !== createdEditor)) return;
       const current = lease.getSnapshot();
       if (
         current.editingBlocked ||
@@ -1508,6 +1517,7 @@ export function EditableFileEditor({
   }, [
     contents,
     createdEditor,
+    dropsUndo,
     editor,
     moveToLatestSource,
     noteLatestComments,
