@@ -44,6 +44,7 @@ it.each(["undo", "later edit"])(
     let state = {
       editVersion: 1,
       pending: true,
+      currentMissing: false,
       baselineRevision: "a",
       draftSource: "27",
       baselineSource: "2",
@@ -71,7 +72,16 @@ it.each(["undo", "later edit"])(
       state = { ...state, baselineRevision: "b", baselineSource: "27" };
       notify();
       expect((await heldKeys(key))[0]?.accepted?.source).toBe("278");
-      state = { ...state, baselineRevision: "c", baselineSource: "278", pending: false };
+      state = {
+        ...state,
+        baselineRevision: "c",
+        baselineSource: "278",
+        pending: false,
+        currentMissing: true,
+      };
+      notify();
+      expect((await heldKeys(key))[0]?.accepted?.source).toBe("278");
+      state = { ...state, currentMissing: false };
       notify();
     }
     expect(await heldKeys(key)).toEqual([]);
@@ -122,4 +132,8 @@ it("signals storage failure and retains the exact key in the receiver", async ()
   } finally {
     blocked.mockRestore();
   }
+  writer.record("78");
+  expect(await writer.settled()).toBe(true);
+  expect(warning.mock.calls).toEqual([[true], [false]]);
+  expect(await retireHeldKey(writer.current()!)).toBe(true);
 });

@@ -2744,10 +2744,7 @@ function LatexSurface(
 
       {persistence && workingSnapshot?.conflict ? (
         <details
-          key={JSON.stringify([
-            workingSnapshot.editVersion,
-            workingSnapshot.conflict.externalRevision,
-          ])}
+          key={workingSnapshot.conflict.externalRevision}
           className="max-h-64 overflow-auto border-b p-2 text-sm"
         >
           <summary>{gt`File changed on disk. Compare versions`}</summary>
@@ -2871,7 +2868,10 @@ function LatexSurface(
             onPointerDownCapture={(event) => {
               // Read-only diffs have no input of their own. Keep unhandled typing
               // and paste in this pane instead of triggering type-to-focus chat.
-              event.currentTarget.focus({ preventScroll: true });
+              const pane = event.currentTarget;
+              if (!pane.contains(pane.ownerDocument.activeElement)) {
+                pane.focus({ preventScroll: true });
+              }
               syncRequestRef.current += 1;
               containerRef.current?.dispatchEvent(
                 new CustomEvent("scient-latex-source-interaction"),

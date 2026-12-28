@@ -200,7 +200,7 @@ export interface MarkdownPersistenceLease {
    * true, a change elsewhere waits; the view calls `resumeExternalUpdates`
    * once that input is handed over or dropped.
    */
-  readonly registerUnpublishedInput?: (pending: () => boolean) => () => void;
+  readonly registerUnpublishedInput: (pending: () => boolean) => () => void;
   readonly resumeExternalUpdates: () => void;
   readonly release: () => void;
 }

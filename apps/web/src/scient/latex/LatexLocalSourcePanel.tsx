@@ -40,7 +40,7 @@ export function ArtworkTools({
 function Preview({ text, setup }: { text: string; setup: string }) {
   if (text.length > 16384) return <pre>{text}</pre>;
   if (text.startsWith("\\begin{tikzpicture}")) return <LatexPanelSketch source={text} />;
-  const picture = text.includes("\\pattern") && drawingPreview(text, setup, false);
+  const picture = drawingPreview(text, setup, false);
   if (picture) return picture;
   if (/\\(?:input|include|write|href|url|def|html|filecontents)/u.test(text))
     return <pre>{text}</pre>;

@@ -7739,7 +7739,13 @@ function LatexVisualEditorReady(
   const [storageWarning, setStorageWarning] = useState(false);
   const receiving = useRef(0);
   const refreshProtection = useRef<(() => void) | null>(null);
+  const failedGestures = useRef(new Set<string>());
   const [unprotected, setUnprotected] = useState(false);
+  const setGestureFailure = useStableCallback((id: string, failed: boolean) => {
+    if (failed) failedGestures.current.add(id);
+    else failedGestures.current.delete(id);
+    setUnprotected(failedGestures.current.size > 0);
+  });
   const leasesNow = useStableCallback(() => props.documentPersistence);
   // Keys typed here reach their file a moment later. Until then a change made
   // elsewhere waits: handed over, they are the author's text, which it never replaces.
@@ -7755,8 +7761,10 @@ function LatexVisualEditorReady(
     }
     for (const lease of leases) {
       if (holds.has(lease)) continue;
-      const release = lease.registerUnpublishedInput?.(() => pendingFields.current.size > 0);
-      if (release) holds.set(lease, release);
+      holds.set(
+        lease,
+        lease.registerUnpublishedInput(() => pendingFields.current.size > 0),
+      );
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets held changes through when this editor goes away
@@ -9136,10 +9144,20 @@ function LatexVisualEditorReady(
       receiving.current += value ? 1 : -1;
       if (receiving.current === (value ? 1 : 0)) refreshProtection.current?.();
     };
-    const warning = () => {
-      if (key === draftKeyRef.current) setUnprotected(true);
-    };
-    const writer = recordGesture(key, randomUUID(), warning);
+    const id = randomUUID();
+    const writer = recordGesture(
+      key,
+      id,
+      (failed) => {
+        if (key === draftKeyRef.current) setGestureFailure(id, failed);
+      },
+      (row) => {
+        // The file was replaced or renamed. Offer a copy without replaying
+        // the keys or claiming that the original edit failed.
+        const held = parkUnappliedInput(key, row.text, row.id, null, row.sequence);
+        if (key === draftKeyRef.current) setRecovery((shown) => shown ?? held);
+      },
+    );
     const hold = () => {
       const record = writer.current();
       if (!record) return;
@@ -12695,16 +12713,20 @@ function LatexVisualEditorReady(
     }
     // Remove only the record this bar shows; any other waiting work is shown next.
 
-    if (heldIdentity(props.draftKey, recovery)) {
+    const held = heldIdentity(props.draftKey, recovery);
+    if (held) {
       const key = props.draftKey;
       void discardHeldKey(key, recovery)
         .then((done) => {
           if (draftKeyRef.current === key) {
-            if (!done) setNotice(gt`Held input changed. Review the current copy.`);
+            if (done) setGestureFailure(held.id, false);
+            else setNotice(gt`Held input changed. Review the current copy.`);
             setRecovery(readStoredRecovery(key));
           }
         })
-        .catch(() => setUnprotected(true));
+        .catch(() => {
+          if (draftKeyRef.current === key) setGestureFailure(held.id, true);
+        });
       return;
     }
     const removed = removeRecovery(props.draftKey, recovery);
@@ -14676,7 +14698,11 @@ function LatexVisualEditorReady(
                                   }}
                                 />
                               </div>
-                              <div className="scient-latex-workspace-dock" hidden={!blockSource}>
+                              <div
+                                className="scient-latex-workspace-dock"
+                                hidden={!blockSource}
+                                style={paperColors as CSSProperties}
+                              >
                                 {localPanel}
                               </div>
                               {(props.sourceError ?? notice) !== null ? (

@@ -762,7 +762,14 @@ export async function restoreHeldKeys(key: string, leases?: readonly MarkdownPer
     );
     const previous = prior && offered(prior.entry, prior.identity, true);
     const owner = accepted && leases?.find((lease) => lease.target.relativePath === accepted.path);
-    if (owner && accepted && owner.getSnapshot().baselineSource === accepted.source) {
+    const state = owner?.getSnapshot();
+    if (
+      accepted &&
+      state &&
+      !state.conflict &&
+      !state.currentMissing &&
+      state.baselineSource === accepted.source
+    ) {
       if (previous && !removeRecovery(key, previous)) throw new Error("Held input changed");
       if (!(await retireHeldKey(row))) throw new Error("Equation checkpoint changed");
       continue;

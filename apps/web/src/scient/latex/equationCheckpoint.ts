@@ -126,7 +126,13 @@ export type EquationReceiver = {
   delivered: (status?: "reverted") => void;
 };
 
-export function recordGesture(key: string, id: string, warning: () => void) {
+export function recordGesture(
+  key: string,
+  id: string,
+  storageFailure: (failed: boolean) => void,
+  onDetached?: (row: HeldKey) => void,
+) {
+  let failed = false;
   let sequence = 0;
   let confirmed = 0;
   let tail: Promise<boolean> | undefined;
@@ -138,10 +144,18 @@ export function recordGesture(key: string, id: string, warning: () => void) {
       confirmed = remove ? 0 : row.sequence;
       return true;
     };
-    const task = (tail ? tail.then(write) : write()).catch(() => {
-      warning();
-      return false;
-    });
+    const task = (tail ? tail.then(write) : write()).then(
+      () => {
+        if (failed) storageFailure(false);
+        failed = false;
+        return true;
+      },
+      () => {
+        if (!failed) storageFailure(true);
+        failed = true;
+        return false;
+      },
+    );
     const pending = running.get(key) ?? new Set();
     running.set(key, pending);
     pending.add(task);
@@ -169,10 +183,7 @@ export function recordGesture(key: string, id: string, warning: () => void) {
     accepted(lease?: MarkdownPersistenceLease, source?: string) {
       if (!latest) return;
       if (!lease) return queue(latest, true);
-      if (source === undefined || lease.getSnapshot().draftSource !== source) {
-        warning();
-        return;
-      }
+      if (source === undefined || lease.getSnapshot().draftSource !== source) return;
       const path = lease.target.relativePath;
       let row = { ...latest, sequence: ++sequence, accepted: { path, source } };
       latest = row;
@@ -180,9 +191,9 @@ export function recordGesture(key: string, id: string, warning: () => void) {
       let prior = lease.getSnapshot();
       const check = () => {
         const state = lease.getSnapshot();
-        if (lease.target.relativePath !== path || state.conflict || state.currentMissing) {
+        if (lease.target.relativePath !== path) {
           unsubscribe();
-          warning();
+          onDetached?.(row);
           return;
         }
         // Follow adjacent local working versions only. An unrelated read,
@@ -195,7 +206,7 @@ export function recordGesture(key: string, id: string, warning: () => void) {
             prior.draftSource !== row.accepted.source
           ) {
             unsubscribe();
-            warning();
+            onDetached?.(row);
             return;
           }
           row = { ...row, sequence: ++sequence, accepted: { path, source: state.draftSource } };
@@ -203,7 +214,11 @@ export function recordGesture(key: string, id: string, warning: () => void) {
           void queue(row);
         }
         prior = state;
+        // A conflict or a missing file can still resolve to this draft.
+        // Keep tracking edits, but wait for an unambiguous disk confirmation.
         if (
+          !state.conflict &&
+          !state.currentMissing &&
           !state.pending &&
           !state.error &&
           state.baselineSource === row.accepted.source &&

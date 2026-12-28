@@ -844,7 +844,7 @@ describe("a merge strategy per file", () => {
         keepsCheckpoint: documentKeepsCheckpoint,
       }).open(texTarget);
       let held = typing === "still in the editor";
-      const release = lease.registerUnpublishedInput!(() => held);
+      const release = lease.registerUnpublishedInput(() => held);
       try {
         if (!held) expect(lease.change("mine", 0)).toBe(true);
         disk = { source: "theirs", revision: "r2" };
@@ -1107,7 +1107,7 @@ describe("a merge strategy per file", () => {
     const shared = shareFile("A");
     const lease = await shared.openHeld("B", "C");
     let typing = false;
-    const release = lease.registerUnpublishedInput!(() => typing);
+    const release = lease.registerUnpublishedInput(() => typing);
     const { externalRevision } = lease.getSnapshot().conflict!;
     const choose = () =>
       kept === "local" ? lease.resolveWithLocal(externalRevision) : lease.resolveWithDisk();

@@ -1,5 +1,9 @@
 import { useId } from "react";
 
+// Resolve literal names against the same document palette as the paper.
+const ink = (name: string) =>
+  name === "black" ? "currentColor" : `var(--scient-color-${name}, currentColor)`;
+
 // Closed, literal subsets only. No expansion, expression evaluator or TeX
 // process. A single unrecognised instruction invalidates the whole sketch.
 function transitions(source: string, marker: string) {
@@ -25,25 +29,25 @@ function transitions(source: string, marker: string) {
       continue;
     }
     const edge =
-      /^\\draw\[->,\w+,thick\] \((\w+)\) to\[bend left=(\d+)\] node\[(above|below)\] \{\$(\d+\/\d+)\$\} \((\w+)\)$/u.exec(
+      /^\\draw\[->,(\w+),thick\] \((\w+)\) to\[bend left=(\d+)\] node\[(above|below)\] \{\$(\d+\/\d+)\$\} \((\w+)\)$/u.exec(
         line,
       );
     if (!edge) return null;
-    const a = nodes.get(edge[1]!);
-    const b = nodes.get(edge[5]!);
+    const a = nodes.get(edge[2]!);
+    const b = nodes.get(edge[6]!);
     if (
       !a ||
       !b ||
       a === b ||
-      Number(edge[2]) < 1 ||
-      Number(edge[2]) > 60 ||
-      a.x < b.x !== (edge[3] === "above") ||
-      seen.has(edge[1] + ":" + edge[5]) ||
+      Number(edge[3]) < 1 ||
+      Number(edge[3]) > 60 ||
+      a.x < b.x !== (edge[4] === "above") ||
+      seen.has(edge[2] + ":" + edge[6]) ||
       [...nodes.values()].some((n) => (n.x - a.x) * (n.x - b.x) < 0)
     )
       return null;
-    seen.add(edge[1] + ":" + edge[5]);
-    edges.push({ a, b, label: edge[4]!, sign: Math.sign(b.x - a.x) });
+    seen.add(edge[2] + ":" + edge[6]);
+    edges.push({ a, b, color: ink(edge[1]!), label: edge[5]!, sign: Math.sign(b.x - a.x) });
   }
   if (!edges.length || nodes.size > 8) return null;
   const xs = [...nodes.values()].map((n) => n.x);
@@ -60,11 +64,11 @@ function transitions(source: string, marker: string) {
           <path d="M0 0 L6 3 L0 6 Z" fill="currentColor" />
         </marker>
       </defs>
-      {edges.map(({ a, b, label, sign }) => {
+      {edges.map(({ a, b, label, sign, color }) => {
         const middle = (x(a.x) + x(b.x)) / 2;
         const y = 54 - 8 * sign;
         return (
-          <g key={a.x + ":" + b.x} fill={sign > 0 ? "#00877a" : "currentColor"}>
+          <g key={a.x + ":" + b.x}>
             <path
               d={[
                 "M",
@@ -76,12 +80,12 @@ function transitions(source: string, marker: string) {
                 x(b.x) - sign * 17,
                 y,
               ].join(" ")}
-              stroke={sign > 0 ? "#00877a" : "currentColor"}
+              stroke={color}
               fill="none"
               strokeWidth={1.6}
               markerEnd={"url(#" + marker + ")"}
             />
-            <text x={middle} y={sign > 0 ? 22 : 98} textAnchor="middle">
+            <text x={middle} y={sign > 0 ? 22 : 98} textAnchor="middle" fill="currentColor">
               {label}
             </text>
           </g>
@@ -89,8 +93,8 @@ function transitions(source: string, marker: string) {
       })}
       {[...nodes.values()].map((n) => (
         <g key={n.x} transform={"translate(" + x(n.x) + " 54)"}>
-          <circle r={18} fill="#edf5f5" stroke="#18405a" strokeWidth={1.5} />
-          <text y={6} textAnchor="middle" fill="#18405a">
+          <circle r={18} fill="none" stroke="currentColor" strokeWidth={1.5} />
+          <text y={6} textAnchor="middle" fill="currentColor">
             {n.label}
           </text>
         </g>
@@ -103,12 +107,12 @@ function columns(source: string) {
   // Read literal triples only when the loop body consists of exactly one
   // centred rectangle, its numeric height and its category label.
   const match =
-    /^\\draw\[\w+\] \(0,0\) -- \((\d+(?:\.\d+)?),0\);\s*\\foreach \\x\/\\v\/\\lab in \{([0-9A-Za-z/.,]+)\}\{\s*\\fill\[\w+\] \(\\x-(\.\d+),0\) rectangle \(\\x\+\3,\\v\);\s*\\node\[above\] at \(\\x,\\v\) \{\$\\v\$\};\s*\\node\[below\] at \(\\x,0\) \{\\lab\};\s*\}$/u.exec(
+    /^\\draw\[\w+\] \(0,0\) -- \((\d+(?:\.\d+)?),0\);\s*\\foreach \\x\/\\v\/\\lab in \{([0-9A-Za-z/.,]+)\}\{\s*\\fill\[(\w+)\] \(\\x-(\.\d+),0\) rectangle \(\\x\+\4,\\v\);\s*\\node\[above\] at \(\\x,\\v\) \{\$\\v\$\};\s*\\node\[below\] at \(\\x,0\) \{\\lab\};\s*\}$/u.exec(
       source,
     );
   if (!match) return null;
   const end = Number(match[1]);
-  const half = Number(match[3]);
+  const half = Number(match[4]);
   if (!(end > 0 && end < 100 && half > 0)) return null;
   const bars: { x: number; value: string; label: string }[] = [];
   for (const tuple of match[2]!.split(",")) {
@@ -144,7 +148,13 @@ function columns(source: string) {
             textAnchor="middle"
             fill="currentColor"
           >
-            <rect x={-width / 2} width={width} y={122 - height} height={height} fill="#00877a" />
+            <rect
+              x={-width / 2}
+              width={width}
+              y={122 - height}
+              height={height}
+              fill={ink(match[3]!)}
+            />
             <text y={116 - height}>{b.value}</text>
             <text y={143}>{b.label}</text>
           </g>

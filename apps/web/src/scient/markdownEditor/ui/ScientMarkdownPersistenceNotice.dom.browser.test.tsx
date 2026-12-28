@@ -57,6 +57,7 @@ describe("Markdown persistence feedback", () => {
       owner: undefined,
       beginMove: () => null,
       getSnapshot: coordinator.getSnapshot,
+      registerUnpublishedInput: () => () => {},
       getPendingInput: () => null,
       getRenameIntent: () => null,
       canEditPendingInput: () => true,

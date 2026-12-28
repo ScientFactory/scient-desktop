@@ -280,6 +280,9 @@ import {
 import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 import { resolveShortcutCommand } from "~/keybindings";
 
+import { heldKeys, recordGesture } from "./equationCheckpoint";
+import { discardHeldKey, readStoredRecovery, restoreHeldKeys } from "./visualRecovery";
+import { randomUUID } from "~/lib/utils";
 import { latexDocumentInputs } from "./latexDocumentInputs";
 import { ScientLatexSurface } from "./ScientLatexSurface";
 import { flushVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
@@ -902,6 +905,54 @@ describe("the LaTeX surface on a document session", () => {
     expect(notifyLatexBindingChange).toHaveBeenCalledOnce();
   });
 
+  it("keeps the comparison open during edits and protects equation input across disk choices", async () => {
+    await using screen = await setup();
+    await mount(screen, "source");
+    const key = randomUUID();
+    const warning = vi.fn();
+    const gesture = recordGesture(key, "equation", warning);
+    gesture.record("7");
+    await edit(lease, "$27$");
+    expect(await gesture.accepted(lease, typed("$27$"))).toBe(true);
+    const outside = async (body: string) => {
+      disk = { source: typed(body), revision: revisionOf(typed(body)) };
+      await act(async () => {
+        await lease.refresh();
+      });
+      expect(lease.getSnapshot().conflict?.externalSource).toBe(disk.source);
+    };
+    await outside("Agent.");
+    const comparison = () => screen.container.querySelector("details")!;
+    comparison().open = true;
+    await edit(lease, "$278$");
+    expect(comparison().open).toBe(true);
+    expect(comparison().textContent).toContain("$278$");
+    await outside("Newer.");
+    expect(comparison().open).toBe(false);
+    expect(warning).not.toHaveBeenCalled();
+    expect((await heldKeys(key))[0]?.accepted?.source).toBe(typed("$278$"));
+    await act(async () => {
+      expect(await lease.resolveWithLocal(disk.revision)).toBe(true);
+    });
+    expect(disk.source).toBe(typed("$278$"));
+    expect(await heldKeys(key)).toEqual([]);
+
+    const detached = vi.fn();
+    const second = recordGesture(key, "second", warning, detached);
+    second.record("9");
+    await edit(lease, "$2789$");
+    expect(await second.accepted(lease, typed("$2789$"))).toBe(true);
+    await outside("Replacement.");
+    await act(async () => {
+      expect(await lease.resolveWithDisk(disk.revision)).toBe(true);
+    });
+    expect(warning).not.toHaveBeenCalled();
+    expect(detached).toHaveBeenCalledExactlyOnceWith(second.current());
+    await restoreHeldKeys(key, [lease]);
+    expect(readStoredRecovery(key)?.text).toBe("9");
+    expect(await discardHeldKey(key, readStoredRecovery(key)!)).toBe(true);
+  });
+
   it("offers Word export only for what is saved", async () => {
     await using screen = await setup();
 
@@ -1053,6 +1104,10 @@ describe("the LaTeX surface on a document session", () => {
 
     await userEvent.keyboard("{Control>}z{/Control}");
     expect(draft()).toBe(BASE);
+    expect(screen.container.ownerDocument.activeElement?.tagName).toBe("DIFFS-CONTAINER");
+    // A press on the editor's scroll area does not place a new text caret.
+    const scroller = screen.container.querySelector("diffs-container")!;
+    scroller.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     expect(screen.container.ownerDocument.activeElement?.tagName).toBe("DIFFS-CONTAINER");
     await userEvent.keyboard("%b");
     expect(draft()).toBe(BASE.replace("{article}", "{article}%b"));
