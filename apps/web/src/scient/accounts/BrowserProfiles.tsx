@@ -84,7 +84,12 @@ import { recordImportedSessions } from "./importedSessions";
 import { protectedNotice } from "./importSummary";
 import { copySignInIntoMain } from "./mainFill";
 import { GoogleProfileRecovery } from "./GoogleProfileRecovery";
-import { checkGoogle, googleAddresses, missingGoogleAddresses } from "./googleRecovery";
+import {
+  GoogleCheckFinished,
+  checkGoogle,
+  googleAddresses,
+  missingGoogleAddresses,
+} from "./googleRecovery";
 import { ChromeProfiles, useCanConnectChrome } from "./ChromeProfiles";
 import { useChromeSignIn } from "./ChromeSignIn";
 import {
@@ -1320,7 +1325,7 @@ export function BrowserProfiles({
     const source = profile.record.source;
     const addresses = googleAddresses(snapshot.accounts, profile.id);
     if (!source?.email && !addresses.length) return null;
-    const missing = addresses.filter((row) => row.signedOut).map((row) => row.email);
+    const missing = addresses.filter((row) => row.state !== "signed-in").map((row) => row.email);
     return (
       <span className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground empty:hidden">
         {source?.email ? <span className="truncate">{source.email}</span> : null}
@@ -1331,9 +1336,16 @@ export function BrowserProfiles({
             profileId={profile.id}
             name={profile.name}
             addresses={missing}
-            onChecked={(sessions) =>
-              void seen({ profileId: BrowserProfileId.make(profile.id), sessions }, { quiet: true })
-            }
+            onChecked={async (sessions) => {
+              const response = await seen(
+                { profileId: BrowserProfileId.make(profile.id), sessions },
+                { quiet: true },
+              );
+              if (!response.ok) return false;
+              const delay = response.value?.recheckAfterMs;
+              window.dispatchEvent(new GoogleCheckFinished(environmentId, profile.id, delay));
+              return !delay;
+            }}
             disabled={disabled}
             connectChrome={canConnect ? () => setup[1](true) : undefined}
             signIn={
@@ -1354,8 +1366,10 @@ export function BrowserProfiles({
                   })
             }
           />
-        ) : missing.length ? (
+        ) : addresses.some((row) => row.state === "signed-out") ? (
           <T>Signed out of Google</T>
+        ) : missing.length ? (
+          <T>Couldn't check</T>
         ) : null}
       </span>
     );

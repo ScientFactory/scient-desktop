@@ -2273,10 +2273,12 @@ redirects. Nothing opens by itself. Server-hosted tabs report nothing.
 the way Chrome's `GaiaAuthFetcher` asks it, as a form POST from `https://www.google.com`) through
 `googleSessionsSeen`. `recordCheck` ignores Google rows, so cookie presence
 (`endedWebsiteSessions`), a bounced quiet visit (`accountsSessionEnded`), an agent's Check and a
-pinned run's look never write one. Those two take Google's last answer instead of looking. A row
-not already signed out, a new one included, that is answered absent or not valid keeps its state
-until a second answer, at least a minute later, says the same. `readGoogleSessions` answers `null`, unknown,
-in four cases:
+pinned run's look never write one. Those two take Google's last answer instead of looking. For an address previously active or new, one negative answer records
+`unknown` with `googlePending` and a timestamp. The server requests one follow-up for that
+profile a minute later. A second negative between one minute and one hour confirms sign-out.
+A positive clears the pending check. A lost answer records `unknown` with `unreachable` and
+resets the confirmation. A manual result supersedes an older background read. Deliberate
+sign-outs stay quiet. `readGoogleSessions` returns `null` in four cases:
 
 - the probe fails or doesn't answer within 15 s;
 - the answer can't be parsed, or any entry lacks its address or a 0/1 validity field;

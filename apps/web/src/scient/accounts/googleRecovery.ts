@@ -2,12 +2,22 @@ import { GOOGLE_SITE, type AccountSummary } from "@t3tools/contracts/scient/acco
 import type { DesktopGoogleSession } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
+export class GoogleCheckFinished extends Event {
+  constructor(
+    readonly environmentId: EnvironmentId,
+    readonly profileId: string,
+    readonly delay?: number,
+  ) {
+    super("scient-google-check-finished");
+  }
+}
+
 export type GoogleAnswer = readonly DesktopGoogleSession[] | null;
 
 // Only Google's address rows have this meaning. A browser's owner and a saved
 // password say nothing about which Google accounts are active in the profile.
 export function googleAddresses(accounts: readonly AccountSummary[], profileId: string) {
-  const rows = new Map<string, { email: string; signedOut: boolean }>();
+  const rows = new Map<string, { email: string; state: "signed-in" | "signed-out" | "unknown" }>();
   for (const { details, secrets, signIn } of accounts) {
     if (
       details.kind !== "website" ||
@@ -15,6 +25,7 @@ export function googleAddresses(accounts: readonly AccountSummary[], profileId: 
       details.sites.length !== 1 ||
       details.sites[0] !== GOOGLE_SITE ||
       !details.username ||
+      (signIn?.state === "signed-out" && signIn.by === "action") ||
       secrets.password
     )
       continue;
@@ -22,7 +33,12 @@ export function googleAddresses(accounts: readonly AccountSummary[], profileId: 
     const key = email.toLowerCase();
     rows.set(key, {
       email,
-      signedOut: signIn?.state === "signed-out" && rows.get(key)?.signedOut !== false,
+      state:
+        signIn?.state === "signed-in" || rows.get(key)?.state === "signed-in"
+          ? "signed-in"
+          : signIn?.state === "signed-out"
+            ? "signed-out"
+            : "unknown",
     });
   }
   return [...rows.values()];

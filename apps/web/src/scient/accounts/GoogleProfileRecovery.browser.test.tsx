@@ -25,7 +25,7 @@ it("checks the requested addresses, keeps working sessions and offers no replace
     <GoogleProfileRecovery
       environmentId={EnvironmentId.make("synthetic")}
       profileId="work"
-      onChecked={vi.fn()}
+      onChecked={vi.fn().mockResolvedValue(true)}
       name="Work"
       addresses={["one@example.org", "two@example.org"]}
       disabled={false}
@@ -59,7 +59,7 @@ it("checks the requested addresses, keeps working sessions and offers no replace
 
 it("ignores a response from a dismissed check", async () => {
   const first = Promise.withResolvers<[]>();
-  const seen = vi.fn();
+  const seen = vi.fn().mockResolvedValue(true);
   const googleSessions = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce([]);
   using _bridge = stubGlobal("desktopBridge", { accounts: { googleSessions } });
   await using _screen = await render(

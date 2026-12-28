@@ -2,7 +2,7 @@ import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
-import { checkGoogle } from "./googleRecovery";
+import { checkGoogle, GoogleCheckFinished } from "./googleRecovery";
 import { accountsState } from "./accountsState";
 import { runQuietly } from "./quietCommands";
 import {
@@ -33,13 +33,32 @@ export function watchGoogleSessions(
   let checkAgain = false;
   // Disposed mid-read (owner handoff, reload): the late answer is no longer this window's to keep.
   let disposed = false;
-  const check = async () => {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const due = new Set<string>();
+  const inFlight = new Set<string>();
+  const schedule = (profileId: string, delay?: number) => {
+    clearTimeout(timers.get(profileId));
+    timers.delete(profileId);
+    due.delete(profileId);
+    if (delay && !disposed)
+      timers.set(
+        profileId,
+        setTimeout(() => {
+          timers.delete(profileId);
+          due.add(profileId);
+          void check(true);
+        }, delay),
+      );
+  };
+  const check = async (targeted = false) => {
     if (checking) {
-      checkAgain = true;
+      if (!targeted) checkAgain = true;
       return;
     }
     checking = true;
-    lastCheck = Date.now();
+    if (!targeted) lastCheck = Date.now();
+    const requested = new Set(due);
+    due.clear();
     try {
       const { profiles } = await resolveBrowserDefaults();
       if (disposed) return;
@@ -53,17 +72,27 @@ export function watchGoogleSessions(
       const worker = async () => {
         for (const { id, kind } of remaining) {
           if (disposed) return;
-          if (kind === "incognito") continue;
+          if (kind === "incognito" || (targeted && !requested.has(id))) continue;
+          schedule(id);
           const generation = googleCopyGeneration(environmentId, id);
+          inFlight.add(id);
           const sessions = await checkGoogle(id, environmentId);
+          if (!inFlight.delete(id)) continue;
           if (disposed) return;
           if (generation !== googleCopyGeneration(environmentId, id)) continue;
           if (generation) observeGoogleCopy(environmentId, id, generation, sessions);
-          if (sessions)
-            await runQuietly(registry, accountsState.googleSessionsSeen, environmentId, {
+          const result = await runQuietly(
+            registry,
+            accountsState.googleSessionsSeen,
+            environmentId,
+            {
               profileId: BrowserProfileId.make(id),
               sessions,
-            });
+            },
+          );
+          // Only the server knows which negative answers need confirmation.
+          // Never start a polling loop when confirmation itself fails.
+          if (!targeted && result._tag === "Success") schedule(id, result.value.recheckAfterMs);
         }
       };
       await Promise.all([worker(), worker()]);
@@ -72,13 +101,21 @@ export function watchGoogleSessions(
       if (checkAgain && !disposed) {
         checkAgain = false;
         void check();
-      }
+      } else if (due.size && !disposed) void check(true);
     }
   };
   const onFocus = () => {
     if (Date.now() - lastCheck >= FOCUS_CHECK_GAP_MS) void check();
   };
   const onChange = () => void check();
+  const onManual = (event: Event) => {
+    if (event instanceof GoogleCheckFinished && event.environmentId === environmentId) {
+      // A manual answer takes precedence over any older background read.
+      inFlight.delete(event.profileId);
+      schedule(event.profileId, event.delay);
+    }
+  };
+  window.addEventListener("scient-google-check-finished", onManual);
   const offActivity = bridge?.onGoogleActivity?.(() => {
     if (Date.now() - lastCheck >= ACTIVITY_CHECK_GAP_MS) void check();
   });
@@ -89,6 +126,8 @@ export function watchGoogleSessions(
     disposed = true;
     offActivity?.();
     clearTimeout(first);
+    window.removeEventListener("scient-google-check-finished", onManual);
+    for (const timer of timers.values()) clearTimeout(timer);
     window.removeEventListener("focus", onFocus);
     window.removeEventListener("scient-accounts-session-changed", onChange);
   };

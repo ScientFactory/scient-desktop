@@ -1,12 +1,15 @@
+import * as Effect from "effect/Effect";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopGoogleSession } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { expect, it, vi } from "vite-plus/test";
 
+import { GoogleCheckFinished } from "./googleRecovery";
 import { watchGoogleSessions } from "./googleSessions";
 
 const state = vi.hoisted(() => ({
   profiles: [] as Array<{ id: string; kind: string }>,
   seen: [] as unknown[],
+  retry: false,
 }));
 vi.mock("~/browser/browserDefaults", () => ({
   resolveBrowserDefaults: async () => ({ profiles: state.profiles }),
@@ -14,7 +17,11 @@ vi.mock("~/browser/browserDefaults", () => ({
 vi.mock("./accountsState", () => ({
   accountsState: {
     googleSessionsSeen: {
-      run: async (_registry: unknown, input: unknown) => state.seen.push(input),
+      run: (_registry: unknown, input: { input: { profileId: string } }) =>
+        Effect.sync(() => {
+          state.seen.push(input.input);
+          return state.retry && input.input.profileId === "work" ? { recheckAfterMs: 60_000 } : {};
+        }),
     },
   },
 }));
@@ -76,7 +83,10 @@ it("asks Google again after a signed-in Google page, and a hung profile holds no
     await vi.advanceTimersByTimeAsync(20_000);
     watching.reads[0]!.answer.resolve([]);
     await vi.advanceTimersByTimeAsync(0);
-    expect(state.seen).toHaveLength(1);
+    expect(state.seen.slice(1)).toEqual([
+      { profileId: "work", sessions: null },
+      { profileId: "lab", sessions: null },
+    ]);
 
     await vi.advanceTimersByTimeAsync(60_000);
     watching.activity();
@@ -89,6 +99,60 @@ it("asks Google again after a signed-in Google page, and a hung profile holds no
       "home",
     ]);
   } finally {
+    watching.dispose();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("confirms a single negative only in the affected profile and never polls", async () => {
+  vi.useFakeTimers();
+  state.profiles = [
+    { id: "work", kind: "custom" },
+    { id: "home", kind: "custom" },
+  ];
+  state.retry = true;
+  const watching = watcher();
+  try {
+    await vi.advanceTimersByTimeAsync(3000);
+    for (const read of watching.reads) read.answer.resolve([]);
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect(watching.reads.map(({ profileId }) => profileId)).toEqual(["work", "home", "work"]);
+    watching.reads[2]!.answer.resolve([]);
+    await vi.advanceTimersByTimeAsync(86_400_000);
+    expect(watching.reads).toHaveLength(3);
+  } finally {
+    state.retry = false;
+    watching.dispose();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("discards an older background answer and cancels a scheduled confirmation after a manual check", async () => {
+  vi.useFakeTimers();
+  state.profiles = [{ id: "work", kind: "custom" }];
+  state.seen = [];
+  state.retry = true;
+  const watching = watcher();
+  const checked = () =>
+    window.dispatchEvent(new GoogleCheckFinished(EnvironmentId.make("synthetic"), "work"));
+  try {
+    await vi.advanceTimersByTimeAsync(3000);
+    checked();
+    watching.reads[0]!.answer.resolve([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.seen).toHaveLength(0);
+    window.dispatchEvent(new Event("scient-accounts-session-changed"));
+    await vi.advanceTimersByTimeAsync(0);
+    watching.reads[1]!.answer.resolve([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(state.seen).toHaveLength(1);
+    checked();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(watching.reads).toHaveLength(2);
+  } finally {
+    state.retry = false;
     watching.dispose();
     vi.useRealTimers();
     vi.unstubAllGlobals();

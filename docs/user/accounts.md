@@ -579,7 +579,9 @@ an authenticator app for this.
 
 A Google sign-in copied into Scient can stop working while Chrome is still signed in.
 Scient checks with Google at startup, when you return to the app, after a sign-in and
-when you check your accounts. An inconclusive check leaves the last known state in place.
+when you check your accounts. If Google does not answer, Scient marks the check as inconclusive.
+When an address first appears to be signed out, Scient checks that profile again
+after a minute before reporting the sign-out.
 
 If an address stops working, go to **Settings → Accounts & secrets → Browser profiles**
 and choose **Check Google sign-in**. Scient checks the affected addresses in that profile.

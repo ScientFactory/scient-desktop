@@ -177,9 +177,27 @@ describe("Accounts decisions", () => {
       "work",
     );
     expect(addresses).toEqual([
-      { email: "a@example.com", signedOut: false },
-      { email: "b@example.org", signedOut: true },
+      { email: "a@example.com", state: "signed-in" },
+      { email: "b@example.org", state: "signed-out" },
     ]);
+    const intentional = google("signed-out");
+    expect(
+      googleAddresses(
+        [{ ...intentional, signIn: { ...intentional.signIn, by: "action" } }],
+        "work",
+      ),
+    ).toEqual([]);
+    expect(
+      googleAddresses(
+        [
+          {
+            ...intentional,
+            signIn: { ...intentional.signIn, state: "unknown", unreachable: true },
+          },
+        ],
+        "work",
+      ),
+    ).toEqual([{ email: "a@example.com", state: "unknown" }]);
     const emails = addresses.map((row) => row.email);
     expect(missingGoogleAddresses(emails, null)).toBeNull();
     expect(missingGoogleAddresses(emails, [])).toEqual(emails);

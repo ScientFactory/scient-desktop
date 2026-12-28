@@ -505,6 +505,16 @@ it.effect("never looks at or signs in on a page in the person's Chrome", () =>
       );
       expect(result).toEqual(status);
     }
+    const named = yield* previewProfileFallback(scope, status, {
+      operation: "open",
+      requestedUrl: url + "?authuser=lab@example.com",
+      targetsExistingTab: false,
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service)),
+      ),
+    );
+    expect(named.accountsNote).toContain("unverified");
     expect(fake.calls).toEqual([]);
   }).pipe(Effect.scoped),
 );
@@ -899,6 +909,24 @@ const labSession = (service: Accounts) =>
     profileId: BrowserProfileId.make("home"),
     sessions: [{ email: "lab@example.com", valid: true }],
   });
+
+it.effect.each(["work", "home"])("honors a deliberate Google sign-out in %s", (id) =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* labSession(service);
+    const fake = browser((_, tab) => tab === "tab-home", { identity: "lab@example.com" });
+    const result = yield* openThrough(
+      {
+        ...service,
+        signedOut: Effect.succeed([{ profileId: BrowserProfileId.make(id), site: "google.com" }]),
+      },
+      fake,
+      addressed,
+    );
+    expect(result.tabId).toBe("tab-work");
+    expect(fake.calls.some(({ operation }) => operation === "open")).toBe(false);
+  }).pipe(Effect.scoped),
+);
 
 it.effect.each(["sign-in", "denied", "wrong", "unknown"])(
   "recovers a named Google account after %s without changing defaults",

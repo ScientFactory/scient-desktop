@@ -34,6 +34,7 @@ import {
   googleDetectionScript,
   googleRequest,
   googleSessionAvailable,
+  googleSignOut,
   showsGoogleAccount,
   googleAccountsOf,
   googleAccountUrl,
@@ -129,19 +130,21 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     requested.password
   )
     return status;
-  // Saved logins stay out of the person's Chrome, where their own sign-ins are.
-  if (
-    tabId.startsWith("chrome:") ||
-    status.control?.owner === "human" ||
-    status.control?.intervention
-  )
-    return status;
+  if (status.control?.owner === "human" || status.control?.intervention) return status;
   const note = (message: string, current = status) => ({
     ...current,
     accountsNote: [status.accountsNote, message].filter(Boolean).join(" "),
   });
   const google = googleRequest(requested);
   const email = google?.email;
+  // Never inspect or autofill a shared tab implicitly. A requested address
+  // alone cannot tell us which account Chrome actually opened.
+  if (tabId.startsWith("chrome:"))
+    return email
+      ? note(
+          `The Google account in this shared Chrome tab is unverified. Confirm the page shows ${email} before acting.`,
+        )
+      : status;
   const expression = email ? googleDetectionScript : profileDetectionScript;
   const manual = () =>
     note(
@@ -268,6 +271,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
           return false;
       }
       if (email && profileId) {
+        if (yield* googleSignOut(accounts, profileId)) return false;
         const session = yield* accounts.forSession(scope, [profileId]);
         const original = session.profiles.find((item) => item.profileId === profileId);
         if (
@@ -285,6 +289,8 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     const interrupted = note(
       "Browser control or the selected login changed. Check the tab before continuing.",
     );
+    if (email && profileId && (yield* googleSignOut(accounts, profileId)))
+      return note("You signed out of Google in this profile. Sign in here to continue.");
     if (!(yield* stillCurrent)) return interrupted;
     // The saved sign-in for this page, once no signed-in profile can open it.
     const signInHere = Effect.gen(function* () {

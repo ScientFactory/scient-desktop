@@ -8,6 +8,7 @@ import {
   type AccountSessionScope,
   type SessionAccounts,
 } from "../AccountsService.ts";
+import { onSignOutSites } from "../signOuts.ts";
 import { profileDetectionScript, type ProfileDetection } from "./profileDetection.ts";
 
 /** Accounts one profile tries for a Google page; a profile rarely holds more that matter. */
@@ -148,6 +149,15 @@ export function googleAccountsOf(
     .slice(0, GOOGLE_ACCOUNTS_PER_PROFILE);
 }
 
+export const googleSignOut = (accounts: AccountsService["Service"], profileId: string) =>
+  accounts.signedOut.pipe(
+    Effect.map((entries) =>
+      entries.some(
+        (entry) => entry.profileId === profileId && onSignOutSites([GOOGLE_SITE], [entry.site]),
+      ),
+    ),
+  );
+
 // Profile permission alone cannot establish that the addressed session is still available.
 export const googleSessionAvailable = Effect.fn("AccountsAgent.googleSessionAvailable")(function* (
   scope: AccountSessionScope,
@@ -156,6 +166,7 @@ export const googleSessionAvailable = Effect.fn("AccountsAgent.googleSessionAvai
 ) {
   if (!email) return true;
   const accounts = yield* AccountsService;
+  if (yield* googleSignOut(accounts, profileId)) return false;
   if (scope.scheduledTaskId && (yield* accounts.taskPinOf(scope.scheduledTaskId))) return false;
   const session = yield* accounts.forSession(scope, [profileId]);
   return googleAccountsOf(session, scope, profileId, email).length > 0;

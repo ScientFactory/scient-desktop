@@ -17,7 +17,7 @@ interface Props {
   name: string;
   profileId: string;
   addresses: readonly string[];
-  onChecked: (sessions: NonNullable<GoogleAnswer>) => void;
+  onChecked: (sessions: GoogleAnswer) => Promise<boolean>;
   disabled: boolean;
   connectChrome?: (() => void) | undefined;
   signIn?: (() => void) | undefined;
@@ -46,8 +46,10 @@ export function GoogleProfileRecovery({
     setAnswer(undefined);
     const sessions = await checkGoogle(profileId, environmentId);
     if (generation.current !== id) return;
-    setAnswer(sessions);
-    if (sessions) onChecked(sessions);
+    const confirmed = await onChecked(sessions);
+    if (generation.current !== id) return;
+    const missing = missingGoogleAddresses(emails, sessions);
+    setAnswer(!confirmed && missing?.length ? null : sessions);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Discard the pending desktop reply when this profile leaves the screen.
   useEffect(
