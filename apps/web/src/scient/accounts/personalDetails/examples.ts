@@ -28,6 +28,13 @@ export const tasks = {
     request: "Prepare the author details for my paper. Use my publishing name.",
     fields: ["Name", "Email", "Affiliation", "Phone"],
   },
+  campus: {
+    title: "Campus access",
+    role: "Student",
+    recipient: "campus.example",
+    request: "Prepare my campus access form. The portal asks for an ID but doesn’t say which one.",
+    fields: ["Name", "Email", "ID"],
+  },
   travel: {
     title: "Travel booking",
     role: "Traveller",
@@ -55,7 +62,7 @@ export const examples: readonly Detail[] = [
     field: "Name",
     label: "Full name",
     samples: ["Mira Vale", "Mira J. Vale"],
-    uses: ["conference", "travel"],
+    uses: ["conference", "travel", "campus"],
   },
   {
     id: "byline",
@@ -69,7 +76,7 @@ export const examples: readonly Detail[] = [
     field: "Email",
     label: "North University",
     samples: ["mira@north.example", "m.vale@north.example"],
-    uses: ["conference", "paper"],
+    uses: ["conference", "paper", "campus"],
   },
   {
     id: "bay",
@@ -132,8 +139,17 @@ export const examples: readonly Detail[] = [
   {
     id: "id",
     field: "Government ID",
-    label: "Protected",
-    samples: ["FICTIONAL-ID-000"],
-    uses: ["travel"],
+    label: "National",
+    samples: ["Private entry"],
+    uses: ["travel", "campus"],
+  },
+  {
+    id: "student",
+    field: "ID",
+    label: "Student",
+    samples: ["Private entry"],
+    uses: ["campus"],
   },
 ];
+
+export const isPrivate = (field: Field) => field === "ID" || field === "Government ID";

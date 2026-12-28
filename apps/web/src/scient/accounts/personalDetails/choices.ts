@@ -1,4 +1,12 @@
-import { examples, tasks, type Detail, type Field, type Profile, type Task } from "./examples";
+import {
+  isPrivate,
+  examples,
+  tasks,
+  type Detail,
+  type Field,
+  type Profile,
+  type Task,
+} from "./examples";
 
 export interface Book {
   readonly details: readonly Detail[];
@@ -12,7 +20,8 @@ function candidates(book: Book, task: Task, field: Field) {
   return book.details.filter((detail) =>
     field === "Receipt email"
       ? detail.field === "Email" && detail.receipts?.includes(task)
-      : detail.field === field && detail.uses.includes(task),
+      : (field === "ID" ? isPrivate(detail.field) : detail.field === field) &&
+        detail.uses.includes(task),
   );
 }
 
@@ -20,16 +29,27 @@ export type Choices = Partial<Record<Field, string>>;
 
 export function resolve(book: Book, task: Task, field: Field, choices: Choices) {
   const options = candidates(book, task, field);
+  // A one-time selection is explicit. An unlinked preference can never resolve through it.
+  const other = isPrivate(field)
+    ? []
+    : book.details
+        .filter(
+          (detail) =>
+            detail.field === (field === "Receipt email" ? "Email" : field) &&
+            !options.includes(detail),
+        )
+        .map((detail) => ({ ...detail, id: "once:" + detail.id }));
   const preferred = field === "Email" ? book.preferredEmail[task] : undefined;
   const selected = choices[field] ?? preferred ?? (field === "Receipt email" ? "" : undefined);
   // An explicit skip, stale choice or protected field must never fall back to another value.
   const detail =
     selected !== undefined
-      ? options.find((option) => option.id === selected)
-      : options.length === 1 && field !== "Government ID"
+      ? (options.find((option) => option.id === selected) ??
+        other.find((option) => option.id === choices[field]))
+      : options.length === 1 && !isPrivate(field)
         ? options[0]
         : undefined;
-  return { options, detail, preferred, skipped: selected === "" };
+  return { options, other, detail, preferred, skipped: selected === "" };
 }
 
 // Interpret a small positive vocabulary only. Free text can propose a choice, never authorize use.
@@ -50,20 +70,9 @@ export function proposeEmail(book: Book, task: Task, text: string) {
   });
 }
 
-export function agentView(
-  book: Book,
-  task: Task,
-  share: boolean,
-  outcome: "Waiting for you" | "Form filled" | "Submission simulated" | "Request cancelled",
-) {
-  return {
-    outcome,
-    available: share
-      ? tasks[task].fields.filter(
-          (field) => field !== "Government ID" && candidates(book, task, field).length > 0,
-        )
-      : [],
-  };
+// Never infer what was shared from the book. Only a completed fill can disclose names.
+export function agentView(form: FilledForm | undefined, share: boolean) {
+  return share && form ? form.values.flatMap(({ field }) => (isPrivate(field) ? [] : [field])) : [];
 }
 
 export function preview(book: Book, task: Task, choices: Choices) {
@@ -73,7 +82,7 @@ export function preview(book: Book, task: Task, choices: Choices) {
   }));
   const ready =
     fields.some(({ detail }) => detail) &&
-    fields.every(({ detail, skipped, field }) => detail || skipped || field === "Government ID");
+    fields.every(({ detail, skipped, field }) => detail || skipped || isPrivate(field));
   return { fields, ready };
 }
 
@@ -98,9 +107,7 @@ export function fillOnce(request: Destination, current: Destination, choices: Ch
   if (!ready) return undefined;
   // A protected choice represents a private handoff. No ID enters the form model or receipt.
   const values = fields.flatMap(({ field, detail }) =>
-    detail
-      ? [{ field, value: field === "Government ID" ? "Private entry" : detail.samples[0] }]
-      : [],
+    detail ? [{ field, value: isPrivate(field) ? "Private entry" : detail.samples[0] }] : [],
   );
   return { task, profile, recipient, values };
 }

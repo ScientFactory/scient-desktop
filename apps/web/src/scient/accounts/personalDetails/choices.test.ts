@@ -23,6 +23,12 @@ it("resolves a task choice before a preference and refuses to replace a stale pr
   expect(resolve(book, "paper", "Email", {}).detail).toBeUndefined();
   expect(resolve(book, "billing", "Email", {}).detail?.id).toBe("finance");
   expect(fillOnce(book, "billing", { Email: "north" })).toBeUndefined();
+  expect(resolve(book, "conference", "Email", { Email: "once:personal" }).detail?.samples[0]).toBe(
+    "mira@mail.example",
+  );
+  expect(resolve(book, "conference", "Email", {}).detail?.id).toBe("north");
+  expect(resolve(book, "travel", "Government ID", {}).other).toEqual([]);
+  expect(resolve(book, "conference", "Email", { Email: "once:student" }).detail).toBeUndefined();
   const unlinked = { ...book, details: book.details.filter((detail) => detail.id !== "north") };
   expect(fillOnce(unlinked, "conference", {})).toBeUndefined();
   expect(resolve(unlinked, "conference", "Email", { Email: "bay" }).detail?.id).toBe("bay");
@@ -49,14 +55,17 @@ it("keeps sensitive existence and every value out of agent output, even on a pro
     field: "Government ID",
     value: "Private entry",
   });
-  expect(agentView(initialBook, "travel", false, "Form filled")).toEqual({
-    outcome: "Form filled",
-    available: [],
-  });
-  expect(agentView(initialBook, "travel", true, "Form filled")).toEqual({
-    outcome: "Form filled",
-    available: ["Name", "Email", "Phone", "Address"],
-  });
+  const filled = fillOnce(initialBook, "travel", { "Government ID": "id", Phone: "" });
+  expect(agentView(filled, false)).toEqual([]);
+  expect(agentView(undefined, true)).toEqual([]);
+  expect(agentView(filled, true)).toEqual(["Name", "Email", "Address"]);
+  const campus = resolve(initialBook, "campus", "ID", {});
+  expect(campus.options.map((item) => item.id)).toEqual(["id", "student"]);
+  expect(campus.detail).toBeUndefined();
+  expect(agentView(fillOnce(initialBook, "campus", { ID: "student" }), true)).toEqual([
+    "Name",
+    "Email",
+  ]);
 });
 
 it("rejects stale form approvals and keeps the receipt address independent", () => {

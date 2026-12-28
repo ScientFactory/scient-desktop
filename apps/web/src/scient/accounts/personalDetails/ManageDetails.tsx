@@ -14,7 +14,7 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { Textarea } from "~/components/ui/textarea";
 import { NativeSelect } from "~/components/ui/select";
 import { proposeEmail, type Book } from "./choices";
-import { examples, tasks, type Detail, type Task } from "./examples";
+import { isPrivate, examples, tasks, type Detail, type Task } from "./examples";
 
 interface EditorProps {
   book: Book;
@@ -33,7 +33,7 @@ export function Details({ book, save }: EditorProps) {
           key={detail.id}
           title={detail.field === "Name" ? detail.label : detail.label + " · " + detail.field}
           description={
-            detail.field === "Government ID" ? (
+            isPrivate(detail.field) ? (
               <span className="inline-flex items-center gap-1">
                 <LockKeyholeIcon className="size-3" /> Hidden
               </span>
@@ -162,7 +162,12 @@ function EditDetail({ detail, onSave }: { detail: Detail; onSave: (next: Detail)
 export function Preferences({ book, save, task }: EditorProps & { task: Task }) {
   const [text, setText] = useState("");
   const [selected, setSelected] = useState("");
-  const options = proposeEmail(book, task, text);
+  const linked = book.details.filter(
+    (detail) => detail.field === "Email" && detail.uses.includes(task),
+  );
+  const options = text.trim()
+    ? proposeEmail(book, task, text)
+    : linked.filter((detail) => detail.id === selected);
   const current = book.details.find((detail) => detail.id === book.preferredEmail[task]);
   const proposed =
     options?.length === 1 ? options[0] : options?.find((detail) => detail.id === selected);
@@ -211,6 +216,21 @@ export function Preferences({ book, save, task }: EditorProps & { task: Task }) 
         }
       >
         <div className="space-y-3 py-3">
+          <NativeSelect
+            aria-label="Suggested email"
+            value={text.trim() ? "" : selected}
+            onChange={(event) => {
+              setText("");
+              setSelected(event.target.value);
+            }}
+          >
+            <option value="">Choose an address</option>
+            {linked.map((detail) => (
+              <option key={detail.id} value={detail.id}>
+                {detail.label} · {detail.samples[0]}
+              </option>
+            ))}
+          </NativeSelect>
           <Textarea
             rows={1}
             aria-label="Email preference"
@@ -220,7 +240,7 @@ export function Preferences({ book, save, task }: EditorProps & { task: Task }) 
             value={text}
             onChange={(event) => update(event.target.value)}
           />
-          {text.trim() && (
+          {(text.trim() || selected) && (
             <div aria-live="polite" className="space-y-2 text-sm">
               {!options ? (
                 <p>Try the example or name one address, such as “Use my North University email”.</p>

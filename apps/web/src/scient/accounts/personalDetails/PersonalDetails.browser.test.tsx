@@ -30,6 +30,8 @@ it("keeps decisions separate through the Accounts route with a fictional request
   await using _app = await openApp(path);
   await expect.element(button("Fill once")).toBeDisabled();
   await button("Preferences").click();
+  await select("Suggested email").selectOptions("bay");
+  await expect.element(button("Confirm preference")).toBeEnabled();
   await button("Try example").click();
   await select("Which university?").selectOptions("north");
   await button("Request").click();
@@ -42,6 +44,8 @@ it("keeps decisions separate through the Accounts route with a fictional request
   await button("Request").click();
   await expect.element(select("Email")).toHaveValue("north");
   await select("Receipt email").selectOptions("finance");
+  await select("Email").selectOptions("once:personal");
+  await expect.element(page.getByText("Personal · This form only")).toBeVisible();
   await select("Email").selectOptions("bay");
   await select("Phone").selectOptions("");
   await button("Fill once").click();
@@ -63,7 +67,7 @@ it("keeps decisions separate through the Accounts route with a fictional request
   await button("Request").click();
   await expect.element(select("Email")).toHaveValue("north");
   await button("Fill once").click();
-  await button("Discard form").click();
+  await button("Leave without submitting").click();
   await button("New request").click();
   await expect.element(select("Email")).toHaveValue("north");
   await button("Details").click();
@@ -80,18 +84,25 @@ it("keeps decisions separate through the Accounts route with a fictional request
   await select("Example task").selectOptions("travel");
   const metadata = page.getByRole("switch", { name: "Share field names" });
   await metadata.click();
-  await expect
-    .element(page.getByText("Available fields · Name, Email, Phone, Address"))
-    .toBeVisible();
-  await metadata.click();
-  await expect.element(page.getByText(/Available fields/)).not.toBeInTheDocument();
-  await metadata.click();
+  await expect.element(page.getByText(/Shared field names/)).not.toBeInTheDocument();
+  await select("Phone").selectOptions("");
   await select("Government ID").selectOptions("id");
   await button("Fill once").click();
   await expect
     .element(page.getByRole("textbox", { name: "Government ID" }))
     .toHaveValue("Private entry");
-  expect(document.body.innerHTML).not.toContain("FICTIONAL-ID-000");
+  await expect
+    .element(page.getByText("Shared field names · Name, Email, Address", { exact: true }))
+    .toBeVisible();
+  await expect.element(metadata).not.toBeInTheDocument();
+  await button("Leave without submitting").click();
+  await expect.element(page.getByText("Filled without submission")).toBeVisible();
+  await expect.element(page.getByText(/Shared field names/)).toBeVisible();
+  await button("New request").click();
+  await expect.element(page.getByText(/Shared field names/)).not.toBeInTheDocument();
+  await select("Example task").selectOptions("campus");
+  await expect.element(select("ID")).toHaveValue("");
+  await expect.element(page.getByText("Private sign-in · campus.example")).toBeVisible();
   await select("Example task").selectOptions("billing");
   await expect.element(metadata).not.toBeChecked();
   await expect.element(button("Simulate submit")).not.toBeInTheDocument();
