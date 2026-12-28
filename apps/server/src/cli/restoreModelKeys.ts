@@ -38,7 +38,7 @@ const restore = Effect.gen(function* () {
     return yield* new AccountsError({
       reason: "unavailable",
       message:
-        "This vault uses Scient Credentials. In Scient, choose Password stores → macOS Keychain → Manage → Use standard Keychain. Verify access after restart, then quit Scient and retry.",
+        "This vault uses enhanced protection. In Password managers, choose Scient → Manage → Standard → Continue. Verify access after restart, then quit Scient and retry.",
     });
   }
   const storage = yield* AccountStorage.AccountPersistence;

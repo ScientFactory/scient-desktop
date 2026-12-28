@@ -106,7 +106,7 @@ Bitwarden and Proton Pass are read-only links through the user's installed `bw` 
 `pass-cli` binaries. Scient discovers PATH, Homebrew, `/usr/local/bin`, `~/.local/bin`
 and `~/.npm-global/bin`; it never bundles or imports either CLI. Install and log in on
 **the server host**, which may differ from the desktop running the Accounts page.
-Password stores → Manage shows CLI status; Connect authorizes that CLI identity for
+Password managers → Manage shows CLI status; Connect authorizes that CLI identity for
 this server lifetime. Refresh status checks again. Disconnect drops Scient's session
 and connection; it does not log out the CLI or existing website sessions.
 
@@ -574,10 +574,10 @@ needed, but ordinary 1Password edits can take up to five minutes to appear.
 
 The store lives in the server, on the machine where agents run.
 
-- In **Settings → Accounts & secrets → Password stores**, choose **Manage** beside
-  **macOS Keychain**. A file-backed vault keeps its encryption
+- In **Settings → Accounts & secrets → Password managers**, choose **Manage** beside
+  **Scient**. A file-backed vault keeps its encryption
   key in an owner-only file. Anyone with both files can recover the contents.
-  **Check open vault** verifies a check record without reading a password.
+  **Check access** verifies a check record without reading a password.
 - On macOS 13 and later, a signed desktop with the bundled service uses
   **Scient Credentials** for new vaults. Managed development identities retain
   their existing setup. Creation verifies a fresh Keychain read before publishing
@@ -585,19 +585,18 @@ The store lives in the server, on the machine where agents run.
   The embedded service checks the caller's user and
   parent app. Both peers verify signing team and identifier. The service holds
   the 32-byte key, while the server handles individual decrypted records and
-  enforces account permissions. **Check Keychain** also reads the item again
+  enforces account permissions. **Check access** also reads the item again
   without prompting and authenticates the check record. Success applies now.
   It cannot predict whether macOS will ask again after restart.
 - Existing file vaults (marker 0) and legacy Keychain vaults (1) retain their
-  original readers. **Move protection to keychain** on the Scient row keeps the
-  same key and format compatible with older versions. To rotate the key instead,
-  choose **macOS Keychain → Manage → Use Scient Credentials** on the local Mac,
+  original readers. **Scient → Manage → Standard → Move protection to keychain** keeps
+  the same key and format compatible with older versions. To rotate the key instead,
+  choose **Scient → Manage → Enhanced → Continue** on the local Mac,
   then confirm the restart and the Mac owner prompt. Do this
   only if all your readers support the new format. Older builds, standalone
   servers and the CLI (including `scient restore-model-keys`) cannot open a
-  service-backed vault. Eligible local vaults show **Enhanced protection available**
-  under **macOS Keychain**. Only **Manage** offers the switch.
-- Before a downgrade, open **macOS Keychain → Manage → Use standard Keychain**
+  service-backed vault. The separate **macOS Keychain** row is for individual items.
+- Before a downgrade, open **Scient → Manage → Standard → Continue**
   in this release. Confirm the restart and Mac owner prompt. This restores
   compatibility, not lost keys. Previous Keychain permissions can apply again.
   The move verifies each record, commits the staged directory and publishes the

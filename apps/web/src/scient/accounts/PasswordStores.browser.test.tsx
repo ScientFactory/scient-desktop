@@ -53,41 +53,74 @@ const button = (name: string) => page.getByRole("button", { name, exact: true })
 const native = { protection: "keychain", credentialsHelper: true, usesHelper: true } as const;
 const legacy = { ...native, usesHelper: false } as const;
 const file = { ...legacy, protection: "file" } as const;
-const standardStatus = "Standard protection · Enhanced protection available";
+const standardStatus = "Built-in · Standard protection";
+const vault = () => button("Manage Scient vault");
+const standard = () => page.getByRole("radio", { name: /^Standard/ });
+const enhanced = () => page.getByRole("radio", { name: /^Enhanced/ });
 
 function mockMac() {
   test.read.mockReset();
+  test.external.mockClear();
   return vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
 }
+it("keeps Apple password storage separate from Scient vault protection", async () => {
+  vi.stubGlobal("desktopBridge", { openExternal: test.external });
+  const platform = mockMac();
+  try {
+    await using screen = await render(fixture(native));
+    await expect.element(page.getByText("Password managers")).toBeVisible();
+    await button("Manage macOS Keychain").click();
+    await expect.element(page.getByText(/select System keychain/)).toBeVisible();
+    await expect.element(page.getByRole("radiogroup")).not.toBeInTheDocument();
+    await expect.element(button("Check access")).not.toBeInTheDocument();
+    expect(test.external).not.toHaveBeenCalled();
+    await button("Open Keychain Access").click();
+    expect(test.external).toHaveBeenCalledWith("scient-accounts://keychain");
+    await button("Done").click();
+    await screen.rerender(fixture(file));
+    await button("Manage macOS Keychain").click();
+    await expect
+      .element(page.getByText(/Saving passwords to Keychain is unavailable/))
+      .toBeVisible();
+    await screen.rerender(fixture(native, "remote"));
+    await expect.element(button("Manage macOS Keychain")).not.toBeInTheDocument();
+    await expect.element(button("Open Keychain Access")).not.toBeInTheDocument();
+    expect(test.read).not.toHaveBeenCalled();
+  } finally {
+    platform.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
 it("checks the selected vault only on request, never treats a stale response as success", async () => {
   vi.stubGlobal("desktopBridge", { openExternal: test.external });
   const platform = mockMac();
   try {
     await using screen = await render(fixture(native));
-    await button("Manage").click();
+    await vault().click();
     expect(test.read).not.toHaveBeenCalled();
-    await expect.element(button("Use standard Keychain")).not.toBeInTheDocument();
+    await expect.element(standard()).not.toBeInTheDocument();
+    await expect.element(page.getByText(/To revoke access/)).not.toBeVisible();
+    await page.getByText("Advanced").click();
     await button("Open Keychain Access").click();
     expect(test.external).toHaveBeenCalledWith("scient-accounts://keychain");
     test.read.mockResolvedValueOnce({
       ok: true,
       value: { stores: { scient: { ...native, verified: true } } },
     });
-    await button("Check Keychain").click();
+    await button("Check access").click();
     expect(test.read).toHaveBeenCalledWith({ verifyVault: true, omitExternalIdentities: true });
     await expect.element(page.getByText("Verified access to the open vault.")).toBeVisible();
     test.read.mockResolvedValueOnce({ ok: true, value: { stores: { scient: native } } });
-    await button("Check Keychain").click();
+    await button("Check access").click();
     await expect.element(page.getByText(/Couldn’t verify/)).toBeVisible();
     await screen.rerender(fixture({ protection: "file", credentialsHelper: true }, "remote"));
-    await button("Manage").click();
+    await vault().click();
     await expect.element(page.getByText(/This vault uses a private file/)).toBeVisible();
     await expect.element(button("Open Keychain Access")).not.toBeInTheDocument();
     await expect.element(page.getByText(/Couldn’t verify/)).not.toBeInTheDocument();
     await screen.rerender(fixture({ protection: "keychain" }, "remote"));
-    await button("Manage").click();
-    await expect.element(button("Check Keychain")).not.toBeInTheDocument();
-    await expect.element(button("Check open vault")).not.toBeInTheDocument();
+    await vault().click();
+    await expect.element(button("Check access")).not.toBeInTheDocument();
   } finally {
     platform.mockRestore();
     vi.unstubAllGlobals();
@@ -103,61 +136,67 @@ it("distinguishes checking a private file, moving it, and silently probing Keych
   try {
     const copy = { ...file, developmentIdentity: true };
     await using screen = await render(fixture(copy));
-    await expect.element(button("Move protection to keychain")).not.toBeInTheDocument();
+    await vault().click();
+    await expect.element(standard()).not.toBeInTheDocument();
+    await button("Done").click();
     await screen.rerender(fixture(file));
-    await expect
-      .element(page.getByText("Enhanced protection available", { exact: true }))
-      .toBeVisible();
     await expect.element(page.getByText(standardStatus)).not.toBeInTheDocument();
+    await vault().click();
+    await expect.element(page.getByRole("radio", { name: /^Local file/ })).toBeChecked();
+    await standard().click();
+    expect(test.read).not.toHaveBeenCalled();
     // The standard move still uses the current server protocol, without restarting.
     test.read.mockClear().mockResolvedValueOnce({ ok: true });
     await button("Move protection to keychain").click();
     expect(test.read).toHaveBeenCalledWith({});
     await screen.rerender(fixture(copy));
     expect(move).not.toHaveBeenCalled();
-    await expect.element(page.getByText(/Enhanced protection available/)).not.toBeInTheDocument();
-    await button("Manage").click();
+    await vault().click();
+    await expect.element(standard()).not.toBeInTheDocument();
     await expect.element(button("Open Keychain Access")).not.toBeInTheDocument();
     test.read.mockResolvedValueOnce({
       ok: true,
       value: { stores: { scient: { ...copy, verified: true } } },
     });
-    await button("Check open vault").click();
+    await button("Check access").click();
     await expect.element(page.getByText("Verified access to the open vault.")).toBeVisible();
     expect(move).not.toHaveBeenCalled();
-    await button("Use Scient Credentials").click();
+    await enhanced().click();
+    await button("Continue").click();
     expect(move).toHaveBeenCalledTimes(1);
     await screen.rerender(fixture(native));
-    await button("Manage").click();
+    await vault().click();
     test.read.mockResolvedValueOnce({
       ok: true,
       value: { stores: { scient: { ...native, verified: true, keychainCheck: "interaction" } } },
     });
-    await button("Check Keychain").click();
+    await button("Check access").click();
     await expect.element(page.getByText(/needs approval for a new session/)).toBeVisible();
     await screen.rerender(fixture({ ...file, protection: "keychain" }));
     await expect.element(button("Move protection to keychain")).not.toBeInTheDocument();
-    await button("Manage").click();
-    await expect.element(button("Use Scient Credentials")).toBeVisible();
-    await expect.element(page.getByText(/Older versions and the CLI/)).toBeVisible();
+    await vault().click();
+    await expect.element(enhanced()).toBeVisible();
+    await expect.element(page.getByText(/Older versions and the CLI/)).not.toBeInTheDocument();
     await screen.rerender(fixture(file, "remote"));
     await expect.element(button("Move protection to keychain")).not.toBeInTheDocument();
-    await button("Manage").click();
-    await expect.element(button("Use Scient Credentials")).not.toBeInTheDocument();
+    await vault().click();
+    await expect.element(enhanced()).not.toBeInTheDocument();
+    await expect.element(standard()).not.toBeInTheDocument();
   } finally {
     platform.mockRestore();
     vi.unstubAllGlobals();
   }
 });
 
-it("shows enhanced protection as a status only when the local vault can switch", async () => {
-  const move = vi.fn().mockResolvedValue(false);
+it("does not offer a switch without the matching local bridge and permission", async () => {
+  const move = vi.fn();
   const platform = mockMac();
   vi.stubGlobal("desktopBridge", { openExternal: test.external });
   try {
-    const available = page.getByText(/Enhanced protection available/);
     await using screen = await render(fixture(legacy));
-    await expect.element(available).not.toBeInTheDocument();
+    await vault().click();
+    await expect.element(enhanced()).not.toBeInTheDocument();
+    await button("Done").click();
     vi.stubGlobal("desktopBridge", {
       openExternal: test.external,
       accounts: { moveVaultToKeychain: move },
@@ -165,21 +204,14 @@ it("shows enhanced protection as a status only when the local vault can switch",
     for (const ineligible of [
       fixture(legacy, "remote"),
       fixture(legacy, "synthetic", false),
-      fixture({ ...legacy, developmentIdentity: true }),
       fixture({ ...legacy, credentialsHelper: false }),
       fixture({ protection: "keychain", credentialsHelper: true }),
-      fixture(native),
     ]) {
       await screen.rerender(ineligible);
-      await expect.element(available).not.toBeInTheDocument();
+      await vault().click();
+      await expect.element(enhanced()).not.toBeInTheDocument();
+      await button("Done").click();
     }
-    await expect.element(page.getByText("Scient Credentials", { exact: true })).toBeVisible();
-    await screen.rerender(fixture(legacy));
-    await expect.element(page.getByText(standardStatus)).toBeVisible();
-    await expect.element(button("Review upgrade")).not.toBeInTheDocument();
-    await expect.element(button("Dismiss")).not.toBeInTheDocument();
-    await expect.element(button("Use Scient Credentials")).not.toBeInTheDocument();
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     expect(move).not.toHaveBeenCalled();
     expect(test.read).not.toHaveBeenCalled();
   } finally {
@@ -198,15 +230,20 @@ it("reviews a legacy vault before requesting a move and never restores during up
   const platform = mockMac();
   try {
     await using screen = await render(fixture(legacy));
-    await screen.getByRole("button", { name: "Manage" }).click();
-    await expect
-      .element(page.getByText(/keeps the new Keychain key separate from the main app/))
-      .toBeVisible();
+    await expect.element(screen.getByText(standardStatus)).toBeVisible();
+    await vault().click();
+    await expect.element(standard()).toBeChecked();
+    await expect.element(page.getByText(/Older versions and the CLI/)).not.toBeInTheDocument();
+    await expect.element(page.getByText(/A separate service unlocks/)).toBeVisible();
+    await enhanced().click();
     await expect.element(page.getByText(/Older versions and the CLI/)).toBeVisible();
-    await expect.element(button("Use standard Keychain")).not.toBeInTheDocument();
+    await button("Cancel").click();
+    await expect.element(standard()).toBeChecked();
+    await expect.element(page.getByText(/Older versions and the CLI/)).not.toBeInTheDocument();
     expect(move).not.toHaveBeenCalled();
     expect(test.read).not.toHaveBeenCalled();
-    await button("Use Scient Credentials").click();
+    await enhanced().click();
+    await button("Continue").click();
     expect(move).toHaveBeenCalledTimes(1);
     expect(restore).not.toHaveBeenCalled();
   } finally {
@@ -224,34 +261,35 @@ it("restores compatibility only on request and returns to the standard status", 
   });
   const platform = mockMac();
   try {
-    const standard = button("Use standard Keychain");
     await using screen = await render(fixture(native, "remote"));
-    await button("Manage").click();
-    await expect.element(standard).not.toBeInTheDocument();
+    await vault().click();
+    await expect.element(standard()).not.toBeInTheDocument();
     await screen.rerender(fixture({ ...native, credentialsHelper: false }));
-    await button("Manage").click();
-    await expect.element(standard).not.toBeInTheDocument();
+    await vault().click();
+    await expect.element(standard()).not.toBeInTheDocument();
     await screen.rerender(fixture(native, "synthetic", false));
-    await button("Manage").click();
-    await expect.element(standard).not.toBeInTheDocument();
+    await vault().click();
+    await expect.element(standard()).not.toBeInTheDocument();
     await screen.rerender(fixture({ ...native, developmentIdentity: true }));
-    await expect.element(standard).not.toBeInTheDocument();
+    await expect.element(standard()).not.toBeInTheDocument();
     await screen.rerender(fixture({ ...native, moveFailed: true }));
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("The move did not finish. Your original vault is still in use.");
-    await expect.element(page.getByText(/Previous access grants/)).toBeVisible();
-    await expect.element(button("Use Scient Credentials")).not.toBeInTheDocument();
+    await expect.element(enhanced()).toBeChecked();
+    await expect.element(page.getByText(/Previous Keychain permissions/)).not.toBeInTheDocument();
+    await standard().click();
+    await expect.element(page.getByText(/Previous Keychain permissions/)).toBeVisible();
     expect(restore).not.toHaveBeenCalled();
     expect(test.read).not.toHaveBeenCalled();
-    await standard.click();
+    await button("Continue").click();
     expect(restore).toHaveBeenCalledTimes(1);
-    await expect.element(standard).toBeDisabled();
+    await expect.element(button("Continue")).toBeDisabled();
     await screen.rerender(fixture(legacy));
     await expect.element(page.getByText(standardStatus)).toBeVisible();
-    await expect.element(button("Use Scient Credentials")).not.toBeInTheDocument();
-    await button("Manage").click();
-    await expect.element(button("Use Scient Credentials")).toBeVisible();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await vault().click();
+    await expect.element(enhanced()).toBeVisible();
     expect(move).not.toHaveBeenCalled();
   } finally {
     platform.mockRestore();

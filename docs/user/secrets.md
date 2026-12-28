@@ -10,7 +10,7 @@ Agents can still ask for a secret in a private card.
 ## Secret providers
 
 Look for **Secrets** in Settings. If you use [Accounts & secrets](accounts.md),
-open **Password stores → Secrets** there.
+open **Password managers → Secrets** there.
 
 1Password is the supported provider. Scient reads secrets with the
 [1Password CLI](https://developer.1password.com/docs/cli/) (`op`), so `op` must be installed and
