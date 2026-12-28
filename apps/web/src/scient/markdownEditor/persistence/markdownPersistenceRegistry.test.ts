@@ -761,7 +761,7 @@ describe("a merge strategy per file", () => {
     { relativePath: "paper.latex", kept: "local" },
     { relativePath: "paper.LTX", kept: "disk" },
   ])(
-    "keeps both versions of $relativePath until a fresh choice of $kept",
+    "keeps both versions of $relativePath, reopened too, until a fresh choice of $kept",
     async ({ relativePath, kept }) => {
       let disk = { source: "A\n", revision: "r1" };
       const io = transport(() => ({ ...disk }));
@@ -779,7 +779,7 @@ describe("a merge strategy per file", () => {
           keepsCheckpoint: documentKeepsCheckpoint,
           keepLocalOverConflicts: false,
         }).open({ ...texTarget, relativePath });
-      const lease = await open();
+      let lease = await open();
       const local = "A\r\n% kept  \n";
       try {
         expect(lease.change(local, 0)).toBe(true);
@@ -788,12 +788,13 @@ describe("a merge strategy per file", () => {
         await vi.advanceTimersByTimeAsync(5000);
         expect(await lease.flushNow()).toBe(false);
         expect(io.write).toHaveBeenCalledTimes(1);
-        // A manuscript has its own recovery; this copy would keep every other window from saving.
-        expect(values.size).toBe(0);
-        expect(lease.getSnapshot()).toMatchObject({
-          draftSource: local,
-          conflict: { externalSource: "external" },
-        });
+        expect([...values.values()][0]).toMatchObject({ draftSource: local, conflict: true });
+        const held = { draftSource: local, conflict: { externalSource: "external" } };
+        expect(lease.getSnapshot()).toMatchObject(held);
+        lease.release();
+        await vi.advanceTimersByTimeAsync(500);
+        lease = await open();
+        expect(lease.getSnapshot()).toMatchObject(held);
         disk = { source: "second external", revision: "r3" };
         expect(await lease.resolveWithDisk("r2")).toBe(false);
         expect(await lease.resolveWithLocal("r2")).toBe(false);
@@ -870,89 +871,72 @@ describe("a merge strategy per file", () => {
     },
   );
 
-  it("merges what waited for typing as soon as it is handed over, with no pause to wait for", async () => {
-    let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
-    const io = transport(() => disk);
-    const lease = await new MarkdownPersistenceRegistry({
-      checkpointStore: durableStore().store,
-      createTransport: () => io,
-      reconcile: documentReconcileStrategy,
-      keepsCheckpoint: documentKeepsCheckpoint,
-      tracksSourceChanges: documentTracksSourceChanges,
-    }).open(texTarget);
-    let held = true;
-    const release = lease.registerUnpublishedInput!(() => held);
-    try {
-      disk = { source: "One. THEIRS\n\nTwo.\n", revision: "r2" };
-      void lease.refresh();
+  it.each(["another paragraph", "the same place"])(
+    "keeps what two windows type at once, the second in %s",
+    async (place) => {
+      let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
+      const { store } = durableStore();
+      const openWindow = () => {
+        const io = transport(() => ({ ...disk }));
+        io.write.mockImplementation(async (intent) => {
+          if (intent.expectedRevision !== disk.revision) throw "conflict";
+          disk = { source: intent.source, revision: "r:" + intent.source };
+          return { revision: disk.revision };
+        });
+        return new MarkdownPersistenceRegistry({
+          checkpointStore: store,
+          createTransport: () => io,
+          reconcile: documentReconcileStrategy,
+          keepsCheckpoint: documentKeepsCheckpoint,
+          tracksSourceChanges: documentTracksSourceChanges,
+        }).open(texTarget);
+      };
+      const [first, second] = [await openWindow(), await openWindow()];
+      let typing = true;
+      const release = second.registerUnpublishedInput!(() => typing);
+      const mine = place === "the same place" ? "One. SECOND\n\nTwo.\n" : "One.\n\nTwo. SECOND\n";
+      const both = "One. FIRST\n\nTwo. SECOND\n";
+      expect(first.change("One. FIRST\n\nTwo.\n", 0)).toBe(true);
+      expect(await first.flushNow()).toBe(true);
+      void second.refresh();
       await vi.advanceTimersByTimeAsync(100);
-      expect(lease.change("One.\n\nTwo. MINE\n", 0)).toBe(true);
-      held = false;
-      lease.resumeExternalUpdates();
-      held = true;
-      const both = "One. THEIRS\n\nTwo. MINE\n";
-      expect(lease.getSnapshot()).toMatchObject({ draftSource: both, conflict: null });
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(
-        io.write.mock.calls.map(([intent]) => [intent.source, intent.expectedRevision]),
-      ).toEqual([[both, "r2"]]);
-    } finally {
-      release();
-      lease.release();
-    }
-  });
-
-  it.each([
-    ["paper.tex", "another paragraph"],
-    ["paper.tex", "the same place"],
-    ["refs.bib", "the same place"],
-  ])("keeps what two windows type at once in %s, the second in %s", async (relativePath, place) => {
-    let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
-    const { store } = durableStore();
-    const openWindow = () => {
-      const io = transport(() => ({ ...disk }));
-      io.write.mockImplementation(async (intent) => {
-        if (intent.expectedRevision !== disk.revision) throw "conflict";
-        disk = { source: intent.source, revision: "r:" + intent.source };
-        return { revision: disk.revision };
-      });
-      return new MarkdownPersistenceRegistry({
-        checkpointStore: store,
-        createTransport: () => io,
-        reconcile: documentReconcileStrategy,
-        keepsCheckpoint: documentKeepsCheckpoint,
-        tracksSourceChanges: documentTracksSourceChanges,
-      }).open({ ...texTarget, relativePath });
-    };
-    const [first, second] = [await openWindow(), await openWindow()];
-    const mine = place === "the same place" ? "One. SECOND\n\nTwo.\n" : "One.\n\nTwo. SECOND\n";
-    expect(first.change("One. FIRST\n\nTwo.\n", 0)).toBe(true);
-    expect(await first.flushNow()).toBe(true);
-    expect(second.change(mine, 0)).toBe(true);
-    await vi.advanceTimersByTimeAsync(5000);
-    if (place !== "the same place") {
-      expect(disk.source).toBe("One. FIRST\n\nTwo. SECOND\n");
-      expect(second.getSnapshot()).toMatchObject({ pending: false, conflict: null });
-    } else {
-      const held = { draftSource: mine, conflict: { externalSource: "One. FIRST\n\nTwo.\n" } };
-      expect(disk.source).toBe("One. FIRST\n\nTwo.\n");
-      expect(second.getSnapshot()).toMatchObject(held);
-      if (relativePath === "refs.bib") {
+      expect(second.change(mine, 0)).toBe(true);
+      typing = false;
+      second.resumeExternalUpdates();
+      if (place === "another paragraph") {
+        // At the hand-over itself: someone who types on leaves no pause to wait for.
+        expect(second.getSnapshot()).toMatchObject({ draftSource: both, conflict: null });
+        typing = true;
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(disk.source).toBe(both);
+        expect(second.getSnapshot()).toMatchObject({ conflict: null, publicationIntent: null });
+      } else {
+        const held = { draftSource: mine, conflict: { externalSource: "One. FIRST\n\nTwo.\n" } };
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(disk.source).toBe("One. FIRST\n\nTwo.\n");
+        expect(second.getSnapshot()).toMatchObject(held);
+        // The held draft keeps the one copy all windows share, so the first window has to wait.
+        const more = "One. FIRST\n\nTwo. MORE\n";
+        expect(first.change(more, 1)).toBe(true);
+        await vi.advanceTimersByTimeAsync(10_000);
+        const waiting = first.getSnapshot();
+        expect(waiting).toMatchObject({ draftSource: more, pending: true, conflict: null });
+        expect(recoveryCopyFailureKind((waiting.error as Error).cause)).toBe("owned");
         // The window closes with nothing chosen: the next one asks again.
+        second.release();
         const reopened = await openWindow();
         expect(reopened.getSnapshot()).toMatchObject(held);
+        expect(await reopened.resolveWithDisk()).toBe(true);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(disk.source).toBe(more);
+        expect(first.getSnapshot()).toMatchObject({ pending: false, error: null });
         reopened.release();
-      } else {
-        // The first window saves on while the second one waits.
-        expect(first.change("One. FIRST\n\nTwo. MORE\n", 1)).toBe(true);
-        expect(await first.flushNow()).toBe(true);
-        expect(disk.source).toBe("One. FIRST\n\nTwo. MORE\n");
-        expect(second.getSnapshot().draftSource).toBe(mine);
       }
-    }
-    first.release();
-    second.release();
-  });
+      release();
+      first.release();
+      second.release();
+    },
+  );
 
   it("saves all that two windows type without a pause", async () => {
     let disk = { source: "One.\n\nTwo.\n", revision: "r1" };
