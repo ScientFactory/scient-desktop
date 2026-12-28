@@ -4,6 +4,7 @@ import { documentWasSaved } from "~/scient/markdownEditor/persistence/documentPu
 import {
   checkpointVisualDraft,
   confirmVisualDraft,
+  discardFileDraft,
   discardVisualDraft,
   flushVisualDraft,
 } from "./visualDrafts";
@@ -64,6 +65,21 @@ export function useLatexSourceRecovery(
       const next = lease.getSnapshot();
       const before = previous;
       previous = next;
+      // "Use disk": also what Visual keeps for the project goes now, before Visual can offer it.
+      if (
+        before.conflict &&
+        !next.conflict &&
+        next.recoverySource === before.draftSource &&
+        next.draftSource === next.baselineSource
+      ) {
+        const { environmentId, cwd, relativePath } = lease.target;
+        discardFileDraft(
+          `${environmentId}\0${cwd}\0project-visual:`,
+          relativePath,
+          before.draftSource,
+          next.baselineRevision,
+        );
+      }
       if (documentWasSaved(before, next)) {
         confirmVisualDraft(key, next.baselineSource);
         if (ownDraft?.source === next.baselineSource) ownDraft = null;
