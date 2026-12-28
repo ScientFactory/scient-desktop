@@ -111,14 +111,18 @@ export function checkpointVisualDraft(
   const queued = drafts.get(key);
   const owned = written.get(key);
   // An accepted edit can supersede an owned checkpoint across a remount or
-  // save acknowledgement. Storage operations still check its exact identity.
+  // save acknowledgement. For per-file copies, unrelated chapters may have
+  // changed since the checkpoint. Only the dirty files must still match.
+  // Storage operations still check its exact identity.
   if (
     previous &&
     owned &&
     !held.has(key) &&
     owned.physicalPaths.every((path) => previous.retainsFile?.(path)) &&
-    (matchesSource(owned.checkpoint, previous) ||
-      (queued && superseded.get(key) === owned.identity && matchesSource(queued, previous)))
+    (visualDraftMatchesSource(owned.checkpoint.draft, previous) ||
+      (queued &&
+        superseded.get(key) === owned.identity &&
+        visualDraftMatchesSource(queued.draft, previous)))
   ) {
     superseded.set(key, owned.identity);
   } else if (!queued || queued.source !== source || !same(queued.draft, draft)) {
