@@ -13,6 +13,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Effect from "effect/Effect";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import type { SavedAccount } from "./accountsView";
+import { activeAccountRequests } from "./accountRequests";
 
 const changes = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "accounts:changes",
@@ -228,16 +229,11 @@ export const accountsAvailability = Atom.family((environmentId: EnvironmentId | 
   ),
 );
 
-/** Something on this computer waits for the person: an approval, a hand-off or a Needs-you entry. */
+/** A request on this computer is waiting for the person. */
 export const accountsNeedYou = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make((get) => {
     if (environmentId === null) return false;
     const result = get(snapshot({ environmentId, input: {} }));
-    return (
-      result._tag === "Success" &&
-      (result.value.approvals.length > 0 ||
-        (result.value.handoffs?.length ?? 0) > 0 ||
-        (result.value.needsYou?.length ?? 0) > 0)
-    );
+    return result._tag === "Success" && activeAccountRequests(result.value).hasRequests;
   }),
 );

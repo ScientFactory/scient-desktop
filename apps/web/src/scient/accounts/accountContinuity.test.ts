@@ -8,6 +8,7 @@ import {
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import { browserProfileTarget, connectionRepairs, waitingTasksByNeed } from "./accountContinuity";
+import { activeAccountRequests } from "./accountRequests";
 
 const accountId = AccountId.make("acc_example01");
 const since = "2026-12-29T10:10:00.000Z";
@@ -90,4 +91,29 @@ it("limits repair suggestions to enabled connectors that have no outstanding car
     connectionRepairs({ accounts: [], needsYou: [{ ...signIn, connectorId: "A" }] }, [], connectors)
       .connectors,
   ).toEqual([connectors[1]]);
+});
+
+it("badges a library request even without other alerts and clears it as downloads resume", () => {
+  const busy = { root: "p1", waiting: 1, saved: 0, failed: 0, paused: [], requests: [] };
+  const blocked = {
+    ...busy,
+    root: "p2",
+    requests: [{ kind: "sign-in" as const, accountId, count: 1 }],
+  };
+  const active = activeAccountRequests({ approvals: [], paperQueues: [busy, blocked] });
+  expect(active.hasRequests).toBe(true);
+  expect(active.queues).toEqual([blocked]);
+  expect(activeAccountRequests({ approvals: [], paperQueues: [busy] }).hasRequests).toBe(false);
+});
+
+it("badges pending choices and honors the same protocol as the request list", () => {
+  const older = { approvals: [], accountsProtocol: 1, needsYou: [signIn] };
+  expect(activeAccountRequests(older).hasRequests).toBe(false);
+  expect(activeAccountRequests({ ...older, accountsProtocol: 2 }).hasRequests).toBe(true);
+  expect(
+    activeAccountRequests({
+      approvals: [],
+      pendingSecrets: [{ pendingId: "entry", kind: "password", site: "example.org", since }],
+    }).hasRequests,
+  ).toBe(true);
 });

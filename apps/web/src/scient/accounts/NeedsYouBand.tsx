@@ -1,11 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  ACCOUNTS_PROTOCOL_2,
-  type AccountId,
-  type AccountNeedsYou,
-  type AccountSummary,
-  type AccountsSnapshot,
+import type {
+  AccountId,
+  AccountNeedsYou,
+  AccountSummary,
+  AccountsSnapshot,
 } from "@t3tools/contracts/scient/accounts";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
@@ -38,6 +37,7 @@ import { HandoffSignInLink } from "./SignInLink";
 import { HandoffCodeButtons } from "./HandoffCodes";
 import { useAccountCommand } from "./useAccounts";
 import { useSignIn } from "./useSignIn";
+import { activeAccountRequests } from "./accountRequests";
 
 /**
  * Everything waiting for the person, in one place: approvals and sign-ins handed to them, each
@@ -65,16 +65,11 @@ export function NeedsYouBand({
   const pending = useAccountCommand(accountsState.pending, environmentId);
   const signIn = useSignIn(environmentId);
   const shell = useAtomValue(environmentShell.stateValueAtom(environmentId));
-  const handoffs = snapshot.handoffs ?? [];
-  // Entries and their Dismiss are protocol 2's.
-  const needs =
-    (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2 ? (snapshot.needsYou ?? []) : [];
-  const waiting = snapshot.pendingSecrets ?? [];
+  const { handoffs, needs, waiting, queues, hasRequests } = activeAccountRequests(snapshot);
   const machine = useEnvironment(environmentId);
   const live = machine?.connection?.phase === "connected";
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const review = useConnectionReview(environmentId, snapshot);
-  const queues = snapshot.paperQueues?.filter((queue) => queue.requests.length) ?? [];
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const pins = snapshot.taskPins ?? [];
   const tasks = useEnvironmentQuery(
@@ -82,15 +77,7 @@ export function NeedsYouBand({
       ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} })
       : null,
   );
-  if (
-    snapshot.approvals.length === 0 &&
-    handoffs.length === 0 &&
-    needs.length === 0 &&
-    waiting.length === 0 &&
-    queues.length === 0 &&
-    (!live || !review.total)
-  )
-    return null;
+  if (!hasRequests && (!live || !review.total)) return null;
   if (!live)
     return (
       <SettingsSection id="accounts-needs-you" title={gt`Needs you`} headerAction={machine?.label}>
