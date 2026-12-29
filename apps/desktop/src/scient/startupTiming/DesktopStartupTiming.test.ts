@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { onTestFinished } from "vite-plus/test";
+import { onTestFinished, vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -190,6 +190,43 @@ describe("DesktopStartupTiming layer", () => {
         }
         assert.deepEqual(kinds, ["first-after-install", "later", "first-after-update", "later"]);
       }),
+  );
+
+  it.effect("buckets the gap to readiness from each first milestone before rounding", () =>
+    Effect.gen(function* () {
+      const timing = yield* DesktopStartupTiming.DesktopStartupTiming;
+      using clock = vi.spyOn(performance, "now").mockReturnValue(16_000);
+      yield* timing.backendReady;
+      clock.mockReturnValue(22_000);
+      yield* timing.windowShown;
+      clock.mockReturnValue(24_999);
+      yield* timing.windowShown;
+      yield* (yield* timing.workspaceReady({ projectRestored: true }))(undefined);
+      const [fact] = yield* (yield* DesktopUpdateFacts.DesktopUpdateFacts).pending;
+      assert.equal(fact?.properties.uiReadyBucket, "15-30s");
+      assert.equal(fact?.properties.windowShownBucket, "15-30s");
+      assert.equal(fact?.properties.windowToReadyBucket, "2-4s");
+      assert.equal(fact?.properties.restoreBucket, "8-15s");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(launchLayer(temporaryHome(), "1.2.3")),
+      Effect.provideService(HostProcess.Environment, { SCIENT_ANALYTICS_ENABLED: "true" }),
+    ),
+  );
+
+  it.effect("does not invent wait times when no earlier milestones were observed", () =>
+    Effect.gen(function* () {
+      const timing = yield* DesktopStartupTiming.DesktopStartupTiming;
+      yield* (yield* timing.workspaceReady({ projectRestored: false }))(undefined);
+      const [fact] = yield* (yield* DesktopUpdateFacts.DesktopUpdateFacts).pending;
+      assert.exists(fact);
+      assert.notProperty(fact.properties, "windowToReadyBucket");
+      assert.notProperty(fact.properties, "restoreBucket");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(launchLayer(temporaryHome(), "1.2.3")),
+      Effect.provideService(HostProcess.Environment, { SCIENT_ANALYTICS_ENABLED: "true" }),
+    ),
   );
 
   it.effect("records nothing while analytics is off; the next launch still counts as later", () =>

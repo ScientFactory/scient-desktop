@@ -1470,6 +1470,23 @@ An `apply` outcome omits `sourceKind`: the install record does not retain the pr
 process's feed. Its `attemptRef` links to the original handoff instead of guessing from
 the new process's configured feed.
 
+Completed and failed downloads also carry `downloadElapsedBucket` from the start of the transfer
+attempt to its outcome, on a monotonic clock. This uses the startup intervals below so a 5 s
+attempt and a 55 s one are distinguishable; the historical `durationBucket` is unchanged.
+`firstProgressBucket` runs from the same start to the first valid progress report, and
+`progressToEndBucket` from the last valid report to the outcome. Reports can be delayed: these
+are neither time to first network byte nor verification time. `longestProgressGapBucket` is the
+longest interval between consecutive valid reports, absent with fewer than two reports. It can
+include sleep or delayed delivery, not just a network stall. Interrupted downloads can have a
+start but no outcome, so these distributions describe only completed and failed attempts.
+`progressPattern` describes only what the reports showed: `no-change-observed` (no observed
+change of total or backwards counter, even if a stalled download resumed in place),
+`total-changed`, `counter-reset` (backwards at the same total), `both`, or `no-reports`. The last
+omits all progress intervals. A change of total followed by a full download can indicate a
+fallback; no reports can mean a cache hit, unsupported reporting or an early failure. Do not
+count either as a confirmed cause. Compare completed and failed attempts separately by version,
+package and source, and count missing observations separately from fast ones.
+
 `app.update.summary` is sent at launch, when the status settles somewhere new (a check or a
 restart's preparation in progress is not a change, and a daily summary due during a
 preparation is skipped) and daily while running: `reason`, `status`, `channel`, `behind`
@@ -1524,6 +1541,11 @@ analytics is off for that launch) and the same delivery to one backend.
   The desktop takes the restart's ready time before startup timing writes its journal.
 - `backendReadyBucket` and `windowShownBucket`: the primary backend's first readiness and the
   first main window shown; a stage the launch never reached is absent.
+- `restoreBucket` and `windowToReadyBucket`: time remaining until the usable workspace
+  after the first backend readiness or window show, respectively. These are measured before
+  rounding and can overlap; do not add them or infer CPU time. If readiness came first or the
+  milestone was missing, that interval is absent. Compare each distribution by launch kind,
+  version and platform, with the number of reporting installations alongside the launch count.
 - `restartReadyBucket`: after an update restart, from Restart now in the old version to the usable
   workspace in the new one. It comes from the update restart measurement (`DesktopRestartTiming`),
   so it covers saving, preparing, quitting, installing and starting on every platform. Each version
@@ -1552,8 +1574,9 @@ under 2 s, while a first open that the operating system scans or reads from a co
 update restart, can take minutes, so the slow end keeps its own steps. The event is sent with its time floored to the hour (`exportedOccurredAtMs` in the contract):
 it shares a session with `app.session.started`, whose exact time would otherwise give a
 millisecond interval. A launch that never reaches readiness (quit or crashed first, a remote-only
-primary, or a first screen such as Settings) records nothing, so this event does not count
-launches. Neither does `app.session.started`: it marks each backend analytics session
+primary, or staying on Settings) records nothing. Visiting a readiness screen later can include
+the person's time in Settings or with the window closed, so these intervals are not pure startup
+work. This event does not count all launches. Neither does `app.session.started`: it marks each backend analytics session
 (`ScientAnalytics.ts`), so a desktop process that exits before its backend starts analytics adds
 none, and a backend restart within one launch adds another.
 

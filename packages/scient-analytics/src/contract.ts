@@ -2126,6 +2126,13 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
 }
 
 const DOWNLOAD_MODES = ["differential", "full", "unknown"];
+const PROGRESS_PATTERNS = [
+  "no-reports",
+  "no-change-observed",
+  "total-changed",
+  "counter-reset",
+  "both",
+];
 /** How an install began: a click, or Scient's own install at Quit, after inactivity or at launch. */
 const UPDATE_INSTALL_MODES = ["click", "quit", "idle", "launch"];
 /** Why a Quit or a launch with a downloaded update left it. */
@@ -2179,6 +2186,19 @@ function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
           ...optionalClosed(input, "downloadMode", DOWNLOAD_MODES),
           ...optionalBucket(input, "downloadedBytes", "downloadSizeBucket", downloadSizeBucket),
           ...optionalBucket(input, "bytesPerSecond", "throughputBucket", throughputBucket),
+          ...(outcome === "completed" || outcome === "failed"
+            ? {
+                ...optionalClosed(input, "downloadElapsedBucket", STAGE_BUCKETS),
+                ...optionalClosed(input, "progressPattern", PROGRESS_PATTERNS),
+                ...(property(input, "progressPattern") === "no-reports"
+                  ? {}
+                  : {
+                      ...optionalClosed(input, "firstProgressBucket", STAGE_BUCKETS),
+                      ...optionalClosed(input, "longestProgressGapBucket", STAGE_BUCKETS),
+                      ...optionalClosed(input, "progressToEndBucket", STAGE_BUCKETS),
+                    }),
+              }
+            : {}),
         }),
   };
 }
@@ -2258,6 +2278,7 @@ function startupTimingProperties(input: Readonly<Record<string, unknown>>) {
     ...startupStage(input, "backendWaitBucket"),
     ...startupStage(input, "restoreBucket"),
     ...startupStage(input, "windowShownBucket"),
+    ...optionalClosed(input, "windowToReadyBucket", STAGE_BUCKETS),
     ...optionalClosed(input, "restartReadyBucket", STAGE_BUCKETS),
     projectRestored: normalizedBoolean(property(input, "projectRestored")),
   };

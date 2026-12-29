@@ -36,6 +36,24 @@ function download(
 }
 
 describe("download transfer", () => {
+  it("keeps reset and total-change evidence independently across reports", () => {
+    const first = addProgress(undefined, { total: 50, transferred: 40, delta: 40 }, 0n);
+    assert.exists(first);
+    assert.isFalse(first.totalChanged);
+    assert.isFalse(first.counterReset);
+    assert.isUndefined(first.longestGapNanos);
+    const reset = addProgress(first, { total: 50, transferred: 10, delta: 10 }, 100n);
+    assert.isTrue(reset?.counterReset);
+    assert.isFalse(reset?.totalChanged);
+    const changed = addProgress(reset, { total: 80, transferred: 5, delta: 5 }, 200n);
+    const last = addProgress(changed, { total: 80, transferred: 80, delta: 75 }, 300n);
+    assert.isTrue(last?.counterReset);
+    assert.isTrue(last?.totalChanged);
+    assert.equal(last?.firstReportNanos, 0n);
+    assert.equal(last?.reportedAtNanos, 300n);
+    assert.strictEqual(addProgress(last, { total: -1 }, 400n), last);
+  });
+
   it.each([
     {
       name: "a whole package",
