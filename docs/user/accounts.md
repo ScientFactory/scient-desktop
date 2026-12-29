@@ -11,11 +11,22 @@ or **API keys** to see the matches. Clearing the search in either list shows all
 
 ## Personal details
 
-On the desktop, open **Accounts & secrets → Personal details → Add detail**. Save a value once. Give it a short label and describe when to use it. A card groups details by a name you choose. Enter several card names separated by commas to reuse one entry. For example, put the same email on University and Research, then add another one for Finance. Changing the first address updates both cards.
+On desktop, open **Settings → Accounts & secrets → Personal details**. Select **Add detail** and choose a type. Save an email, phone number, address or any other detail once. Give it a short label and an optional note describing when to use it.
 
-Use **Custom text** for a sign-off or a membership reference. Use **Private note**, **ID number** or **Signature image** for something agents should never look up. An image is saved as a resized PNG. Choose **Show** to see it and download a copy. This does not sign a document. Keep website passwords in Accounts. Link a login or a browser profile under **Edit** to help identify the right detail. A link does not sign you in or grant permission.
+- Choose **By type** to see all your emails, phone numbers or IDs together, including those without a profile.
+- Choose **By profile** to see what belongs together. A phone number can belong to Personal and University. Inside University you can give one email the role Research and another Teaching. Choose **Unassigned** for details that stand alone.
+- Select a profile and choose **Add detail** to link an existing item or save a new one. To start a profile, add or edit a detail and choose **Add to profile**. You can also link a browser profile separately to help with website suggestions.
+- Editing a value updates every profile that uses it. Removing a role keeps the detail under the parent profile. Removing a profile leaves the original detail and its access settings intact. Deleting a detail removes it from all profiles.
 
-Everything starts private on this computer. In **Agent access** you can let agents in specific projects read an ordinary detail, including its value, label, cards and use instructions. That includes scheduled tasks and subagents in those projects. Information returned to a model can appear in chat history. Removing access stops future lookups. It cannot recall earlier answers. Never put a password in a shareable field.
+Choose **Custom text** for a sign-off or reference. Use **Private note**, **ID number** or **Signature image** for items that agents cannot look up. Scient stores a resized PNG for a signature. Choose **Show** to see it or save a copy. Keep passwords in Accounts and link the sign-in to the detail if useful.
+
+Details start private on this computer. Under **Agent access**, choose the projects whose agents can read an ordinary detail. They can read the value, label, profile names, roles, use note and links available to them. This includes scheduled tasks and subagents in those projects. Editing a shared note or adding a profile changes what these agents can see. A note helps an agent choose. Use access settings to enforce a restriction. Removing access stops future lookups. It cannot recall earlier answers or chat history.
+
+### Check connections and outstanding requests
+
+Open **Used by** in Accounts to see known connections on this computer. Search for a project or account to find linked details, task sign-ins, keys and browser preferences. Open the relevant item to make a change. A running program may need restarting. A file or another device may retain a copy.
+
+**Needs you** brings together pending requests, including Library sign-in. Where available, open a waiting task from the request. **Connections to review** lists repairs separately. A Google check applies to the addresses in that browser profile. A failed check cannot tell you whether the account is signed out.
 
 ### Fill a form in the Scient browser
 
@@ -23,9 +34,9 @@ Everything starts private on this computer. In **Agent access** you can let agen
 2. Check the site and the reason beside the suggestion. For instance, a field labelled “Invoice email” can bring a detail marked “Billing” to the top. A generic email field may use the form heading, your linked sign-in or browser profile instead. If several choices fit, pick the one you want.
 3. Select a detail to fill this field. The site can read the answer immediately. Check the form before submitting it yourself.
 
-Select **Remember for this field and profile** before choosing to put that detail first next time on the same site. It still takes a click. You can remember a different choice to replace it. Removing a saved detail clears its choices. Fields with the same label and type on that site share the preference.
+Select **Remember for this field and profile** to remember a manual choice for the site, browser profile, project, field and form section. It still takes a click. The option is hidden for indistinguishable repeated fields. It does not choose an agent's answer. If an older choice no longer matches, choose it again. You can clear a detail's choices with **Forget remembered fields**.
 
-For **ID number** or **Signature image**, review the destination, field and masked ID or image, then choose **Fill once** or **Attach once**. Cancel leaves the field alone. Each use needs approval. Tab to a visible signature upload that accepts PNG to avoid opening the system file chooser. This attaches an image. It cannot draw on a canvas or sign a PDF. Complete the form yourself after filling a detail that isn't shared with this project. Agent access to the tab stops until you close it.
+For **ID number** or **Signature image**, review the destination, field and masked ID or marked thumbnail, then choose **Fill once** or **Attach once**. Cancel leaves the field alone. Each use needs approval. Tab to a visible signature upload that accepts PNG to avoid opening the system file chooser. This attaches an image. It cannot draw on a canvas or sign a PDF. Complete the form yourself after filling a detail that isn't shared with this project. Agent access to the tab stops until you close it.
 
 Use **Custom text** with the exact field label for a city, first name, postal code or another separate component. Scient won't guess how to split a full name or address. Suggestions are limited to supported fields in the main page. Incognito, recorded tabs, embedded frames, sign-in forms and fields with existing values may have no suggestions. If the page changes or rejects the value, check the field before trying again.
 
