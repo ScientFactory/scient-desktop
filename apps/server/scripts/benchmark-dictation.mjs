@@ -111,7 +111,13 @@ async function main() {
     console.log(
       JSON.stringify({
         platform: NodeOS.type(),
-        backend: worker.backend.toLowerCase() === "cpu" ? "cpu" : "accelerated",
+        backend:
+          !worker.backend || worker.backend === "unknown"
+            ? "unknown"
+            : worker.backend.toLowerCase() === "cpu"
+              ? "cpu"
+              : "accelerated",
+        loadedAfterCpuRetry: worker.loadedAfterCpuRetry === true,
         loadMs,
         totals,
       }),

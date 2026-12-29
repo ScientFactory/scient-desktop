@@ -849,6 +849,7 @@ const make = Effect.gen(function* () {
           options.speechTranslateToEnglish && definition.supportsTranslation && language !== "en";
         const modelPath = yield* installedModelPath(definition);
         // SCIENT-FORK:START
+        const priorModel = model;
         const loadStart = now();
         if (stages) {
           stages.cold = loadedModelId !== definition.id || !model;
@@ -870,7 +871,12 @@ const make = Effect.gen(function* () {
             ),
           catch: (cause) => speechError("model preparation", cause),
         });
-        if (stages) stages.loadMs = Math.max(0, now() - loadStart);
+        if (stages) {
+          stages.loadMs = Math.max(0, now() - loadStart);
+          stages.cold = loaded !== priorModel;
+          stages.fallback =
+            stages.cold && "loadedAfterCpuRetry" in loaded && loaded.loadedAfterCpuRetry === true;
+        }
         const vadPath = yield* silenceModelPath(loaded, options, false);
         const { hints: recognitionWords, spell } = modelId
           ? legacyDictationVocabulary(options)
@@ -882,7 +888,12 @@ const make = Effect.gen(function* () {
           Effect.tryPromise({
             try: (signal) => {
               if (stages)
-                stages.backend = inference.backend.toLowerCase() === "cpu" ? "cpu" : "accelerated";
+                stages.backend =
+                  !inference.backend || inference.backend === "unknown"
+                    ? "unknown"
+                    : inference.backend.toLowerCase() === "cpu"
+                      ? "cpu"
+                      : "accelerated";
               // Interruption kills the isolated process; the next request reloads the model.
               signal.addEventListener("abort", () => dropModel(inference), { once: true });
               const hint = nativeSpeechLanguage(inference.languages, language);

@@ -107,6 +107,18 @@ export function recordScientAnalyticsInContext(
   if (prepared !== null) gate.recordInContext(prepared, context, event);
 }
 
+/** Observe current state after initial status discovery. Never buffer an action that
+ * happened before consent. The caller disposes this on route or visibility change. */
+export function observeReadyComposer(
+  environmentId: EnvironmentId,
+  read: () => ScientAnalyticsUiEvent | null,
+  recorded: () => void,
+) {
+  const connection = readPreparedConnection(environmentId);
+  if (!connection) return;
+  return gate.observeView(connection, read, recorded).dispose;
+}
+
 export function useRecordScientAnalytics() {
   const environmentId = usePrimaryEnvironmentId();
   const prepared = usePreparedConnection(environmentId);

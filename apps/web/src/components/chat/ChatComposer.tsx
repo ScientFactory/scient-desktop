@@ -3248,6 +3248,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       staysInThread: followsUp && (isFollowUpDraft(composerDraftTarget) || threadOwesWork()),
     };
   };
+  // SCIENT-FORK:START — draft ownership across admission and restoration.
+  // Detach only when this specific draft leaves the editor. A restoration callback can
+  // run much later, so read the latest destination and never replace a newer attribution.
+  const updateDictationOwner = useStableCallback((draft: DictatedDraft, attached: boolean) => {
+    if (!attached) {
+      if (dictated.current === draft) dictated.current = null;
+    } else if (
+      !dictated.current &&
+      composerMountedRef.current &&
+      draft.matches(composerDraftTargetKey, environmentId)
+    ) {
+      dictated.current = draft;
+    }
+  });
+  // SCIENT-FORK:END
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -3433,7 +3448,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const pending = dictated.current;
         const admission =
           pending?.matches(composerDraftTargetKey, environmentId) && !activePendingProgress
-            ? pending.dispatch(promptBeforeMode.length)
+            ? pending.dispatch(promptBeforeMode.length, updateDictationOwner)
             : undefined;
         onSend(
           sendEvent,
@@ -3442,7 +3457,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           undefined,
           admission ? { ...effectiveOptions, admission } : effectiveOptions,
         );
-        if (admission && !providerInputRejectedRef.current) dictated.current = null;
         // SCIENT-FORK:END
         return !providerInputRejectedRef.current;
       },

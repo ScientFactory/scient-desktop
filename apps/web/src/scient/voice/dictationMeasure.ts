@@ -31,7 +31,15 @@ export function quality(clip: VoiceWavClip) {
 
 type Range = { start: number; end: number };
 export type Receipt = (
-  result: "accepted" | "queued" | "rejected" | "unconfirmed" | "restored",
+  result:
+    | "cleared"
+    | "attempted"
+    | "accepted"
+    | "queued"
+    | "rejected"
+    | "unconfirmed"
+    | "restored"
+    | "settled",
 ) => void;
 
 /** Only offsets and counts survive input events. Editing elsewhere in the prompt is not a correction. */
@@ -46,6 +54,7 @@ export class DictatedDraft {
   private expected = 0;
   private fields: Fields = {};
   private first = 0;
+  private resubmitted = false;
   private observe: Observe | undefined;
   private last = 0;
   constructor(
@@ -132,23 +141,44 @@ export class DictatedDraft {
     this.observe?.(step, this.summary());
     this.observe = undefined;
   }
-  dispatch(currentLength = this.expected): Receipt {
+  dispatch(
+    currentLength = this.expected,
+    ownership?: (draft: DictatedDraft, attached: boolean) => void,
+  ): Receipt {
     if (currentLength !== this.expected) this.unknown = true;
     const observe = this.observe;
-    const fields = this.summary();
+    const fields = { ...this.summary(), resubmitted: this.resubmitted };
     const first = this.first;
     let done = false;
+    let attempted = false;
+    let cleared = false;
+    let accepted = false;
     let restored = false;
     observe?.("dispatched", { ...fields, elapsedMs: Math.round(performance.now() - this.last) });
     return (result) => {
       if (result === "restored") {
-        if (!restored) observe?.("restored", fields);
+        if (restored || accepted) return;
         restored = true;
+        observe?.("restored", fields);
+        if (cleared) ownership?.(this, true);
         return;
       }
       if (done) return;
+      if (result === "cleared") {
+        cleared = true;
+        ownership?.(this, false);
+        return;
+      }
+      if (result === "attempted") {
+        attempted = true;
+        return;
+      }
       done = true;
-      observe?.(result, { ...fields, elapsedMs: Math.round(performance.now() - first) });
+      const outcome = result === "settled" ? (attempted ? "unconfirmed" : "blocked") : result;
+      accepted = outcome === "accepted" || outcome === "queued";
+      if (accepted) ownership?.(this, false);
+      else if (outcome !== "blocked") this.resubmitted = true;
+      observe?.(outcome, { ...fields, elapsedMs: Math.round(performance.now() - first) });
     };
   }
 }

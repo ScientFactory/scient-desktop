@@ -1,5 +1,9 @@
 // SCIENT-FORK: measure actual visible assistant rows and connection availability.
-import { observeResponse, useConnectionTiming } from "../scient/analytics/responsiveness";
+import {
+  leaveThread,
+  observeResponse,
+  useConnectionTiming,
+} from "../scient/analytics/responsiveness";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -836,6 +840,7 @@ function ChatViewContent(props: ChatViewProps) {
   useLayoutEffect(() => {
     currentRouteThreadKeyRef.current = routeThreadKey;
     return () => {
+      leaveThread(routeThreadKey);
       currentRouteThreadKeyRef.current = null;
     };
   }, [routeThreadKey]);

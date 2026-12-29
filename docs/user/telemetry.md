@@ -9,6 +9,17 @@ it.
 
 ## What is collected
 
+- When you dictate, Scient reports recording length ranges, a quiet or clipping
+  warning, the language setting, engine and model size category, processing times
+  and errors. It also reports whether text reached the draft, how much you edited
+  the dictated parts, whether you tried again and whether a send was accepted.
+  These analytics exclude audio, transcripts, vocabulary and individual keystrokes.
+- To understand performance, Scient reports processor and memory ranges, free
+  memory and CPU load categories, app memory use, database size, file access
+  time, delays, connection interruptions and which steps took time. It distinguishes
+  the device running the interface from a linked computer doing the work.
+  Run counts help check whether usage reports arrived.
+
 - Which features and Settings pages you use, and whether they work. This
   includes Scient's own features, whether you use them or an agent does: Compute
   and the language you run, notebooks, LaTeX, Overleaf sync, the Library, papers,

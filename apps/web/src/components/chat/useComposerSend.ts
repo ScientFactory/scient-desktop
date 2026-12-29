@@ -1890,6 +1890,7 @@ export function useComposerSend(input: ComposerSendInput) {
           if (directPrompt === null) {
             optimisticBlobPreviews.track(optimisticMessage);
             const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
+            options?.admission?.("cleared");
             clearComposerDraftContent(composerDraftTarget, {
               sent: true,
               keepSavedUntil: messageSent,
@@ -1898,13 +1899,13 @@ export function useComposerSend(input: ComposerSendInput) {
             draftClearedForSend = true;
             const putDraftBack = () => {
               restoreComposerDraft(composerDraftTarget, sendSnapshot);
-              options?.admission?.("restored");
               if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
               const cursor = collapseExpandedComposerCursor(
                 messageTextForSend,
                 messageTextForSend.length,
               );
               writeToEditor(messageTextForSend, { cursor, detectTrigger: true });
+              options?.admission?.("restored");
             };
             unadmittedDraft.restore = (interrupted) => {
               // A restored draft clones its images, so the sent copies are no longer used.
@@ -2190,7 +2191,10 @@ export function useComposerSend(input: ComposerSendInput) {
                 ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
                 : undefined;
             // SCIENT-FORK:START
-            const acknowledge = sent(environmentId, messageIdForSend);
+            options?.admission?.("attempted");
+            const acknowledge = isCurrentRouteThread()
+              ? sent(environmentId, routeThreadKey, messageIdForSend)
+              : undefined;
             const launch = startThreadTurn(preparedPacket);
             // SCIENT-FORK:END
             const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
@@ -2228,8 +2232,8 @@ export function useComposerSend(input: ComposerSendInput) {
                     messageIdForSend,
                   )
                 : null;
-            acknowledge?.(startResult._tag === "Success" || !!streamed);
             if (startResult._tag === "Failure" && !streamed) {
+              acknowledge?.("failed");
               options?.admission?.(
                 isRejectedSubmission(commandIdForSend, squashAtomCommandFailure(startResult))
                   ? "rejected"
@@ -2279,6 +2283,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 startResult._tag === "Success"
                   ? "queued" in startResult.value && startResult.value.queued === true
                   : streamed?.queued === true;
+              acknowledge?.(queued ? "queued" : "accepted");
               options?.admission?.(queued ? "queued" : "accepted");
               if (draftClearedForSend) flushComposerDraftPersistence();
               if (submissionId) {
@@ -2566,7 +2571,7 @@ export function useComposerSend(input: ComposerSendInput) {
     try {
       return await onSendWithRouting(...args);
     } finally {
-      args[4]?.admission?.("unconfirmed");
+      args[4]?.admission?.("settled");
     }
   };
   return { onSend: withReceipt };

@@ -93,3 +93,46 @@ it("reports only broad language and amplitude classes", () => {
   expect(quality(clip)).toBe("normal");
   expect([languageGroup("he-IL"), languageGroup("private")]).toEqual(["he", "other"]);
 });
+
+it("keeps a blocked draft and attributes a restored retry exactly once", () => {
+  const { draft, part, observe } = fixture();
+  draft.append(0, 4, 4, part);
+  const ownership = vi.fn();
+  const blocked = draft.dispatch(4, ownership);
+  blocked("settled");
+  expect(ownership).not.toHaveBeenCalled();
+  const reject = draft.dispatch(4, ownership);
+  reject("cleared");
+  reject("attempted");
+  reject("rejected");
+  reject("restored");
+  reject("restored");
+  reject("settled");
+  expect(ownership.mock.calls.map(([, attached]) => attached)).toEqual([false, true]);
+  const retry = draft.dispatch(4, ownership);
+  retry("cleared");
+  retry("attempted");
+  retry("accepted");
+  retry("settled");
+  retry("restored");
+  expect(observe.mock.calls.map(([step]) => step)).toEqual([
+    "dispatched",
+    "blocked",
+    "dispatched",
+    "rejected",
+    "restored",
+    "dispatched",
+    "accepted",
+  ]);
+  expect(observe.mock.calls.at(-1)?.[1]).toMatchObject({ resubmitted: true, edit: "none" });
+  expect(ownership.mock.calls.at(-1)?.[1]).toBe(false);
+});
+
+it("reserves unconfirmed for attempts without a durable command result", () => {
+  const { draft, part, observe } = fixture();
+  draft.append(0, 4, 4, part);
+  const receipt = draft.dispatch();
+  receipt("attempted");
+  receipt("settled");
+  expect(observe.mock.calls.at(-1)?.[0]).toBe("unconfirmed");
+});
