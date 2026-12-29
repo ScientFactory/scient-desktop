@@ -307,6 +307,107 @@ it.effect("a late download cannot replace the currently offered release", () => 
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 });
 
+it.effect("separates waiting for progress, a transfer change and the wait after progress", () => {
+  const { harness, layer, outcomes } = recordingHarness({
+    downloadUpdate: Effect.gen(function* () {
+      yield* TestClock.adjust("4 seconds");
+      harness.emit("download-progress", { percent: 40, total: 10, transferred: 4, delta: 4 });
+      yield* flushCallbacks;
+      yield* TestClock.adjust("10 seconds");
+      harness.emit("download-progress", { percent: 100, total: 80, transferred: 80, delta: 80 });
+      yield* flushCallbacks;
+      yield* TestClock.adjust("2 seconds");
+    }),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      harness.emit("update-available", { version: "1.2.4" });
+      yield* flushCallbacks;
+      yield* updates.download;
+      const downloads = outcomes("download");
+      assert.deepEqual(
+        downloads.map((fact) => fact.outcome),
+        ["started", "completed"],
+      );
+      assert.notProperty(downloads[0]!, "progressPattern");
+      assert.include(downloads[1], {
+        progressPattern: "total-changed",
+        firstProgressBucket: "4-8s",
+        longestProgressGapBucket: "8-15s",
+        progressToEndBucket: "2-4s",
+        downloadElapsedBucket: "15-30s",
+      });
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
+it.effect("reports a long pause even when a resumed download has no counter reset", () => {
+  const { harness, layer, outcomes } = recordingHarness({
+    downloadUpdate: Effect.gen(function* () {
+      for (const [wait, transferred] of [
+        [1, 10],
+        [63, 20],
+        [1, 30],
+      ] as const) {
+        yield* TestClock.adjust(`${wait} seconds`);
+        harness.emit("download-progress", {
+          percent: transferred,
+          total: 30,
+          transferred,
+          delta: 10,
+        });
+        yield* flushCallbacks;
+      }
+    }),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      harness.emit("update-available", { version: "1.2.4" });
+      yield* flushCallbacks;
+      yield* updates.download;
+      assert.include(
+        outcomes("download").find((fact) => fact.outcome === "completed"),
+        {
+          progressPattern: "no-change-observed",
+          firstProgressBucket: "under-2s",
+          longestProgressGapBucket: "1-3m",
+          progressToEndBucket: "under-2s",
+        },
+      );
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
+it.effect("keeps an early failure distinct from a reported transfer", () => {
+  const { harness, layer, outcomes } = recordingHarness({
+    downloadUpdate: Effect.fail(
+      new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+        channel: "latest",
+        cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+      }),
+    ),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      harness.emit("update-available", { version: "1.2.4" });
+      yield* flushCallbacks;
+      yield* updates.download;
+      const failure = outcomes("download").find((fact) => fact.outcome === "failed");
+      assert.exists(failure);
+      assert.equal(failure.progressPattern, "no-reports");
+      assert.notProperty(failure, "firstProgressBucket");
+      assert.notProperty(failure, "longestProgressGapBucket");
+      assert.notProperty(failure, "progressToEndBucket");
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
 it.effect("a completion cannot overtake a progress broadcast that is still in flight", () =>
   Effect.gen(function* () {
     const sending = yield* Deferred.make<void>();

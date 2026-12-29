@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import { startupBucket } from "../startupTiming/DesktopStartupTiming.ts";
 import * as DesktopUpdateFacts from "./DesktopUpdateFacts.ts";
 import {
   addProgress,
@@ -241,7 +242,11 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
     completed: boolean,
   ) {
     const { startedAtNanos, transfer } = yield* Ref.get(downloadRef);
-    return downloadTransferProperties({
+    const endedAtNanos = yield* Clock.monotonicTimeNanos;
+    const bucket = (ns: bigint) => startupBucket(Number(ns) / 1e6);
+    // No progress is not proof of a cache hit. It also happens when an attempt fails early.
+    const downloadElapsedBucket = bucket(endedAtNanos - startedAtNanos);
+    const metrics = downloadTransferProperties({
       transfer,
       packageKind: options.packageKind,
       packageSizes: yield* Ref.get(packageSizesRef),
@@ -249,6 +254,23 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       completed,
       sourceKind: yield* options.downloadSource,
     });
+    if (!transfer) return { ...metrics, downloadElapsedBucket, progressPattern: "no-reports" };
+    return {
+      ...metrics,
+      downloadElapsedBucket,
+      firstProgressBucket: bucket(transfer.firstReportNanos - startedAtNanos),
+      ...(transfer.longestGapNanos === undefined
+        ? {}
+        : { longestProgressGapBucket: bucket(transfer.longestGapNanos) }),
+      progressToEndBucket: bucket(endedAtNanos - transfer.reportedAtNanos),
+      progressPattern: transfer.totalChanged
+        ? transfer.counterReset
+          ? "both"
+          : "total-changed"
+        : transfer.counterReset
+          ? "counter-reset"
+          : "no-change-observed",
+    };
   });
 
   /** Records the attempt's terminal outcome once, however many paths report its end. */

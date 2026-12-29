@@ -136,6 +136,10 @@ const makeStartupTiming = (input: {
           ...(windowShownMs === undefined
             ? {}
             : { windowShownBucket: startupBucket(windowShownMs) }),
+          // This can overlap restoration. Subtract the milestones, not their coarse buckets.
+          ...(windowShownMs !== undefined && windowShownMs <= uiReadyMs
+            ? { windowToReadyBucket: startupBucket(uiReadyMs - windowShownMs) }
+            : {}),
           ...(restartReadyMs === undefined
             ? {}
             : { restartReadyBucket: startupBucket(restartReadyMs) }),
